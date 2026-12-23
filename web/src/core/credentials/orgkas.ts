@@ -20,6 +20,9 @@
 //   organization's newest epoch with the same record ID and the version + 1, `POST /v1/orgs/{org}/kas/move`; no
 //   password is typed again. `409 conflict` with reason `exists` (the organization holds one already) is `KAS_EXISTS`,
 //   and the user's record stays as it is.
+// - An organization without a credential key yet gets its first epoch from the admin's store or move
+//   (`ensureOrgKey`, as the agent tool's `ensure_key`); `ORG_KEY_MISSING` remains only for a key that exists but has
+//   not reached this admin yet (catch-up by another holder).
 //
 // No password leaves this module except the return value of `revealOrgKas`; errors carry codes only.
 import { uuid7 } from '../encoding/ids';
@@ -34,15 +37,14 @@ import { RequestError, requestErrorCode, type RequestsContext } from '../request
 import type { StoreState } from '../store';
 import { adminOrgIds } from '../subscriptions/orgs';
 import { featureOn } from '../work/features';
-import { type OrgKey, orgAuthorKey, orgKeys } from './orgkeys';
+import { ensureOrgKey, type OrgKey, orgAuthorKey, orgKeys } from './orgkeys';
 import { fetchRecord, isKasBody, type KasBody, listCredentials, listOwnKeys, openRecord, sealRecord } from './records';
 
 export const ORG_KAS = 'org_kas';
 const KIND = 'kas';
 /** The code of a move to an organization that holds a KAS login already (`409 conflict`, reason `exists`). */
 export const KAS_EXISTS = 'kas_exists';
-/** The code of an organization whose credential key the user cannot open (an admin rotates it first). */
-export const ORG_KEY_MISSING = 'org_key_missing';
+export { ORG_KEY_MISSING, ORG_READERS_UNKNOWN } from './orgkeys';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 
 function refuse(code: string): never {
@@ -119,9 +121,10 @@ export async function loadOrgKas(context: RequestsContext, org: string): Promise
   }
 }
 
-/** The organization's newest key, which new versions are sealed under. */
-async function newestKey(context: RequestsContext, org: string): Promise<OrgKey> {
-  return (await orgKeys(context, org))[0] ?? refuse(ORG_KEY_MISSING);
+/** The organization's newest key, which new versions are sealed under; the first epoch for an organization without
+ *  one (`ensureOrgKey`). */
+function newestKey(context: RequestsContext, org: string): Promise<OrgKey> {
+  return ensureOrgKey(context, org);
 }
 
 function signer(context: RequestsContext): {

@@ -33,8 +33,13 @@ interface Stored {
 export class OrgKasHub {
   stored: Stored | null = null;
   readonly reveals: number[] = [];
-
-  constructor(readonly t: CredWorld) {}
+  /** The organization's current credential key epoch (0: none yet). */
+  orgEpoch = 1;
+  readonly rotations: { epoch: number; wraps: Record<string, unknown>[]; records: unknown[] }[] = [];
+  constructor(
+    readonly t: CredWorld,
+    readonly cara: Actor,
+  ) {}
 
   private header(record: Sealed): Record<string, unknown> {
     return record.header as Record<string, unknown>;
@@ -72,6 +77,19 @@ export class OrgKasHub {
     return {};
   }
 
+  /** `POST /v1/orgs/{org}/credentials/rotate` (`orgowned.rotate_org`): the next epoch only, with a wrap for every
+   *  reader of the hub's log (here: the user, the second admin and the org device). */
+  rotate(body: { epoch: number; wraps: Record<string, unknown>[]; records: unknown[] }): unknown {
+    if (body.epoch !== this.orgEpoch + 1) throw new HubError('version_conflict', 409, { expected: this.orgEpoch + 1 });
+    const readers = [this.t.me.id, this.cara.id, this.t.device.id];
+    const named = new Set(body.wraps.map((wrap) => wrap.recipient_id));
+    if (!readers.every((reader) => named.has(reader))) throw new HubError('request_invalid', 400);
+    this.orgEpoch = body.epoch;
+    for (const wrap of body.wraps) this.t.hub.wraps.push({ ...wrap, wrapped_by: this.t.me.id });
+    this.rotations.push(body);
+    return { epoch: body.epoch, records: body.records.length };
+  }
+
   move(body: { record: Sealed; expected_version: number }): unknown {
     const own = this.t.hub.records.get('kas');
     if (own === undefined) throw new HubError('not_found', 404);
@@ -96,7 +114,7 @@ export interface KasWorld {
 }
 
 /** The world of an admin of a shared organization (module comment). */
-export async function kasWorld(options: { member?: boolean; on?: boolean } = {}): Promise<KasWorld> {
+export async function kasWorld(options: { member?: boolean; on?: boolean; noKey?: boolean } = {}): Promise<KasWorld> {
   const t = await credWorld({ private: false, ...(options.member === true && { member: true }) });
   const cara = await actor('cara');
   await t.world.admitUser(t.ada, cara, 'admin');
@@ -109,18 +127,10 @@ export async function kasWorld(options: { member?: boolean; on?: boolean } = {})
     features: { org_subscriptions: true, org_kas: options.on ?? true },
   } as unknown as PlatformConfig);
   const key = Secret.random();
-  const slot = { scope: 'cred', scope_id: t.org, epoch: 1, recipient: t.me.id };
-  const wrap = await wrapKey(b64uDecode(t.me.identity.public().kem), slot, key);
-  t.hub.wraps.push({
-    scope: 'cred',
-    scope_id: t.org,
-    epoch: 1,
-    recipient_id: t.me.id,
-    wrap,
-    sig: await signWrap(t.me.identity.sig.privateKey, slot, wrap),
-    wrapped_by: t.me.id,
-  });
-  const kas = new OrgKasHub(t);
+  if (options.noKey !== true) t.hub.wraps.push(await orgWrap(t.org, t.me, key, t.me));
+  const kas = new OrgKasHub(t, cara);
+  kas.orgEpoch = options.noKey === true ? 0 : 1;
+  t.client.on(`POST /v1/orgs/${t.org}/credentials/rotate`, (body) => kas.rotate(body as never));
   const base = `/v1/orgs/${t.org}/kas`;
   t.client.on(`GET ${base}`, () => kas.get());
   t.client.on(`PUT ${base}`, (body) => kas.put(body as never));
@@ -138,6 +148,21 @@ export async function kasWorld(options: { member?: boolean; on?: boolean } = {})
   });
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
   return { t, kas, key, cara };
+}
+
+/** A wrap of the organization's key of epoch 1 for `recipient`, signed by `by`, as `GET /v1/wraps` lists it. */
+export async function orgWrap(org: string, recipient: Actor, key: Secret, by: Actor): Promise<Record<string, unknown>> {
+  const slot = { scope: 'cred', scope_id: org, epoch: 1, recipient: recipient.id };
+  const wrap = await wrapKey(b64uDecode(recipient.identity.public().kem), slot, key);
+  return {
+    scope: 'cred',
+    scope_id: org,
+    epoch: 1,
+    recipient_id: recipient.id,
+    wrap,
+    sig: await signWrap(by.identity.sig.privateKey, slot, wrap),
+    wrapped_by: by.id,
+  };
 }
 
 /** The organization's record sealed under its key by `author` (default the second admin), stored in the hub. */

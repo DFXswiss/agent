@@ -18,6 +18,7 @@ import {
   loadOrgKas,
   moveKasToOrg,
   ORG_KEY_MISSING,
+  ORG_READERS_UNKNOWN,
   type OrgKas,
   putOrgKas,
   revealOrgKas,
@@ -57,6 +58,7 @@ function useFailure(): (code: string) => string {
   return (code) => {
     if (code === 'version_conflict' || code === 'epoch_stale') return t('credentials.orgkas.conflict');
     if (code === ORG_KEY_MISSING) return t('credentials.orgkas.key-missing');
+    if (code === ORG_READERS_UNKNOWN) return t('credentials.orgkas.readers-unknown');
     return reason(code);
   };
 }

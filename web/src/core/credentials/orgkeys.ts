@@ -9,13 +9,16 @@
 //   newest epoch first; every other wrap is ignored. The newest is the one new versions are sealed under.
 // - `orgAuthorKey`: the signing key of the author of an organization's record - a reader of its key in its verified
 //   log (an active admin, an admin's agent that is not revoked, a device that holds it), else null.
+// - `ensureOrgKey`: the newest key, or the first epoch an active admin makes for an organization without one (the
+//   agent tool's `orgsubs.ensure_key`: wraps for every reader of the verified log, no record).
 // - `orgDeviceKeys`: the keys of a device that reads the organization's key in its verified log (the device of a
 //   login, mailbox check or screen of the organization's subscription), else null - never from the hub.
 // While the organization's log holds a platform device and no platform log is verified, none of them names a reader:
 // a decertified device would count as one (`excludedFor`, the rule `deviceKeys` keeps for the user's own key).
 import { b64uDecode } from '../encoding/b64u';
-import { unwrapKey } from '../crypto/wrap';
-import type { Secret } from '../crypto/secret';
+import { signWrap, unwrapKey, wrapKey } from '../crypto/wrap';
+import { Secret } from '../crypto/secret';
+import { HubError } from '../net/signedFetch';
 import { excludedFor } from '../log/platform';
 import { DEVICE } from '../log/state';
 import { checkCredWrap, CRED, credReaders, WRAP_KEYS } from '../log/wraps';
@@ -23,7 +26,7 @@ import type { VerifiedLog } from '../log/verify';
 import { isRecord } from '../registry';
 import type { StoreState } from '../store';
 import type { Store } from '../store/store';
-import type { RequestsContext } from '../requests/client';
+import { RequestError, type RequestsContext } from '../requests/client';
 
 /** A key of the organization's `cred` scope the user opens. */
 export interface OrgKey {
@@ -105,4 +108,49 @@ export async function orgKeys(context: RequestsContext, org: string): Promise<Or
     }
   }
   return [...found.values()].sort((a, b) => b.epoch - a.epoch);
+}
+
+/** The code of an organization whose key exists but has not reached the user yet (catch-up, 04-crypto.md §5.11). */
+export const ORG_KEY_MISSING = 'org_key_missing';
+
+/** The code of a first epoch that cannot be made here: the user is no active admin by the verified log, or the readers
+ *  cannot be told (`trusted`). */
+export const ORG_READERS_UNKNOWN = 'org_readers_unknown';
+
+/**
+ * The organization's newest key the user holds (`orgKeys`), or - for an organization that has none yet - its first
+ * epoch, made by this active admin as the agent tool's `orgsubs.ensure_key` makes it: a fresh key wrapped for every
+ * reader of the verified log (`credReaders` without the decertified platform devices, `trusted`), each wrap signed by
+ * the user, `POST /v1/orgs/{org}/credentials/rotate` with epoch 1 and no record. The key is then read back like every
+ * other (`orgKeys`, W1-W3 of the wrap). When another admin made the first epoch meanwhile (`version_conflict`), that
+ * epoch is read; one that has not reached the user yet is `ORG_KEY_MISSING`.
+ */
+export async function ensureOrgKey(context: RequestsContext, org: string): Promise<OrgKey> {
+  const held = await orgKeys(context, org);
+  if (held[0] !== undefined) return held[0];
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) throw new RequestError('unauthorized');
+  const verified = trusted(context.store, org);
+  if (verified === null) throw new RequestError(ORG_READERS_UNKNOWN);
+  const key = Secret.random();
+  const wraps: Record<string, unknown>[] = [];
+  for (const reader of [...readers(verified)].sort()) {
+    const principal = verified.log.state.principals.get(reader);
+    if (principal === undefined) throw new RequestError(ORG_READERS_UNKNOWN);
+    const slot = { scope: CRED, scope_id: org, epoch: 1, recipient: reader };
+    const wrap = await wrapKey(b64uDecode(principal.kem), slot, key);
+    const sig = await signWrap(identity.sig.privateKey, slot, wrap);
+    wraps.push({ scope: CRED, scope_id: org, epoch: 1, recipient_id: reader, wrap, sig });
+  }
+  try {
+    await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/credentials/rotate`, {
+      body: { epoch: 1, wraps, records: [] },
+    });
+  } catch (error) {
+    // another admin made the first epoch meanwhile: its wrap for the user is read below
+    if (!(error instanceof HubError) || error.code !== 'version_conflict') throw error;
+  }
+  const found = await orgKeys(context, org);
+  if (found[0] === undefined) throw new RequestError(ORG_KEY_MISSING);
+  return found[0];
 }

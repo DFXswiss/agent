@@ -147,6 +147,40 @@ describe("the organization's KAS login", () => {
   });
 });
 
+describe('an organization without a credential key yet', () => {
+  const store = (w: KasWorld) => {
+    show(w);
+    return (async () => {
+      fireEvent.click(await screen.findByTestId('orgkas.edit'));
+      fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: KAS.login } });
+      fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: KAS.password } });
+      fireEvent.click(screen.getByTestId('orgkas.form.save'));
+    })();
+  };
+
+  it('stores the first KAS login, making the first key epoch on the way', async () => {
+    const w = await kasWorld({ noKey: true });
+    await store(w);
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}`);
+    expect(w.kas.rotations).toHaveLength(1);
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('names the step that works when the key has not reached the admin yet', async () => {
+    const w = await kasWorld({ noKey: true });
+    w.kas.orgEpoch = 1;
+    await store(w);
+    const failed = await screen.findByTestId('orgkas.form.failed');
+    expect(failed).toHaveAttribute('data-code', 'org_key_missing');
+    expect(failed).toHaveTextContent('has not reached you yet');
+    expect(failed).toHaveTextContent('try again in a few minutes');
+    expect(failed.textContent).not.toContain(KAS.password);
+    // the form stays open with what the admin typed, the password masked
+    expect(screen.getByTestId('orgkas.form.password')).toHaveAttribute('type', 'password');
+    expect(w.kas.stored).toBeNull();
+  });
+});
+
 describe("the user's own KAS login from before", () => {
   it('says that it must be moved and moves it with one click, without losing it', async () => {
     const w = await kasWorld();

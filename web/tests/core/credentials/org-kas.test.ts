@@ -12,6 +12,8 @@ import {
   kasAdminOrgs,
   loadOrgKas,
   moveKasToOrg,
+  ORG_KEY_MISSING,
+  ORG_READERS_UNKNOWN,
   orgKasOn,
   putOrgKas,
   revealOrgKas,
@@ -20,7 +22,17 @@ import { HubError } from '../../../src/core/net/signedFetch';
 import { requestErrorCode } from '../../../src/core/requests/client';
 import { Secret } from '../../../src/core/crypto/secret';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
-import { KAS, kasWorld, ORG_RECORD_ID, OTHER_KAS, OWN_RECORD_ID, seedOrgKas } from './org-kas-hub';
+import { unwrapKey, verifyWrap } from '../../../src/core/crypto/wrap';
+import {
+  KAS,
+  kasWorld,
+  type KasWorld,
+  ORG_RECORD_ID,
+  orgWrap,
+  OTHER_KAS,
+  OWN_RECORD_ID,
+  seedOrgKas,
+} from './org-kas-hub';
 import type { Actor } from '../log/world';
 import { seed } from './world';
 
@@ -125,6 +137,82 @@ describe("an admin and the organization's KAS login", () => {
     expect(w.kas.stored).toBeNull();
     await deleteOrgKas(w.t.context, w.t.org);
     expect(await loadOrgKas(w.t.context, w.t.org)).toEqual({ status: 'none', org: w.t.org });
+  });
+});
+
+describe('an organization without a credential key yet', () => {
+  /** The key of the first epoch the user's browser made, opened from its wrap for `reader`. */
+  async function firstKey(w: KasWorld, reader: Actor): Promise<Secret> {
+    const wrap = w.kas.rotations[0]!.wraps.find((item) => item.recipient_id === reader.id)!;
+    const slot = { scope: 'cred', scope_id: w.t.org, epoch: 1, recipient: reader.id };
+    return unwrapKey(reader.identity.kem, slot, wrap.wrap as string);
+  }
+
+  it('gets its first epoch from the first store, wrapped for every reader of the log, and nothing is lost', async () => {
+    const w = await kasWorld({ noKey: true });
+    expect(await putOrgKas(w.t.context, w.t.org, KAS)).toBe(1);
+    expect(w.kas.rotations).toHaveLength(1);
+    const rotation = w.kas.rotations[0]!;
+    expect(rotation).toMatchObject({ epoch: 1, records: [] });
+    expect(rotation.wraps.map((wrap) => wrap.recipient_id).sort()).toEqual(
+      [w.t.me.id, w.cara.id, w.t.device.id].sort(),
+    );
+    // every wrap is signed by the user for its slot of epoch 1
+    for (const wrap of rotation.wraps) {
+      const slot = { scope: 'cred', scope_id: w.t.org, epoch: 1, recipient: wrap.recipient_id as string };
+      await verifyWrap(b64uDecode(w.t.me.identity.public().sig), slot, wrap.wrap as string, wrap.sig);
+    }
+    // the second admin opens the stored login with its own wrap
+    expect(await bodyOf(await firstKey(w, w.cara), w.kas.stored!.record, w.t.me)).toEqual(KAS);
+    expect((w.kas.stored!.record.header as Record<string, unknown>).epoch).toBe(1);
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login });
+  });
+
+  it('gets its first epoch from the first move, and the moved login opens for the second admin', async () => {
+    const w = await kasWorld({ noKey: true });
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    expect(await moveKasToOrg(w.t.context, w.t.org)).toBe(2);
+    expect(w.kas.rotations).toHaveLength(1);
+    expect(w.t.hub.records.has('kas')).toBe(false);
+    const header = w.kas.stored!.record.header as Record<string, unknown>;
+    expect(header).toMatchObject({ id: OWN_RECORD_ID, owner: w.t.org, epoch: 1, version: 2 });
+    expect(await bodyOf(await firstKey(w, w.cara), w.kas.stored!.record, w.t.me)).toEqual(KAS);
+  });
+
+  it('takes the first epoch another admin made meanwhile instead of its own', async () => {
+    const w = await kasWorld({ noKey: true });
+    const theirs = Secret.random();
+    // the second admin's rotation lands between the user's read of the wraps and its own rotation
+    w.kas.orgEpoch = 1;
+    let first = true;
+    w.t.client.on('GET /v1/wraps', () => {
+      const listed = first ? w.t.hub.wraps.filter((wrap) => wrap.scope_id !== w.t.org) : w.t.hub.wraps;
+      first = false;
+      return { wraps: listed };
+    });
+    w.t.hub.wraps.push(await orgWrap(w.t.org, w.t.me, theirs, w.cara));
+    expect(await putOrgKas(w.t.context, w.t.org, KAS)).toBe(1);
+    expect(w.kas.rotations).toEqual([]);
+    expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/credentials/rotate`)).toHaveLength(1);
+    expect(await bodyOf(theirs, w.kas.stored!.record, w.t.me)).toEqual(KAS);
+  });
+
+  it('names the catch-up gap when a key exists that has not reached the user, and stores nothing', async () => {
+    const w = await kasWorld({ noKey: true });
+    w.kas.orgEpoch = 1; // another admin's epoch, without a wrap for the user yet
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe(ORG_KEY_MISSING);
+    expect(requestErrorCode(await failure(moveKasToOrg(w.t.context, w.t.org)))).toBe(ORG_KEY_MISSING);
+    expect(w.kas.stored).toBeNull();
+    expect(w.t.hub.records.has('kas')).toBe(true);
+    expect(w.t.client.of(`PUT /v1/orgs/${w.t.org}/kas`)).toEqual([]);
+    expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/kas/move`)).toEqual([]);
+  });
+
+  it('makes no key for a member who is no admin', async () => {
+    const w = await kasWorld({ member: true, noKey: true });
+    expect(requestErrorCode(await failure(putOrgKas(w.t.context, w.t.org, KAS)))).toBe(ORG_READERS_UNKNOWN);
+    expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/credentials/rotate`)).toEqual([]);
   });
 });
 
