@@ -1,7 +1,8 @@
 # Pull request records in the Agent database
 
 This file is a concept.
-Nothing of it is built; where it says "today", it describes the built state it starts from.
+Only its tables, closed lists and storage are built (section "Shapes"); the rest is a concept.
+Where it says "today", it describes the built state it starts from.
 
 ## The order
 
@@ -331,6 +332,7 @@ These are the shapes the parts that build on them share; each part adds its sche
 - A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
 - A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
   The route names a repository by `owner/name`.
+- A change of a to-do (done, dropped, open again) and a new one name the organization and the task beside the to-do; a to-do of another task or organization is not found.
 - A page holds 50 rows and the cursor of the next one: the time and ID of the last record, the position of the last to-do of a task, the ID of the last to-do a pull request left.
 
 ## Order of the work

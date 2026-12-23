@@ -23,7 +23,7 @@
     ["dropped_by", "uuid"]
   ],
   "unique": [
-    "task_id, position"
+    "task_id, \"position\""
   ],
   "indexes": [
     "(record_id, record_position) WHERE (record_id IS NOT NULL)",
