@@ -203,7 +203,8 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 ### Decision
 
 1. **The hub decides per pull request before any reviewer is asked for.**
-   While the preferred model is in effect (`policy.in_effect`), a task none of whose accesses can start it - neither the task's organization holds a record of the program family's subscription nor the task owner an own record of the family, the reason `credential` of the reviewer's access walk (`agent_hub.agents.review_child.record_kinds`) - has the base's `review2_model` as the hub's one Review 2 decision for its pull requests.
+   While the preferred model is in effect (`policy.in_effect`), a task none of whose accesses can start it has the base's `review2_model` as the hub's one Review 2 decision for its pull requests.
+   Such a task is one whose organization holds no record of the program family's subscription and whose owner holds no own record of the family: the reason `credential` of the reviewer's access walk (`agent_hub.agents.review_child.record_kinds`).
    It is read live from the records (`agent_hub.agents.review2_fallback.NO_ACCESS`) and kept nowhere: the moment the organization or the owner holds such a record, the preferred model applies again without a change of code.
 2. **Every gate counts it.**
    `review2_fallback.models_of_pulls`, `for_pulls` and `for_pull`, which every gate of the amendment above reads, name the base's model for a pull request one of whose tasks cannot start the preferred model, beside the recorded fallbacks; so do the merge obligations for a link without a core pull request (`review2_fallback.models_of_tasks`).
