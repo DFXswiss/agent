@@ -318,26 +318,22 @@ def test_a_members_name_through_name_renames_keeps_and_is_unchanged(ops: Ops, co
     assert named(ops) == [(544, "device", None, None), (615, "member", None, None)]
 
 
-@pytest.mark.parametrize(
-    ("before", "numbers", "counts", "stored", "frames"),
-    [
-        (None, (614, 614), {"named": 1, "unchanged": 1}, 614, 0),  # the same number twice
-        (614, (615, 616), {"named": 2, "unchanged": 0}, 616, 1),  # a member's name, then two other numbers
-        (None, (614, 615), {"named": 2, "unchanged": 0}, 615, 1),  # a new tag, then another number
-    ],
-)
+TWICE: list[tuple[int | None, tuple[int, int], dict[str, int], int, int]] = [
+    # (a member's name before, the two numbers of the request, counts, the stored number, frames)
+    (None, (614, 614), {"named": 1, "unchanged": 1}, 614, 0),  # the same number twice
+    (614, (615, 616), {"named": 2, "unchanged": 0}, 616, 1),  # a member's name, then two other numbers
+    (None, (614, 615), {"named": 2, "unchanged": 0}, 615, 1),  # a new tag, then another number
+]
+
+
+@pytest.mark.parametrize("case", TWICE)
 def test_a_tag_twice_in_one_members_request(
-    ops: Ops,
-    core_org: CoreOrg,
-    before: int | None,
-    numbers: tuple[int, int],
-    counts: dict[str, int],
-    stored: int,
-    frames: int,
+    ops: Ops, core_org: CoreOrg, case: tuple[int | None, tuple[int, int], dict[str, int], int, int]
 ) -> None:
     """Review 1 of 4760e198, finding 1: the same tag twice in one member's request is decided item by item as `name`
     decides it (`_Plan`): the stored row is the last name, the counts and the audit rows `pr.named` follow each item,
     and a renamed link gets one frame."""
+    before, numbers, counts, stored, frames = case
     close(ops, scene(ops, core_org, unnamed=(614,)))
     user, wg = UUID(ops.scene.writer.id), UUID(ops.scene.wg)
     if before is not None:
