@@ -5537,6 +5537,25 @@
       "owner": "KOR-69"
     },
     {
+      "method": "PUT",
+      "path": "/v1/subscriptions/{id}/addresses",
+      "name": "subscription-addresses",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/subscription-addresses.request.json",
+      "response": "api/subscription-addresses.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "SUBSCRIPTION-ADDRESS"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/subscriptions",
       "name": "device-subscriptions-list",

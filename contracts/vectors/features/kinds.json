@@ -58,7 +58,6 @@
       "task.worklog",
       "sprint.profile",
       "rule.profile",
-      "subscription.address",
       "workvm.state"
     ],
     "off": [
@@ -92,7 +91,6 @@
       "whiteboard.delete",
       "whiteboard.edit",
       "whiteboard.entry",
-      "subscription.address",
       "workvm.state"
     ]
   }

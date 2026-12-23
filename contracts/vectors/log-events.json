@@ -4976,19 +4976,6 @@
           "task": "empty",
           "wg": "empty"
         },
-        "kind": "subscription.address",
-        "right": "org_member",
-        "scope": "org"
-      },
-      {
-        "authors": [
-          "user"
-        ],
-        "header": {
-          "ref": "set",
-          "task": "empty",
-          "wg": "empty"
-        },
         "kind": "milestone.profile",
         "right": "org_member",
         "scope": "org"

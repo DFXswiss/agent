@@ -1570,6 +1570,12 @@ class Estate:
                 " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
                 (self.transfer, self.org_subscription, writer.id, org, now),
             ),
+            # its address sealed for the org's members (ADR-1892 section 6b)
+            (
+                "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"
+                " VALUES (%s, %s, 1, %s, 'written', %s, %s)",
+                (self.org_subscription, org, "A" * 496, writer.id, now),
+            ),
             # a further mailbox of the writer and its release (KOR-74, ADR-099)
             (
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"

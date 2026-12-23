@@ -11,6 +11,7 @@
 | `GET /v1/subscriptions/{id}/limits` | `user`: the history of an own record's limits (`refusals.answer`, SUB-LIMITS) |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
+| `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses sealed for members (`addresses`, ADR-1892 §6b) |
 | `GET /v1/device/subscriptions?owner_id=` | `device_eligible`: the metadata of every subscription of the owner |
 | `GET /v1/device/subscriptions/{id}` | `device_eligible`: the device holds the owner's `CK` |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
@@ -79,7 +80,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
 from agent_hub.sessions.effects import Effects
-from agent_hub.subscriptions import hours, orgowned, refusals, store, summary, tokens, usage
+from agent_hub.subscriptions import addresses, hours, orgowned, refusals, store, summary, tokens, usage
 from agent_hub.urgency import store as urgency
 from agent_hub.workgroups.routes import path_id
 
@@ -182,6 +183,8 @@ async def get_subscriptions(context: Context, principal: CurrentPrincipal, *, sh
         return {
             "subscriptions": store.rows_for(connection, user, now),
             **usage.shared_rows(connection, user, now, platform, brief=shared == "brief"),
+            # the caller's records with their sealed addresses and where one is due (ADR-1892 section 6b)
+            "own_addresses": addresses.own_addresses(connection, user),
         }
 
     return await _encoded(await _in_transaction(context, work))
@@ -406,6 +409,36 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
     return {}
 
 
+class AddressBody(BaseModel):
+    """One address of `PUT /v1/subscriptions/{id}/addresses`: sealed for the members of `org_id` under the current
+    epoch of its scope key (04-crypto.md section 4.4d)."""
+
+    model_config = ConfigDict(extra="forbid")
+    org_id: Uuid
+    epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
+    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")]
+
+
+class AddressesBody(BaseModel):
+    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6b)."""
+
+    model_config = ConfigDict(extra="forbid")
+    addresses: list[AddressBody] = Field(min_length=1, max_length=addresses.MAX_WRITE)
+
+
+@router.put("/v1/subscriptions/{id}/addresses", auth="browser", right="user")
+async def put_subscription_addresses(
+    context: Context, principal: CurrentPrincipal, id: str, body: AddressesBody
+) -> dict[str, Any]:
+    """The addresses of a subscription record sealed for the members of its organizations (`addresses.write`, ADR-1892
+    section 6b): the owner's client for a person's own record, an active admin's client for a record of the
+    organization; every other caller `404 not_found`. Appends one row per address in one statement."""
+    user, record_id, now = user_id(principal), _path(id), context.clock()
+    items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
+    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, items, now))
+    return {"written": written}
+
+
 @router.get("/v1/device/subscriptions", auth="device", right="device_eligible", read_resource="device.subscriptions")
 async def list_device_subscriptions(
     context: Context, principal: ActiveDevice, *, owner_id: str | None = None
@@ -496,6 +529,10 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=KIND,
         )
+        if body.request_id is not None:
+            # Limit 1 of ADR-1892 section 6b: a login may name a new account, and the device holds no member key, so
+            # the stored addresses are cleared with the record's write; renewals and re-seals keep them
+            addresses.clear_for_login(connection, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now)
         return change
 
@@ -525,7 +562,9 @@ async def get_org_subscriptions(
     and which of them wait for an admin's login or check (`owner_requests`, the rule of the tile "Needs a decision",
     `summary.org_owner_keys`, so the page lists exactly the cases the tile counts): every active admin reads the same;
     anybody else `404 not_found`. With `records=sealed` also every subscription record sealed as stored (`records`,
-    `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an admin's client opens them in one request."""
+    `orgowned.org_sealed`, ADR-1892 amendment of 2026-12-23), so an admin's client opens them in one request, and
+    their addresses sealed for the members with the ones that are due (`addresses`, `addresses.org_addresses`, ADR-1892
+    section 6b), which that client then writes."""
     user, found, now = user_id(principal), path_id(org), context.clock()
     root = context.config.platform_root_key
     if records not in (None, "sealed"):
@@ -541,7 +580,14 @@ async def get_org_subscriptions(
         return {
             "subscriptions": rows,
             "program_records": program,
-            **({"records": orgowned.org_sealed(connection, found)} if sealed else {}),
+            **(
+                {
+                    "records": orgowned.org_sealed(connection, found),
+                    "addresses": addresses.org_addresses(connection, found),
+                }
+                if sealed
+                else {}
+            ),
             "rotation_due": due,
             "owner_requests": {"count": len(asking), "subscriptions": asking},
         }
