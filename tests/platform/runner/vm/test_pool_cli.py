@@ -90,6 +90,21 @@ def test_status_while_a_test_holds_the_pool_empty(status: Any) -> None:
     assert out.splitlines()[0] == "runner.pool size=0 ready=0 golden=none refill=disabled warm=unknown"
 
 
+def test_status_before_the_hubs_first_decisions(status: Any) -> None:
+    """Before the daemon kept the hub's first decisions (ADR-820) the command still answers, as `doctor status`: it
+    names the missing decision, keeps no pool and counts no slots in a size of the device's own; no hub is asked."""
+    decided.install(base=None)  # no first device state: the autouse fixture's decisions are dropped for this test
+    status.exists["value"] = False
+    code, out, err = status()
+    assert (code, err) == (0, "")
+    assert out.splitlines() == [
+        "runner.pool.decisions missing=decisions",
+        "runner.pool size=0 ready=0 golden=none refill=disabled warm=unknown",
+        "runner.capacity budget_mib=61440 used_mib=0 slots_total=unknown slots_free=unknown pool_ready=0"
+        " capacity_low=no",
+    ]
+
+
 def test_status_while_the_hubs_switch_is_off(status: Any) -> None:
     """ADR-1824: the daemon applied the switch `warm_vm_pool` off; the device keeps no warm VM and fills none."""
     sql(status.dsn, "INSERT INTO runner.sync_state (key, value) VALUES ('warm_pool', 'off')")

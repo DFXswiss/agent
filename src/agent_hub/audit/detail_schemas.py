@@ -4506,6 +4506,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "rerun_pending",
                         "turn_open",
                         "no_change_yet",
+                        "merge_unknown",
                     ],
                 }
             ],

@@ -98,6 +98,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   failed read; ADR-1417, addendum "Every silent wait names its reason").
   A head that adds nothing to its base waits in `observe` with the reason `no_change_yet` (ADR-1417, addendum of
   2026-12-22).
+  The reason `merge_unknown` names a wait without a review job while GitHub's merge state of the head is not current,
+  for at most 15 minutes, after which the session merges the base (ADR-1417, addendum of 2026-12-23).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last
   row `closed` once it is merged or closed (ADR-1417, addendum "Every open pull request").
 - The task row carries `modes` (the modes that are on; absent without), so the task list, the situation view and

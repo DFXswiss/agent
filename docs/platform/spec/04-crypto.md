@@ -267,6 +267,8 @@ their vectors: [key model](../key-model.md)** (§11).
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-key")`: the HMAC key of the conflict key of a linked pull request (§4.11b)
 - Name: `k_notice` **(new, ADR-608)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b)
+- Name: `k_placement` **(new, ML-20)**
+  - Definition: `HKDF(ikm=WK_e, info=P‖"ci-placement")`: the AES-256-GCM key of the order and the result of a CI check placed on another device (§4.11e)
 - Name: `k_monitor` **(new, ADR-940 P2)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"monitor")`: the AES-256-GCM key of a monitor's sealed check versions, run results and states (§4.11d)
 - Name: `k_head` **(new, ADR-695)**
@@ -1025,6 +1027,33 @@ Like the conflict key the format is runner-only and has no reference in `agent_h
 The hub reads only the plain head - the prefix and the epoch - of the current check version and of the newest
 successful run's state (`agent_hub.monitor.keys`), to place the monitor's session only on a device that holds those
 epochs (a device assigned later holds only the epochs from its assignment on); it never opens a part.
+
+### 4.11e Sealed order and result of a placed CI check **(new, ML-20)**
+
+A CI check whose controller's device has no room runs on another device of the pull request's workgroup that the hub
+chose (spec 16 §18.1a, `agent_runner.ci.placed`).
+The controller's device seals the order, the device the check runs on opens it and seals the result, and the
+controller's device opens the result; the hub stores both and opens neither:
+
+- `k_placement = HKDF(WK_e, info=P‖"ci-placement")`;
+- `sealed = b64u("cip1"‖epoch (4 bytes, big endian)‖nonce12‖AES-256-GCM(k_placement, canonical JSON, AAD))` with
+  `AAD = P‖"ci-placement\0"‖kind‖"\0"‖wg_id‖"\0"‖epoch‖"\0"‖ref` (epoch in decimal; `kind` `order` with the ticket as
+  `ref`, `result` with the placement's ID as `ref`), so an order never opens as a result and a result opens only for
+  its placement;
+- the order `{"key", "nonce", "owner", "check", "head", "url"}`: the check's key, the run nonce, its owner (organization, workgroup, task,
+  session), the check of `.agent/ci.json` (name, command, directory, cores, time limit), the head (repository, number,
+  SHA, base) and the head's download link at GitHub - a codeload link that carries GitHub's own short-lived grant for
+  that one archive; never a token of the controller;
+- the ticket the hub keys the placement by is the first 32 hex digits of the SHA-256 of the check's key, a zero byte and
+  the run nonce of that run of the check (the order names both); the device the check runs on refuses an order whose
+  key and nonce do not give the ticket it was listed with, or whose owner names another workgroup;
+- the result: state, reason, exit code, times, the summary counts, the log reference and the masked failure tail of a
+  red check (ADR-080), the VM and job IDs.
+
+Refused: a text that is no such form, a key the device does not hold, or a binding that does not fit
+(`sealed_invalid`, `key_missing`).
+Like the monitor's parts the format is runner-only and has no reference in `agent_hub/crypto`; the hub bounds the order
+to 16 KiB and the result to 32 KiB, so it can never hold code (E-67).
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
@@ -2292,6 +2321,13 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The check script with its salt (`hub.monitor_check`, with the SHA-256 of the sealed bytes and the size of the script), the result of a run (hits with key, text and data, the note) and the state the check keeps (`hub.monitor_run`) are sealed under the workgroup key on the device; the hub stores the sealed bytes and never opens them
   - Plain head of the sealed parts: the hub reads only the key epoch of the current check version and of the newest successful run's state (§4.11d).
   - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`), the notices to the owner's hosted orchestrator and when they are delivered, the restart of a failed monitor session and the dead-man alert to the owner's Telegram chats (ADR-1495)
+- Data: Placed CI checks (ML-20; `hub.ci_placement`): the controller's device, the device the check runs on and the
+  devices that refused its VM, the session, workgroup and key epoch, the cores, the ticket (a digest of the check's
+  key and the run's nonce), the state, the reason of a check that went back or was lost, the controller's cancel and the times.
+  The order (head, check, owner, download link) and the result are sealed under the workgroup key (§4.11e); the hub
+  stores them and never opens them
+  - Purpose: placing the check on a device with room, the device's desired state, the occupancy of the devices, the
+    acceptance figure of ML-20
 - Data: Milestones (ADR-1049; `hub.milestone`, `hub.milestone_pr`, `hub.milestone_task`, `hub.milestone_item`, `hub.milestone_transition`): IDs, organization, workgroup, responsible person, target day, time and zone, the computed due time, the IDs of linked tasks and of linked pull-request link rows, checklist positions, who ticked an item and when, every state and its reason codes.
   Title, goal and item texts stay sealed (`milestone.profile`, `milestone.item`)
   - Purpose: the state of a milestone (open, at risk, overdue, reached) computed once by the hub, its figures and its notifications to the responsible person

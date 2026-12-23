@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-room-post.response.json",
+  "title": "POST /v1/device/ci-placements/room response",
+  "description": "Whether an eligible device has room now (agent_hub.ciplace.store.room); decides and writes nothing.",
+  "type": "object",
+  "properties": {
+    "room": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "room"
+  ],
+  "additionalProperties": false
+}

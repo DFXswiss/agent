@@ -17,9 +17,11 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
 
 ### WP-00  Foundation: the `decisions` of the desired state, and the device settings that become its fields
 - items: MI-01, MI-03, MI-04, MI-05, MI-06, MI-07, MI-08, MI-10
-- files: `src/agent_runner/cli.py`, `src/agent_runner/config.py`, `src/agent_runner/decisions/__init__.py` (new), `src/agent_runner/decisions/reconcile.py` (new), `src/agent_runner/lifecycle.py`, `src/agent_runner/login/profile.py`, `src/agent_runner/doctor/cli.py`, `src/agent_runner/selfcheck/check.py`, `src/agent_runner/sync/ws.py` (the runner version), `src/agent_runner/vm/pool.py`,
+- files: `src/agent_runner/cli.py`, `src/agent_runner/config.py`, `src/agent_runner/decisions/__init__.py` (new), `src/agent_runner/decisions/reconcile.py` (new), `src/agent_runner/lifecycle.py`, `src/agent_runner/login/profile.py`, `src/agent_runner/doctor/cli.py`, `src/agent_runner/selfcheck/check.py`, `src/agent_runner/runner_raises/ADR-820.json` (the raise),
+  `src/agent_runner/vm/pool.py`,
   `src/agent_runner/vm/lifecycle.py`, `src/agent_runner/vm/cli_pool.py`,
-  `src/agent_runner/subagents/controller.py`, `src/agent_runner/subagents/turns.py`, `src/agent_runner/enroll/org.py`, `src/agent_runner/enroll/platform.py`, `src/agent_hub/device/state.py`, `src/agent_hub/device/decisions.py` (new), `src/agent_hub/device/enroll.py`, `src/agent_hub/device/runner_version.py`, `src/agent_hub/platform/routes.py` (the two routes), `src/agent_hub/registry.py`,
+  `src/agent_runner/subagents/controller.py`, `src/agent_runner/subagents/turns.py`, `src/agent_runner/enroll/org.py`, `src/agent_runner/enroll/platform.py`, `src/agent_hub/device/state.py`, `src/agent_hub/device/decisions.py` (new), `src/agent_hub/device/enroll.py`, `src/agent_hub/device/runner_version.py`, `src/agent_hub/runner_raises/ADR-820.json`,
+  `src/agent_hub/platform/routes.py` (the two routes), `src/agent_hub/registry.py`,
   `src/agent_hub/sessions/device_state.py`, `src/agent_hub/operations/register.py`,
   `src/agent_hub/audit/actions.py`, `src/agent_hub/audit/detail_schemas.py`, `src/agent_hub/backup/tables.py`, `src/agent_hub/storage/bounds.py`, `src/agent_hub/storage/history.py`, `src/agent_hub/outbox/bodies.py` (`runner.alert` `names`), one call in `src/agent_hub/outbox/handlers_audit.py` (WP-12's file, edited before it:
   the carry of a former operator root), `contracts/api/device-state.response.json`,

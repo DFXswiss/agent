@@ -143,8 +143,7 @@ Home: `~/.local/share/agent-runner` (0700).
 
 1. As the runner account, export the configuration and enroll the device
    ([device-certification.md](device-certification.md)).
-2. Build the golden image ([golden-image-release.md](golden-image-release.md)).
-3. Install the service from an **administrator account** (the runner account has no `sudo`), with the runner's
+2. Install the service from an **administrator account** (the runner account has no `sudo`), with the runner's
    settings and nothing else of the administrator's environment, naming the runner account:
 
    ```sh
@@ -204,7 +203,12 @@ Home: `~/.local/share/agent-runner` (0700).
    (`sudo launchctl bootout system/swiss.dfx.agent-runner`, `sudo launchctl disable system/swiss.dfx.agent-runner`;
    the disable survives a restart); after the enrollment `sudo launchctl enable system/swiss.dfx.agent-runner` and
    run the install command again.
-4. Check as the runner account, with the runner's settings and the `PATH` of step 3 (Lima and PostgreSQL are
+3. Build the golden image ([golden-image-release.md](golden-image-release.md)) once the daemon received its first
+   device state: the golden has the hub's `decisions.vm_size` (ADR-820), which the daemon keeps in its home
+   (`decisions.json`) after its first device state of the active device; before it `agent-runner image build` refuses
+   with `decision_missing decisions` and builds nothing, and `agent-runner pool status` names the missing decision.
+   Until the golden is ready the hub places no VM on the device (`doctor`: `golden`).
+4. Check as the runner account, with the runner's settings and the `PATH` of step 2 (Lima and PostgreSQL are
    looked up there; the `login_cli` and `hardware_only` checks read the `PATH`, `hardware_only` also the settings,
    from the installed plist itself):
    `PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin <venv>/bin/agent-runner status` (identity,
@@ -268,16 +272,16 @@ device that had `off` (so such a platform device does not get root in its guests
 the update, ADR-465 section 6) - with an audit row `device.decision` with the device as actor (in the organisation's
 audit for an organisation's device).
 The hub's job `device.decision_carry` writes it within about 30 s of the
-runner's first start on version 18, and the device takes it at once; until then the kind default applies, so a platform
+runner's first start on version 19, and the device takes it at once; until then the kind default applies, so a platform
 device that must stay without root should have no session VM started in those seconds (drain it before the update,
 platform-release.md section 2.2).
 A value equal to the kind default (`off` on an organisation's device, `on` on a
 platform device) writes nothing.
 The hub takes a decision of one device only from a
-runner of version 18 or later: for an older runner, which keeps its own former settings, both routes answer
+runner of version 19 or later: for an older runner, which keeps its own former settings, both routes answer
 `409 decision_ignored` until the device is updated.
-Until every device runs 18 (the hub's minimum runner version
-then rises to 18), an operator sets a platform or kind default only to the former runner default; any other value is
+Until every device runs 19 (the hub's minimum runner version
+then rises to 19), an operator sets a platform or kind default only to the former runner default; any other value is
 `409 decision_ignored`, since the older runners would keep their former one.
 From then on only the hub decides:
 the admin switches it off with the route above, and a later report changes nothing.
@@ -516,7 +520,7 @@ lose model access.
    Then, as the runner account, update the checkout to the release of precondition 3 and install it
    again in `<venv>` (`pip install -e ".[platform]"`, §1).
    Then install the service again with the kept settings only
-   (§3 step 3; the plist is rewritten and the daemon is bootstrapped again).
+   (§3 step 2; the plist is rewritten and the daemon is bootstrapped again).
    The suspended sessions continue on the central relay with their next prompt or a conflict notice of their pull request, as step 4 of "After a power cut" in section 5 says: a new main session restored from the task's newest checkpoint where the guest reported the old one `agent_exited`.
    A due run of the task's monitor starts one as well while the mode `monitor` is on (ADR-940 section 3), unless a person stopped the session or the monitor itself had started it.
    Their guests have a boot key by precondition 5.

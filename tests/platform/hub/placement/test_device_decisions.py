@@ -49,7 +49,7 @@ def test_an_operator_sets_a_decision_per_platform_kind_and_device(
     world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every scope as it works once the minimum runner version is `DECISIONS_VERSION` (until then a default other than
-    the former runner default is refused, `test_a_decision_runners_below_8_would_ignore_is_refused`)."""
+    the former runner default is refused, `test_a_decision_runners_below_19_would_ignore_is_refused`)."""
     monkeypatch.setattr(runner_version, "MINIMUM", runner_version.DECISIONS_VERSION)
     desk = _scene(world)
     device, operator = desk.scene.device, desk.scene.writer
@@ -163,14 +163,14 @@ def _ignored(pointer: str) -> dict[str, Any]:
     return {"error": "decision_ignored", "detail": {"pointers": [pointer]}}
 
 
-def test_a_decision_runners_below_8_would_ignore_is_refused(
+def test_a_decision_runners_below_19_would_ignore_is_refused(
     world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A runner before `DECISIONS_VERSION` ignores `decisions` and keeps its former defaults; the minimum runner version
     stays 6 (Review 1 of #1966). Both routes refuse a decision of such a device (`409 decision_ignored`, the pointer of
     the device), and `PUT /v1/platform/decisions` refuses a platform or kind default other than the former runner
     default (pointer `/value`) - the former default itself and the withdrawal of a kind default pass, a value outside
-    its form is still `400`; nothing is written for a refusal. Once the minimum is 13 the default passes."""
+    its form is still `400`; nothing is written for a refusal. Once the minimum is 19 the default passes."""
     assert runner_version.MINIMUM < runner_version.DECISIONS_VERSION
     desk = _scene(world)
     scene = desk.scene

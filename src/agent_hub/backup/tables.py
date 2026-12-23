@@ -410,6 +410,9 @@ RULES: tuple[TableRule, ...] = (
     # the attempts of the org's placed test runs (ADR-1776, migration 20261219103000_run_placement): metadata only (IDs,
     # devices, size, states, times), never deleted; after work_start, session, task and device (foreign keys)
     TableRule("run_placement", SESSION_ROWS),
+    # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
+    # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
+    TableRule("ci_placement", SESSION_ROWS),
     # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),

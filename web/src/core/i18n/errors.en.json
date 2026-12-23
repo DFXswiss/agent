@@ -176,8 +176,8 @@
   },
   "decision_ignored": {
     "title": "The device would ignore this setting",
-    "body": "Devices whose runner is older than version 18 keep their own former settings, so this setting would not take effect there. Nothing was changed.",
-    "action": "Update the device's runner first; a default other than the former one can be set once every device runs version 18."
+    "body": "Devices whose runner is older than version 19 keep their own former settings, so this setting would not take effect there. Nothing was changed.",
+    "action": "Update the device's runner first; a default other than the former one can be set once every device runs version 19."
   },
   "decision_missing": {
     "title": "Waiting for the platform's decision",
