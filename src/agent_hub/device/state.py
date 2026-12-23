@@ -40,6 +40,7 @@ import psycopg
 from agent_hub.config import HubConfig
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device import decisions
+from agent_hub.device import row as device_row
 from agent_hub.device.access import DeviceView, device_view
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
 
@@ -171,7 +172,13 @@ def pending_state(now: datetime) -> dict[str, Any]:
 
 
 def active_state(connection: Connection, device: UUID, config: HubConfig, now: datetime) -> dict[str, Any]:
-    """The desired state of an active device (module docstring)."""
+    """The desired state of an active device (module docstring). The device's own row is read once and kept for every
+    section (`agent_hub.device.row`: about twelve probes of it per request before, #2290)."""
+    with device_row.kept(device_row.read(connection, device)):
+        return _active_state(connection, device, config, now)
+
+
+def _active_state(connection: Connection, device: UUID, config: HubConfig, now: datetime) -> dict[str, Any]:
     view = device_view(connection, device, config.platform_root_key)
     answer: dict[str, Any] = {
         "state": "active",
