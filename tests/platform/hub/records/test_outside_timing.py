@@ -25,6 +25,7 @@ import pytest
 
 from agent_hub.http import timing
 from agent_hub.operations import limits
+from agent_hub.records import outside, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
@@ -167,10 +168,12 @@ def _findings(reader: Any, org: object, first: dict[str, Any]) -> float:
 
 def _reads_the_list(figures: timing.Timings) -> None:
     """The findings of an outside record read its row's name (`store.OUTSIDE_NAMES`) and the organization's list
-    (`outside.LISTED`), not `store.COORDINATED`: both statements are among those `_report` holds to the bound."""
-    shapes = [kept.shape.text for kept in figures.snapshot().statements if kept.owner == FINDINGS]
-    assert any("pull_record_pull" in text for text in shapes), shapes
-    assert any("core_repo" in text for text in shapes), shapes
+    (`outside.LISTED`), not `store.COORDINATED`, compared by the hub's shape digest of each statement
+    (`timing.shape_of`): both are among the statements `_report` holds to the bound, and `store.COORDINATED` is not."""
+    digests = {kept.shape.digest for kept in figures.snapshot().statements if kept.owner == FINDINGS}
+    assert timing.shape_of(store.OUTSIDE_NAMES).digest in digests, digests
+    assert timing.shape_of(outside.LISTED).digest in digests, digests
+    assert timing.shape_of(store.COORDINATED).digest not in digests, digests
 
 
 def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
