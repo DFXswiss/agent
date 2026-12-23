@@ -224,7 +224,11 @@
 # cancel; metrics_stalled: three rounds in a row cut after 60 s; log lines
 # runner.alert metrics_stuck / metrics_restart name where the round waited).
 # A restart for a new class of the device (reason vm_class, the hub named another
-# class: runner.vm_class changed) is planned and raises no alert.
+# class: runner.vm_class changed) or for new decisions of the hub (reason
+# decisions, runner.decisions changed) is planned and raises no alert, until
+# three planned restarts came within an hour (the bound of the self-restarts,
+# selfcheck RESTARTS_PER_HOUR): then a flapping decision restarts the runner in
+# a loop and the alert fires.
 #
 # agent-runner-agent-start-timeout (warning, 0m). A session start ended
 # because its agent made no progress (no CPU time) or took longer than the
@@ -1599,18 +1603,23 @@ groups:
             runner log lines runner.alert metrics_stalled, metrics_stuck and
             metrics_restart name where the round waited. A restart for a new
             class of the device (reason vm_class: a platform operator set
-            another class, runner.vm_class changed) is planned and is left
-            out.
+            another class, runner.vm_class changed) or for new decisions of
+            the hub (reason decisions: runner.decisions changed) is planned
+            and is left out, until three of them came within an hour: the
+            bound of the self-restarts is reached and a flapping decision
+            restarts the runner in a loop.
         data:
           - refId: A
-            relativeTimeRange: { from: 900, to: 0 }
+            relativeTimeRange: { from: 3600, to: 0 }
             datasourceUid: prometheus
             model:
               refId: A
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 sum by (server) (increase(agent_runner_device_self_check_failures_total[15m]))
-                + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m]))
+                + sum by (server) (increase(agent_runner_device_self_restarts_total{reason!~"vm_class|decisions"}[15m]))
+                + (clamp_min(sum by (server) (increase(agent_runner_device_self_restarts_total{reason=~"vm_class|decisions"}[1h])) - 2.5, 0)
+                or 0 * sum by (server) (increase(agent_runner_device_self_restarts_total{reason!~"vm_class|decisions"}[15m])))
               instant: true
               range: false
               intervalMs: 1000

@@ -360,6 +360,13 @@ every write the hub sends through the clients of its exits is matched in memory 
 `webhooks.relay` hands on after it, and the textfile shows how long each family's echo takes and how often it is late
 or missing. Off, nothing is recorded and no line is written. It switches no read off and feeds no decision; no route
 and no statement is behind it."""
+PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
+"""The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
+`agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
+a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted -
+and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
+day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
+stay. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -417,6 +424,7 @@ FEATURES = (
     GITHUB_WRITE_ECHO,
     GITHUB_DELIVERY_REDELIVERY,
     GITHUB_OWNER_HOOK_LEDGER,
+    PR_OUTCOMES_COMPARE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

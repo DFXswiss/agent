@@ -6,6 +6,7 @@
 // security page; the settings are the account entry of the header on every width (ADR-765). An item's count shows in the
 // sheet (no dot on More, as the design's bar has none; a screen reader hears "New messages" on More). Shown only with an
 // active org (signed in).
+import '../../core/i18n/lazy/home';
 import { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { useStore } from '../hooks/useStore';

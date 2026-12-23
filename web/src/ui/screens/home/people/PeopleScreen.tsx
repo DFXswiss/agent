@@ -7,6 +7,7 @@
 // request. A row is the row of the start page (`PersonRow`): it opens the person's agents. While the start page of net
 // free is on its introduction names the other organizations with open tasks, as the start page's view by person did
 // (`PeopleElsewhere`), each a link to this sub-page there.
+import '../../../../core/i18n/lazy/home';
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { loadPeople } from '../../../../core/agents/people';
