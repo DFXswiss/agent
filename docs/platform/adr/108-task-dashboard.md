@@ -77,9 +77,10 @@ The filters `state`, `status`, `urgency`, `overview`, `situation` and `work_stat
 
 **What is not kept, and what it does instead:** A request with `assignee`, `topic`, `mine=1`, `query` or `group` is answered by the present read of section 1 (the statement of [V67](../hub-call-inventory/V67.md)), unchanged.
 That read stays a violation at 100,000 tasks and is not hidden: the inventory names its cells.
-The second part keeps the counts per person and per topic as further keys (`assignee`, `topic`, `mine`).
-The third part decides the trees of the query language ([ADR-906](906-work-management.md) section 6, also the ranges over number, creation and last activity of WM-25a): a tree cannot be kept, so its count becomes an indexed bounded read whose answer says when it stopped at its bound - an answer that needs a field of the contract and a decision of the owner, never a silently smaller number.
-`people=1` keeps its own statement (`agent_hub.tasks.people`), beside the kept counts.
+The second part keeps the counts per person and per topic as further keys (`assignee`, `topic`, `mine`) and answers `people=1` from them; decided on 2026-12-23 as a pull request of its own after this one.
+The third part decides the trees of the query language ([ADR-906](906-work-management.md) section 6, also the ranges over number, creation and last activity of WM-25a): a tree cannot be kept, so its count becomes an indexed bounded read whose answer says truthfully when it stopped at its bound, in a new field of the contract.
+Decided on 2026-12-23 as proposed, to be designed in a pull request of its own later: the web client then says in words that a count stopped at its bound and never shows the partial number as the whole.
+Until the second part, `people=1` keeps its own statement (`agent_hub.tasks.people`), beside the kept counts.
 
 **How the counts are kept:** Not in the writing transaction: every writer of an attention record takes the global audit lock before the record (`agent_hub.attention.store`), while a writer of a task locks the task row first and the audit lock later (`agent_hub.sessions.taskstate`).
 A counter row written by both halves of a task's key would either count a key from two snapshots that never existed together, or need a lock that both halves take and so a new cycle with the audit lock.
