@@ -2571,6 +2571,8 @@ wipe never changes the identity (legacy rule).
   - Notes: the same runner migration adds `remote_child.retry_of` uuid NULL: for the hub's next attempt of a child a device refused for capacity, the first child of the chain, the session ID the parent holds.
   - Notes: `held_holder` text NULL (runner migration `20261223180457_session_held_holder`, ADR-1882 amendment): the holder of the session's credential - `entry:<name>`, `owner:<owner ID>` or `owner:<owner ID>:<record ID>`, `relay` -, never a secret.
   - Notes: `held_holder` is written once a delivery succeeded and, while the value is empty, also before a delivery; it is empty only when the guest provably holds nothing, and NULL when it is unknown (a session provisioned before the migration).
+  - Notes: `held_access` text NULL (runner migration `20261223201504_session_held_access`, ADR-1882 amendment): the access kind of the credential `held_holder` names, written in the same statement (`model.access.keep_held`).
+  - Notes: `held_access` is NULL while the kind is not known: before a subagent's in-place switch of the kind of the same holder is confirmed, for an unknown or empty holder, and for a session provisioned before the migration.
 - Table: `session_question_rule` (ADR-2194, runner migration `20261223111312_session_question_rule`)
   - Columns: `session_id` uuid PK, `reasons` jsonb NULL (CHECK an array), `pending` jsonb NULL (CHECK an object `{reasons}`), `updated_at` timestamptz default `now()`
   - Notes: per main session of this device, the reasons of the hub's question rule of the newest start the guest accepted (`question_rule` of the device state), or NULL when that start handed none.

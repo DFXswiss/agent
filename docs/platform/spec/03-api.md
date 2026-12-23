@@ -4845,6 +4845,7 @@ A refused client waits the
   - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
 - Frame: `pulls`
   - Data: `{org_id}`: the hub's pull reader wrote a change of the stored pull requests of the organization's core repositories, their checks, reviews, branches or reader state (ADR-1137 sections 3 and 7), to the browsers of the organization; content-free, the client reads the pull requests again
+    The registration of a review record (check H3f of `POST /v1/device/operations`) sends it as well, after its commit, while the switch `records_decide` is on and the record changed the pull request's review columns (`agent_hub.operations.review_records`).
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup.
@@ -6373,9 +6374,15 @@ An accepted one with a record stores the record and its findings in the acceptin
 classes) and answers `review_record:{accepted:true}`; nothing compares it with a review comment (contract change
 `PULL-RECORDS-NO-COMPARISON`), and the retired columns `hub.core_pull.record_agreed` and `record_differed` keep their
 values unwritten.
-It writes nothing else, whatever the switch `records_decide` says: no row of `hub.core_review` and no review column of
-`hub.core_pull`, which the review comment alone keeps writing; the step in which the record decides is a change of its
-own.
+While the switch `records_decide` is on, the record decides in the same transaction, right after it is stored
+(`agent_hub.records.store.decide_review`, only in a listed coordinated repository): it writes the row of
+`hub.core_review` with the record as its source and the review columns of `hub.core_pull` from the review records of
+the current head with their change rows (`agent_hub.pulls.records.write_reviews`), records for a clean Review 1 the
+dispatch of the head's light checks as the flow's intent (only while `hub_pr_orchestration` is on and the repository
+has a release chain), and the frame `pulls` of the organization goes out after the
+commit when the review columns changed; the reader then sets nothing from a parsed review comment.
+Off, the record writes no row of `hub.core_review` and no review column of `hub.core_pull`, which the review comment
+alone keeps writing.
 The audit row of the decision keeps what H3f decided (detail `review_record`: `accepted` or the reason; absent when it
 decided nothing, also when an earlier check refused with the same code), and a repetition answers exactly that, read
 with the audit row the repetition reads anyway.

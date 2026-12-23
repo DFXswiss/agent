@@ -70,7 +70,7 @@ Reads (`PAGE` rows a page, keyset pagination)
   its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and
   reads no range for another organization: two statements, an empty answer in one.
 
-Review records (switch `pull_records`)
+Review records (switch `pull_records`; while `records_decide` is off the review comment decides)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
 - Nothing compares a review record with a review comment (docs/platform/pull-request-records.md, "The one
   activation": one hard switch, no comparison phase). The columns `core_pull.record_agreed` and `record_differed` of
