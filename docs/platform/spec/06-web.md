@@ -379,7 +379,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the refusals and limits of one own subscription, reached from its third level on the full list: every limit the hub made of it, newest first, with what ended it, 50 at a time with "Load more", search and the filters kind and state (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS, ADR-796)
   - Right: user
 - Route: `/subscriptions/usage`
-  - Screen: who used how much of the user's subscriptions: the figures of the people and the ten people who consumed most, the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103)
+  - Screen: who used how much of the user's subscriptions: the figures of the people and the eight people who consumed most (`PEOPLE_SHOWN`, C2), the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103)
   - Right: user
 - Route: `/subscriptions/usage/people`
   - Screen: its full list: every person of the period with search and order (§4.0, ADR-796)
@@ -1249,7 +1249,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     For a chosen
     span the provider measures no quota: the sentence says the people are ordered by tokens and the bar is the share of
     all tokens.
-    Then the ten people who consumed most, in the hub's order, one row each (`subusage.people.person`): the
+    Then the eight people who consumed most, in the hub's order, one row each (`subusage.people.person`;
+    `PEOPLE_SHOWN` of `UsageOverview.tsx`: with ten rows of long display names the volume gate measured the page
+    1 390 px high on the desktop, over C2 of §12.3c): the
     name (oneself "you", a colleague by the member names of the user's organizations, an agent as its own row "Agent
     of …"), the bar with its value as text (`role="meter"`, its percentage beside it), "≈ 60 % of one subscription"
     (a dash without a measured window), and quieter the tokens and sessions.
