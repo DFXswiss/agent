@@ -417,6 +417,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
+        # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row
+        "ci_placement": (
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("target_id", "state", "cancel"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
         # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
         "session": (
