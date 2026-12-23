@@ -53,7 +53,6 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
     _DEVICES,
     _PRESENCE,
     _SESSION_VALUES,
-    _SESSIONS,
     _TASK_VALUES,
     _TASKS,
     DEVICES,
@@ -73,6 +72,17 @@ REASON = "model_access_unavailable"
 """The failure the stored login continues (`agent_hub.sessions.model_retry`)."""
 _FAILED_SESSION = "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = %s"
 _FAILED_TASK = "UPDATE hub.task SET state = 'failed', state_reason = %s WHERE id = %s"
+_COPIED_SESSIONS = """
+WITH t AS (SELECT array_agg(id) AS a FROM hub.task WHERE id <> %(task)s AND id <> ALL(%(measured)s::uuid[])),
+  d AS (SELECT array_agg(id) AS a FROM hub.device)
+INSERT INTO hub.session (<columns>)
+SELECT <values>
+FROM hub.session x, t, d, generate_series(1, %(count)s) i
+WHERE x.id = %(session)s
+"""
+"""`_SESSIONS` of `test_runner_version_timing` (the copies of the template session, `_SESSION_VALUES`), but never on a
+task the scene measures (`measured`): those keep exactly the main session their start made, so each scene's counts of
+their sessions (the next attempts, the taken-back starts, the placed sessions) count what the measured calls did."""
 
 
 def candidates(desk: Desk, owner: psycopg.Connection[Any]) -> list[tuple[str, str]]:
@@ -81,7 +91,8 @@ def candidates(desk: Desk, owner: psycopg.Connection[Any]) -> list[tuple[str, st
     whose transitions the device it was really given reports (a scene whose first device already runs sessions gets it
     placed on the other one), the `TRIES` tasks the scene measures (started while only the scene's two devices are
     there, so their creation is no call of the volume), then the bulk copies of `_estate` through the test's own
-    connection `owner`, never the hub's timed pool; the measured tasks and their main sessions."""
+    connection `owner`, never the hub's timed pool, whose copied sessions never land on a measured task
+    (`_COPIED_SESSIONS`); the measured tasks and their main sessions."""
     scene = desk.scene
     desk.online(scene.device)
     desk.online(scene.other_device)
@@ -91,12 +102,18 @@ def candidates(desk: Desk, owner: psycopg.Connection[Any]) -> list[tuple[str, st
     device = next(actor for actor in (scene.device, scene.other_device) if actor.id == given)
     desk.walk(session, "vm_assigning", "prompt_delivering", "working", "idle", device=device)
     measured_tasks = [desk.started() for _ in range(TRIES)]
-    values: dict[str, Any] = {"device": scene.device.id, "task": task, "session": session, "now": desk.hub.clock()}
+    values: dict[str, Any] = {
+        "device": scene.device.id,
+        "task": task,
+        "session": session,
+        "now": desk.hub.clock(),
+        "measured": [measured_task for measured_task, _session in measured_tasks],
+    }
     with owner.transaction():
         owner.execute(_DEVICES, {**values, "count": DEVICES})
         owner.execute(_PRESENCE, values)
         tasks = _copied(owner, _TASKS, "task", _TASK_VALUES)
-        sessions = _copied(owner, _SESSIONS, "session", _SESSION_VALUES)
+        sessions = _copied(owner, _COPIED_SESSIONS, "session", _SESSION_VALUES)
         owner.execute(tasks, {**values, "count": TASKS})
         owner.execute(sessions, {**values, "count": SESSIONS, "state": "stopped"})
         owner.execute(sessions, {**values, "count": RESTING, "state": "idle"})
