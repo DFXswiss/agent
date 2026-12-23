@@ -437,6 +437,12 @@ history), and no Review 2 is waived for a merge (ADR-1153). The claim of the one
 registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no
 record is written, while the reader already stops parsing review comments and the claim stops, so no review would
 count. Off, every path is as before: the comments decide."""
+PULL_RECORDS_RELEASE = "pull_records_release"
+"""The release record of a pull request (docs/platform/pull-request-records.md, "How a release is recorded"), the switch
+of its kind beside `pull_records`: while both are on, check H3f (release) of the registration of a `github.comment`
+takes `release_record` (`agent_hub.operations.release_records`) and the device state names `limits.release_record`
+true; while `records_decide` is on as well, the record alone counts and the comment is not posted. Either off, the field
+is ignored and the comment is posted exactly as before."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -532,6 +538,7 @@ FEATURES = (
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,
+    PULL_RECORDS_RELEASE,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
     CI_START_ACTION,

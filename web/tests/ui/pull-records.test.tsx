@@ -192,6 +192,36 @@ describe('the records of the head', () => {
     expect(within(others[0]!).getByTestId('records.record.kind')).toHaveTextContent('Local CI report');
   });
 
+  it('names a release record by its type with its outcome, base and findings', async () => {
+    const t = await taskWorld();
+    const release = (type: string, outcome: string, findings: number) => ({
+      release: { type, outcome, findings, base: 'staging' },
+    });
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({
+        head_records: [
+          otherRecord(R3, 'release', release('release_review', 'pass', 0)),
+          otherRecord(R4, 'release', release('security_review', 'fail', 1)),
+          otherRecord(R2, 'release', release('security_review', 'fail', 3)),
+        ],
+      }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const rows = await screen.findAllByTestId('records.record');
+    expect(rows.map((row) => within(row).getByTestId('records.record.kind').textContent)).toEqual([
+      'Release review',
+      'Security review',
+      'Security review',
+    ]);
+    const facts = rows.map((row) => within(row).getByTestId('records.record.release'));
+    expect(facts[0]).toHaveTextContent('Passed for staging: 0 findings');
+    expect(facts[0]).toHaveAttribute('data-outcome', 'pass');
+    expect(facts[1]).toHaveTextContent('Failed for staging: 1 finding');
+    expect(facts[1]).not.toHaveTextContent('findings');
+    expect(facts[2]).toHaveTextContent('Failed for staging: 3 findings');
+  });
+
   it('shows no review at a head without one', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [otherRecord(R3, 'notice')] }));

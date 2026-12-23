@@ -471,7 +471,7 @@
         },
         "release_record": {
           "type": "object",
-          "description": "for a github.comment that passed the local checks and whose parameters name a release_record, only to a hub whose device state publishes limits.release_record exactly true (docs/platform/pull-request-records.md, kind release, check H3f): the clear facts of the release record beside the sealed parameters - repo (owner/name), number, head_sha, the type (release_review, security_review), the outcome (pass, fail) and the count of findings it reports against the head. The hub judges type and outcome against its closed lists itself (release_facts)",
+          "description": "for a github.comment that passed the local checks and whose parameters name a release_record, only to a hub whose device state publishes limits.release_record exactly true (docs/platform/pull-request-records.md, kind release, check H3f (release)): the clear facts of the release record beside the sealed parameters - repo (owner/name), number, head_sha, the type (release_review, security_review), the outcome (pass, fail) and the count of findings it reports against the head. The hub judges type and outcome against its closed lists itself (release_facts)",
           "properties": {
             "repo": {
               "type": "string",

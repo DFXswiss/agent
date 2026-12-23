@@ -90,11 +90,12 @@ registration runs in one transaction:
      and answers that reason, storing nothing; an accepted one with a record stores it and its findings (step 5) and
      answers `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`),
      which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
-     with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`. The same
-     check decides the release record a `github.comment` names in `release_record` (`agent_hub.operations.
-     release_records`): refused with `params_invalid` and its reason, accepted with `release_record: {accepted: true,
-     post}` - `post` false while `records_decide` is on, then the device posts no comment - or with `{refused:
-     not_core|not_kept}` and the comment posted as before; its audit detail is `release_record`;
+     with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`. H3f
+     (release), while `pull_records` and `pull_records_release` are on, decides the release record a `github.comment`
+     names in `release_record` (`agent_hub.operations.release_records`): refused with `params_invalid` and its reason,
+     accepted with `release_record: {accepted: true, post}` - `post` false while `records_decide` is on, then the device
+     posts no comment - or with `{refused: not_core|not_kept}` and the comment posted as before; its audit detail is
+     `release_record`;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -365,7 +366,8 @@ class RegistrationRequest(Strict):
     clear facts of the review the session recorded (`agent_hub.operations.review_records`, H3f)."""
     release_record: release_records.ReleaseFacts | None = None
     """For a `github.comment` that passed the local checks, only toward a hub that publishes `limits.release_record`
-    true: the clear facts of the release record the session gave (`agent_hub.operations.release_records`, H3f)."""
+    true: the clear facts of the release record the session gave (`agent_hub.operations.release_records`, H3f
+    (release))."""
     pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its

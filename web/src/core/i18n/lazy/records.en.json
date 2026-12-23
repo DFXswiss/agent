@@ -66,6 +66,7 @@
   "release.outcome.pass": "Passed",
   "release.outcome.fail": "Failed",
   "release.facts": "{outcome} for {base}: {count} findings",
+  "release.facts.one": "{outcome} for {base}: 1 finding",
   "record.col.kind": "Record",
   "record.col.head": "Head",
   "record.col.facts": "Facts",

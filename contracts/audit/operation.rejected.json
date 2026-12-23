@@ -87,7 +87,7 @@
         "not_preparer",
         "release_recorded"
       ],
-      "description": "github.comment rejected params_invalid by check H3f while the hub's switch pull_records is on (docs/platform/pull-request-records.md, kind release): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
+      "description": "github.comment rejected params_invalid by check H3f (release) while the hub's switches pull_records and pull_records_release are on (docs/platform/pull-request-records.md, kind release): the reason; a repetition of the registration answers it; missing for every other registration, also one an earlier check refused"
     }
   },
   "required": [

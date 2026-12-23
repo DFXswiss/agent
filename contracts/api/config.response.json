@@ -411,6 +411,10 @@
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, the record decides: the hub takes reviews from records only and the light checks start on the record; nothing is behind it yet; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_records_release": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, how a release is recorded: with pull_records on as well, the hub takes the release record of a github.comment and names limits.release_record true; with records_decide on as well, the record alone counts and the comment is not posted; off, the comment is posted as before; absent from a hub older than the feature, which a client reads as off"
+        },
         "work_through": {
           "type": "boolean",
           "description": "ADR-2194, the owner's order of 2026-12-23: sessions work their task through to the end - the device state names the question rule question_rule, so human.question, human.approval and person.request of a main session need a reason a person alone can give (sign_in, missing_access, reserved_approval, order_conflict) and AskUserQuestion is refused with the same text, and the hub continues an early stop of a main session - the route GET /v1/device/early-stop-rule, the device-state fields question_rule and early_stop_rule_version, the job earlystop.decide and the notice kind early_stop are behind it; absent from a hub older than the feature, which a client reads as off"

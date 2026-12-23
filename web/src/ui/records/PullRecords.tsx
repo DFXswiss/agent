@@ -665,7 +665,7 @@ function OtherFacts({ row }: { readonly row: RecordRow }) {
       data-outcome={release.outcome}
       data-findings={release.findings}
     >
-      {t('records.release.facts', {
+      {t(release.findings === 1 ? 'records.release.facts.one' : 'records.release.facts', {
         outcome: t(`records.release.outcome.${release.outcome}`),
         base: release.base,
         count: formatNumber(release.findings, locale),

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -69,6 +69,32 @@ def test_otherwise_the_comment_is_posted_and_the_result_names_the_answer(
     result, calls = _comment(checked)
     assert calls == [("POST", f"/repos/{REPO}/issues/7/comments")]
     assert result == {"comment_id": 5, "url": "https://github.com/invented-org/invented-core/pull/7", **named}
+
+
+def test_a_kept_value_out_of_form_counts_as_no_answer() -> None:
+    """`_kept_answer`: a kept value that is no answer of the hub - the facts of the parameters, or anything broken - is
+    read as none, so the comment is posted and its result names no record."""
+    for kept in (
+        {"release_record": {"head_sha": "a" * 40, "type": "release_review", "outcome": "pass", "findings": 0}},
+        {"release_record": {"accepted": "yes", "post": False}},
+        {"release_record": {"refused": 7}},
+    ):
+        assert release_record.posts(kept) is True, kept
+        assert release_record.result(kept, posted=True) == {}, kept
+
+
+def test_the_refusal_of_a_release_record_names_its_reason() -> None:
+    """`Pipeline._refusal`: a rejection by check H3f (release) gives the session the sentence of its reason, not the
+    generic reason of the code; a review verdict's refusal is not read as one."""
+    op = SimpleNamespace(type="github.comment", params={"repo": REPO, "number": 7}, checked=None)
+    decision = Decision("rejected", error_code="params_invalid", release_record={"refused": "stale_head"})
+    error = pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), decision)
+    assert error == {"code": "params_invalid", "message": release_record.message("stale_head")}
+    plain = Decision("rejected", error_code="params_invalid")
+    assert pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), plain)["message"] != error["message"]
+    verdict = SimpleNamespace(type="review.verdict", params={"repo": REPO, "number": 7}, checked=None)
+    other = pipeline.Pipeline._refusal(cast(Any, None), cast(Any, verdict), decision)["message"]
+    assert not other.startswith(release_record.PREFIX)
 
 
 def test_the_pipeline_keeps_the_answer_of_a_comment_alone() -> None:

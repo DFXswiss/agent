@@ -97,6 +97,7 @@ ALL = frozenset(
         "task_todos",
         "finding_classes",
         "records_decide",
+        "pull_records_release",
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
@@ -215,6 +216,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "task_todos",
         "finding_classes",
         "records_decide",
+        "pull_records_release",
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
@@ -346,10 +348,16 @@ def test_the_checks_model_of_the_mirror_is_a_feature_of_its_own() -> None:
 
 
 def test_the_pull_record_features_name_no_sealed_event_kind() -> None:
-    """docs/platform/pull-request-records.md: the four switches of the records exist, each a feature of its own without
-    a sealed event kind, and a hub built without the file has them off like every feature."""
-    found = (features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE)
-    assert found == ("pull_records", "task_todos", "finding_classes", "records_decide")
+    """docs/platform/pull-request-records.md: the switches of the records exist, each a feature of its own without a
+    sealed event kind, and a hub built without the file has them off like every feature."""
+    found = (
+        features.PULL_RECORDS,
+        features.TASK_TODOS,
+        features.FINDING_CLASSES,
+        features.RECORDS_DECIDE,
+        features.PULL_RECORDS_RELEASE,
+    )
+    assert found == ("pull_records", "task_todos", "finding_classes", "records_decide", "pull_records_release")
     assert set(found) <= set(features.FEATURES)
     assert not set(found) & set(features.KIND_FEATURES.values())
     assert not any(features.OFF.enabled(name) for name in found)
@@ -437,7 +445,7 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
-            " pull_decision_read, pull_page_link, pull_records,"
+            " pull_decision_read, pull_page_link, pull_records, pull_records_release,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
@@ -641,6 +649,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_todos",
                 "finding_classes",
                 "records_decide",
+                "pull_records_release",
                 "work_through",
                 "github_mirror_checks_model",
                 "ci_start_action",

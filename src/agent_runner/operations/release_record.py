@@ -8,8 +8,9 @@ device decides nothing about a record (rule E-76): it names those facts in clear
 repository and the number of the comment, and the hub checks and stores them (`agent_hub.operations.release_records`,
 check H3f).
 
-- `hub_takes(desired)`: the hub publishes `limits.release_record` exactly true (its switch `pull_records` is on); with
-  the switch off, and toward a hub before it, the registration names nothing more and the comment is posted as before.
+- `hub_takes(desired)`: the hub publishes `limits.release_record` exactly true (its switches `pull_records` and
+  `pull_records_release` are on); with either off, and toward a hub before it, the registration names nothing more and
+  the comment is posted as before.
 - `field(op_type, params, enabled=...)`: `release_record` of the registration of a `github.comment` whose parameters
   name it, only towards a hub that takes it; empty otherwise, and for an A38 review comment (`a38_review`), which is
   never a release record and is always posted.

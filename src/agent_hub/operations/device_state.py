@@ -10,9 +10,9 @@ extension point `<area>/device_state.py:SECTION`).
   (`agent_runner.github.pull_page.publish`); `finding_classes` (ADR-2294) is the hub's switch of that name, with
   which the guard's code on the device reads the review comments (`agent_runner.github.review_once.take`).
   `release_record` is whether the hub takes `release_record` in a registration of `github.comment` now, true exactly
-  while its switch `pull_records` is on (`agent_hub.operations.release_records`), so with the switch off a device sends
-  what it sent before. A runner that gets no section (an older hub) does no local pre-check and shows the limits as
-  unknown.
+  while its switches `pull_records` and `pull_records_release` are on (`agent_hub.operations.release_records`), so
+  with either off a device sends what it sent before. A runner that gets no section (an older hub) does no local
+  pre-check and shows the limits as unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
@@ -74,7 +74,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             # ADR-2294: the hub's switch of the finding classes, which the guard's code on the device takes
             # (`review_once.take`)
             "finding_classes": request.config.features.enabled(FINDING_CLASSES),
-            # the release record of a `github.comment`, taken while `pull_records` is on (`release_records.taken`)
+            # the release record of a `github.comment`, taken while `pull_records` and `pull_records_release` are on
+            # (`release_records.taken`)
             "release_record": release_records.taken(request.config.features),
         },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),

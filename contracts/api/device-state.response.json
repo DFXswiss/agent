@@ -1485,7 +1485,7 @@
             },
             "release_record": {
               "type": "boolean",
-              "description": "pull-request-records.md, kind release: the hub takes release_record in a registration of github.comment now, true exactly while its switch pull_records is on; a device names the facts of a release record only while it is true. Absent (an older hub) or false: the registration as before"
+              "description": "pull-request-records.md, kind release: the hub takes release_record in a registration of github.comment now, true exactly while its switches pull_records and pull_records_release are on; a device names the facts of a release record only while it is true. Absent (an older hub) or false: the registration as before"
             }
           },
           "required": [

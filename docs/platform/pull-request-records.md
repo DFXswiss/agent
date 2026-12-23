@@ -185,7 +185,7 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
 
 ### How a release is recorded
 
-The kind `release` keeps what the platform's session prepared for a release pull request (`agent_hub.operations.release_records`, check H3f of the registration).
+The kind `release` keeps what the platform's session prepared for a release pull request (`agent_hub.operations.release_records`, check H3f (release) of the registration).
 
 - The session posts its release review or its security review of a release head as a comment today; that `github.comment` is extended by the clear half, and no second operation appears.
   The session names the facts in the optional parameter `release_record` of the comment, and its runner names them in clear as `release_record` beside the sealed parameters, only toward a hub that publishes `limits.release_record` true.
@@ -202,9 +202,9 @@ The kind `release` keeps what the platform's session prepared for a release pull
 - Where the hub keeps no row (`not_core`, `not_kept`), the comment is accepted and posted as without the facts, and the answer names the reason.
 - The same comment given again under a new operation ID is the `duplicate` of the first, because the hub decides the record after the dedupe slot.
 - The decision keeps what the check decided (the detail `release_record` of the decision's audit row), and a repetition answers exactly that.
-- The kind starts with `pull_records` itself and has no switch of its own, and it has no phase of comparison (decided by the owner on 2026-12-23).
-  With `pull_records` off nothing changes: the device names nothing and the comment is posted as before.
-  With `pull_records` on the hub stores the record and answers `post` true: the comment is still posted.
+- The kind has its own switch, `pull_records_release`, beside `pull_records`, and no phase of comparison (decided by the owner on 2026-12-23).
+  With either of the two off nothing changes: the hub publishes `limits.release_record` false, the device names nothing, and the comment is posted exactly as before.
+  With both on the hub stores the record and answers `post` true: the comment is still posted.
   With `records_decide` on as well the record alone counts: the hub answers `post` false, the device posts no comment, and the operation's result says `posted` false.
 - The records people write by hand and a repository's own release gate stay untouched (section "What stays on GitHub").
 
@@ -533,7 +533,7 @@ What the web client decides for the page and for the list of a task (behind `pul
 
 ## Shapes
 
-The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record and its reads of the first step and the release record of a `github.comment` use them behind `pull_records`, and no other route or operation does yet.
+The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record and its reads of the first step use them behind `pull_records`, the release record of a `github.comment` behind `pull_records` and `pull_records_release`, and no other route or operation does yet.
 These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
 The built tables name a repository by its row of `hub.core_repo`, so they hold the core repositories only; the last step of the work changes that, and no index of them takes the name `hub.pull_record_pull`, which that step's table needs.
 
@@ -608,7 +608,7 @@ The switches it turns on, each one line of `src/agent_hub/features.json`, in eve
 - `e93_agent_db_authority`, where it is still off, and `pull_decision_read`, because the page shows the stored decision first.
 - `ci_start_action`, because the comment command `/agent-ci run` ends with the comments.
 - `pull_page_link`, because the page is the one place of the records.
-- The switch of each other kind of record: `local_ci`, `visual_review`, `release`, `closing` and `notice`, each under the name its pull request gives it.
+- The switch of each other kind of record: `local_ci`, `visual_review`, `release` (`pull_records_release`), `closing` and `notice`, each under the name its pull request gives it.
 
 `pull_records_all_repositories` is not part of it: it concerns repositories without a decision of the hub, and it switches later, hard as well (section "Order of the work").
 

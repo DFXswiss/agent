@@ -3,10 +3,10 @@ for a `github.comment` that names `release_record` - the release review or secur
 head, named in clear by the runner beside the sealed parameters, checked and stored by the hub in the accepting
 transaction (`agent_hub.operations.release_records`).
 
-The three states of the owner's decision of 2026-12-23, one hard switch and no comparison: with `pull_records` off the
-field is ignored and the comment is answered as before; with `pull_records` on the record is stored and the comment is
-still posted (`post` true); with `records_decide` on as well the record alone counts (`post` false) and the device posts
-no comment."""
+The states of the owner's decision of 2026-12-23, one hard switch and no comparison, with the kind's own switch
+`pull_records_release`: with `pull_records` or `pull_records_release` off the field is ignored and the comment is
+answered exactly as before; with both on the record is stored and the comment is still posted (`post` true); with
+`records_decide` on as well the record alone counts (`post` false) and the device posts no comment."""
 
 from __future__ import annotations
 
@@ -114,21 +114,35 @@ STORED = [("release", HEAD, "release_review", "pass", 0, "staging", None, None)]
 """The release record of `facts` with the base the hub keeps for #7."""
 
 
+RELEASE_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS_RELEASE})
+"""Every feature on but the kind's own switch, `records_decide` included: the comment as before."""
+RELEASE_OFF_IN_ADDITION = Switches(
+    "dev", frozenset(features.FEATURES) - {features.PULL_RECORDS_RELEASE, features.RECORDS_DECIDE}
+)
+"""`pull_records` on, the kind's switch and `records_decide` off: the comment as before."""
+RELEASE_ONLY = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS})
+"""The kind's switch and `records_decide` on, `pull_records` off: the comment as before."""
+
+
 @pytest.mark.parametrize(
     ("switches", "expected", "stored", "audit"),
     [
         (RECORDS_OFF, PLAIN, [], None),
+        (RELEASE_ONLY, PLAIN, [], None),
+        (RELEASE_OFF_IN_ADDITION, PLAIN, [], None),
+        (RELEASE_OFF, PLAIN, [], None),
         (IN_ADDITION, POSTED, STORED, "accepted"),
         (None, ALONE, STORED, "alone"),
     ],
-    ids=["records-off", "records-in-addition", "records-decide"],
+    ids=["records-off", "release-only", "release-off-in-addition", "release-off", "records-in-addition", "decide"],
 )
-def test_the_three_states_of_the_switches(
+def test_the_states_of_the_switches(
     ops: Ops, switches: Switches | None, expected: tuple[Any, ...], stored: list[Any], audit: str | None
 ) -> None:
-    """Off: nothing is stored and the answer names nothing, as before. `pull_records` on: the record is stored and the
-    comment still posted. `records_decide` on as well (the test hub's own state, every feature on): the record alone
-    counts. Each state answers its repetition the same, and the device state says whether the hub takes the field."""
+    """`pull_records` or `pull_records_release` off: nothing is stored and the answer names nothing, exactly as before,
+    whatever `records_decide` says. Both on: the record is stored and the comment still posted. `records_decide` on as
+    well (the test hub's own state, every feature on): the record alone counts. Each state answers its repetition the
+    same, and the device state says whether the hub takes the field."""
     task, session = ops.session()
     release_pull(ops, task)
     body = comment(ops, session)
@@ -137,7 +151,9 @@ def test_the_three_states_of_the_switches(
     assert told(ops.register(body).json()) == again(expected)
     assert audited(ops) == [("operation.accepted", audit, None)]
     hub_switches = switches or Switches("dev", frozenset(features.FEATURES))
-    assert release_records.taken(hub_switches) is (switches is not RECORDS_OFF)
+    assert release_records.taken(hub_switches) is (expected != PLAIN)
+    state = ops.fleet.client(ops.device).get("/v1/device/state").json()
+    assert state["limits"]["release_record"] is (expected != PLAIN)
 
 
 @in_addition
@@ -356,6 +372,13 @@ def test_the_reasons_are_those_of_the_contract() -> None:
     assert lists.RELEASE_TYPES == tuple(sorted(checks.RELEASE_TYPES))
     assert set(lists.RELEASE_OUTCOMES) == checks.RELEASE_OUTCOMES
     assert lists.MAX_RELEASE_FINDINGS == checks.RELEASE_FINDINGS
+
+
+def test_the_base_is_the_hubs_text_never_a_stored_none() -> None:
+    """`hub.core_pull.base` is NOT NULL; a row without it is broken and never stored as the text `None`."""
+    assert release_records._base("staging") == "staging"
+    with pytest.raises(TypeError, match="base"):
+        release_records._base(None)
 
 
 def test_the_field_for_each_outcome() -> None:

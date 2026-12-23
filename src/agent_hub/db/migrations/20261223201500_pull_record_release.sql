@@ -2,10 +2,10 @@
 -- requires: 20261223134000_pull_records
 --
 -- A release record keeps what the session that prepared a release recorded for the release pull request: the release
--- review or the security review of its head (`agent_hub.operations.release_records`, switch `pull_records`). Clear
--- columns only, on the existing row of `hub.pull_record`; the text of the review is the sealed parameters of the
--- `github.comment` that gave the record, and the hub never opens it. A repository's own release gate keeps reading the
--- records people write by hand; nothing here changes it.
+-- review or the security review of its head (`agent_hub.operations.release_records`, switches `pull_records` and
+-- `pull_records_release`). Clear columns only, on the existing row of `hub.pull_record`; the text of the review is the
+-- sealed parameters of the `github.comment` that gave the record, and the hub never opens it. A repository's own
+-- release gate keeps reading the records people write by hand; nothing here changes it.
 --
 -- - `release_type`: what the record records, `release_review` or `security_review`.
 -- - `release_outcome`: `pass` or `fail`, as the session that prepared the review gave it.

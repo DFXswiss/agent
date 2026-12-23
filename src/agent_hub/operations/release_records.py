@@ -1,20 +1,24 @@
 """The release record of a `github.comment` (docs/platform/pull-request-records.md, "What a record is", kind `release`;
-check H3f of `agent_hub.operations.register`, beside the review record of `agent_hub.operations.review_records`).
+check H3f (release) of `agent_hub.operations.register`, beside the review record of
+`agent_hub.operations.review_records`).
 
 The session that prepared a release posts what it prepared - the release review of the release pull request's head or
 its security review - as a comment today. It records it by naming the parameter `release_record` of that
 `github.comment` (head, type, outcome, count of findings); its runner names those facts in clear beside the sealed
 parameters (`release_record` of the registration, `contracts/api/device-operations.request.json`), only toward a hub
-that publishes `limits.release_record` true, which it does while `pull_records` is on. The comment's text stays the
-sealed half: the parameters of the operation, which the hub never reads.
+that publishes `limits.release_record` true, which it does while `pull_records` and the kind's own switch
+`pull_records_release` are on. The comment's text stays the sealed half: the parameters of the operation, which the hub
+never reads.
 
-The three states of the owner's decision of 2026-12-23 (one hard switch, no comparison):
+The states of the owner's decision of 2026-12-23 (one hard switch, no comparison), with the kind's switch:
 
-- `pull_records` off: the field is ignored (a runner does not even send it) and the comment is posted as before.
-- `pull_records` on, `records_decide` off: the hub stores the record and the comment is still posted
+- `pull_records` or `pull_records_release` off: the field is ignored (a runner does not even send it) and the comment
+  is posted exactly as before.
+- both on, `records_decide` off: the hub stores the record and the comment is still posted
   (`{accepted: true, post: true}`).
-- both on: the record alone counts (`{accepted: true, post: false}`): the device posts no comment and the operation's
-  result says so. The records people write by hand on GitHub and a repository's own release gate stay untouched.
+- all three on: the record alone counts (`{accepted: true, post: false}`): the device posts no comment and the
+  operation's result says so. The records people write by hand on GitHub and a repository's own release gate stay
+  untouched.
 
 The checks, in this order, before anything is written (ADR-1191: one statement by key or one bounded probe each, no
 call to GitHub):
@@ -53,7 +57,7 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
-from agent_hub.features import PULL_RECORDS, RECORDS_DECIDE, Switches
+from agent_hub.features import PULL_RECORDS, PULL_RECORDS_RELEASE, RECORDS_DECIDE, Switches
 from agent_hub.operations import review_records
 from agent_hub.records import lists, store
 
@@ -109,8 +113,9 @@ class _Scope:
 
 
 def taken(switches: Switches) -> bool:
-    """The hub decides release records (`pull_records` on); `limits.release_record` of the device state says so."""
-    return switches.enabled(PULL_RECORDS)
+    """The hub decides release records (`pull_records` and `pull_records_release` on); `limits.release_record` of the
+    device state says so."""
+    return switches.enabled(PULL_RECORDS) and switches.enabled(PULL_RECORDS_RELEASE)
 
 
 def decide(
@@ -126,7 +131,8 @@ def decide(
     now: datetime,
 ) -> review_records.Decision | None:
     """The decision on a release record (module docstring), None for every other type, for a registration without
-    `release_record` and while `pull_records` is off."""
+    `release_record` and while `pull_records` or `pull_records_release` is off. `taken` holds `pull_records_release` on,
+    so the record alone counts exactly while `records_decide` and `pull_records_release` are on."""
     if operation_type != TYPE or facts is None or not taken(switches):
         return None
     scope = _Scope(org=org, wg=wg, task=task, session=session, now=now)
@@ -164,9 +170,17 @@ def _decide(connection: Connection, facts: ReleaseFacts, scope: _Scope) -> revie
         session=scope.session,
         task=scope.task,
         at=scope.now,
-        release=store.Release(facts.type, facts.outcome, facts.findings, str(pull[2])),
+        release=store.Release(facts.type, facts.outcome, facts.findings, _base(pull[2])),
     )
     return review_records.Decision(record=new)
+
+
+def _base(found: object) -> str:
+    """The base the hub keeps: `hub.core_pull.base` is NOT NULL with 1 to 255 bytes (migration
+    `20261214110324_core_pulls`), the bound of `release_base`; anything else is a broken row, never stored as text."""
+    if not isinstance(found, str):
+        raise TypeError("hub.core_pull.base")
+    return found
 
 
 def _valid(facts: ReleaseFacts) -> bool:

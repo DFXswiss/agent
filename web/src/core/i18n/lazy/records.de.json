@@ -66,6 +66,7 @@
   "release.outcome.pass": "Bestanden",
   "release.outcome.fail": "Nicht bestanden",
   "release.facts": "{outcome} für {base}: {count} Funde",
+  "release.facts.one": "{outcome} für {base}: 1 Fund",
   "record.col.kind": "Eintrag",
   "record.col.head": "Head",
   "record.col.facts": "Fakten",

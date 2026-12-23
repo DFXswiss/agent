@@ -100,7 +100,7 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
         # the hub stored the release record while `records_decide` is on: the record alone counts, nothing is posted
         return release_record.result(kept, posted=False)
     repo, number, body = str(ctx.params["repo"]), int(ctx.params["number"]), str(ctx.params["body"])
-    found =text_rules.kind(body, a38_review=ctx.params.get("a38_review") is True)
+    found = text_rules.kind(body, a38_review=ctx.params.get("a38_review") is True)
     checked = await a38.check(ctx, client, repo, number, body) if found == text_rules.REVIEW else None
     if found == text_rules.REPORT:
         await a38_report.check(ctx, client, repo, number, body)
