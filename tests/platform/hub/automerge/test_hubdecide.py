@@ -19,6 +19,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import hubdecide, jobs, store
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.merging import policy
+from agent_hub.operations import readying
 from tests.platform.hub.automerge.support import NUMBER, kept_facts
 from tests.platform.hub.automerge.test_decision import facts, full, merge_item, ready, setting, switch
 from tests.platform.hub.automerge.test_executor_handover import core_repo, kept, request_of
@@ -148,9 +149,20 @@ def test_a_decision_without_an_order_is_rolled_back_and_left_to_the_report(
     assert len(calls) == 2
 
 
-def test_a_finished_draft_is_left_to_the_device_for_its_ready(checkpoints: Checkpoints) -> None:
-    """The Ready of a draft is the device's to carry out (until WP-29b moves it to the hub): the hub marks nothing
-    readied, and the device's next report gets the order."""
+def test_a_finished_draft_is_left_to_the_devices_report_for_its_ready(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Ready of a draft is decided in the device's report, which tells the task: since WP-29b (#1939) the hub writes
+    it itself there (`readying.ordered`) and orders the device nothing. The hub's own pass keeps nothing of it - it
+    marks nothing readied, its Ready intent is rolled back with the decision -, and the device's next report records
+    it."""
+    recorded: list[str] = []
+
+    def ordered(*_args: Any, **_kwargs: Any) -> str:
+        recorded.append("ready")
+        return readying.RECORDED
+
+    monkeypatch.setattr(readying, "ordered", ordered)
     ready(checkpoints)
     core_repo(checkpoints)
     finished(checkpoints, facts(draft=True, checks="pending"))
@@ -158,8 +170,9 @@ def test_a_finished_draft_is_left_to_the_device_for_its_ready(checkpoints: Check
     assert hub_pass(checkpoints) == 0
     assert state_of(checkpoints) == before
     assert before[4] is None  # nothing readied
+    recorded.clear()
     [found] = full(checkpoints, merge_item(facts(draft=True, checks="pending")))
-    assert found["ready"] is not None
+    assert (found["ready"], found["tell"]["event"], recorded) == (None, "readied", ["ready"])
 
 
 @pytest.mark.parametrize("held", ["off", "workgroup_off", "frozen", "no_class", "not_finished", "hand_over_off"])

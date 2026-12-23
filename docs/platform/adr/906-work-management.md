@@ -2323,8 +2323,10 @@ What it settled beyond the decision above:
   for every writer, also with the switch off (invariant 10).
   At most 2000 live logs per task (`413 quota_exceeded`,
   scope `task`); an edit adds none.
-- **The time spent** is the sum of a task's live logs, computed when it is read: a voided or replaced log counts
-  nowhere.
+- **The time spent** is the sum of a task's live logs: a voided or replaced log counts nowhere.
+  It is kept on the task's row as `task.spent_seconds` by the statement triggers `work_log_spent` and
+  `work_log_spent_void` (a live log that is inserted adds its seconds, its void subtracts them, once per task and
+  statement, for every writer; migration `20261222131500_task_spent_seconds`, ADR-1191), so the row and the query field `time_spent` read one column instead of summing the logs per task.
   `task_row.time {original, remaining, spent}`; the hub sends the task's frame after every log, edit and
   void.
   A log is no activity of the task: `last_activity_at` stays (the one rule of the Context).

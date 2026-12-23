@@ -330,7 +330,7 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid request_operation_id:uuid
   completed_by:code moved_at:time move_after_turn:time estimate_seconds:number@worklogs
   remaining_seconds:number@worklogs start_date:time@dates due_date:time@dates sprint_id:uuid@sprints
-  points:number@sprints
+  points:number@sprints spent_seconds:number@worklogs
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
 task_watcher: watchers | id:uuid task_id:uuid org_id:uuid user_id:uuid since:time source:code ended_at:time

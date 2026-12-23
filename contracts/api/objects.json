@@ -8566,7 +8566,7 @@
           ]
         },
         "tell": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), not_ready (the hub's own Ready of the head ended without the write, WP-29b: merge_outdated when the pull request or the hub's facts no longer allowed it, else upstream_error; the hub wants it again, after three of one head no more - reason stopped, a person marks it ready; or reason ready_writer_unavailable without a code: the hub cannot write for the organization and the device writes no Ready, told once per head, a person marks it ready; or reason ready_reverted without a code: a push during the hub's Ready made a newer, unreviewed head ready and the hub set it back to draft, told once), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
           "anyOf": [
             {
               "type": "object",
@@ -8578,6 +8578,7 @@
                     "stopped",
                     "refused",
                     "readied",
+                    "not_ready",
                     "waiting"
                   ]
                 },
@@ -8585,6 +8586,13 @@
                   "anyOf": [
                     {
                       "$ref": "#/$defs/auto_merge_reason"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "ready_writer_unavailable",
+                        "ready_reverted"
+                      ]
                     },
                     {
                       "type": "null"
