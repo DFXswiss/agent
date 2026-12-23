@@ -70,6 +70,9 @@ const (
 	// MarkerAge is the age beyond which a marker is removed at the start (CleanRun): the hub hands an order out for five
 	// minutes and the order runs at most OrderDeadline, so no start of an older marker comes again.
 	MarkerAge = 30 * time.Minute
+	// RoundFloor is the least time between the starts of two rounds, whatever asks for one: a round follows the
+	// previous one at once only after an order ended (Kick), else at the report period, and never sooner than this.
+	RoundFloor = time.Second
 )
 
 // Caller is the signed connection to the hub (hub.Client).
@@ -116,7 +119,8 @@ type Agent struct {
 	mu       sync.Mutex
 	running  map[string]string // order ID -> target
 	busy     map[string]bool   // target -> an order runs on it
-	outbox   map[string]Result // results not yet accepted by the hub
+	outbox   map[string]queued // results not yet accepted by the hub
+	queuedAt uint64            // the place of the newest result of outbox
 	recorded map[string]Result // recent results by order ID
 	order    []string          // the IDs of recorded, oldest first
 
@@ -133,7 +137,26 @@ func (a *Agent) Init() {
 	a.period = Period
 	a.kick = make(chan struct{}, 1)
 	a.running, a.busy = map[string]string{}, map[string]bool{}
-	a.outbox, a.recorded = map[string]Result{}, map[string]Result{}
+	a.outbox, a.recorded = map[string]queued{}, map[string]Result{}
+}
+
+// queued is a result waiting for the hub with its place: the outbox is sent in the order the results entered it, so
+// a result that waits is never passed by results that enter after it (MaxResultsPerRound).
+type queued struct {
+	result Result
+	place  uint64
+}
+
+// enqueue puts the result of id behind the waiting ones; a result of id that waits already keeps its place. The
+// caller holds a.mu.
+func (a *Agent) enqueue(id string, result Result) {
+	if waiting, ok := a.outbox[id]; ok {
+		waiting.result = result
+		a.outbox[id] = waiting
+		return
+	}
+	a.queuedAt++
+	a.outbox[id] = queued{result: result, place: a.queuedAt}
 }
 
 // Restore reads the results of the newest orders back from the log (L9, the only state of the launcher's own besides
@@ -174,12 +197,20 @@ func (a *Agent) Restore() int {
 			restored++
 		}
 	}
+	// the newest Remembered unsent results, queued in the order they ended
+	var newest []string
+	picked := map[string]bool{}
+	for index := len(sequence) - 1; index >= 0 && len(newest) < Remembered; index-- {
+		id := sequence[index]
+		if _, ok := unsent[id]; ok && !picked[id] {
+			picked[id] = true
+			newest = append(newest, id)
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for index := len(sequence) - 1; index >= 0 && len(a.outbox) < Remembered; index-- {
-		if result, ok := unsent[sequence[index]]; ok {
-			a.outbox[sequence[index]] = result
-		}
+	for index := len(newest) - 1; index >= 0; index-- {
+		a.enqueue(newest[index], unsent[newest[index]])
 	}
 	return restored
 }
@@ -292,7 +323,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.Note("limits", map[string]any{"error": err.Error()})
 			return err
 		}
-		if !a.Now().Before(next) && a.startRound(ctx) {
+		if a.due(next) && a.startRound(ctx) {
 			next = a.Now().Add(a.currentPeriod())
 		}
 		select {
@@ -303,6 +334,16 @@ func (a *Agent) Run(ctx context.Context) error {
 			next = a.Now()
 		}
 	}
+}
+
+// due is whether a round may start now: its time came (the period passed, or an order ended and kicked) and the last
+// round started at least RoundFloor ago. A kick within the floor is not lost: next stays due, and the round starts at a
+// later beat.
+func (a *Agent) due(next time.Time) bool {
+	now := a.Now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return !now.Before(next) && (a.roundStarted.IsZero() || now.Sub(a.roundStarted) >= RoundFloor)
 }
 
 func (a *Agent) currentPeriod() time.Duration {
@@ -369,21 +410,21 @@ func (a *Agent) Report() report.Report {
 	return report.Build(a.Version, a.started, a.Now(), instances, held, capacity, health, running, evidence)
 }
 
-// postResults posts at most MaxResultsPerRound waiting results, oldest order ID first; false when a call failed for
-// the connection (the round ends, the results wait).
+// postResults posts at most MaxResultsPerRound waiting results, the longest waiting first, so no result is passed for
+// good by results that enter later; false when a call failed for the connection (the round ends, the results wait).
 func (a *Agent) postResults(ctx context.Context) bool {
 	a.mu.Lock()
 	ids := make([]string, 0, len(a.outbox))
 	for id := range a.outbox {
 		ids = append(ids, id)
 	}
-	sort.Strings(ids)
+	sort.Slice(ids, func(i, j int) bool { return a.outbox[ids[i]].place < a.outbox[ids[j]].place })
 	if len(ids) > MaxResultsPerRound {
 		ids = ids[:MaxResultsPerRound]
 	}
 	waiting := make(map[string]Result, len(ids))
 	for _, id := range ids {
-		waiting[id] = a.outbox[id]
+		waiting[id] = a.outbox[id].result
 	}
 	a.mu.Unlock()
 	for _, id := range ids {
@@ -434,11 +475,12 @@ func (a *Agent) fetch(ctx context.Context) {
 	}
 }
 
-// record keeps the result of an order and queues it for the hub.
+// record keeps the result of an order that ended, queues it for the hub and asks for a round at once (once per ended
+// order).
 func (a *Agent) record(id string, result Result) {
 	a.remember(id, result)
 	a.mu.Lock()
-	a.outbox[id] = result
+	a.enqueue(id, result)
 	a.mu.Unlock()
 	fields := map[string]any{"order_id": id, "outcome": result.Outcome}
 	if result.Fault != nil {
@@ -463,8 +505,12 @@ func (a *Agent) take(ctx context.Context, raw json.RawMessage) {
 		return
 	}
 	if known {
-		// a repeated order returns the recorded result (section 4)
-		a.record(id, previous)
+		// a repeated order returns the recorded result (section 4): the hub lacks it, so it waits for the next round
+		// behind the results waiting already; no order ended, so it asks for no round at once (a hub that hands the
+		// order out again and again never makes the loop spin)
+		a.mu.Lock()
+		a.enqueue(id, previous)
+		a.mu.Unlock()
 		return
 	}
 	order, fault := orders.Parse(raw, a.DeviceID, a.HubKey, a.Now())

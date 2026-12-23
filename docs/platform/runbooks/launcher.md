@@ -9,6 +9,7 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 
 - It carries out the hub's signed orders `start`, `stop` and `delete` and refuses every other order (`order_unknown`, `signature`, `schema`, `order_expired`).
 - It reports every 15 seconds and after every order (`POST /v1/device/launcher/report`), fetches the orders when the hub has some (`GET /v1/device/launcher/orders`) and posts each result (`POST /v1/device/launcher/orders/{id}/result`).
+- Only an order that ended asks for the next round at once; an order the hub hands out again is answered with its recorded result in the next round, and results wait in the order they ended, at most 5 a round. Two rounds never start less than one second apart.
 - At a start it fetches the image from the address the signed start order names (`$defs/start_image` `address`, which pull request #2231 of package ML-05 adds to a start order's image only and the hub fills from its image registry; a report's image stays `$defs/image`) when it does not hold the digest.
 - The fetch is https only, to the host of the signed address, with no redirect followed, within its deadline and bounded by `size_bytes`, signed with the device key like a request to the hub; the bytes lie at the central executor's archive channel, and that the executor accepts such signed requests is part 2 of ML-05.
 - The hub serves no image bytes and the launcher has no lookup route for an address: an order without an address for an image the launcher does not hold fails `image_fetch`.
