@@ -40,6 +40,8 @@ frozen=0
 
 [ "$(id -u)" = 0 ] || { echo "stall-rehearsal: run from a root shell" >&2; exit 2; }
 case $order in *[!0-9a-f-]* | "") echo "stall-rehearsal: the scratch order ID is no order ID" >&2; exit 2 ;; esac
+# a configuration without an executable limactl would make the measurement below a false "looks up its user"
+[ -n "$limactl" ] && [ -x "$limactl" ] || { echo "stall-rehearsal: the configuration names no executable limactl" >&2; exit 2; }
 
 say() { echo "stall-rehearsal $(date -u +%H:%M:%S) $*"; }
 fail() { say "FAIL $*"; failures=$((failures + 1)); }
@@ -137,12 +139,17 @@ bounded 20 pkill -STOP -x opendirectoryd || { frozen=0; echo "stall-rehearsal: o
 
 # the measurement of ADR-2020 section 6, last paragraph: does the pinned limactl look up its user?
 looks_up=0
-if bounded 20 env -i HOME="$home" LIMA_HOME=/tmp/stall-rehearsal-lima "$limactl" --version > /dev/null 2>&1; then
-	say "measured: limactl --version answered while opendirectoryd was frozen"
-else
+bounded 20 env -i HOME="$home" LIMA_HOME=/tmp/stall-rehearsal-lima "$limactl" --version > /dev/null 2>&1
+version=$?
+# only the bound (124) measures a lookup; an answer with an error is no measurement, and the rehearsal fails on it
+case $version in
+0) say "measured: limactl --version answered while opendirectoryd was frozen" ;;
+124)
 	looks_up=1
 	say "measured: limactl --version did not answer within 20 s while opendirectoryd was frozen (it looks up its user)"
-fi
+	;;
+*) fail "limactl --version ended with $version while opendirectoryd was frozen: no measurement" ;;
+esac
 
 say "restart by launchd (kickstart -k)"
 since=$(now)

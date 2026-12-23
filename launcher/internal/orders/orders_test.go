@@ -92,6 +92,16 @@ func TestTheHubsSignedOrdersAreAccepted(t *testing.T) {
 		start.Start.Image.Address != "" {
 		t.Fatalf("start read as %+v", start.Start)
 	}
+	// the reserve is the one the hub signed, applied as it is
+	var signed struct {
+		Params struct {
+			ReserveGiB int `json:"reserve_gib"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(f.raw["start"], &signed); err != nil || signed.Params.ReserveGiB < 1 ||
+		start.Start.ReserveGiB != signed.Params.ReserveGiB || start.Start.ReserveBytes() != uint64(signed.Params.ReserveGiB)<<30 {
+		t.Fatalf("the reserve %d was read as %d", signed.Params.ReserveGiB, start.Start.ReserveGiB)
+	}
 	stop, fault := Parse(f.raw["stop"], f.file.DeviceID, f.key, f.now)
 	if fault != "" || stop.VMID != "vm-0000abcd" || stop.Target() != "vm-0000abcd" {
 		t.Fatalf("stop %v %s", stop, fault)
@@ -208,6 +218,10 @@ func TestAnOrderOutsideTheSchemaIsRefusedSchemaEvenWhenSigned(t *testing.T) {
 		"cpus 3":         {"start", params(func(p map[string]any) { p["cpus"] = json.Number("3") })},
 		"memory small":   {"start", params(func(p map[string]any) { p["memory_mib"] = json.Number("512") })},
 		"disk zero":      {"start", params(func(p map[string]any) { p["disk_gib"] = json.Number("0") })},
+		"no reserve":     {"start", params(func(p map[string]any) { delete(p, "reserve_gib") })},
+		"reserve zero":   {"start", params(func(p map[string]any) { p["reserve_gib"] = json.Number("0") })},
+		"reserve large":  {"start", params(func(p map[string]any) { p["reserve_gib"] = json.Number("4097") })},
+		"reserve text":   {"start", params(func(p map[string]any) { p["reserve_gib"] = "8" })},
 		"network":        {"start", params(func(p map[string]any) { p["network"] = "host" })},
 		"no boot":        {"start", params(func(p map[string]any) { delete(p, "boot") })},
 		"boot not b64u":  {"start", params(func(p map[string]any) { p["boot"] = "a b" })},

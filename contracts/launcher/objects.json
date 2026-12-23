@@ -69,6 +69,12 @@
         },
         "boot": {
           "$ref": "#/$defs/boot"
+        },
+        "reserve_gib": {
+          "type": "integer",
+          "description": "the room in GiB that must stay free on the VM volume after the launcher fetched the image of this start, beyond the fetches in flight, for the disks of the VMs there: the hub names it in every start order (agent_hub.launcher.orders.RESERVE_GIB), the launcher applies it and has no value of its own; without that room the start fails disk (ADR-2020, amendment of 2026-12-23)",
+          "minimum": 1,
+          "maximum": 4096
         }
       },
       "required": [
@@ -78,7 +84,8 @@
         "memory_mib",
         "disk_gib",
         "network",
-        "boot"
+        "boot",
+        "reserve_gib"
       ],
       "additionalProperties": false
     },

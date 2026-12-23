@@ -60,7 +60,7 @@ var (
 	b64uPattern   = regexp.MustCompile(`^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$`)
 	cpusAllowed   = map[int64]bool{1: true, 2: true, 4: true, 8: true, 12: true, 16: true}
 	orderKeys     = []string{"schema", "id", "device_id", "kind", "created_at", "expires_at", "params", "key_id", "sig"}
-	startKeys     = []string{"vm_id", "image", "cpus", "memory_mib", "disk_gib", "network", "boot"}
+	startKeys     = []string{"vm_id", "image", "cpus", "memory_mib", "disk_gib", "network", "boot", "reserve_gib"}
 	imageKeys     = []string{"sha256", "size_bytes"}
 	addressKeys   = []string{"sha256", "size_bytes", "address"}
 	maxImageBytes = int64(1) << 40
@@ -109,7 +109,13 @@ type Start struct {
 	// BootB64u are the VM's boot data in the order's own encoding (b64u, checked by the contract's pattern and
 	// length). The launcher never decodes or reads them: they pass to the VM unchanged and are not kept (D-2020-9).
 	BootB64u string
+	// ReserveGiB is the room that must stay free on the VM volume after the image's fetch, as the hub names it
+	// (reserve_gib, agent_hub.launcher.orders.RESERVE_GIB); the launcher has no value of its own.
+	ReserveGiB int
 }
+
+// ReserveBytes is the reserve of the start in bytes.
+func (s *Start) ReserveBytes() uint64 { return uint64(s.ReserveGiB) << 30 }
 
 // validAddress is an https address with a host and no user information or fragment.
 func validAddress(text string) bool {
@@ -299,8 +305,8 @@ func parseStart(order *Order, params map[string]any) bool {
 		}
 	}
 	start := &Start{Network: "platform"}
-	var okVM, okSHA, okSize, okCPUs, okMemory, okDisk, okBoot bool
-	var cpus, memory, disk int64
+	var okVM, okSHA, okSize, okCPUs, okMemory, okDisk, okBoot, okReserve bool
+	var cpus, memory, disk, reserve int64
 	var bootText string
 	start.VMID, okVM = text(params, "vm_id", vmPattern)
 	start.Image.SHA256, okSHA = text(image, "sha256", shaPattern)
@@ -308,8 +314,9 @@ func parseStart(order *Order, params map[string]any) bool {
 	cpus, okCPUs = number(params, "cpus", 1, 16)
 	memory, okMemory = number(params, "memory_mib", 1024, 1048576)
 	disk, okDisk = number(params, "disk_gib", 1, 4096)
+	reserve, okReserve = number(params, "reserve_gib", 1, 4096)
 	bootText, okBoot = text(params, "boot", b64uPattern)
-	if !okVM || !okSHA || !okSize || !okCPUs || !cpusAllowed[cpus] || !okMemory || !okDisk || !okBoot {
+	if !okVM || !okSHA || !okSize || !okCPUs || !cpusAllowed[cpus] || !okMemory || !okDisk || !okBoot || !okReserve {
 		return false
 	}
 	// the pattern and the length bound 1 to BootMax bytes of any kind; nothing is decoded
@@ -318,6 +325,7 @@ func parseStart(order *Order, params map[string]any) bool {
 	}
 	start.Image.Address, _ = image["address"].(string)
 	start.CPUs, start.MemoryMiB, start.DiskGiB, start.BootB64u = int(cpus), int(memory), int(disk), bootText
+	start.ReserveGiB = int(reserve)
 	order.Start = start
 	return true
 }

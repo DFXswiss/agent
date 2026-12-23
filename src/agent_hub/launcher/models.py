@@ -126,6 +126,9 @@ class StartParams(BaseModel):
     disk_gib: Annotated[int, Field(ge=1, le=4096)]
     network: Literal["platform"]
     boot: B64u
+    reserve_gib: Annotated[int, Field(ge=1, le=4096)]
+    """The room in GiB that stays free on the VM volume after the image's fetch; the hub names it
+    (`orders.RESERVE_GIB`), a producer of orders never does (`orders.checked_params`)."""
 
 
 class StopParams(BaseModel):

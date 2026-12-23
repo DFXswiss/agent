@@ -20,6 +20,10 @@ import (
 
 const address = "https://executor.example/archive/v1/images/x"
 
+// orderReserve is the reserve the tests' start orders name (reserve_gib, order data as the hub names it); the store has
+// no reserve of its own.
+const orderReserve = uint64(3) << 30
+
 func store(t *testing.T, body []byte, free uint64) (*Store, *atomic.Int32) {
 	t.Helper()
 	var fetches atomic.Int32
@@ -42,9 +46,9 @@ func sum(body []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// ensure is Ensure with the image let go at once (a start whose create read it).
+// ensure is Ensure with the reserve of the tests' orders and the image let go at once (a start whose create read it).
 func ensure(s *Store, sha string, size int64, from string, timeout time.Duration) (string, error) {
-	path, release, err := s.Ensure(context.Background(), sha, size, from, timeout)
+	path, release, err := s.Ensure(context.Background(), sha, size, orderReserve, from, timeout)
 	if release != nil {
 		release()
 	}
@@ -98,8 +102,26 @@ func TestAWrongImageIsRefusedAndLeavesNoFile(t *testing.T) {
 	}
 }
 
+// The room a fetch must leave free is the reserve its start order names, to the byte: one byte less refuses the fetch
+// ErrDisk, the reserve exactly admits it, and two orders that name different reserves are judged each by its own.
+func TestTheReserveIsTheOneTheOrderNames(t *testing.T) {
+	body := []byte("the image")
+	size := uint64(len(body))
+	for _, reserve := range []uint64{1 << 30, 5 << 30} {
+		s, fetches := store(t, body, reserve+size)
+		if _, _, err := s.Ensure(context.Background(), sum(body), int64(len(body)), reserve+1, address, time.Minute); !errors.Is(err, ErrDisk) || fetches.Load() != 0 {
+			t.Fatalf("a reserve one byte above the room gave %v", err)
+		}
+		path, release, err := s.Ensure(context.Background(), sum(body), int64(len(body)), reserve, address, time.Minute)
+		if err != nil || path != s.Path(sum(body)) || fetches.Load() != 1 {
+			t.Fatalf("a reserve of exactly the room left gave %v", err)
+		}
+		release()
+	}
+}
+
 func TestNoRoomIsTheFaultDiskAndAFailedFetchImageFetch(t *testing.T) {
-	s, fetches := store(t, []byte("x"), Reserve)
+	s, fetches := store(t, []byte("x"), orderReserve)
 	if _, err := ensure(s, sum([]byte("x")), 1, address, time.Minute); !errors.Is(err, ErrDisk) || fetches.Load() != 0 {
 		t.Fatalf("no room gave %v", err)
 	}
@@ -144,7 +166,7 @@ func TestTwoConcurrentStartsOfOneImageFetchItOnceAndBothGetIt(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			paths[i], releases[i], errs[i] = s.Ensure(context.Background(), sum(body), int64(len(body)), address, time.Minute)
+			paths[i], releases[i], errs[i] = s.Ensure(context.Background(), sum(body), int64(len(body)), orderReserve, address, time.Minute)
 		}(i)
 	}
 	wg.Wait()
@@ -254,7 +276,7 @@ func TestCleanRemovesPartialDownloads(t *testing.T) {
 func TestADeleteOfAnImageAStartUsesWaitsAndNeverRemovesIt(t *testing.T) {
 	body := []byte("the image")
 	s, _ := store(t, body, 1<<40)
-	path, release, err := s.Ensure(context.Background(), sum(body), int64(len(body)), address, time.Minute)
+	path, release, err := s.Ensure(context.Background(), sum(body), int64(len(body)), orderReserve, address, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +310,7 @@ func TestADeleteOfAnImageAStartUsesWaitsAndNeverRemovesIt(t *testing.T) {
 func TestAStartThatLetsGoWhileADeleteWaitsLetsTheDeleteEnd(t *testing.T) {
 	body := []byte("the image")
 	s, fetches := store(t, body, 1<<40)
-	_, release, err := s.Ensure(context.Background(), sum(body), int64(len(body)), address, time.Minute)
+	_, release, err := s.Ensure(context.Background(), sum(body), int64(len(body)), orderReserve, address, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +401,7 @@ func TestAnInterruptedHashRemovesNothing(t *testing.T) {
 		<-ctx.Done()
 		return false, ctx.Err()
 	}
-	if _, _, err := s.Ensure(parent, sum(body), int64(len(body)), address, time.Minute); !errors.Is(err, ErrFetch) {
+	if _, _, err := s.Ensure(parent, sum(body), int64(len(body)), orderReserve, address, time.Minute); !errors.Is(err, ErrFetch) {
 		t.Fatalf("an interrupted check gave %v", err)
 	}
 	if _, err := os.Stat(s.Path(sum(body))); err != nil || fetches.Load() != 1 {
@@ -399,7 +421,7 @@ func TestAnInterruptedHashRemovesNothing(t *testing.T) {
 		<-ctx.Done()
 		return false, ctx.Err()
 	}
-	if _, _, err := other.Ensure(stop, sum(body), int64(len(body)), address, time.Minute); !errors.Is(err, ErrFetch) {
+	if _, _, err := other.Ensure(stop, sum(body), int64(len(body)), orderReserve, address, time.Minute); !errors.Is(err, ErrFetch) {
 		t.Fatalf("%v", err)
 	}
 	if _, err := os.Stat(other.Path(sum(body))); err != nil {
@@ -407,11 +429,11 @@ func TestAnInterruptedHashRemovesNothing(t *testing.T) {
 	}
 }
 
-// Two fetches of different images at once on a volume with room for one of them and Reserve: the second is refused
-// ErrDisk while the first is in flight, and admitted once it ended.
+// Two fetches of different images at once on a volume with room for one of them and the orders' reserve: the second
+// is refused ErrDisk while the first is in flight, and admitted once it ended.
 func TestSimultaneousDownloadsReserveTheirRoom(t *testing.T) {
 	first, second := []byte(strings.Repeat("a", 1000)), []byte(strings.Repeat("b", 1000))
-	s, _ := store(t, nil, Reserve+1500)
+	s, _ := store(t, nil, orderReserve+1500)
 	started, finish := make(chan struct{}), make(chan struct{})
 	s.Fetch = func(_ context.Context, from string, out io.Writer, limit int64, _ time.Duration) (int64, error) {
 		body := second

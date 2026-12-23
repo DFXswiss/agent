@@ -153,7 +153,7 @@ func TestADeleteMarkerOfAnotherOrderAnswersNotFound(t *testing.T) {
 func TestADeleteOfAnImageAStartHoldsFailsDeadlineAndKeepsIt(t *testing.T) {
 	w := newWorld(t)
 	sha := w.digest()
-	path, release, err := w.agent.Images.Ensure(context.Background(), sha, int64(len(w.image)), imageAddress,
+	path, release, err := w.agent.Images.Ensure(context.Background(), sha, int64(len(w.image)), 1<<30, imageAddress,
 		10*time.Second)
 	if err != nil {
 		t.Fatal(err)

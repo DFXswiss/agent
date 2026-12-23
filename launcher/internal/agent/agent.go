@@ -141,6 +141,9 @@ type Agent struct {
 
 	roundStarted time.Time
 	inRound      bool
+
+	// pausedUntil is the end of the pause the hub's last Retry-After asked for: no round starts before it
+	pausedUntil time.Time
 }
 
 // Init prepares the maps; New callers set the fields first.
@@ -357,14 +360,35 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
-// due is whether a round may start now: its time came (the period passed, or an order ended and kicked) and the last
-// round started at least RoundFloor ago. A kick within the floor is not lost: next stays due, and the round starts at a
-// later beat.
+// due is whether a round may start now: its time came (the period passed, or an order ended and kicked), the last
+// round started at least RoundFloor ago and the pause the hub asked for (pace) is over. A kick within the floor or the
+// pause is not lost: next stays due, and the round starts at a later beat.
 func (a *Agent) due(next time.Time) bool {
 	now := a.Now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return !now.Before(next) && (a.roundStarted.IsZero() || now.Sub(a.roundStarted) >= RoundFloor)
+	return !now.Before(next) && (a.roundStarted.IsZero() || now.Sub(a.roundStarted) >= RoundFloor) &&
+		!now.Before(a.pausedUntil)
+}
+
+// pace keeps the pause a refusal of the hub asks for with its Retry-After (429 rate_limited, 503 unavailable), as
+// the runner's client does: no round starts before it ends, and the log names it.
+func (a *Agent) pace(err error, target string) {
+	var refusal *hub.Refusal
+	if !errors.As(err, &refusal) || refusal.RetryAfter <= 0 {
+		return
+	}
+	a.mu.Lock()
+	a.pausedUntil = a.Now().Add(refusal.RetryAfter)
+	a.mu.Unlock()
+	a.Note("hub_paced", map[string]any{"target": target, "status": refusal.Status,
+		"seconds": int64(refusal.RetryAfter / time.Second)})
+}
+
+// answerInvalid notes an answer of the hub that misses a field its contract requires or holds one out of it; the
+// launcher goes on without it and the log names it.
+func (a *Agent) answerInvalid(target, field string, value any) {
+	a.Note("answer_invalid", map[string]any{"target": target, "field": field, "value": value})
 }
 
 func (a *Agent) currentPeriod() time.Duration {
@@ -395,25 +419,32 @@ func (a *Agent) startRound(ctx context.Context) bool {
 
 // Round sends the report first, then at most MaxResultsPerRound waiting results and, when the hub has orders, fetches
 // and begins them; a call that fails for the connection ends the round (the next one tries again), so a stalling hub
-// costs one call's deadline per round and never more than RoundLimit.
+// costs one call's deadline per round and never more than RoundLimit. A refusal with a Retry-After pauses the rounds
+// (pace). An answer without open_orders is noted (answer_invalid) and the orders are fetched, so the orders route
+// decides.
 func (a *Agent) Round(ctx context.Context) {
 	var answer struct {
-		OpenOrders int `json:"open_orders"`
+		OpenOrders *int `json:"open_orders"`
 	}
 	rep := a.Report()
 	if err := a.Hub.Call(ctx, "POST", ReportTarget, rep, &answer); err != nil {
 		// the snapshot of the report stays pending for the next one
 		a.Note("report_failed", map[string]any{"error": err.Error()})
+		a.pace(err, ReportTarget)
 		return
 	}
 	if a.Evidence != nil {
 		a.Evidence.Acknowledge(rep.Evidence)
 	}
-	a.Note("reported", map[string]any{"open_orders": answer.OpenOrders})
+	if answer.OpenOrders == nil {
+		a.answerInvalid(ReportTarget, "open_orders", nil)
+	} else {
+		a.Note("reported", map[string]any{"open_orders": *answer.OpenOrders})
+	}
 	if !a.postResults(ctx) {
 		return
 	}
-	if answer.OpenOrders > 0 {
+	if answer.OpenOrders == nil || *answer.OpenOrders > 0 {
 		a.fetch(ctx)
 	}
 }
@@ -459,7 +490,9 @@ func (a *Agent) postResults(ctx context.Context) bool {
 		}
 		err := a.Hub.Call(ctx, "POST", OrdersTarget+"/"+id+"/result", waiting[id], &answer)
 		if err != nil && !isRefusal(err) {
+			// also a 429 or 503: the hub took nothing, so the result waits and is sent after the pause
 			a.Note("result_unsent", map[string]any{"order_id": id, "error": err.Error()})
+			a.pace(err, OrdersTarget+"/"+id+"/result")
 			return false
 		}
 		a.mu.Lock()
@@ -484,27 +517,40 @@ func isRefusal(err error) bool {
 
 func (a *Agent) fetch(ctx context.Context) {
 	var answer struct {
-		Orders  []json.RawMessage `json:"orders"`
-		ReportS int64             `json:"report_s"`
+		Orders  *[]json.RawMessage `json:"orders"`
+		ReportS *int64             `json:"report_s"`
 	}
 	if err := a.Hub.Call(ctx, "GET", OrdersTarget, nil, &answer); err != nil {
 		a.Note("orders_failed", map[string]any{"error": err.Error()})
+		a.pace(err, OrdersTarget)
 		return
 	}
-	if period, ok := reportPeriod(answer.ReportS); ok {
-		a.mu.Lock()
-		a.period = period
-		a.mu.Unlock()
+	switch {
+	case answer.ReportS == nil:
+		a.answerInvalid(OrdersTarget, "report_s", nil)
+	default:
+		if period, ok := reportPeriod(*answer.ReportS); ok {
+			a.mu.Lock()
+			a.period = period
+			a.mu.Unlock()
+		} else {
+			a.answerInvalid(OrdersTarget, "report_s", *answer.ReportS)
+		}
 	}
-	for _, raw := range answer.Orders {
+	if answer.Orders == nil {
+		a.answerInvalid(OrdersTarget, "orders", nil)
+		return
+	}
+	for _, raw := range *answer.Orders {
 		a.take(ctx, raw)
 	}
 }
 
 // reportPeriod is the period the hub names in the answer of its orders route (`report_s`, contracts/api
 // device-launcher-orders.response.json): the hub decides it, the launcher applies it. An answer without a positive
-// whole number of seconds that a duration can hold names none (false), and the period stays as it was - Period until
-// the hub named one. RoundFloor keeps two rounds a second apart whatever the hub names.
+// whole number of seconds that a duration can hold names none (false): the period stays as it was - Period until the
+// hub named one - and the log names the answer (answer_invalid). RoundFloor keeps two rounds a second apart whatever
+// the hub names.
 func reportPeriod(seconds int64) (time.Duration, bool) {
 	if seconds <= 0 || seconds > int64(math.MaxInt64/time.Second) {
 		return 0, false
@@ -708,7 +754,9 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 		return a.first(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID)
 	}
 	image := spec.Image
-	path, release, err := a.Images.Ensure(ctx, image.SHA256, image.Size, image.Address, step(ctx, FetchDeadline))
+	// the room that stays free after a fetch is the order's (reserve_gib), never the launcher's
+	path, release, err := a.Images.Ensure(ctx, image.SHA256, image.Size, spec.ReserveBytes(), image.Address,
+		step(ctx, FetchDeadline))
 	if fault := imageFault(err, errors.Is(ctx.Err(), context.DeadlineExceeded)); fault != "" {
 		return failed(fault, nil)
 	}

@@ -14,7 +14,8 @@
   passed, oldest first, each signed by the hub's key (section 4: the launcher checks the signature and the schema
   before it acts). The signature is Ed25519 over `SIGNED_PREFIX` and the canonical JSON of the order without `key_id`
   and `sig` (`agent_hub.crypto.encoding.canonical`); it is computed when the order is served, from the stored row,
-  and Ed25519 is deterministic, so every hand-out of one order carries the same bytes.
+  and Ed25519 is deterministic, so every hand-out of one order carries the same bytes. A start names the hub's
+  `RESERVE_GIB` (`reserve_gib`), set when it is served and never stored, so no producer chooses it.
 - `record_result` (`POST /v1/device/launcher/orders/{id}/result`): the first result of a queued order ends it `done`
   or `failed` (its fault and tail), clears the boot data and is audited; a result of an order that ended already -
   a repeat, a different late one, or one after the expiry - changes nothing and answers the recorded state
@@ -73,6 +74,12 @@ SIGNED_PREFIX = b"agent-launcher-order/v1\n"
 """The domain of the hub's signature of an order: no other signed text of the hub starts with it."""
 REPORT_S = 15
 """The period of the launcher's report (E-71), named in every answer of the order route."""
+RESERVE_GIB = 8
+"""The room in GiB that must stay free on a device's VM volume after the launcher fetched the image of a start, for the
+disks of the VMs there: the hub's one value, named in every start order it serves (`reserve_gib`); the launcher applies
+it and has none of its own (E-76, ADR-2020 amendment of 2026-12-23)."""
+RESERVED = "reserve_gib"
+"""The start parameter that carries `RESERVE_GIB`: the hub sets it, a producer of orders never names it."""
 QUEUED, DONE, FAILED, EXPIRED = "queued", "done", "failed", "expired"
 COLUMNS = "id, device_id, kind, spec, boot, state, created_at, expires_at, ended_at, fault, tail"
 _PLATFORM = "SELECT kind = 'platform' FROM hub.device WHERE id = %s"
@@ -131,10 +138,13 @@ class Order:
     tail: str | None
 
     def params(self) -> dict[str, Any]:
-        """The order's parameters as the contract names them: the stored spec, and for a start its boot data."""
+        """The order's parameters as the contract names them: the stored spec, and for a start its boot data and the
+        hub's `RESERVE_GIB`, which no stored spec holds."""
         found = dict(self.spec)
-        if self.kind == "start" and self.boot is not None:
-            found["boot"] = b64u_encode(self.boot)
+        if self.kind == "start":
+            found[RESERVED] = RESERVE_GIB
+            if self.boot is not None:
+                found["boot"] = b64u_encode(self.boot)
         return found
 
 
@@ -163,15 +173,22 @@ def platform_device(connection: Connection, device: UUID) -> bool:
 
 
 def checked_params(kind: str, params: Mapping[str, Any]) -> dict[str, Any]:
-    """The parameters of an order of `kind`, checked by the contract (`models.PARAMS`); `ValueError` otherwise."""
+    """The parameters of an order of `kind` as a producer names them, checked by the contract (`models.PARAMS`) with
+    the hub's `RESERVE_GIB` for a start, and returned without it (it is set when the order is served, `Order.params`);
+    `ValueError` otherwise, also for a producer that names the reserve itself."""
     model = models.PARAMS.get(kind)
     if model is None:
         raise ValueError(f"unknown order kind {kind!r}")
+    if RESERVED in params:
+        raise ValueError(f"{RESERVED} is the hub's value, never a producer's")
+    given = {**params, RESERVED: RESERVE_GIB} if kind == "start" else dict(params)
     try:
-        found: BaseModel = model.model_validate(dict(params))
+        found: BaseModel = model.model_validate(given)
     except ValidationError as error:
         raise ValueError(f"order parameters out of the contract: {error.error_count()} errors") from None
-    return found.model_dump(mode="json", exclude_none=True)
+    checked = found.model_dump(mode="json", exclude_none=True)
+    checked.pop(RESERVED, None)
+    return checked
 
 
 def _audit(

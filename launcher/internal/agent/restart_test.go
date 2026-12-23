@@ -6,6 +6,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -223,12 +224,11 @@ func (h *stallingHub) Call(ctx context.Context, method, target string, _ any, in
 	if h.fail && strings.HasSuffix(target, "/result") {
 		return errors.New("hub: context deadline exceeded")
 	}
-	if target == ReportTarget {
-		if answer, ok := into.(*struct {
-			OpenOrders int `json:"open_orders"`
-		}); ok {
-			answer.OpenOrders = 1
-		}
+	switch target {
+	case ReportTarget:
+		return json.Unmarshal([]byte(`{"open_orders":1}`), into)
+	case OrdersTarget:
+		return json.Unmarshal([]byte(`{"orders":[],"report_s":15}`), into)
 	}
 	return nil
 }

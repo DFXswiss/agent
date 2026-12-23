@@ -9,7 +9,8 @@
 // change on the disk can pass as the image. A checked image stays in use until the start's limactl create has read it
 // (Ensure's release): a delete of it waits for every such use within its deadline and never removes a file a start is
 // using, while starts of one image hold it side by side. A check that ended only because its deadline passed proves
-// nothing and removes nothing, and a fetch is admitted only with room for itself, every fetch in flight and Reserve.
+// nothing and removes nothing, and a fetch is admitted only with room for itself, every fetch in flight and the reserve
+// its start order names (reserve_gib, the hub's value; the store has none of its own).
 package images
 
 import (
@@ -41,11 +42,7 @@ var (
 	ErrInUse = errors.New("images: in use")
 )
 
-const (
-	// Reserve is the room that stays free on the volume after a fetch, for the disks of the running VMs.
-	Reserve = 8 << 30
-	partial = ".partial-"
-)
+const partial = ".partial-"
 
 // Fetcher writes the bytes at an image address to out (hub.Client.Fetch).
 type Fetcher func(ctx context.Context, address string, out io.Writer, limit int64, timeout time.Duration) (int64, error)
@@ -226,10 +223,11 @@ func matches(ctx context.Context, path, sha string, size int64) (bool, error) {
 func inconclusive(ctx context.Context, err error) bool { return err != nil && ctx.Err() != nil }
 
 // Ensure makes the image of sha (size bytes) present and checked, fetching it from address within timeout when it is
-// missing, and returns its path with its release: the image stays in use until release is called (after limactl create
-// read it), and a delete waits until then. A held file whose bytes do not match is removed and fetched again; a check
-// that ran out of time removes nothing.
-func (s *Store) Ensure(ctx context.Context, sha string, size int64, address string, timeout time.Duration) (string, func(), error) {
+// missing and the volume keeps keep bytes free after it (the reserve of the start order), and returns its path with its
+// release: the image stays in use until release is called (after limactl create read it), and a delete waits until
+// then. A held file whose bytes do not match is removed and fetched again; a check that ran out of time removes
+// nothing.
+func (s *Store) Ensure(ctx context.Context, sha string, size int64, keep uint64, address string, timeout time.Duration) (string, func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	state, release, err := s.lock(ctx, sha)
@@ -252,7 +250,7 @@ func (s *Store) Ensure(ctx context.Context, sha string, size int64, address stri
 	if address == "" {
 		return "", nil, fmt.Errorf("%w: the order names no address of an image the launcher does not hold", ErrFetch)
 	}
-	unreserve, err := s.reserve(size)
+	unreserve, err := s.reserve(size, keep)
 	if err != nil {
 		return "", nil, err
 	}
@@ -263,9 +261,9 @@ func (s *Store) Ensure(ctx context.Context, sha string, size int64, address stri
 	return path, s.use(sha, state), nil
 }
 
-// reserve admits a fetch of size bytes when the volume has room for it, for every fetch in flight and for Reserve; the
-// room stays reserved until the fetch ended.
-func (s *Store) reserve(size int64) (func(), error) {
+// reserve admits a fetch of size bytes when the volume has room for it, for every fetch in flight and for keep, the
+// reserve the start order names; the room stays reserved until the fetch ended.
+func (s *Store) reserve(size int64, keep uint64) (func(), error) {
 	free := s.Free
 	if free == nil {
 		free = freeSpace
@@ -273,7 +271,7 @@ func (s *Store) reserve(size int64) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	room, err := free(s.Dir)
-	if err != nil || room < s.reserved+uint64(size)+Reserve {
+	if err != nil || room < s.reserved+uint64(size)+keep {
 		return nil, ErrDisk
 	}
 	s.reserved += uint64(size)

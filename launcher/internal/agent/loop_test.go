@@ -6,12 +6,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DFXswiss/agent/launcher/internal/hub"
 )
@@ -83,15 +85,16 @@ func TestAFetchThatFailsBeginsNothingAndTheNextRoundTriesAgain(t *testing.T) {
 	}
 }
 
-// refusing refuses every result for good (an order of another device, 404).
+// refusing answers the report without open orders and refuses every result for good (an order of another device,
+// 404).
 type refusing struct{ calls int }
 
-func (r *refusing) Call(_ context.Context, method, target string, _ any, _ any) error {
+func (r *refusing) Call(_ context.Context, method, target string, _ any, into any) error {
 	r.calls++
 	if strings.HasSuffix(target, "/result") {
 		return &hub.Refusal{Status: 404, Code: "not_found"}
 	}
-	return nil
+	return json.Unmarshal([]byte(`{"open_orders":0}`), into)
 }
 
 func TestAResultTheHubRefusesForGoodIsNotSentAgain(t *testing.T) {
@@ -110,6 +113,106 @@ func TestAResultTheHubRefusesForGoodIsNotSentAgain(t *testing.T) {
 	records, _ := w.agent.Log.Records()
 	if !strings.Contains(string(records[len(records)-1]), `"refused":"hub refused: 404 not_found"`) {
 		t.Fatalf("%s", records[len(records)-1])
+	}
+}
+
+// limiting answers every call with the hub's 429 rate_limited and its Retry-After: the hub took nothing.
+type limiting struct{ calls int }
+
+func (l *limiting) Call(context.Context, string, string, any, any) error {
+	l.calls++
+	return &hub.Refusal{Status: 429, Code: "rate_limited", RetryAfter: 30 * time.Second}
+}
+
+// A result the hub answers with 429 waits for the next round, and no round starts before the hub's Retry-After ended
+// (the runner's client keeps it as well); the log names the pause.
+func TestARateLimitedResultWaitsAndTheHubsPauseIsKept(t *testing.T) {
+	w := newWorld(t)
+	w.withLog(t)
+	id := "0193002d-0000-7000-8000-000000000802"
+	w.agent.record(id, done())
+	w.agent.Hub = &posting{fakeHub: w.hub, limited: &limiting{}}
+	w.agent.Round(context.Background())
+	w.agent.mu.Lock()
+	_, waits := w.agent.outbox[id]
+	paused := w.agent.pausedUntil
+	w.agent.mu.Unlock()
+	if !waits || len(w.hub.results[id]) != 0 {
+		t.Fatal("a rate-limited result left the outbox")
+	}
+	if left := time.Until(paused); left < 25*time.Second || left > 30*time.Second {
+		t.Fatalf("the pause ends in %v", left)
+	}
+	if w.agent.due(w.agent.Now()) {
+		t.Fatal("a round is due within the hub's pause")
+	}
+	records, _ := w.agent.Log.Records()
+	if !strings.Contains(string(records[len(records)-1]), `"event":"hub_paced","seconds":30,"status":429`) {
+		t.Fatalf("%s", records[len(records)-1])
+	}
+	w.agent.mu.Lock()
+	w.agent.pausedUntil = time.Time{}
+	w.agent.mu.Unlock()
+	w.agent.Hub = w.hub
+	w.agent.Round(context.Background())
+	if len(w.hub.results[id]) != 1 {
+		t.Fatal("the result was not sent after the pause")
+	}
+}
+
+// posting answers the report like the hub double and every result with limited.
+type posting struct {
+	*fakeHub
+	limited *limiting
+}
+
+func (p *posting) Call(ctx context.Context, method, target string, body any, into any) error {
+	if strings.HasSuffix(target, "/result") {
+		return p.limited.Call(ctx, method, target, body, into)
+	}
+	return p.fakeHub.Call(ctx, method, target, body, into)
+}
+
+// answering answers the report and the orders route with fixed JSON objects.
+type answering struct{ report, orders string }
+
+func (a answering) Call(_ context.Context, method, target string, _ any, into any) error {
+	switch {
+	case method == "POST" && target == ReportTarget:
+		return json.Unmarshal([]byte(a.report), into)
+	case method == "GET" && target == OrdersTarget:
+		return json.Unmarshal([]byte(a.orders), into)
+	}
+	return nil
+}
+
+// An answer of the hub without a field its contract requires, or with a report_s the launcher cannot apply, is
+// named in the log (answer_invalid); a report answer without open_orders still fetches the orders.
+func TestAnAnswerOutOfItsContractIsNoted(t *testing.T) {
+	for _, c := range []struct {
+		report, orders, want string
+	}{
+		{`{}`, `{"orders":[],"report_s":15}`, `"field":"open_orders","target":"/v1/device/launcher/report","value":null`},
+		{`{"open_orders":1}`, `{"report_s":15}`, `"field":"orders","target":"/v1/device/launcher/orders","value":null`},
+		{`{"open_orders":1}`, `{"orders":[]}`, `"field":"report_s","target":"/v1/device/launcher/orders","value":null`},
+		{`{"open_orders":1}`, `{"orders":[],"report_s":0}`, `"field":"report_s","target":"/v1/device/launcher/orders","value":0`},
+	} {
+		w := newWorld(t)
+		w.withLog(t)
+		w.agent.Hub = answering{report: c.report, orders: c.orders}
+		w.agent.Round(context.Background())
+		records, _ := w.agent.Log.Records()
+		found := false
+		for _, record := range records {
+			found = found || strings.Contains(string(record), `"event":"answer_invalid"`) &&
+				strings.Contains(string(record), c.want)
+		}
+		if !found {
+			t.Errorf("%s / %s: no answer_invalid with %s", c.report, c.orders, c.want)
+		}
+		if w.agent.currentPeriod() != Period {
+			t.Errorf("%s / %s: the period changed to %v", c.report, c.orders, w.agent.currentPeriod())
+		}
 	}
 }
 

@@ -25,10 +25,11 @@
      },
      "memory_mib": 4096,
      "network": "platform",
+     "reserve_gib": 8,
      "vm_id": "vm-0000abcd"
     },
     "schema": "launcher-order/v1",
-    "sig": "S7jNGstfZKOHEAqvUnFIgb1OKzJd6DmXoKeV6llWGrvHe56fsuMD0Lg7_tOF7dIZgnF8ydZUsCI1IwCYddZECA"
+    "sig": "pWAZOv-n_1rXx7kNRA1dxYXIQR6tazMN-JVYDL5tKj1yTH79FXN2_Qsgua_7u16hlv2jBZT8pbPp9nRBINx8Aw"
    }
   },
   {
@@ -115,10 +116,11 @@
      },
      "memory_mib": 4096,
      "network": "platform",
+     "reserve_gib": 8,
      "vm_id": "vm-0000abce"
     },
     "schema": "launcher-order/v1",
-    "sig": "pvQul5a4kiyN7U843XOjkrgAlRv9TcXtM2XQJJ25Tdj1Q8l1mt0qk0veDuD0BAvJlbrXmqhZXZ9C3O5ctlTAAw"
+    "sig": "PjubbFExROBpRMqFvkl8kmF8boMLeSEtj38tlE3ppKcrXWgtz82GvJxmAniqVoL6FVLjGmozdACQe89xvwPcCw"
    }
   }
  ],

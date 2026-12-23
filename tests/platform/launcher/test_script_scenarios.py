@@ -421,11 +421,18 @@ def test_a_deletion_the_directory_refuses_fails_the_way_back_visibly(device: Dev
     assert "removed the program, the VMs" not in result.stdout
 
 
-def rehearsal(device: Device, *, limactl_answers: bool = True) -> None:
-    """A device with an installed, reporting launcher and a VM whose host agent lives."""
+def rehearsal(device: Device, *, limactl_answers: bool = True, limactl_script: str | None = None) -> None:
+    """A device with an installed, reporting launcher and a VM whose host agent lives.
+
+    The pinned limactl answers at once, or hangs like one that looks up its user until `bounded` kills it (the
+    rehearsal runs it with an empty environment, so the stand-in names the real sleep itself); `limactl_script`
+    replaces it, an empty text leaves it out of the disk.
+    """
     limactl = device.bin / "limactl-pinned"
-    limactl.write_text("#!/bin/sh\nexit 0\n" if limactl_answers else "#!/bin/sh\nexit 1\n", encoding="utf-8")
-    limactl.chmod(0o755)
+    script = "#!/bin/sh\nexit 0\n" if limactl_answers else f'#!/bin/sh\nexec "{sleep()}" 300\n'
+    if limactl_script != "":
+        limactl.write_text(script if limactl_script is None else limactl_script, encoding="utf-8")
+        limactl.chmod(0o755)
     settings = device.root / SETTINGS
     settings.mkdir(parents=True)
     config = json.dumps({"limactl": str(limactl)}, separators=(",", ":"))
@@ -479,6 +486,24 @@ def test_the_rehearsal_fails_on_missing_or_stale_evidence(
     assert result.returncode == 1, result.stdout + result.stderr
     assert failure in result.stdout
     assert "PASS" not in result.stdout
+
+
+def test_a_limactl_that_answers_with_an_error_is_no_measurement(device: Device) -> None:
+    rehearsal(device, limactl_script="#!/bin/sh\nexit 1\n")
+    device.flag("scratch", ORDER)
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "limactl --version ended with 1 while opendirectoryd was frozen: no measurement" in result.stdout
+    assert "it looks up its user" not in result.stdout
+    assert "PASS" not in result.stdout
+
+
+def test_the_rehearsal_refuses_a_configuration_without_an_executable_limactl(device: Device) -> None:
+    rehearsal(device, limactl_script="")
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 2, result
+    assert "the configuration names no executable limactl" in result.stderr
+    assert "pkill -STOP -x opendirectoryd" not in device.calls()
 
 
 def test_the_rehearsal_refuses_a_host_agent_without_a_positive_process_id(device: Device) -> None:

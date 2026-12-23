@@ -201,7 +201,7 @@ func (w *world) start(t *testing.T, vm string) string {
 	return w.order(t, "start", map[string]any{
 		"vm_id": vm, "image": map[string]any{"sha256": w.digest(), "size_bytes": len(w.image), "address": imageAddress},
 		"cpus":       2,
-		"memory_mib": 4096, "disk_gib": 40, "network": "platform", "boot": "I2Nsb3VkLWNvbmZpZwo",
+		"memory_mib": 4096, "disk_gib": 40, "network": "platform", "boot": "I2Nsb3VkLWNvbmZpZwo", "reserve_gib": 8,
 	})
 }
 
@@ -348,13 +348,19 @@ func TestTheFaultsOfTheContract(t *testing.T) {
 	}
 	w.image = []byte("other bytes")
 	digest := w.order(t, "start", map[string]any{
-		"vm_id": "vm-0000abce", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA",
+		"vm_id": "vm-0000abce", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA", "reserve_gib": 8,
 		"image": map[string]any{"sha256": strings.Repeat("1", 64), "size_bytes": 11, "address": imageAddress},
 	})
 	// an image the launcher does not hold and whose order names no address cannot be fetched (#2231 fills it in)
 	noAddress := w.order(t, "start", map[string]any{
-		"vm_id": "vm-0000abcf", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA",
+		"vm_id": "vm-0000abcf", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA", "reserve_gib": 8,
 		"image": map[string]any{"sha256": strings.Repeat("2", 64), "size_bytes": 11},
+	})
+	// the reserve is the order's: one larger than the volume's free room (1 TiB in this world) fails the start disk
+	// before any fetch, and the launcher has no reserve of its own that could admit it
+	noRoom := w.order(t, "start", map[string]any{
+		"vm_id": "vm-0000abd0", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA", "reserve_gib": 1025,
+		"image": map[string]any{"sha256": strings.Repeat("3", 64), "size_bytes": 11, "address": imageAddress},
 	})
 	w.settle(t)
 	if faultOf(w.result(t, digest)) != "image_digest" {
@@ -362,6 +368,9 @@ func TestTheFaultsOfTheContract(t *testing.T) {
 	}
 	if faultOf(w.result(t, noAddress)) != "image_fetch" {
 		t.Fatalf("a start without an address gave %+v", w.result(t, noAddress))
+	}
+	if faultOf(w.result(t, noRoom)) != "disk" {
+		t.Fatalf("a start whose reserve does not fit gave %+v", w.result(t, noRoom))
 	}
 	unsigned, _ := json.Marshal(map[string]any{"schema": orders.SchemaOrder, "id": "0193002d-0000-7000-8000-000000000999"})
 	w.hub.orders = append(w.hub.orders, unsigned)

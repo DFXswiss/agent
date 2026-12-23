@@ -27,6 +27,7 @@ type hubDouble struct {
 	delay        time.Duration
 	status       int
 	body         string
+	retry        string // the Retry-After of the answer ("" for none)
 	seen         *http.Request
 }
 
@@ -52,6 +53,9 @@ func (h *hubDouble) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Agent-Hub-Key", "hub-test-1")
 		w.Header().Set("Agent-Hub-Time", hubTime)
 		w.Header().Set("Agent-Hub-Signature", base64.RawURLEncoding.EncodeToString(ed25519.Sign(h.hubKey, signed)))
+	}
+	if h.retry != "" {
+		w.Header().Set("Retry-After", h.retry)
 	}
 	w.WriteHeader(h.status)
 	w.Write(answer)
@@ -110,6 +114,35 @@ func TestAnUnsignedAnswerIsRefusedAndASignedRefusalNamesItsCode(t *testing.T) {
 	err = client.Call(context.Background(), "GET", "/v1/device/launcher/orders", nil, nil)
 	if !errors.As(err, &refusal) || refusal.Refused() {
 		t.Fatalf("a 503 must stay repeatable: %v", err)
+	}
+}
+
+// A 429 of the hub (rate_limited) took nothing: it is no refusal for good, and its Retry-After is the pause the
+// launcher keeps, read like the runner's client reads it (whole seconds, 1 s to RetryAfterMax).
+func TestARateLimitIsNoRefusalForGoodAndNamesItsPause(t *testing.T) {
+	h := &hubDouble{sign: true, status: 429, body: `{"error":"rate_limited"}`, retry: "7"}
+	client := setup(t, h)
+	err := client.Call(context.Background(), "POST", "/v1/device/launcher/orders/x/result", map[string]any{}, nil)
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || refusal.Refused() || refusal.RetryAfter != 7*time.Second {
+		t.Fatalf("a 429 gave %v (%+v)", err, refusal)
+	}
+	for value, want := range map[string]time.Duration{
+		"": 0, "0": time.Second, "3600": RetryAfterMax, "86400": RetryAfterMax, "99999999999999999999": RetryAfterMax,
+		"1.5": 0, "-1": 0, "Wed, 21 Oct 2026 07:28:00 GMT": 0,
+	} {
+		header := http.Header{}
+		if value != "" {
+			header.Set("Retry-After", value)
+		}
+		if got := retryAfter(header); got != want {
+			t.Errorf("Retry-After %q: %v, want %v", value, got, want)
+		}
+	}
+	h.status, h.body, h.retry = 503, `{"error":"unavailable"}`, "1"
+	err = client.Call(context.Background(), "POST", "/v1/device/launcher/report", map[string]any{}, nil)
+	if !errors.As(err, &refusal) || refusal.Refused() || refusal.RetryAfter != time.Second {
+		t.Fatalf("a 503 gave %v (%+v)", err, refusal)
 	}
 }
 

@@ -205,7 +205,8 @@ def test_the_device_gets_its_own_queued_orders_oldest_first_each_signed(bench: B
     answer = bench.client.get(ORDERS).json()
     assert answer["report_s"] == orders.REPORT_S == 15
     assert [order["id"] for order in answer["orders"]] == [str(start.id), str(stop.id), str(deleted.id)]
-    assert answer["orders"][0]["params"] == start_params()
+    # the start names the hub's reserve, which no producer names and no row stores
+    assert answer["orders"][0]["params"] == {**start_params(), "reserve_gib": orders.RESERVE_GIB}
     assert answer["orders"][0]["params"]["boot"] == BOOT
     assert answer["orders"][2]["params"] == {"image_sha256": SHA}
     signer = bench.hub.config.signer()

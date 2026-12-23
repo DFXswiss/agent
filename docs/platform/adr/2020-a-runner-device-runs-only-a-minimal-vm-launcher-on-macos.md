@@ -407,7 +407,13 @@ It corrects the way D-2020-9 hands the boot data to the VM and this sentence of 
 - A template that a launcher left because it ended during the `limactl create` is removed by the next launcher at its start, before its first round.
 - The guest decodes them (package ML-06).
 - The single-use enrollment code of D-2020-9, its validity of minutes and the VM's own key stay as they are.
-- The descriptions of `start_params` and `$defs/boot` in `contracts/launcher/objects.json` follow in the same change as this amendment (package ML-04, `contracts/changes/ML-04.md`), text only, the schema unchanged.
+- The descriptions of `start_params` and `$defs/boot` in `contracts/launcher/objects.json` follow in the same change as this amendment (package ML-04, `contracts/changes/ML-04.md`), text only.
+
+It also adds one value to what a start order names in section 3 point 1, by the owner's decision of 2026-12-23 that the launcher refuses no order by a figure of its own (E-76):
+
+- A start order names the room in GiB that must stay free on the VM volume after the launcher fetched its image, beyond the fetches in flight, for the disks of the VMs there (`reserve_gib` of `start_params`, a required field).
+- The hub names it in every start order from its one value (`agent_hub.launcher.orders.RESERVE_GIB`, 8 GiB); a producer of orders never names it.
+- The launcher applies it and has no value of its own: a fetch without that room fails `disk`, and a start order without the field or with one out of its bounds is refused `schema`.
 
 ## Consequences
 

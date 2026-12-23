@@ -12,8 +12,10 @@ the merge order of this change. `python3 -I tests/platform/launcher/test_order_v
 The launcher's other copies of what the hub defines are tied to the hub's definitions here as well: the signed texts of
 a request and an answer with their labels, time window, nonce size and largest body (`agent_core.signing`); the report
 period, the grace for a result, the time an order is handed out, the queue bound, the bound of calls at once and the
-closed faults in their order; and the sizes of a start, the boot data, the tail of a result and the bounds of an
-evidence snapshot (`agent_hub.launcher`, `contracts/`).
+closed faults in their order; the sizes of a start, its reserve, the boot data, the tail of a result and the bounds of
+an evidence snapshot (`agent_hub.launcher`, `contracts/`); and the longest pause a Retry-After of the hub asks for
+(`agent_runner.sync.http`). The reserve of a start is the hub's one value (`orders.RESERVE_GIB`) in every start it
+serves, never a producer's.
 """
 
 from __future__ import annotations
@@ -29,12 +31,14 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from pydantic import ValidationError
 
 from agent_core import signing
 from agent_core.signing import HubSigner
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.launcher import models, orders
 from agent_hub.launcher.models import PARAMS
+from agent_runner.sync.http import RETRY_AFTER_MAX_S
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "contracts" / "launcher" / "objects.json"
@@ -146,6 +150,28 @@ def test_the_hubs_contract_admits_every_order_of_a_known_kind() -> None:
         assert _checked(kind, spec, boot) == spec, name
 
 
+def test_the_hub_names_the_reserve_of_every_start_and_no_producer_does() -> None:
+    """The reserve of a start is the hub's one value: every start it serves names `orders.RESERVE_GIB` within the
+    contract's bounds and no other order names one, a producer that names it is refused, and the hub's model refuses a
+    start without it or out of its bounds, as the launcher does (`launcher/internal/orders/orders_test.go`)."""
+    served = {item["name"]: item["order"] for item in vectors()["orders"]}
+    for name, kind, _spec, _boot in SPECS:
+        assert (served[name]["params"].get(orders.RESERVED) == orders.RESERVE_GIB) == (kind == "start"), name
+        assert (orders.RESERVED in served[name]["params"]) == (kind == "start"), name
+    bounds = json.loads(CONTRACT.read_text(encoding="utf-8"))["$defs"]["start_params"]["properties"][orders.RESERVED]
+    assert bounds["minimum"] <= orders.RESERVE_GIB <= bounds["maximum"]
+    full = {**START, "boot": b64u_encode(BOOT), orders.RESERVED: orders.RESERVE_GIB}
+    with pytest.raises(ValueError, match="hub's value"):
+        orders.checked_params("start", full)
+    models.StartParams.model_validate(full)
+    for reserve in (None, bounds["minimum"] - 1, bounds["maximum"] + 1):
+        given = {key: value for key, value in full.items() if key != orders.RESERVED}
+        if reserve is not None:
+            given[orders.RESERVED] = reserve
+        with pytest.raises(ValidationError):
+            models.StartParams.model_validate(given)
+
+
 ADDRESS_PATTERN = "^https://[!-~]{1,2040}$"
 """The image address of the contract (`$defs/start_image` `address`, #2231): https and at most 2,048 characters."""
 _GO_PATTERN = re.compile(r'^const AddressPattern = "([^"]+)"$', re.M)
@@ -229,6 +255,10 @@ def test_the_launchers_signing_is_the_hubs() -> None:
     assert _go_value(client, "nonceBytes") == str(signing.NONCE_BYTES)
     assert _go_value(client, "MaxAnswer") == "1 << 20"
     assert signing.MAX_BODY_BYTES == 1 << 20
+    # a hub's Retry-After is kept as long as the runner's client keeps it
+    kept = re.search(r"^const RetryAfterMax = (.+)$", client, re.M)
+    assert kept, "client.go names no RetryAfterMax"
+    assert kept.group(1).strip() == f"{RETRY_AFTER_MAX_S} * time.Second"
 
 
 def _seconds(text: str, name: str) -> int:
@@ -277,7 +307,7 @@ def test_the_launchers_bounds_are_the_contracts() -> None:
     checked = re.findall(r'number\(params, "(\w+)", (\d+), (\d+)\)', source)
     bounds = {name: (int(low), int(high)) for name, low, high in checked}
     assert bounds["cpus"] == (min(cpus), max(cpus))
-    for name in ("memory_mib", "disk_gib"):
+    for name in ("memory_mib", "disk_gib", orders.RESERVED):
         assert bounds[name] == (start[name]["minimum"], start[name]["maximum"]), name
     assert _go_value(source, "BootMax") == str(models.BOOT_MAX)
     run = (ROOT / "launcher/internal/lima/run.go").read_text(encoding="utf-8")

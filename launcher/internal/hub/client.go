@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,16 +53,41 @@ var (
 	codePattern     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 )
 
-// Refusal is a signed answer of the hub with a status of 400 or above.
+// RetryAfterMax bounds the pause a hub's Retry-After asks for (agent_runner.sync.http.RETRY_AFTER_MAX_S, the bound
+// of the runner's client).
+const RetryAfterMax = 3600 * time.Second
+
+// Refusal is a signed answer of the hub with a status of 400 or above, with the pause its Retry-After asks for
+// (0 without one).
 type Refusal struct {
-	Status int
-	Code   string
+	Status     int
+	Code       string
+	RetryAfter time.Duration
 }
 
 func (r *Refusal) Error() string { return fmt.Sprintf("hub refused: %d %s", r.Status, r.Code) }
 
-// Refused is true for a refusal a repeat would not change (a status below 500).
-func (r *Refusal) Refused() bool { return r.Status < 500 }
+// Refused is true for a refusal a repeat would not change: a status below 500 other than 429, whose request the hub
+// did not take (rate_limited) and which is sent again after its Retry-After.
+func (r *Refusal) Refused() bool { return r.Status < 500 && r.Status != http.StatusTooManyRequests }
+
+// retryAfter is the pause of a Retry-After of whole seconds, at least one second and at most RetryAfterMax, as the
+// runner's client reads it; 0 for none or another form.
+func retryAfter(header http.Header) time.Duration {
+	value := header.Get("Retry-After")
+	// nine digits at most, so the seconds fit a duration; a longer value is far above RetryAfterMax anyway
+	if value == "" || strings.Trim(value, "0123456789") != "" {
+		return 0
+	}
+	if len(value) > 9 {
+		return RetryAfterMax
+	}
+	seconds, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return min(max(time.Duration(seconds)*time.Second, time.Second), RetryAfterMax)
+}
 
 // ErrUnsigned is an answer without a valid signature of the pinned hub key.
 var ErrUnsigned = errors.New("hub: answer not signed by the pinned hub key")
@@ -231,7 +257,7 @@ func (c *Client) Call(ctx context.Context, method, target string, body any, into
 		if !codePattern.MatchString(refused.Error) {
 			refused.Error = "unknown"
 		}
-		return &Refusal{Status: response.StatusCode, Code: refused.Error}
+		return &Refusal{Status: response.StatusCode, Code: refused.Error, RetryAfter: retryAfter(response.Header)}
 	}
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return fmt.Errorf("hub: status %d", response.StatusCode)
