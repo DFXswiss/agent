@@ -2270,6 +2270,7 @@
   },
   "src/agent_hub/workitems/store.py": {
    "KEY_NUMBER_MAX": "integer",
+   "LIST_VERSION_MAX": "integer",
    "START_ITEMS_MAX": "answer",
    "TOPIC_TYPES_MAX": "open"
   },
