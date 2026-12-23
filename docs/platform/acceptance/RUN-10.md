@@ -19,8 +19,9 @@
     `repo_not_accessible`, `upstream_error` pre-checks; `size_exceeded` (archive and re-packed tar); unsafe archives
     (`..`, absolute → `path_invalid`, garbage → `upstream_error`); guest unreachable (retried 3 times, retryable),
     ended session, odd answer; session without VM; scratch removed; sweep of old scratch directories;
-  - commit: exact sequence `GET /repos/{r}`, `GET …/git/ref/heads/{b}`, `GET …/git/commits/{parent}`,
-    `GET …/git/trees/{tree}?recursive=1`, `POST …/git/blobs` per changed file, `POST …/git/trees`,
+  - commit: exact sequence `GET /repos/{r}`, `GET …/git/ref/heads/{b}`,
+    `GET …/git/trees/{parent}?recursive=1` (the parent commit's tree and files in one listing, ADR-2032),
+    `POST …/git/blobs` per changed file, `POST …/git/trees`,
     `POST …/git/commits`; no ref update; parent from the branch or from the session's checkout; GitHub's tree equals the
     local one (the commit's files in the double are compared); executable bit and link kept; `paths`; deletions;
     dedupe tags equal for the same snapshot and different after a change; `tree_mismatch` (double fault, and a blob

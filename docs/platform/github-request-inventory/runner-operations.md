@@ -329,6 +329,13 @@ Notes:
     A `mergeable` still unknown is answered `null` and is never read again in the same operation; the waits of 1 s and 2 s end for this operation, and the conflict watch keeps them (B-003 of the background part).
     With the switch `hub_pull_facts`: before R-037 (the text rule's read, not the Ready target's) and the first read of R-062 the device asks `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=&operation=` (`hubpull.facts`); while the hub keeps the facts fresh R-037 is not sent.
     Both reads of R-062 are not sent for the first attempt of an update without `draft` whose labels, if any, are one replacement (`pull_update.hub_may_answer`; the second read is replaced by the writes' own answers); every other update and R-050 keep their reads.
+22. 2026-12-23 (ADR-2032, #2313), always: a commit's tree and its file list come from one request, `GET /repos/{r}/git/trees/{commit}?recursive=1` (`merge_base.commit_tree`).
+    GitHub's trees API resolves a commit to its root tree and names that tree in the answer's `sha`; the double answers the same way.
+    R-084 and R-095 are no longer sent; R-085 and R-103 take the commit's SHA in place of the tree's.
+    So `commit._parent_files`, `merge_base.tree_files` and the tip of `github.rebase` send one request per commit and cache key where they sent two.
+    The answer is kept like every answer of an object named by its SHA (`quota.immutable`), so a second read of the same commit on the same daemon and key sends nothing, as before.
+    An answer whose `sha` is the commit's own ID or of another object format names no tree and is `upstream_error`; nothing is written on it.
+    The rows, the verdicts of section 7 and the counts below are the reading at commit `a3896471` and are left as they were.
 
 ## 3. Timers and constants
 
