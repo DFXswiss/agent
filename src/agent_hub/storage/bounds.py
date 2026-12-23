@@ -358,6 +358,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per session: the own combination of a review subagent of the second program (ADR-1882)",
         ),
+        "review2_fallback": (
+            "record",
+            "one per reviewer request whose Review 2 fell back to the base's model, kept by decision (E-66, ADR-1882"
+            " amendment of 2026-12-23), append-only",
+        ),
         "usage_counter": ("latest", "one row per session: its usage totals"),
         "usage_model_counter": ("latest", "one row per session and model: its usage totals (ADR-477)"),
         "metric_total": ("latest", "one row per session and work VM: its folded CPU and memory totals (ADR-477)"),

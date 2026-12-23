@@ -37,8 +37,11 @@ The reason for the second part is that reviews hold pull requests today which im
 - Besides reviews, these records are posted as comments today: the local CI report, the visual review, the release record, the coordinator's closing comment, the lists of findings a session posts, notices that a pull request waits or is blocked, and, in repositories that run the guard workflow, the guard's own records.
 
 Measured on the production hub on 2026-12-22 ([GitHub request inventory](github-request-inventory.md), section 0): the sessions of the platform's main workgroup made 28 comment operations in the measured hour; section 6.1 reckons each at about 6 GitHub requests.
+The inventory names no clock time for that hour of the session operations; section 6.1 sets them against the requests the devices counted in the hour 11:00 to 12:00 UTC.
 In the hour 11:43 to 12:43 UTC the hub received 65 `issue_comment` deliveries across all workgroups.
 A delivery for a pull request queues a read of that pull request; pending reads of the same pull request are coalesced.
+The queue reads one pull request at most once every 3 seconds and holds at most 10 000 waiting keys; a new key beyond that is refused (`agent_hub.pulls.queue`).
+Reconciliation lists open pull requests and tries to queue reads for differences and for stored open pull requests missing from the list; it runs every 60 seconds, every 300 seconds below 1 000 remaining points, and not while paused (`agent_hub.pulls.reader`, `agent_hub.pulls.github_app`).
 
 ## Principles
 
@@ -113,8 +116,13 @@ A record has two halves.
   Unlike that registration, which names the pull request only as a sealed link tag, it names repository and number in clear.
 - The core repositories come first, because the hub already keeps repository and number in clear for every linked pull request of a core repository (`hub.core_pull_task`).
   For a pull request outside them the hub does not keep repository and number in clear today: they stay on the device (`agent_hub.tasks.completion`), and the registration of a review comment names the pull request only as a sealed link tag ([one review comment per head](adr/1145-one-review-comment-per-head.md)).
-  Recording such a pull request therefore needs the hub to keep repository and number in clear for every pull request it records a review of; this concept names that change of the rule, and it is the last step of the work.
+  Recording such a pull request therefore needs the hub to keep repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`; this concept names that change of the rule, and it is the last step of the work.
   Until that step the review of a pull request outside the core repositories stays a comment.
+- `github.push` names a branch, not a number.
+  The device maps the pushed branch to the open pull request that the operations of the same task name with that branch, as it resolves the pull request of a push for its registration today (`agent_runner.contexts.involvement`), and names that number in the registration.
+  A push to a branch without an open pull request fills no row.
+- A pull request outside the core repositories without such a registration, one a person opened on GitHub or one created before the switch, has no row.
+  Its review record is refused with its reason, and its review stays a comment, until a session of a task pushes to it through the platform, which fills the row.
 - The hub checks the clear facts: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
   For a pull request outside the core repositories, from the last step on, the head checked is the head of its row in `hub.pull_record_pull`, and the right to review follows from the task of that row and the task of the session.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`.
@@ -371,11 +379,12 @@ Each step is complete in itself and behind its own switch.
 - The record decides: the hub takes reviews from records only, and the light checks start on the record.
 - The comments end, repository by repository, and the link line is written.
 - The other kinds of record follow the review, one kind at a time.
-- All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request it records a review of.
+- All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
   That row holds its head and its task as the device names them in clear when a session of that task creates the pull request or pushes to it (the registrations of `github.create_pull_request` and `github.push`), never as a review names them, and the counts of open merge blockers and to-dos left.
   It records them like those of the core repositories.
   Their light checks start on the Review 1 record and their Ready follows the record (section "The rules that change").
+  In a repository whose workflows still read review comments, the light checks start on the comment, as today, until the hub decides CI there.
   A repository whose workflows read review comments ends its comments only once the hub decides Ready, CI and merge for it (section "Repositories that run a guard workflow"); its switch is per repository like that of a core repository.
 
 Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
