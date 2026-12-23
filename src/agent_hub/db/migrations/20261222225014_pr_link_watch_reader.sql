@@ -9,3 +9,14 @@
 -- built inside the transaction like `pr_link_open` (`hub.pr_link_watch` holds one row per watched link).
 CREATE INDEX pr_link_watch_reader ON hub.pr_link_watch (wg_id, epoch, tag COLLATE "C")
     WHERE repo_id IS NOT NULL AND state <> 'merged';
+
+-- The same write clears columns of a link's watch row that the row history did not watch: the device's `reason` and
+-- `conflict_at`. So that no cleared value is lost (E-66), the history of `hub.pr_link_watch` watches them too
+-- (`agent_hub.storage.history`), with the same list of columns as migration 20261222193000_pr_link_pull of ADR-1316
+-- D-2 (`repo_id`, `number`, `text_codes` and `text_at` as well), so the trigger is the same whichever of the two
+-- migrations runs last.
+DROP TRIGGER pr_link_watch_history ON hub.pr_link_watch;
+CREATE TRIGGER pr_link_watch_history AFTER UPDATE OR DELETE ON hub.pr_link_watch
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'wg_id,epoch,tag', '',
+    'state,conflict_key,conflict_since,told_key,told_at,told_session_id,reason,conflict_at,repo_id,number,text_codes,text_at',
+    '');
