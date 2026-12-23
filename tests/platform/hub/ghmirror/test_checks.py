@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 
-from agent_hub.ghmirror import checks, ci, cli, facts, projector, rebuild, store
+from agent_hub.ghmirror import checks, ci, cli, facts, projector, rebuild, store, totals
+from agent_hub.pulls import derive
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import APP_HOOK, INSTALLATION, MARKER, Connection, Sent, one, stored
 
@@ -791,6 +792,80 @@ def test_a_tie_ends_alike_in_both_orders(writer: Connection, first: str) -> None
     assert [(kind, object_id, cause) for kind, object_id, _, cause, _ in rows["open_reasons"]] == [
         ("check_run", 1, "tie")
     ]
+
+
+def _rebuild_on(writer: Connection) -> dict[str, list[tuple[Any, ...]]]:
+    """A rebuild of the mirror with the switch on throughout; S4's rows and open reasons after it."""
+    cli.request_rebuild(writer, NOW)
+    project_all(writer)
+    return mirror(writer)
+
+
+@pytest.mark.parametrize("case", ["tie", "future"])
+def test_a_replay_is_the_first_projection_of_deliveries_taken_with_the_switch_off(writer: Connection, case: str) -> None:
+    """S4's deliveries stored while the switch was off are first projected by the replay of a rebuild with it on, which
+    leaves the reasons a first projection leaves: a tie keeps its reason `tie`, a status timed far after its arrival
+    its reason `future` (no row), so the head is `unknown`, never the green of the rest; a second rebuild changes
+    nothing."""
+    green = Sent("check_run", run(1, "completed", 2, conclusion="success"))
+    if case == "tie":  # a second fact of the run at the same order key, another conclusion
+        sent = [green, Sent("check_run", run(1, "completed", 2, conclusion="failure"))]
+    else:  # a status 2 hours after its arrival
+        sent = [green, Sent("status", status(70, "success", 180))]
+    with writer.transaction(force_rollback=True):
+        for item in sent:
+            stored(writer, item, NOW)
+        while projector.project_one(writer, NOW) is not None:  # the switch off: skipped
+            pass
+        first = _rebuild_on(writer)
+        assert [(row[0], row[3]) for row in first["open_reasons"]] == (
+            [("check_run", "tie")] if case == "tie" else [("status", "future")]
+        )
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        assert _rebuild_on(writer) == first
+        assert head(writer).reasons == ("unsettled",)
+        assert totals.check(writer, page=1_000) == []  # in this transaction, which sees its own writes
+
+
+def test_a_replayed_newer_fact_closes_only_the_reasons_up_to_its_delivery(writer: Connection) -> None:
+    """In a replay a run's reason `future` is closed by a fact written after it, as at a first projection, and the
+    reason of a delivery after the written one stays open, also through a second rebuild."""
+    with writer.transaction(force_rollback=True):
+        for item in (
+            Sent("check_run", run(1, "completed", 180, conclusion="failure")),  # 2 hours after its arrival: future
+            Sent("check_run", run(2, "completed", 3, conclusion="success", name="test")),  # written
+            Sent("check_run", run(2, "completed", 180, conclusion="failure", name="test")),  # later, future
+        ):
+            stored(writer, item, NOW)
+        stored(writer, Sent("check_run", run(1, "completed", 4, conclusion="success")), NOW + timedelta(hours=3))
+        while projector.project_one(writer, NOW) is not None:  # the switch off
+            pass
+        rows = _rebuild_on(writer)
+        # run 1: the fact written after its future one closed the reason; run 2: the future fact after the written one
+        # keeps its reason open
+        assert [(row[0], row[1], row[3]) for row in rows["open_reasons"]] == [("check_run", 2, "future")]
+        assert _rebuild_on(writer) == rows
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_the_linear_rule_of_the_runs_equals_the_pull_reader_s(seed: int) -> None:
+    """`ci.counted_runs` answers what `derive.counted_results` answers over the same runs, in the same order: names
+    shared or not, workflows the same, different or empty, IDs in any order."""
+    import random  # noqa: PLC0415 - only this test draws cases
+
+    draw = random.Random(seed)
+    rows = [
+        derive.CheckRow(
+            "check_run",
+            draw.choice(["", "", "ci.yml", "rel.yml"]),
+            draw.choice(["build", "test", "lint"]),
+            github_id,
+            draw.choice(["success", "failure", None]),
+        )
+        for github_id in draw.sample(range(1, 1_000), draw.randint(0, 30))
+    ]
+    assert ci.counted_runs(rows) == derive.counted_results(rows)
 
 
 def test_the_readers_of_a_payload_at_their_edges() -> None:

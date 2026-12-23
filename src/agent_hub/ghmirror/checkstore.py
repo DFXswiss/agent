@@ -16,10 +16,11 @@ statement by GitHub's identifier through a primary key (`STATEMENTS`):
 A fact whose time lies more than five minutes after its delivery's arrival writes nothing and gets the reason `future`
 (`store._guarded`). Every reason of S4's kinds names the fact's commit (`store.Subject.head_sha`, column
 `gh_sync_reason.head_sha`), which it makes `unknown` (`agent_hub.ghmirror.ci.UNHELD`); the projector names it too for a
-delivery it could not apply, where the payload's commit can be read (`checks.head_of`). A check is joined to its pull
-requests by its commit (`gh_pull.head_sha`), never by the pull
-requests its payload names (cap 8: none for a fork's push). A consumer reads these rows only through
-`agent_hub.ghmirror.ci.head_checks`.
+delivery it could not apply, where the payload's commit can be read (`checks.head_of`). A rebuild's replay may be the
+first projection of these deliveries (stored while the switch was off), so it opens and closes the `tie` and `future`
+reasons of S4's kinds as a first projection does (`store.CHECK_KINDS`, `store.REPLAY_CLOSE`). A check is joined to
+its pull requests by its commit (`gh_pull.head_sha`), never by the pull requests its payload names (cap 8: none for
+a fork's push). A consumer reads these rows only through `agent_hub.ghmirror.ci.head_checks`.
 """
 
 from __future__ import annotations
@@ -30,7 +31,18 @@ from typing import Any
 
 from agent_hub.ghmirror.checks import RANK, CheckFacts, CheckRunFact, StatusFact, WorkflowRunFact, reason_object
 from agent_hub.ghmirror.facts import digest as _digest
-from agent_hub.ghmirror.store import INSERT, REPLACE, SKIP, TIE_KEPT, TIE_WRITTEN, WRITES, Subject, _guarded, _Step
+from agent_hub.ghmirror.store import (
+    INSERT,
+    REPLACE,
+    REPLAY_CLOSE,
+    SKIP,
+    TIE_KEPT,
+    TIE_WRITTEN,
+    WRITES,
+    Subject,
+    _guarded,
+    _Step,
+)
 
 RUN_COLUMNS = tuple(item.name for item in fields(CheckRunFact) if item.name != "as_of")
 WORKFLOW_RUN_COLUMNS = tuple(item.name for item in fields(WorkflowRunFact) if item.name != "as_of")
@@ -58,7 +70,7 @@ ADD_STATUS = (
     "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at, source)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id) DO NOTHING"
 )
-STATEMENTS = (FIND_RUN, WRITE_RUN, FIND_WORKFLOW_RUN, WRITE_WORKFLOW_RUN, FIND_STATUS, ADD_STATUS)
+STATEMENTS = (FIND_RUN, WRITE_RUN, FIND_WORKFLOW_RUN, WRITE_WORKFLOW_RUN, FIND_STATUS, ADD_STATUS, REPLAY_CLOSE)
 """Every statement of S4's writes beside `store.STATEMENTS`; `tests/platform/hub/ghmirror/test_checks_timing.py`
 times each."""
 

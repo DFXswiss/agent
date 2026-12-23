@@ -9,11 +9,14 @@ worst case the consumer reads, one commit (`WORST`) of repository 1, the reposit
 reasons by repository and commit holds, with ten times `ci.MAX_ROWS` check runs and statuses, thousands of workflow
 runs of two attempts each and thousands of closed reasons of other kinds than `delivery` naming it, of which the
 consumer's reads take only `ci.MAX_ROWS + 1` each (the workflow runs at their newest attempt), newest first by the head
-indexes, and none of the closed reasons; and one commit (`MATCH_SHA`) that a record of kind `delivery` names. Measured:
-every statement of `checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS` and `RECORDED`, the consumer's
-`ci.STATEMENTS` and `ci.head_checks` on an ordinary and on the worst commit, `ci.UNHELD` on the worst and the matching
-commit, and S4's batches of `rebuild.CLEAR`, each call, never an average; the plan of each reads by its index or key and
-no table whole but `hub.gh_total`."""
+indexes, and none of the closed reasons - it answers `too_many` before the rollup; one commit (`MATCH_SHA`) that a
+record of kind `delivery` names; and the costliest commit `ci.head_checks` rolls up (`ROLLUP`): exactly `ci.MAX_ROWS`
+settled GitHub Actions runs with their workflow run held and `ci.MAX_ROWS` statuses, in two shapes - every run of its
+own name, and every run of one name, the pull reader's worst case (`ci.counted_runs`) -, read current. Measured: every
+statement of `checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS` and `RECORDED`, the consumer's `ci.STATEMENTS`
+and `ci.head_checks` on an ordinary and on the worst commit and through the rollup on both shapes, `ci.UNHELD` on the
+worst and the matching commit, and S4's batches of `rebuild.CLEAR`, each call, never an average; the plan of each reads
+by its index or key and no table whole but `hub.gh_total`."""
 
 from __future__ import annotations
 
@@ -102,6 +105,29 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         " closed_seq, head_sha) VALUES (gen_random_uuid(), 'delivery', NULL, 1, 'field_missing', 3, %s, %s, 3, %s)",
         (NOW, NOW, MATCH_SHA),
     )
+    for shape, sha in enumerate(ROLLUP.values()):
+        first, suite = 20_000_000 + shape * 1_000_000, 90_000_001 + shape
+        name = "'job'" if shape else "'job-' || n"
+        owner.execute(
+            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
+            f" conclusion, fact_digest, seq, as_of, written_at, source) SELECT %s + n, 1, %s, {name}, %s, 15368,"
+            " 'github-actions', 'completed', 'success', sha256(n::text::bytea), 1, %s, %s, 'delivery'"
+            " FROM generate_series(1, %s) n",
+            (first, sha, suite, NOW, NOW, ci.MAX_ROWS),
+        )
+        owner.execute(
+            "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
+            " status, conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source) VALUES (%s, 1, %s, 1,"
+            " '.github/workflows/ci.yml', %s, 'completed', 'success', '{}', sha256('rollup'::bytea), 1, %s, %s,"
+            " 'delivery')",
+            (30_000_001 + shape, sha, suite, NOW, NOW),
+        )
+        owner.execute(
+            "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at,"
+            " source) SELECT %s + n, 1, %s, 'context-' || n, 'success', 'hub[bot]', 1, %s, %s, 'delivery'"
+            " FROM generate_series(1, %s) n",
+            (first, sha, NOW, NOW, ci.MAX_ROWS),
+        )
     retotal(owner)  # the reasons seeded directly: their running totals as OPEN would have moved them
     owner.execute("ANALYZE " + ", ".join(S4_TABLES))
 
@@ -119,6 +145,13 @@ WORST_ATTEMPTS = 2
 WORST_CLOSED = 5_000
 MATCH_SHA = f"{HEADS + 2:040x}"
 """A commit of repository 1 named by one record of kind `delivery`: the case in which `ci.UNHELD` finds its reason."""
+ROLLUP = {"distinct": f"{HEADS + 3:040x}", "shared": f"{HEADS + 4:040x}"}
+"""The commits of repository 1 that `ci.head_checks` rolls up at their largest: `ci.MAX_ROWS` settled GitHub Actions
+runs of one held workflow run and `ci.MAX_ROWS` statuses; the runs of `distinct` each of its own name, those of `shared`
+all of one name, the pull reader's worst case (`ci.counted_runs`). No reason names them."""
+CURRENT = NOW - timedelta(seconds=45)
+"""A time at which the seeded projector is current: its next stored delivery arrived 49.5 s before `NOW`
+(`test_timing._seed`), so it waits less than `ci.LAG_SECONDS`."""
 
 
 @pytest.mark.timing
@@ -132,6 +165,7 @@ def test_every_statement_of_s4_stays_within_100_ms(
     _consumer(writer, MIDDLE_REPO, MIDDLE_SHA, "middle")
     _consumer(writer, 1, f"{WORST:040x}", "worst")
     _unheld(writer)
+    _rollup(writer)
     _clear(writer)
     for label, slowest in sorted(SLOWEST.items(), key=lambda item: -item[1]):
         print(f"slowest {slowest:6.1f} ms  {label}")
@@ -165,6 +199,8 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         checkstore.ADD_STATUS: (
             HEADS * 10 + 9, MIDDLE_REPO, MIDDLE_SHA, "context-1", "success", "hub[bot]", 2, later, later,
         ),
+        # a replay's close of an object's reasons up to its delivery, by the partial index of the open reasons
+        checkstore.REPLAY_CLOSE: (later, 2, "check_run", 70, 2),
     }  # fmt: skip
     for statement, params in writes.items():
         _uses(writer, statement, params)
@@ -220,6 +256,23 @@ def _unheld(writer: psycopg.Connection[Any]) -> None:
     newest = writer.execute(ci.WORKFLOW_RUNS, (1, f"{WORST:040x}", ci.MAX_ROWS + 1)).fetchall()
     assert len(newest) == ci.MAX_ROWS + 1
     assert {row[1] for row in newest} == {WORST_ATTEMPTS}
+
+
+def _rollup(writer: psycopg.Connection[Any]) -> None:
+    """`ci.head_checks` through the whole rollup on the commits of `ROLLUP`: the projector current and its range whole
+    (S4's events taken with the switch on since the first stored delivery), so no reason answers before the rollup."""
+    with writer.transaction(force_rollback=True):
+        writer.execute(
+            "UPDATE hub.gh_position SET checks_since = 0, checks_through = seq, checks_cleared = true"
+            " WHERE name = 'projector'"
+        )
+        expected = {"distinct": {"success": 2 * ci.MAX_ROWS}, "shared": {"success": 1 + ci.MAX_ROWS}}
+        for shape, sha in ROLLUP.items():
+            found = ci.head_checks(writer, 1, sha, CURRENT, enabled=True)
+            assert (found.state, found.reasons, found.counts) == ("success", (), expected[shape]), shape
+            assert len(found.runs) == len(found.statuses) == ci.MAX_ROWS
+            checks = functools.partial(ci.head_checks, writer, 1, sha, CURRENT, enabled=True)
+            _each_call(f"ci.head_checks rollup {shape}", checks)
 
 
 def _clear(writer: psycopg.Connection[Any]) -> None:

@@ -188,6 +188,14 @@ REPAIR = (
 error (`_Step.repair`): of that delivery and of earlier ones. A reason names the newest delivery that failed for its
 object and cause (`SUPERSEDE`), so a later delivery that still fails keeps its reason open, and the replay opens one for
 a delivery that fails again (`note_reason`)."""
+REPLAY_CLOSE = (
+    "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %s, closed_seq = %s"
+    " WHERE kind = %s AND object_id = %s AND closed_at IS NULL AND seq <= %s RETURNING kind, cause)"
+    + _MOVE_REASONS.format(sign="-", rows="c")
+)
+"""A replay's close of every open reason of an object of S4's kinds (`CHECK_KINDS`) whose replayed fact is written as
+new or newer, as `CLOSE` closes them at a first projection, but only those of this delivery and earlier ones, so a
+reason a later delivery opened stays open (`_Step.settle`); timed with S4's statements (`checkstore.STATEMENTS`)."""
 OPEN = (
     "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at,"
     " head_sha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)"
@@ -329,6 +337,11 @@ TABLES = {
 }
 """The table of each kind of object a tie is counted by (`hub.gh_count`, outcome `tie`); the last three are S4's
 (`agent_hub.ghmirror.checkstore`)."""
+CHECK_KINDS = frozenset({"check_run", "status", "workflow_run"})
+"""S4's kinds of object. Their deliveries stored while the switch `github_mirror_checks_model` was off have their first
+projection in a rebuild's replay, so a replay leaves the `tie` and `future` reasons of these kinds as a first
+projection does (`_Step.open_once`, `_Step.settle`); S3a's kinds open none in a replay, since their first projection
+did."""
 
 
 def open_causes(connection: Any, subject: Subject) -> set[str]:
@@ -354,8 +367,9 @@ class _Step:
         self.connection.execute(REPAIR, (self.now, seq, subject.kind, subject.object_id, seq))
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
-        """Open a reason of `cause` unless the object has an open one; whether it opened one."""
-        if not self.record or cause in open_causes(self.connection, subject):
+        """Open a reason of `cause` unless the object has an open one; whether it opened one. A replay opens one only
+        for S4's kinds (`CHECK_KINDS`), whose first projection it may be."""
+        if not (self.record or subject.kind in CHECK_KINDS) or cause in open_causes(self.connection, subject):
             return False
         open_reason(self.connection, subject, cause, self.delivery.seq, self.now, detail=detail)
         return True
@@ -363,18 +377,24 @@ class _Step:
     def settle(self, subject: Subject, decision: str) -> None:
         """The reasons of one decision: a tie opens one - none while the object has an open one, so a second hook's
         copy of the losing fact neither opens nor counts a second -, and a fact written as new or newer closes the
-        open ones of the object. A rebuild's replay opens none and closes only the reasons a failed first projection
-        left (`repair`) when the object's fact applies as new or newer - or as no change (`_guarded`) -, never on a tie:
-        an open `tie` stays open, and so does a `failed` reason a tie's delivery did not cause."""
-        if not self.record:
+        open ones of the object. A rebuild's replay counts no tie; for S3a's kinds it opens none and closes only the
+        reasons a failed first projection left (`repair`) when the object's fact applies as new or newer - or as no
+        change (`_guarded`) -, never on a tie: an open `tie` stays open, and so does a `failed` reason a tie's delivery
+        did not cause. For S4's kinds (`CHECK_KINDS`) a replay ends in the reasons a first projection leaves: a tie
+        opens one once, and a fact written as new or newer closes the object's open reasons of its own and earlier
+        deliveries (`REPLAY_CLOSE`), never a later delivery's; over two rebuilds the open reasons stay the same."""
+        if not self.record and subject.kind not in CHECK_KINDS:
             if decision in (INSERT, REPLACE):
                 self.repair(subject)
             return
         if decision in TIES:
-            if self.open_once(subject, "tie"):
+            if self.open_once(subject, "tie") and self.record:
                 self.applied.ties.append(TABLES[subject.kind])
-        else:  # INSERT or REPLACE: a skipped fact never comes here (`_guarded`)
+        elif self.record:  # INSERT or REPLACE: a skipped fact never comes here (`_guarded`)
             self.connection.execute(CLOSE, (self.now, self.delivery.seq, subject.kind, subject.object_id))
+        else:
+            seq = self.delivery.seq
+            self.connection.execute(REPLAY_CLOSE, (self.now, seq, subject.kind, subject.object_id, seq))
 
 
 def _future(step: _Step, as_of: datetime) -> bool:

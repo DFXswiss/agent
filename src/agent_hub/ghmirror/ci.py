@@ -54,6 +54,7 @@ part D (E-93 point 9).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
@@ -66,7 +67,7 @@ LAG_SECONDS = 10.0
 signal 2)."""
 MAX_ROWS = 300
 """The runs, the statuses and the workflow runs of one commit read at most; a commit with more is `unknown`
-(`too_many`). It also bounds the pull reader's rule, which compares every two runs of the commit."""
+(`too_many`). It also bounds the rollup, whose rule of the runs is linear in them (`counted_runs`)."""
 UNKNOWN = "unknown"
 _OPEN = (
     "EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = '{kind}' AND s.object_id = {alias}.id"
@@ -181,6 +182,30 @@ def enabled_in(features: Any) -> bool:
     return bool(features.enabled(GITHUB_MIRROR) and features.enabled(GITHUB_MIRROR_CHECKS_MODEL))
 
 
+def counted_runs(rows: Sequence[derive.CheckRow]) -> list[str | None]:
+    """`derive.counted_results` of check runs, the same list in the same order, in linear time instead of comparing
+    every two runs. The pull reader's rule (`derive._superseded`) supersedes a run only by a run of the same name with
+    a higher ID whose workflow is the same or where either workflow is empty. So a run with a workflow `w` is superseded
+    exactly when the highest ID among its name's runs of workflow `w` or of the empty workflow is above its own, and a
+    run with the empty workflow exactly when the highest ID among all its name's runs is above its own; both highest
+    IDs are found in one pass (a run's own ID is among them and never above itself)."""
+    by_workflow: dict[tuple[str, str], int] = {}
+    by_name: dict[str, int] = {}
+    for row in rows:
+        key = (row.name, row.workflow)
+        by_workflow[key] = max(by_workflow.get(key, 0), row.github_id)
+        by_name[row.name] = max(by_name.get(row.name, 0), row.github_id)
+    results: list[str | None] = []
+    for row in rows:
+        if row.workflow:
+            newest = max(by_workflow[row.name, row.workflow], by_workflow.get((row.name, ""), 0))
+        else:
+            newest = by_name[row.name]
+        if newest <= row.github_id:
+            results.append(row.conclusion)
+    return results
+
+
 def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetime, *, enabled: bool) -> HeadChecks:
     """The checks of the commit `head_sha` of GitHub's repository `repository_id` at `now` (module docstring)."""
     sha, limit = head_sha.lower(), MAX_ROWS + 1
@@ -214,11 +239,15 @@ def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetim
     if reasons:  # decided before the rollup, which a commit read whole and current only needs
         return HeadChecks(UNKNOWN, as_of, {}, tuple(reasons))
     # The pull reader's rule supersedes only a check run by a check run (`derive._superseded`), so only the runs go
-    # through it; a status counts once per context at its newest, as read above. A commit with a run or a status (no
-    # `not_held`) has a result, so the state is `success`, `failure` or `pending`.
-    results = derive.counted_results(
-        derive.CheckRow("check_run", row[9] or "", str(row[3]), int(row[0]), row[6] if row[5] == "completed" else None)
-        for row in runs
+    # through it (`counted_runs`, the same results in linear time); a status counts once per context at its newest, as
+    # read above. A commit with a run or a status (no `not_held`) has a result: `success`, `failure` or `pending`.
+    results = counted_runs(
+        [
+            derive.CheckRow(
+                "check_run", row[9] or "", str(row[3]), int(row[0]), row[6] if row[5] == "completed" else None
+            )
+            for row in runs
+        ]
     )
     results += [None if row[2] == "pending" else row[2] for row in newest_statuses.values()]
     state, counts = derive.rollup(results)

@@ -21,13 +21,16 @@ Their projector rebuilds them instead, in its normal bounded steps:
    - `gh_pull_event`: the event of each pull request delivery, with `ON CONFLICT DO NOTHING` on the unique index
      `gh_pull_event_once` (NULLS NOT DISTINCT), so an event the first projection wrote is not written twice - also not
      over two hooks or by a second rebuild - and an event a failed first projection never wrote is written now;
-   - `gh_sync_reason`: no reason of a tie or of a fact from the future, and a reason of kind `delivery` (recorded
+   - `gh_sync_reason`: no reason of a tie or of a fact from the future (but of S4's kinds, below), and a reason of kind `delivery` (recorded
      closed) is not recorded again; a delivery that fails again for an object keeps its reason open or opens one when
      the object has none of that cause (`store.note_reason`; the reason names the newest failing delivery). When a
      replayed delivery applies without error for an object - its fact new, newer or no change, or a `label` `created` -
      it closes the object's open `failed` and `field_missing` reasons up to its own `seq`, which a failed first
      projection left (`store.REPAIR`); never on a tie and never a later delivery's reason: an open tie stays open
-     through a rebuild;
+     through a rebuild. S4's kinds (`store.CHECK_KINDS`) are the exception: their deliveries stored while the switch
+     `github_mirror_checks_model` was off have their first projection here, so the replay opens their `tie` and
+     `future` reasons once, as a first projection does, and a fact of them written as new or newer closes the object's
+     open reasons of its own and earlier deliveries (`store.REPLAY_CLOSE`), never a later one's;
    - `gh_count`: nothing - each delivery stays counted once, as its first projection counted it (also as `failed`).
 
    A rebuild is so idempotent: two in a row end in the same rows, events, open reasons and counts;
