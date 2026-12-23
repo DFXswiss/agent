@@ -1,0 +1,272 @@
+// Package config is the launcher's fixed configuration (ADR-2020 sections 4 and 6, L5, L6, L8, D-2020-16).
+//
+// The numeric IDs of the launcher account are compiled in (UID, GID): the drop of L1 happens before any file is read.
+// Everything else comes from one JSON file at Path, written once by the installation (ML-08) and never changed by a
+// process at run time; the identity of the device (its key, A25 point 2) lies in the launcher's own home in the
+// format of the runner's identity files (05-runner.md section 1.4), readable only by the launcher account.
+package config
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+)
+
+const (
+	// UID and GID are the numeric IDs of the one launcher account (L6). The installation creates the account with
+	// exactly these IDs and refuses when either is taken; the launcher never resolves a name (L1).
+	UID = 470
+	GID = 470
+	// Path is the configuration file the installation writes (root-owned, 0644).
+	Path = "/Library/Application Support/DFXAgentLauncher/config.json"
+	// Schema names the version of the configuration file.
+	Schema = "launcher-config/v1"
+	// MaxVMs is the largest number of VMs any class table allows on one device (contracts/launcher/objects.json,
+	// instances at most 64).
+	MaxVMs  = 64
+	maxFile = 64 << 10
+)
+
+// Networks are the closed list of VM networks the installation may load (L8, open decision O-2020-2): `user` is
+// Lima's user-mode network, `vznat` Lima's vzNAT network.
+var Networks = []string{"user", "vznat"}
+
+// Config is the content of the configuration file.
+type Config struct {
+	Schema string `json:"schema"`
+	// HubURL is the hub's origin, https (or loopback http of a test hub).
+	HubURL string `json:"hub_url"`
+	// Home is the launcher's own directory: identity/, images/, lima/ (LIMA_HOME), run/ and the log.
+	Home string `json:"home"`
+	// Limactl is the absolute path of the pinned limactl.
+	Limactl string `json:"limactl"`
+	// MaxVMs is the most VMs the class table of this device allows; it sizes RLIMIT_NPROC (L2, D-2020-12).
+	MaxVMs int `json:"max_vms"`
+	// Network is one of Networks, loaded once at the installation (L8).
+	Network string `json:"network"`
+	// CAFile is an optional PEM file of the roots the launcher trusts for the hub; with it the TLS check needs no
+	// system service (section 4, L4).
+	CAFile string `json:"ca_file,omitempty"`
+}
+
+// LimaHome is LIMA_HOME: Lima's instance directories are the state of the VMs (L5).
+func (c Config) LimaHome() string { return filepath.Join(c.Home, "lima") }
+
+// Images is the directory of the images the launcher holds, one file per SHA-256 (D-2020-8).
+func (c Config) Images() string { return filepath.Join(c.Home, "images") }
+
+// Run is the directory of the short-lived files of a start (the template of one limactl create).
+func (c Config) Run() string { return filepath.Join(c.Home, "run") }
+
+// Log is the one log file of fixed size (L9).
+func (c Config) Log() string { return filepath.Join(c.Home, "launcher.log") }
+
+// IdentityDir holds device.json and keys/device.key.
+func (c Config) IdentityDir() string { return filepath.Join(c.Home, "identity") }
+
+// ReadFile reads a small regular file without following a symbolic link at its last element.
+func ReadFile(path string, limit int64) ([]byte, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is no regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, limit)
+	}
+	return data, nil
+}
+
+func strict(data []byte, into any) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(into); err != nil {
+		return err
+	}
+	if decoder.More() {
+		return errors.New("trailing data")
+	}
+	return nil
+}
+
+// Load reads and checks the configuration file.
+func Load(path string) (Config, error) {
+	data, err := ReadFile(path, maxFile)
+	if err != nil {
+		return Config{}, err
+	}
+	return Parse(data)
+}
+
+// Parse checks the configuration (Load).
+func Parse(data []byte) (Config, error) {
+	var config Config
+	if err := strict(data, &config); err != nil {
+		return Config{}, fmt.Errorf("config: %w", err)
+	}
+	if config.Schema != Schema {
+		return Config{}, fmt.Errorf("config: schema %q is not %q", config.Schema, Schema)
+	}
+	if _, _, err := Origin(config.HubURL); err != nil {
+		return Config{}, fmt.Errorf("config: hub_url: %w", err)
+	}
+	for name, path := range map[string]string{"home": config.Home, "limactl": config.Limactl} {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+			return Config{}, fmt.Errorf("config: %s must be a clean absolute path", name)
+		}
+	}
+	if config.CAFile != "" && (!filepath.IsAbs(config.CAFile) || filepath.Clean(config.CAFile) != config.CAFile) {
+		return Config{}, errors.New("config: ca_file must be a clean absolute path")
+	}
+	if config.MaxVMs < 1 || config.MaxVMs > MaxVMs {
+		return Config{}, fmt.Errorf("config: max_vms must be 1 to %d", MaxVMs)
+	}
+	known := false
+	for _, network := range Networks {
+		known = known || config.Network == network
+	}
+	if !known {
+		return Config{}, fmt.Errorf("config: network %q is none of %v", config.Network, Networks)
+	}
+	return config, nil
+}
+
+var defaultPorts = map[string]string{"http": "80", "https": "443"}
+
+// Origin is the scheme and host of a hub URL and its host line as the hub signs it (agent_core.signing,
+// agent_runner.sync.http.hub_origin): the lower-case host, an IPv6 address in brackets, and `:port` only when the port
+// is not the scheme's default. HTTP is allowed only for a loopback test hub.
+func Origin(raw string) (origin, host string, err error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", "", err
+	}
+	port, known := defaultPorts[parsed.Scheme]
+	if !known || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || strings.ContainsAny(raw, "?#") {
+		return "", "", errors.New("must be http(s)://host[:port]")
+	}
+	if parsed.Path != "" && parsed.Path != "/" {
+		return "", "", errors.New("must carry no path")
+	}
+	name := strings.ToLower(parsed.Hostname())
+	if name == "" {
+		return "", "", errors.New("has no host")
+	}
+	if parsed.Scheme == "http" && name != "127.0.0.1" && name != "localhost" && name != "::1" {
+		return "", "", errors.New("http only for a loopback test hub")
+	}
+	host = name
+	if strings.Contains(name, ":") {
+		host = "[" + name + "]"
+	}
+	if parsed.Port() != "" && parsed.Port() != port {
+		host += ":" + parsed.Port()
+	}
+	return parsed.Scheme + "://" + host, host, nil
+}
+
+// Identity is the device's identity: its ID, its signing key and the pinned hub key (A25 point 2, section 4).
+type Identity struct {
+	DeviceID string
+	KeyID    string
+	Key      ed25519.PrivateKey
+	HubKey   ed25519.PublicKey
+	HubURL   string
+}
+
+var deviceIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+type deviceFile struct {
+	DeviceID   string `json:"device_id"`
+	Kind       string `json:"kind"`
+	HubURL     string `json:"hub_url"`
+	HubKey     string `json:"hub_key"`
+	EnrolledAt string `json:"enrolled_at"`
+}
+
+type keyFile struct {
+	Kem string `json:"kem"`
+	Sig string `json:"sig"`
+	V   int    `json:"v"`
+}
+
+func b64u(text string, size int) ([]byte, error) {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(text)
+	if err != nil || len(raw) != size {
+		return nil, fmt.Errorf("not b64u of %d bytes", size)
+	}
+	return raw, nil
+}
+
+// LoadIdentity reads device.json and keys/device.key of dir (the runner's format, agent_runner.identity) and checks
+// that the device is a platform device of hubURL.
+func LoadIdentity(dir, hubURL string) (Identity, error) {
+	data, err := ReadFile(filepath.Join(dir, "device.json"), maxFile)
+	if err != nil {
+		return Identity{}, err
+	}
+	var device deviceFile
+	if err := strict(data, &device); err != nil {
+		return Identity{}, fmt.Errorf("device.json: %w", err)
+	}
+	if !deviceIDPattern.MatchString(device.DeviceID) || device.Kind != "platform" {
+		return Identity{}, errors.New("device.json: no platform device of this hub")
+	}
+	want, _, err := Origin(hubURL)
+	if err != nil {
+		return Identity{}, err
+	}
+	if got, _, err := Origin(device.HubURL); err != nil || got != want {
+		return Identity{}, errors.New("device.json: enrolled at another hub")
+	}
+	hubKey, err := b64u(device.HubKey, ed25519.PublicKeySize)
+	if err != nil {
+		return Identity{}, fmt.Errorf("device.json: hub_key %w", err)
+	}
+	data, err = ReadFile(filepath.Join(dir, "keys", "device.key"), maxFile)
+	if err != nil {
+		return Identity{}, err
+	}
+	var keys keyFile
+	if err := strict(data, &keys); err != nil || keys.V != 1 {
+		return Identity{}, errors.New("device.key: not version 1")
+	}
+	seed, err := b64u(keys.Sig, ed25519.SeedSize)
+	if err != nil {
+		return Identity{}, fmt.Errorf("device.key: sig %w", err)
+	}
+	raw := strings.ReplaceAll(device.DeviceID, "-", "")
+	if _, err := hex.DecodeString(raw); err != nil {
+		return Identity{}, err
+	}
+	return Identity{
+		DeviceID: device.DeviceID,
+		KeyID:    "device." + raw,
+		Key:      ed25519.NewKeyFromSeed(seed),
+		HubKey:   ed25519.PublicKey(hubKey),
+		HubURL:   want,
+	}, nil
+}

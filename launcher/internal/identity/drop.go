@@ -1,0 +1,59 @@
+// Package identity holds the launcher's one change of identity (ADR-2020 L1, L6, D-2020-16).
+//
+// launchd starts the launcher as root: its job names no UserName, GroupName or InitGroups, because with a UserName
+// launchd's xpcproxy resolves the name and calls initgroups before the program runs, a directory lookup. The first
+// act of main is Drop: setgroups with an empty list, then setgid and setuid to the fixed numeric IDs compiled into
+// the configuration. After it the real, effective and saved IDs are the launcher account's, the supplementary groups
+// are empty and the launcher never regains root. No name is resolved anywhere: numeric IDs only, no getpwnam,
+// getpwuid, getgrnam, getgrgid, getlogin, initgroups or mbr_* function and no os/user.
+//
+// No other file of the launcher changes its identity (launcher/internal/identity/drop_test.go checks the source).
+package identity
+
+import (
+	"errors"
+	"fmt"
+	"syscall"
+)
+
+// ErrRegained is returned when setuid(0) succeeded after the drop: the saved ID was still root.
+var ErrRegained = errors.New("identity: setuid(0) succeeded after the drop")
+
+// Drop gives up root for good: setgroups with an empty list, setgid(gid), setuid(uid), then Verify.
+func Drop(uid, gid int) error {
+	if uid <= 0 || gid <= 0 {
+		return fmt.Errorf("identity: the launcher account needs a positive uid and gid, not %d:%d", uid, gid)
+	}
+	if err := syscall.Setgroups([]int{}); err != nil {
+		return fmt.Errorf("identity: setgroups: %w", err)
+	}
+	if err := syscall.Setgid(gid); err != nil {
+		return fmt.Errorf("identity: setgid %d: %w", gid, err)
+	}
+	if err := syscall.Setuid(uid); err != nil {
+		return fmt.Errorf("identity: setuid %d: %w", uid, err)
+	}
+	return Verify(uid, gid)
+}
+
+// Verify checks the state Drop leaves: real and effective IDs are uid and gid, no supplementary group beside gid, and
+// setuid(0) fails (so the saved ID is no longer root; macOS has no getresuid).
+func Verify(uid, gid int) error {
+	if got := [4]int{syscall.Getuid(), syscall.Geteuid(), syscall.Getgid(), syscall.Getegid()}; got != [4]int{uid, uid, gid, gid} {
+		return fmt.Errorf("identity: real/effective uid and gid are %v, not %d:%d", got, uid, gid)
+	}
+	groups, err := syscall.Getgroups()
+	if err != nil {
+		return fmt.Errorf("identity: getgroups: %w", err)
+	}
+	for _, group := range groups {
+		// macOS may list the effective group as the first entry of an emptied list
+		if group != gid {
+			return fmt.Errorf("identity: supplementary group %d left after setgroups", group)
+		}
+	}
+	if err := syscall.Setuid(0); err == nil {
+		return ErrRegained
+	}
+	return nil
+}

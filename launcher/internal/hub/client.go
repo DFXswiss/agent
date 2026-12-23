@@ -1,0 +1,264 @@
+// Package hub is the launcher's one outbound connection to the hub (ADR-2020 section 4, L4, L8).
+//
+// Every request is signed with the device key like every device request (agent-request-v1, 03-api.md section 1):
+// `Agent-Key`, `Agent-Time`, `Agent-Nonce` and `Agent-Signature` over the eight lines label, key ID, method, the hub's
+// host line, the target, the time, the nonce and the SHA-256 of the body. Every answer must carry the hub's signature
+// (agent-response-v1) by the pinned hub key within 120 seconds, except the bytes of an image download, which the
+// launcher checks by their SHA-256 instead. Every request has a deadline, DNS is resolved by Go's own resolver under
+// the same deadline (no system service, no thread left waiting), no proxy is used and no redirect is followed. The
+// launcher opens no listening socket.
+package hub
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/DFXswiss/agent/launcher/internal/config"
+)
+
+const (
+	// RequestTimeout is the deadline of one request with its answer.
+	RequestTimeout = 30 * time.Second
+	// DialTimeout bounds the DNS resolution and the TCP connection.
+	DialTimeout = 10 * time.Second
+	// MaxAnswer is the largest answer of a control request.
+	MaxAnswer = 1 << 20
+	// TimeWindow is the allowed distance of the hub's time.
+	TimeWindow    = 120 * time.Second
+	requestLabel  = "agent-request-v1"
+	responseLabel = "agent-response-v1"
+	nonceBytes    = 16
+)
+
+var (
+	hubKeyIDPattern = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+	codePattern     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+)
+
+// Refusal is a signed answer of the hub with a status of 400 or above.
+type Refusal struct {
+	Status int
+	Code   string
+}
+
+func (r *Refusal) Error() string { return fmt.Sprintf("hub refused: %d %s", r.Status, r.Code) }
+
+// Refused is true for a refusal a repeat would not change (a status below 500).
+func (r *Refusal) Refused() bool { return r.Status < 500 }
+
+// ErrUnsigned is an answer without a valid signature of the pinned hub key.
+var ErrUnsigned = errors.New("hub: answer not signed by the pinned hub key")
+
+// Client signs requests and checks answers.
+type Client struct {
+	origin string
+	host   string
+	keyID  string
+	key    ed25519.PrivateKey
+	hubKey ed25519.PublicKey
+	http   *http.Client
+	// Now is the clock of the signatures (tests set it).
+	Now func() time.Time
+}
+
+// New is a client of the hub at hubURL; roots, when not nil, are the only roots trusted for its TLS certificate.
+func New(hubURL, keyID string, key ed25519.PrivateKey, hubKey ed25519.PublicKey, roots *x509.CertPool) (*Client, error) {
+	origin, host, err := config.Origin(hubURL)
+	if err != nil {
+		return nil, err
+	}
+	resolver := &net.Resolver{PreferGo: true}
+	dialer := &net.Dialer{Timeout: DialTimeout, Resolver: resolver, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialer.DialContext,
+		TLSClientConfig:       &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout:   DialTimeout,
+		ResponseHeaderTimeout: RequestTimeout,
+		MaxIdleConns:          2,
+		MaxIdleConnsPerHost:   2,
+		MaxConnsPerHost:       4,
+		IdleConnTimeout:       60 * time.Second,
+		DisableCompression:    true,
+	}
+	client := &http.Client{
+		Transport: transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	return &Client{origin: origin, host: host, keyID: keyID, key: key, hubKey: hubKey, http: client, Now: time.Now}, nil
+}
+
+// Roots reads a PEM file of roots (config ca_file).
+func Roots(pem []byte) (*x509.CertPool, error) {
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, errors.New("hub: the CA file holds no certificate")
+	}
+	return pool, nil
+}
+
+func b64u(raw []byte) string { return base64.RawURLEncoding.EncodeToString(raw) }
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func stamp(moment time.Time) string { return moment.UTC().Format("2006-01-02T15:04:05Z") }
+
+// RequestText is the text a device signs (agent_core.signing.request_text).
+func RequestText(keyID, method, host, target, agentTime, nonce, bodyHash string) []byte {
+	return []byte(strings.Join([]string{requestLabel, keyID, method, host, target, agentTime, nonce, bodyHash}, "\n"))
+}
+
+// ResponseText is the text the hub signs (agent_core.signing.response_text).
+func ResponseText(keyID, nonce, agentTime string, status int, hubTime, bodyHash string) []byte {
+	return []byte(strings.Join([]string{responseLabel, keyID, nonce, agentTime, fmt.Sprint(status), hubTime, bodyHash}, "\n"))
+}
+
+type signed struct {
+	nonce, agentTime string
+}
+
+func (c *Client) request(ctx context.Context, method, target string, body []byte) (*http.Request, signed, error) {
+	if !strings.HasPrefix(target, "/") {
+		return nil, signed{}, errors.New("hub: target must be an absolute path")
+	}
+	nonceRaw := make([]byte, nonceBytes)
+	if _, err := rand.Read(nonceRaw); err != nil {
+		return nil, signed{}, err
+	}
+	sign := signed{nonce: b64u(nonceRaw), agentTime: stamp(c.Now())}
+	text := RequestText(c.keyID, method, c.host, target, sign.agentTime, sign.nonce, sha256Hex(body))
+	request, err := http.NewRequestWithContext(ctx, method, c.origin+target, bytes.NewReader(body))
+	if err != nil {
+		return nil, signed{}, err
+	}
+	request.Header.Set("Agent-Key", c.keyID)
+	request.Header.Set("Agent-Time", sign.agentTime)
+	request.Header.Set("Agent-Nonce", sign.nonce)
+	request.Header.Set("Agent-Signature", b64u(ed25519.Sign(c.key, text)))
+	request.Header.Set("Accept-Encoding", "identity")
+	request.Header.Set("User-Agent", "agent-launcher")
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	return request, sign, nil
+}
+
+func (c *Client) verify(sign signed, status int, header http.Header, body []byte) error {
+	keys, times, sigs := header.Values("Agent-Hub-Key"), header.Values("Agent-Hub-Time"), header.Values("Agent-Hub-Signature")
+	if len(keys) != 1 || len(times) != 1 || len(sigs) != 1 || !hubKeyIDPattern.MatchString(keys[0]) {
+		return ErrUnsigned
+	}
+	hubTime, err := time.Parse("2006-01-02T15:04:05Z", times[0])
+	if err != nil {
+		return ErrUnsigned
+	}
+	sig, err := base64.RawURLEncoding.Strict().DecodeString(sigs[0])
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return ErrUnsigned
+	}
+	text := ResponseText(c.keyID, sign.nonce, sign.agentTime, status, times[0], sha256Hex(body))
+	if !ed25519.Verify(c.hubKey, text, sig) {
+		return ErrUnsigned
+	}
+	if distance := c.Now().Sub(hubTime); distance > TimeWindow || distance < -TimeWindow {
+		return errors.New("hub: the answer's time lies outside the window")
+	}
+	return nil
+}
+
+// Call sends one signed request with a JSON body (nil for none) and returns the JSON object of a 2xx answer.
+func (c *Client) Call(ctx context.Context, method, target string, body any, into any) error {
+	var raw []byte
+	if body != nil {
+		var err error
+		if raw, err = json.Marshal(body); err != nil {
+			return err
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
+	defer cancel()
+	request, sign, err := c.request(ctx, method, target, raw)
+	if err != nil {
+		return err
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return fmt.Errorf("hub: %w", err)
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(io.LimitReader(response.Body, MaxAnswer+1))
+	if err != nil {
+		return fmt.Errorf("hub: %w", err)
+	}
+	if len(answer) > MaxAnswer {
+		return errors.New("hub: answer too large")
+	}
+	if err := c.verify(sign, response.StatusCode, response.Header, answer); err != nil {
+		return err
+	}
+	if response.StatusCode >= 400 {
+		var refused struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal(answer, &refused)
+		if !codePattern.MatchString(refused.Error) {
+			refused.Error = "unknown"
+		}
+		return &Refusal{Status: response.StatusCode, Code: refused.Error}
+	}
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return fmt.Errorf("hub: status %d", response.StatusCode)
+	}
+	if into == nil {
+		return nil
+	}
+	return json.Unmarshal(answer, into)
+}
+
+// Download writes the body of a signed GET of target to out, at most limit bytes, within timeout. The bytes are not
+// signed by the hub: the caller checks them by their SHA-256 (D-2020-8).
+func (c *Client) Download(ctx context.Context, target string, out io.Writer, limit int64, timeout time.Duration) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	request, _, err := c.request(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return 0, err
+	}
+	response, err := c.http.Do(request)
+	if err != nil {
+		return 0, fmt.Errorf("hub: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("hub: image answer %d", response.StatusCode)
+	}
+	written, err := io.Copy(out, io.LimitReader(response.Body, limit+1))
+	if err != nil {
+		return written, fmt.Errorf("hub: %w", err)
+	}
+	if written > limit {
+		return written, errors.New("hub: image larger than its order says")
+	}
+	return written, nil
+}

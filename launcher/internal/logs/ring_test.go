@@ -1,0 +1,90 @@
+package logs
+
+// L9 (ADR-2020 section 6): one log file of fixed size, overwritten in a ring.
+
+import (
+	"bytes"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestTheRingKeepsItsSizeAndTheNewestRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launcher.log")
+	ring, err := Open(path, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 1000; i++ {
+		if err := ring.Write([]byte(fmt.Sprintf("record %04d %s", i, strings.Repeat("x", i%37)))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	size, _ := ring.FileSize()
+	if size != HeaderSize+4096 {
+		t.Fatalf("the file grew to %d bytes", size)
+	}
+	records, err := ring.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) < 50 || !bytes.HasPrefix(records[len(records)-1], []byte("record 0999 ")) {
+		t.Fatalf("newest record %q of %d", records[len(records)-1], len(records))
+	}
+	for index, record := range records {
+		if !bytes.HasPrefix(record, []byte("record ")) {
+			t.Fatalf("record %d is partial: %q", index, record)
+		}
+		if index > 0 && string(record[:11]) <= string(records[index-1][:11]) {
+			t.Fatalf("records out of order at %d", index)
+		}
+	}
+	if bytes.HasPrefix(records[0], []byte("record 0000 ")) {
+		t.Fatal("the oldest record was not overwritten")
+	}
+}
+
+func TestTheRingSurvivesAReopenAndARecordAcrossItsEnd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launcher.log")
+	ring, _ := Open(path, 1024)
+	for i := 0; i < 40; i++ {
+		ring.Write([]byte(fmt.Sprintf("first %02d %s", i, strings.Repeat("y", 50))))
+	}
+	ring.Close()
+	again, err := Open(path, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Write([]byte("after the reopen"))
+	records, _ := again.Records()
+	if string(records[len(records)-1]) != "after the reopen" {
+		t.Fatalf("newest %q", records[len(records)-1])
+	}
+	if !bytes.HasPrefix(records[len(records)-2], []byte("first 39 ")) {
+		t.Fatalf("the records before the reopen are gone: %q", records[len(records)-2])
+	}
+}
+
+func TestALongRecordIsCutAndALineFeedCannotSplitIt(t *testing.T) {
+	ring, _ := Open(filepath.Join(t.TempDir(), "launcher.log"), MaxRecord*2)
+	ring.Write(bytes.Repeat([]byte("z"), MaxRecord*3/2))
+	ring.Write([]byte("two\nlines"))
+	records, _ := ring.Records()
+	if len(records) != 2 || len(records[0]) != MaxRecord || !bytes.HasSuffix(records[0], []byte(" [cut]")) {
+		t.Fatalf("records %d, first %d bytes", len(records), len(records[0]))
+	}
+	if string(records[1]) != "two lines" {
+		t.Fatalf("second %q", records[1])
+	}
+}
+
+func TestAnEmptyRingHasNoRecordsAndASmallRingIsRefused(t *testing.T) {
+	ring, _ := Open(filepath.Join(t.TempDir(), "launcher.log"), 2048)
+	if records, _ := ring.Records(); len(records) != 0 {
+		t.Fatalf("records %q", records)
+	}
+	if _, err := Open(filepath.Join(t.TempDir(), "small.log"), 10); err == nil {
+		t.Fatal("a ring of 10 bytes was opened")
+	}
+}

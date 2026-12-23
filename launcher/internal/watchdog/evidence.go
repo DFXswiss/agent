@@ -1,0 +1,211 @@
+package watchdog
+
+// D-2020-17: when the beat of L7 stops for its limit, before the process ends, and when a limactl call runs into its
+// deadline (L4), one snapshot of the machine goes into the log (L9): the process table read with sysctl KERN_PROC_ALL
+// (process ID, parent, numeric real and effective user ID, start time and command name, and the counts per user and
+// per parent) and the kernel's counts and limits of files and processes. System calls only: no program is started and
+// no account is resolved; numeric IDs stay numbers. At most one snapshot a minute and a fixed size each (the largest
+// entries first, the rest counted). The minute survives a restart: the newest snapshot's time is read back from the log.
+
+import (
+	"bytes"
+	"encoding/json"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/DFXswiss/agent/launcher/internal/host"
+	"github.com/DFXswiss/agent/launcher/internal/logs"
+)
+
+const (
+	// Every is the least time between two snapshots.
+	Every = time.Minute
+	// MaxProcesses and MaxGroups bound one snapshot (contracts/launcher/objects.json evidence).
+	MaxProcesses = 200
+	MaxGroups    = 32
+	// Event marks a snapshot record in the log.
+	Event      = "evidence"
+	timeLayout = "2006-01-02T15:04:05.000Z"
+)
+
+// Process is one process of a snapshot.
+type Process struct {
+	PID     int    `json:"pid"`
+	PPID    int    `json:"ppid"`
+	UID     uint32 `json:"uid"`
+	EUID    uint32 `json:"euid"`
+	Started string `json:"started_at"`
+	Command string `json:"command"`
+}
+
+// Group is the count of the processes of one user or one parent.
+type Group struct {
+	ID    uint64 `json:"id"`
+	Count int    `json:"count"`
+}
+
+// Evidence is one snapshot (contracts/launcher/objects.json#/$defs/evidence).
+type Evidence struct {
+	TakenAt            string    `json:"taken_at"`
+	Trigger            string    `json:"trigger"`
+	ProcessCount       int       `json:"process_count"`
+	Omitted            int       `json:"omitted"`
+	Processes          []Process `json:"processes"`
+	PerUser            []Group   `json:"per_user"`
+	PerParent          []Group   `json:"per_parent"`
+	FilesOpen          uint64    `json:"files_open"`
+	FilesCeiling       uint64    `json:"files_ceiling"`
+	ProcsCeiling       uint64    `json:"procs_ceiling"`
+	ProcsCeilingPerUID uint64    `json:"procs_ceiling_per_uid"`
+}
+
+// record is the log line of a snapshot.
+type record struct {
+	Event    string    `json:"event"`
+	Evidence *Evidence `json:"evidence"`
+}
+
+// Taker takes snapshots.
+type Taker struct {
+	Log     *logs.Ring
+	Table   func() ([]host.Proc, error)
+	Kernel  func() (host.Kernel, error)
+	Now     func() time.Time
+	mu      sync.Mutex
+	last    time.Time
+	pending *Evidence
+	taken   uint64
+}
+
+// NewTaker is a taker over the real system calls that reads the time of the newest snapshot from the log.
+func NewTaker(log *logs.Ring) *Taker {
+	taker := &Taker{Log: log, Table: host.Processes, Kernel: host.KernelCounts, Now: time.Now}
+	taker.last = LastSnapshot(log)
+	return taker
+}
+
+// LastSnapshot is the time of the newest snapshot in the log (zero without one).
+func LastSnapshot(log *logs.Ring) time.Time {
+	var newest time.Time
+	records, _ := log.Records()
+	for _, line := range records {
+		if !bytes.HasPrefix(line, []byte(`{"event":"evidence"`)) {
+			continue
+		}
+		var found record
+		if json.Unmarshal(line, &found) != nil || found.Evidence == nil {
+			continue
+		}
+		if at, err := time.Parse(timeLayout, found.Evidence.TakenAt); err == nil && at.After(newest) {
+			newest = at
+		}
+	}
+	return newest
+}
+
+func groups(counts map[uint64]int) []Group {
+	list := make([]Group, 0, len(counts))
+	for id, count := range counts {
+		list = append(list, Group{ID: id, Count: count})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].Count != list[j].Count {
+			return list[i].Count > list[j].Count
+		}
+		return list[i].ID < list[j].ID
+	})
+	if len(list) > MaxGroups {
+		list = list[:MaxGroups]
+	}
+	return list
+}
+
+// Build is the bounded snapshot of a process table: the processes of the largest users and parents first.
+func Build(table []host.Proc, kernel host.Kernel, trigger string, now time.Time) *Evidence {
+	perUser, perParent := map[uint64]int{}, map[uint64]int{}
+	for _, proc := range table {
+		perUser[uint64(proc.UID)]++
+		perParent[uint64(proc.PPID)]++
+	}
+	sorted := append([]host.Proc{}, table...)
+	sort.Slice(sorted, func(i, j int) bool {
+		a, b := sorted[i], sorted[j]
+		if perParent[uint64(a.PPID)] != perParent[uint64(b.PPID)] {
+			return perParent[uint64(a.PPID)] > perParent[uint64(b.PPID)]
+		}
+		if perUser[uint64(a.UID)] != perUser[uint64(b.UID)] {
+			return perUser[uint64(a.UID)] > perUser[uint64(b.UID)]
+		}
+		return a.PID < b.PID
+	})
+	kept := sorted
+	if len(kept) > MaxProcesses {
+		kept = kept[:MaxProcesses]
+	}
+	processes := make([]Process, 0, len(kept))
+	for _, proc := range kept {
+		processes = append(processes, Process{
+			PID: proc.PID, PPID: proc.PPID, UID: proc.UID, EUID: proc.EUID,
+			Started: proc.Start.UTC().Format(timeLayout), Command: host.Printable(proc.Command),
+		})
+	}
+	return &Evidence{
+		TakenAt:            now.UTC().Format(timeLayout),
+		Trigger:            trigger,
+		ProcessCount:       len(table),
+		Omitted:            len(table) - len(kept),
+		Processes:          processes,
+		PerUser:            groups(perUser),
+		PerParent:          groups(perParent),
+		FilesOpen:          kernel.FilesOpen,
+		FilesCeiling:       kernel.FilesCeiling,
+		ProcsCeiling:       kernel.ProcsCeiling,
+		ProcsCeilingPerUID: kernel.ProcsCeilingPerUID,
+	}
+}
+
+// Take writes one snapshot with its trigger (`watchdog` or `deadline`) into the log, unless one was taken less than
+// Every ago; it reports whether it wrote one.
+func (t *Taker) Take(trigger string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.Now()
+	if !t.last.IsZero() && now.Sub(t.last) < Every {
+		return false
+	}
+	table, err := t.Table()
+	if err != nil {
+		table = nil
+	}
+	kernel, _ := t.Kernel()
+	evidence := Build(table, kernel, trigger, now)
+	line, err := json.Marshal(record{Event: Event, Evidence: evidence})
+	if err != nil {
+		return false
+	}
+	t.last = now
+	if t.Log != nil {
+		_ = t.Log.Write(line)
+		_ = t.Log.Sync()
+	}
+	t.pending = evidence
+	t.taken++
+	return true
+}
+
+// Pending hands the snapshot taken since the last report to the next report, once.
+func (t *Taker) Pending() *Evidence {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	found := t.pending
+	t.pending = nil
+	return found
+}
+
+// Taken is the number of snapshots since the start.
+func (t *Taker) Taken() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.taken
+}
