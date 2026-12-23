@@ -143,9 +143,12 @@ describe('the approval page', () => {
       throw new HubError('forbidden', 403);
     });
     made.page(id);
-    await waitFor(() => expect(screen.getByTestId('deploy.failed')).toHaveAttribute('data-code', 'forbidden'));
+    // the calm read state: "Loading", then the failure with its reason in words and "Reload"
+    expect(screen.getByTestId('deploy.read.loading')).toHaveTextContent('Reading the deploy request');
+    await waitFor(() => expect(screen.getByTestId('deploy.read.failed')).toHaveAttribute('data-code', 'forbidden'));
+    expect(screen.getByTestId('deploy.read.failed')).toHaveTextContent('The deploy request could not be read:');
     made.t.client.on(route, row);
-    fireEvent.click(screen.getByTestId('deploy.retry'));
+    fireEvent.click(screen.getByTestId('deploy.read.reload'));
     await ready();
   });
 
@@ -370,12 +373,12 @@ describe('the approval page', () => {
       throw new HubError('forbidden', 403);
     });
     made.open(`/deploy/${made.target.id}/${id}/keys`);
-    await waitFor(() => expect(screen.getByTestId('deploy.failed')).toHaveAttribute('data-code', 'forbidden'));
+    await waitFor(() => expect(screen.getByTestId('deploy.read.failed')).toHaveAttribute('data-code', 'forbidden'));
     made.t.client.on(route, row);
     made.t.client.on(made.signatures, () => {
       throw new Error('network');
     });
-    fireEvent.click(screen.getByTestId('deploy.retry'));
+    fireEvent.click(screen.getByTestId('deploy.read.reload'));
     await waitFor(() => expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(2));
     fireEvent.click(screen.getAllByTestId('deploy.sign.key')[0]!);
     await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());

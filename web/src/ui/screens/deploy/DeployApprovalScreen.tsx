@@ -43,6 +43,7 @@ import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
+import { ReadState } from '../../calm/ReadState';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
@@ -268,9 +269,9 @@ function Approval({
     >
       <div className="flex w-full min-w-0 flex-col gap-4">
         <Warning />
-        {load.kind === 'loading' && <LoadingLine />}
-        {load.kind === 'failed' && <FailedLine code={load.code} onRetry={reread} />}
-        {load.kind === 'ready' && (
+        {load.kind !== 'ready' ? (
+          <Reading load={load} onRetry={reread} />
+        ) : (
           <Ready
             load={load}
             busy={busy}
@@ -294,26 +295,10 @@ function Approval({
 
 type ReadyLoad = Extract<Load, { kind: 'ready' }>;
 
-function LoadingLine() {
-  const { t } = useI18n();
-  return (
-    <p role="status" className="m-0 text-sm text-gray-600" data-testid="deploy.loading">
-      {t('deploy.loading')}
-    </p>
-  );
-}
-
-/** A read that failed, with its code and "Try again". */
-function FailedLine({ code, onRetry }: { readonly code: string; readonly onRetry: () => void }) {
-  const { t, error } = useI18n();
-  return (
-    <div role="alert" className="flex flex-col gap-2" data-testid="deploy.failed" data-code={code}>
-      <p className="m-0 text-sm text-red-800">{error(code).title}</p>
-      <button type="button" className={BUTTON} onClick={onRetry} data-testid="deploy.retry">
-        {t('deploy.retry')}
-      </button>
-    </div>
-  );
+/** The read while it is not ready: "Loading", or the failure with its reason and "Reload" (the calm `ReadState`). */
+function Reading({ load, onRetry }: { readonly load: Exclude<Load, ReadyLoad>; readonly onRetry: () => void }) {
+  const read = { answer: null, error: load.kind === 'failed' ? load.code : null, reload: onRetry };
+  return <ReadState read={read} failed="deploy.load-failed" loading="deploy.loading" testId="deploy.read" />;
 }
 
 /** "Send again" for the kept signature (module comment). */
@@ -438,10 +423,8 @@ function AllKeys({
         )
       }
       empty={
-        load.kind === 'failed' ? (
-          <FailedLine code={load.code} onRetry={onRetry} />
-        ) : load.kind === 'loading' ? (
-          <LoadingLine />
+        load.kind !== 'ready' ? (
+          <Reading load={load} onRetry={onRetry} />
         ) : (
           <p className="m-0 text-sm text-gray-700" data-testid="deploy.all.empty">
             {t('deploy.keys.all.empty')}

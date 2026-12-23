@@ -2,7 +2,7 @@
   "title": "Approve a production deploy",
   "warning": "Production: two valid signatures by two distinct allowlisted keys let the target deploy exactly this request. Read every line before you sign.",
   "loading": "Reading the deploy request…",
-  "retry": "Try again",
+  "load-failed": "The deploy request could not be read: {reason}",
   "reload": "Read again",
   "invalid.title": "This is no deploy request address",
   "invalid.text": "The address names no deploy target and request ID. Open the link you were sent again.",

@@ -2,7 +2,7 @@
   "title": "Produktions-Deploy freigeben",
   "warning": "Produktion: Zwei gültige Signaturen von zwei verschiedenen freigeschalteten Schlüsseln lassen das Ziel genau diesen Antrag ausrollen. Lies jede Zeile, bevor du signierst.",
   "loading": "Der Deploy-Antrag wird gelesen …",
-  "retry": "Erneut versuchen",
+  "load-failed": "Der Deploy-Antrag konnte nicht gelesen werden: {reason}",
   "reload": "Neu lesen",
   "invalid.title": "Das ist keine Adresse eines Deploy-Antrags",
   "invalid.text": "Die Adresse nennt kein Deploy-Ziel und keine Antrags-ID. Öffne den Link, den du bekommen hast, noch einmal.",
