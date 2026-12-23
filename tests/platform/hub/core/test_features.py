@@ -84,6 +84,7 @@ ALL = frozenset(
         "placed_test_runs",
         "ci_check_anywhere",
         "work_vm_anywhere",
+        "github_hook_kinds",
         "github_mirror",
     }
 )
@@ -186,6 +187,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "placed_test_runs",
         "ci_check_anywhere",
         "work_vm_anywhere",
+        "github_hook_kinds",
         "github_mirror",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -237,6 +239,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
     assert features.E93_AGENT_DB_AUTHORITY == "e93_agent_db_authority"
     assert features.E93_AGENT_DB_AUTHORITY not in features.KIND_FEATURES.values()
+    assert features.GITHUB_HOOK_KINDS == "github_hook_kinds"
+    assert features.GITHUB_HOOK_KINDS not in features.KIND_FEATURES.values()
     assert (features.STEP_CONFIRMATION, features.STEP_CONFIRMATION in features.KIND_FEATURES.values()) == (
         "step_confirmation",
         False,
@@ -358,7 +362,8 @@ def test_switches_of_an_environment() -> None:
             " coordinator_check_triage, coordinator_default, coordinator_light_on_push, coordinator_review1_scope,"
             " coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
-            " fleet_device_hardware, github_mirror, head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
+            " fleet_device_hardware, github_hook_kinds, github_mirror, head_read_installation, hub_pr_live,"
+            " hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pull_supervision,"
@@ -549,6 +554,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "placed_test_runs",
                 "ci_check_anywhere",
                 "work_vm_anywhere",
+                "github_hook_kinds",
                 "github_mirror",
             }
         ),

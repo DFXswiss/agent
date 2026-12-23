@@ -409,6 +409,14 @@
         "local": false
       }
     },
+    "github_hook_kinds": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "github_mirror": {
       "environments": {
         "dev": true,

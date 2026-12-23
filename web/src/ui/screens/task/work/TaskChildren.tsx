@@ -16,15 +16,28 @@
 // `core/work/follow.ts`): while they follow, one calm line under the heading says how many are still to go, read again
 // every `FOLLOW_POLL_MS` until the hub says the follow ended; a follow that failed says how many stayed behind and why.
 // A finished follow, a task whose sub-tasks never followed it and a failed read show nothing (the children's own read
-// says its failures).
-import { type Ref, useEffect, useId, useMemo, useRef, useState } from 'react';
+// says its failures). On a failed follow that left sub-tasks behind, a writer gets "Try again" beside the line
+// (`POST /v1/tasks/{task}/follow/retry`): the hub's job takes the follow up again.
+import {
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../../core/i18n';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { Directory } from '../../../../core/tasks/directory';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { type Anchor, CHILDREN_SHOWN, loadChildren, rankTask, selectRowsOf } from '../../../../core/work/children';
-import { FOLLOW_POLL_MS, type Follow, readFollow } from '../../../../core/work/follow';
+import { HubError } from '../../../../core/net/signedFetch';
+import { isRecord } from '../../../../core/registry';
+import { FOLLOW_NOT_FAILED, FOLLOW_POLL_MS, type Follow, readFollow, retryFollow } from '../../../../core/work/follow';
 import { ownTypeId, type WorkRow } from '../../../../core/work/naming';
 import { levelOf } from '../../../../core/work/parents';
 import { useStore } from '../../../hooks/useStore';
@@ -127,62 +140,195 @@ export function ChildRow({
   );
 }
 
-/** The follow of the sub-tasks of `task` after its move to `topic` (module comment): one calm line, or nothing. */
-export function FollowLine({ task, topic }: { readonly task: string; readonly topic: string | null }) {
+/**
+ * A line of the follow that a retry may give the focus. When it leaves while it holds the focus - the follow ended with
+ * nothing left to show -, the focus goes to `keep`, an element that stays (the children's section), once the line is
+ * gone and only while the focus fell to the body: never to the body, and never away from where the person put it
+ * (06-web.md, "Focus and announcements"; as `ReadState` hands it to the page's heading).
+ */
+function HeldLine({
+  line,
+  keep,
+  state,
+  className,
+  children,
+}: {
+  readonly line: RefObject<HTMLParagraphElement>;
+  readonly keep: RefObject<HTMLElement>;
+  readonly state: 'left' | 'running';
+  readonly className: string;
+  readonly children: ReactNode;
+}) {
+  useLayoutEffect(() => {
+    // both are mounted: the line now, the section with the page, before the follow's first answer shows a line
+    const node = line.current!;
+    const stays = keep.current;
+    return () => {
+      if (node.contains(document.activeElement)) setTimeout(() => focusBack(stays));
+    };
+  }, [line, keep]);
+  return (
+    <p
+      ref={line}
+      tabIndex={-1}
+      className={className}
+      role="status"
+      data-testid="task.children.follow"
+      data-state={state}
+    >
+      {children}
+    </p>
+  );
+}
+
+/** What "Try again" on a failed follow is doing: nothing, sending, or refused with its words. */
+type Retry = { readonly phase: 'idle' | 'sending' } | { readonly phase: 'refused'; readonly text: string };
+
+/**
+ * The follow of the sub-tasks of `task` after its move to `topic` (module comment): one calm line, or nothing. On a
+ * failed follow with sub-tasks left behind a `writer` (the right of a move of the task) gets "Try again", which asks
+ * the hub to take the follow up again (`retryFollow`); the button waits while it is sent, the refusal stays beside it
+ * in words, and the hub's answer becomes the line, read again while the follow runs. The focus the button had goes to
+ * that line, or to `keep` where there is none (`HeldLine`).
+ */
+export function FollowLine({
+  task,
+  topic,
+  writer = false,
+  keep,
+}: {
+  readonly task: string;
+  readonly topic: string | null;
+  readonly writer?: boolean;
+  /** An element that stays while the line comes and goes: it takes the focus a leaving line or button had. */
+  readonly keep: RefObject<HTMLElement>;
+}) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t, error, locale } = useI18n();
   const [found, setFound] = useState<Follow | null>(null);
+  const [round, setRound] = useState(0);
+  const [retry, setRetry] = useState<Retry>({ phase: 'idle' });
+  const live = useRef(true);
+  // after a retry the focus goes from the button, which leaves with the failed state, to the line that replaced it, or
+  // to `keep` when the follow ended at once and no line is shown
+  const line = useRef<HTMLParagraphElement>(null);
+  const retried = useRef(false);
   useEffect(() => {
-    let live = true;
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!retried.current) return;
+    retried.current = false;
+    // only a focus that fell to the body with the button moves: one the person moved meanwhile stays
+    focusBack(line.current ?? keep.current);
+  }, [found, keep]);
+  useEffect(() => {
+    let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = () => {
       readFollow(app.tasks, task).then(
         (next) => {
-          if (!live) return;
+          if (!current) return;
           setFound(next);
           if (next?.state === 'running') timer = setTimeout(read, FOLLOW_POLL_MS);
         },
-        () => live && setFound(null),
+        () => current && setFound(null),
       );
     };
     read();
     return () => {
-      live = false;
+      current = false;
       clearTimeout(timer);
     };
-    // a move of the task (its topic) starts a new follow: read again
-  }, [app, task, topic]);
+    // a move of the task (its topic) starts a new follow, and so does a retry (`round`): read again
+  }, [app, task, topic, round]);
+  const again = () => {
+    if (retry.phase === 'sending') return;
+    setRetry({ phase: 'sending' });
+    retryFollow(app.tasks, task).then(
+      (next) => {
+        if (!live.current) return;
+        setRetry({ phase: 'idle' });
+        retried.current = true;
+        setFound(next);
+        if (next.state === 'running') setRound((value) => value + 1);
+      },
+      (failure: unknown) => {
+        if (!live.current) return;
+        const code = sendErrorCode(failure);
+        const stale =
+          failure instanceof HubError && isRecord(failure.detail) && failure.detail.reason === FOLLOW_NOT_FAILED;
+        setRetry({
+          phase: 'refused',
+          text: stale
+            ? t('work.page.children.follow-retry-stale')
+            : t('work.page.children.follow-retry-refused', { reason: error(code).title }),
+        });
+        // the follow as it is now: running again, done, or still failed
+        setRound((value) => value + 1);
+      },
+    );
+  };
   // nothing still to go - a follow that only sends the sub-tasks' frames (a move under another epic), or a failed one
   // whose sub-tasks all have the task's topic by now (each written to it) - shows no line; whatever the state says,
   // sub-tasks without the task's topic are never hidden (a `done` follow with some pending says how many)
-  if (found === null || found.pending === 0) return null;
+  const refused =
+    retry.phase === 'refused' ? (
+      <p className="text-sm text-theme-danger-text" role="alert" data-testid="task.children.follow-retry-refused">
+        {retry.text}
+      </p>
+    ) : null;
+  if (found === null || found.pending === 0) return refused;
   const count = formatNumber(found.pending, locale);
   if (found.state === 'done') {
     return (
-      <p className="text-sm text-theme-danger-text" role="status" data-testid="task.children.follow" data-state="left">
-        {t('work.page.children.follow-left', { count, total: formatNumber(found.subtasks, locale) })}
-      </p>
+      <>
+        <HeldLine line={line} keep={keep} state="left" className="text-sm text-theme-danger-text">
+          {t('work.page.children.follow-left', { count, total: formatNumber(found.subtasks, locale) })}
+        </HeldLine>
+        {refused}
+      </>
     );
   }
   if (found.state === 'running') {
     return (
-      <p
-        className="text-sm text-theme-text-muted"
-        role="status"
-        data-testid="task.children.follow"
-        data-state="running"
-      >
-        {t('work.page.children.follow-running', { count, total: formatNumber(found.subtasks, locale) })}
-      </p>
+      <>
+        <HeldLine line={line} keep={keep} state="running" className="text-sm text-theme-text-muted">
+          {t('work.page.children.follow-running', { count, total: formatNumber(found.subtasks, locale) })}
+        </HeldLine>
+        {refused}
+      </>
     );
   }
+  const sending = retry.phase === 'sending';
   return (
-    <p className="text-sm text-theme-danger-text" role="status" data-testid="task.children.follow" data-state="failed">
-      {t('work.page.children.follow-failed', {
-        count,
-        reason: t(`work.page.children.follow-reason.${found.reason!}`),
-      })}
-    </p>
+    <>
+      <p className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text">
+        <span role="status" data-testid="task.children.follow" data-state="failed">
+          {t('work.page.children.follow-failed', {
+            count,
+            reason: t(`work.page.children.follow-reason.${found.reason!}`),
+          })}
+        </span>
+        {writer && (
+          <button
+            type="button"
+            className="min-h-11 rounded border border-theme-border px-4 text-theme-text aria-disabled:opacity-40"
+            aria-label={t('work.page.children.follow-retry-name')}
+            aria-disabled={sending || undefined}
+            aria-busy={sending || undefined}
+            onClick={again}
+            data-testid="task.children.follow-retry"
+          >
+            {t('work.page.children.follow-retry')}
+          </button>
+        )}
+      </p>
+      {refused}
+    </>
   );
 }
 
@@ -319,7 +465,7 @@ export function TaskChildren({
         </h3>
         {counts !== null && counts.total > 0 && <ProgressBar counts={counts} testId="task.children.progress-all" />}
       </div>
-      <FollowLine task={taskId} topic={row.topic_id ?? null} />
+      <FollowLine task={taskId} topic={row.topic_id ?? null} writer={writer} keep={section} />
       {read.status === 'loading' && (
         <p className={expected > 0 ? 'sr-only' : 'text-sm text-theme-text-muted'} data-testid="task.children.loading">
           {t('work.page.children.loading')}
