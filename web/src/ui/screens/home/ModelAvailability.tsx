@@ -9,6 +9,7 @@
 // its own: the share is the hub's headline, the counts and the release the hub's totals of the category (rule E-58).
 // While the reads run the card says "Loading the subscriptions…", a failed read its reason with "Reload", a user
 // without a subscription the empty text of that page.
+import '../../../core/i18n/lazy/home';
 import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import { dayClock } from '../../../core/calm/time';

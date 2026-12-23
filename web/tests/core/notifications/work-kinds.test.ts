@@ -260,10 +260,10 @@ describe('the notification kinds of the hub in the web client', () => {
         string
       >;
     for (const language of ['en', 'de']) {
-      const notifications = catalog('catalog/notifications', language);
+      const notifications = catalog('lazy/notifications', language);
       const watching = catalog('lazy/watching', language);
       for (const item of PREFERENCES) expect(watching[`preference.${item.key}`], item.key).toBeTruthy();
-      for (const key of Object.keys(catalog('catalog/notifications', 'en')).filter((key) =>
+      for (const key of Object.keys(catalog('lazy/notifications', 'en')).filter((key) =>
         key.startsWith('text.work.'),
       )) {
         expect(notifications[key], `${language} ${key}`).toBeTruthy();

@@ -21,7 +21,8 @@
               "monitor",
               "coordinator",
               "pull",
-              "supervision"
+              "supervision",
+              "moved_target"
             ]
           },
           "session_id": {

@@ -304,7 +304,7 @@ No wake-up other than the prompt, the conflict notice and the monitor's run star
 - the continuation of a turn a model error ended (`agent_runner.model.retry`): the task stays `failed`, and whether ADR-371 repeats such a turn needs a decision;
 - the continuation after a credit pause (`agent_runner.billing.pause`): it belongs to a session `suspended` with `credit_exhausted`, which never rests by this rule;
 - a terminal request: the hub refuses the terminal of an ended session, and starting a session from it needs a contract change;
-- the answer to a moved target branch (`agent_runner.github.moved_target`): detected only for a live session on its device;
+- the answer to a moved target branch: since ADR-1316 P9b the hub decides it (`agent_hub.movedtarget`) and lists it as a notice of the kind `moved_target` only for a live session on its device (before, `agent_runner.github.moved_target` detected it there);
 - the wake of a working-mode driver (`agent_runner.modes.drivers`): it waits on the device for the task's next main session and is not carried to another device;
 - the answer to a `person.request` (`agent_hub.notifications.rules.ping_asker`): it pings only a live asking session;
 - a whiteboard entry for the task (`whiteboard.entry`, above): it is not handed over to the next session.
