@@ -161,23 +161,27 @@ async def model_body(env: Any, desired: Desired, choice: selection.Choice, vm_id
     for the program's own Opus and Sonnet choice (`decisions.default_models`, decisions/CLI-355.md decision 9), passed
     unchanged - for every such session, a chosen model by ID or none. The device holds no model of its own for them:
     without the hub's values the start fails `agent_start_failed` with `decision_missing` in its details, never with a
-    default. A guest without the change `CLI-355-default-models` (`DEFAULT_MODELS`, a VM of an older golden) gets none
-    and is logged `default_models_unsupported`: its contract refuses them, and its program is the older pin."""
+    default, whatever the guest of the VM - the decision is required first. Only then a guest without the change
+    `CLI-355-default-models` (`DEFAULT_MODELS`, a VM of an older golden) gets none and is logged
+    `default_models_unsupported`: its contract refuses them, and its program is the older pin."""
     body: dict[str, Any] = {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)}
     first = desired.program is None and provision.family_of(desired.agent_program) == provision.CLAUDE
     if not first or choice.access not in DEFAULT_MODEL_ACCESS:
         return body
-    if not await guest_features.current_guest(env.db, vm_id, DEFAULT_MODELS):
-        env.line(f"default_models_unsupported session_id={desired.session_id} vm_id={vm_id}")
-        return body
+    # the hub's decision first, for every guest: without it the start fails visibly, also on a VM of an older golden
+    values: dict[str, Any] = {}
     for name, variable in DEFAULT_MODEL_VARIABLES:
         try:
-            body["env"][variable] = decisions.require(name)
+            values[variable] = decisions.require(name)
         except decisions.DecisionMissing as missing:
             cause = f"The hub named no default models of the agent program (decision_missing {missing.field})."
             raise StartFailed(
                 UNEXPECTED, {"step": "model", "decision_missing": missing.field, "cause": cause}
             ) from None
+    if not await guest_features.current_guest(env.db, vm_id, DEFAULT_MODELS):
+        env.line(f"default_models_unsupported session_id={desired.session_id} vm_id={vm_id}")
+        return body
+    body["env"].update(values)
     return body
 
 

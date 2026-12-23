@@ -3608,8 +3608,9 @@ a session started without `--model` stays unbound and Claude Code chooses betwee
 by ID is not touched by them.
 The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a guest with the change
 `CLI-355-default-models`; without the hub's values it refuses the start (`agent_start_failed`, details
-`decision_missing default_models.opus`, or `decisions` without any decisions), never with a model of its own; a guest
-of an older golden gets none (`default_models_unsupported`).
+`decision_missing default_models.opus`, or `decisions` without any decisions), never with a model of its own, and it
+requires them first, so also on a VM of an older golden; with them, a guest of an older golden gets none
+(`default_models_unsupported`).
 The guest takes both or none on these accesses and sets nothing when none came.
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,

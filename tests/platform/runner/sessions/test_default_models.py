@@ -157,6 +157,28 @@ def test_without_the_hub_s_values_the_start_fails_visibly(
     }
 
 
+@pytest.mark.parametrize("held", [None, {}])
+def test_without_the_hub_s_values_an_older_guest_is_refused_as_well(
+    current: dict[str, bool], held: dict[str, Any] | None
+) -> None:
+    """An older hub and a VM of an older golden together (a hub rolled back): the decision is required before the
+    guest is asked, so the start fails `agent_start_failed` naming the missing decision and nothing is logged as
+    `default_models_unsupported`."""
+    base = {name: value for name, value in decided.PLATFORM.items() if not name.startswith("default_models.")}
+    if held is None:
+        decided.install(base=None)
+    else:
+        decided.install(held, base=base)
+    current["applies"] = False
+    env = Env()
+    with pytest.raises(start.StartFailed) as failed:
+        body(selection.Choice(access="subscription", model_id=None), env=env)
+    assert failed.value.reason == "agent_start_failed"
+    expected = "decisions" if held is None else "default_models.opus"
+    assert dict(failed.value.details or {})["decision_missing"] == expected
+    assert env.lines == []
+
+
 # -- through the two places that build a guest start body: `Starter.start` and `Resumer.resume` ---------------------
 
 WITHOUT = {name: value for name, value in decided.PLATFORM.items() if not name.startswith("default_models.")}
@@ -177,6 +199,12 @@ async def with_the_change(pool: Any) -> None:
     """The golden of the kit's VMs holds a guest with the change `CLI-355-default-models`."""
     async with pool.connection() as conn:
         await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([start.DEFAULT_MODELS.name],))
+
+
+async def without_the_change(pool: Any) -> None:
+    """The golden of the kit's VMs holds an older guest, without the change `CLI-355-default-models`."""
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([],))
 
 
 def creates(guest: Any) -> list[dict[str, Any]]:
@@ -202,6 +230,12 @@ def test_a_start_through_the_starter_sends_the_hub_s_default_models_or_fails_vis
             assert (report.started, report.reason) == (False, "agent_start_failed")
             assert len(creates(found.guest)) == 1
             assert (await found.transitions(session_id(2)))[-1] == ("failed", "agent_start_failed")
+            # without them on a VM of an older golden as well (a hub rolled back): refused, not started without them
+            await without_the_change(env.pool)
+            report = await starter.start(kit_desired(3, model_access_pref="api_key"))
+            assert (report.started, report.reason) == (False, "agent_start_failed")
+            assert len(creates(found.guest)) == 1
+            assert not any("default_models_unsupported" in line for line in found.lines)
 
     asyncio.run(main())
 
@@ -216,9 +250,11 @@ def test_a_resume_through_the_resumer_sends_the_hub_s_default_models_or_fails_vi
         senv = pk.kit.session_env
         first = await pk.add_session(state="suspended")
         second = await pk.add_session(2, state="suspended")
+        third = await pk.add_session(3, state="suspended")
         before = dict(senv.desired or {})
-        listed = [item for item in before.get("sessions", []) if item.get("session_id") not in (first, second)]
-        ordered = [wire(kit_desired(n, state="suspended", model_access_pref="api_key")) for n in (1, 2)]
+        ids = (first, second, third)
+        listed = [item for item in before.get("sessions", []) if item.get("session_id") not in ids]
+        ordered = [wire(kit_desired(n, state="suspended", model_access_pref="api_key")) for n in (1, 2, 3)]
         senv.desired = {**before, "sessions": [*listed, *ordered]}
         decided.install(HUB)
         assert await Resumer(senv).resume(await pk.session(first)) == "resumed"
@@ -228,5 +264,11 @@ def test_a_resume_through_the_resumer_sends_the_hub_s_default_models_or_fails_vi
         assert await Resumer(senv).resume(await pk.session(second)) == "agent_start_failed"
         assert (await pk.session(second)).state == "failed"
         assert len(creates(pk.guest)) == 1
+        # without them on a VM of an older golden as well (a hub rolled back): refused, not resumed without them
+        await without_the_change(env.pool)
+        assert await Resumer(senv).resume(await pk.session(third)) == "agent_start_failed"
+        assert (await pk.session(third)).state == "failed"
+        assert len(creates(pk.guest)) == 1
+        assert not any("default_models_unsupported" in line for line in pk.lines)
 
     run_prompts(rig, body)
