@@ -7,7 +7,7 @@ and 4.2). Pure functions, no database.
   `owner.login` and `updated_at` (the time GitHub names for the repository's settings, the order of `hub.gh_repo`);
   a payload whose repository lacks one of them gives no repository fact, and the event's own facts are still read.
   The event `repository` `deleted` marks it deleted, until a newer fact opens it again (GitHub restores a repository
-  under its ID), and `transferred` is the one delivery that may give it another owner (`Facts.transferred`).
+  under its ID); a transfer or a rename is a newer fact like any other.
 - **`pull_request`** (`PullFact`, `PullEventFact`, `LabelFact`): the pull request object of every documented action
   (`PULL_ACTIONS`), its labels with their IDs, and one event row per delivery: the action, the pull request's
   `updated_at` as the event's time, the sender as the actor and what the action names (`detail`).
@@ -147,9 +147,9 @@ def _time(value: object) -> datetime | None:
         return None
     try:
         found = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+        return found.astimezone(UTC) if found.tzinfo is not None else None
+    except (ValueError, OverflowError):  # out of form, or outside Python's range in UTC (year 1 or 9999 at an offset)
         return None
-    return found.astimezone(UTC) if found.tzinfo is not None else None
 
 
 def _sha(value: object) -> str | None:
@@ -288,9 +288,6 @@ class Facts:
     comment: CommentFact | None = None
     skipped: str | None = None
     """The name a skipped delivery is counted by: the event, or `<event>.<action>` for an action not projected."""
-    transferred: bool = False
-    """A `repository` `transferred`: the one delivery that may give a held repository another owner
-    (`agent_hub.ghmirror.store`)."""
 
 
 def repository(payload: Mapping[str, Any], *, deleted: bool = False) -> RepoFact | None:
@@ -475,7 +472,7 @@ def read(event: str, payload: Mapping[str, Any]) -> Facts:
         named = action if isinstance(action, str) and ACTION_RE.fullmatch(action) else "unknown"
         return Facts(repo=repo, skipped=f"{event}.{named}")
     if event == "repository":
-        return Facts(repo=_need(repo, "repository"), transferred=action == "transferred")
+        return Facts(repo=_need(repo, "repository"))
     found = _need(repo, "repository")
     if event == "pull_request":
         pull, pull_event, labels = _pull(action, payload, found)

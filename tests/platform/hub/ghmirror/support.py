@@ -81,26 +81,8 @@ def both(event: str, payload: Mapping[str, Any]) -> list[Sent]:
     return [Sent(event, payload), Sent(event, gh.through_app(payload, INSTALLATION), APP_HOOK)]
 
 
-OWNER = "invented-org"
-"""The owner of the organization's webhook (`hub.github_hook`). The App's hook is an `app` hook: its `owner` names the
-App's account - here the same login, which makes it no hook of that owner."""
-APP_ID = 6080
-
-
-def hooked(connection: Connection, hook: UUID = ORG_HOOK, owner: str = OWNER, app_id: int | None = None) -> None:
-    """The hub's row of a hook (`hub.github_hook`): an `owner` hook names the owner a deletion is accepted from, an
-    `app` hook (`app_id`) none."""
-    connection.execute(
-        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, kind, app_id)"
-        " VALUES (%s, %s, %s, now(), %s, %s, %s) ON CONFLICT (id) DO NOTHING",
-        (hook, owner, b"\x07" * 32, ORG_HOOK, "owner" if app_id is None else "app", app_id),
-    )
-
-
 def stored(connection: Connection, sent: Sent, now: datetime) -> int:
-    """Store `sent` as the webhook route does (`agent_hub.webhooks.store.store_raw`); its `seq`. The organization's
-    webhook is the hub's `owner` hook of the invented owner, the App's an `app` hook (`hooked`)."""
-    hooked(connection, sent.hook, OWNER, None if sent.hook == ORG_HOOK else APP_ID)
+    """Store `sent` as the webhook route does (`agent_hub.webhooks.store.store_raw`); its `seq`."""
     body = json.dumps(sent.payload, separators=(",", ":")).encode("utf-8")
     raw = store.Raw(
         str(uuid.uuid4()),

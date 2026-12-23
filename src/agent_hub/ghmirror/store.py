@@ -6,7 +6,7 @@ primary key or a unique index (`STATEMENTS`). A row's `written_at` is the delive
 deliveries in the same order write the same rows (`agent_hub.ghmirror.projections` rebuilds them so):
 
 - a repository, a pull request and a comment are read with their order key (`FIND_*`, `FOR UPDATE`) and written
-  (`WRITE_*`) only when `decide` says so and no guard refuses the fact; a write of a new row or of a newer fact closes
+  (`WRITE_*`) only when `decide` says so and its time is not refused; a write of a new row or of a newer fact closes
   the open reasons of the object (`CLOSE`), and a tie or a refusal reads them (`FIND_OPEN`) to open its reason only
   once; a comment's write also writes its A38 review record (`WRITE_REVIEW`) or ends one it no longer holds
   (`END_REVIEW`);
@@ -25,21 +25,18 @@ nothing, and a different digest is a tie: the larger digest is kept, so every or
 row, and the object gets the reason `tie` in `hub.gh_sync_reason`, which a newer fact closes (the synchronizer of later
 packages reads such an object once).
 
-**Guards** (`_refusal`): every hooked owner's deliveries are projected, and GitHub's IDs are global, so a fact that
-would write a row is refused, with a reason for its object instead of the row, when
+The rule holds whatever hook brought a fact: the newest fact by GitHub's time wins, so every order of the deliveries
+ends in the same rows - a transfer, a rename, a deletion through an `app` hook alone and a restore among them.
 
-- its `as_of` lies more than `FUTURE_MARGIN` after the delivery's `received_at` (cause `future`): such a time would
-  block the row against every true fact;
-- the stored row of a pull request, a comment or a label names another repository (cause `foreign`, detail
-  `repository_id`);
-- it names another owner of a stored repository and the delivery is no `repository` `transferred` (cause `foreign`,
-  detail `owner_id`);
-- it deletes and the delivery came through no `owner` hook of the row's repository's owner (`hub.github_hook`; an
-  `app` hook speaks for every owner that installed its App, and its `owner` names the App's account; cause `foreign`,
-  detail `hook`).
+**The time guard** (`_refusal`): a fact whose `as_of` lies more than `FUTURE_MARGIN` after its delivery's
+`received_at` would block its row against every true fact, so it writes no row and its object gets the reason
+`future` instead; its event and labels are kept like every other delivery's.
 
-The first fact of an object the mirror does not hold yet has no stored row to be compared with and is taken as it
-comes; the labels a pull request names are inserted only when its fact is not refused.
+**The limit** (plan section 4.1, amendment of 2026-12-23; open decision O-2): a delivery is authenticated by its hook's
+secret alone, so an owner who holds a hook's secret can send facts that name objects of another owner, and the mirror
+takes them like any other. Nothing may be served from the mirror before S3b binds each row to the owner whose hook may
+speak for it, or a read verifies it; until then the mirror is only compared, and the comparison shows such rows as
+differences.
 """
 
 from __future__ import annotations
@@ -64,26 +61,20 @@ refused."""
 
 @dataclass(frozen=True)
 class Found:
-    """The order key of a stored row: its `as_of` (None for a label, ordered by its delivery), digest and deletion, the
-    repository it belongs to, and for a repository its owner."""
+    """The order key of a stored row: its `as_of` (None for a label, ordered by its delivery), digest and deletion."""
 
     as_of: datetime | None
     digest: bytes
     deleted: bool
-    repository_id: int
-    owner_id: int | None = None
-    owner_login: str | None = None
 
 
 @dataclass(frozen=True)
 class Delivery:
-    """The stored delivery whose facts are applied: its `seq`, its arrival (`received_at`, the rows' `written_at`) and
-    the owner of the `owner` hook it came through (`hub.github_hook.owner`; None for an `app` hook or a hook the hub
-    does not hold)."""
+    """The stored delivery whose facts are applied: its `seq` and its arrival (`received_at`, the rows'
+    `written_at`)."""
 
     seq: int
     received_at: datetime
-    hook_owner: str | None
 
 
 def decide(found: Found | None, as_of: datetime | None, digest: bytes, deleted: bool, *, reopens: bool = False) -> str:
@@ -103,7 +94,7 @@ def decide(found: Found | None, as_of: datetime | None, digest: bytes, deleted: 
     return TIE_WRITTEN if digest > found.digest else TIE_KEPT
 
 
-FIND_REPO = "SELECT as_of, fact_digest, deleted, id, owner_id, owner_login FROM hub.gh_repo WHERE id = %s FOR UPDATE"
+FIND_REPO = "SELECT as_of, fact_digest, deleted FROM hub.gh_repo WHERE id = %s FOR UPDATE"
 WRITE_REPO = (
     "INSERT INTO hub.gh_repo (id, owner_id, owner_login, full_name, private, fork, archived, default_ref, deleted,"
     " fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
@@ -112,7 +103,7 @@ WRITE_REPO = (
     " default_ref = EXCLUDED.default_ref, deleted = EXCLUDED.deleted, fact_digest = EXCLUDED.fact_digest,"
     " seq = EXCLUDED.seq, as_of = EXCLUDED.as_of, written_at = EXCLUDED.written_at, source = EXCLUDED.source"
 )
-FIND_PULL = "SELECT as_of, fact_digest, false, repository_id FROM hub.gh_pull WHERE id = %s FOR UPDATE"
+FIND_PULL = "SELECT as_of, fact_digest, false FROM hub.gh_pull WHERE id = %s FOR UPDATE"
 WRITE_PULL = (
     "INSERT INTO hub.gh_pull (id, repository_id, number, state, merged, draft, author_id, author_login, head_ref,"
     " head_sha, head_repository_id, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merged_by,"
@@ -140,14 +131,14 @@ ADD_LABELS = (
     " FROM unnest(%s::bigint[], %s::text[], %s::text[], %s::bytea[]) AS t(id, name, color, digest)"
     " ON CONFLICT (id) DO NOTHING"
 )
-FIND_LABEL = "SELECT NULL::timestamptz, fact_digest, deleted, repository_id FROM hub.gh_label WHERE id = %s FOR UPDATE"
+FIND_LABEL = "SELECT NULL::timestamptz, fact_digest, deleted FROM hub.gh_label WHERE id = %s FOR UPDATE"
 WRITE_LABEL = (
     "INSERT INTO hub.gh_label (id, repository_id, name, color, deleted, fact_digest, seq, written_at, source)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id) DO UPDATE SET repository_id ="
     " EXCLUDED.repository_id, name = EXCLUDED.name, color = EXCLUDED.color, deleted = EXCLUDED.deleted, fact_digest ="
     " EXCLUDED.fact_digest, seq = EXCLUDED.seq, written_at = EXCLUDED.written_at, source = EXCLUDED.source"
 )
-FIND_COMMENT = "SELECT as_of, fact_digest, deleted, repository_id FROM hub.gh_comment WHERE id = %s FOR UPDATE"
+FIND_COMMENT = "SELECT as_of, fact_digest, deleted FROM hub.gh_comment WHERE id = %s FOR UPDATE"
 WRITE_COMMENT = (
     "INSERT INTO hub.gh_comment (id, repository_id, number, target, author_id, author_login, created_at, deleted,"
     " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s,"
@@ -253,7 +244,7 @@ def _row(connection: Any, statement: str, key: int) -> Found | None:
     found = connection.execute(statement, (key,)).fetchone()
     if found is None:
         return None
-    return Found(found[0], bytes(found[1]), bool(found[2]), int(found[3]), *found[4:])
+    return Found(found[0], bytes(found[1]), bool(found[2]))
 
 
 TABLES = {"repository": "gh_repo", "pull": "gh_pull", "label": "gh_label", "comment": "gh_comment"}
@@ -294,48 +285,28 @@ class _Step:
             self.connection.execute(CLOSE, (self.now, self.delivery.seq, subject.kind, subject.object_id))
 
 
-def _refusal(
-    step: _Step,
-    found: Found | None,
-    as_of: datetime | None,
-    repository_id: int,
-    *,
-    deleted: bool = False,
-    owner: str | None = None,
-) -> tuple[str, str] | None:
-    """The guard of the module docstring that refuses a fact (cause and detail), None when none does; `owner` is the
-    login of the owner of the row's repository a deletion is checked against."""
-    if as_of is not None and as_of > step.delivery.received_at + FUTURE_MARGIN:
-        return "future", "as_of"
-    if found is not None and found.repository_id != repository_id:
-        return "foreign", "repository_id"
-    if deleted and (owner is None or step.delivery.hook_owner != owner):
-        return "foreign", "hook"
-    return None
+def _future(step: _Step, as_of: datetime) -> bool:
+    """Whether a fact's time lies more than `FUTURE_MARGIN` after its delivery's arrival (the time guard)."""
+    return as_of > step.delivery.received_at + FUTURE_MARGIN
 
 
-def _guarded(step: _Step, subject: Subject, decision: str, refusal: tuple[str, str] | None) -> bool:
-    """Whether the fact is written: a refused one opens its reason instead (once), a skipped one does nothing."""
+def _guarded(step: _Step, subject: Subject, decision: str, as_of: datetime | None) -> bool:
+    """Whether the fact is written: a skipped one does nothing, one from the future opens its reason `future` instead
+    (once)."""
     if decision == SKIP:
         return False
-    if refusal is not None:
-        step.open_once(subject, *refusal)
+    if as_of is not None and _future(step, as_of):
+        step.open_once(subject, "future", "as_of")
         return False
     return True
 
 
-def _repo(step: _Step, repo: RepoFact, transferred: bool) -> str | None:
-    """Write a repository's fact; the login of its owner as the mirror holds it after the fact."""
+def _repo(step: _Step, repo: RepoFact) -> None:
     digest = fact_digest(repo)
-    found = _row(step.connection, FIND_REPO, repo.id)
-    decision = decide(found, repo.as_of, digest, repo.deleted, reopens=True)
-    held = repo.owner_login if found is None else found.owner_login
-    refusal = _refusal(step, found, repo.as_of, repo.id, deleted=repo.deleted, owner=held)
-    if refusal is None and found is not None and found.owner_id != repo.owner_id and not transferred:
-        refusal = ("foreign", "owner_id")
+    decision = decide(_row(step.connection, FIND_REPO, repo.id), repo.as_of, digest, repo.deleted, reopens=True)
     subject = Subject("repository", repo.id, repo.id)
-    if not _guarded(step, subject, decision, refusal):
-        return held
+    if not _guarded(step, subject, decision, repo.as_of):
+        return
     if decision in WRITES:
         step.connection.execute(
             WRITE_REPO,
@@ -356,18 +327,14 @@ def _repo(step: _Step, repo: RepoFact, transferred: bool) -> str | None:
             ),
         )
     step.settle(subject, decision)
-    return repo.owner_login if decision in WRITES else held
 
 
-def _pull(step: _Step, pull: PullFact) -> bool:
-    """Write a pull request's fact; whether a guard refuses it (then neither its event nor its labels are kept)."""
+def _pull(step: _Step, pull: PullFact) -> None:
     digest = fact_digest(pull)
-    found = _row(step.connection, FIND_PULL, pull.id)
-    decision = decide(found, pull.as_of, digest, False)
+    decision = decide(_row(step.connection, FIND_PULL, pull.id), pull.as_of, digest, False)
     subject = Subject("pull", pull.id, pull.repository_id)
-    refusal = _refusal(step, found, pull.as_of, pull.repository_id)
-    if not _guarded(step, subject, decision, refusal):
-        return refusal is not None
+    if not _guarded(step, subject, decision, pull.as_of):
+        return
     seq = step.delivery.seq
     if decision in WRITES:
         step.connection.execute(
@@ -405,7 +372,6 @@ def _pull(step: _Step, pull: PullFact) -> bool:
             ),
         )
     step.settle(subject, decision)
-    return False
 
 
 def _labels(step: _Step, labels: tuple[LabelFact, ...]) -> None:
@@ -425,13 +391,11 @@ def _labels(step: _Step, labels: tuple[LabelFact, ...]) -> None:
     )
 
 
-def _label(step: _Step, entry: LabelFact, owner: str | None) -> None:
+def _label(step: _Step, entry: LabelFact) -> None:
     digest = fact_digest(entry)
-    found = _row(step.connection, FIND_LABEL, entry.id)
-    decision = decide(found, None, digest, entry.deleted)
+    decision = decide(_row(step.connection, FIND_LABEL, entry.id), None, digest, entry.deleted)
     subject = Subject("label", entry.id, entry.repository_id)
-    refusal = _refusal(step, found, None, entry.repository_id, deleted=entry.deleted, owner=owner)
-    if not _guarded(step, subject, decision, refusal):
+    if not _guarded(step, subject, decision, None):
         return
     # a label has no time, so it knows no tie: a decision that is no skip writes (`decide`)
     step.connection.execute(
@@ -450,13 +414,11 @@ def _label(step: _Step, entry: LabelFact, owner: str | None) -> None:
     step.settle(subject, decision)
 
 
-def _comment(step: _Step, comment: CommentFact, owner: str | None) -> None:
+def _comment(step: _Step, comment: CommentFact) -> None:
     digest = fact_digest(comment)
-    found = _row(step.connection, FIND_COMMENT, comment.id)
-    decision = decide(found, comment.as_of, digest, comment.deleted)
+    decision = decide(_row(step.connection, FIND_COMMENT, comment.id), comment.as_of, digest, comment.deleted)
     subject = Subject("comment", comment.id, comment.repository_id)
-    refusal = _refusal(step, found, comment.as_of, comment.repository_id, deleted=comment.deleted, owner=owner)
-    if not _guarded(step, subject, decision, refusal):
+    if not _guarded(step, subject, decision, comment.as_of):
         return
     seq, written = step.delivery.seq, step.delivery.received_at
     if decision in WRITES:
@@ -509,13 +471,15 @@ def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, r
     """Write the facts of `delivery` (module docstring); `now` is the time of the reasons it opens or closes. Without
     `record` (the rebuild) only the rows of the class `projection` are written: no reason, no event, no tie counted."""
     step = _Step(connection, delivery, now, Applied(), record)
-    owner = None if found.repo is None else _repo(step, found.repo, found.transferred)
-    refused = found.pull is not None and _pull(step, found.pull)
-    if found.labels and not refused:
+    if found.repo is not None:
+        _repo(step, found.repo)
+    if found.pull is not None:
+        _pull(step, found.pull)
+    if found.labels:
         _labels(step, found.labels)
     if found.label is not None:
-        _label(step, found.label, owner)
-    if found.pull_event is not None and not refused and record:
+        _label(step, found.label)
+    if found.pull_event is not None and record:
         event = found.pull_event
         connection.execute(
             ADD_EVENT,
@@ -534,5 +498,5 @@ def apply(connection: Any, found: Facts, delivery: Delivery, now: datetime, *, r
             ),
         )
     if found.comment is not None:
-        _comment(step, found.comment, owner)
+        _comment(step, found.comment)
     return step.applied

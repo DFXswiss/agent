@@ -266,6 +266,15 @@ def test_a_label_event_gives_the_label_and_its_deletion() -> None:
         facts.read("label", payload)
 
 
+@pytest.mark.parametrize("edge", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"])
+def test_a_time_outside_python_s_range_is_no_time(edge: str) -> None:
+    assert facts._time(edge) is None
+    payload = opened()
+    payload["pull_request"]["updated_at"] = edge
+    with pytest.raises(facts.Missing, match=r"^pull_request\.updated_at$"):
+        facts.read("pull_request", payload)
+
+
 def test_a_merge_time_alone_names_a_merge_and_only_a_merge_keeps_its_commit() -> None:
     payload = opened()
     payload["pull_request"].update({"merged": False, "merged_at": "1970-01-01T01:00:00Z", "merge_commit_sha": "E" * 40})

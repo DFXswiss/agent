@@ -102,7 +102,7 @@ def test_the_rebuild_writes_the_rows_the_projector_wrote_and_repairs_a_damaged_o
 def test_a_fact_applied_for_the_rebuild_writes_its_rows_only(writer: Connection) -> None:
     one_way = gh.pull_request(double(), pull(labels=["a"]), "labeled", 3000)
     other = gh.pull_request(double(), pull(labels=["b"]), "labeled", 3000)
-    delivery = store.Delivery(1, NOW, None)
+    delivery = store.Delivery(1, NOW)
     with writer.transaction():
         for payload in (one_way, other, gh.pull_request(double(), pull(), "edited", 4000)):
             applied = store.apply(writer, facts.read("pull_request", payload), delivery, NOW, record=False)

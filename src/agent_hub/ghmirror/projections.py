@@ -43,9 +43,7 @@ CLEAR = {
 """One batch of each table, written out, so the scan of the hub's deletes (`tests/platform/hub/storage/test_history.py`)
 reads each table."""
 PAGE = (
-    "SELECT r.seq, r.event, r.body, r.received_at, CASE WHEN h.kind = 'owner' THEN h.owner END"
-    " FROM hub.github_delivery_raw r"
-    " LEFT JOIN hub.github_hook h ON h.id = r.hook_id"
+    "SELECT r.seq, r.event, r.body, r.received_at FROM hub.github_delivery_raw r"
     " WHERE r.seq > %s AND r.seq <= (SELECT seq FROM hub.gh_position WHERE name = 'projector') ORDER BY r.seq LIMIT %s"
 )
 STATEMENTS = (*CLEAR.values(), PAGE)
@@ -60,15 +58,17 @@ def _clear(connection: psycopg.Connection[Any]) -> None:
 
 
 def _replay(connection: psycopg.Connection[Any], row: tuple[Any, ...]) -> None:
-    seq, event, body, received_at, owner = row
+    seq, event, body, received_at = row
     payload = projector.payload_of(bytes(body))
     if payload is None:
         return
-    delivery = store.Delivery(int(seq), received_at, None if owner is None else str(owner))
+    delivery = store.Delivery(int(seq), received_at)
     try:
         with connection.transaction():
             store.apply(connection, facts.read(str(event), payload), delivery, received_at, record=False)
-    except projector.CONTENT_ERRORS:
+    except projector.DATABASE_ERRORS:
+        raise
+    except Exception:  # the delivery's own error, as the projector judged it
         return
 
 

@@ -30,7 +30,6 @@ from tests.platform.hub.ghmirror.support import (
     MARKER,
     NEXT_HEAD,
     ORG_HOOK,
-    OWNER,
     Connection,
     Sent,
     both,
@@ -38,7 +37,6 @@ from tests.platform.hub.ghmirror.support import (
     deliver,
     double,
     every_text,
-    hooked,
     mirror,
     one,
     project_all,
@@ -227,7 +225,7 @@ def test_a_tie_keeps_the_larger_digest_in_both_orders(writer: Connection, table:
             deliver(writer, [Sent(*item) for item in order], NOW)
             kept.append(one(writer, query))
             assert counts(writer)[("tie", table)] == 1
-            assert [row[3] for row in reasons_of(writer) if row[3] != "foreign"] == ["tie"]
+            assert [row[3] for row in reasons_of(writer)] == ["tie"]
     assert kept[0] == kept[1]
     digests = [facts.fact_digest(found) for found in _facts_of(first, second)]
     assert bytes(kept[0][1]) == max(digests)
@@ -332,73 +330,38 @@ def test_a_restored_repository_opens_again_by_a_newer_fact_and_a_deletion_wins_a
         assert in_order(writer, list(order))["gh_repo"][0][8] is True
 
 
-def test_a_repository_is_renamed_by_a_newer_fact_and_changes_its_owner_only_by_a_transfer(writer: Connection) -> None:
-    repo = double()
-    deliver(writer, [repository_event(repo, "edited", "2026-01-01T00:00:00Z")], NOW)
-    renamed = Repo("Invented-Org", "Renamed", 7, 70, "Organization", False, "main", None, 0)
+def _owned(repo: Repo) -> tuple[Any, ...]:
+    return (repo.owner_id, repo.owner.lower(), f"{repo.owner}/{repo.name}".lower())
+
+
+def test_a_transfer_and_a_later_edit_end_in_the_newest_fact_in_both_orders(writer: Connection) -> None:
+    """The newest fact by GitHub's time wins whatever hook brought it: a transfer is a newer fact like any other."""
+    deliver(writer, [repository_event(double(), "edited", "2026-01-01T00:00:00Z")], NOW)
+    moved = Repo("Moved-Org", "Mirror", 7, 90, "Organization", False, "main", None, 0)
+    transfer = repository_event(moved, "transferred", "2026-01-02T00:00:00Z")
+    edit = repository_event(moved, "edited", "2026-01-03T00:00:00Z", APP_HOOK)
+    rows = [in_order(writer, order) for order in ([transfer, edit], [edit, transfer])]
+    assert rows[0] == rows[1]
+    assert rows[0]["gh_repo"][0][1:4] == _owned(moved)
+    assert rows[0]["open_reasons"] == []
+    older_owner = repository_event(double(), "edited", "2026-01-02T12:00:00Z")
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [edit, older_owner, transfer], NOW)  # an older fact of the former owner changes nothing
+        assert one(writer, "SELECT owner_id, owner_login, full_name FROM hub.gh_repo") == _owned(moved)
+
+
+def test_a_rename_is_a_newer_fact_and_keeps_the_row(writer: Connection) -> None:
+    deliver(writer, [repository_event(double(), "edited", "2026-01-01T00:00:00Z")], NOW)
+    renamed = Repo("Renamed-Org", "Renamed", 7, 70, "Organization", False, "main", None, 0)
     deliver(writer, [repository_event(renamed, "renamed", "2026-01-02T00:00:00Z")], NOW)
-    assert one(writer, "SELECT id, owner_id, full_name FROM hub.gh_repo") == (7, 70, "invented-org/renamed")
-    moved = Repo("Moved-Org", "Renamed", 7, 90, "Organization", False, "main", None, 0)
-    steps = deliver(writer, [repository_event(moved, "edited", "2026-01-03T00:00:00Z")], NOW)
-    held = (70, OWNER, "invented-org/renamed")
-    assert one(writer, "SELECT owner_id, owner_login, full_name FROM hub.gh_repo") == held
-    assert reasons_of(writer) == [("repository", 7, 7, "foreign", "owner_id")]
-    deliver(writer, [repository_event(moved, "edited", "2026-01-03T00:00:01Z")], NOW)
-    assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason") == (1,)  # one reason while one is open
-    transfer = deliver(writer, [repository_event(moved, "transferred", "2026-01-03T00:00:00Z")], NOW)
-    assert one(writer, "SELECT owner_id, owner_login, full_name, seq FROM hub.gh_repo") == (
-        90,
-        "moved-org",
-        "moved-org/renamed",
-        transfer[0].seq,
-    )
-    assert reasons_of(writer) == []
-    assert steps[0].outcome == "projected"
+    assert one(writer, "SELECT id, owner_id, owner_login, full_name FROM hub.gh_repo") == (7, *_owned(renamed))
+    deliver(writer, [Sent("issue_comment", gh.issue_comment(renamed, 12, "created", 3500, comment=41))], NOW)
+    deliver(writer, [Sent("issue_comment", gh.issue_comment(renamed, 12, "deleted", 3600, comment=41))], NOW)
+    assert one(writer, "SELECT deleted FROM hub.gh_comment") == (True,)  # the renamed owner's deletion counts
 
 
-def test_a_fact_of_another_repository_never_changes_a_held_row(writer: Connection) -> None:
-    held = [
-        Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)),
-        Sent("issue_comment", gh.issue_comment(double(), 12, "created", 3500, comment=41, body=FIRST)),
-        Sent("label", gh.label(double(), "ready", "created")),
-    ]
-    deliver(writer, held, NOW)
-    before = mirror(writer)
-    other = Repo("Other-Org", "Copy", 8, 80, "Organization", False, "main", None, 0)
-    forged = [
-        Sent("pull_request", gh.pull_request(other, pull(labels=["forged"]), "edited", 9000)),
-        Sent("issue_comment", gh.issue_comment(other, 12, "edited", 9000, comment=41, body=SECOND)),
-        Sent("issue_comment", gh.issue_comment(other, 12, "deleted", 9100, comment=41, body=SECOND)),
-        Sent("label", gh.label(other, "ready", "edited", color="ff0000")),
-        Sent("label", gh.label(other, "ready", "deleted")),
-    ]
-    deliver(writer, forged, NOW)
-    after = mirror(writer)
-    for table in ("gh_pull", "gh_pull_event", "gh_label", "gh_comment", "gh_a38_review"):
-        assert after[table] == before[table], table
-    label_id = gh.label_object(double(), "ready")["id"]
-    assert after["open_reasons"] == [
-        ("comment", 41, 8, "foreign", "repository_id"),
-        ("label", label_id, 8, "foreign", "repository_id"),
-        ("pull", 1212, 8, "foreign", "repository_id"),
-    ]
-    assert [row[0] for row in after["gh_repo"]] == [7, 8]
-
-
-def test_an_older_fact_of_another_repository_is_skipped_without_a_reason_and_keeps_no_event(writer: Connection) -> None:
-    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))], NOW)
-    before = mirror(writer)
-    other = Repo("Other-Org", "Copy", 8, 80, "Organization", False, "main", None, 0)
-    deliver(writer, [Sent("pull_request", gh.pull_request(other, pull(labels=["forged"]), "labeled", 1500))], NOW)
-    after = mirror(writer)
-    for table in ("gh_pull", "gh_pull_event", "gh_label", "open_reasons"):
-        assert after[table] == before[table], table
-
-
-def test_a_deletion_is_taken_only_from_the_hook_of_the_row_s_owner(writer: Connection) -> None:
+def test_a_deletion_through_the_app_s_hook_alone_is_taken(writer: Connection) -> None:
     repo = double()
-    other_hook = UUID("01a2a000-0000-7000-8000-00000000000c")
-    hooked(writer, other_hook, "other-org")
     deliver(
         writer,
         [
@@ -408,27 +371,25 @@ def test_a_deletion_is_taken_only_from_the_hook_of_the_row_s_owner(writer: Conne
         NOW,
     )
     deletions = [
-        Sent("issue_comment", gh.issue_comment(repo, 12, "deleted", 3600, comment=41, body=FIRST)),
-        Sent("label", gh.label(repo, "ready", "deleted")),
-        repository_event(repo, "deleted", "1970-01-01T00:00:00Z"),
+        Sent("issue_comment", gh.through_app(gh.issue_comment(repo, 12, "deleted", 3600, comment=41), 1), APP_HOOK),
+        Sent("label", gh.through_app(gh.label(repo, "ready", "deleted"), 1), APP_HOOK),
+        repository_event(repo, "deleted", "1970-01-01T00:00:00Z", APP_HOOK),
     ]
-    for hook in (APP_HOOK, other_hook):
-        for sent in deletions:
-            deliver(writer, [Sent(sent.event, sent.payload, hook)], NOW)
-    assert one(writer, "SELECT deleted FROM hub.gh_comment") == (False,)
-    assert one(writer, "SELECT deleted FROM hub.gh_label") == (False,)
-    assert one(writer, "SELECT deleted FROM hub.gh_repo") == (False,)
-    assert one(writer, "SELECT ended FROM hub.gh_a38_review") == (False,)
-    label_id = gh.label_object(repo, "ready")["id"]
-    assert reasons_of(writer) == [
-        ("comment", 41, 7, "foreign", "hook"),
-        ("label", label_id, 7, "foreign", "hook"),
-        ("repository", 7, 7, "foreign", "hook"),
-    ]
-    deliver(writer, [Sent(sent.event, sent.payload, ORG_HOOK) for sent in deletions], NOW)
+    deliver(writer, deletions, NOW)
     assert one(writer, "SELECT deleted FROM hub.gh_comment") == (True,)
     assert one(writer, "SELECT deleted FROM hub.gh_label") == (True,)
     assert one(writer, "SELECT deleted FROM hub.gh_repo") == (True,)
+    assert one(writer, "SELECT ended FROM hub.gh_a38_review") == (True,)
+    assert reasons_of(writer) == []
+
+
+def test_a_fact_of_another_repository_is_taken_like_any_other_and_the_comparison_shows_it(writer: Connection) -> None:
+    """The limit of plan section 4.1 (2026-12-23): a delivery is authenticated by its hook's secret alone, so a newer
+    fact naming a held object of another repository wins like any other; nothing serves the mirror before S3b."""
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))], NOW)
+    other = Repo("Other-Org", "Copy", 8, 80, "Organization", False, "main", None, 0)
+    deliver(writer, [Sent("pull_request", gh.pull_request(other, pull(), "edited", 9000))], NOW)
+    assert one(writer, "SELECT repository_id FROM hub.gh_pull WHERE id = 1212") == (8,)
     assert reasons_of(writer) == []
 
 
@@ -443,27 +404,31 @@ def test_a_fact_whose_time_lies_after_its_arrival_gets_a_reason_instead_of_the_r
         NOW,
     )
     before = mirror(writer)
-    margin = int((NOW + store.FUTURE_MARGIN).timestamp())
-    late = margin + 1
+    at = 1_800_000_000  # whole seconds, as GitHub names a time
+    fact_time = datetime.fromtimestamp(at, UTC)
+    just_outside = fact_time - store.FUTURE_MARGIN - timedelta(microseconds=1)
     future = [
-        Sent("pull_request", gh.pull_request(repo, pull(draft=True), "converted_to_draft", late)),
-        Sent("issue_comment", gh.issue_comment(repo, 12, "edited", late, comment=41, body=SECOND)),
-        repository_event(repo, "edited", datetime.fromtimestamp(late, UTC).isoformat()),
+        Sent("pull_request", gh.pull_request(repo, pull(draft=True), "converted_to_draft", at)),
+        Sent("issue_comment", gh.issue_comment(repo, 12, "edited", at, comment=41, body=SECOND)),
+        repository_event(repo, "edited", fact_time.isoformat()),
     ]
-    deliver(writer, future, NOW)
+    deliver(writer, future, just_outside)
     after = mirror(writer)
-    for table in ("gh_repo", "gh_pull", "gh_pull_event", "gh_comment", "gh_a38_review"):
+    for table in ("gh_repo", "gh_pull", "gh_comment", "gh_a38_review"):
         assert after[table] == before[table], table
+    assert [row[3] for row in after["gh_pull_event"]] == ["opened", "converted_to_draft"]  # the event is kept
     assert after["open_reasons"] == [
         ("comment", 41, 7, "future", "as_of"),
         ("pull", 1212, 7, "future", "as_of"),
         ("repository", 7, 7, "future", "as_of"),
     ]
-    arrived = datetime.fromtimestamp(margin, UTC) - store.FUTURE_MARGIN  # the fact's time is the margin's very end
-    edge = Sent("pull_request", gh.pull_request(repo, pull(draft=True), "converted_to_draft", margin))
-    deliver(writer, [edge], arrived)
-    assert one(writer, "SELECT draft, as_of FROM hub.gh_pull") == (True, datetime.fromtimestamp(margin, UTC))
-    assert [row[0] for row in reasons_of(writer)] == ["comment", "repository"]
+    just_inside = fact_time - store.FUTURE_MARGIN
+    deliver(writer, future, just_inside)
+    assert one(writer, "SELECT draft, as_of FROM hub.gh_pull") == (True, fact_time)
+    assert one(writer, "SELECT as_of FROM hub.gh_comment") == (fact_time,)
+    assert one(writer, "SELECT as_of FROM hub.gh_repo") == (fact_time,)
+    assert reasons_of(writer) == []
+    assert timedelta(minutes=5) == store.FUTURE_MARGIN
 
 
 def test_a_comment_s_deletion_wins_also_at_the_time_of_the_held_fact_and_before_it(writer: Connection) -> None:
@@ -606,7 +571,6 @@ def test_the_position_only_moves_forward(writer: Connection) -> None:
 def test_the_same_delivery_id_twice_is_stored_and_applied_once(writer: Connection) -> None:
     body = json.dumps(gh.pull_request(double(), pull(), "opened", 2000)).encode("utf-8")
     raw = webhook_store.Raw("same-delivery", ORG_HOOK, "pull_request", "opened", None, None, {}, body, b"\x00" * 32)
-    hooked(writer)
     assert webhook_store.store_raw(writer, raw, NOW) is not None
     assert webhook_store.store_raw(writer, raw, NOW) is None
     assert [step.outcome for step in project_all(writer, NOW)] == ["projected"]
@@ -654,7 +618,7 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
     # a reason of kind `delivery` is a recorded event, closed as it is recorded; the object's reason stays open
     assert reasons_of(writer) == [("pull", 1213, 7, "field_missing", "pull_request.updated_at")]
     caplog.set_level("WARNING", logger="agent_hub.ghmirror")
-    for index, error in enumerate(projector.CONTENT_ERRORS):
+    for index, error in enumerate(DELIVERY_ERRORS):
 
         def fail(*_: Any, error: type[BaseException] = error) -> None:
             raise error("boom")
@@ -671,12 +635,37 @@ def test_a_delivery_it_cannot_apply_never_stops_the_projector(
     assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason WHERE object_id = 1220") == (1,)  # one while open
     assert again[0].outcome == "failed"
     nothing = deliver(writer, [Sent("check_run", gh.event_payload("check_run", double()))], NOW)
-    assert one(writer, last) == ("delivery", None, 7, "failed", projector.CONTENT_ERRORS[-1].__name__)
+    assert one(writer, last) == ("delivery", None, 7, "failed", DELIVERY_ERRORS[-1].__name__)
     assert one(writer, "SELECT closed_seq FROM hub.gh_sync_reason WHERE seq = %s", nothing[0].seq) == (nothing[0].seq,)
 
 
-@pytest.mark.parametrize("error", [RuntimeError, psycopg.OperationalError, psycopg.InterfaceError, KeyError])
-def test_any_other_error_inside_the_savepoint_leaves_the_position(
+DELIVERY_ERRORS: list[type[Exception]] = [
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+    RuntimeError,
+    OverflowError,
+    psycopg.DataError,
+    psycopg.IntegrityError,
+    psycopg.ProgrammingError,
+]
+"""Errors that are deterministic in a delivery: each fails the delivery alone, the projector goes on."""
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        psycopg.OperationalError,
+        psycopg.errors.QueryCanceled,
+        psycopg.errors.LockNotAvailable,
+        psycopg.errors.DeadlockDetected,
+        psycopg.errors.SerializationFailure,
+        psycopg.errors.DiskFull,
+        psycopg.InterfaceError,
+    ],
+)
+def test_an_error_of_the_database_inside_the_savepoint_leaves_the_position(
     writer: Connection, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
 ) -> None:
     stored(writer, Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000)), NOW)
@@ -709,6 +698,30 @@ def test_a_cancelled_statement_inside_the_savepoint_leaves_the_position(
     assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason") == (0,)
     monkeypatch.setattr(store, "apply", applied)
     assert [step.outcome for step in project_all(writer, NOW)] == ["projected"]
+
+
+@pytest.mark.parametrize("edge", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-12:00"])
+def test_a_time_outside_python_s_range_fails_its_delivery_alone(writer: Connection, edge: str) -> None:
+    broken = gh.pull_request(double(), pull(), "opened", 2000)
+    broken["pull_request"] = {**broken["pull_request"], "updated_at": edge}
+    odd_repo = gh.pull_request(double(), pull(13), "opened", 2000)
+    odd_repo["repository"] = {**odd_repo["repository"], "updated_at": edge}
+    good = Sent("pull_request", gh.pull_request(double(), pull(14), "opened", 2000))
+    steps = deliver(writer, [Sent("pull_request", broken), Sent("pull_request", odd_repo), good], NOW)
+    assert [step.outcome for step in steps] == ["failed", "failed", "projected"]
+    assert reasons_of(writer) == [("pull", 1212, 7, "field_missing", "pull_request.updated_at")]
+    recorded = "SELECT kind, repository_id, cause, detail FROM hub.gh_sync_reason WHERE seq = %s"
+    assert one(writer, recorded, steps[1].seq) == ("delivery", 7, "field_missing", "repository")
+
+
+def test_a_constraint_violation_is_the_delivery_s_own_error(writer: Connection) -> None:
+    first = Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))
+    clash = Sent("pull_request", gh.pull_request(double(), pull(id=9999), "opened", 2000))  # same repository, number
+    after = Sent("pull_request", gh.pull_request(double(), pull(14), "opened", 2000))
+    steps = deliver(writer, [first, clash, after], NOW)
+    assert [step.outcome for step in steps] == ["projected", "failed", "projected"]
+    assert reasons_of(writer) == [("pull", 9999, 7, "failed", "UniqueViolation")]
+    assert one(writer, "SELECT seq FROM hub.gh_position WHERE name = 'projector'") == (steps[-1].seq,)
 
 
 def test_a_reason_opened_before_its_object_exists_is_closed_by_the_fact_that_inserts_it(writer: Connection) -> None:

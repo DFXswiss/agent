@@ -171,11 +171,9 @@ CREATE TABLE hub.gh_sync_reason (
   -- GitHub's identifier of the object; null for a delivery the projector could not read at all
   object_id      bigint      CHECK (object_id > 0),
   repository_id  bigint      CHECK (repository_id > 0),
-  cause          text        NOT NULL CHECK (cause IN ('tie', 'field_missing', 'unreadable', 'failed', 'foreign',
-                                                     'future')),
-  -- the class of the error of a failed projection (`failed`), the field a payload lacks (`field_missing`), what a
-  -- refused fact named otherwise than the held row (`foreign`: `repository_id`, `owner_id`, `hook`), `as_of` of a fact
-  -- whose time lies after its delivery's arrival (`future`)
+  cause          text        NOT NULL CHECK (cause IN ('tie', 'field_missing', 'unreadable', 'failed', 'future')),
+  -- the class of the error of a failed projection (`failed`), the field a payload lacks (`field_missing`), `as_of` of
+  -- a fact whose time lies more than five minutes after its delivery's arrival (`future`)
   detail         text        CHECK (detail ~ '^[A-Za-z_][A-Za-z0-9_.]{0,99}$'),
   seq            bigint      NOT NULL CHECK (seq > 0),
   opened_at      timestamptz NOT NULL,

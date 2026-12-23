@@ -12,15 +12,15 @@ like the relay of ADR-1937 section 4.5; the webhook route keeps its statements. 
 
 A delivery the projector cannot apply does not stop it: the savepoint is rolled back alone, the failure is recorded in
 `hub.gh_sync_reason` - `unreadable` for a body that is no JSON object, `field_missing` with the field for a known event
-whose payload lacks one, `failed` with the class of the error for a value of its content the reader or a check of the
-database refuses (`CONTENT_ERRORS`) -, counted, and the position moves on. The reason names the repository and the
-object of the payload as far as it can be read (`facts.named`): an object's reason stays open until a newer fact of
-it closes it, and a reason of kind `delivery` - no object readable - is a recorded event, closed as it is recorded
-(`store.record_reason`); a body that is no JSON object names nothing, and its repository is the stored delivery's
-(`hub.github_delivery_raw.repository` of its `seq`). An error of the
-database itself - inside the savepoint or outside it - rolls the whole step back, so the position stays and the next
-pass takes the delivery again. An event or action this version does not
-project is counted `skipped` by its name; its repository is still kept.
+whose payload lacks one, `failed` with the class of the error for every other error inside the savepoint that is not
+one of the database itself (`DATABASE_ERRORS`) -, counted, and the position moves on. The reason names the repository
+and the object of the payload as far as it can be read (`facts.named`): an object's reason stays open until a newer
+fact of it closes it, and a reason of kind `delivery` - no object readable - is a recorded event, closed as it is
+recorded (`store.record_reason`); a body that is no JSON object names nothing, and its repository is the stored
+delivery's (`hub.github_delivery_raw.repository` of its `seq`). An error of the database itself (`DATABASE_ERRORS`) -
+inside the savepoint or outside it - rolls the whole step back, so the position stays and the next pass takes the
+delivery again. An event or action this version does not project is counted `skipped` by its name; its repository is
+still kept.
 
 A pass projects at most `PASS_LIMIT` deliveries; the job runs every `PASS_SECONDS` while the switch `github_mirror`
 is on (`src/agent_hub/features.json`), and reads and writes nothing while it is off.
@@ -47,9 +47,7 @@ PASS_LIMIT = 500
 """Deliveries one pass projects at most; the measured peak was 6 417 deliveries an hour (plan section 9)."""
 LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_position'))"
 NEXT = (
-    "SELECT r.seq, r.event, r.body, r.received_at, CASE WHEN h.kind = 'owner' THEN h.owner END"
-    " FROM hub.github_delivery_raw r"
-    " LEFT JOIN hub.github_hook h ON h.id = r.hook_id"
+    "SELECT r.seq, r.event, r.body, r.received_at FROM hub.github_delivery_raw r"
     " WHERE r.seq > (SELECT seq FROM hub.gh_position WHERE name = 'projector') ORDER BY r.seq LIMIT 1"
 )
 ADVANCE = "UPDATE hub.gh_position SET seq = %s, moved_at = %s WHERE name = 'projector' AND seq < %s"
@@ -59,17 +57,12 @@ COUNT = (
 )
 STATEMENTS = (LOCK, NEXT, ADVANCE, COUNT)
 """The projector's own statements beside those of `store.STATEMENTS`."""
-CONTENT_ERRORS: tuple[type[BaseException], ...] = (
-    ValueError,
-    TypeError,
-    RecursionError,
-    psycopg.DataError,
-    psycopg.IntegrityError,
-)
-"""The errors of a delivery's own content (module docstring): a value the reader or a check of the database refuses.
-Every other error - a cancelled statement, a lock or statement timeout, a deadlock, a serialization failure, a full
-disk, a lost connection (`psycopg.OperationalError`, `InterfaceError` and the rest) - is the database's: it propagates,
-the step rolls back and the position stays."""
+DATABASE_ERRORS: tuple[type[Exception], ...] = (psycopg.OperationalError, psycopg.InterfaceError)
+"""The errors of the database itself (module docstring): a cancelled statement, a lock or statement timeout, a
+deadlock, a serialization failure, a full disk (`psycopg.OperationalError` and its subclasses) and a lost connection
+(`psycopg.InterfaceError`). They propagate, the step rolls back and the position stays. Every other error inside the
+savepoint is the delivery's own: whatever is deterministic in a delivery fails it alone and never stalls the
+projector for every owner."""
 
 
 @dataclass(frozen=True)
@@ -111,7 +104,9 @@ def _project(connection: Any, delivery: store.Delivery, event: str, body: bytes,
         subject = store.Subject(missing.kind, missing.object_id, repository_id)
         store.note_reason(connection, subject, "field_missing", seq, now, detail=missing.field)
         return "failed", event
-    except CONTENT_ERRORS as exc:  # the savepoint is rolled back alone; the position moves on (module docstring)
+    except DATABASE_ERRORS:
+        raise
+    except Exception as exc:  # the delivery's own: the savepoint is rolled back alone, the position moves on
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
         subject = store.Subject(*facts.named(event, payload))
         store.note_reason(connection, subject, "failed", seq, now, detail=type(exc).__name__)
@@ -131,7 +126,7 @@ def project_one(connection: Any, now: datetime) -> Step | None:
     if row is None:
         return None
     seq, event, body = int(row[0]), str(row[1]), bytes(row[2])
-    delivery = store.Delivery(seq, row[3], None if row[4] is None else str(row[4]))
+    delivery = store.Delivery(seq, row[3])
     outcome, name = _project(connection, delivery, event, body, now)
     count(connection, outcome, name, now)
     connection.execute(ADVANCE, (seq, now, seq))
