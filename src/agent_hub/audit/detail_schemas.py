@@ -4523,6 +4523,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "not_tied",
                         "not_core",
                         "not_read_yet",
+                        "not_named",
                         "undelivered",
                         "session_ended",
                         "checks_pending",
@@ -4571,6 +4572,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "closing",
                         "ask",
                         "write_back",
+                        "hand_back",
                     ],
                 }
             ],

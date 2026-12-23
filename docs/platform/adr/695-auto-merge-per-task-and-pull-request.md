@@ -8,7 +8,8 @@ Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) 
 Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the review rule and the light-check rule of `github.merge` (the addenda of 2026-12-14 and 2026-12-15) are no check of the runner's pre-check any more; the hub's merge executor judges them on exactly the pinned head and refuses with its own reasons (`review1`, `review2`, `checks`, ...).
 The device codes `review_rule=<code>` (`review_head_mismatch`, `review2_missing`, ...) and `checks_rule=<code>` remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
-Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready step of §10 point 8 is the hub's own write - it decides Ready from its own facts and its writer marks the draft ready -, and no device is ordered, except a runner without `ready.hub` where the hub cannot write for the organization.
+Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready step of §10 point 8 is the hub's own write - it decides Ready from its own facts and its writer marks the draft ready -, and no device is ordered, except - where the hub cannot write for the organization - a runner of version 7 or later without `ready.hub`.
+Amended by ADR-1932 (#2104): a runner below 7 or of an unknown version gets no `ready` order.
 Amended on 2026-12-22 by pull request #2083 (§10 point 9): the hub also decides a finished link itself, without a device's report.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
@@ -557,9 +558,10 @@ Then the hub orders the merge at once, with the head and the method in the attem
    Since ADR-1939 (WP-29b of ADR-1932) the hub writes it itself: it records its own `ready` intent of the mode `hub` for exactly the head after its own Ready rule allowed it, its job `prflow.ready` writes `markPullRequestReadyForReview` with the organization's `pull.lifecycle` writer of the coordinator role
    (`prflow.live.OrgWriters`, never the merge executor's `merge` token), and the task is told (`readied`).
    A hub Ready that ends without the write is told as `not_ready` and wanted again, at most three times per head (the
-   third told with the reason `stopped`); where the hub has no writer for the organization, a runner without
-   `ready.hub` still gets the order of before and judges it with its own rule, and a runner with it writes nothing, so
-   the task is told once per head (`not_ready` with `ready_writer_unavailable`) that a person marks it ready.
+   third told with the reason `stopped`).
+   Where the hub has no writer for the organization, a runner of version 7 or later without `ready.hub` still gets the order of before and judges it with its own rule, which takes the hub's Review 2 model.
+   A runner with `ready.hub` writes nothing, and a runner below 7 or of an unknown version gets no order (ADR-1932 as amended by #2104, `automerge.store.orders_ready`).
+   For both the head stays marked readied and `not_ready` with `ready_writer_unavailable` is audited once per head (told only to a device with `ready.hub`): a person marks it ready, or the hub writes it once it can.
    Before ADR-1939 the hub ordered the device, which ran the Ready rule of ADR-1298 itself and wrote the mutation with the merge account.
    What may still be missing then is only what a draft cannot have: its light checks, the gate's verdict on them, GitHub's mergeable state, and the criteria and conditions that depend on them.
    The next report shows a pull request that is no draft, so the light checks are started as in point 6 - the CI gate of ADR-902 starts no check of a draft without the label `ci`, but one of a pull request that is ready - and the merge follows once they pass.

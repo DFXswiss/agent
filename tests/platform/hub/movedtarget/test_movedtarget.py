@@ -17,6 +17,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.crypto.encoding import format_time
@@ -330,6 +331,34 @@ def test_a_mode_that_answers_no_turn_end_leaves_the_case_counted_but_unanswered(
         assert [row[3] for row in audit_rows(ops.desk, store.AUDIT)][-1]["reason"] == store.UNANSWERED
     else:
         assert len(_notices(ops)) == 1
+
+
+@pytest.mark.parametrize(
+    ("handed", "outcome"),
+    [
+        ({"repo": REPO, "number": NUMBER}, "ordered"),
+        ({"repo": REPO, "number": NUMBER + 1}, store.UNANSWERED),
+    ],
+    ids=["own-pull-handed-back", "another-pull-handed-back"],
+)
+def test_a_coordinator_task_that_handed_its_pull_request_back_is_answered(
+    ops: Ops, handed: dict[str, Any], outcome: str
+) -> None:
+    """ADR-1417 addendum "The hand-back" (#2144): a coordinator task that keeps a hand-back while the machine drives no
+    open pull request of it gets the turn rules of a task without the mode (`coordinator.store.normal_turns`), so its
+    case is answered; while the machine still drives its own pull request (another one was handed back) the mode's next
+    job continues the session and the case stays unanswered."""
+    _runner(ops)
+    task, session, _ended = _case(ops)
+    _mode(ops, task, "coordinator")
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = 'coordinator'",
+        Jsonb({"others": {"link:1:" + "h" * 43: handed}}),
+        task,
+    )
+    assert _decide(ops, _now(ops)) == {outcome: 1}
+    assert _events(ops, session)[-1][0] == ("ordered" if outcome == "ordered" else "final")
+    assert len(_notices(ops)) == (1 if outcome == "ordered" else 0)
 
 
 def test_a_title_link_is_the_tasks_own_pull_request(ops: Ops) -> None:

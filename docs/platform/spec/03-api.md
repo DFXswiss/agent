@@ -5278,8 +5278,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered: one prompt per job with the hub's text, `id` and `covers` the job's ID, `prompt_id` derived from the job and the session (as an auto-fix order's).
     The jobs of a task's open pull requests are listed one after another, each its own prompt (ADR-1417, addendum "Every open pull request").
     The hub gives a task one job at a time, so the listing holds at most one job of a task.
+    The kind `coordinator` also lists the job `hand_back`: once for each open pull request the task takes part in and the hub gives no job for (ADR-1417, addendum "The hand-back").
+    Its text names the pull request by its repository and number, or by the IDs of the task's operations on it when the hub cannot name it.
     `kind` `pull` (ADR-1517, only while the switch `open_pull_guard` is on): the undelivered orders `notice` and `start` of the guard of open pull requests whose session is the open task's newest main session, runs on the device and has ended its turn.
     Such an order is listed only while it holds: its pull request is open at the ordered head, carries no label `waits-for:<login>`, and its task is not in the working mode `coordinator`.
+    A task in the working mode `coordinator` that handed this pull request back counts as a task without the mode here (ADR-1417, addendum "The hand-back").
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
@@ -6038,7 +6041,11 @@ H3e, Ready of a pull request (WP-29b of ADR-1932, ADR-1939, `agent_hub.operation
 `ready.hub` names `ready_target` in every `github.update_pull_request` that passed, sent only to a hub with
 `limits.api` 9 (the device state's `limits.api` is 9 since this change; 8 is ADR-1905's `merge_target`):
 `{wanted:false}`, or for `draft` false on a draft `{wanted:true,repo,number,head_sha,pull:{epoch,tag},actor?:{id,login}}` (`actor`: the GitHub account the operation acts as, a fact the runner names where it knows it).
-No `ready_target` ⇒ `rejected` with `params_invalid` only from a device that announced `ready.hub`; from any other device (a runner without the raise file `ADR-1939.json`, which does not announce `ready.hub`) the registration is decided as before - the runner keeps its own Ready rule, and hub and runners are released in any order.
+No `ready_target` ⇒ `rejected` with `params_invalid` from a device that announced `ready.hub`.
+From any other device (a runner without the raise file `ADR-1939.json`, versions below 17) it is `rejected` with `runner_outdated` (a device that did not announce `code.runner_outdated` reads `params_invalid`) when its runner version is below `policy.GATE_WORK_MINIMUM` (7) or unknown.
+The version is `device.runner_version`, read with the device's features in one statement.
+Such a runner's own Ready rule takes the base's `review2_model`, and `draft` is sealed, so every `github.update_pull_request` of it is refused, a change of a title or a text too (ADR-1932, amendment of 2026-12-22 point 3); its VM work goes on, `MINIMUM` stays 6.
+From a runner of version 7 or later the registration is decided as before: the runner keeps its own Ready rule, which takes the hub's `review2_models`, and hub and runners are released in any order.
 With `wanted` true the hub decides from its own records and facts, in indexed statements of one pull request
 (ADR-1191): the plaintext repository and number name a pull request the task works on by the hub's own records
 (`hub.core_pull_task` by title or in a working role, as H3d reads it, under every key epoch: the tag decides nothing,
@@ -6402,8 +6409,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `review_unreadable`, `review1_missing`, `review2_defects`, `review2_missing`, `hub_writer_unavailable`,
     `replayed`); an accepted one records the hub's Ready intent, which the hub's writer carries out
     (`agent_hub.prflow.ready`), and the device writes nothing - the result still shows the draft;
-    a registration without `ready_target` is refused `params_invalid` only from a runner that announced `ready.hub`; towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
-    an older runner's registration passes as before and keeps its own Ready rule on the device: there `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
+    a registration without `ready_target` is refused `params_invalid` from a runner that announced `ready.hub`, and `runner_outdated` from any other runner below version 7 or of an unknown version (H3e, ADR-1932 amendment of 2026-12-22 point 3); towards a hub below `limits.api` 9 a runner of WP-29b refuses `false` on a draft with `ready_rule=hub_outdated` before any write;
+    the registration of an older runner of version 7 or later passes as before and keeps its own Ready rule on the device: there `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
     (Review 2 with `defects` 0 and the model the hub decided for the base where the approval policy names one - its `review2_model`, or its preferred model while in effect, ADR-1932 -; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), whoever asks and also where the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905);
     otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`review_unreadable` - with `decision_missing review2_models` while the device holds no decision of the hub, ADR-1882 -, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)

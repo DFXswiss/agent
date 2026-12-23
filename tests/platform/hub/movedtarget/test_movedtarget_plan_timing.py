@@ -178,7 +178,7 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
             # the cursor at the start of the window, as `store.undecided` moves it there (all ~43,000 cases in reach)
             {"after_at": now - store.SCAN_WINDOW, "after_id": str(UUID(int=0)), "page": store.SCAN_PAGE_LIMIT},
         ),
-        "store._SESSION": (store._SESSION, (list(store.UNANSWERED_MODES), session)),
+        "store._SESSION": (store._SESSION, (list(store.UNANSWERED_MODES), store.turns.MODE, session)),
         "store._TURN_START": (store._TURN_START, (session, now)),
         "store._TURN_BEFORE": (store._TURN_BEFORE, (session, now)),
         "store._NEWEST_TURN": (store._NEWEST_TURN, (session,)),
