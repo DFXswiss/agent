@@ -307,7 +307,7 @@ def _former_candidates_sql(*, by_free: bool, run: bool) -> str:
     now = found.replace("AND e.scope_id = %(wg)s))", "AND e.scope_id = a.wg_id))").replace(
         "e.scope_id = (SELECT g.org_id FROM hub.wg g WHERE g.id = %(wg)s)))", "e.scope_id = w.org_id))"
     )
-    assert now.count("%(wg)s") == 1
+    assert now.replace(load.VMS_JOIN, "").count("%(wg)s") == 1  # and the join of the VMs (#2304)
     assert now != found
     return now
 

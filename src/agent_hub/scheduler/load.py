@@ -307,14 +307,17 @@ def _capacity(stored: Any, *, stale: bool) -> Capacity:
     return replace(found, vm_slots_free=0, pool_ready=0) if stale else found
 
 
-VMS = (
-    "(SELECT coalesce(json_agg(json_build_array(v.id, v.state, (SELECT count(*) FROM hub.session s"
-    f" WHERE s.vm_id = v.id AND s.state IN ({_PENDING_STATES})), coalesce(v.disk_gib, 0)) ORDER BY v.id), '[]')"
-    " FROM hub.vm v WHERE v.device_id = d.id AND v.wg_id = a.wg_id AND v.state <> 'deleted')"
-)
+VMS = "coalesce(x.vms, '[]')"
 """A column of `candidates_sql`: the workgroup's live VMs on the device (`hub.vm`, every state but `deleted`), each
-`[id, state, occupying sessions, disk GiB]`, ordered by VM ID (`_vms`). It was a statement of its own over the
-workgroup's VMs before the candidates' rows, with the same rows per device (V7 of the hub call inventory)."""
+`[id, state, occupying sessions, disk GiB]`, ordered by VM ID (`_vms`), from `VMS_JOIN`. It was a statement of its own
+over the workgroup's VMs before the candidates' rows, with the same rows per device (V7 of the hub call inventory)."""
+VMS_JOIN = (
+    " LEFT JOIN (SELECT v.device_id, json_agg(json_build_array(v.id, v.state, (SELECT count(*) FROM hub.session s"
+    f" WHERE s.vm_id = v.id AND s.state IN ({_PENDING_STATES})), coalesce(v.disk_gib, 0)) ORDER BY v.id) AS vms"
+    " FROM hub.vm v WHERE v.wg_id = %(wg)s AND v.state <> 'deleted' GROUP BY v.device_id) x ON x.device_id = d.id"
+)
+"""The join of `VMS` in `candidates_sql`: the workgroup's VMs read once by `vm_wg`, as the statement of before read
+them, grouped by device - not a probe of `hub.vm` per candidate."""
 
 
 def _vms(found: Any) -> tuple[Vm, ...]:
@@ -385,6 +388,7 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        f"{VMS_JOIN}"
         " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL"
         # ADR-471: a platform device that joined by itself is no candidate while the org has no platform access (every
         # verifier excludes it then, `PlatformState.excluded`)

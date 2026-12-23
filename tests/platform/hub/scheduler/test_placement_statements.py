@@ -37,9 +37,12 @@ TURNS = (0, 1, 5)
 """Rounds of the turn among equal devices (`occupancy.next_turn`) each state is decided in."""
 VM_STATES = ("pool", "assigning", "running", "stopping", "stopped", "deleted")
 SESSION_STATES = (*occupancy.OCCUPYING, "stopped", "suspended", "failed")
-STATEMENTS = {False: 13, True: 13}
+STATEMENTS = {False: 12, True: 12}
 """The statements of one decision of `test_a_placement_reads_candidates_and_counts_in_one_statement_each`, by the switch
-`placement_free_figure`: two fewer than before (15 each: `_vms`, and the units and reservations read apart)."""
+`placement_free_figure`: two fewer than before (14 each: `_vms`, and the units and reservations read apart)."""
+POOL_RESET = "RESET ALL;"
+"""The pool's reset of a connection it hands out (`agent_hub.db.pool`), which a decision makes only when it borrows a
+connection the pool has to reset: not one of the decision's statements, so not counted."""
 _FORMER_VMS = (
     "SELECT v.device_id, v.id, v.state, (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id"
     " AND s.state = ANY(%s)), coalesce(v.disk_gib, 0) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted'"
@@ -61,10 +64,11 @@ _SESSION_VALUES = {
 
 
 def _former_sql(*, by_free: bool, run: bool) -> str:
-    """The candidates' statement of before: without the column of the VMs (`load.VMS`)."""
+    """The candidates' statement of before: without the column of the VMs (`load.VMS`) and its join."""
     found = load.candidates_sql(by_free=by_free, run=run)
-    former = found.replace(f", {load.VMS}", "")
-    assert former != found
+    former = found.replace(f", {load.VMS}", "", 1).replace(load.VMS_JOIN, "", 1)
+    assert load.VMS not in former
+    assert "hub.vm" not in former
     return former
 
 
@@ -283,7 +287,8 @@ def test_a_placement_reads_candidates_and_counts_in_one_statement_each(
     execute = psycopg.Connection.execute
 
     def counted(self: psycopg.Connection[Any], query: Any, *args: Any, **kwargs: Any) -> Any:
-        executed.append(str(query))
+        if not str(query).startswith(POOL_RESET):
+            executed.append(str(query))
         return execute(self, query, *args, **kwargs)
 
     for on in (False, True):
@@ -297,7 +302,7 @@ def test_a_placement_reads_candidates_and_counts_in_one_statement_each(
                 monkeypatch.setattr(psycopg.Connection, "execute", execute)
                 connection.rollback()
         assert isinstance(decision, Placement), decision
+        assert len(executed) == STATEMENTS[on], (on, len(executed), [text[:80] for text in executed])
+        assert not set(executed) & {_FORMER_VMS, occupancy.COUNTS, diskroom.RESERVED_SQL}
         assert executed.count(load.candidates_sql(by_free=on)) == 1
         assert executed.count(load.UNITS_RESERVED_SQL) == 1
-        assert not set(executed) & {_FORMER_VMS, occupancy.COUNTS, diskroom.RESERVED_SQL}
-        assert len(executed) == STATEMENTS[on], (on, len(executed), [text[:80] for text in executed])
