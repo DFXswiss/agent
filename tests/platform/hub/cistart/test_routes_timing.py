@@ -76,13 +76,29 @@ SELECT gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), %(repo)s, 1 + n 
 ANALYZE hub.ci_start
 """
 SEEDED = (*SEEDED_PULLS, "hub.ci_start")
-"""The tables `prepare` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+"""The tables `seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+WHERE = (
+    "org_id = %(org)s AND number = %(number)s"
+    " AND repo_id = (SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = %(repo)s)"
+)
+"""The measured pull request in `hub.core_pull`, with the parameters `seed` answers."""
+BODY = {"repo": REPO, "number": NUMBER, "head_sha": HEAD, "checks": ["e2e"]}
+"""The start the writer asks for the measured head."""
+ROUTES = {
+    "POST /v1/workgroups/{wg}/ci-starts (stored)": ("create", "ended_open"),
+    "POST /v1/workgroups/{wg}/ci-starts (duplicate)": ("duplicate", "opened"),
+    "GET /v1/workgroups/{wg}/ci-starts": ("listed", "ended_open"),
+    "GET /v1/workgroups/{wg}/ci-starts (before)": ("listed_before", "ended_open"),
+    "GET /v1/device/ci-starts": ("device_open", "ended_open"),
+    "POST /v1/device/ci-starts/{start} (taken)": ("taken", "opened"),
+    "POST /v1/device/ci-starts/{start} (repeated)": ("taken", "taken_before"),
+    "POST /v1/device/ci-starts/{start} (not_the_head)": ("superseded_end", "pushed"),
+}
+"""Each measured path: its call (`calls`) and the state it starts from (`resets`)."""
 
 
-def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
-    """Seed the volume, make the measured pull request and put the timer around the app (module docstring)."""
-    for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
-        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> dict[str, Any]:
+    """Seed the volume and make the measured pull request (module docstring); answers the parameters of `WHERE`."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org, wg, now = str(scene_.org), str(scene_.wg), hub.clock()
     for statement in SEED.split(";"):
@@ -90,19 +106,15 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             params = {"org": org, "user": scene_.reader.id, "now": now} if "%(" in statement else None
             owner.execute(statement, params)
     task, _session = checkpoints.outbox.session()
-    where = (
-        "org_id = %(org)s AND number = %(number)s"
-        " AND repo_id = (SELECT id FROM hub.core_repo WHERE org_id = %(org)s AND full_name = %(repo)s)"
-    )
-    values = {"org": org, "number": NUMBER, "repo": REPO, "task": task, "head": HEAD, "now": now}
+    values = {"org": org, "wg": wg, "number": NUMBER, "repo": REPO, "task": task, "head": HEAD, "now": now}
     owner.execute(
         "UPDATE hub.core_pull SET state = 'open', head_sha = %(head)s, review1_count = 1, review1_result = 'no_defect',"
-        f" review1_head_sha = %(head)s WHERE {where}",
+        f" review1_head_sha = %(head)s WHERE {WHERE}",
         values,
     )
     owner.execute(
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) SELECT gen_random_uuid(),"
-        f" org_id, repo_id, number, %(task)s, 'title', %(now)s FROM hub.core_pull WHERE {where}",
+        f" org_id, repo_id, number, %(task)s, 'title', %(now)s FROM hub.core_pull WHERE {WHERE}",
         values,
     )
     seeded = {"org": org, "wg": wg, "repo": REPO, "number": NUMBER, "user": scene_.writer.id, "now": now} | {
@@ -115,35 +127,35 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     }
     for statement in VOLUME.split(";"):
         owner.execute(statement, seeded)
+    return values
+
+
+def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) -> dict[str, Callable[[], Any]]:
+    """The measured calls by their names in `ROUTES`; `start` is the measured start of the head."""
+    hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     writer, reader, device = scene_.writer.browser, scene_.reader.browser, checkpoints.client()
-    path = f"/v1/workgroups/{wg}/ci-starts"
-    body = {"repo": REPO, "number": NUMBER, "head_sha": HEAD, "checks": ["e2e"]}
-    hub.clock.advance(1)
-    made = ok(writer.post(path, json=body))
-    end = f"/v1/device/ci-starts/{made['id']}"
-    device_id = checkpoints.outbox.device.id
+    path, end = f"/v1/workgroups/{scene_.wg}/ci-starts", f"/v1/device/ci-starts/{start}"
+    deep = owner.execute(
+        "SELECT id FROM hub.ci_start WHERE wg_id = %s AND repo = %s AND number = %s ORDER BY created_at DESC, id DESC"
+        " OFFSET %s LIMIT 1",
+        (str(scene_.wg), REPO, NUMBER, MINE // 2),
+    ).fetchone()
+    assert deep is not None
+    anchor = str(deep[0])
 
     def create() -> Any:
         hub.clock.advance(1)  # no two signed requests carry the same time
-        assert ok(writer.post(path, json=body))["state"] == "open"
+        assert ok(writer.post(path, json=BODY))["state"] == "open"
 
     def duplicate() -> Any:
         hub.clock.advance(1)
-        refused = writer.post(path, json=body, extensions=NOT_CONTRACT)
+        refused = writer.post(path, json=BODY, extensions=NOT_CONTRACT)
         assert refused.status_code == 409, refused.text
 
     def listed() -> Any:
         hub.clock.advance(1)
         page = ok(reader.get(path, params={"repo": REPO, "number": str(NUMBER)}, extensions=NOT_CONTRACT))
         assert (len(page["starts"]), page["cut"]) == (store.SHOWN, True)
-
-    deep = owner.execute(
-        "SELECT id FROM hub.ci_start WHERE wg_id = %s AND repo = %s AND number = %s ORDER BY created_at DESC, id DESC"
-        " OFFSET %s LIMIT 1",
-        (wg, REPO, NUMBER, MINE // 2),
-    ).fetchone()
-    assert deep is not None
-    anchor = str(deep[0])
 
     def listed_before() -> Any:
         hub.clock.advance(1)
@@ -161,14 +173,30 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
         assert ok(answer) == {"state": "taken"}
 
+    def superseded_end() -> Any:
+        hub.clock.advance(1)
+        answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
+        assert (answer.status_code, answer.json()["detail"]["reason"]) == (409, "not_the_head"), answer.text
+
+    named = (create, duplicate, listed, listed_before, device_open, taken, superseded_end)
+    return {call.__name__: call for call in named}
+
+
+def resets(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], values: dict[str, Any], start: str
+) -> dict[str, Callable[[], Any]]:
+    """The states the calls start from by their names in `ROUTES`, set through the owner's connection outside the
+    timer (`Bench.resets`); `values` are the parameters of `WHERE`, `start` the measured start."""
+    clock, device_id = checkpoints.outbox.hub.clock, checkpoints.outbox.device.id
+
     def ended_open() -> None:
         """Every start of the measured head ended, so a new one may be asked, and the measured head the head of its
-        pull request (owner's connection, outside the timer)."""
-        owner.execute(f"UPDATE hub.core_pull SET head_sha = %(head)s WHERE {where}", values)
+        pull request."""
+        owner.execute(f"UPDATE hub.core_pull SET head_sha = %(head)s WHERE {WHERE}", values)
         owner.execute(
             "UPDATE hub.ci_start SET state = 'taken', ended_at = %s, device_id = %s"
             " WHERE org_id = %s AND repo = %s AND number = %s AND state = 'open'",
-            (hub.clock(), device_id, org, REPO, NUMBER),
+            (clock(), device_id, values["org"], REPO, NUMBER),
         )
 
     def opened() -> None:
@@ -176,42 +204,40 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         ended_open()
         owner.execute(
             "UPDATE hub.ci_start SET state = 'open', ended_at = NULL, device_id = NULL, created_at = %s WHERE id = %s",
-            (hub.clock(), made["id"]),
+            (clock(), start),
         )
 
     def pushed() -> None:
         """The measured start open, its head pushed over a moment ago."""
         opened()
-        owner.execute(f"UPDATE hub.core_pull SET head_sha = %(pushed)s WHERE {where}", values | {"pushed": "d" * 40})
-
-    def superseded_end() -> Any:
-        hub.clock.advance(1)
-        answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
-        assert (answer.status_code, answer.json()["detail"]["reason"]) == (409, "not_the_head"), answer.text
+        owner.execute(f"UPDATE hub.core_pull SET head_sha = %(pushed)s WHERE {WHERE}", values | {"pushed": "d" * 40})
 
     def taken_before() -> None:
         """The measured start taken by the scene's device a moment ago (the lost answer)."""
         opened()
         owner.execute(
             "UPDATE hub.ci_start SET state = 'taken', ended_at = %s, device_id = %s WHERE id = %s",
-            (hub.clock(), device_id, made["id"]),
+            (clock(), device_id, start),
         )
 
+    return {reset.__name__: reset for reset in (ended_open, opened, pushed, taken_before)}
+
+
+def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
+    """Seed the volume, ask the measured start and put the timer around the app (module docstring)."""
+    for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    values = seed(checkpoints, owner)
+    hub = checkpoints.outbox.hub
+    hub.clock.advance(1)
+    asked = checkpoints.scene.writer.browser.post(f"/v1/workgroups/{values['wg']}/ci-starts", json=BODY)
+    start = str(ok(asked)["id"])
+    call, reset = calls(checkpoints, owner, start), resets(checkpoints, owner, values, start)
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
     bench = Bench(checkpoints, timer)
-    routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
-        "POST /v1/workgroups/{wg}/ci-starts (stored)": (create, ended_open),
-        "POST /v1/workgroups/{wg}/ci-starts (duplicate)": (duplicate, opened),
-        "GET /v1/workgroups/{wg}/ci-starts": (listed, ended_open),
-        "GET /v1/workgroups/{wg}/ci-starts (before)": (listed_before, ended_open),
-        "GET /v1/device/ci-starts": (device_open, ended_open),
-        "POST /v1/device/ci-starts/{start} (taken)": (taken, opened),
-        "POST /v1/device/ci-starts/{start} (repeated)": (taken, taken_before),
-        "POST /v1/device/ci-starts/{start} (not_the_head)": (superseded_end, pushed),
-    }
-    bench.routes = {name: pair[0] for name, pair in routes.items()}
-    bench.resets = {name: pair[1] for name, pair in routes.items()}
+    bench.routes = {name: call[made] for name, (made, _reset) in ROUTES.items()}
+    bench.resets = {name: reset[back] for name, (_call, back) in ROUTES.items()}
     return bench
 
 

@@ -277,10 +277,10 @@ def test_of_two_controllers_only_the_one_the_hub_confirmed_runs_the_start(tmp_pa
     _ticks(three, three_clock, 2)
     assert hub.ended == {START: ("taken", None, "device-a")}
     assert _started(one_link) == [(7, SHA, "unit"), (7, SHA, "lint")]
-    assert _started(two_link) == [] and _started(three_link) == []
+    assert (_started(two_link), _started(three_link)) == ([], [])
     assert two_link.ops("start_end") == [TAKEN, TAKEN]
     assert three_link.ops("start_end") == []
-    assert two.start_intents == {} and three.start_intents == {}
+    assert (two.start_intents, three.start_intents) == ({}, {})
     assert "ci.start_refused number=7 outcome=taken code=ended" in two_logs
 
 
@@ -376,7 +376,8 @@ def test_a_ledger_entry_of_a_start(entry: object, found: StartIntent | None) -> 
     read = start_intent_of(entry)
     assert (None if read is None else read[1]) == found
     if found is not None:
-        assert read is not None and start_intent_of(found.entry(read[0])) == read
+        assert read is not None
+        assert start_intent_of(found.entry(read[0])) == read
 
 
 def test_an_older_runner_switches_the_reading_off(tmp_path: Path) -> None:

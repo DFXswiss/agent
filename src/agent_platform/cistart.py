@@ -90,6 +90,15 @@ def ci_start(account: Account, ref: str, *, head: str, checks: list[str], wg: st
     return {"pull": shown, "wg_id": place, "start": start, "lines": lines}
 
 
+def _line(item: dict[str, Any]) -> str:
+    """One start of `pr ci-starts`: its state, head, check names (none: every heavy one) and a refusal's reason."""
+    checks = item.get("checks")
+    names = ",".join(str(name) for name in checks) if isinstance(checks, list) else ""
+    reason = item.get("reason")
+    shown = f"{item.get('state')}: {str(item.get('head_sha'))[:12]} checks={names or 'heavy'}"
+    return shown + (f" reason={reason}" if reason else "")
+
+
 def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None = None) -> dict[str, Any]:
     """`pr ci-starts` (module docstring): one page of the starts of the pull request, newest first."""
     if not enabled(account):
@@ -99,12 +108,11 @@ def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None 
     place = _workgroup(account, repo, number, wg)
     query = urlencode({"repo": repo.lower(), "number": number, **({} if older is None else {"before": older})})
     found = account.call("GET", f"/v1/workgroups/{segment(place)}/ci-starts?{query}")
-    starts = [item for item in found.get("starts") or [] if isinstance(item, dict)]
-    lines = [
-        f"{item.get('state')}: {str(item.get('head_sha'))[:12]} checks={','.join(item.get('checks') or []) or 'heavy'}"
-        + (f" reason={item['reason']}" if item.get("reason") else "")
-        for item in starts
-    ]
+    listed = found.get("starts")
+    starts: list[dict[str, Any]] = []
+    if isinstance(listed, list):
+        starts = [item for item in listed if isinstance(item, dict)]
+    lines = [_line(item) for item in starts]
     cut = found.get("cut") is True
     following = str(starts[-1].get("id")) if cut and starts else None
     if following is not None:

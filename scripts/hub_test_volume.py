@@ -630,9 +630,8 @@ class Seeder:
         self.value_usage(org, [member.id for member in members], counts)
         lap("ai value usage")
         self.core_pulls(org, tasks[0], counts["core_pulls"])
+        self.ci_starts(org, founder, counts["ci_starts"])  # timed with the core pull request they belong to
         lap("core pulls")
-        self.ci_starts(org, founder, counts["ci_starts"])
-        lap("ci starts")
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)

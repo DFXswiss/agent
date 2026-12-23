@@ -1,6 +1,8 @@
 # CI-START – The start of heavy checks as a platform action
 
-Additive contract changes (ADR-027 section 3) of the start of heavy checks ([pull-request-records.md](../../docs/platform/pull-request-records.md), "The comments end"): a member with write rights starts the heavy checks of `.agent/ci.json` of the current head of an open pull request through the Agent API, as the comment `/agent-ci run <head sha> [<check> ...]` starts them (ADR-889), the same in the web, a local agent and the hosted orchestrator.
+Additive contract changes (ADR-027 section 3) of the start of heavy checks ([pull-request-records.md](../../docs/platform/pull-request-records.md), "The comments end").
+A member with write rights starts the checks of `.agent/ci.json` of the current head of an open pull request through the Agent API, as the comment `/agent-ci run <head sha> [<check> ...]` starts them (ADR-889).
+It works the same in the web, a local agent and the hosted orchestrator.
 Everything belongs to the switch `ci_start_action` of `src/agent_hub/features.json`, off: while it is off the four routes answer `404 not_found` like an unknown path, the agent tool's `pr ci-start` and `pr ci-starts` end as `hub_refused` `ci_start_action_off` before any other request, the web shows no control, and the comment command is the only way, as before.
 The comment command is unchanged in either state.
 
