@@ -722,6 +722,31 @@ def test_a_rebuild_between_the_reads_of_a_head_is_unknown(writer: Connection) ->
         assert head(writer).state == "failure"  # the rebuild ended: the next read is whole again
 
 
+def test_deliveries_projected_between_the_reads_of_a_head_are_unknown(writer: Connection) -> None:
+    """Review 2 of #2256: the head holds run 1 `success` and status 70 of its context `failure` (`failure`); after the
+    runs are read the projector takes status 71 of that context `success` and run 2 `failure` (`failure` again). The
+    runs of before and the statuses of after would give `success`, a state the head never had: the position moved
+    between `ci.POSITION` and `ci.AGAIN`, so the head is `unknown` (`moved`)."""
+
+    def project() -> None:
+        deliver(
+            writer,
+            [
+                Sent("status", status(71, "success", 4)),
+                Sent("check_run", run(2, "completed", 4, conclusion="failure", name="test")),
+            ],
+        )
+
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="success"))])
+        deliver(writer, [Sent("status", status(70, "failure", 3))])
+        assert head(writer).state == "failure"
+        between = _Between(writer, {ci.STATUSES: project})
+        found = ci.head_checks(between, REPO_ID, HEAD, NOW, enabled=True)
+        assert (found.state, found.reasons, found.runs) == ("unknown", ("moved",), ())
+        assert head(writer).state == "failure"  # read again, after the step: one state, `failure`
+
+
 @pytest.mark.parametrize("table", ["gh_check_run", "gh_status", "gh_workflow_run"])
 def test_a_commit_with_more_rows_than_read_is_unknown(writer: Connection, table: str) -> None:
     rows = {

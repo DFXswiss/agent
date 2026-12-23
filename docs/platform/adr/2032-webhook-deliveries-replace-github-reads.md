@@ -240,6 +240,9 @@ Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are
 Amended on 2026-12-23 (#2299): `github.get_pull_request` asks GitHub for the pull request once per operation, with the brief query or with REST.
 A `mergeable` GitHub still computes is answered `null` (unknown) and is not read again in the same operation; a session reads it again with a later operation, and `null` never counts as free of conflicts.
 This removes the device's repeated read of this operation (R-026, R-027 of [runner-operations.md](../github-request-inventory/runner-operations.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
+Amended on 2026-12-23 (#2318): S4 is built without its comparison, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
+S4 (#2256) builds the tables of check runs, statuses and workflow runs and the read function `head_checks`, which answers `unknown` while the data is missing or not current (E-93).
+What the row "in comparison" names for S4 is not built: no comparison with `hub.core_check` and the anchor's rollup, no differences per day and no clean days of section 3.7 ([github-request-inventory.md](../github-request-inventory.md), section 8, S4).
 
 ## 10. Open decisions of the owner
 
