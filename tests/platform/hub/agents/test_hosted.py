@@ -33,8 +33,10 @@ from agent_hub.orgs import routes as org_routes
 from agent_hub.orgs.append import trust_entry
 from agent_hub.profiles import store as profiles_store
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
+from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import apply
-from agent_hub.tasks import service
+from agent_hub.stream.publish import CLOSE_KEYS
+from agent_hub.tasks import completion, service
 from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import agent_row, rows
 from tests.platform.hub.agents.test_orchestrator import (
@@ -600,6 +602,44 @@ def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_a
     steps = [detail["step"] for _agent, detail in _takeovers(scene)]
     dropped = ("other_device", "re_paired", "closed_after_park")
     assert steps == (["parked", "dropped"] if case in dropped else ["parked"])
+
+
+def test_a_completing_page_ends_the_parked_orchestrator_of_the_task_it_closes(world: World, fleet: Fleet) -> None:
+    """ADR-1191 (V9) with ADR-940 section 7: the rule of `completion.complete_all` - a completing page of
+    `POST /v1/device/pr-outcomes` and the job `contexts.pulls_done` - closes a hosted orchestrator's task whose session
+    parked its pairing; the revocation `close_tasks` leaves to `completion._close_all` (`deferred`) runs after the stop
+    of the sessions: the agent is revoked `session_ended`, audited `agent.takeover` `dropped`, and its streams are
+    closed (`close_keys`)."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "stopped")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["vm_claim"]) == ("active", "missing")  # parked
+    world.hub.clock.advance(1)
+    now = world.hub.clock()
+    execute(
+        world.hub,
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+        " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s, 'merged', %s, %s)",
+        scene.draft.default_wg,
+        f"w{0:041d}A",
+        scene.task,
+        scene.session,
+        now,
+        now,
+        now,
+    )
+    effects = Effects()
+    with world.hub.pool.connection() as connection, connection.transaction():
+        verdicts = completion.complete_all(connection, [uuid.UUID(scene.task)], now, effects)
+    assert verdicts == {uuid.UUID(scene.task): completion.Verdict(completion.COMPLETED)}
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
+    assert [detail["step"] for _agent, detail in _takeovers(scene)] == ["parked", "dropped"]
+    closing = [(audience.id, data) for audience, frame, data, _wg in effects.frames if frame == CLOSE_KEYS]
+    assert closing == [(scene.user_id, {"key_ids": [agent.key_id]})]
 
 
 FORMERLY_REFUSED_WRITES = [

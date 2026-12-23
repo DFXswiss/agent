@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-work-placements-cancel.request.json",
+  "title": "POST /v1/device/work-placements/cancel request",
+  "description": "The source ends its placed work VM with its reason: the VM's release or stop, the end of its session or task, or the source's restart (03-api.md section 6.1, ML-18).",
+  "type": "object",
+  "properties": {
+    "placement_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "released",
+        "stopped",
+        "session_ended",
+        "task_closed",
+        "restart"
+      ]
+    }
+  },
+  "required": [
+    "placement_id",
+    "reason"
+  ],
+  "additionalProperties": false
+}

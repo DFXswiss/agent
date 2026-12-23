@@ -313,6 +313,19 @@ ticket from before the switch went off is answered); no route (`404`); no stream
 can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
 V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
+WORK_VM_ANYWHERE = "work_vm_anywhere"
+"""A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
+second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
+work starts (`POST /v1/device/work-start`) places a start of the kind `work` of a caller that announced `work.placed`
+on the first eligible device with room by the occupancy order, the caller's own device one candidate among the
+others, without moving the session or its task; the target lists it in `work_placements` of its desired state and
+reports it (`POST /v1/device/work-placements/report`), the source ends it (`POST /v1/device/work-placements/cancel`).
+Off, no new placement is made: every start of the kind `work` is admitted as before (`agent_hub.capacity.starts`),
+also for a caller with the feature, and the admission reads nothing more for it. The switch gates only new placements:
+a placement made while it was on is settled after it went off - an unstarted one is withdrawn at its ticket's next
+poll or close, a running one keeps its reports, its cancel and its target's `work_placements` until its VM ends - so
+switching off never strands a live placement. It stays off until the session's calls can reach a placed VM between two
+devices (the stream of #1776, the runner's wiring)."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
 route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the
@@ -372,6 +385,7 @@ FEATURES = (
     VM_LAUNCHER,
     PLACED_TEST_RUNS,
     CI_CHECK_ANYWHERE,
+    WORK_VM_ANYWHERE,
     GITHUB_HOOK_KINDS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
@@ -388,6 +402,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "task.worklog": WORK_MANAGEMENT,
         "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
+        "rule.profile": WORK_MANAGEMENT,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

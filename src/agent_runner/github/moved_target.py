@@ -59,6 +59,8 @@ counted and reported (`exhausted` in the log), so a session that does not follow
 of being woken forever. Where the hub's turn rules of a mode on for the task say so (`answer_turn_end` false, the
 coordinator mode; `UNANSWERED`, ADR-1417 addendum of 2026-12-21) the case is counted and reported as well, but not
 answered (`unanswered` in the log): the hub's next job continues the session.
+For a task whose hand-back no job of the hub continues the hub sends no turn rules (ADR-1417 addendum "The hand-back"),
+so its case is answered as for every task.
 
 **Limits** (ADR-497): the text check reads only clauses that tie the target branch's moving to waiting or deferring,
 or wait for a standing target or a final state; a session that stops for that reason without saying so, or says it in
@@ -549,7 +551,9 @@ UNANSWERED = (
 (`runner.task_mode.turns`, `answer_turn_end` false, `agent_hub.coordinator.turns`, ADR-1417 addendum of 2026-12-21):
 in the coordinator mode the hub's next job continues the session, and an answer would start a turn that only holds
 that job back (task 01a2977e, 2026-12-21 07:36Z). The case is still counted and reported; only the answer is left
-out (`check`)."""
+out (`check`).
+A task whose hand-back no job of the hub continues gets no turn rules from the hub (ADR-1417 addendum "The
+hand-back"), so this reads no row for it and its case is answered."""
 
 
 async def unanswered(env: SessionEnv, session_id: str) -> bool:
@@ -731,6 +735,7 @@ async def _respond(
     message, sentence = turn
     if await unanswered(env, session.id):
         # counted and reported; the hub's next job continues the session (`UNANSWERED`)
+        # (a task whose hand-back no hub job continues gets no turn rules: ADR-1417 addendum "The hand-back")
         await store(env, session.id, Stored(message, True, before.answers, before.pulls), since)
         _line(env, f"unanswered session_id={session.id}")
         return "unanswered"

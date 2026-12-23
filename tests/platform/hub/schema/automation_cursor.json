@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["seq", "bigint"],
+    ["at", "timestamp with time zone"],
+    ["paused", "boolean"],
+    ["held_seq", "bigint"],
+    ["held_tries", "smallint"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "automation rules, their runs, the offers to start an agent and the job's place in the audit chain (ADR-906",
+      "section 8, migration 20261219174512_automation_rules): IDs, codes, numbers and times; rules and offers are",
+      "archived or answered, runs only added (E-66)"
+    ],
+    "primary_key": [
+      "automation (ADR-906 section 8, migration 20261219174512_automation_rules)"
+    ],
+    "writer": [
+      "the rules job's place in the audit chain, only moved forward (ADR-906 section 8)"
+    ]
+  }
+}

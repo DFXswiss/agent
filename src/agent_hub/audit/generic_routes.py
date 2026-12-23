@@ -39,6 +39,11 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   (ADR-2020 section 3 point 4, ML-03) stores the newest report of the device in `hub.launcher_report` (its own record,
   the changes of the device's state kept by its history trigger), and a launcher reports every 15 seconds, so an audit
   row each would only repeat that table; the result of an order writes its own `device.launcher_order` row;
+* it is a report or the end of a placed work VM (ML-18, switch `work_vm_anywhere`): `POST
+  /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` keep each placement's state, lease
+  and reason in `hub.work_placement` (its own record, never deleted, every change of state kept by its history
+  trigger), and a target reports every live placement every 30 seconds, so an audit row each would only repeat that
+  table;
 * it is a step of the operation protocol of a handed-over operation (ADR-538 section 4b): the route of a pre-check, the
   pre-check request, a value of the central executor, a receiver's read and take of it and a request for re-delivery
   (`POST /v1/device/central-checks/route`, `POST /v1/device/central-checks`, `POST /v1/device/central-transfers/answer`,
@@ -51,9 +56,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
 * it is a step of a CI check the hub placed on another device (ML-20, `agent_hub.ciplace`): the question for room, the
   placement, the controller's poll and cancel and the target's report (`POST /v1/device/ci-placements`, `/room`,
   `/poll`, `/cancel`, `/report`) are kept in `hub.ci_placement` (its own record, never deleted, every change of its
-  target, state or cancel in `hub.row_history`), and the controller polls a placement every few seconds, so an audit
-  row each would only repeat that table. Their write log rows wait for their place in the chain while another
-  transaction holds the audit lock (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`), so no request of them waits.
+  target, state, cancel, claim time, placement time or VM size in `hub.row_history`), and the controller polls a
+  placement every few seconds, so an audit row each would only repeat that table. Their write log rows wait for their
+  place in the chain while another transaction holds the audit lock (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`), so
+  no request of them waits.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -70,6 +76,8 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/outbox"),
         ("POST", "/v1/device/work-start"),
         ("POST", "/v1/device/launcher/report"),
+        ("POST", "/v1/device/work-placements/report"),
+        ("POST", "/v1/device/work-placements/cancel"),
         ("POST", "/v1/device/requests/{id}/responses"),
         ("POST", "/v1/community/join"),
         ("PUT", "/v1/community/read"),

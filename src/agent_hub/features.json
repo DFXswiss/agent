@@ -401,6 +401,14 @@
         "local": true
       }
     },
+    "work_vm_anywhere": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "github_hook_kinds": {
       "environments": {
         "dev": true,
