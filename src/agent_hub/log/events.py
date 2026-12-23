@@ -137,6 +137,9 @@ KIND_RULES: tuple[KindRule, ...] = (
     ),
     # the name and the description of an automation rule, which an admin saves (ADR-906 section 8)
     KindRule("rule.profile", "org", (USER,), ORG_ADMIN, {"wg": "empty", "task": "empty", "ref": "set"}),
+    # the address of a subscription the organization's sessions may use, sealed for its members (ADR-1892 amendment of
+    # 2026-12-23): any member may write it, a reader takes it only from an author who may open the record
+    KindRule("subscription.address", "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"}),
     # the title and goal of a milestone and the text of its checklist items (ADR-1049 section 2): the org scope for a
     # milestone of the organization, its workgroup's scope otherwise; taken only through the milestone routes, which
     # check the finer rights of a manager or a contributor (`agent_hub.events.routes.ROUTED_ONLY`)

@@ -19,7 +19,9 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type RequestsContext, requestErrorCode } from '../requests/client';
 import type { StoreState } from '../store';
+import type { TasksContext } from '../tasks/pull';
 import { featureOn } from '../work/features';
+import { type AddressWrite, isAddress, orgAddressesMissing, writeAddresses } from './addresses';
 import { listedItems, type Need, type Reading } from './subscriptions';
 
 export const ORG_SUBSCRIPTIONS = 'org_subscriptions';
@@ -103,6 +105,45 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     }
   }
   return { org, rows, asking, rotationDue: body.rotation_due };
+}
+
+/** Records an admin's browser opens at once to write their addresses (`syncOrgAddresses`), as the own load does
+ *  (`RECORD_READS`). */
+const ADDRESS_READS = 6;
+
+/**
+ * Writes the address of every subscription of `org` that has no trusted address in the organization's scope yet,
+ * sealed for its members (ADR-1892 amendment of 2026-12-23, `core/subscriptions/addresses.ts`): an active admin's
+ * browser lists the organization's subscriptions (`GET /v1/orgs/{org}/subscriptions`), opens only the records without
+ * one with the organization's key, at most `ADDRESS_READS` at once, and sends their addresses in one request. A
+ * record that does not open, or names no address, is left out: its rows keep saying that the address is missing.
+ * Returns the number written; nothing for a non-admin or while the switch is off. The organization's addresses must
+ * have been read first (`loadAddresses`), so nothing is written twice.
+ */
+export async function syncOrgAddresses(context: TasksContext, org: string): Promise<number> {
+  if (!adminOrgIds(context.store.getState()).includes(org)) return 0;
+  const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions`);
+  const keys = listedItems(body).map((item) => item.id);
+  const missing = orgAddressesMissing(context.store.getState(), org, keys);
+  if (missing.length === 0) return 0;
+  const orgKeyList = await orgKeys(context, org);
+  const found: AddressWrite[] = [];
+  let next = 0;
+  const lane = async (): Promise<void> => {
+    while (next < missing.length) {
+      const id = missing[next]!;
+      next += 1;
+      try {
+        const answer = await context.client.request('GET', `/v1/subscriptions/${encodeURIComponent(id)}`);
+        const { body: opened } = await openSubscription(context, id, answer, orgKeyList, org);
+        if (isAddress(opened.email)) found.push({ org, ref: id, email: opened.email });
+      } catch {
+        // the row says that its address is missing and how it is repaired
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(ADDRESS_READS, missing.length) }, lane));
+  return found.length === 0 ? 0 : writeAddresses(context, org, found.sort((a, b) => a.ref.localeCompare(b.ref)));
 }
 
 /** The rows that ask an admin to act (module comment) - the only ones `loadOrgSubscriptions` opens -, the longest

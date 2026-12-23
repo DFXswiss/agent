@@ -1,0 +1,268 @@
+// The e-mail address of every subscription a reader may see, the one name of a subscription (owner order of
+// 2026-12-23: "bei all diesen abos muss die email addresse des abos stehen. 'name nocht nicht bekannt' ist nicht
+// erlaubt"; ADR-1892 amendment of 2026-12-23).
+//
+// The address stands in the subscription's sealed record, which only its owner opens - a person with the own `CK`,
+// an organization's admins with the organization's credential key (ADR-1892 section 2). A member who sees a
+// subscription only because its sessions may use it (ADR-703, ADR-788) opens nothing of it. So the client that opens
+// the record writes its address once more, sealed for the organization's members: the org-scope event
+// `subscription.address` (`ref` the record ID, body `{email}`), like every sealed name of the organization (ADR-073
+// `member.name`, ADR-906 `topic.key`). Every member opens it in the browser; the hub stores ciphertext and never sees
+// the address; a member of another organization holds no key of that scope and gets none of its events.
+//
+// - Who may write it (`Writer`): the hub takes the kind from any member, so a reader accepts the newest verified event
+//   of a ref only from an author who may open the record - an active admin of the scope's organization for one the
+//   organization owns (its `owner_id` is that organization), the owner itself for one a person shares (or an agent of
+//   the owner, ADR-082), a holder of the platform role `operator` by the verified platform log for one of the
+//   operator's pool whose owner the hub does not name. Every other author is ignored, so a member cannot rename
+//   another's subscription.
+// - Reading (`loadAddresses`): the newest pages of the kind of every organization the reader opens (one request per
+//   organization, `ADDRESS_PAGES` pages at most), at every visit of a page that names subscriptions.
+// - Writing (`addressWrites`, `writeAddresses`): the owner's browser for its opened records the organizations their
+//   use names (and, for a holder of the role `operator`, the organizations its pool reaches); an admin's browser for
+//   the organization's records it opens with the organization's key (`orgAddressWrites`). Only an address that is
+//   missing or differs from the newest trusted one is written, every event of one organization in one request.
+import { uuid7 } from '../encoding/ids';
+import { bodyJson } from '../encoding/json';
+import { formatTime } from '../encoding/time';
+import { newHeader, sealEvent } from '../crypto/event';
+import { meOrgs } from '../account/session';
+import { AGENT, ORG, type OrgState } from '../log/state';
+import { HubError } from '../net/signedFetch';
+import { isPlatformOperator } from '../platform/admin';
+import type { PlatformState } from '../log/platform';
+import { isRecord } from '../registry';
+import { memoize } from '../store/selectors';
+import type { ScopeEvents } from '../store/slices/events';
+import { orgEntry } from '../store/slices/orgs';
+import type { StoreState } from '../store/store';
+import { pullEvents, type TasksContext } from '../tasks/pull';
+import { orgSealed } from '../work/names';
+import { actorOf, keyRing, refuse } from '../org/batch';
+
+export const ADDRESS_KIND = 'subscription.address';
+/** Pages of the kind read per organization, newest first (`PAGE_MAX` events each; an organization holds at most a few
+ *  hundred subscriptions, each written again only when its address changes). */
+export const ADDRESS_PAGES = 5;
+/** Events one `POST /v1/events` carries at most (`events-post.request.json`). */
+export const EVENTS_PER_POST = 100;
+
+const EMAIL_RE = /^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$/;
+
+/** An address in the form of `body_subscription_address` (the pattern of the subscription record). */
+export const isAddress = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value);
+
+/** Who may write the address of a subscription (module comment). */
+export type Writer =
+  | { readonly kind: 'admins'; readonly org: string }
+  | { readonly kind: 'person'; readonly id: string }
+  | { readonly kind: 'operators' };
+
+/** The writer of a subscription by its owner as the hub names it (`owner_id`): an organization the reader belongs to
+ *  (`orgs`) - its admins -, a person, or nobody named (the operator's pool). */
+export function writerOf(owner: string | null, orgs: readonly string[]): Writer {
+  if (owner === null) return { kind: 'operators' };
+  return orgs.includes(owner) ? { kind: 'admins', org: owner } : { kind: 'person', id: owner };
+}
+
+interface Written {
+  readonly email: string;
+  readonly author: string;
+  readonly scopeSeq: number;
+}
+
+/** The verified addresses of a scope by `ref`, oldest first; a body out of its contract is no address. */
+const writtenOf = memoize((scope: ScopeEvents): ReadonlyMap<string, readonly Written[]> => {
+  const found = new Map<string, Written[]>();
+  const entries = [...scope.entries.values()]
+    .filter((entry) => entry.status === 'verified' && entry.header!.kind === ADDRESS_KIND)
+    .sort((a, b) => a.scopeSeq - b.scopeSeq);
+  for (const entry of entries) {
+    const ref = entry.header!.ref;
+    const email = isRecord(entry.body) && Object.keys(entry.body).length === 1 ? entry.body.email : undefined;
+    if (typeof ref !== 'string' || !isAddress(email)) continue;
+    const item = { email, author: entry.header!.author as string, scopeSeq: entry.scopeSeq };
+    found.set(ref, [...(found.get(ref) ?? []), item]);
+  }
+  return found;
+});
+
+/** Whether `author` may write the address for `writer` by the verified log of the scope's organization and the
+ *  verified platform log (module comment); an agent writes as its user (ADR-082). */
+export function trustedAuthor(
+  author: string,
+  writer: Writer,
+  log: OrgState | null,
+  platform: PlatformState | null,
+): boolean {
+  if (log === null) return false;
+  const user = log.principals.get(author)?.kind === AGENT ? log.acting(author) : author;
+  if (writer.kind === 'admins') return log.isAdmin(author);
+  if (writer.kind === 'person') return user === writer.id;
+  return isPlatformOperator(platform, user);
+}
+
+/** The newest trusted address of `ref` in the org scope of `org` the reader has read, null without one. */
+export function addressIn(state: StoreState, org: string, ref: string, writer: Writer): string | null {
+  const scope = state.events[org];
+  if (scope === undefined) return null;
+  const log = orgEntry(state.orgs, org).log?.state ?? null;
+  const platform = state.orgs.platform?.state ?? null;
+  const items = writtenOf(scope).get(ref) ?? [];
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    if (trustedAuthor(items[index]!.author, writer, log, platform)) return items[index]!.email;
+  }
+  return null;
+}
+
+/** The organizations of the signed-in person whose sealed events it opens, sorted (`orgSealed`). */
+export function readableOrgs(state: StoreState): string[] {
+  return meOrgs(state.me.profile)
+    .map((item) => item.org_id)
+    .filter((org) => orgSealed(org)(state))
+    .sort();
+}
+
+/**
+ * The address of the subscription `ref` whose owner the hub names `owner` (null: the pool), as the reader may read it:
+ * in the organization that owns it, else in every organization the reader opens, sorted - the first trusted one.
+ */
+export function findAddress(state: StoreState, ref: string, owner: string | null): string | null {
+  const orgs = readableOrgs(state);
+  const writer = writerOf(owner, orgs);
+  for (const org of writer.kind === 'admins' ? [writer.org] : orgs) {
+    const found = addressIn(state, org, ref, writer);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** Reads the addresses of `orgs` (one request per organization, newest pages first; module comment); an organization
+ *  whose read fails is left out (its rows then say that the address is missing, with the way to repair it). */
+export async function loadAddresses(context: TasksContext, orgs: readonly string[]): Promise<void> {
+  await Promise.all(
+    orgs.map((org) => pullEvents(context, org, org, { kinds: [ADDRESS_KIND], pages: ADDRESS_PAGES }).catch(() => 0)),
+  );
+}
+
+/** One address to write: the record `ref` in the org scope of `org`. */
+export interface AddressWrite {
+  readonly org: string;
+  readonly ref: string;
+  readonly email: string;
+}
+
+/** An opened record of the signed-in owner (`core/subscriptions/subscriptions.ts`): its ID, address and use. */
+export interface OwnRecord {
+  readonly key: string;
+  readonly email: string | null;
+  readonly use: { readonly pool: boolean; readonly orgs: readonly string[] } | 'own' | null;
+}
+
+/**
+ * The addresses the signed-in owner's browser writes for its opened records `records` (module comment): every record
+ * with an address that a use shares, into each organization its use names that the owner opens, and - for a holder
+ * of the platform role `operator` - into each organization its pool reaches (`poolOrgs`) that the owner opens; only
+ * where the newest trusted address is missing or another one.
+ */
+export function addressWrites(
+  state: StoreState,
+  records: readonly OwnRecord[],
+  poolOrgs: readonly string[],
+): AddressWrite[] {
+  const me = state.me.userId;
+  if (me === null) return [];
+  const readable = new Set(readableOrgs(state));
+  const writer: Writer = { kind: 'person', id: me };
+  const writes: AddressWrite[] = [];
+  for (const record of records) {
+    if (record.email === null || !isAddress(record.email) || record.use === null || record.use === 'own') continue;
+    const orgs = new Set([...record.use.orgs, ...(record.use.pool ? poolOrgs : [])]);
+    for (const org of [...orgs].sort()) {
+      if (!readable.has(org) || addressIn(state, org, record.key, writer) === record.email) continue;
+      writes.push({ org, ref: record.key, email: record.email });
+    }
+  }
+  return writes;
+}
+
+/** Writes `addressWrites` of the owner's opened records, one request per organization; an organization whose write
+ *  fails is left out (its members' rows keep saying that the address is missing). Returns the number written. The
+ *  organizations' addresses must have been read first (`loadAddresses`), so nothing is written twice. */
+export async function syncOwnAddresses(
+  context: TasksContext,
+  records: readonly OwnRecord[],
+  poolOrgs: readonly string[],
+): Promise<number> {
+  const writes = addressWrites(context.store.getState(), records, poolOrgs);
+  const orgs = [...new Set(writes.map((item) => item.org))];
+  const counts = await Promise.all(
+    orgs.map((org) =>
+      writeAddresses(
+        context,
+        org,
+        writes.filter((item) => item.org === org),
+      ).catch(() => 0),
+    ),
+  );
+  return counts.reduce((sum, count) => sum + count, 0);
+}
+
+/** The record IDs of `org`'s subscriptions whose address an admin's browser still has to write: none for a
+ *  non-admin; the rest are those without a trusted address in the organization's scope. */
+export function orgAddressesMissing(state: StoreState, org: string, keys: readonly string[]): string[] {
+  const log = orgEntry(state.orgs, org).log?.state ?? null;
+  const me = state.me.userId;
+  if (log === null || me === null || !log.isAdmin(me)) return [];
+  const writer: Writer = { kind: 'admins', org };
+  return keys.filter((key) => addressIn(state, org, key, writer) === null);
+}
+
+/**
+ * Seals and sends the addresses of one organization (`writes` all of `org`), at most `EVENTS_PER_POST` per request,
+ * and reads them into the store at once (not after a sign-out); returns the number written.
+ */
+export async function writeAddresses(context: TasksContext, org: string, writes: readonly AddressWrite[]): Promise<number> {
+  let written = 0;
+  for (let start = 0; start < writes.length; start += EVENTS_PER_POST) {
+    const part = writes.slice(start, start + EVENTS_PER_POST);
+    const generation = context.store.generation;
+    const actor = actorOf(context.store, org);
+    const epoch = actor.log.state.epoch(ORG, org);
+    const orgKey = keyRing(context.store, org)(ORG, org, epoch) ?? refuse('epoch_stale');
+    const events = await Promise.all(
+      part.map(async (item) => {
+        if (item.org !== org || !isAddress(item.email)) refuse('params_invalid');
+        const now = context.now();
+        const header = newHeader({
+          id: uuid7(now),
+          org,
+          scope: ORG,
+          scope_id: org,
+          epoch,
+          author: actor.userId,
+          kind: ADDRESS_KIND,
+          ts: formatTime(now),
+          lh: actor.log.head.seq,
+          ref: item.ref,
+        });
+        return sealEvent(orgKey, header, bodyJson({ email: item.email }), actor.identity.sig.privateKey);
+      }),
+    );
+    const answer = await context.client.request('POST', '/v1/events', { body: { events: events.map((event) => ({ event })) } });
+    const results = isRecord(answer) && Array.isArray(answer.results) ? answer.results : [];
+    if (results.length !== events.length) throw new HubError('unavailable', 200);
+    const stored = results.map((result, index) => {
+      if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
+        throw new HubError('unavailable', 200);
+      }
+      return { scope_seq: result.scope_seq as number, received_at: null, event: events[index] };
+    });
+    // an answer after a sign-out writes nothing into the next person's store
+    if (context.store.generation !== generation) return written;
+    await context.ingest(org, org, stored);
+    written += part.length;
+  }
+  return written;
+}
