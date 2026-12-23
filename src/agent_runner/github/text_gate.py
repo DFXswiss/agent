@@ -63,6 +63,7 @@ from typing import Any
 
 from agent_runner.github import (
     a38_models,
+    hubpull,
     identity,
     label_ci,
     label_names,
@@ -156,9 +157,17 @@ async def labelled(request: PrecheckRequest, result: PrecheckResult) -> Precheck
     return PrecheckResult(dedupe=result.dedupe, data=data)
 
 
-async def _pull_of(client: GitHubClient, request: PrecheckRequest) -> dict[str, Any] | None:
-    """The pull request an update writes to (`GET /pulls/{n}`), None when GitHub knows none."""
+async def _pull_of(
+    client: GitHubClient, request: PrecheckRequest, need: tuple[str, ...] | None = None
+) -> dict[str, Any] | None:
+    """The pull request an update writes to (`GET /pulls/{n}`), None when GitHub knows none. `need`: the hub's facts
+    may stand in when they hold these fields (`hubpull.facts`, ADR-2032 pull request B); None: always GitHub (the Ready
+    target names the repository as GitHub spells it, which the hub does not keep)."""
     params = request.params
+    if need is not None:
+        found = await hubpull.facts(request, str(params["repo"]), int(str(params["number"])), need)
+        if found is not None:
+            return found
     try:
         answer = await client.request("GET", f"/repos/{params['repo']}/pulls/{params['number']}")
     except GitHubError as error:
@@ -217,7 +226,7 @@ async def read_facts(
                 return pull_text.Facts(
                     rule, await pull_text.compared(client, repo, base, _head(request, data or {})), False
                 )
-            pull = await _pull_of(client, request)
+            pull = await _pull_of(client, request, ("changed_files",) if files else ())
             rule = await pull_text.rule_at(client, repo, _base_of(pull))
             if pull is None:
                 if files and rule.sections:

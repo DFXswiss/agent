@@ -28,7 +28,17 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from agent_runner.github import a38, a38_models, a38_report, labeller, ops, review_once, text_rules, vendor_names
+from agent_runner.github import (
+    a38,
+    a38_models,
+    a38_report,
+    hubpull,
+    labeller,
+    ops,
+    review_once,
+    text_rules,
+    vendor_names,
+)
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.label_names import has_ci
 from agent_runner.operations.extensions import OperationContext
@@ -37,15 +47,26 @@ CI = "ci"
 STEP = "Label ci"
 
 
-async def label_wanted(client: GitHubClient, repo: str, number: int, checked: a38.Checked, body: str) -> bool:
+async def label_wanted(
+    client: GitHubClient,
+    repo: str,
+    number: int,
+    checked: a38.Checked,
+    body: str,
+    ctx: OperationContext | None = None,
+) -> bool:
     """Whether the comment gets the label `ci` first: a defect-free Review 1 comment of the pull request's current head
     on an open draft without `ci` (module docstring). A Review 1 that names an ancestor head (the guard counts it after
     markdown-only commits) gets no label: the gate counts only a comment that names the current head, and ADR-983 lets
-    `ci` through only then. A refusal of the read is raised (`ops.executor` maps it), so nothing is posted."""
+    `ci` through only then. The pull request comes from the hub's facts where it keeps them fresh for `ctx`'s operation
+    (`hubpull.facts`, ADR-2032 pull request B), else from GitHub; a refusal of GitHub's read is raised (`ops.executor`
+    maps it), so nothing is posted."""
     data = review_once.block(body)
     if checked.check.run != "first" or data is None or review_once.count(data.get("defects")) != 0:
         return False
-    pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
+    pull = None if ctx is None else await hubpull.facts(ctx, repo, number)
+    if pull is None:
+        pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     if pull.get("draft") is not True or pull.get("state") != "open" or has_ci(pull.get("labels")):
         return False
     head = pull.get("head")
@@ -94,7 +115,7 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
     checked = await a38.check(ctx, client, repo, number, body) if found == text_rules.REVIEW else None
     if found == text_rules.REPORT:
         await a38_report.check(ctx, client, repo, number, body)
-    wanted = checked is not None and await label_wanted(client, repo, number, checked, body)
+    wanted = checked is not None and await label_wanted(client, repo, number, checked, body, ctx)
     post_began = time.monotonic()
     if not wanted:
         answered = await _post(ctx, client, repo, number, body, found=found)

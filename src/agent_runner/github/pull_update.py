@@ -37,6 +37,12 @@ rights profile, approving is no operation at all.
    (`runner.github gate ...`) and changes neither the labels nor the result.
 
 An answer that does not fit the result contract is `upstream_error` (`ops.executor`).
+
+ADR-2032 pull request B: step 1 takes the hub's facts of the pull request where the hub keeps them fresh for this
+operation (`hubpull.facts`; with `draft` true only with its node ID), and then step 5 reads nothing: the result is
+those facts with the writes' own answers - the pull request of step 2's `PATCH`, the labels of step 3's writes, the
+draft state of step 4's mutation; an answer that does not name its part sends step 5 to GitHub. Without the hub's
+facts (the switch `hub_pull_facts` off, an older hub, stale or unkept facts) both reads go to GitHub as before.
 """
 
 from __future__ import annotations
@@ -45,7 +51,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import labeller, ops, ready_rule, ready_target
+from agent_runner.github import hubpull, labeller, ops, ready_rule, ready_target
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
 from agent_runner.github.label_names import has_ci, is_ci, names
@@ -81,32 +87,45 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     params = ctx.params
     repo, number = str(params["repo"]), int(params["number"])
     path = f"/repos/{repo}/pulls/{number}"
-    current = ops.obj((await client.request("GET", path)).data)
+    # step 1 from the hub's facts where it keeps them fresh for this operation (ADR-2032 pull request B); then the
+    # writes' own answers make the result (`after`) instead of step 5's read; else GitHub, as before
+    held = await hubpull.facts(ctx, repo, number, ("node_id",) if params.get("draft") is True else ())
+    current = held if held is not None else ops.obj((await client.request("GET", path)).data)
+    after: dict[str, Any] | None = None if held is None else dict(current)
     if params.get("draft") is False and ops.flag(current.get("draft")):
         ready(ctx)  # before any write: without the hub's acceptance nothing of the update is written
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
     if texts:
-        await client.request("PATCH", path, body=texts)
+        patched = (await client.request("PATCH", path, body=texts)).data
+        after = None if after is None else ops.obj(patched)
     if "labels" not in params:
-        return await _rest(ctx, client, repo, number, current, labels=None)
-    wanted, held = list(params["labels"]), current.get("labels")
+        return await _rest(ctx, client, repo, number, current, labels=None, after=after)
+    wanted, held_labels = list(params["labels"]), current.get("labels")
     if client.company_app is not None or ctx.data.get(labeller.MAY_LABEL) is True:
-        await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": wanted})
-        return await _rest(ctx, client, repo, number, current, labels=(client, client.company_app or labeller.AUTHOR))
-    added, removed = difference(wanted, held)
+        labelled = (await client.request("PATCH", f"/repos/{repo}/issues/{number}", body={"labels": wanted})).data
+        by = (client, client.company_app or labeller.AUTHOR)
+        return await _rest(ctx, client, repo, number, current, labels=by, after=_labelled(after, labelled))
+    added, removed = difference(wanted, held_labels)
     if not added and not removed:  # the account may not label, and the labels stay as they are: nothing is written
         ctx.context.log.write(f"runner.github labels operation_id={ctx.operation.id} pr={number} unchanged=true\n")
-        return await _rest(ctx, client, repo, number, current, labels=None)
+        return await _rest(ctx, client, repo, number, current, labels=None, after=after)
     adds_ci = any(is_ci(name) for name in added)
     writes = order(added, removed)
     async with labeller.labeller(ctx, client, repo, LABELS_STEP, gate=adds_ci) as (writer, who):
         for done, (sign, name) in enumerate(writes):
             try:
-                await _one(writer, repo, number, sign, name)
+                after = _labelled(after, await _one(writer, repo, number, sign, name))
             except GitHubError as error:
                 marks = [f"{mark}{label}" for mark, label in writes]
                 raise labeller.refused(f"Label {name}", who, error, (marks[:done], marks[done:])) from None
-        return await _rest(ctx, client, repo, number, current, labels=(writer, who) if adds_ci else None)
+        return await _rest(ctx, client, repo, number, current, labels=(writer, who) if adds_ci else None, after=after)
+
+
+def _labelled(after: dict[str, Any] | None, answer: object) -> dict[str, Any] | None:
+    """`after` with the labels a label write answered (the issue of `PATCH …/issues/{n}`, the list of `POST` or `DELETE
+    …/labels`); None - step 5 reads GitHub - when there is no `after` or the answer names no list of labels."""
+    labels = answer.get("labels") if isinstance(answer, dict) else answer
+    return None if after is None or not isinstance(labels, list) else {**after, "labels": labels}
 
 
 def order(added: list[str], removed: list[str]) -> list[tuple[str, str]]:
@@ -141,14 +160,14 @@ def _missing(names_of: list[str], other: list[str]) -> list[str]:
     return found
 
 
-async def _one(writer: GitHubClient, repo: str, number: int, sign: str, name: str) -> None:
+async def _one(writer: GitHubClient, repo: str, number: int, sign: str, name: str) -> object:
     """One label added (`+`: `POST …/labels {labels: [name]}`) or removed (`-`: `DELETE …/labels/{name}`) by the
-    writer; a refusal is raised to the caller, which names what was written and what not (`labeller.refused`)."""
+    writer, and GitHub's answer (the labels of the issue after the write); a refusal is raised to the caller, which
+    names what was written and what not (`labeller.refused`)."""
     path = f"/repos/{repo}/issues/{number}/labels"
     if sign == "+":
-        await writer.request("POST", path, body={"labels": [name]})
-    else:
-        await writer.request("DELETE", f"{path}/{quote(name, safe='')}")
+        return (await writer.request("POST", path, body={"labels": [name]})).data
+    return (await writer.request("DELETE", f"{path}/{quote(name, safe='')}")).data
 
 
 async def _rest(
@@ -159,15 +178,28 @@ async def _rest(
     current: dict[str, Any],
     *,
     labels: tuple[GitHubClient, str] | None,
+    after: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Steps 4 to 6 (module docstring); `labels`: the writer of the labels and who it is, which also starts the gate."""
+    """Steps 4 to 6 (module docstring); `labels`: the writer of the labels and who it is, which also starts the gate;
+    `after`: the pull request as the hub's facts and the writes' own answers leave it (ADR-2032 pull request B), else
+    step 5 reads it at GitHub."""
     params, path = ctx.params, f"/repos/{repo}/pulls/{number}"
     if params.get("draft") is True and not ops.flag(current.get("draft")):
-        await client.graphql(TO_DRAFT, {"id": ops.text(current.get("node_id"), NODE_ID_RE)})
-    after = ops.obj((await client.request("GET", path)).data)
+        drafted = await client.graphql(TO_DRAFT, {"id": ops.text(current.get("node_id"), NODE_ID_RE)})
+        after = None if after is None else _drafted(after, drafted)
+    if after is None:
+        after = ops.obj((await client.request("GET", path)).data)
     if labels is not None and has_ci(params["labels"]) and not has_ci(current.get("labels")):
         await start_gate(ctx, labels[0], repo, number, after)
     return result_of(after)
+
+
+def _drafted(after: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any] | None:
+    """`after` with the draft state `convertPullRequestToDraft` answered; None - step 5 reads GitHub - without one."""
+    found = answer.get("convertPullRequestToDraft")
+    pull = found.get("pullRequest") if isinstance(found, dict) else None
+    draft = pull.get("isDraft") if isinstance(pull, dict) else None
+    return {**after, "draft": draft} if type(draft) is bool else None
 
 
 def ready(ctx: OperationContext) -> None:
