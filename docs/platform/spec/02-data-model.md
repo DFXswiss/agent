@@ -716,12 +716,16 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     CHECK exactly one of `session_id`, `linked_by`; index `pr_link_list` (`wg_id`, `created_at` DESC, `epoch` DESC, `tag` byte order DESC);
     `assignee_id` is the responsible person a member set for the link by hand, null: the responsible person of its task (the same concept and form as `task.assignee_id`, no FK, E-66; `20261214115742_pr_link_assignee`, contracts/changes/PR-AGE-RESPONSIBLE.md);
     index `pr_link_session` (`session_id`) (hub migration `0079_pr_link_session`: whether a session registered a link, asked on every log chunk and work VM metric sample, 16 §18.6);
-    partial index `pr_link_open` (`wg_id`, `created_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `outcome` IS NULL (hub migration `20261212090638_pr_link_open`: the open list of a workgroup, `GET /v1/workgroups/{wg}/pr-links?state=open`, 03-api.md §4)
+    partial index `pr_link_open` (`wg_id`, `created_at` DESC, `epoch` DESC, `tag` byte order DESC) WHERE `outcome` IS NULL (hub migration `20261212090638_pr_link_open`: the open list of a workgroup, `GET /v1/workgroups/{wg}/pr-links?state=open`, 03-api.md §4);
+    `same_epoch` integer NULL and `same_tag` text NULL, both set or both null: the oldest link of the same pull request in the workgroup, which a device or member named with this link's tag (contracts/changes/PR-LINK-SAME.md, `agent_hub.contexts.same`);
+    the marks group the links of one pull request, whatever their state, and the open list and its figures count each open pull request once by the rule of 03-api.md (`POST /v1/workgroups/{wg}/pr-links/same`);
+    partial index `pr_link_same` (`wg_id`, `same_epoch`, `same_tag`) WHERE `same_tag` IS NOT NULL (hub migration `20261222135500_pr_link_same`)
   - Notes: opaque HMAC tag of a pull request (repository and number never reach the hub); the first task keeps a tag, except that the device's link replaces a person's (ADR-084 §1).
     `sealed`: the AEAD body naming the pull request (`04-crypto.md` §4.11a; 379 b64u characters, NULL for a link an older runner registered); `session_id`: the session whose device registered it after `github.create_pull_request`; `linked_by`: the user who linked it by its address (migration `0028_pr_index`).
     With `pr_link_watch` and `pr_link_notice` (ADR-608, which hold only its tag, an HMAC conflict key and a sealed notice) and `pr_involvement` (ADR-650) the only tables matching the "no pull-request table" guard of ADR-014
 - Table: `pr_link_watch`
-  - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request; for a link whose first report was `checking`, that report), `polled_at` (the newest report at all;
+  - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request - for a link whose first report was `checking`, that report - or the hub's own write below, whichever came last),
+    `polled_at` (the newest report at all or the hub's own write below, whichever came last;
     orders the assignment), `conflict_since` NULL, `told_key` text NULL, `told_at` NULL, `told_session_id` uuid NULL, `conflict_at` NULL (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it;
     read as `GREATEST(conflict_at, conflict_since)`, so a `conflict_at` the previous hub code left behind never outlives a newer `conflict_since`), `reason` text NULL (`pending`, `unopened`, `owner_gone`, `no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`, `github`, `failed`, `handed`, `waiting`, `in_turn`, `keeper`; hub migration `20261212151132_pr_watch_bound`),
     `text_codes` text[] NULL (the codes of the rules the pull request's title and text break under its repository's rule, empty when they keep it; the comment gate's codes)
@@ -731,8 +735,17 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     so the assignment joins the link to the reader's row of `core_pull` - only while `core_pull_task` ties that pull request to the link's watching task;
     `text_mark` text NULL (SHA-256 in hex, the same migration): the hub's mark of its reader's state - head, base branch, GitHub's `updated_at`, base tip - under which the device last judged the title and text because the hub asked for it, null when no such judgement was reported (the hub asks again once the mark moves);
     CHECK `conflict_key` and `conflict_since` exactly with `conflict`, the three `told_*` all or none
+  - Keys: index `pr_link_watch_reader` (`wg_id`, `epoch`, `tag` COLLATE "C") WHERE `repo_id` IS NOT NULL AND `state` <> `merged` (hub migration `20261222225014_pr_link_watch_reader`: the candidates of `watch.reader_ended` in the order it locks them)
   - Notes: the merge state of a link as the device of its watching task's newest main session last read it (ADR-608, migration `0093_pr_watch`, `POST /v1/device/pr-watch`): `conflict_key` is an opaque HMAC of the workgroup over base tip, head and tag (`04-crypto.md` §4.11b), never a SHA;
     `told_*` is the conflict a session was told of (it counts for the watching task only while `told_session_id` is one of its sessions); `reason` why the device's last report did not read the link or did not tell its conflict (null when it gave none and for a settled state).
+    One write comes from the hub, not from a device: the job `contexts.pr_watch_outcomes` (`watch.reader_ended`, ADR-608 amendment of 2026-12-22, at most 200 rows per pass) takes a row whose link has no `outcome` and belongs to a closed task,
+    whose `repo_id` and `number` name a `core_pull` that `core_pull_task` ties to the link's own task, in a `core_repo` that is listed, coordinated, without `read_error` or `read_failure` and whose `reader` is `ok`,
+    and whose `state` is not `merged`; it stores the reader's `merged` or `closed` when that differs from the stored `state`, or `checking` when the stored `state` is `closed` and the reader's is `open` (reopened);
+    it sets `state`, `checked_at` and `polled_at` (the pass's time) and clears `conflict_key`, `conflict_since`, `conflict_at` and `reason`; `told_*`, `text_*`, `repo_id` and `number` stay.
+    So `checked_at` is the time of the newest report that read the pull request or of this write, whichever came last, and `current` of the link's `watch` counts its 15 minutes from it.
+    `polled_at` is the time of the newest report at all or of this write, whichever came last: a report of `checking` for a stored state renews only `polled_at`, never `checked_at`.
+    The write reads its candidates by the partial index `pr_link_watch_reader` and each one's link, task, pull request and tie by key, never by a scan of `pr_link_watch` or `pr_link` (ADR-1191).
+    Only `core_repo`, the small table of the listed repositories, may be read by a scan (50 rows in one page in the timing seed), which the planner prefers to its primary key at that size.
     Shown as `watch` of `GET /v1/workgroups/{wg}/pr-links`, of the single link read and of the `link` of `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650); the list and the single read add `untold` (ADR-608, amendment of 2026-12-12)
 - Table: `pr_link_outcome_compare`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` uuid (the watching task), `kind` text (`same`, `hub_ahead`, `booked_ended`, `differs`, `time`), `covered` boolean, `left_reason` text NULL (`closed`, `reader`; set exactly when `covered` is false),
@@ -1468,6 +1481,8 @@ audit row.
     a later delivery that fails for the object with the same cause supersedes it (closed, one at that delivery opened): the open reason names the newest failing delivery;
     a reason of kind `delivery` (no object readable) names the repository where the payload does and is a recorded event: closed as it is recorded, counted with the delivery's outcome in `gh_count`, and no part of the gauge of open reasons;
     appended, closed once (class `kept`), not exported
+    Since S4 (hub migration `20261223164829_github_mirror_checks`) also the kinds `check_run`, `status` (its `object_id` the status ID) and `workflow_run` (its run and attempt as one number, run ID times 1,000 plus the attempt, as the row is keyed; `checks.reason_object`).
+    Since S4 also `head_sha` NULL: the commit the reason of a delivery of S4's events names where its payload names one, NULL for every other reason; partial index `gh_sync_reason_head` (`repository_id`, `head_sha`) WHERE `head_sha` IS NOT NULL AND (`closed_at` IS NULL OR `kind` = 'delivery'), the reasons that keep a commit `unknown`.
 - Table: `gh_count`
   - Columns: (`day`, `outcome` (`projected`, `skipped`, `failed`, `unreadable`, `tie`, `pull`, `review`), `name`) PK, `count`
   - Notes: the projector's deliveries per UTC day by outcome and event or action, its ties by table, and the comparison's new differences by subject and cause (ADR-2032 S3a; class `additive`), for the hub's textfile; not exported
@@ -1476,6 +1491,12 @@ audit row.
     `rebuild_requested_at` NULL, `clearing`, `clear_table` NULL, `cleared_through` NULL (both set exactly while clearing), `replay_until` NULL (the projector's rebuild of the mirror, only on the row `projector`)
   - Notes: the positions of the jobs `ghmirror.project` and `ghmirror.compare` (ADR-2032 S3a), seeded by the migration (class `cursor`), and the state of a rebuild: the operator's marker, the clearing of the tables forward by key from the last cleared ID of the table being cleared, the position up to which the projector replays;
     a page of the comparison share-locks the row `projector`; not exported
+    Since S4 `clear_table` also names S4's three tables, which a rebuild clears only while the switch `github_mirror_checks_model` is on.
+    Since S4 also `checks_since` NULL and `checks_through` NULL on the row `projector`: from which `seq` the projector took S4's events with the switch on without a gap (0: from the first stored delivery) and the last `seq` it took so (`projector.ADVANCE_CHECKS`).
+    Since S4 also `checks_cleared` (default true): whether the last rebuild's clearing emptied S4's tables, set false by its start and by its end to whether the switch was on; a replay from position 0 starts the range at 0 only with it.
+    Since S4 also `checks_rebuilds` (default 0): the rebuilds the projector started, one more at each start; `ci.head_checks` reads it before and after a commit's rows and answers `unknown` (`rebuilding`) when it changed.
+    For `ci.head_checks` the range counts only while `checks_through` is the position, that is while the projector's last step ran with the switch on, so a delivery taken with it off is `not_projected` at once.
+    A projector that has taken no step yet (position 0 with `checks_cleared`, `checks_since` NULL) counts as projected for `ci.head_checks`; a rebuild's start sets `checks_cleared` false, so its position 0 counts so only after a clearing with the switch on.
 - Table: `gh_compare`
   - Columns: `id` uuid PK (the row of `core_pull` or `core_review`), `subject` (`pull`, `review`), `cause` (`equal`, `repository_unknown`, `not_projected`, `mirror_behind`, `core_behind`, `projection`, `ended`, `tie`), `fields` text[], `since`; partial index (`subject`, `cause`) WHERE `cause` <> 'equal'
   - Notes: the comparison's current result per row of the pull reader (ADR-2032 S3a, section 3.7), `tie` for a difference while the mirror's object has an open reason `tie`; each change of a row's cause to a difference is counted in `gh_count` on the UTC day of the change (class `3c`); not exported
@@ -1484,6 +1505,26 @@ audit row.
   - Notes: the running totals the mirror's figures read (ADR-2032 S3a, `agent_hub.ghmirror.totals`, amendment of 2026-12-23): `count` per outcome and name of `gh_count` over every day, `difference` per subject and cause of `gh_compare`, `reason` per kind and cause of the open reasons of `gh_sync_reason`;
     each moved in the same statement as the rows it totals (the projector's and the comparison's `COUNT`, the reasons' `OPEN`, `CLOSE`, `REPAIR`), so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows whatever the counted tables hold;
     an outcome keeps at most `totals.NAMES_MAX` names of events or actions and adds every further one to `other`; `agent-hub ghmirror totals` counts the rows again in one snapshot, page by page by their keys, and names each drift (class `3c`); not exported
+- Table: `gh_check_run` **(new, ADR-2032 S4)**
+  - Columns: `id` bigint PK (GitHub's check run ID), `repository_id`, `head_sha`, `name`, `suite_id` NULL, `app_id` NULL, `app_slug` NULL, `status`, `conclusion` NULL, `fact_digest`, `seq` NULL, `as_of`, `written_at`, `source`; index `gh_check_run_head` (`repository_id`, `head_sha`, `id`)
+  - Notes: a check run of the mirror (hub migration `20261223164829_github_mirror_checks`), from `check_run` deliveries while the switch `github_mirror_checks_model` is on;
+    order rule: the rank of `status` (requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4), then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`), then the larger digest with the reason `tie`; a re-run is a new run with a new ID;
+    its output texts are no columns; joined to pull requests by `head_sha`; class `projection`, not exported
+- Table: `gh_status` **(new, ADR-2032 S4)**
+  - Columns: `id` bigint PK (GitHub's status ID), `repository_id`, `sha`, `context`, `state` (`pending`, `success`, `failure`, `error`), `creator_login` NULL (the account that posted it), `seq` NULL, `as_of` (its `updated_at`), `written_at`, `source`; index `gh_status_sha` (`repository_id`, `sha`, `id`)
+  - Notes: a commit status (S4), from `status` deliveries, written once: GitHub never changes a status, a new one has a new ID, and the newest of a context is the one with the highest ID; its description and target URL are no columns; writer `SELECT, INSERT, DELETE` (no UPDATE: a status is written once; DELETE only for the projector's rebuild); class `projection`, not exported
+- Table: `gh_workflow_run` **(new, ADR-2032 S4)**
+  - Columns: (`id` bigint (GitHub's run ID), `attempt`) PK, `repository_id`, `head_sha`, `workflow_file` NULL (the path, no content), `check_suite_id` NULL, `status`, `conclusion` NULL, `linked_numbers` integer[] (the numbers of the pull requests the run names), `created_at` NULL, `fact_digest`, `seq` NULL, `as_of` (`updated_at`), `written_at`, `source`;
+    indexes `gh_workflow_run_head` (`repository_id`, `head_sha`, `id`, `attempt`) and `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `id`, `attempt`; a suite belongs to one commit)
+  - Notes: a GitHub Actions run at one attempt (S4), from `workflow_run` deliveries, one row per attempt, so the check suite and workflow file of every attempt stay, whether GitHub keeps the suite across a re-run's attempts or gives each a new one;
+    order rule within a row: the rank of `status`, then `as_of`, then the larger digest; a consumer reads each run at its newest attempt, as GitHub's list of a commit's runs shows it; class `projection`, not exported
+  - A consumer on the hub reads the three tables only through `agent_hub.ghmirror.ci.head_checks(connection, repository_id, head_sha, now, *, enabled)`, which answers the runs, statuses and workflow runs of one commit newest first and the pull reader's rollup of them (`agent_hub.pulls.derive.counted_results`).
+    In that rollup a newer run supersedes an older one of the same name in the same workflow or where either run's workflow is unknown (empty), the workflow being the file of the run's check suite in `gh_workflow_run`.
+    A GitHub Actions run whose workflow run the mirror does not hold makes the state `unknown` (`unsettled`), since its empty workflow could hide a failing run of another workflow.
+    The state is `success`, `failure` or `pending` only while current, else `unknown` with its reasons (`switch_off`, `not_projected`, `rebuilding`, `projector_behind`, `not_held`, `unsettled`, `too_many`) and no rows: missing or outdated data never counts as green (E-93).
+    A failed delivery of S4's events names the commit of its payload (`gh_sync_reason.head_sha`) and makes only that commit `unsettled`: its open reason until a newer fact closes it, its closed record (kind `delivery`) for good where its object ID cannot be read, recorded also by a replay with the switch on when the delivery was taken with it off.
+    A rebuild's replay is the first projection of the deliveries of S4's events stored while the switch was off, so for S4's kinds it opens the `tie` and `future` reasons once, as a first projection does, and a fact written as new or newer closes the object's open reasons of its own and earlier deliveries (`store.REPLAY_CLOSE`); S3a's kinds open none in a replay.
+    Not covered: a failed delivery whose body is no JSON object or whose payload names no readable commit or repository ID makes no head `unknown`; the first consumer that gates on `head_checks` lists this gap in KONZEPT part D (E-93 point 9).
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`,`handoff_skipped`), `reason`) PK, `count`
   - Notes: deliveries per UTC day: received by event (every event, `reason` CHECK `^[a-z][a-z0-9_]{0,63}$` NOT VALID since `20261221213000_github_delivery_raw`), refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported
@@ -2257,7 +2298,7 @@ transition clears), `session_access` (every replaced access order of a session, 
 `task_link`, `hosted_orchestrator`,
 `hosted_orchestrator_task`, `prompt_withdrawal`, `pr_link` (also its `linked_by`; w `assignee_id`,
 `20261214115742_pr_link_assignee`), `pr_link_watch` (w `state`,
-`conflict_key`, `conflict_since`, `told_key`, `told_at`, `told_session_id`), `pr_link_notice`, `pr_involvement`,
+`conflict_key`, `conflict_since`, `told_key`, `told_at`, `told_session_id`; `reason`, `conflict_at`, `repo_id`, `number`, `text_codes` and `text_at` since `20261222225014_pr_link_watch_reader`), `pr_link_notice`, `pr_involvement`,
 `auto_merge_release`, `pr_link_auto_merge`, `auto_merge_state` (ADR-695: each overwritten by its next change,
 `20261211124936_auto_merge`), `host_bridge` (w `enabled`, `switched_at`: the bridge's last poll, `seen_at` and the
 polling `agent_id`, is no change; since `20261212134333_host_bridge_history_polls`) and `host_release` (ADR-904 stage
@@ -2335,6 +2376,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
   - Tables (ADR-2032 S3a): `gh_repo`, `gh_pull`, `gh_label`, `gh_comment`, `gh_a38_review` (from `github_delivery_raw`, each row naming its delivery in `seq`, rebuilt by the projector itself on an operator's request, `agent_hub.ghmirror.rebuild`, not by `rebuild-projections`; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S4): `gh_check_run`, `gh_status`, `gh_workflow_run` (the same way, cleared and replayed by a rebuild only while the switch `github_mirror_checks_model` is on; `20261223164829_github_mirror_checks`)
 - Class: `seeded`
   - Meaning: a migration seeds it; the restore replaces the seeded row
   - Tables: `metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`
@@ -2373,7 +2415,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `audit_read_wait` (`chained_seq` set once when the row is appended to `audit`, no DELETE grant; `20261218173012_audit_read_wait`),
     `log_query` (`outcome`, `entries`, `finished_at` set once when the query ends, every attempt audited as `loki.read`; `0106_production_logs`), `job_memory` (the writer may only read and insert, a repeated item of the same job changes nothing, no job prunes a row;
     `20261210090918_cpu_health`), `access_decision` and `access_observation` (the writer may only read and insert; `20261210100509_access_decisions`, `20261210100510_access_limits`), `access_limit` (`ended_at` set once by a newer fact, a new limit adds a row; `20261210100510_access_limits`)
-  - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object, by a rebuild's replay that writes the object's fact for its `failed` and `field_missing` reasons, or as it is recorded for a reason of kind `delivery`; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object, by a rebuild's replay that writes the object's fact for its `failed` and `field_missing` reasons (for S4's kinds for every reason of its own and earlier deliveries, ADR-2032 S4), or as it is recorded for a reason of kind `delivery`; `20261222201947_github_mirror`)
 
 Every other table is append-only ([AO]).
 The catalog test `tests/platform/hub/storage/test_history.py` compares

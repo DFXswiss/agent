@@ -158,6 +158,13 @@ OPEN_PULL_GUARD = "open_pull_guard"
 the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull
 request waits for a named person (its label `waits-for:<login>`), and the device hands the hub's notice of the kind
 `pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
+PULL_PAGE_LINK = "pull_page_link"
+"""The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`
+"The link at the top of the pull request text"): on, the registration of a `github.create_pull_request` or of a
+`github.update_pull_request` that changes the text answers the address without its number for a coordinated repository
+(`agent_hub.operations.pullpage`), which the device puts first in the text it writes; a job of the hub for a text
+opened or edited on GitHub itself follows as its own pull request. Off, the registration answers nothing of it. No route
+is behind it."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
@@ -362,6 +369,12 @@ them with the pull reader's tables and counts each difference by cause, and the 
 `GET /v1/platform/github-mirror` (its field `mirror`). Nothing reads the mirror's facts yet, and no route is behind it.
 Off, both jobs read and write nothing, and neither the textfile nor the route names the mirror; the rows written while
 it was on stay, and the projector goes on from its position when it is on again."""
+GITHUB_MIRROR_CHECKS_MODEL = "github_mirror_checks_model"
+"""A head's check runs, statuses and workflow runs in the mirror (ADR-2032 package S4, `agent_hub.ghmirror.checks`):
+with `github_mirror` on, the job `ghmirror.project` also projects the stored deliveries `check_run`, `status` and
+`workflow_run` into the mirror, which a consumer on the hub reads through `agent_hub.ghmirror.ci.head_checks`; no route
+is behind it. Off, these events are skipped as before, `head_checks` answers `unknown`, and the rows written while it
+was on stay; a rebuild of the mirror (`agent-hub ghmirror rebuild`) projects the deliveries stored while it was off."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
@@ -387,8 +400,12 @@ extended `review.verdict` stores a review record beside the comment and the page
 route and no operation is behind the switch, and off nothing reads or writes them."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
-`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`; nothing
-calls it yet, no route and no operation is behind the switch, and off nothing reads or writes them."""
+`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
+the switch: the operation types `task.todo_list`, `task.todo_add`, `task.todo_done` and `task.todo_drop`
+(`agent_hub.records.operations`), the routes of `agent_hub.records.routes`, the sealed kind `task.todo`, and the second
+condition of a finished task - an open to-do holds `task.complete` and the hub's own booking
+(`agent_hub.tasks.completion`). Off, the types are unknown, the routes do not exist, the kind is refused, and a task
+finishes as before; nothing reads or writes the to-dos."""
 FINDING_CLASSES = "finding_classes"
 """The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
 classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
@@ -434,6 +451,7 @@ FEATURES = (
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
     OPEN_PULL_GUARD,
+    PULL_PAGE_LINK,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
     WORK_VM_ONE_CORE,
@@ -472,6 +490,7 @@ FEATURES = (
     FINDING_CLASSES,
     RECORDS_DECIDE,
     WORK_THROUGH,
+    GITHUB_MIRROR_CHECKS_MODEL,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -484,6 +503,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "board.profile": WORK_MANAGEMENT,
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
+        "task.todo": TASK_TODOS,
         "task.worklog": WORK_MANAGEMENT,
         "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
