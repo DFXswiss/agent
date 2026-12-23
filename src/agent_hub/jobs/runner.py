@@ -19,10 +19,12 @@ one connection per pass the jobs never hold every connection, as the 12 threads 
 holds two connections at once can take more; the bound does not count that, and whether a job does it is not measured.
 
 **Start offset**: the first pass of each loop waits its `initial_delay_seconds` plus an offset of the job's own
-(`start_offsets`, by default `spread_offsets`: the jobs of one interval in even steps below `min(interval_seconds,
-OFFSET_MAX_SECONDS)`), so the loops of one interval no longer begin together. With the 89 jobs of the snapshot the
-steps are 185 ms or more, except for the seven jobs every second: 143 ms, since more than six cannot be 150 ms apart
-within one second. The cadence after the first pass is the one before, the interval after
+(`start_offsets`, by default `spread_offsets`: each job at the point below `min(interval_seconds, OFFSET_MAX_SECONDS)`
+farthest from the passes of the jobs placed before it), so no two loops begin together, whatever their intervals.
+With the 89 jobs of the snapshot no two first passes are within 78 ms and never more than two within 150 ms (before:
+`automation.rules` and `ciplace.place` both at 0.1818 s, 20 pairs within 50 ms), and the jobs of one interval stay
+89 ms apart or more in phase (the seven every second 125 ms). Placing them takes about 5 ms, once at the start. The
+cadence after the first pass is the one before, the interval after
 each pass, so a one-second job starts within its first second and then runs about every second; passes of different
 durations move the loops against each other over time as before. Tests that need the first pass at once pass
 `start_offsets=no_offsets`.
@@ -33,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import itertools
 import logging
 import re
 import threading
@@ -47,7 +50,7 @@ from agent_hub.http import timing
 LOG = logging.getLogger("agent_hub.jobs")
 STOP_GRACE_SECONDS = 10.0
 OFFSET_MAX_SECONDS = 5.0
-"""The span of the start offsets of one interval (`spread_offsets`): the 27 jobs every 60 s start 185 ms apart."""
+"""The widest window of a start offset (`spread_offsets`): every job starts its first pass within 5 s of its delay."""
 THREAD_PREFIX = "agent-hub-job"
 JOB_WORKERS_MAX = GENERAL_POOL_MAX // 2
 """The most threads of the job runner (`job_workers`): half of the general pool's connections, so that the passes,
@@ -93,21 +96,35 @@ def check_jobs(jobs: Iterable[object]) -> list[Job]:
     return found
 
 
+def _placing_order(job: Job) -> tuple[float, float, str]:
+    """The order in which `spread_offsets` places the jobs: the narrowest window first, then interval and name."""
+    return (min(job.interval_seconds, OFFSET_MAX_SECONDS), job.interval_seconds, job.name)
+
+
 def spread_offsets(jobs: Sequence[Job]) -> dict[str, float]:
-    """The start offset of each job (module docstring): the jobs of one interval, in the order of their names, take
-    even steps of `min(interval_seconds, OFFSET_MAX_SECONDS) / n`, and the intervals, in their order, shift their steps
-    by a fraction of one step each, so jobs of different intervals do not share a start either. Every offset is below
-    `min(interval_seconds, OFFSET_MAX_SECONDS)`; the same jobs get the same offsets in every process."""
-    groups: dict[float, list[Job]] = {}
-    for job in jobs:
-        groups.setdefault(job.interval_seconds, []).append(job)
+    """The start offset of each job (module docstring), below `min(interval_seconds, OFFSET_MAX_SECONDS)`, its window.
+    The jobs are placed one after the other (`_placing_order`); each takes the
+    point of its window farthest from the jobs placed before it: from their first passes (`initial_delay_seconds` plus
+    offset) and, for a job of the same interval, also from their later passes (the first pass plus whole intervals).
+    So no two jobs share a first pass, whatever their intervals, and the jobs of one interval keep apart after it. The
+    same jobs get the same offsets in every process."""
+    placed: list[tuple[float, float]] = []  # (interval, first pass) of the jobs placed so far
     offsets: dict[str, float] = {}
-    for index, interval in enumerate(sorted(groups)):
-        members = sorted(groups[interval], key=lambda job: job.name)
-        step = min(interval, OFFSET_MAX_SECONDS) / len(members)
-        shift = index / len(groups)
-        for position, job in enumerate(members):
-            offsets[job.name] = (position + shift) * step
+    for job in sorted(jobs, key=_placing_order):
+        interval, delay = job.interval_seconds, job.initial_delay_seconds
+        points: list[float] = []  # the passes of the placed jobs, relative to this job's delay
+        for other, first in placed:
+            if other == interval:
+                phase = (first - delay) % interval
+                points += [phase - interval, phase, phase + interval]
+            else:
+                points.append(first - delay)
+        edge = min(interval, OFFSET_MAX_SECONDS) * (1 - 1 / 4096)  # the last point of the window
+        inside = sorted(point for point in points if 0 <= point <= edge)
+        candidates = [0.0, edge, *((a + b) / 2 for a, b in itertools.pairwise([0.0, *inside, edge]))]
+        offset = max(candidates, key=lambda c: (round(min((abs(c - p) for p in points), default=0.0), 9), -c))
+        placed.append((interval, delay + offset))
+        offsets[job.name] = offset
     return offsets
 
 
