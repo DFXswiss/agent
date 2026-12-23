@@ -144,6 +144,28 @@ describe('the card table', () => {
     expect(row.querySelector('a')!.className).toContain('after:inset-0');
   });
 
+  it('leaves a ranked column of priority 2 or 3 out of a phone, never a menu or an extra by its priority', () => {
+    const ranked: Column<Device>[] = [
+      { id: 'name', header: 'Name', kind: 'title', cell: (row) => row.name },
+      { id: 'two', header: 'Two', priority: 2, cell: (row) => row.state },
+      { id: 'three', header: 'Three', priority: 3, cell: (row) => row.state },
+      { id: 'one', header: 'One', cell: (row) => row.state },
+      { id: 'extra', header: 'Extra', kind: 'extra', priority: 2, cell: (row) => row.id },
+      { id: 'menu', header: 'Actions', kind: 'menu', priority: 3, cell: (row) => row.id },
+    ];
+    mount(<ResponsiveTable label="Ranked" columns={ranked} rows={DEVICES} getKey={(row) => row.id} card />);
+    const row = screen.getAllByTestId('calm.table.row')[0]!;
+    // priority 2 from `md`, priority 3 from `lg`, the default on a phone's second line
+    expect(cell(row, 'two').className).toContain('hidden md:table-cell');
+    expect(cell(row, 'three').className).toContain('hidden lg:table-cell');
+    expect(cell(row, 'one').className).not.toMatch(/(^|\s)hidden(\s|$)/);
+    // an extra keeps its own breakpoint and a menu stays in the first line, whatever their priority
+    expect(cell(row, 'extra').className).toContain('hidden min-[1181px]:table-cell');
+    expect(cell(row, 'extra').className).not.toContain('md:table-cell');
+    expect(cell(row, 'menu').className).not.toMatch(/(^|\s)hidden(\s|$)/);
+    expect(cell(row, 'menu').className).not.toContain('lg:table-cell');
+  });
+
   it('keeps the stacked cards of a table without kinds', () => {
     mount(
       <ResponsiveTable
