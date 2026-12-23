@@ -280,9 +280,14 @@ The table:
   A hub order (activity, created, urgency) is used where it exists;
   every other column sorts the loaded rows in the client and offers "load all" (the bounded scan of ADR-086 with its
   count).
+  [ADR-906](906-work-management.md) (invariant 7, work package WM-25) makes a sort over a value the hub holds the hub's;
+  the web client sends it once the hub's order of a query part answers within 100 ms (hub-call-inventory `V16`).
 - **Filter per column**: codes and IDs go to the hub as today (status, urgency, person, topic); sealed columns (title,
   repository, labels, custom fields) filter the opened values in the client with the bounded scan; an integer or date
   field takes a range, a choice field one or more options, a yes/no field yes, no or empty.
+  *Amended by ADR-906 (WM-25a):* while `work_management` is on, the web client sends the ranges of the number, created
+  and last activity to the hub as the condition of the query's hub part (the day ranges only while the request names
+  the browser's own zone, "Day ranges are local" below).
 - **Inline edit** of a cell where the user may write the task (`task:write`): status, urgency, person and topic through
   `PUT /v1/tasks/{task}/fields`, title and repository through a new `task.meta`, custom fields and labels through a new
   `task.fields`; a cell the user may not change is read-only.
@@ -366,6 +371,13 @@ An older web client reads the unknown mode `board` as `list`.
   each reader's own calendar, so two readers in different time zones can see a task near midnight on different sides
   of a bound.
   Both clients apply the same rule (the agent tool in the time zone of the machine it runs on).
+  *Amended by ADR-906 (WM-25a, section 6, invariant 15):* while `work_management` is on, the web client sends these
+  ranges as a query only while the request names the browser's own zone - a region's zone the hub takes and has not
+  refused -, and the hub evaluates a day in that zone, so the reader's day stays the bound.
+  A browser that reports another form (`CET`, for which the request names UTC) or a zone the hub refuses keeps the day
+  ranges in the browser, by the day of its own clock, as with the switch off; the counters then do not narrow by them,
+  as before for every range the browser applies.
+  The agent tool's list follows in WM-25b.
 - **Private or shared.**
   `shared: false` lists the view only for its author; `shared: true` for every member of the
   organization, who may apply it or save it as their own.

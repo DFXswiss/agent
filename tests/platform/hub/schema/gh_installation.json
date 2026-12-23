@@ -21,11 +21,11 @@
   "notes": {
     "columns": [
       "an installation of a GitHub App of the platform as its App's newest stored delivery names it, or the",
-      "installation's read when no delivery did (ADR-2032 S5a, migration 20261223115728_github_mirror_installations)"
+      "installation's read when no delivery did (ADR-2032 S5a, migration 20261223172521_github_mirror_installations)"
     ],
     "writer": [
       "a fact is replaced by its newer one, deleted is final; nothing is deleted (E-66, ADR-2032 S5a, migration",
-      "20261223115728_github_mirror_installations)"
+      "20261223172521_github_mirror_installations)"
     ]
   }
 }

@@ -178,20 +178,23 @@ async def _reviews(
     return False, tuple(named), unwritable
 
 
-async def read_facts(client: GitHubClient, repo: str, number: int, kind: str) -> Facts:
+async def read_facts(
+    client: GitHubClient, repo: str, number: int, kind: str, *, pull: Mapping[str, Any] | None = None
+) -> Facts:
     """The facts of an update (`kind`: `github.update_pull_request` or `github.update_issue`) whose labels name `ci`
-    (module docstring); what does not read stays unknown."""
-    pull = kind == "github.update_pull_request"
-    path = f"/repos/{repo}/pulls/{number}" if pull else f"/repos/{repo}/issues/{number}"
+    (module docstring); what does not read stays unknown. `pull`: GitHub's answer of the pull request the same
+    pre-check read already (`text_gate._pull_of`, ADR-2032 pull request B), taken instead of reading it again."""
+    is_pull = kind == "github.update_pull_request"
+    path = f"/repos/{repo}/pulls/{number}" if is_pull else f"/repos/{repo}/issues/{number}"
     try:
-        data = (await client.request("GET", path)).data
+        data = pull if is_pull and pull is not None else (await client.request("GET", path)).data
     except GitHubError:
         return Facts(requested=True)
     if not isinstance(data, Mapping):
         return Facts(requested=True)
     if has_ci(data.get("labels")):
         return Facts(requested=True, present=True)
-    if not pull:
+    if not is_pull:
         return Facts(requested=True, present=False, review1=False)  # an issue has no head and no Review 1
     found = data.get("head")
     head = found.get("sha") if isinstance(found, Mapping) else None

@@ -13,14 +13,14 @@
   "notes": {
     "columns": [
       "whether an installation of a platform App holds a repository, from its App's deliveries or the installation's",
-      "read (ADR-2032 S5a, migration 20261223115728_github_mirror_installations)"
+      "read (ADR-2032 S5a, migration 20261223172521_github_mirror_installations)"
     ],
     "primary_key": [
-      "one row per installation and repository (ADR-2032 S5a, migration 20261223115728_github_mirror_installations)"
+      "one row per installation and repository (ADR-2032 S5a, migration 20261223172521_github_mirror_installations)"
     ],
     "writer": [
       "a removal is a flag, a fact is replaced by the later one; nothing is deleted (E-66, ADR-2032 S5a, migration",
-      "20261223115728_github_mirror_installations)"
+      "20261223172521_github_mirror_installations)"
     ]
   }
 }
