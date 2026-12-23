@@ -43,6 +43,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
    A workflow the gate finds already dispatched gets no status from it.
    The gate posts both only when the head's copy of the workflow, which it reads anyway for the input `head`, holds a line that is exactly `CONTEXT: <that context>`, so the run resolves the status; it dispatches any other copy without a status and prints so.
 4. Each heavy suite posts one status per suite without a new job.
+   Changed by the amendment of 2026-12-23 (below): a suite with an aggregator gains one job, `cancelled`.
    `test.yml` (`test (workflow_dispatch)`), `platform-runner.yml` (`platform-runner (workflow_dispatch)`) and `platform-web-e2e.yml` (`platform-web-e2e (workflow_dispatch)`) each have an aggregator that runs unless the run was cancelled and fails when a job before it did not pass (`pytest`, `combine`, `merge`).
    In these suites the jobs without `needs` post `pending` first, every job before the aggregator posts `error` in a last step when the run is cancelled, and the aggregator posts the result last.
    `platform-guest-linux.yml` has one job and the context `platform-guest-linux / guest-linux (workflow_dispatch)`.
