@@ -60,6 +60,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_starts` | gauge | `window` (`1h`, `24h`: starts of the hub process, this one included) |
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
+| `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
 
 `agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
 `agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
@@ -149,6 +150,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.ghmirror import figures
 from agent_hub.github_budgets import defects, hub_meter, view
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.health import restarts
@@ -398,11 +400,13 @@ def render(
     holds: Holds | None = None,
     github_counts: Sequence[str] = (),
     starts: Sequence[str] = (),
+    mirror: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
     statements, the holds of the urgency rule, the in-process GitHub counters of ADR-2032 S0 (`github_counts`) and the
-    hub's own starts and memory events (`starts`, `agent_hub.health.restarts`) at Unix time `wall`."""
+    hub's own starts and memory events (`starts`, `agent_hub.health.restarts`) and the figures of the mirror of
+    ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -428,6 +432,7 @@ def render(
         *pulls_reads,
         *(timing.prom_lines(timings) if timings is not None else []),
         *github_counts,
+        *mirror,
         *_holds(holds),
         *starts,
     ]
@@ -500,6 +505,7 @@ def write(
                 *ledger.lines(connection, now, hooks, expected),
             ],
             starts=restarts.prom_lines(restarts.STATE, now),
+            mirror=figures.lines(figures.measured(connection, now)),
         ),
     )
     timing.TIMINGS.written()
