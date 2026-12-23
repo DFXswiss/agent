@@ -2188,7 +2188,9 @@ STATUS_JOBS = (
 )
 """The jobs that may write commit statuses besides the release gate: the commit statuses of dispatched runs (ADR-2111),
 each job with exactly `contents: read` and `statuses: write`, its steps pinned by tests/platform/dispatch_status.py; the
-gate `ci-after-review-1.yml` holds the right at the workflow level for its `pending` before each dispatch."""
+gate `ci-after-review-1.yml` holds the right at the workflow level for its `pending` before each dispatch; the release
+source check (`dispatch_status.RELEASE_SOURCE`) holds it with `pull-requests: read` for the status of a dispatched
+run."""
 
 
 def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
@@ -2201,6 +2203,10 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
             scope = job.get("permissions")
             assert scope != "write-all", (name, job_name)
             if isinstance(scope, dict) and scope.get("statuses") == "write":
+                if (name, job_name) == dispatch_status.RELEASE_SOURCE:
+                    # the release source check also reads the pull request's facts (its last step posts the status)
+                    assert scope == dispatch_status.RELEASE_SOURCE_PERMISSIONS, (name, job_name)
+                    continue
                 assert (name, job_name) in STATUS_JOBS, (name, job_name)
                 assert scope == dispatch_status.PERMISSIONS, (name, job_name)
 

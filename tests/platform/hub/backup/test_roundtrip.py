@@ -30,9 +30,13 @@ from tests.platform.hub.conftest import HubDatabase, HubHarness, hub_environ, st
 from tests.platform.hub.orgs.support import new_id
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {"github_delivery_relay": [("(1,0,)",)]}
+SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
+    "github_delivery_relay": [("(1,0,)",)],
+    "gh_position": [("(compare_pull,0,,,,f,,,)",), ("(compare_review,0,,,,f,,,)",), ("(projector,0,,,,f,,,)",)],
+}
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
-- the relay's position at 0, before any delivery (ADR-1937)."""
+- the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
+at their start (ADR-2032)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:

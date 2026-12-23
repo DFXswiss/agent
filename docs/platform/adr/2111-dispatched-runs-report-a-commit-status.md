@@ -52,6 +52,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
    A called workflow gets no more rights than its calling job (GitHub's reusable workflows), so each call of a suite in `platform-release-suites.yml` and the call of `platform-guest-linux.yml` in `platform-runner.yml` grant both; the workflow-level `contents: read` stays.
 6. No context is the name of a check run, a required check or a release gate status, and none starts with a required check's name and ` / `, which the hub would count for that check.
    A push or merge queue run posts no status: its check runs already show on the pull request.
+   The one exception is the status `release source branch` of the release source check that the release automation dispatches ([ADR-943](943-release-pull-request-within-seconds.md), addendum): its context is that required check on purpose, because GitHub does not evaluate the check run of a dispatched run for a required check; its step is the pinned final step of point 1.
 7. `tests/platform/dispatch_status.py` pins every status step, and `tests/platform/test_dispatch_status.py` checks the steps, their order, conditions, rights and contexts and runs the script with a fake `gh`.
    `tests/platform/test_ci_start_rule.py` pins the gate's new script and lets the last step of a light job run after a failure only exactly as pinned.
 

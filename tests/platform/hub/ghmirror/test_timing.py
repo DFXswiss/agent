@@ -1,0 +1,642 @@
+"""U-HUB-ghmirror (timing, ADR-1191): every statement of the mirror's projector, of its comparison, of its figures and
+of its rebuilder stays within 100 ms on each single call, on a real PostgreSQL, at the volume plan section 9 names - 50
+repositories and 50 000 pull requests.
+
+The jobs run outside every request, but each of their statements holds rows a request may need, so each one is bounded
+like a request's (ADR-1191 section 3, plan section 9: "every statement of the projector ... is timed as a job's
+statement"). Seeded: `KNOWN_REPOS` repositories, `REPOS` of them with `PULLS` pull requests (`EVENTS` actions and
+`COMMENTS` comments each, every tenth comment an A38 record), `RAW` stored deliveries (more than a day at the measured
+peak of 6 417 an hour), `REASONS` reasons of which every `REASONS_EVERY`th is open, a year of
+counts, the pull reader's rows of the same pull requests and their review records, and the comparison's results of
+both subjects: 1 000 000 rows of `hub.gh_compare` that differ - until the import of S3c nearly every row is
+`not_projected` -, with the running totals of all three (`agent_hub.ghmirror.totals`).
+Measured: every statement of `store.STATEMENTS`, `projector.STATEMENTS`, `compare.STATEMENTS`, `figures.STATEMENTS`,
+`rebuild.STATEMENTS` and `totals.STATEMENTS`, each call, never an average; every statement of a check of the totals at
+this volume; and every step of a rebuild by the projector, with bodies of the sizes GitHub sends. The plan of each
+reads by its index or key; the one table a plan may read whole is `hub.gh_total`, which holds at most
+`totals.ROWS_MAX` rows whatever the counted tables hold (asserted).
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import re
+import threading
+import time
+from collections.abc import Callable
+from datetime import date, timedelta
+from types import ModuleType
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_doubles.github import webhooks as gh
+from agent_hub.ghmirror import cli, compare, figures, projector, rebuild, store, totals
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
+from tests.platform.hub.ghmirror.support import Sent, deliver, double, pull, retotal
+from tests.platform.hub.quiet import quiet
+
+BOUND = 0.100
+CALLS = 20
+REPOS = 50
+KNOWN_REPOS = 2_000
+"""The repositories the mirror holds: the 50 with pull requests and every other one of the hooked owners whose
+deliveries the hub stores (O-2, decided yes by the owner on 2026-12-23: the mirror projects every repository it
+receives)."""
+PULLS = 50_000
+EVENTS = 6
+COMMENTS = 6
+RAW = 160_000
+REASONS = 300_000
+REASONS_EVERY = 10
+"""Every tenth reason is open (30,000), the others closed by a newer fact of their object."""
+DAYS = 365
+REVIEWS_COMPARED = 950_000
+"""Results of the review records' comparison; with the 50 000 pull requests 1 000 000 rows of `hub.gh_compare`, every
+one a difference: the figures read none of them (`agent_hub.ghmirror.totals`)."""
+ORG = UUID("01a2a000-0000-7000-8000-0000000000d0")
+NOW = FIXED_NOW
+SEEDED = (
+    "hub.gh_repo",
+    "hub.gh_pull",
+    "hub.gh_pull_event",
+    "hub.gh_label",
+    "hub.gh_comment",
+    "hub.gh_a38_review",
+    "hub.gh_sync_reason",
+    "hub.gh_count",
+    "hub.gh_compare",
+    "hub.gh_total",
+    "hub.github_delivery_raw",
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.core_review",
+)
+SHA = "lpad(to_hex(n), 40, '0')"
+DIGEST = "sha256(n::text::bytea)"
+
+
+def _seed(owner: psycopg.Connection[Any], *, raw: bool = True) -> None:
+    """The volume of the module docstring; `raw` False leaves out the stored deliveries, for a test that seeds its own
+    (the route's timing test of `tests/platform/hub/monitoring/test_delivery_ledger_timing.py`)."""
+    per = PULLS // REPOS
+    owner.execute(
+        "INSERT INTO hub.gh_repo (id, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+        " fact_digest, seq, as_of, written_at, source) SELECT n, 70, 'invented-org', 'invented-org/repo-' || n,"
+        f" false, false, false, 'main', {DIGEST}, 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
+        (NOW, NOW, KNOWN_REPOS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_pull (id, repository_id, number, state, merged, draft, author_id, author_login, head_ref,"
+        " head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches, text_seq,"
+        " text_digest, fact_digest, seq, as_of, written_at, source)"
+        " SELECT n, (n - 1) / %s + 1, (n - 1) %% %s + 1, CASE WHEN n %% 20 = 0 THEN 'open' ELSE 'closed' END,"
+        f" n %% 20 <> 0, false, 5, 'dev-one', 'feature-' || n, {SHA}, 'develop', {SHA}, '{{1,2}}', '{{ci,ready}}',"
+        f" %s, false, '{{}}', 1, {DIGEST}, {DIGEST}, 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
+        (per, per, NOW, NOW, NOW, PULLS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_pull_event (id, pull_id, repository_id, number, action, at, actor_id, actor_login, seq,"
+        " written_at, source) SELECT gen_random_uuid(), n, (n - 1) / %s + 1, (n - 1) %% %s + 1, 'labeled',"
+        " %s::timestamptz + k * interval '1 second', 5, 'dev-one', 1, %s, 'delivery'"
+        " FROM generate_series(1, %s) n, generate_series(1, %s) k",
+        (per, per, NOW, NOW, PULLS, EVENTS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
+        f" SELECT n, n %% {REPOS} + 1, 'label-' || n, {DIGEST}, 1, %s, 'delivery' FROM generate_series(1, 2500) n",
+        (NOW,),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_comment (id, repository_id, number, target, author_id, created_at, text_seq, text_digest,"
+        f" fact_digest, seq, as_of, written_at, source) SELECT n, (p - 1) / %s + 1, (p - 1) %% %s + 1, 'pull', 5, %s,"
+        f" 1, {DIGEST}, {DIGEST}, 1, %s, %s, 'delivery'"
+        " FROM generate_series(1, %s) p, LATERAL (SELECT p * 100 + k AS n FROM generate_series(1, %s) k) c",
+        (per, per, NOW, NOW, NOW, PULLS, COMMENTS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_a38_review (id, repository_id, number, run, head_sha, outcome, defects, author_login, at,"
+        " seq, as_of, written_at, source) SELECT id, repository_id, number, 1, lpad(to_hex(id), 40, '0'), 'no_defect',"
+        " 0, 'reviewer', created_at, 1, as_of, written_at, 'delivery' FROM hub.gh_comment WHERE id %% %s = 1",
+        (10,),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
+        " closed_seq) SELECT gen_random_uuid(), 'pull', n, 1, 'tie', 1, %s,"
+        " CASE WHEN n %% %s = 0 THEN NULL ELSE %s END, CASE WHEN n %% %s = 0 THEN NULL ELSE 2 END"
+        " FROM generate_series(1, %s) n",
+        (NOW, REASONS_EVERY, NOW, REASONS_EVERY, REASONS),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_count (day, outcome, name, count) SELECT %s::date - d, o, 'event_' || e, 7"
+        " FROM generate_series(0, %s) d, unnest(ARRAY['projected', 'skipped']) o, generate_series(1, 40) e",
+        (NOW, DAYS - 1),
+    )
+    if raw:
+        owner.execute(
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
+            " received_at) SELECT n, 'delivery-' || n, %s, 'pull_request', '{}', '{}'::bytea, 2, sha256('{}'::bytea),"
+            " %s::timestamptz - (%s - n) * interval '500 milliseconds' FROM generate_series(1, %s) n",
+            (ORG, NOW, RAW, RAW),
+        )
+    owner.execute("UPDATE hub.gh_position SET seq = %s WHERE name = 'projector'", (RAW - 100,))
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) SELECT"
+        " ('01a2a000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, %s, 'invented-org/repo-' || n, %s"
+        " FROM generate_series(1, %s) n",
+        (ORG, NOW, REPOS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head,"
+        " head_sha, created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"
+        " SELECT gen_random_uuid(), %s, ('01a2a000-0000-7000-8000-' || lpad(to_hex((n - 1) / %s + 1), 12, '0'))::uuid,"
+        " (n - 1) %% %s + 1, 'Invented', 'dev-one', false, '{ci,ready}', CASE WHEN n %% 20 = 0 THEN 'open' ELSE"
+        f" 'merged' END, 'develop', 'feature-' || n, {SHA}, %s, %s, 'waiting', true, false, false, %s, 'reconcile'"
+        " FROM generate_series(1, %s) n",
+        (ORG, per, per, NOW, NOW, NOW, PULLS),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) SELECT gen_random_uuid(), %s, ('01a2a000-0000-7000-8000-' || lpad(to_hex(repository_id), 12,"
+        " '0'))::uuid, number, id, 1, head_sha, 'no_defect', 0, 'reviewer', at, %s FROM hub.gh_a38_review",
+        (ORG, NOW),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT id, 'pull',"
+        " CASE WHEN number %% 50 = 0 THEN 'mirror_behind' ELSE 'not_projected' END, '{}', %s FROM hub.core_pull",
+        (NOW,),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT id, 'review', 'not_projected', '{}', %s"
+        " FROM hub.core_review",
+        (NOW,),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_compare (id, subject, cause, fields, since) SELECT gen_random_uuid(), 'review',"
+        " 'not_projected', '{}', %s FROM generate_series(1, %s - (SELECT count(*) FROM hub.core_review))",
+        (NOW, REVIEWS_COMPARED),
+    )
+    retotal(owner)  # the counted tables seeded directly: their running totals as their statements would have moved them
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+
+
+SLOWEST: dict[str, float] = {}
+"""The slowest call of each measured statement in ms, printed at the end (hub-call-inventory/F-PR2110.md cites them)."""
+
+
+def _each_call(label: str, call: Callable[[], object]) -> None:
+    call()  # the first call warms the plan cache, as the job's first pass does
+    for index in range(CALLS):
+        started = time.perf_counter()
+        call()
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+        SLOWEST[label] = max(SLOWEST.get(label, 0.0), took * 1000)
+
+
+def _name(module: ModuleType, statement: str) -> str:
+    """`<module>.<CONSTANT>` of a statement, as the record names it."""
+    found = [name for name, value in vars(module).items() if name.isupper() and value == statement]
+    return f"{module.__name__.rsplit('.', 1)[-1]}.{found[0]}"
+
+
+def _plan(connection: psycopg.Connection[Any], statement: str, params: Any) -> str:
+    rows = connection.execute("EXPLAIN " + statement, params).fetchall()
+    return " ".join(str(row[0]) for row in rows)
+
+
+BOUNDED = "gh_total"
+"""The one table a plan may read whole: at most `totals.ROWS_MAX` rows (`_bounded_rows`)."""
+
+
+def _uses(connection: psycopg.Connection[Any], statement: str, params: Any, *indexes: str) -> None:
+    """The plan of `statement` names each index, and it reads no table whole but `hub.gh_total`."""
+    plan = _plan(connection, statement, params)
+    for index in indexes:
+        assert index in plan, (index, plan)
+    assert set(re.findall(r"Seq Scan on (\w+)", plan)) <= {BOUNDED}, plan
+
+
+def _bounded_rows(connection: psycopg.Connection[Any]) -> int:
+    """The rows of `hub.gh_total`: at most `totals.ROWS_MAX`, whatever the counted tables hold."""
+    found = connection.execute("SELECT count(*) FROM hub.gh_total").fetchone()
+    assert found is not None
+    rows = int(found[0])
+    assert rows <= totals.ROWS_MAX, rows
+    return rows
+
+
+@pytest.mark.timing
+def test_every_statement_of_the_mirror_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    _seed(owner)
+    quiet(migrated_db, *SEEDED)
+    _projector(writer)
+    _store(writer)
+    _compare(writer)
+    _figures(writer)
+    _held_by_pages(writer, migrated_db)
+    _rebuild(writer, migrated_db)
+    for label, slowest in sorted(SLOWEST.items(), key=lambda item: -item[1]):
+        print(f"slowest {slowest:6.1f} ms  {label}")
+    print(
+        f"clearing with a held snapshot: {CLEARING['steps']:.0f} steps, slowest {CLEARING['slowest']:.1f} ms,"
+        f" all {CLEARING['total']:.0f} ms"
+    )
+    print(
+        f"check of the totals: {CHECK['statements']:.0f} statements, slowest {CHECK['slowest']:.1f} ms,"
+        f" all {CHECK['total']:.0f} ms"
+    )
+    for label, plan in PLANS.items():
+        print(f"plan {label}: {plan}")
+
+
+MIDDLE = PULLS // 2
+COMMENT = MIDDLE * 100 + 1
+"""The first comment of the pull request in the middle, an A38 record (every tenth comment is one)."""
+
+
+def _projector(writer: psycopg.Connection[Any]) -> None:
+    """The projector's own statements: its lock, its state, the next delivery by the primary key, the count and the
+    position."""
+    assert set(projector.STATEMENTS) == {
+        projector.LOCK,
+        projector.STATE,
+        projector.NEXT,
+        projector.ADVANCE,
+        projector.COUNT,
+    }
+    _uses(writer, projector.STATE, (), "gh_position_pkey")
+    _uses(writer, projector.NEXT, (RAW - 100,), "github_delivery_raw_pkey")
+    _uses(writer, projector.ADVANCE, (RAW, NOW, RAW, RAW), "gh_position_pkey")
+    counted = projector.count_params("projected", "pull_request", NOW)
+    _uses(writer, projector.COUNT, counted, "gh_count_pkey", "gh_total_pkey")
+    with writer.transaction(force_rollback=True):
+        _each_call("projector.LOCK", lambda: writer.execute(projector.LOCK).fetchone())
+        _each_call("projector.STATE", lambda: writer.execute(projector.STATE).fetchone())
+        _each_call("projector.NEXT", lambda: writer.execute(projector.NEXT, (RAW - 100,)).fetchone())
+        advance = (RAW - 50, NOW, RAW - 50, RAW - 50)
+        _each_call("projector.ADVANCE", lambda: writer.execute(projector.ADVANCE, advance))
+        _each_call("projector.COUNT", lambda: projector.count(writer, "projected", "pull_request", NOW))
+
+
+def _superseded(object_id: int, seq: int) -> dict[str, Any]:
+    """The parameters of `store.SUPERSEDE` for a later failing delivery `seq` of a pull request whose `tie` is open."""
+    return {
+        "id": UUID(int=seq),
+        "now": NOW,
+        "seq": seq,
+        "kind": "pull",
+        "object": object_id,
+        "repository": 1,
+        "cause": "tie",
+        "detail": None,
+    }
+
+
+def _store(writer: psycopg.Connection[Any]) -> None:
+    """The facts' reads and writes, each by GitHub's identifier."""
+    middle, comment = MIDDLE, COMMENT
+    digest = b"\x01" * 32
+    later = NOW + timedelta(days=1)
+    finds: dict[str, tuple[tuple[Any, ...], str]] = {
+        store.FIND_REPO: ((REPOS // 2,), "gh_repo_pkey"),
+        store.FIND_PULL: ((middle,), "gh_pull_pkey"),
+        store.FIND_LABEL: ((1200,), "gh_label_pkey"),
+        store.FIND_COMMENT: ((comment,), "gh_comment_pkey"),
+        store.END_REVIEW: ((1, NOW, NOW, comment), "gh_a38_review_pkey"),
+        store.CLOSE: ((NOW, 2, "pull", REASONS_EVERY * 7), "gh_sync_reason_open"),
+        store.FIND_OPEN: (("pull", REASONS_EVERY * 7), "gh_sync_reason_open"),
+        store.REPAIR: ((NOW, 2, "pull", REASONS_EVERY * 7, 2), "gh_sync_reason_open"),
+    }
+    for statement, (params, index) in finds.items():
+        _uses(writer, statement, params, index)
+    for statement in (store.CLOSE, store.REPAIR):  # the move of the reasons' totals in the same statement
+        _uses(writer, statement, finds[statement][0], "gh_total_pkey")
+    opened = (UUID(int=2), "pull", MIDDLE, 25, "tie", None, 2, NOW)
+    _uses(writer, store.OPEN, opened, "gh_total_pkey")
+    _uses(writer, store.SUPERSEDE, _superseded(REASONS_EVERY * 7, 10**9), "gh_sync_reason_open", "gh_total_pkey")
+    repo = (
+        REPOS // 2,
+        70,
+        "invented-org",
+        "invented-org/repo-25",
+        False,
+        False,
+        False,
+        "main",
+        False,
+        digest,
+        2,
+        later,
+        NOW,
+    )
+    pull: tuple[Any, ...] = (
+        middle,
+        25,
+        1000,
+        "open",
+        False,
+        True,
+        5,
+        "dev-one",
+        "feature",
+        "a" * 40,
+        None,
+        "develop",
+        "b" * 40,
+        [1],
+        ["ci"],
+        NOW,
+        None,
+        None,
+        None,
+        None,
+        False,
+        None,
+        [],
+        2,
+        digest,
+        digest,
+        2,
+        later,
+        NOW,
+    )
+    label = (1200, 1, "renamed", "00ff00", False, digest, 2, NOW)
+    comment_row = (comment, 25, 500, "pull", 5, "dev-one", NOW, False, 2, digest, digest, 2, later, NOW)
+    review = (comment, 25, 500, 2, "c" * 40, "defects", 2, "model-1", True, "reviewer", NOW, 2, later, NOW)
+    event = (UUID(int=1), middle, 25, 500, "closed", later, 5, "dev-one", None, 2, NOW)
+    labels = (25, 2, NOW, [9001, 9002], ["new-a", "new-b"], ["00ff00", None], [digest, digest])
+    writes: dict[str, tuple[tuple[Any, ...], str]] = {
+        store.WRITE_REPO: (repo, "gh_repo_pkey"),
+        store.WRITE_PULL: (pull, "gh_pull_pkey"),
+        store.WRITE_LABEL: (label, "gh_label_pkey"),
+        store.WRITE_COMMENT: (comment_row, "gh_comment_pkey"),
+        store.WRITE_REVIEW: (review, "gh_a38_review_pkey"),
+        store.ADD_EVENT: (event, "gh_pull_event_once"),
+        store.ADD_LABELS: (labels, "gh_label_pkey"),
+    }
+    for statement, (params, index) in writes.items():
+        assert f"Conflict Arbiter Indexes: {index}" in _plan(writer, statement, params), statement
+    assert set(store.STATEMENTS) == {*finds, *writes, store.OPEN, store.SUPERSEDE, store.RECORD}
+    with writer.transaction(force_rollback=True):
+        for statement, (params, _index) in {**finds, **writes}.items():
+            _each_call(_name(store, statement), functools.partial(writer.execute, statement, params))
+        counter = iter(range(3, 10_000))
+        _each_call(
+            "store.OPEN",
+            lambda: writer.execute(store.OPEN, (UUID(int=next(counter)), "pull", middle, 25, "tie", None, 2, NOW)),
+        )
+        _each_call(
+            "store.RECORD",
+            lambda: writer.execute(
+                store.RECORD, (UUID(int=next(counter)), None, 25, "unreadable", None, 2, NOW, NOW, 2)
+            ),
+        )
+        _each_call(
+            "store.record_reason", lambda: store.record_reason(writer, store.Subject("delivery"), "failed", 2, NOW)
+        )
+        failing = iter(range(10**9, 10**9 + 10_000))  # each call a later failing delivery of one object with a reason
+        _each_call(
+            "store.SUPERSEDE",
+            lambda: writer.execute(store.SUPERSEDE, _superseded(REASONS_EVERY * 7, next(failing))),
+        )
+
+
+def _held_by_pages(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """The projector's `ADVANCE` while pages of the comparison run beside it: a page share-locks the projector's row
+    (`compare.POSITION`), so `ADVANCE` - and a rebuild's `START` - waits at most for the page in flight."""
+    done = threading.Event()
+
+    def pages() -> None:
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
+            for _ in range(CALLS):
+                for subject in ("pull", "review"):
+                    with other.transaction():
+                        compare.compare_page(other, subject, NOW)
+        done.set()
+
+    thread = threading.Thread(target=pages)
+    thread.start()
+    advance = (RAW - 50, NOW, RAW - 50, RAW - 50)
+    while not done.is_set():
+        started = time.perf_counter()
+        with writer.transaction(force_rollback=True):
+            writer.execute(projector.ADVANCE, advance)
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"projector.ADVANCE beside the comparison took {took * 1000:.1f} ms (ADR-1191)"
+        SLOWEST["projector.ADVANCE beside pages"] = max(SLOWEST.get("projector.ADVANCE beside pages", 0.0), took * 1000)
+    thread.join()
+
+
+COMPARE_COUNT = {
+    "day": NOW.date(),
+    "subject": "pull",
+    "found": ["mirror_behind", "not_projected", "tie"],
+    "found_counts": [3, 2, 1],
+    "figures": ["count", "count", "count", "difference", "difference"],
+    "names": ["mirror_behind", "not_projected", "tie", "equal", "not_projected"],
+    "counts": [3, 2, 1, 6, -6],
+}
+"""A page's `compare.COUNT`: three new differences counted and six rows moved from one cause to another."""
+
+
+def _compare(writer: psycopg.Connection[Any]) -> None:
+    """The comparison: a page of each table by its primary key, the stored results and the changed ones."""
+    _uses(
+        writer,
+        compare.PULLS,
+        (compare.FIRST, compare.PAGE),
+        "core_pull_pkey",
+        "gh_repo_full_name",
+        "gh_pull_repository_id_number_key",
+    )
+    _uses(writer, compare.REVIEWS, (compare.FIRST, compare.PAGE), "core_review_pkey", "gh_a38_review_pkey")
+    rows = writer.execute(compare.PULLS, (compare.FIRST, compare.PAGE)).fetchall()
+    assert len(rows) == compare.PAGE
+    assert all(row[9] for row in rows)
+    ids = [row[0] for row in rows]
+    _uses(writer, compare.STORED, (ids,), "gh_compare_pkey")
+    _uses(writer, compare.POSITION, ("compare_pull",), "gh_position_pkey")
+    _uses(writer, compare.MOVE, (None, NOW, "compare_pull"), "gh_position_pkey")
+    _uses(writer, compare.COUNT, COMPARE_COUNT, "gh_count_pkey", "gh_total_pkey")
+    page = (compare.FIRST, compare.PAGE)
+    with writer.transaction(force_rollback=True):
+        _each_call("compare.PULLS", lambda: writer.execute(compare.PULLS, page).fetchall())
+        _each_call("compare.REVIEWS", lambda: writer.execute(compare.REVIEWS, page).fetchall())
+        _each_call("compare.STORED", lambda: writer.execute(compare.STORED, (ids,)).fetchall())
+        _each_call("compare.POSITION", lambda: writer.execute(compare.POSITION, ("compare_pull",)).fetchone())
+        _each_call("compare.MOVE", lambda: writer.execute(compare.MOVE, (None, NOW, "compare_pull")))
+        written = ("pull", NOW, ids, ["mirror_behind"] * len(ids), ["draft"] * len(ids))
+        _each_call("compare.WRITE", lambda: writer.execute(compare.WRITE, written))
+        _each_call("compare.LOCK", lambda: writer.execute(compare.LOCK).fetchone())
+        _each_call("compare.COUNT", lambda: writer.execute(compare.COUNT, COMPARE_COUNT))
+        _each_call("compare.compare_page pull", lambda: compare.compare_page(writer, "pull", NOW))
+        _each_call("compare.compare_page review", lambda: compare.compare_page(writer, "review", NOW))
+    assert set(compare.STATEMENTS) == {
+        compare.LOCK,
+        compare.PULLS,
+        compare.REVIEWS,
+        compare.STORED,
+        compare.WRITE,
+        compare.COUNT,
+        compare.POSITION,
+        compare.MOVE,
+    }
+
+
+PLANS: dict[str, str] = {}
+"""The plans of the totals the figures read (module docstring), printed at the end."""
+CHECK: dict[str, float] = {}
+"""A check of the totals at the volume: its statements and their slowest and total time in ms."""
+
+
+def _fetch(connection: psycopg.Connection[Any], statement: str, params: Any) -> list[Any]:
+    return connection.execute(statement, params).fetchall()
+
+
+class _Timed:
+    """A connection whose every statement is timed and held to the bound (a check's walk)."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection = connection
+
+    def execute(self, statement: str, params: Any = None) -> Any:
+        started = time.perf_counter()
+        found = self.connection.execute(statement, params)
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"a statement of the totals' check took {took * 1000:.1f} ms (ADR-1191)"
+        CHECK["statements"] = CHECK.get("statements", 0) + 1
+        CHECK["slowest"] = max(CHECK.get("slowest", 0.0), took * 1000)
+        CHECK["total"] = CHECK.get("total", 0.0) + took * 1000
+        return found
+
+
+def _figures(writer: psycopg.Connection[Any]) -> None:
+    """The figures of the textfile and of the route: the position and the running totals, never a count of rows; and
+    the check of the totals, page by page."""
+    _uses(writer, figures.POSITION, (), "gh_position_pkey", "github_delivery_raw_pkey")
+    PLANS["figures.TOTALS"] = _plan(writer, figures.TOTALS, ())
+    _uses(writer, figures.TOTALS, ())
+    assert not {"gh_count", "gh_compare", "gh_sync_reason"} & set(re.findall(r" on (\w+)", PLANS["figures.TOTALS"]))
+    rows = _bounded_rows(writer)
+    found = figures.measure(writer, NOW)
+    assert (found.behind, len(found.deliveries)) == (100, 80)
+    assert sum(count for _subject, _cause, count in found.differences) == PULLS + REVIEWS_COMPARED
+    assert sum(count for _kind, _cause, count in found.reasons) == REASONS // REASONS_EVERY
+    for statement in figures.STATEMENTS:
+        _each_call(_name(figures, statement), functools.partial(writer.execute, statement))
+    _each_call("figures.measure", lambda: figures.measure(writer, NOW))
+    first = {
+        totals.COUNTS: ((date(1, 1, 1), "", "", totals.PAGE), "gh_count_pkey"),
+        totals.COMPARED: ((compare.FIRST, totals.PAGE), "gh_compare_pkey"),
+        totals.OPEN_REASONS: (("", 0, totals.PAGE), "gh_sync_reason_open"),
+        totals.STORED: ((), ""),
+        totals.READ: ((), ""),
+    }
+    assert set(first) == set(totals.STATEMENTS)
+    for statement, (params, index) in first.items():
+        _uses(writer, statement, params, *([index] if index else []))
+        _each_call(_name(totals, statement), functools.partial(_fetch, writer, statement, params))
+    with writer.transaction():
+        writer.execute(totals.SNAPSHOT)
+        assert totals.check(_Timed(writer)) == []
+    print(f"gh_total rows: {rows}")
+
+
+CLEARING: dict[str, float] = {}
+"""The clearing of the whole volume under a held snapshot: its steps and their slowest and total time in ms."""
+
+
+def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
+    """The rebuild's own statements: the request, its start, the progress and the end of the clearing; then every step
+    of the clearing of the whole volume, each a transaction of its own, while another transaction holds a REPEATABLE
+    READ snapshot that keeps every deleted row (a backup's export, a long report): forward by key, no batch passes
+    over the rows deleted before."""
+    assert set(rebuild.STATEMENTS) == {
+        *rebuild.CLEAR.values(),
+        rebuild.REQUEST,
+        rebuild.START,
+        rebuild.CLEARED_THROUGH,
+        rebuild.CLEARED,
+    }
+    for statement in (rebuild.START, rebuild.CLEARED):
+        _uses(writer, statement, (NOW,), "gh_position_pkey")
+    _uses(writer, rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW), "gh_position_pkey")
+    for table, statement in rebuild.CLEAR.items():
+        _uses(writer, statement, (0, rebuild.BATCH), f"{table}_pkey")
+    with writer.transaction(force_rollback=True):
+        _each_call("rebuild.REQUEST", lambda: writer.execute(rebuild.REQUEST, (NOW,)).fetchone())
+        _each_call("rebuild.START", lambda: writer.execute(rebuild.START, (NOW,)))
+        _each_call("rebuild.CLEARED_THROUGH", lambda: writer.execute(rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW)))
+        _each_call("rebuild.CLEARED", lambda: writer.execute(rebuild.CLEARED, (NOW,)))
+    writer.execute(rebuild.START, (NOW,))
+    took: list[float] = []
+    with migrated_db.connect(migrated_db.writer_role) as reader:
+        reader.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+        reader.execute("SELECT count(*) FROM hub.gh_comment").fetchone()
+        while True:
+            started = time.perf_counter()
+            with writer.transaction():
+                step = projector.project_one(writer, NOW)
+            took.append(time.perf_counter() - started)
+            assert took[-1] <= BOUND, f"{step} took {took[-1] * 1000:.1f} ms with a held snapshot (ADR-1191)"
+            assert step is not None
+            if step.name == "cleared":
+                break
+        reader.rollback()
+    CLEARING.update(steps=len(took), slowest=max(took) * 1000, total=sum(took) * 1000)
+
+
+REPLAYED = 600
+"""Stored deliveries the replay is measured with: pull request actions and comments of 50 pull requests."""
+PULL_BYTES = 25_000
+COMMENT_BYTES = 12_000
+"""The sizes of a `pull_request` and an `issue_comment` body as GitHub sends them (their repository, accounts and links
+make up most of it); the double's payloads are filled up to these sizes with links of the same kind."""
+
+
+def _sized(payload: dict[str, Any], size: int) -> dict[str, Any]:
+    links: dict[str, str] = {}
+    while len(json.dumps({**payload, "links": links})) < size:
+        links[f"url_{len(links)}"] = f"https://api.github.com/repos/invented-org/mirror/{len(links)}/{'x' * 60}"
+    return {**payload, "links": links}
+
+
+@pytest.mark.timing
+def test_a_rebuild_replays_each_stored_delivery_in_a_step_within_100_ms(writer: psycopg.Connection[Any]) -> None:
+    """Each step of a rebuild - its start, each batch of its clearing, each replayed delivery - is one transaction
+    within 100 ms; the replay's time per stored delivery is printed (hub-call-inventory/F-PR2110.md cites it)."""
+    sent = []
+    for index in range(REPLAYED):
+        number = index % 50 + 1
+        if index % 3:
+            action = gh.pull_request(double(), pull(number, labels=["ci", f"l{index % 7}"]), "labeled", 2000 + index)
+            sent.append(Sent("pull_request", _sized(action, PULL_BYTES)))
+        else:
+            comment = gh.issue_comment(double(), number, "created", 2000 + index, comment=10_000 + index, body="x")
+            sent.append(Sent("issue_comment", _sized(comment, COMMENT_BYTES)))
+    deliver(writer, sent, NOW)
+    with writer.transaction():
+        cli.request_rebuild(writer, NOW)
+    took: dict[str, list[float]] = {}
+    while True:
+        started = time.perf_counter()
+        with writer.transaction():
+            step = projector.project_one(writer, NOW)
+        elapsed = time.perf_counter() - started
+        if step is None:
+            break
+        assert elapsed <= BOUND, f"{step} took {elapsed * 1000:.1f} ms (ADR-1191)"
+        took.setdefault(step.outcome, []).append(elapsed)
+    assert len(took["replayed"]) == REPLAYED
+    replay = took["replayed"]
+    print(
+        f"rebuild: {len(took['rebuild'])} steps of start and clearing, slowest {max(took['rebuild']) * 1000:.1f} ms;"
+        f" {REPLAYED} deliveries replayed, {sum(replay) / REPLAYED * 1000:.2f} ms each on average,"
+        f" slowest {max(replay) * 1000:.1f} ms"
+    )

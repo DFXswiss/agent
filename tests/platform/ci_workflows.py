@@ -311,8 +311,14 @@ SAMPLE_COUNTS = {
 DYNAMIC: dict[str, dict[str, str]] = {}
 
 # Dispatches of one workflow file by another (dispatcher, target, branch): release suites starts the release gate on
-# main after each suite. The release gate starts no workflow (default CI budget, ADR-1065 section 11).
-DISPATCHES = (("platform-release-suites.yml", "platform-release-gate.yml", "main"),)
+# main after each suite; the release automation starts the release source check on the head branch of each release pull
+# request it opens, develop for the one into staging and staging for the one into main (ADR-943, addendum). The release
+# gate starts no workflow (default CI budget, ADR-1065 section 11).
+DISPATCHES = (
+    ("platform-release-suites.yml", "platform-release-gate.yml", "main"),
+    ("auto-release-pr.yaml", "platform-release-source.yml", "develop"),
+    ("auto-release-pr.yaml", "platform-release-source.yml", "staging"),
+)
 
 
 def _cells(main: str, staging: str, develop: str) -> dict[str, str]:
@@ -337,7 +343,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
         **_cells("release PR + CI dispatch", NONE, "schedule + comment + CI run"),
         "digest": "ba0615a5522d7f25",
     },
-    "platform-release-source.yml": {**_cells("PR", "PR", NONE), "digest": "4bed79f870f699be"},
+    "platform-release-source.yml": {**_cells("PR", "PR + CI dispatch", "CI dispatch"), "digest": "059e5365e0e3d83f"},
     "platform-release-suites.yml": {**SUITE, "digest": "48e73ae92d0c4cb4"},
     "platform-runner.yml": {**SUITE, "digest": "75379a67c05c509e"},
     "platform-static.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "828e034239b08d7e"},

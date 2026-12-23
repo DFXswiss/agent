@@ -45,6 +45,7 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
 - kind: schedule, retry-policy, threshold, local-state, policy-check
 - decides: that the feed is read on every hint and at least every 60 s, from the feed's current end at a daemon's first read, and not for 3600 s after a `403`; that an owner's hooks count as live for 180 s after an answer, only while this device holds the key of the epoch the hub names and every event of that answer opened (then the fresh windows of GB-29 grow to 600 s);
   which kept answers an event ends (a `push` all of the repository, a failed or new check event the commit's checks, a successful or running one nothing); and that a `push` or `pull_request` starts the conflict watch's next tick early (the keeper's round until ADR-1316 P9a), at least 15 s after the event (GB-40).
+  Since 2026-12-23 (#2272) a `push` no longer ends the repository's own answer (`GET /repos/{r}`).
 - inputs: the hub's feed answers (`events`, `hooks` with `delivered_at`, `epoch`), the platform key rows of this device, the daemon's clock and memory.
 - hub knows today: every delivery and whose hooks GitHub delivered to; not which owners this device counts as live or what it invalidated.
 - two devices differ: a device without the epoch key or with an older release is never live and keeps the short windows; a device that missed a hint reads up to 60 s later; each daemon has its own liveness, so two devices answer the same checks with different staleness.

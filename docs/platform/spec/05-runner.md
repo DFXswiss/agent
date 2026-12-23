@@ -761,7 +761,7 @@ point 9).
   (`slim.yaml`: purge snapd and listed packages, disable timers, mask `systemd-networkd-wait-online`, GRUB timeout
   0; no automatic package update (HOT-60): `apt-daily`, `apt-daily-upgrade` and `unattended-upgrades` masked,
   `APT::Periodic` set to 0, `unattended-upgrades` and `needrestart` purged); install `tmux`, `nftables`, `acl`; Node LTS from a pinned tarball (sha256 verified); Claude Code
-  **2.1.330** from a pinned npm tarball (`npm install -g <file>` after sha256 check) installed to
+  **2.1.355** from a pinned npm tarball (`npm install -g <file>` after sha256 check) installed to
   `/opt/claude/claude` (real binary path recorded), auto-updater disabled (managed settings env + `DISABLE_AUTOUPDATER`);
   copy `agent_guest` to `/opt/agent-guest/` (root, 0755, files 0644); `/etc/claude-code/managed-settings.json`
   (§4.2); `/opt/agent-guest/mcp.json`; harness static text `/opt/agent-guest/harness/RULES.md`; nftables
@@ -2843,6 +2843,7 @@ Deltas of different subscriptions are not merged.
   (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
+  With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
   base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
@@ -3499,7 +3500,9 @@ Otherwise the runner provisions the direct form:
   (`model.ordered._program_own`, `model.gateways._ordered_entry`), the gateway keeps no token of it and never takes the
   owner's own record in its place, and the session takes the hub's next order.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
-  A start makes the check of production logs (`outside`, ADR-775 §3): the models are not Anthropic's.
+  A start makes no check of production logs: the family `openai` is a permitted provider family like the first
+  program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
+  (`outside`).
 - **Program of the session.**
   Every provisioning keeps the program the session runs, a start or resume as well as a renewal that follows an order
   (`runner.session.agent_program`, migration `20261214074500_session_agent_program`, `model.access.remember`,
@@ -3507,10 +3510,11 @@ Otherwise the runner provisions the direct form:
   The migration gives every session provisioned before it (`model_access` set) the first program: no device offered
   the second program before this release (its attack-suite gate is not passed).
   The read of production logs counts a
-  session as Anthropic only while that column names the first program, whatever its access kind (`loki.reads.
+  session as inside only while that column names a program of a permitted provider family, the first or the second
+  (`provision.LOG_PROGRAMS`, ADR-775 §3 as amended on 2026-12-23), whatever its access kind (`loki.reads.
   task_outside`; NULL - a session not provisioned yet, or a row written without a program - counts as outside); the
-  hub's own check counts a task pinned to another program as outside (`agent_hub.loki.service.
-  OTHER_PROGRAM`).
+  hub's own check counts a task or session pinned to another family as outside (`agent_hub.loki.service.
+  OTHER_PROVIDER`).
   The renewal and the withdrawal take the session's family from that column first, so a session the
   hub no longer lists is withdrawn with its own family's body (`model.gateways.family_of_session`).
 - **Body.**
@@ -3559,8 +3563,8 @@ Otherwise the runner provisions the direct form:
   of the ADR-1027 amendment: the login takes the first program's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
-  `program login --org`, ADR-1882 as amended on 2026-12-21), which the hub sends only to a central executor that holds
-  the organization's credential key ([KONZEPT E-95](../KONZEPT.md#e-95)), as the organization's record under that key
+  `program login --org`, ADR-1882 as amended on 2026-12-21 and 2026-12-23), which the hub sends to a device that holds
+  the organization's credential key (like the organization's `claude.login`), as the organization's record under that key
   (`PUT /v1/device/credentials/{org}/openai_subscription`) -, never in the central
   store; any other body fails
   `upstream_error`.
@@ -3576,6 +3580,9 @@ Otherwise the runner provisions the direct form:
   The platform release (`scripts/release/runner_update.py` `program_login`) keeps it at the pin by the rule of Claude
   Code (`claude_code`): a stripped device (no login browser, rule E-62) without it gets none (`program=absent`), as
   a release never brings back what the strip of ADR-538 removed.
+  The central executor's Linux arm64 host gets the lock's `linux-arm64` build the same way (the golden's musl tarball
+  of `images/versions.json`, kept equal by a test) at the same path, and then announces `login.program`; the macOS
+  package carries that entry in its manifest, but a Mac only ever installs its own build.
   `agent-runner doctor` checks it (`program_login_cli`: missing, not executable or failing `program_login_cli_missing`, but ok `stripped` when it is missing on a device without the login browser; its `--version` against the pin, as `login_cli`), and `hardware_only` names it (`program:codex`) while it is there,
   its link `host/bin/codex` or a build folder `host/codex-*` (the strip removes both, runner-installation.md §7 step 4).
   The runner announces the device feature `login.program` on its live channel (`Agent-Features`, `sync.ws.program_login_ready`) only while it offers the first program's logins too (`login_ready`), its login area handles `program.login` and that command resolves, with the same lookup as the doctor check (`login.relay.resolved`);
@@ -3595,8 +3602,24 @@ Otherwise the runner provisions the direct form:
 ### 10.3 Session environment (allow-list; nothing inherited)
 
 `ANTHROPIC_BASE_URL=http://127.0.0.1:7700/model`, `ANTHROPIC_AUTH_TOKEN=<session token>`, `ANTHROPIC_API_KEY=`
-(empty), `CLAUDE_CODE_MAX_RETRIES=3`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1`,
-`DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
+(empty), `CLAUDE_CODE_MAX_RETRIES=3`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
+`CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` (a request the provider's safety classifiers flag ends with the refusal
+instead of moving the session to another model, ADR-791), `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1` (a model the
+gateway or the provider refuses ends the request instead of Claude Code stepping down to an older model),
+`CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` (no model request for a terminal title, which nothing of the platform reads),
+`DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
+The guest fixes no model ID.
+For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
+`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-5` and
+`claude-sonnet-5-5`; decisions/CLI-355.md decision 9, owner decision of 2026-12-23), for every session of Claude Code:
+a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
+by ID is not touched by them.
+The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a guest with the change
+`CLI-355-default-models`; without the hub's values it refuses the start (`agent_start_failed`, details
+`decision_missing default_models.opus`, or `decisions` without any decisions), never with a model of its own, and it
+requires them first, so also on a VM of an older golden; with them, a guest of an older golden gets none
+(`default_models_unsupported`).
+The guest takes both or none on these accesses and sets nothing when none came.
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
@@ -4326,6 +4349,11 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
 over.
+A widget the owner already solved blocks nothing on any page, so one answer of the check is enough: the automation
+sends the address itself; the browsers stay undisguised (ADR-100 section 4), and one round of the check reads the page and its picture with one
+call (`observe`); a page that cannot be read in a round (it navigates) neither ends the check nor sends a picture,
+the next round looks again; a page that stays unreadable for `page_timeout` ends the login as `unknown_page`
+(`verify_unknown`), as the automation's wait for a page does.
 `mailbox.check {subscription_id}` checks the subscription's own mailbox.
 Hermetic tests only (login-CLI double
 + auth-page double + mail double); live tests of logins are forbidden.
@@ -5018,7 +5046,8 @@ Pipeline for every `request_operation`:
     still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository;
     `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`.
     GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository.
-    In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`).
+    In a VM of the session `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit.
+    `agent a38 run` takes that checkout in the test VM of `test.run` (`docs/a38.md`).
     No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle
 - Type: `github.get_pull_request`
   - Steps: brief by default (HOT-52): one GraphQL query (`query BriefPull`, on the `graphql` budget, ADR-1052 section 2) for the pull request and the state of its head's check runs and statuses, asked again after 1 s and 2 s while `mergeable` is unknown;
@@ -5161,9 +5190,11 @@ Before that the budget scheduler of [ADR-798](../adr/798-github-limit-never-hold
 its lane: writes always (and every further request of a step that sent a write to a repository or a GraphQL mutation;
 not the mint of an App token), background work (the conflict watch, outcome reads, the auto-merge facts of the watch's rounds) only above 30 % of the quota owner's budget, reads
 only above 5 % and, below 50 % while the budget would not last to the reset at its pace, only within their session's
-even part of the window (a session's own reads; neither background work for it nor its writes are counted); a held request
+even part of the window (a session's own reads; neither background work for it nor its writes are counted) - while the
+hub's view names the floor of the fair share (`floors.fair`, ADR-1051 addendum of 2026-12-23), only below that floor,
+above which the reads' own demand until the reset is covered; a held request
 is a retryable `rate_limited` failure until its next check, never past the reset - for the fair share until the budget
-is on pace again, below a floor of the hub's view at most until that view runs out, below the daemon's own floor at
+is on pace again (below the hub's `fair` floor at most until the view that named it runs out), below a floor of the hub's view at most until that view runs out, below the daemon's own floor at
 most `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`, ADR-1051 addenda of 2026-12-21 and 2026-12-22), when the
 scheduler admits it or holds it again - (held or waited by the pipeline, §12 step 3).
 The repository and the checks of a commit named by its SHA are answered from
@@ -5175,6 +5206,7 @@ of the kept answers is the token's digest, for a GitHub App's installation token
 repository and the permission set every token of that key shares (ADR-809 section 1) - for the reads of every
 operation type the one permission set of the read token, so they share one key per installation and repository
 (ADR-1052 section 1).
+Since 2026-12-23 (#2272) a write of content (`quota.CONTENT_WRITES`) leaves the repository's own answer kept, every other write of the daemon to the repository still ends it, and the answer of an empty repository (`size` no int above 0) is never answered from the kept answer, a GitHub App's neither.
 The conflict watch's rounds (`github_pr_watch`) read their pull requests and the tips of their branches with one GraphQL query
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
@@ -5188,6 +5220,7 @@ waits for the checks of its commit; while the feed names a hook of the repositor
 event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
 10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
 event starts the next tick of `github_pr_watch` (every `events.TICK_S`, 120 s) early (at least 15 s after the last).
+Since 2026-12-23 (#2272) a `push` ends every kept answer of the repository except its own answer (`GET /repos/{r}`), which an event about the repository's settings (`events.SETTINGS_EVENTS`) ends.
 `github.get_checks` with
 `wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the
 fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
@@ -5359,9 +5392,11 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   `limit` 1–1000 (default 100), `direction` `backward` (default) or `forward`, `step` 1–3600; `params_invalid` with a
   pointer to every field concerned.
 - **Which model** (`loki.access`, pre-check and again at the execution): only a session whose recorded model access
-  (`runner.session.model_access`) is one of the owner's Anthropic accesses (`api_key`, `subscription`;
-  `model.provision.CREDENTIAL_KINDS`); the platform access or an unknown one is `rights_denied` ("Production logs may
-  only be read by sessions that run on an Anthropic model ..."); and only while every session of the task that has not
+  (`runner.session.model_access`) is one of the owner's own accesses (`api_key`, `subscription`;
+  `loki.access.PERMITTED_ACCESS`) of a program of a permitted provider family (`provision.LOG_PROVIDERS`: the first and
+  the second program's, ADR-775 §3 as amended on 2026-12-23); the platform access or an unknown one is `rights_denied`
+  ("Production logs may only be read by sessions that run on an own model access of the first or the second agent
+  program ..."); and only while every session of the task that has not
   ended (`stopped`, `failed`) is on such an access too, else `rights_denied` (`loki.reads.task_outside`); a session in
   state `resuming` counts as outside whatever its `model_access`.
 - **Logs kept** (`loki.reads.task_read`, `model.ordered.outside`): once a `loki.query` of a task is executing or

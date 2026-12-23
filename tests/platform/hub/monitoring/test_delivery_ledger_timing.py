@@ -7,10 +7,14 @@ hour); 50 compared hooks; on the measured hook 250 000 open `signature` gaps (th
 one a second), 2 000 open `failed` gaps whose deliveries are stored and 2 000 open `unstored` gaps; on each of the 49
 other hooks 2 000 open
 `failed` gaps (98 000 open gaps a statement that read every hook's open gaps would meet); and 500 000 closed gaps of
-every hook. Each route call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole stack
-(`Timer` of the auto-fix timing test); each statement by the wall clock around it, in its own transaction, as the job
-runs it. Every one of the `CALLS` measured calls stays below 100 ms; the 99th percentile and the median are printed as
-an aid for reports. Before the measurement each gap statement's plan is asserted
+every hook. The route's test adds the mirror's volume of ADR-2032 S3a (`tests/platform/hub/ghmirror/test_timing.py`:
+a year of counts, 300 000 reasons of which 30 000 open, 1 000 000 differing results of the comparison and their running
+totals), since the route reads the mirror's figures while the switch `github_mirror` is on - from the running totals,
+never by counting those rows -, and asserts the plan of each of its statements.
+Each route call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole stack (`Timer` of the
+auto-fix timing test); each statement by the wall clock around it, in its own transaction, as the job runs it.
+Every one of the `CALLS` measured calls stays below 100 ms; the 99th percentile and the median are printed as an aid
+for reports. Before the measurement each gap statement's plan is asserted
 (`test_every_gap_statement_reads_only_the_hook_s_own_rows`): every scan of `hub.gh_delivery_gap` is an index scan of
 the named index with a condition on `hook` (or on the primary key `id` of a row found so), never a sequential scan, so
 its cost does not grow with the other hooks' gaps; `close_stored` reads `hub.github_delivery_raw` by a range of its
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 import gc
 import itertools
+import re
 import time
 import uuid
 from collections.abc import Callable, Iterator
@@ -31,9 +36,12 @@ import psycopg
 import pytest
 
 from agent_hub.deliveryledger import ledger, listing, store
+from agent_hub.ghmirror import figures as mirror_figures
+from agent_hub.ghmirror import totals
 from agent_hub.http import limits
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.ghmirror import test_timing as mirror_timing
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.quiet import quiet
@@ -129,19 +137,56 @@ def _report(measured: dict[str, list[float]]) -> None:
     assert not any(over.values()), {name: found for name, found in over.items() if found}
 
 
+def _route_plans(connection: Any) -> None:
+    """The plan of every statement of the route but `NEWEST_GAPS` (asserted by
+    `test_every_gap_statement_reads_only_the_hook_s_own_rows`), printed and asserted: the hooks' rows (`HEALTH`, one row
+    per compared hook, at most `store.MAX_HOOKS`, which the planner may read whole), the newest stored delivery by the
+    primary key, and the mirror's figures (ADR-2032 S3a): its position by the keys of `gh_position` and of the stored
+    deliveries, and the running totals of `hub.gh_total` (at most `totals.ROWS_MAX` rows, which the planner may read
+    whole) - no row of `hub.gh_count`, `hub.gh_compare` or `hub.gh_sync_reason`, whatever they hold."""
+    plans = {
+        "store.HEALTH": mirror_timing._plan(connection, store.HEALTH, (store.MAX_HOOKS,)),
+        "store.NEWEST_DELIVERY": mirror_timing._plan(connection, store.NEWEST_DELIVERY, ()),
+        "figures.POSITION": mirror_timing._plan(connection, mirror_figures.POSITION, ()),
+        "figures.TOTALS": mirror_timing._plan(connection, mirror_figures.TOTALS, ()),
+    }
+    for name, plan in plans.items():
+        print("plan", name, plan)
+    assert set(mirror_figures.STATEMENTS) == {mirror_figures.POSITION, mirror_figures.TOTALS}
+    assert "gh_hook_health" in plans["store.HEALTH"]
+    assert "Limit" in plans["store.HEALTH"]
+    mirror_timing._uses(connection, store.NEWEST_DELIVERY, (), "github_delivery_raw_pkey")
+    mirror_timing._uses(connection, mirror_figures.POSITION, (), "gh_position_pkey", "github_delivery_raw_pkey")
+    mirror_timing._uses(connection, mirror_figures.TOTALS, ())
+    assert re.findall(r" on (\w+)", plans["figures.TOTALS"]) == ["gh_total"]
+    assert mirror_timing._bounded_rows(connection) <= totals.ROWS_MAX
+
+
 @pytest.mark.timing
 def test_the_operator_route_stays_below_100_ms(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """With the switch `github_mirror` on (the test hub's state) the route also reads the mirror's figures at the volume
+    of the mirror's own timing test (`tests/platform/hub/ghmirror/test_timing.py`), beside the ledger's volume."""
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limit of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     _seed(watch, owner)
-    quiet(migrated_db, *SEEDED)
+    mirror_timing._seed(owner, raw=False)
+    quiet(migrated_db, *SEEDED, *mirror_timing.SEEDED)
+    with watch.hub.app.state.hub.pool.connection() as connection:
+        _route_plans(connection)
     browser = admin(watch).browser
     body = ok(browser.get("/v1/platform/github-mirror"))
     assert len(body["hooks"]) == HOOKS
     assert len(body["gaps"]) == store.MAX_GAPS
     assert body["truncated"]
+    mirror = body["mirror"]
+    assert mirror["behind"] == RAW - (mirror_timing.RAW - 100)
+    assert (len(mirror["deliveries"]), mirror["deliveries_truncated"]) == (80, False)
+    assert sum(item["count"] for item in mirror["differences"]) == (
+        mirror_timing.PULLS + mirror_timing.REVIEWS_COMPARED
+    )
+    assert sum(item["count"] for item in mirror["reasons"]) == mirror_timing.REASONS // mirror_timing.REASONS_EVERY
     timer = Timer(watch.hub.app.middleware_stack)
     monkeypatch.setattr(watch.hub.app, "middleware_stack", timer)
 

@@ -420,12 +420,20 @@
     "github_hook_kinds": {
       "environments": {
         "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "github_write_echo": {
+      "environments": {
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": true
       }
     },
-    "github_write_echo": {
+    "github_mirror": {
       "environments": {
         "dev": true,
         "stg": false,
@@ -439,6 +447,54 @@
         "stg": false,
         "prd": false,
         "local": true
+      }
+    },
+    "hub_pull_facts": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "rounds_from_hub": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "pull_records": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "task_todos": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "finding_classes": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "records_decide": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
       }
     }
   }

@@ -1951,6 +1951,54 @@ What it settled:
   Section 6 puts the completion of fields, operators, values and functions on the task overview; the header search jumps, and a query is completed and changed in the query field it is led to.
 - **Design acceptance.** [design-acceptance/WM-11b](../design-acceptance/WM-11b/README.md).
 
+**Built by the package WM-25a** (pull request #2181; the first part of WM-25, the statements of the Context table it
+turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; invariant 7).
+
+- **The table's ranges are the hub's.**
+  While `work_management` is on, the ranges of the task table over the number, the creation and the last activity -
+  in every mode of the task overview, which applies the table's filters to the list as well - are clauses of the
+  query's hub part (`hubRangeClauses`, `withTableQuery` of `web/src/core/tasks/table.ts`), joined with the hub part of
+  the query field under one `AND`; the list and the counters send them with the reader's zone (`tz`, which every list
+  request names while the switch is on), so the hub evaluates a day range for the reader's day (invariant 15) and the
+  counters count it.
+  The browser applies them no more (`OverviewScreen.tsx`, `TableView.tsx`); a range with a problem narrows nothing at
+  the hub either (`checkRange`).
+  A day range (creation, last activity) goes to the hub only while the zone the requests name is the browser's own
+  (`ownZone` of `web/src/core/work/zone.ts`): the zone it reports has the hub's form and the hub has not refused it.
+  A browser that reports another form (`CET`: `browserZone` names UTC) or a zone the hub refused would get the hub's
+  day of another zone than the times the table shows, so its day ranges stay the browser's, by the day of its own
+  clock, exactly as with the switch off, and only the number range goes to the hub (`hubRangeMode`, mode `numbers`);
+  a refusal is told to the page (`onRefused`), which then reads the list and the counters again without the day
+  clauses.
+  The counters then do not narrow by a day range, as before this package for every range the browser applies.
+  While a day range goes to the hub, its days are the ones the hub takes, of the years 1900 to 2999
+  (`agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`; `isDay` of `web/src/core/work/days.ts`): a day outside them - also a
+  partly typed year such as `0202` - is a problem of its bound (`min` or `max`), marked at the input, sent as no clause
+  and refused when a view is saved (`range_invalid`), so the hub never refuses the list or the counters for a bound the
+  browser took; a view or a link that carries such a bound opens with its rows and the marked problem.
+  The number takes what the hub's query takes as well (a safe integer of 1 or more within `NUMBER_MAX`).
+  A query field at the bounds of a hub tree (8192 characters, 8 levels, 50 clauses) that the ranges would push past
+  them is sent alone, and the ranges then stay the browser's over the loaded rows (`hubRangesFit`); the bounds are
+  measured on the tree the list and the counters send, with the clause of "only open tasks" the list key adds.
+  A range over a sealed value - a date or integer custom field - stays the browser's (D-906-11).
+  Off, every range filters the loaded rows as before and takes any calendar day (invariant 11); so does a day range the
+  browser keeps.
+- **The sorts are not sent yet.**
+  Invariant 7 makes a sort over a value the hub holds the hub's, and the hub's order of a query part exists (WM-10);
+  no index serves it, so every page reads and sorts every task of the workgroup (about 190 ms at 100,000 tasks in a
+  state of the measurement that #2186 corrected, so an upper bound; hub-call-inventory `V16`), and the order by a time
+  sorts by `date_trunc('milliseconds', …)`, which PostgreSQL cannot index.
+  So the table keeps its sorts (three descending hub orders, the rest over the loaded rows) until a hub package
+  repairs the order; this is the open part of WM-25 with the group counts (§5a), the new fields' columns, groups,
+  history entries and import columns, and the agent tool's list.
+- **No hub call is added or changed**; the ranges were measured through the served hub (hub-call-inventory `V16`):
+  eleven kinds of range at 100,000 tasks in a workgroup on develop's indexes, and the list answers within 100 ms in
+  every cell, the slowest request 41.3 ms; the counters with the same ranges at most 88.4 ms.
+  The counters of the plain overview already pass 100 ms in single requests at 100,000 tasks (117.3 ms, V67), and this
+  package sends the counters with a range's conditions on each change of a range, more requests of a kind at the
+  bound; their repair, counts the hub keeps as tasks change, is a hub change of its own.
+- **Design acceptance.** [design-acceptance/WM-25a](../design-acceptance/WM-25a/README.md).
+
 ### 7. Reports and dashboards
 
 **Decision.**
@@ -3761,6 +3809,25 @@ reused element of the web client a file of the package imports it and uses it be
 - Reused: the rule that hides a page of work management of the organization, `topicsHidden` (`web/src/ui/screens/topics/nav.ts:11`)
   - For: the two entries, hidden while the switch is off and for a reader without the organization's scope (invariant 16)
 - Added: `nav` (`web/src/ui/screens/work-config/nav.ts:9`), `routes` (`web/src/ui/screens/work-config/routes.tsx:14`), the texts of the area workconfig, from `not-open` on (`web/src/core/i18n/lazy/workconfig.en.json:2`, `web/src/core/i18n/lazy/workconfig.de.json:2`) and `page.issue-types` (`web/src/core/i18n/catalog/shell.en.json:57`)
+
+**Reused and added by WM-25a** (pull request #2181; places as on its branch).
+
+- Reused: the table's filters `ColumnFilter` and `RangeFilter` (`web/src/core/tasks/table.ts:123`, `:130`) and the columns the hub filters already `HUB_COLUMNS` (`web/src/core/tasks/table.ts:55`)
+- Changed: the check of a range `checkRange` (`web/src/core/tasks/table.ts:183`) takes the mode of the page: a day of a range the hub evaluates is one of the hub's years, `isDay` (`web/src/core/work/days.ts:16`)
+- Changed: the saving of a view `namedBody` (`web/src/core/tasks/views.ts:418`) checks with the mode of the person, `rangeMode` (`web/src/core/tasks/views.ts:46`) with the switch `workManagementOn` (`web/src/core/work/features.ts:33`)
+  - For: which ranges have a bound the hub takes, so a range with a problem narrows nothing there either and the hub never refuses a bound the browser took
+- Changed: the zones the hub refused, `markRefused` (`web/src/core/work/zone.ts:55`), now tell the page; added `onRefused`, `refusedCount` and `ownZone` (`web/src/core/work/zone.ts:63`, `:71`, `:78`) and the hook `useRangeMode` (`web/src/ui/screens/tasks/useRangeMode.ts:13`), a module of the lazy table screens so the table's core stays out of the initial chunk
+  - For: a day range sent only while the requests name the browser's own zone, and read again without it once the hub refused the zone
+- Reused: the query of the task overview `useQuery` (`web/src/ui/screens/tasks/useQuery.ts:39`) with its hub part, the list key `withQuery` (`web/src/core/tasks/filters.ts:73`) and the hub's parameter of a key `hubQueryOf` with `OPEN` (`web/src/core/tasks/filters.ts:213`, `:63`)
+  - For: the ranges joined with the query field's hub part into the one key of the list and of the counters, measured as sent
+- Reused: the list `listTarget` (`web/src/core/tasks/list.ts:59`), the counters `countsTarget` (`web/src/core/tasks/counts.ts:82`), the reader's zone `readWithZone` (`web/src/core/work/zone.ts:102`) and the switch `workManagementOn` (`web/src/core/work/features.ts:33`)
+  - For: the ranges sent with the list's own order and the reader's zone while the switch is on, no target of its own
+- Added: `HUB_RANGE_FIELDS`, `hubRange`, `HubRangeMode`, `hubRangeMode`, `toHub`, `hubRangeClauses` and `withTableQuery` (`web/src/core/tasks/table.ts:329`, `:336`, `:341`, `:344`, `:348`, `:357`, `:380`)
+- Added: `TREE_TEXT_MAX`, `TREE_DEPTH_MAX`, `TREE_LEAVES_MAX`, `measure`, `joined`, `hubRangesFit` and `leftToHub` (`web/src/core/tasks/table.ts:390`, `:391`, `:392`, `:395`, `:412`, `:435`, `:449`)
+  - For: the ranges sent only within the bounds of a hub tree, else kept in the browser, the day ranges only in the browser's own zone, and a range of a day the hub does not take narrowing nothing
+- Changed: `OverviewScreen` (`web/src/ui/screens/tasks/OverviewScreen.tsx:258`), the mode of its ranges, its list key, whether the ranges are sent with "only open tasks" counted and the browser's filters (lines 392, 395, 398 and 405 of the file)
+- Changed: `TableView` (`web/src/ui/screens/tasks/TableView.tsx:1023`), its browser's filters (lines 1040 to 1056) and the mark of a range (lines 606 and 721)
+  - For: a range the hub applies is filtered in the browser no more
 
 **Reused and added by WM-19b** (pull request #2182; places as on its branch).
 

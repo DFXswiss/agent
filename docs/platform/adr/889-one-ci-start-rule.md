@@ -179,7 +179,7 @@ release source check `platform-release-source.yml` and the release step `auto-re
 without the label `ci` and take a runner for a few seconds there (medians 6 s, 28 s, 7 s, 28 s above).
 They are not CI
 in the sense of rule 1: they build, lint and test nothing, start no service, container or browser, and start no other
-workflow; they carry the lifecycle of a pull request (its draft and ready state, its review gate, the release branches),
+workflow but the one start named at the end of this paragraph; they carry the lifecycle of a pull request (its draft and ready state, its review gate, the release branches),
 which has to work on a draft too.
 The exemption is closed: only the workflows of the list `CONTROL` of
 `tests/platform/test_ci_start_rule.py` have it, and that test pins their triggers and their jobs (runner, steps,
@@ -188,6 +188,7 @@ A
 new control workflow needs the owner's decision and an entry there.
 A job that builds or tests anything is light or
 heavy and follows rules 1 to 5.
+One control workflow starts another since the addendum of [ADR-943](943-release-pull-request-within-seconds.md): the release step dispatches the release source check of each release pull request it opens, and nothing else (`SOURCE_DISPATCH` of the same test).
 
 **No deadlock of the lifecycle.**
 `platform-pr-check` is the required workflow of `.github/pr-guard.json`.

@@ -266,6 +266,8 @@ report of the device of the hosted orchestrator, which sends higher counters alo
 record with the same bot set the state back to `unchecked`. The read `read.me.telegram` comes from INDEX.json."""
 # ADR-477 section 7 (contracts/changes/ADR-477.md): the operator adds a market price of the USD equivalent.
 ADR477_AUDIT = "consumption.price_added"
+# ADR-2032 S3a (contracts/changes/ADR-2032-S3a.md): the operator asks the projector to rebuild the GitHub mirror.
+ADR2032_S3A_AUDIT = "ghmirror.rebuild"
 # ADR-608: a linked pull request's new conflict, the session told of it, the session started for it.
 ADR608_AUDIT = "pr.conflict"
 # ADR-078 (contracts/changes/KOR-47.md): defaults, primary mark and the task's identity; the reads come from INDEX.json.
@@ -459,6 +461,9 @@ SPEC_EVENT_MATRIX = [
     ("board.profile", "org", "user", "org_admin"),
     # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saves a rule (D-906-2)
     ("rule.profile", "org", "user", "org_admin"),
+    # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md): any member writes, a reader takes it
+    # only from an author who may open the record
+    ("subscription.address", "org", "user", "org_member"),
     # ADR-906 section 4 (contracts/changes/WM-07.md): planning is every member's (D-906-2)
     ("sprint.profile", "org", "user", "org_member"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
@@ -536,6 +541,7 @@ SPEC_EVENT_KINDS = (
     " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
     " rule.profile"  # ADR-906 section 8 (contracts/changes/WM-14.md)
+    " subscription.address"  # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md)
 )
 
 
