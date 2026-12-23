@@ -4601,6 +4601,7 @@
    "/properties/rotated/maxItems": "answer"
   },
   "contracts/api/platform-github-hooks.response.json": {
+   "/properties/hooks/items/properties/app_id/maximum": "integer",
    "/properties/hooks/maxItems": "page"
   },
   "contracts/audit/github_hook.create.json": {
