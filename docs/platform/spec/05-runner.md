@@ -5179,6 +5179,9 @@ Pipeline for every `request_operation`:
     registration (check H3e on `ready_target`) and its own writer marks the draft ready; without the hub's acceptance
     (`checked.ready_target`, a hub below `limits.api` 9) `rights_denied` with `ready_rule=hub_outdated` and the log
     line `runner.github ready_refused`, checked right after the first read, before any write
+    → with the hub's `pull_page` answer kept with the checks (pull request #2279), the `body` sent has the page address first, then exactly one blank line, every leading copy of it and every leading blank line taken off (`pull_page.put_first`);
+    `github.create_pull_request` then writes the created pull request's text a second time with the address first (`pulls.page_line`, `PATCH /repos/{r}/pulls/{n} {body}`, nothing when it is first already);
+    a refusal of that write is logged as `runner.github page_line ... outcome=refused:<kind>` and the creation's result stands; without the answer both write the text as before
 - Type: Ready chokepoint of the GitHub client (ADR-1298, `ready_shapes`, `client.ReadyRefused`)
   - Steps: before every write request, after the name rule: a GraphQL `query` that names `markPullRequestReadyForReview` (any case, any whitespace inside, aliased or beside other mutations), any write to the list of pull requests without `draft: true` and any other write to a path of pull requests with `draft` other than `true`
     (a path of pull requests: one whose normalised reading of its percent escapes is as a whole `/repos/{o}/{r}/pulls[/{n}]` or `/repositories/{id}/pulls[/{n}]`, any case, with `/api/v3` or no prefix, `ready_shapes.pull_routes`; a path still escaped counts as a create)
