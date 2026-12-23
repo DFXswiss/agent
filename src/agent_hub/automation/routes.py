@@ -9,6 +9,7 @@ served_routes`), so each path is answered like an unknown one.
 | `GET /v1/orgs/{org}/rules/{rule}` | `org:member` | → `{rule}` |
 | `PUT /v1/orgs/{org}/rules/{rule}` | `org:admin` (write) | a whole rule, `expected_version` optional → `{rule}` |
 | `POST /v1/orgs/{org}/rules/{rule}/archive` | `org:admin` (write) | `{}` → `{rule}` |
+| `POST /v1/orgs/{org}/rules/{rule}/switch` | `org:admin` (write) | `{enabled, expected_version}` → `{rule}` |
 | `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup&before&limit` | `org:member` | → `{runs, next_before}` |
 | `GET /v1/tasks/{task}/rule-runs?before&limit` | `task:read` | → `{runs, next_before}` |
 | `GET /v1/tasks/{task}/offers?before&limit` | `task:read` | → `{offers, next_before}` |
@@ -60,6 +61,14 @@ class RuleRequest(Strict):
     # the version the caller read (0: a new rule), as the workflows and boards take it; absent: no check (module
     # docstring of `agent_hub.automation.store`, "The version")
     expected_version: StrictInt | None = Field(default=None, ge=0, le=VERSION_MAX)
+
+
+class SwitchRequest(Strict):
+    """Body of `POST /v1/orgs/{org}/rules/{rule}/switch`: the switch alone, under the version the caller read
+    (required: no client of before the route sends it)."""
+
+    enabled: bool
+    expected_version: StrictInt = Field(ge=1, le=VERSION_MAX)
 
 
 class AnswerRequest(Strict):
@@ -184,6 +193,22 @@ async def archive_rule(
     context: Context, principal: CurrentPrincipal, org: str, rule: str, _body: Empty
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_write, context, store.archive_rule, _user(principal), path_id(org), path_id(rule))
+
+
+@router.post("/v1/orgs/{org}/rules/{rule}/switch", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
+async def switch_rule(
+    context: Context, principal: CurrentPrincipal, org: str, rule: str, body: SwitchRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _write,
+        context,
+        store.switch_rule,
+        _user(principal),
+        path_id(org),
+        path_id(rule),
+        enabled=body.enabled,
+        expected_version=body.expected_version,
+    )
 
 
 @router.get(

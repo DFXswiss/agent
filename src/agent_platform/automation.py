@@ -1,5 +1,6 @@
 """Automation rules in the agent tool (ADR-906 section 8; work package WM-14): `automation catalog`, `automation list`,
-`automation show`, `automation save`, `automation archive`, `automation runs`, and on a task `task rule-runs`,
+`automation show`, `automation save`, `automation switch`, `automation archive`, `automation runs`, and on a task
+`task rule-runs`,
 `task offers` and `task offer-answer`.
 
 Every command belongs to work management and asks the hub's switch first (`agent_platform.work`). The hub holds a
@@ -18,6 +19,9 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
   run. `--expected-version` names the version you read (`automation show`): a save over a newer one is the hub's
   `version_conflict` (409, `detail.expected` the stored version) and writes nothing; without it the tool sends 0 for
   a new rule and the version it reads right before the save for `--rule`.
+- **`automation switch`** switches a rule `--on` or `--off` alone (`POST …/switch`): nothing else of the rule is sent
+  or checked again, so a rule naming a person who is no longer a member is switched like any other, and the rule keeps
+  its saver. `--expected-version` as for a save; without it the version read right before the switch.
 - **`automation archive`** archives a rule; it runs no more.
 - **`automation runs`** the runs of a rule on the tasks of one workgroup you read (`--workgroup`), newest first;
   **`task rule-runs`** those on a task.
@@ -254,6 +258,21 @@ def rule_save(
     return {"org_id": org, "rule": named(found, profiles(account, org))}
 
 
+def rule_switch(
+    account: Account, org: str, rule: str, *, enabled: bool, expected_version: int | None = None
+) -> dict[str, Any]:
+    """`automation switch` (module docstring): the rule's switch alone, under the version given or read right before
+    the switch; nothing else of the rule is sent, so a rule naming a person who left is switched like any other."""
+    if expected_version is not None and not 1 <= expected_version <= VERSION_MAX:
+        raise invalid("expected_version")
+    ref = uuid_argument(rule)
+    if expected_version is None:
+        expected_version = _version(account, org, ref)
+    body = {"enabled": enabled, "expected_version": expected_version}
+    found = _object(account.call("POST", _path(org, "rules", segment(ref), "switch"), body).get("rule"))
+    return {"org_id": org, "rule": named(found, profiles(account, org))}
+
+
 def rule_archive(account: Account, org: str, rule: str) -> dict[str, Any]:
     found = account.call("POST", _path(org, "rules", segment(uuid_argument(rule)), "archive"), {})
     return {"org_id": org, "rule": named(_object(_object(found).get("rule")), profiles(account, org))}
@@ -391,6 +410,28 @@ def register(tree: Tree) -> None:
         type=int,
         help="the version of the rule you read (automation show); a newer one refuses the save (version_conflict);"
         " without it the version read right before the save",
+    )
+    sub = _command(
+        tree,
+        group,
+        "switch",
+        lambda account, args, _context: rule_switch(
+            account, args.org, args.rule, enabled=args.state == "on", expected_version=args.expected_version
+        ),
+        "switch a rule on or off alone (an admin); its people are not checked again",
+        writes=True,
+        example="agent-platform automation switch --org <org_id> --rule <rule_id> --state off",
+        words="automation switch rule regel einschalten ausschalten on off",
+        then="agent-platform automation show --org <org_id> --rule <rule_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--rule", required=True)
+    sub.add_argument("--state", required=True, choices=("on", "off"))
+    sub.add_argument(
+        "--expected-version",
+        type=int,
+        help="the version of the rule you read (automation show); a newer one refuses the switch (version_conflict);"
+        " without it the version read right before the switch",
     )
     sub = _command(
         tree,

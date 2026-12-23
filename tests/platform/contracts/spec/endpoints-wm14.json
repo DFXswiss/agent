@@ -51,6 +51,14 @@
       "section": "4.6"
     },
     {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/rules/{rule}/switch",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
       "method": "GET",
       "path": "/v1/orgs/{org}/rules/{rule}/runs",
       "rights": [

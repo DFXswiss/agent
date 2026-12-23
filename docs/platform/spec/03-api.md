@@ -2915,6 +2915,11 @@ The contracts are `contracts/changes/WM-14.md`.
 - Endpoint: `POST /v1/orgs/{org}/rules/{rule}/archive`
   - Right: org:admin (write)
   - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing
+- Endpoint: `POST /v1/orgs/{org}/rules/{rule}/switch`
+  - Right: org:admin (write)
+  - Body / response: `{enabled, expected_version}` → `{rule}`: the rule's switch alone, under the version the caller read (required, 1 to 2147483647); another stored version is `409 version_conflict` with `detail.expected`, an archived rule `409 conflict` `state`, an unknown one `404`, and nothing is written; the switch as it stands changes nothing and keeps the version.
+    A change counts `version`, starts the rule on later events only (as a save) and keeps `saved_by`, whose rights the rule acts with; audit row `rule.switch` `{state, version}`.
+    Nothing else of the rule is checked again, its people neither, so a rule naming a person who is no longer a member is switched off and on; switched on, it runs as the job runs it: a notice to that person reaches nobody, an assignment to that person is refused at its action (the run `skipped`), a condition whose actor is that person matches no later change
 - Endpoint: `GET /v1/orgs/{org}/rules/{rule}/runs`
   - Right: org:member
   - Body / response: `?workgroup=&before=&limit=` → `{runs:[automation_run], next_before}`: the runs of the rule on the tasks of one workgroup of the organization the caller reads as a member (`workgroup` required; another one `404` like an unknown one), newest first.

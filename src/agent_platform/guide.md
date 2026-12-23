@@ -820,6 +820,8 @@ A save replaces the version it names (`--expected-version`, the one `automation 
 read right before the save): a rule saved since is refused with hub_refused/version_conflict and nothing is written;
 read it again.
 `topic types --offer` takes `--expected-version` the same way.
+`automation switch --state on|off` changes the switch alone and checks no person the rule names again, so a rule that
+names a person who left the organization is switched like any other; the rule keeps the admin who saved it last.
 
 ```sh
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
@@ -829,6 +831,7 @@ agent-platform automation list --org <org_id> --topic <topic_id>   # --archived:
 agent-platform automation show --org <org_id> --rule <rule_id>
 agent-platform automation save --org <org_id> --rule <rule_id> --expected-version 2 --trigger task_created --action '{"kind":"offer"}'   # the version show answered
 agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks
+agent-platform automation switch --org <org_id> --rule <rule_id> --state off   # the switch alone; also a rule naming a person who left
 agent-platform automation archive --org <org_id> --rule <rule_id>
 agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
 agent-platform task offers --task SEC-12                      # the offers to start an agent on a task

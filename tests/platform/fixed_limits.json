@@ -5341,6 +5341,10 @@
    "/properties/rule/maximum": "integer"
   },
   "contracts/api/org-rule-put.request.json": {
+   "/properties/actions/maxItems": "answer",
+   "/properties/expected_version/maximum": "integer"
+  },
+  "contracts/api/org-rule-switch.request.json": {
    "/properties/expected_version/maximum": "integer"
   },
   "contracts/api/org-rule-runs.response.json": {
@@ -5357,6 +5361,9 @@
   },
   "contracts/audit/rule.put.json": {
    "/properties/actions/maximum": "answer",
+   "/properties/version/maximum": "integer"
+  },
+  "contracts/audit/rule.switch.json": {
    "/properties/version/maximum": "integer"
   },
   "contracts/api/org-device-operator-root.response.json": {

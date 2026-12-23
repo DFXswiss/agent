@@ -2131,6 +2131,10 @@ What it settled beyond the decision above:
   A save names the rule's `version` it read (`expected_version`, 0 for a new rule, as the workflows and boards do), and
   another stored version is `409 version_conflict` with the stored one and writes nothing; a save without it is taken
   as before, for the clients of before the version (amendment of the hub follow-up of WM-14a, `contracts/changes/work-put-versions.md`).
+  `POST /v1/orgs/{org}/rules/{rule}/switch` switches a rule alone under its version (required there): it keeps the
+  saver and checks no person of the rule again, so a rule naming a person who left can be switched off; switched on,
+  such a rule runs as the job runs it (a notice to that person reaches nobody, an assignment to that person skips the
+  run, a condition whose actor is that person matches nothing).
   At every run the hub asks the saver's rights as they are then: an admin of the organization, read access to the
   task's workgroup as a member (else `no_access`, the condition not judged), write access for an action (an archived
   workgroup is read only).

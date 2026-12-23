@@ -17,5 +17,12 @@ without the check, as before.
 The web pages of #2182 and #2241 and an agent tool of before this change send none, and a rolling deploy runs the
 previous hub code beside the new one; the agent tool of this change sends it on both routes.
 A later change may make it required once every client sends it.
+
+A route of its own switches a rule: `POST /v1/orgs/{org}/rules/{rule}/switch` (`api/org-rule-switch.request.json`,
+`api/org-rule-switch.response.json`, `INDEX.json`), `{enabled, expected_version}` → `{rule}`, the version required (no
+client of before sends it).
+It changes the state alone under the version check, counts the version, keeps the saver and checks no person of the
+rule again, so a rule naming a person who left the organization can be switched off; its audit row is `rule.switch`
+(`audit/rule.switch.json`, `enums/audit-actions.json`).
 An older client reads the answer's `version` as an unknown field it ignores; the web client's reads of the topic's
 types take only the fields they know.

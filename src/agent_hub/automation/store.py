@@ -21,6 +21,10 @@ does not count it, but an archived rule is never saved again. A save without `ex
 web pages and the agent tool of before this rule, during a rolling deploy and until the pages send it, keep their
 behaviour.
 
+**The switch** (`POST /v1/orgs/{org}/rules/{rule}/switch`, `switch_rule`) changes the state alone under the version
+the caller read (required there): it counts the version like a save, but re-checks nothing of the rule and keeps its
+`saved_by`, so a rule naming a person who is no longer a member is switched like any other.
+
 **Runs** (`hub.automation_run`) are listed newest first, per workgroup the reader reads as a member (invariant 2):
 neither a page nor its cursor tells of a run on a task of another workgroup.
 
@@ -28,7 +32,8 @@ neither a page nor its cursor tells of a run on a task of another workgroup.
 (`403 forbidden` for anybody else; an offer made to nobody, whoever may write the task), `taken` - the person starts
 the agent the way every agent is started, with a prompt - or `dismissed`.
 
-Every stored change is an audit row (invariant 5): `rule.put` and `rule.archive` of the organization for the rule, and
+Every stored change is an audit row (invariant 5): `rule.put`, `rule.switch` and `rule.archive` of the organization for
+the rule, and
 `task.offer_answer` of the task.
 """
 
@@ -325,6 +330,50 @@ def archive_rule(connection: Connection, user: UUID, org: UUID, rule: UUID, *, n
         (user, now, rule),
     )
     _org_audit(connection, user, "rule.archive", (org, rule), now)
+    return {"rule": rule_json(cast(tuple[Any, ...], find(connection, org, rule)))}
+
+
+def switch_rule(
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    rule: UUID,
+    *,
+    enabled: bool,
+    expected_version: int,
+    now: datetime,
+) -> dict[str, Any]:
+    """`POST /v1/orgs/{org}/rules/{rule}/switch` `{enabled, expected_version}`: the rule's switch alone, under the
+    version the caller read. Unlike a save it re-checks nothing of the rule: neither its topic nor the people it names,
+    so a rule naming a person who is no longer a member is switched off - and on - like any other. Switched on, such a
+    rule runs as the job runs it (`agent_hub.automation.engine`): a notice to that person reaches nobody, because only
+    readers of the task's workgroup are told; an assignment to that person is refused at its action and the run is
+    recorded `skipped`; a condition whose actor is that person matches no later change.
+
+    Under the organization's configuration lock and the rule's row lock, as a save: another stored version is `409
+    version_conflict` with `detail.expected`, an archived rule `409 conflict` `state`, an unknown one `404`; the switch
+    as it stands changes nothing and keeps the version. A change counts the version up, moves the rule's start to its
+    own audit row (`since_seq`: a rule switched on acts on later events only, as a saved one) and keeps `saved_by`:
+    the rule acts with the rights of its last saver, never of the person who switched it."""
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+    lock_config(connection, org)
+    held = find(connection, org, rule, " FOR NO KEY UPDATE")
+    if held is None:
+        raise HubError("not_found")
+    if expected_version != int(held[8]):
+        raise HubError("version_conflict", detail={"expected": int(held[8])})
+    if held[7] == ARCHIVED:
+        raise HubError("conflict", detail={"reason": "state"})
+    state = ENABLED if enabled else DISABLED
+    if held[7] == state:
+        unchanged()
+        return {"rule": rule_json(held)}
+    version = int(held[8]) + 1
+    since = _org_audit(connection, user, "rule.switch", (org, rule), now, version=version, state=state)
+    connection.execute(
+        "UPDATE hub.automation_rule SET state = %s, version = %s, since_seq = %s WHERE id = %s",
+        (state, version, since, rule),
+    )
     return {"rule": rule_json(cast(tuple[Any, ...], find(connection, org, rule)))}
 
 

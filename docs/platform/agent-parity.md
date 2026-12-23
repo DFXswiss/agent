@@ -1314,7 +1314,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - State: done
 - Action: automation-rules
   - Screen: – (agent only until the automation pages of work package WM-15: the rules of an organization and of a topic with their sealed name and description, the catalog with the three ready rules, saved, disabled and archived by an admin; the runs of a rule on the tasks the reader reads; behind the feature `work_management`; ADR-906 §8, work package WM-14)
-  - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description --expected-version`, `automation archive --org --rule`, `automation runs --org --rule`
+  - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description --expected-version`, `automation switch --org --rule --state --expected-version`, `automation archive --org --rule`, `automation runs --org --rule`
   - State: done
 - Action: automation-task
   - Screen: – (agent only until WM-15 shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
@@ -1754,6 +1754,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `PUT /v1/orgs/{org}/rules/{rule}`
   - Actions: automation-rules
 - Route: `POST /v1/orgs/{org}/rules/{rule}/archive`
+  - Actions: automation-rules
+- Route: `POST /v1/orgs/{org}/rules/{rule}/switch`
   - Actions: automation-rules
 - Route: `GET /v1/orgs/{org}/rules/{rule}/runs`
   - Actions: automation-rules
