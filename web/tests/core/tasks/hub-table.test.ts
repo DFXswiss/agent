@@ -3,7 +3,7 @@
 // of the counters.
 import { describe, expect, it, vi } from 'vitest';
 import { countsTarget } from '../../../src/core/tasks/counts';
-import { withQuery } from '../../../src/core/tasks/filters';
+import { withOpen, withQuery } from '../../../src/core/tasks/filters';
 import { listTarget } from '../../../src/core/tasks/list';
 import {
   checkRange,
@@ -159,6 +159,37 @@ describe('the hub ranges of the table', () => {
     expect(hubRangesFit(long, ranges)).toBe(false);
     // no range to send fits always
     expect(hubRangesFit(full, [range('number', '0', '')])).toBe(true);
+  });
+
+  it('counts the clause of "only open tasks" the list key adds after the join, as the hub gets the tree', () => {
+    const leaf = (value: number) => ({ field: 'number', op: '!=', value });
+    const ranges = [range('number', '2', '3')];
+    const query = JSON.stringify({ where: { and: Array.from({ length: 48 }, (_, index) => leaf(index + 1)) } });
+    // 48 + 2 = 50 clauses fit; with the open clause the hub would get 51
+    expect(hubRangesFit(query, ranges, 'all', false)).toBe(true);
+    expect(hubRangesFit(query, ranges, 'all', true)).toBe(false);
+    expect(withTableQuery(query, ranges, 'all', true)).toBe(query);
+    // what the list and the counters send for a key that fits: within the hub's 50 clauses
+    const fits = JSON.stringify({ where: { and: Array.from({ length: 47 }, (_, index) => leaf(index + 1)) } });
+    expect(hubRangesFit(fits, ranges, 'all', true)).toBe(true);
+    const key = withOpen(withQuery(null, withTableQuery(fits, ranges, 'all', true)), true);
+    const sent = new URL(`https://hub${listTarget('wg', key, null, 'UTC')}`).searchParams.get('query')!;
+    expect((JSON.parse(sent) as { where: { and: unknown[] } }).where.and).toHaveLength(50);
+    expect(new URL(`https://hub${countsTarget(['org'], key)}`).searchParams.get('query')).toBe(sent);
+    // the open clause stands beside the parts of the joined AND, no level deeper: an OR of 7 levels still fits
+    let deep: Record<string, unknown> = leaf(1);
+    for (let level = 1; level < 7; level += 1) deep = { or: [deep, leaf(level + 1)] };
+    const seven = JSON.stringify({ where: deep });
+    expect(hubRangesFit(seven, ranges, 'all', true)).toBe(true);
+    const deepKey = withOpen(withQuery(null, withTableQuery(seven, ranges, 'all', true)), true);
+    const deepSent = JSON.parse(
+      new URL(`https://hub${listTarget('wg', deepKey, null, 'UTC')}`).searchParams.get('query')!,
+    ) as { where: { and: unknown[] } };
+    expect(deepSent.where.and).toHaveLength(4);
+    // a text near the bound: the open clause's characters count too
+    const near = JSON.stringify({ where: { field: 'title', op: '~', value: 'x'.repeat(8060) } });
+    expect(hubRangesFit(near, [range('number', '2', '')], 'all', false)).toBe(true);
+    expect(hubRangesFit(near, [range('number', '2', '')], 'all', true)).toBe(false);
   });
 
   it('leaves a hub range out of the browser filters only while the hub applies it or it is a marked problem', () => {

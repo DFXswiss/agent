@@ -290,6 +290,32 @@ describe('the table with the hub ranges (WM-25a)', () => {
     }
   });
 
+  it('keeps a number range in the browser when only open tasks and a long query leave no room for its clauses', async () => {
+    const t = await world(true);
+    const text = Array.from({ length: 48 }, (_, index) => `number != ${index + 100}`).join(' AND ');
+    mount(t, `?open=1#query=${encodeURIComponent(text)}`);
+    await table();
+    const leaves = () => {
+      const tree = lastQuery(t) as { where: { and: unknown[] } } | null;
+      return tree === null ? 0 : tree.where.and.length;
+    };
+    // the open clause and the 48 of the query
+    await waitFor(() => expect(leaves()).toBe(49));
+    fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
+    fireEvent.change(screen.getByTestId('table.filter.number.max'), { target: { value: '3' } });
+    // 51 clauses would be refused: the range is the browser's, every request within the hub's 50
+    await waitFor(() => expect(numbers()).toEqual([B, C]));
+    const sent = [
+      ...t.client.of(`GET /v1/workgroups/${t.wg}/tasks`),
+      ...t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`),
+    ].map((call) => new URL(`https://hub${call.target}`).searchParams.get('query'));
+    for (const query of sent) {
+      if (query !== null)
+        expect((JSON.parse(query) as { where: { and: unknown[] } }).where.and.length).toBeLessThan(51);
+    }
+    expect(leaves()).toBe(49);
+  });
+
   it('works as before while the hub has work management off', async () => {
     const t = await world(false);
     mount(t);
