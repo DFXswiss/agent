@@ -88,6 +88,7 @@ ALL = frozenset(
         "github_hook_kinds",
         "github_write_echo",
         "pr_outcomes_compare",
+        "work_through",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -193,8 +194,11 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_hook_kinds",
         "github_write_echo",
         "pr_outcomes_compare",
+        "work_through",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
+    assert features.WORK_THROUGH == "work_through"
+    assert features.WORK_THROUGH not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
     assert features.PR_OUTCOMES_COMPARE not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ANYWHERE == "work_vm_anywhere"
@@ -372,8 +376,8 @@ def test_switches_of_an_environment() -> None:
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare, pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, tests_in_run_vm,"
-            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_vm_anywhere,"
-            " work_vm_one_core,"
+            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_through,"
+            " work_vm_anywhere, work_vm_one_core,"
             " work_vm_one_core_all, workspace_usage",
         ),
         (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
@@ -561,6 +565,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_hook_kinds",
                 "github_write_echo",
                 "pr_outcomes_compare",
+                "work_through",
             }
         ),
     )
