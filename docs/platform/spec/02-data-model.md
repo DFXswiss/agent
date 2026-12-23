@@ -1130,6 +1130,8 @@ overwritten value is kept by `topic_move_history` (§2.10).
     Written by the job `workflows.moves` (`agent_hub.workflows.moves`): a step moves tasks and raises `moved`, a status without a task leaves `statuses`, an empty list ends the move `done`, a failed step raises `attempts` and `next_at`, the fifth in a row ends it `failed`.
     Written by the retry `POST …/workflow/move/retry`.
     The migration records a running move for every topic whose tasks hold a status that is no live status of the topic's workflow.
+    The triggers `topic_workflow_move` (AFTER UPDATE OF `workflow_id` ON `topic_workflow`) and `workflow_status_move` (AFTER UPDATE OF `archived_at` ON `workflow_status`, a status archived now), both with the function `topic_move_record`, record the move of a change of the previous hub code during a rolling deploy (ADR-906 section 12, invariant 6).
+    A transaction that sets `agent_hub.moves_recorded` (the new code, which records its moves itself) or `agent_hub.restoring` records nothing there.
 
 `task` gains the index `task_topic_status` (`topic_id`, `status_id`, `id`) WHERE `status_id` IS NOT NULL, built
 concurrently (migration `20261223082312_task_topic_status`): the next tasks of a step of the move and the probe

@@ -78,12 +78,12 @@
         "pending": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 1000,
-          "description": "the tasks of the topic still to move, in every workgroup, counted up to 1000: a number, never a task"
+          "maximum": 100,
+          "description": "the tasks of the topic still to move, in every workgroup, counted up to 100: a number, never a task"
         },
         "pending_more": {
           "type": "boolean",
-          "description": "more than 1000 tasks of the topic are still to move (pending is 1000 then)"
+          "description": "more than 100 tasks of the topic are still to move (pending is 100 then)"
         }
       },
       "required": [

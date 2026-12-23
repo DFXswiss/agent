@@ -20,9 +20,20 @@
 -- (one running move per topic); every overwritten value is kept in `hub.row_history` (`topic_move_history`), and
 -- nothing is deleted (rule E-66). IDs, codes, numbers and times only.
 --
--- The previous hub code moves its share in the request and leaves the rest to its own job, which reads the tasks; the
--- moves it leaves while both run are moved by it. Every move its earlier requests left is recorded here: a topic whose
--- tasks hold a status that is no live status of the topic's workflow gets a running move of those statuses.
+-- The rollout (ADR-906 section 12, invariant 6): the previous hub code moves its share in the request and leaves the
+-- rest to its own job, which reads every task; it knows no `hub.topic_move`. So:
+--
+-- - every move its earlier requests left is recorded here at the migration: a topic whose tasks hold a status that is
+--   no live status of the topic's workflow gets a running move of those statuses;
+-- - every change it makes while it still runs beside the new code is recorded by the database itself: the trigger
+--   `topic_workflow_move` records the move of a topic given another workflow (the statuses of the old workflow its
+--   tasks hold), and `workflow_status_move` the move of every topic that uses a workflow and holds a task in a status
+--   archived now. The new code records its moves in the request (`agent_hub.workflows.moves.record`) and says so for
+--   its transaction (the setting `agent_hub.moves_recorded`), so the triggers record nothing for it, and nothing during
+--   a restore (`agent_hub.restoring`). Both write the row the new code writes (one running move per topic, its statuses
+--   joined, the next generation), with the time and the person the changed row names. While both codes run, both jobs
+--   move the tasks; each takes a task's row lock and moves only a task that still holds a status that went, so no task
+--   is moved twice. When the previous code is gone, the new job finishes every move without a manual step.
 
 CREATE TABLE hub.topic_move (
   topic_id     uuid        PRIMARY KEY REFERENCES hub.topic_workflow (topic_id),
@@ -52,6 +63,52 @@ GRANT SELECT, INSERT, UPDATE ON hub.topic_move TO {writer};
 
 CREATE TRIGGER topic_move_history AFTER UPDATE OR DELETE ON hub.topic_move
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'topic_id', '', '', '');
+
+-- the move a change of the previous hub code leaves (the header): the topic's statuses joined, the next generation
+CREATE FUNCTION hub.topic_move_record() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF current_setting('agent_hub.moves_recorded', true) IS NOT DISTINCT FROM 'on'
+     OR current_setting('agent_hub.restoring', true) IS NOT DISTINCT FROM 'on' THEN
+    RETURN NULL;
+  END IF;
+  IF TG_TABLE_NAME = 'topic_workflow' THEN
+    INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at)
+    SELECT NEW.topic_id, NEW.org_id, g.statuses, NEW.updated_by, NEW.updated_at, 'running', 0, NEW.updated_at
+      FROM (SELECT ARRAY(
+              SELECT s.id FROM hub.workflow_status s WHERE s.workflow_id = OLD.workflow_id
+                 AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = NEW.topic_id AND t.status_id = s.id)
+               ORDER BY s.id) AS statuses) g
+     WHERE cardinality(g.statuses) > 0
+    ON CONFLICT (topic_id) DO UPDATE SET
+      statuses = ARRAY(SELECT DISTINCT s FROM unnest(hub.topic_move.statuses || EXCLUDED.statuses) s ORDER BY s),
+      requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0,
+      next_at = EXCLUDED.next_at, finished_at = NULL, reason = NULL,
+      moved = CASE WHEN hub.topic_move.state = 'running' THEN hub.topic_move.moved ELSE 0 END,
+      generation = hub.topic_move.generation + 1;
+  ELSE
+    INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at)
+    SELECT w.topic_id, w.org_id, ARRAY[NEW.id], coalesce(NEW.archived_by, w.updated_by), NEW.archived_at, 'running', 0,
+           NEW.archived_at
+      FROM hub.topic_workflow w
+     WHERE w.workflow_id = NEW.workflow_id
+       AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id = NEW.id)
+    ON CONFLICT (topic_id) DO UPDATE SET
+      statuses = ARRAY(SELECT DISTINCT s FROM unnest(hub.topic_move.statuses || EXCLUDED.statuses) s ORDER BY s),
+      requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0,
+      next_at = EXCLUDED.next_at, finished_at = NULL, reason = NULL,
+      moved = CASE WHEN hub.topic_move.state = 'running' THEN hub.topic_move.moved ELSE 0 END,
+      generation = hub.topic_move.generation + 1;
+  END IF;
+  RETURN NULL;
+END
+$$;
+REVOKE ALL ON FUNCTION hub.topic_move_record() FROM PUBLIC;
+CREATE TRIGGER topic_workflow_move AFTER UPDATE OF workflow_id ON hub.topic_workflow
+  FOR EACH ROW WHEN (OLD.workflow_id IS NOT NULL AND OLD.workflow_id IS DISTINCT FROM NEW.workflow_id)
+  EXECUTE FUNCTION hub.topic_move_record();
+CREATE TRIGGER workflow_status_move AFTER UPDATE OF archived_at ON hub.workflow_status
+  FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
+  EXECUTE FUNCTION hub.topic_move_record();
 
 INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at)
 SELECT w.topic_id, w.org_id, g.statuses, w.updated_by, now(), 'running', 0, now()

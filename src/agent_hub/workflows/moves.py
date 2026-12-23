@@ -20,11 +20,13 @@ configuration (`store.CONFIG_LOCK`), the move's row, then at most `BATCH` tasks 
 move's statuses (`FOR NO KEY UPDATE`, in the order of their IDs, through the index `task_topic_status`), their update,
 one append of their audit rows `task.fields` (`status_id`, `from_status_id`, `cause` `status_archived` or
 `workflow_change`, under the person who made the change: who archived the status, or who gave the topic its workflow -
-as before), and their frames. The tasks of a status come in the order of their IDs above the move's cursor - the
-status it works on and the highest ID it moved of it -, so no step and no read walks the index entries of the tasks
-moved before (`step`). A status of which the topic holds no task leaves the move's list; at most `PROBES_MAX` such
-statuses per step. A move whose list is empty ends `done`. A step is idempotent - a task that holds its final
-status is no task of the list - and a step rolled back by a crash is done again by the next pass.
+as before). Their frames are read after the commit (`announce`), so the read of the rows and the tables beside them
+holds neither the organization's lock nor the audit lock a request may wait for. The tasks of a status come in the
+order of their IDs above the move's cursor - the status it works on and the highest ID it moved of it -, so no step and
+no read walks the index entries of the tasks moved before (`step`). A status of which the topic holds no task leaves
+the move's list; at most `PROBES_MAX` such statuses per step. A move whose list is empty ends `done`. A step is
+idempotent - a task that holds its final status is no task of the list - and a step rolled back by a crash is done
+again by the next pass.
 
 **Readers while a move runs.** A task of a topic whose move runs may still hold a status that went: an archived one,
 which the workflow's read answers with `archived_at`, or one of the topic's earlier workflow. Its category never changes
@@ -96,16 +98,18 @@ from agent_hub.tasks.fields import topic_known
 LOG = logging.getLogger("agent_hub.workflows")
 Connection = psycopg.Connection[Any]
 
-BATCH = 10
+BATCH = 5
 """The tasks one step moves at most: the time the step holds the organization's lock of the configuration and the
-task rows, and the write-ahead log its commit carries. Measured on a work VM of one core (inventory M-PR2190): a step
-of 200 tasks took 69 to 77 ms in the median and up to 125.5 ms; steps of 50 and of 25 took 5 to 9 ms in the median, but
-single ones up to 103.2 ms while the disk stalled (an update of the rows or a `COMMIT` of 83 ms); so 10, as the follow
-job of V39."""
-PENDING_MAX = 1000
+task rows, the pages of the task table, its indexes and the audit a step touches, and the write-ahead log its commit
+carries. Measured on a work VM of one core (inventory M-PR2190): a step of 200 tasks took 69 to 77 ms in the median and
+up to 125.5 ms; steps of 25 single ones up to 103.2 ms while the disk stalled; steps of 10, with the tables beside the
+tasks seeded, 6 of 23,603 over 100 ms, each statement over it reading 8 to 41 pages its disk gave at 10 to 35 ms each -
+so 5, which halves the pages a statement reads (the owner's decision of 2026-12-23)."""
+PENDING_MAX = 100
 """The tasks still to move the read counts at most (`answer`): beyond it the answer says that more are left
-(`pending_more`). The count reads the index `task_topic_status`, one entry per task: every task of a topic of 100,000
-took the read up to 120.6 ms (inventory M-PR2190)."""
+(`pending_more`). The count reads the index `task_topic_status` and the rows' pages, one entry per task: every task of a
+topic of 100,000 took the read up to 120.6 ms, and 1,000 of them read 93 uncached pages in 109.7 ms beside the running
+job (inventory M-PR2190) - so 100 (the owner's decision of 2026-12-23)."""
 PROBES_MAX = 50
 """The statuses of a move a step finds empty at most, before it stores the shorter list and ends."""
 PASS_STEPS = 50
@@ -147,6 +151,14 @@ status."""
 
 
 # --- the request ---
+
+
+def recorded_here(connection: Connection) -> None:
+    """Say for the transaction that this code records its moves itself (`record`, `record_archive`): the triggers
+    `topic_workflow_move` and `workflow_status_move` then record nothing for its writes. They record the moves of the
+    previous hub code, which writes the same rows while both run during a rollout (migration
+    `20261223082311_topic_move`)."""
+    connection.execute("SELECT pg_catalog.set_config('agent_hub.moves_recorded', 'on', true)")
 
 
 def record(
@@ -289,12 +301,17 @@ FIRST_ID = UUID(int=0)
 """Below every task ID: the start of a status that has no cursor yet."""
 
 
+Moved = list[tuple[UUID, UUID]]
+"""The tasks a step moved, each with its organization: their frames are read and sent after the step's commit
+(`announce`)."""
+
+
 def _move(
-    connection: Connection, topic: UUID, status: UUID, after: UUID | None, *, now: datetime, effects: Effects
+    connection: Connection, topic: UUID, status: UUID, after: UUID | None, *, now: datetime, moved_tasks: Moved
 ) -> tuple[int, UUID | None]:
     """At most `BATCH` tasks of `topic` that hold `status` with an ID above `after` (the move's cursor, `step`), moved
-    to their final status with their audit rows and frames: how many, and the highest ID moved (None when none was
-    left)."""
+    to their final status with their audit rows (one append); the tasks join `moved_tasks` for their frames after the
+    commit: how many, and the highest ID moved (None when none was left)."""
     target, cause, person = _final(connection, topic, status)
     if target == status:
         # the status is a live one of the topic's workflow again: no task of it is to move
@@ -327,13 +344,23 @@ def _move(
             for row in moved
         ],
     )
-    framed = rows.tasks_json(connection, [row[0] for row in moved])
-    for row in moved:
-        effects.org_frame(row[1], "task", framed.get(row[0]) or {})
+    moved_tasks.extend((cast(UUID, row[0]), cast(UUID, row[1])) for row in moved)
     return len(moved), last
 
 
-def step(connection: Connection, move: Move, now: datetime, effects: Effects) -> int | None:
+def announce(connection: Connection, moved_tasks: Moved, effects: Effects) -> None:
+    """The frames of the tasks a step moved, read after its commit - outside the organization's lock and the audit
+    lock the step held, so the read of the rows and of the tables beside them (`rows.tasks_json`) never lengthens the
+    time a request waits for the step - and recorded in `effects` in the order of the moves. A frame shows the task as
+    it is when it is read; a task changed meanwhile sends its newer row, as its own change does too."""
+    if not moved_tasks:
+        return
+    framed = rows.tasks_json(connection, [task for task, _org in moved_tasks])
+    for task, org in moved_tasks:
+        effects.org_frame(org, "task", framed.get(task) or {})
+
+
+def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) -> int | None:
     """One step of `move` (module docstring): the number of tasks it moved, 0 when it only found statuses without a
     task, None when the move ended (or another pass ended it meanwhile, or it is not due any more). Everything it acts
     on is read under its locks: the move's statuses and cursor as they are now, the configuration, the tasks; a change
@@ -358,7 +385,7 @@ def step(connection: Connection, move: Move, now: datetime, effects: Effects) ->
     probes = 0
     while statuses and probes < PROBES_MAX:
         after = cursor if cursor_status == statuses[0] else None
-        count, last = _move(connection, move.topic_id, statuses[0], after, now=now, effects=effects)
+        count, last = _move(connection, move.topic_id, statuses[0], after, now=now, moved_tasks=moved_tasks)
         if count:
             connection.execute(
                 "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = %s, cursor = %s,"
@@ -410,6 +437,21 @@ def failed(connection: Connection, move: Move, now: datetime) -> None:
     )
 
 
+def _announce_committed(pool: Any, moved_tasks: Moved) -> None:
+    """The frames of a committed step (`announce`), in a read of their own; a failed read is logged and sends none -
+    the step's moves stand, and a browser reads the rows on its next load."""
+    if not moved_tasks:
+        return
+    effects = Effects()
+    try:
+        with pool.connection() as connection:
+            announce(connection, moved_tasks, effects)
+    except Exception as error:
+        LOG.error("workflows.moves: the frames of a step could not be read: %s", type(error).__name__)
+        return
+    effects.flush()
+
+
 def run(context: Any) -> int:
     """One pass of the job `workflows.moves` (module docstring): the number of tasks it moved (logged when there were
     some)."""
@@ -419,10 +461,10 @@ def run(context: Any) -> int:
             move = due(connection, context.clock())
         if move is None:
             break
-        effects = Effects()
+        moved_tasks: Moved = []
         try:
             with transaction(context.pool) as connection:
-                count = step(connection, move, context.clock(), effects)
+                count = step(connection, move, context.clock(), moved_tasks)
         except Exception as error:
             if not isinstance(error, _TRANSIENT):
                 # no failure a step expects: logged without its text, and counted like a transient one
@@ -430,7 +472,7 @@ def run(context: Any) -> int:
             with transaction(context.pool) as connection:
                 failed(connection, move, context.clock())
             continue
-        effects.flush()
+        _announce_committed(context.pool, moved_tasks)
         total += count or 0
         time.sleep(PAUSE_SECONDS)
     if total:

@@ -452,6 +452,7 @@ def put_workflow(
         )
     else:
         connection.execute("UPDATE hub.workflow SET version = version + 1 WHERE id = %s", (workflow,))
+    topic_moves.recorded_here(connection)
     _write_statuses(connection, (workflow, org), statuses, stored_statuses, now)
     _write_transitions(connection, (workflow, org), transitions, stored_transitions, archived, now=now)
     # an archive taken back forgets who takes over; a status that goes stores it, and the request moves its share
@@ -871,6 +872,7 @@ def put_topic_workflow(
     # workflow ends where it had ended if every move had been made at once (`final_status`).
     candidates = sorted({*(row[0] for row in old_rows if row[3] is None), *waiting})
     holding = topic_moves.holding(connection, topic, candidates)
+    topic_moves.recorded_here(connection)
     stored_map: dict[UUID, UUID | None] = {}
     for status in sorted({*targets, *holding}):
         before_move = final_status(connection, topic, status)

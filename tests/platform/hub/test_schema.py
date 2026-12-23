@@ -253,6 +253,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
+            # the moves of a change of the previous hub code during a rolling deploy (inventory V-PR2182, migration
+            # 20261223082311_topic_move)
+            ("topic_move_record",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task

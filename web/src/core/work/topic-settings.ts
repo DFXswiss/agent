@@ -6,10 +6,12 @@
 // former_keys}`) -, read to the start at every visit of the page (`readKindToStart`) and a prefix written through
 // `changeOrgEvent`, which reads the topic's newest key first and refuses while it is locked (`locked`).
 //
-// Two writes of a topic's settings are not called here, because the hub answers them over 100 ms (hub-call inventory
-// `V-PR2182`): the change of the workflow (`PUT …/workflow` moves up to 2,000 tasks inside the request, `MOVE_MAX`) and
-// the start of the numbers (`POST …/keys/start` numbers every task of the topic in one statement); a browser calls them
-// after the hub's repair. Only an admin of the organization writes (D-906-2, the hub decides); every member reads. Code
+// Two writes of a topic's settings are not called here. The change of the workflow (`PUT …/workflow`) records the
+// move of the topic's tasks and moves none since #2190 (the job `workflows.moves` moves them; hub-call inventory
+// `V-PR2190-b` until a run of CI measures it within 100 ms); offering it, with the move's state, is the later work
+// package WM-19c. The start of the
+// numbers (`POST …/keys/start` numbers every task of the topic in one statement) is over 100 ms (`V-PR2182-b`) and waits
+// for the hub's repair. Only an admin of the organization writes (D-906-2, the hub decides); every member reads. Code
 // of the feature: called only while the hub has work management on and only by a reader of the organization's scope.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';

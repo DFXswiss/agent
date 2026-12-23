@@ -30,7 +30,6 @@ from psycopg.rows import dict_row
 
 from agent_hub.automation import engine
 from agent_hub.db.pool import transaction
-from agent_hub.sessions.effects import Effects
 from agent_hub.workflows import moves, store
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.lock_waits import until_waiting
@@ -388,7 +387,7 @@ def test_a_change_that_waits_for_a_running_step_is_carried_out_by_the_next(desk:
     answers: list[int] = []
     with transaction(desk.hub.pool) as connection:
         # a step that holds the organization's lock of the configuration and the task rows
-        assert moves.step(connection, found, desk.hub.clock(), Effects()) == 2
+        assert moves.step(connection, found, desk.hub.clock(), []) == 2
         worker = threading.Thread(
             target=lambda: answers.append(assign(desk, subject, third.id, {own[0]: c1}).status_code)
         )
@@ -416,7 +415,7 @@ def test_a_step_rolled_back_by_a_crash_is_done_again(desk: Desk) -> None:
 
     def crashed() -> None:
         with transaction(desk.hub.pool) as connection:
-            assert moves.step(connection, found, desk.hub.clock(), Effects()) == 2
+            assert moves.step(connection, found, desk.hub.clock(), []) == 2
             raise Crash
 
     with pytest.raises(Crash):
@@ -457,3 +456,121 @@ def test_the_jobs_rows_are_no_event_of_a_rule_and_a_status_given_meanwhile_is_ke
         assert audit is not None
         assert audit["detail"]["cause"] == "workflow_change"
         assert engine.events_of(connection, audit) == []
+
+
+# --------------------------------------------------------------------------------------------------- the rollout
+
+
+def _old_code(desk: Desk, query: str, *params: object) -> None:
+    """A write as the previous hub code makes it during a rolling deploy: the same row, but no `hub.topic_move` and
+    no `agent_hub.moves_recorded` (migration 20261223082311_topic_move)."""
+    desk.execute(query, *params)
+
+
+def test_a_change_of_the_previous_code_is_recorded_by_the_database_and_finished_by_the_job(desk: Desk) -> None:
+    old, (a1, a2) = _flow(desk)
+    new, own = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 3) + _tasks(desk, subject, a2, 1)
+    admin = desk.scene.admin.id
+    _old_code(
+        desk,
+        "UPDATE hub.topic_workflow SET workflow_id = %s, mapping = %s::jsonb, updated_by = %s, updated_at = %s"
+        " WHERE topic_id = %s",
+        new.id,
+        f'{{"{a1}": "{own[0]}"}}',
+        admin,
+        desk.hub.clock(),
+        subject,
+    )
+    assert _row(desk, subject) == ("running", 0, None, 1, admin)
+    (statuses,) = desk.rows("SELECT statuses FROM hub.topic_move WHERE topic_id = %s", subject)[0]
+    assert sorted(map(str, statuses)) == sorted([a1, a2])
+    assert _read(desk, subject)["move"]["pending"] == 4
+    _drain(desk)
+    # a1 by the mapping, a2 (unnamed) by the default status of its category
+    held = _held(desk, tasks)
+    assert held[:3] == [own[0]] * 3
+    assert held[3] != a2
+    assert _row(desk, subject)[0] == "done"
+    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
+    assert sorted(row[2] for row in rows) == sorted(tasks)
+    assert {row[3]["cause"] for row in rows} == {"workflow_change"}
+
+
+def test_an_archive_of_the_previous_code_is_recorded_for_every_topic_that_holds_the_status(desk: Desk) -> None:
+    flow, (a1, a2) = _flow(desk)
+    holding, empty = topic(desk), topic(desk)
+    for subject in (holding, empty):
+        assert assign(desk, subject, flow.id).status_code == 200
+    tasks = _tasks(desk, holding, a1, 2)
+    _old_code(
+        desk,
+        "UPDATE hub.workflow_status SET archived_at = %s, archived_by = %s, move_to = %s WHERE id = %s",
+        desk.hub.clock(),
+        desk.scene.admin.id,
+        a2,
+        a1,
+    )
+    assert _row(desk, holding)[:4] == ("running", 0, None, 1)
+    assert desk.rows("SELECT 1 FROM hub.topic_move WHERE topic_id = %s", empty) == []
+    _drain(desk)
+    assert _held(desk, tasks) == [a2, a2]
+    rows = [row for row in audited(desk, "task.fields") if row[2] in tasks and row[3].get("cause")]
+    assert {row[3]["cause"] for row in rows} == {"status_archived"}
+
+
+def test_a_change_of_the_previous_code_after_a_move_of_the_new_code_takes_the_same_row(desk: Desk) -> None:
+    subject, tasks, _new, own = _changed(desk, count=2)
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 2
+    third, (c1, _c2) = _flow(desk)
+    _old_code(
+        desk,
+        "UPDATE hub.topic_workflow SET workflow_id = %s, mapping = %s::jsonb, updated_by = %s, updated_at = %s"
+        " WHERE topic_id = %s",
+        third.id,
+        f'{{"{own[0]}": "{c1}"}}',
+        desk.scene.admin.id,
+        desk.hub.clock(),
+        subject,
+    )
+    # the request's done move (generation 1) taken up again by the trigger under generation 2
+    assert _row(desk, subject)[:4] == ("running", 0, None, 2)
+    _drain(desk)
+    assert _held(desk, tasks) == [c1, c1]
+
+
+def test_a_change_of_the_previous_code_while_a_move_runs_adds_the_statuses_it_leaves(desk: Desk) -> None:
+    """The previous code gives the topic a third workflow while the move of the new code still runs: the trigger
+    records the statuses of the second workflow the topic's tasks hold - none yet, so the running move stays as it is -
+    and the job moves every task by the configuration as it is at its step (the old code carries the mapping
+    forward)."""
+    old, (a1, _a2) = _flow(desk)
+    new, own = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 2)
+    assert assign(desk, subject, new.id, {a1: own[0]}).status_code == 200
+    third, (c1, _c2) = _flow(desk)
+    _old_code(
+        desk,
+        "UPDATE hub.topic_workflow SET workflow_id = %s, mapping = %s::jsonb, updated_by = %s, updated_at = %s"
+        " WHERE topic_id = %s",
+        third.id,
+        f'{{"{a1}": "{c1}", "{own[0]}": "{c1}"}}',
+        desk.scene.admin.id,
+        desk.hub.clock(),
+        subject,
+    )
+    assert _row(desk, subject)[:4] == ("running", 0, None, 1)
+    _drain(desk)
+    assert _held(desk, tasks) == [c1, c1]
+
+
+def test_the_new_code_records_its_move_once(desk: Desk) -> None:
+    """The request says that it records its move itself (`agent_hub.moves_recorded`): the trigger adds no second
+    generation."""
+    subject = _changed(desk, count=1)[0]
+    assert _row(desk, subject)[:4] == ("running", 0, None, 1)

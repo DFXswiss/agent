@@ -40,7 +40,7 @@ STATES = ("running", "done", "failed")
 REASONS = (None, "attempts_exhausted")
 """Why a move ended `failed` (`org-topic-move.response.json`), None for any other state."""
 FIELDS = ("state", "requested_at", "finished_at", "attempts", "reason", "moved", "pending", "pending_more")
-PENDING_MAX = 1000
+PENDING_MAX = 100
 """The tasks still to move the hub counts at most; `pending_more` says that more are left."""
 WAIT_MAX = 600
 """The most seconds `--wait` waits, as the other waits of the tool."""

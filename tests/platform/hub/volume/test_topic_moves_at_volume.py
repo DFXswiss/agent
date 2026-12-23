@@ -26,7 +26,8 @@ time, measured by the hub's own figures (`agent_hub.http.timing`).
   still waiting (the worst case of the probes and of the move's list);
 - `move`: `GET /v1/orgs/{org}/topics/{A}/workflow/move` while the move runs with every task still to move; `work`:
   `GET /v1/orgs/{org}/topics/{A}/work`;
-- `steps-change`: every step of the job until the move of `A` is done, each step's time and its statements;
+- `steps-change`: every step of the job until the move of `A` is done, each step's time (its transaction and the read
+  of its frames after the commit), the time it held the organization's lock (its transaction) and its statements;
 - `move-beside`: the read again after one more change, while the job runs beside it on a pool of its own without its
   pause;
 - `archive`: `PUT /v1/orgs/{org}/workflows/{workflow}` archiving one held status of `B`'s workflow per request;
@@ -175,11 +176,14 @@ def _seed(desk: Desk, database: HubDatabase, groups: list[tuple[str, list[dict[s
 
 
 class Steps:
-    """The figures of the job's steps of one move: per step its time, its statements and the longest of them."""
+    """The figures of the job's steps of one move: per step its time (its transaction and the read of its frames after
+    the commit), the time it held the organization's lock of the configuration (its transaction: the lock is its first
+    statement and goes with the commit), its statements and the longest of them."""
 
     def __init__(self, name: str) -> None:
         self.name = name
         self.seconds: list[float] = []
+        self.held: list[float] = []
         self.statements: list[int] = []
         self.moved: list[int] = []
         self.longest = 0.0
@@ -196,6 +200,9 @@ class Steps:
             "p99_ms": round(ordered[min(len(ordered) - 1, int(len(ordered) * 0.99))] * 1000, 1),
             "slowest_ms": round(max(ordered) * 1000, 1),
             "steps_over": sum(1 for seconds in ordered if seconds > BOUND),
+            "lock_held_median_ms": round(statistics.median(self.held) * 1000, 1),
+            "lock_held_p99_ms": round(sorted(self.held)[min(len(self.held) - 1, int(len(self.held) * 0.99))] * 1000, 1),
+            "lock_held_longest_ms": round(max(self.held) * 1000, 1),
             "statements_median": statistics.median(self.statements),
             "statements_max": max(self.statements),
             "longest_statement_ms": round(self.longest * 1000, 1),
@@ -216,9 +223,14 @@ def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> St
                 due = moves.due(connection, clock())
             if due is None:
                 break
+            moved_tasks: moves.Moved = []
             started = time.perf_counter()
             with timing.attributed("workflows.moves"), transaction(pool) as connection:
-                count = moves.step(connection, due, clock(), Effects())
+                count = moves.step(connection, due, clock(), moved_tasks)
+            found.held.append(time.perf_counter() - started)
+            # the frames after the commit, outside every lock, as the job reads them (`moves.announce`)
+            with timing.attributed("workflows.moves"), pool.connection() as connection:
+                moves.announce(connection, moved_tasks, Effects())
             found.seconds.append(time.perf_counter() - started)
             found.moved.append(count or 0)
             owned = [s for s in figures.snapshot().statements if s.owner.endswith("workflows.moves")]
@@ -242,7 +254,7 @@ def _some_steps(database: HubDatabase, clock: Any, count: int) -> None:
             if due is None:
                 return
             with transaction(pool) as connection:
-                moves.step(connection, due, clock(), Effects())
+                moves.step(connection, due, clock(), [])
     finally:
         pool.close()
 

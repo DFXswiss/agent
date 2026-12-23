@@ -62,8 +62,8 @@ def _move(desk: Desk, subject: str) -> tuple[Any, ...]:
 def test_the_job_is_registered() -> None:
     (job,) = jobs.JOBS
     assert (job.name, job.interval_seconds, job.run) == ("workflows.moves", 1.0, moves.run)
-    assert (moves.BATCH, moves.PASS_STEPS, moves.PROBES_MAX, moves.ATTEMPTS_MAX) == (10, 50, 50, 5)
-    assert moves.PENDING_MAX == 1000
+    assert (moves.BATCH, moves.PASS_STEPS, moves.PROBES_MAX, moves.ATTEMPTS_MAX) == (5, 50, 50, 5)
+    assert moves.PENDING_MAX == 100
 
 
 def test_a_request_moves_no_task_and_the_job_moves_them_all(
@@ -240,17 +240,11 @@ def test_switched_off_the_job_still_finishes_what_was_stored(desk: Desk) -> None
         now,
     )
     desk.execute("UPDATE hub.task SET topic_id = %s, status_id = %s WHERE id = %s", subject, review, task)
+    # an archive written as the previous hub code writes it: the trigger `workflow_status_move` records the move
     desk.execute("UPDATE hub.workflow_status SET archived_at = %s, archived_by = %s WHERE id = %s", now, admin, review)
-    desk.execute(
-        "INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, next_at)"
-        " VALUES (%s, %s, ARRAY[%s]::uuid[], %s, %s, 'running', %s)",
-        subject,
-        desk.org,
-        review,
-        admin,
-        now,
-        now,
-    )
+    assert desk.rows("SELECT state, statuses FROM hub.topic_move WHERE topic_id = %s", subject) == [
+        ("running", [UUID(review)])
+    ]
     assert stored(desk, task) == ("todo", review, None)
     assert moves.run(_context(desk)) == 1
     assert stored(desk, task) == ("todo", None, None)

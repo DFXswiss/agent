@@ -7,6 +7,6 @@
     "attempts": 0,
     "reason": null,
     "moved": 400,
-    "pending": 1000
+    "pending": 100
   }
 }

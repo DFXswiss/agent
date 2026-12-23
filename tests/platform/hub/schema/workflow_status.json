@@ -10,5 +10,14 @@
     ["archived_by", "uuid"],
     ["move_to", "uuid"]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"]
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["workflow_status_move", "O", ["row", "update"], "topic_move_record"]
+  ],
+  "notes": {
+    "triggers": [
+      "the moves of a status archived by the previous hub code during a rolling deploy recorded in topic_move after",
+      "the update of archived_at (inventory V-PR2182, migration 20261223082311_topic_move)"
+    ]
+  }
 }

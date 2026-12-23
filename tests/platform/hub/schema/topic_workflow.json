@@ -7,5 +7,14 @@
     ["updated_by", "uuid"],
     ["updated_at", "timestamp with time zone"]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE"]
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["topic_workflow_move", "O", ["row", "update"], "topic_move_record"]
+  ],
+  "notes": {
+    "triggers": [
+      "the move of a topic given another workflow by the previous hub code during a rolling deploy recorded in",
+      "topic_move after the update of workflow_id (inventory V-PR2182, migration 20261223082311_topic_move)"
+    ]
+  }
 }
