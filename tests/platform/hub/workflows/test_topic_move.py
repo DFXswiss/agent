@@ -29,7 +29,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, append_audits, touch
 from agent_hub.automation import engine
 from agent_hub.db.pool import transaction
 from agent_hub.workflows import moves, store
@@ -332,8 +332,8 @@ def _job_beside_a_held_task(desk: Desk, task: str, check: Any) -> float:
 def test_a_task_another_transaction_holds_is_skipped_and_taken_later(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A step holds the organization's lock of the configuration, which every configuration write of the organization
-    waits for, so it never waits for a task's row lock (`SKIP LOCKED`): a task a person's long transaction holds is
+    """A step holds its topic's configuration rows, which a change of the topic's workflow waits for, so it never waits
+    for a task's row lock (`SKIP LOCKED`): a task a person's long transaction holds is
     passed over and remembered (`skipped`), the other tasks move, and the skipped one is taken once it is free - it is
     neither lost nor moved twice, and the read and the probes count it meanwhile."""
     monkeypatch.setattr(moves, "BATCH", 2)
@@ -387,9 +387,10 @@ def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The pages a step's update and audit append touch - the next tasks' rows and the places of their audit rows in
-    the audit's indexes by task - are read before the step takes the organization's lock of the configuration and the
-    audit lock (`warm`), in a read of their own that waits for no lock: an append under the locks that read 4 pages
-    from the disk held them 108 ms (inventory V-PR2190). The step itself reads everything again under its locks."""
+    the audit's indexes by task - are read before the step takes its locks (`warm`), in a read of their own that waits
+    for no lock, neither the organization's lock of the configuration nor the audit lock nor a task's row: an append
+    under the locks that read 4 pages from the disk held them 108 ms (inventory V-PR2190). The step itself reads
+    everything again under its locks."""
     monkeypatch.setattr(moves, "BATCH", 2)
     _subject, tasks, _new, own = _changed(desk, count=3)
     ordered = sorted(UUID(task) for task in tasks)
@@ -418,9 +419,9 @@ def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     order: list[str] = []
     real_warm, real_step = moves.warm, moves.step
 
-    def warm(connection: Any, move: moves.Move) -> list[UUID]:
+    def warm(connection: Any, move: moves.Move, now: Any = None) -> list[UUID]:
         order.append("warm")
-        return real_warm(connection, move)
+        return real_warm(connection, move, now)
 
     def step(*args: Any, **kwargs: Any) -> int | None:
         order.append("step")
@@ -435,16 +436,42 @@ def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
     assert _held(desk, tasks) == [own[0]] * 3
 
 
+def test_a_step_reads_the_leaves_of_the_hash_index_its_audit_rows_go_to_before_its_locks(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The leaf of the index of the hash (`audit_hash_key`) a new audit row goes to follows from its hash, so the read
+    ahead builds the very rows the step appends - same tasks, same status, same time - and reads the places of their
+    hashes before the locks (`chain.touch`): the hashes it read are those the step's append stores, when no other row
+    came first. An append that read 4 such leaves from the disk took 168.8 ms at 100,000 tasks (inventory M-PR2190)."""
+    monkeypatch.setattr(moves, "BATCH", 2)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    _subject, tasks, _new, _own = _changed(desk, count=3)
+    touched: list[list[str]] = []
+
+    def touching(connection: Any, rows: Any) -> list[str]:
+        found = touch(connection, rows)
+        touched.append(found)
+        return found
+
+    monkeypatch.setattr(moves, "touch", touching)
+    (top,) = desk.rows("SELECT max(seq) FROM hub.audit")[0]
+    assert moves.run(_context(desk)) == 2
+    stored_hashes = [row[0] for row in desk.rows("SELECT hash FROM hub.audit WHERE seq > %s ORDER BY seq", top)]
+    assert [len(found) for found in touched] == [2]
+    assert stored_hashes == touched[0]
+    _drain(desk)
+    assert len(tasks) == 3
+
+
 def _step_held_before_its_append(desk: Desk, monkeypatch: pytest.MonkeyPatch, meanwhile: Any) -> None:
     """One pass of the job whose step stops right before its audit append - every lock it takes for its tasks held,
     the global audit lock not yet - while `meanwhile` runs; then the step goes on."""
     reached, release = threading.Event(), threading.Event()
-    real = moves.append_audits
 
     def append(*args: Any, **kwargs: Any) -> Any:
         reached.set()
         assert release.wait(timeout=30.0)
-        return real(*args, **kwargs)
+        return append_audits(*args, **kwargs)
 
     monkeypatch.setattr(moves, "append_audits", append)
     monkeypatch.setattr(moves, "PASS_STEPS", 1)

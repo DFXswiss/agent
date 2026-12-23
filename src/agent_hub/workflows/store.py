@@ -72,8 +72,9 @@ POSITION_MAX = 9999
 TOPICS_DEFAULT, TOPICS_MAX = 50, 200
 """The topics one page of `GET /v1/orgs/{org}/topics/work` answers."""
 CONFIG_LOCK = 742180906
-"""The advisory lock per organization under which its workflows and resolutions are counted against their bounds, and
-which every step of the job `workflows.moves` takes first (`agent_hub.workflows.moves`)."""
+"""The advisory lock per organization under which its workflows and resolutions are counted against their bounds. A
+step of the job `workflows.moves` does not take it: it holds its topic's configuration rows `FOR SHARE`
+(`agent_hub.workflows.moves`), so no configuration request waits for a step of another topic or workflow."""
 STATUS_ARCHIVED, WORKFLOW_CHANGE = topic_moves.STATUS_ARCHIVED, topic_moves.WORKFLOW_CHANGE
 """`cause` of the audit row of a task the hub moved as the consequence of a change of configuration."""
 

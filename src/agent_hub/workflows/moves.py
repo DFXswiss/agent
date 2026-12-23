@@ -15,35 +15,39 @@ replaced). A crash between the request and the job loses nothing.
 (`agent_hub.workflows.store.final_status`): the status a move of every change in one go would have given it, read from
 the stored configuration at the step, so a step never moves a task by a configuration a request is changing.
 
-**A step** (`step`), in one transaction, in the order of every configuration write: the organization's lock of the
-configuration (`store.CONFIG_LOCK`), the move's row, then at most `BATCH` tasks of the topic that hold the first of the
+**A step** (`step`), in one transaction, in the order of every configuration write: the configuration it reads - the
+topic's row of `hub.topic_workflow` and the row of the workflow it uses, `FOR SHARE NOWAIT` (`_hold_configuration`),
+never the organization's lock of the configuration (`store.CONFIG_LOCK`), so no configuration request of another topic
+or workflow waits for a step -, the move's row, then at most `BATCH` tasks of the topic that hold the first of the
 move's statuses (`FOR NO KEY UPDATE SKIP LOCKED`, in the order of their IDs, through the index `task_topic_status`;
-a task another transaction holds is remembered in `skipped` and taken later), their update,
-one append of their audit rows `task.fields` (`status_id`, `from_status_id`, `cause` `status_archived` or
+a task another transaction holds is remembered in `skipped` and taken later), their update, the move's row written,
+and last one append of their audit rows `task.fields` (`status_id`, `from_status_id`, `cause` `status_archived` or
 `workflow_change`, under the person who made the change: who archived the status, or who gave the topic its workflow -
-as before). Their frames are read after the commit (`announce`), so the read of the rows and the tables beside them
-holds neither the organization's lock nor the audit lock a request may wait for. The tasks of a status come in the
-order of their IDs above the move's cursor - the status it works on and the highest ID it moved of it -, so no step and
-no read walks the index entries of the tasks moved before (`step`). A status of which the topic holds no task leaves
-the move's list; at most `PROBES_MAX` such statuses per step. A move whose list is empty ends `done`. A step is
-idempotent - a task that holds its final status is no task of the list - and a step rolled back by a crash is done
-again by the next pass.
+as before), so the global audit lock is held from the append to the commit alone. Their frames are read after the
+commit (`announce`), so the read of the rows and the tables beside them holds no lock a request may wait for. The
+tasks of a status come in the order of their IDs above the move's cursor - the status it works on and the highest ID
+it moved of it -, so no step and no read walks the index entries of the tasks moved before (`step`). A status of
+which the topic holds no task leaves the move's list; at most `PROBES_MAX` such statuses per step. A move whose list is
+empty ends `done`. A step is idempotent - a task that holds its final status is no task of the list - and a step
+rolled back by a crash is done again by the next pass.
 
 **The pages before the locks** (`warm`). Before its transaction a step reads, without any lock, the pages its update and
-its append will touch: the next tasks' rows and the places of their audit rows in the audit's indexes by task. Under
-its locks it then finds them in the shared buffers; it decides nothing by that read and reads everything again.
+its append will touch: the next tasks' rows, the places of their audit rows in the audit's indexes by task, and the
+leaves of the index of the hash where their audit rows go (`agent_hub.audit.chain.touch`, with the rows the step will
+append, built from the same reads and the same time). Under its locks it then finds them in the shared buffers; it
+decides nothing by that read and reads everything again.
 
 **Why the audit append stays in the step's transaction.** The rows of a step's tasks and their audit rows commit
-together, under the task rows' locks and the organization's lock: so every moved task has exactly one audit row (a
-crash rolls back both), and its row comes in the chain before the row of any later change of the task (a person's
+together, under the task rows' locks and the topic's configuration rows: so every moved task has exactly one audit row
+(a crash rolls back both), and its row comes in the chain before the row of any later change of the task (a person's
 change waits for the task's row lock until the step commits). An append in a transaction after the step's would need
 a record of the rows still to append (a crash between the two must not lose them) and would let a person's change of
-the task commit its audit row first - the chain would tell the task's changes in the wrong order. Releasing the
-organization's lock before the append (a lock held for the session) would let a change of the configuration commit
-before the step's tasks are visible to it, and its probes would miss them (a task in a status archived meanwhile
-without a move that names it). So the append stays; the global audit lock is taken once for the step's 5 rows (one
-read of the chain's head, one insert), which is shorter than five appends, and the pages it reads are read before
-the locks (`warm`).
+the task commit its audit row first - the chain would tell the task's changes in the wrong order. Letting the
+configuration rows go before the append is not possible (a row lock lasts to the commit), and a change of the topic's
+configuration that committed before the step's tasks are visible to it would miss them in its probes (a task in a
+status archived meanwhile without a move that names it). So the append stays, as the step's last statement; the global
+audit lock is taken once for the step's 5 rows (one read of the chain's head, one insert), which is shorter than five
+appends, and the pages it reads are read before the locks (`warm`).
 
 **Readers while a move runs.** A task of a topic whose move runs may still hold a status that went: an archived one,
 which the workflow's read answers with `archived_at`, or one of the topic's earlier workflow. Its category never changes
@@ -80,11 +84,13 @@ this job does not take ahead of it; a stall of the disk at a step's `COMMIT` cou
 M-PR2190 names the figures).
 
 **Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
-tasks, so it holds the organization's lock of the configuration and the task rows for the time of `BATCH` rows, and
-it waits for no task's row at all - a task another transaction holds is passed over and taken later (`SKIP LOCKED`,
-`skipped`), so a person's long transaction on one task never holds the organization's configuration writes for its
-length - and for no other lock longer than `ROW_LOCK_WAIT_MS` (the move's row, the audit's), after which the move is
-given back for later (`busy`); the job
+tasks, so it holds its topic's configuration rows and the task rows for the time of `BATCH` rows - only a change of
+that topic's workflow or of the workflow it uses waits for them, never another configuration request of the
+organization -, and it waits for no configuration row and no task's row at all - a configuration row a write holds
+gives the move back at once, a task another transaction holds is passed over and taken later (`SKIP LOCKED`,
+`skipped`), so a person's long transaction on one task never holds a configuration write for its length - and for no
+other lock longer than `ROW_LOCK_WAIT_MS` (the move's row, the audit's), after which the move is given back for later
+(`busy`); the job
 pauses `PAUSE_SECONDS` after each step; a pass makes at most `PASS_STEPS` steps. The job runs whatever the feature
 `work_management` says: it finishes a write the hub already answered (ADR-1191 section 6; ADR-906 section 12, invariant
 10).
@@ -95,14 +101,14 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit, append_audits
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits, touch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -116,10 +122,10 @@ LOG = logging.getLogger("agent_hub.workflows")
 Connection = psycopg.Connection[Any]
 
 BATCH = 5
-"""The tasks one step moves at most: the time the step holds the organization's lock of the configuration and the
-task rows, the pages of the task table, its indexes and the audit a step touches, and the write-ahead log its commit
-carries. Measured on a work VM of one core (inventory M-PR2190): a step of 200 tasks took 69 to 77 ms in the median and
-up to 125.5 ms; steps of 25 single ones up to 103.2 ms while the disk stalled; steps of 10, with the tables beside the
+"""The tasks one step moves at most: the time the step holds its topic's configuration rows and the task rows, the
+pages of the task table, its indexes and the audit a step touches, and the write-ahead log its commit carries.
+Measured on a work VM of one core (inventory M-PR2190): a step of 200 tasks took 69 to 77 ms in the median and up to
+125.5 ms; steps of 25 single ones up to 103.2 ms while the disk stalled; steps of 10, with the tables beside the
 tasks seeded, 6 of 23,603 over 100 ms, each statement over it reading 8 to 41 pages its disk gave at 10 to 35 ms each -
 so 5, which halves the pages a statement reads (the coordinator's decision of 2026-12-23 under the owner's standing
 rule)."""
@@ -129,10 +135,10 @@ PENDING_MAX = 100
 topic of 100,000 took the read up to 120.6 ms, and 1,000 of them read 93 uncached pages in 109.7 ms beside the running
 job (inventory M-PR2190) - so 100 (the coordinator's decision of 2026-12-23 under the owner's standing rule)."""
 ROW_LOCK_WAIT_MS = 50
-"""The longest a step waits for a lock after it took the organization's lock of the configuration (`lock_timeout` for
-the rest of its transaction): the move's row a request writes, or the audit a request appends to. A task's row it never
-waits for (`SKIP LOCKED`, `skipped`). The step holds the organization's lock meanwhile, which every configuration write
-of the organization (workflows, boards, types and fields) waits for."""
+"""The longest a step waits for a lock after it took its topic's configuration rows (`lock_timeout` for the rest of its
+transaction): the move's row a request writes, or the audit a request appends to. A task's row and a configuration row
+it never waits for (`SKIP LOCKED`, `skipped`, `NOWAIT`). The step holds its topic's configuration rows meanwhile, which
+a change of that topic's workflow or of the workflow it uses waits for."""
 SKIPPED_MAX = 100
 """The tasks a move remembers at most as passed over (`hub.topic_move.skipped`, the CHECK holds the same value): a
 task another transaction held when a step came to it. With the list full a step takes its tasks `NOWAIT` and gives the
@@ -341,12 +347,36 @@ Moved = list[tuple[UUID, UUID]]
 @dataclass(frozen=True)
 class Taken:
     """What `_move` did for one status: the tasks it moved, the cursor after it, the tasks of the status passed over
-    below the cursor that still hold it (`skipped`), and whether it came to tasks above the cursor (`advanced`)."""
+    below the cursor that still hold it (`skipped`), whether it came to tasks above the cursor (`advanced`), and the
+    audit rows of its tasks, which the step appends last (`step`)."""
 
     count: int
     cursor: UUID | None
     skipped: list[UUID]
     advanced: bool
+    rows: list[AuditRow] = field(default_factory=list)
+
+
+def _audit_rows(
+    moved: Sequence[Sequence[Any]], status: UUID, cause: str, person: UUID, now: datetime
+) -> list[AuditRow]:
+    """The audit rows `task.fields` of the tasks a step moves from `status`, in the order of their creation: `moved`
+    holds each task's `_TASK_COLUMNS`, its new status and its creation time."""
+    actor = Actor("user", person)
+    return [
+        audit_row(
+            actor,
+            "task.fields",
+            TaskRow(*row[:6]),
+            now,
+            detail={
+                "status_id": None if row[6] is None else str(row[6]),
+                "from_status_id": str(status),
+                "cause": cause,
+            },
+        )
+        for row in sorted(moved, key=lambda row: (row[7], row[0]))
+    ]
 
 
 def _move(
@@ -360,10 +390,11 @@ def _move(
     moved_tasks: Moved,
 ) -> Taken:
     """At most `BATCH` tasks of `topic` that hold `status` with an ID above `after` (the move's cursor, `step`), moved
-    to their final status with their audit rows (one append); the tasks join `moved_tasks` for their frames after the
-    commit. A task another transaction holds is passed over (`SKIP LOCKED`) and remembered below the cursor; with the
-    list at `SKIPPED_MAX` the tasks are taken `NOWAIT` (`LockNotAvailable`, `busy`). With no task left above the
-    cursor, the tasks passed over before (`skipped`) are taken by their keys, again without waiting."""
+    to their final status; their audit rows come back for the step's append (`Taken.rows`), and the tasks join
+    `moved_tasks` for their frames after the commit. A task another transaction holds is passed over (`SKIP LOCKED`)
+    and remembered below the cursor; with the list at `SKIPPED_MAX` the tasks are taken `NOWAIT` (`LockNotAvailable`,
+    `busy`). With no task left above the cursor, the tasks passed over before (`skipped`) are taken by their keys,
+    again without waiting."""
     target, cause, person = _final(connection, topic, status)
     if target == status:
         # the status is a live one of the topic's workflow again: no task of it is to move
@@ -397,33 +428,11 @@ def _move(
                 (passed, topic, status),
             ).fetchall()
         ]
-    if candidates:
-        taken = Taken(len(moved), max(candidates), [*skipped, *passed], advanced=True)
-    else:
-        taken = Taken(len(moved), after, passed, advanced=False)
-    if not moved:
-        return taken
-    moved.sort(key=lambda row: (row[7], row[0]))
-    actor = Actor("user", person)
-    append_audits(
-        connection,
-        [
-            audit_row(
-                actor,
-                "task.fields",
-                TaskRow(*row[:6]),
-                now,
-                detail={
-                    "status_id": None if row[6] is None else str(row[6]),
-                    "from_status_id": str(status),
-                    "cause": cause,
-                },
-            )
-            for row in moved
-        ],
-    )
+    rows = _audit_rows(moved, status, cause, person, now)
     moved_tasks.extend((cast(UUID, row[0]), cast(UUID, row[1])) for row in moved)
-    return taken
+    if candidates:
+        return Taken(len(moved), max(candidates), [*skipped, *passed], advanced=True, rows=rows)
+    return Taken(len(moved), after, passed, advanced=False, rows=rows)
 
 
 def announce(connection: Connection, moved_tasks: Moved, effects: Effects) -> None:
@@ -455,15 +464,17 @@ WARM_SQL = (
 """The reads of `warm`, each over the at most `BATCH` next tasks of a step."""
 
 
-def warm(connection: Connection, move: Move) -> list[UUID]:
+def warm(connection: Connection, move: Move, now: datetime | None = None) -> list[UUID]:
     """Read the pages the next step of `move` will touch, before it takes any lock (ADR-1191 section 3): the next
     tasks of the move's first status above its cursor (as `step` will find them unless a change or a person comes
-    first), their rows and the places of their audit rows in the audit's indexes by task. The step's update and its
-    audit append then find them in the shared buffers instead of reading them from the disk while it holds the
-    organization's lock of the configuration and the audit lock, which a request waits for: an append that read 4 pages
-    from the disk held both 108 ms at 100,000 tasks (inventory V-PR2190). A plain read in a transaction of its own,
-    which waits for no lock and decides nothing - the step reads everything again under its locks. The tasks it read
-    (none when the move has none left above its cursor)."""
+    first), their rows and the places of their audit rows in the audit's indexes by task - and, with `now` (the time
+    the step will run with), the leaves of the index of the hash (`audit_hash_key`) where their audit rows go if no
+    other row comes first (`touch`): the rows are those the step will append, built here from the same reads. The
+    step's update and its audit append then find the pages in the shared buffers instead of reading them from the disk
+    while it holds the configuration rows, the task rows and the audit lock, which a request waits for: an append that
+    read 4 hash leaves from the disk took 168.8 ms at 100,000 tasks (inventory M-PR2190). A plain read in a transaction
+    of its own, which waits for no lock and decides nothing - the step reads everything again under its locks. The
+    tasks it read (none when the move has none left above its cursor)."""
     found = connection.execute(
         "SELECT statuses[1], cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s AND state = 'running'",
         (move.topic_id,),
@@ -479,10 +490,40 @@ def warm(connection: Connection, move: Move) -> list[UUID]:
             (move.topic_id, first, after, BATCH),
         ).fetchall()
     ]
-    if tasks:
-        for query in WARM_SQL:
-            connection.execute(query, {"tasks": tasks, "org": move.org_id}).fetchall()
+    if not tasks:
+        return []
+    for query in WARM_SQL:
+        connection.execute(query, {"tasks": tasks, "org": move.org_id}).fetchall()
+    if now is not None:
+        target, cause, person = _final(connection, move.topic_id, first)
+        if target != first:
+            columns = ", ".join(_TASK_COLUMNS)
+            moving = connection.execute(
+                f"SELECT {columns}, %s::uuid, created_at FROM hub.task WHERE id = ANY(%s::uuid[]) AND topic_id = %s"
+                " AND status_id = %s",
+                (target, tasks, move.topic_id, first),
+            ).fetchall()
+            touch(connection, _audit_rows(moving, first, cause, person, now))
     return tasks
+
+
+def _hold_configuration(connection: Connection, topic: UUID) -> None:
+    """Hold, without waiting, the configuration a step of `topic` reads (`final_status`, `_final`): the topic's row of
+    `hub.topic_workflow` (its workflow and its `mapping`) and the row of the workflow it uses (the statuses of it, their
+    archive and `move_to`), both `FOR SHARE` until the step's commit - as a status change of a task holds the workflow's
+    row (`agent_hub.workflows.status`). Every write that changes where a task of the topic goes holds one of these rows
+    `FOR UPDATE` first: a change of the topic's workflow its topic's row and both workflows' rows
+    (`store.put_topic_workflow`), a change of the workflow its row and then the rows of the topics whose mapping it
+    rewrites (`store.put_workflow`, `_repoint`); a status of an earlier workflow of the topic goes where the topic's
+    mapping says, whatever that workflow's own archive does. So no such write commits while the step runs, and a step
+    never holds the organization's lock of the configuration, which every configuration request of the organization
+    takes first: a configuration request of another workflow or topic never waits for a step. A row held by such a
+    write raises `LockNotAvailable` at once (`busy`), so a step never waits for a configuration write either."""
+    found = connection.execute(
+        "SELECT workflow_id FROM hub.topic_workflow WHERE topic_id = %s FOR SHARE NOWAIT", (topic,)
+    ).fetchone()
+    if found is not None and found[0] is not None:
+        connection.execute("SELECT 1 FROM hub.workflow WHERE id = %s FOR SHARE NOWAIT", (found[0],))
 
 
 def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) -> int | None:
@@ -500,10 +541,13 @@ def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) 
     the cursor, and the status stays in the list until none of them holds it. A step whose status has nothing left but
     held tasks gives the move back for `BUSY_SECONDS` without a failure. A cursor of another status than the first of
     the list is not used, with its skipped tasks (a change may have put a status before it; that status is read from
-    its start again when its turn comes)."""
-    _lock_org(connection, move.org_id)
+    its start again when its turn comes).
+
+    The step's last statement is the append of its audit rows, after the move's row is written: the global audit lock
+    is held from there to the commit alone."""
+    _hold_configuration(connection, move.topic_id)
     # from here the step waits for no lock longer than ROW_LOCK_WAIT_MS (the move's row, the audit's) and for no task's
-    # row at all: it holds the organization's lock, which every configuration write of the organization waits for
+    # row at all: it holds its topic's configuration rows, which a change of that topic or its workflow waits for
     connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
     held = connection.execute(
         "SELECT statuses, cursor_status, cursor, skipped FROM hub.topic_move WHERE topic_id = %s AND state = 'running'"
@@ -543,6 +587,8 @@ def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) 
                     move.topic_id,
                 ),
             )
+            if taken.rows:
+                append_audits(connection, taken.rows)
             return taken.count
         statuses.pop(0)
         probes += 1
@@ -621,15 +667,17 @@ def _one_step(context: Any, move: Move) -> int:
     the commit; a step that found a row locked too long gives the move back for later (`busy`), any other failed step is
     counted against its move (`failed`). The tasks it moved."""
     moved_tasks: Moved = []
+    # one time for the read ahead and the step: the audit rows `warm` builds are those the step appends
+    now = context.clock()
     try:
         with context.pool.connection() as connection:
-            warm(connection, move)
+            warm(connection, move, now)
     except Exception as error:
         # a read that decides nothing: the step goes on and reads the pages itself
         LOG.warning("workflows.moves: the pages of a step could not be read ahead: %s", type(error).__name__)
     try:
         with transaction(context.pool) as connection:
-            count = step(connection, move, context.clock(), moved_tasks)
+            count = step(connection, move, now, moved_tasks)
     except psycopg.errors.LockNotAvailable:
         with transaction(context.pool) as connection:
             busy(connection, move, context.clock())
@@ -762,8 +810,8 @@ def retry(connection: Connection, user: UUID, org: UUID, topic: UUID, *, now: da
 
     The right is the one of the change (`org:admin`), judged before any lock; an unknown topic, and a topic that never
     had a move, is `404 not_found`; a move that did not end `failed` is `409 conflict` with `MOVE_NOT_FAILED`. Under the
-    organization's lock of the configuration - which every change and every step of the job takes first -, the failed
-    row becomes a new running move of the same statuses, due now, the failed steps in a row 0, a new `generation`,
+    organization's lock of the configuration - which every change takes first - and the move's row, the failed row
+    becomes a new running move of the same statuses, due now, the failed steps in a row 0, a new `generation`,
     requested by the admin who retries; then its audit row (`RETRY_ACTION`). No task is written here: the request does
     not grow with the topic. Two retries at once take the move up once; a change that holds the lock first leaves a
     running move, and the retry is refused."""

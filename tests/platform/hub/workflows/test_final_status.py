@@ -26,7 +26,6 @@ import pytest
 
 from agent_hub.boards import view
 from agent_hub.workflows import moves, store
-from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import (
@@ -348,51 +347,66 @@ def test_every_sequence_ends_where_a_move_in_one_go_ends(desk: Desk, one: None, 
 # ------------------------------------------------------------------------------------------------------ concurrency
 
 
-def test_a_step_of_the_job_waits_for_a_change_of_the_configuration(desk: Desk, one: None) -> None:
-    """The job takes the organization's lock of the configuration before it reads where tasks go (the same first
-    lock a change of the configuration takes; then workflow rows, then task rows), so it never moves by a
-    configuration a request is still changing and the two cannot wait for each other in a circle."""
+def _job_beside_a_change(desk: Desk, flow: Flow, write: Any) -> list[int]:
+    """One pass of the job while a change of `flow` runs - the organization's lock of the configuration and the
+    workflow's row `FOR UPDATE`, as `store.put_workflow` takes them first, and what `write` writes under them -: the
+    pass must end while the change still holds them. The counts of the pass."""
+    moved: list[int] = []
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.CONFIG_LOCK, desk.org))
+        connection.execute("SELECT 1 FROM hub.workflow WHERE id = %s FOR UPDATE", (flow.id,))
+        write(connection)
+        worker = threading.Thread(target=lambda: moved.append(moves.run(_context(desk))))
+        worker.start()
+        worker.join(timeout=10.0)
+        finished = not worker.is_alive()
+    worker.join(timeout=10.0)
+    assert finished, "the step waited for the change of the configuration"
+    return moved
+
+
+def test_a_step_of_the_job_never_moves_by_a_change_of_the_configuration_that_runs(desk: Desk, one: None) -> None:
+    """A step holds the configuration it reads - the topic's row of `hub.topic_workflow` and its workflow's row, `FOR
+    SHARE NOWAIT`, the rows every change of where its tasks go holds `FOR UPDATE` -, so it never moves by a
+    configuration a request is still changing: while the change holds the workflow's row the step gives the move back
+    for later (`busy`, no failure, without waiting - and never the organization's lock, which every configuration
+    request of the organization takes), and the next step moves by the committed change."""
     flow, (a, b, c) = _flow(desk, 3)
     subject = topic(desk)
     assert assign(desk, subject, flow.id).status_code == 200
     tasks = _tasks(desk, subject, a, 2)
     assert _archive(flow, a, b).status_code == 200
-    moved: list[int] = []
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.CONFIG_LOCK, desk.org))
-        # what a change of the configuration writes while it holds the lock: B goes to C
+
+    def write(connection: Any) -> None:
+        # what a change of the configuration writes while it holds the row: B goes to C
         connection.execute("UPDATE hub.workflow_status SET move_to = %s WHERE id = %s", (c, a))
-        worker = threading.Thread(target=lambda: moved.append(moves.run(_context(desk))))
-        worker.start()
-        until_waiting(desk.hub.pool, what="the step")  # not a fixed sleep (`lock_waits`)
-        assert worker.is_alive()  # the step waits for the change
-    worker.join(timeout=10.0)
-    assert not worker.is_alive()
-    assert moved == [1]
+
+    assert _job_beside_a_change(desk, flow, write) == [0]
+    assert _held(desk, tasks) == [a, a]
+    assert desk.rows("SELECT state, attempts FROM hub.topic_move WHERE topic_id = %s", subject) == [("running", 0)]
+    desk.hub.clock.advance(moves.BUSY_SECONDS)
+    assert moves.run(_context(desk)) == 1
     assert sorted(_held(desk, tasks), key=str) == sorted([a, c], key=str)
 
 
-def test_a_step_moves_nothing_where_the_change_it_waited_for_left_nothing_to_do(desk: Desk, one: None) -> None:
-    """The step found its group before it took the lock; the change it waited for took the archive back (written
-    here as such a change writes it while it holds the lock): the tasks stand in their final status, and the step
-    moves none of them."""
+def test_a_step_moves_nothing_where_the_change_it_gave_way_to_left_nothing_to_do(desk: Desk, one: None) -> None:
+    """The step found its move before the change; the change took the archive back (written here as such a change
+    writes it while it holds the workflow's row): the step gave way, and the next one finds the tasks in their final
+    status and moves none of them."""
     flow, (a, b) = _flow(desk, 2)
     subject = topic(desk)
     assert assign(desk, subject, flow.id).status_code == 200
     tasks = _tasks(desk, subject, a, 2)
     assert _archive(flow, a, b).status_code == 200
-    moved: list[int] = []
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (store.CONFIG_LOCK, desk.org))
-        worker = threading.Thread(target=lambda: moved.append(moves.run(_context(desk))))
-        worker.start()
-        until_waiting(desk.hub.pool, what="the step")  # not a fixed sleep (`lock_waits`)
-        assert worker.is_alive()
+
+    def write(connection: Any) -> None:
         connection.execute(
             "UPDATE hub.workflow_status SET archived_at = NULL, archived_by = NULL, move_to = NULL WHERE id = %s", (a,)
         )
-    worker.join(timeout=10.0)
-    assert moved == [0]
+
+    assert _job_beside_a_change(desk, flow, write) == [0]
+    desk.hub.clock.advance(moves.BUSY_SECONDS)
+    assert moves.run(_context(desk)) == 0
     assert _held(desk, tasks) == [a, a]
     # the status is a live one again: the move found nothing to do and ended
     assert desk.rows("SELECT state, statuses FROM hub.topic_move WHERE topic_id = %s", subject) == [("done", [])]

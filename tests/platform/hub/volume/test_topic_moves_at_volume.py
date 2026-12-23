@@ -346,13 +346,14 @@ def _steps(name: str, database: HubDatabase, clock: Any, monkeypatch: Any) -> St
                 break
             moved_tasks: moves.Moved = []
             started = time.perf_counter()
-            # the pages of the step, read before its locks, as the job reads them (`moves.warm`)
+            now = clock()
+            # the pages of the step, read before its locks, as the job reads them (`moves.warm`, the same time)
             with timing.attributed("workflows.moves"), pool.connection() as connection:
-                moves.warm(connection, due)
+                moves.warm(connection, due, now)
             locked = time.perf_counter()
             found.warmed.append(locked - started)
             with timing.attributed("workflows.moves"), transaction(pool) as connection:
-                count = moves.step(connection, due, clock(), moved_tasks)
+                count = moves.step(connection, due, now, moved_tasks)
             found.held.append(time.perf_counter() - locked)
             # the frames after the commit, outside every lock, as the job reads them (`moves.announce`)
             with timing.attributed("workflows.moves"), pool.connection() as connection:
