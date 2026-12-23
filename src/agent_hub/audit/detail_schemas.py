@@ -2456,6 +2456,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
+            "review_ended": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },

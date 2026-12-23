@@ -36,7 +36,8 @@ TRIES = 20
 """Repeated registrations, each timed on its own."""
 INDEX = "audit_org_target_newest"
 BEFORE = (
-    "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused'"
+    "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
+    " detail->>'review_ended'"
     " FROM hub.audit WHERE task_id = %s AND target_kind = 'operation' AND target_id = %s ORDER BY seq LIMIT 1"
 )
 """The lookup before #2328, which the new one must answer alike."""
@@ -83,7 +84,7 @@ def test_the_replay_audit_lookup_reads_its_index_within_the_bound_in_its_generic
         with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
             connection.execute(f"SET plan_cache_mode = {mode}")
             cases: tuple[tuple[str, str, list[tuple[Any, ...]]], ...] = (
-                ("operation", operation, [("rejected", None, None, None)]),
+                ("operation", operation, [("rejected", None, None, None, None)]),
                 ("missing", missing, []),
             )
             for name, target, expected in cases:
