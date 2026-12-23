@@ -15,7 +15,10 @@ import {
   deleteOrgKas,
   KAS_EXISTS,
   kasAdminOrgs,
+  kasMoveTargets,
+  type KasMoveTargets,
   loadOrgKas,
+  privateOrgIds,
   moveKasToOrg,
   ORG_KEY_MISSING,
   ORG_READERS_UNKNOWN,
@@ -35,7 +38,6 @@ import { useI18n } from '../../../i18n';
 import { Dialog } from '../../../screens/members/Dialog';
 import { DialogActions } from '../../../responsive/Sheet';
 import { useAppEnv } from '../../../shell/context';
-import { OrgName } from '../../../subscriptions/UseEditor';
 import { useReason } from '../github/reason';
 import { BUTTON, PRIMARY } from './DevicePicker';
 import '../../../../core/i18n/lazy/credentials';
@@ -176,6 +178,9 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   const { t, locale } = useI18n();
   const failure = useFailure();
   const reason = useReason();
+  // a private organization is managed like any other, and its card says that it is the user's private one
+  const privateOrg = useStore((state) => privateOrgIds(state).includes(org), app.store);
+  const orgLabel = useOrgLabel(org, privateOrg);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [own, setOwn] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -234,9 +239,10 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       data-testid="orgkas.org"
       data-org={org}
       data-status={found?.status ?? load.kind}
+      data-private={privateOrg}
     >
       <h3 className="font-semibold">
-        {t('credentials.orgkas.title')} – <OrgName org={org} />
+        {t('credentials.orgkas.title')} – {orgLabel}
       </h3>
       <p className="text-sm text-gray-600">{t('credentials.orgkas.intro')}</p>
       {load.kind === 'loading' && <p data-testid="orgkas.loading">{t('credentials.orgkas.loading')}</p>}
@@ -392,24 +398,42 @@ export function OrgKasLogins({ round, now }: { readonly round: number; readonly 
   );
 }
 
-/** An organization of the choice of the move, by its name from the verified log (an option holds text only). */
-function OrgOption({ org }: { readonly org: string }) {
+/** The name of an organization from its verified log, marked when it is the user's private one. */
+function useOrgLabel(org: string, own: boolean): string {
   const { app } = useAppEnv();
+  const { t } = useI18n();
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
   const name = useDirectory(org, verified).orgName ?? org.slice(0, 8);
-  return <option value={org}>{name}</option>;
+  return own ? `${name} (${t('orgs.private')})` : name;
 }
 
-/** The notice and the move of the user's own KAS login from before (module comment), in its row of the list. */
+/** An organization of the choice of the move (an option holds text only). */
+function OrgOption({ org, own }: { readonly org: string; readonly own: boolean }) {
+  return <option value={org}>{useOrgLabel(org, own)}</option>;
+}
+
+/** Where the user's own KAS login may move (`kasMoveTargets`), as a stable value. */
+function useMoveTargets(): KasMoveTargets {
+  const { app } = useAppEnv();
+  const joined = useStore((state) => JSON.stringify(kasMoveTargets(state)), app.store);
+  return useMemo(() => JSON.parse(joined) as KasMoveTargets, [joined]);
+}
+
+/** The notice and the move of the user's own KAS login from before (module comment), in its row of the list. The
+ *  target follows the agent tool's rule (`kasMoveTargets`): the only team organization is preselected; among several,
+ *  and for a private organization, the user chooses explicitly, and "Move" waits for that choice. */
 export function KasMove({ onMoved }: { readonly onMoved: () => void }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const failure = useFailure();
-  const orgs = useKasOrgs();
+  const targets = useMoveTargets();
+  const orgs = [...targets.team, ...targets.private];
   const [chosen, setChosen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState<string | null>(null);
-  const org = chosen !== null && orgs.includes(chosen) ? chosen : (orgs[0] ?? null);
+  const org = chosen !== null && orgs.includes(chosen) ? chosen : targets.preselected;
+  // a choice is shown unless the only target is the one team organization
+  const choice = !(orgs.length === 1 && targets.preselected !== null);
   const move = async () => {
     if (org === null) return;
     setBusy(true);
@@ -433,20 +457,24 @@ export function KasMove({ onMoved }: { readonly onMoved: () => void }) {
       <span role="note" className="text-sm font-semibold text-red-800">
         {t(orgs.length === 0 ? 'credentials.list.kas.no-admin' : 'credentials.list.kas.move-needed')}
       </span>
-      {org !== null && (
+      {orgs.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
-          {orgs.length > 1 && (
+          {choice && (
             <label className="flex items-center gap-2 text-sm">
               {t('credentials.list.kas.move.org')}
               <select
                 className="min-h-11 rounded border border-gray-300 px-2"
-                value={org}
-                onChange={(event) => setChosen(event.target.value)}
+                value={org ?? ''}
+                onChange={(event) => setChosen(event.target.value === '' ? null : event.target.value)}
                 disabled={busy}
                 data-testid="credentials.item.kas.move.org"
               >
-                {orgs.map((item) => (
-                  <OrgOption key={item} org={item} />
+                {targets.preselected === null && <option value="">{t('credentials.list.kas.move.choose')}</option>}
+                {targets.team.map((item) => (
+                  <OrgOption key={item} org={item} own={false} />
+                ))}
+                {targets.private.map((item) => (
+                  <OrgOption key={item} org={item} own />
                 ))}
               </select>
             </label>
@@ -454,7 +482,7 @@ export function KasMove({ onMoved }: { readonly onMoved: () => void }) {
           <button
             type="button"
             className={PRIMARY}
-            disabled={busy}
+            disabled={busy || org === null}
             onClick={() => void move()}
             data-testid="credentials.item.kas.move"
           >

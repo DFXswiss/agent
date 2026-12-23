@@ -35,6 +35,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, requestErrorCode, type RequestsContext } from '../requests/client';
 import type { StoreState } from '../store';
+import { meOrgs } from '../account/session';
 import { adminOrgIds } from '../subscriptions/orgs';
 import { featureOn } from '../work/features';
 import { ensureOrgKey, type OrgKey, orgAuthorKey, orgKeys } from './orgkeys';
@@ -57,6 +58,33 @@ export const orgKasOn = (state: StoreState): boolean => featureOn(state.config.c
 /** The organizations whose KAS login the user manages (module comment), sorted. */
 export function kasAdminOrgs(state: StoreState): string[] {
   return orgKasOn(state) ? adminOrgIds(state) : [];
+}
+
+/** The user's private organizations (`GET /v1/me`: `private`). */
+export function privateOrgIds(state: StoreState): string[] {
+  return meOrgs(state.me.profile)
+    .filter((item) => item.private)
+    .map((item) => item.org_id);
+}
+
+/** Where the user's own KAS login may move (the rule of the agent tool's `orgkas.resolve_org`, ADR-418 as amended on
+ *  2026-12-23): the team organizations the user is an active admin of, its only one preselected (none among several:
+ *  an explicit choice), and its private organizations only as an explicit choice, never preselected. */
+export interface KasMoveTargets {
+  readonly team: readonly string[];
+  readonly private: readonly string[];
+  readonly preselected: string | null;
+}
+
+export function kasMoveTargets(state: StoreState): KasMoveTargets {
+  const own = new Set(privateOrgIds(state));
+  const orgs = kasAdminOrgs(state);
+  const team = orgs.filter((org) => !own.has(org));
+  return {
+    team,
+    private: orgs.filter((org) => own.has(org)),
+    preselected: team.length === 1 ? team[0]! : null,
+  };
 }
 
 export type OrgKas =

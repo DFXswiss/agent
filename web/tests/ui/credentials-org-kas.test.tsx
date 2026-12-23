@@ -10,7 +10,11 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
 import { REVEAL_MS } from '../../src/ui/settings/sections/credentials/OrgKas';
 import { KAS, kasWorld, type KasWorld, OTHER_KAS, OWN_RECORD_ID, seedOrgKas } from '../core/credentials/org-kas-hub';
+import { meOrgs } from '../../src/core/account/session';
+import { setProfile } from '../../src/core/store/slices/me';
+import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { seed } from '../core/credentials/world';
+import { idOf, World } from '../core/log/world';
 import { mount } from './chat-world';
 
 const consoleText: string[] = [];
@@ -178,6 +182,99 @@ describe('an organization without a credential key yet', () => {
     // the form stays open with what the admin typed, the password masked
     expect(screen.getByTestId('orgkas.form.password')).toHaveAttribute('type', 'password');
     expect(w.kas.stored).toBeNull();
+  });
+});
+
+/** A further organization the user founded (an active admin of it), `own` its private one, listed in the profile
+ *  after the world's team organization; the hub answers its first key epoch and records a move to it. */
+async function addOrg(w: KasWorld, own: boolean): Promise<{ readonly org: string; readonly moves: unknown[] }> {
+  // `World.create` names every organization alike: a further one gets IDs of its own
+  const world = new World(await idOf(`org ${own ? 'private' : 'team'}`), await idOf(`wg ${own ? 'private' : 'team'}`));
+  world.add(w.t.me);
+  await world.batch(w.t.me, [
+    {
+      type: 'genesis',
+      subject: w.t.me.id,
+      pub: w.t.me.identity.public(),
+      default_wg: world.defaultWg,
+      private: own,
+    },
+  ]);
+  ensureOrg(w.t.store, world.org);
+  setLog(w.t.store, world.org, world.log!);
+  const profile = w.t.store.getState().me.profile!;
+  setProfile(w.t.store, {
+    ...profile,
+    orgs: [...meOrgs(profile), { org_id: world.org, role: 'admin', private: own, default_wg: world.defaultWg }],
+  });
+  const moves: unknown[] = [];
+  w.t.client.on(`POST /v1/orgs/${world.org}/credentials/rotate`, (body) => {
+    for (const wrap of (body as { wraps: Record<string, unknown>[] }).wraps)
+      w.t.hub.wraps.push({ ...wrap, wrapped_by: w.t.me.id });
+    return {};
+  });
+  w.t.client.on(`POST /v1/orgs/${world.org}/kas/move`, (body) => {
+    moves.push(body);
+    w.t.hub.records.delete('kas');
+    return { version: 2 };
+  });
+  return { org: world.org, moves };
+}
+
+describe('the organization a KAS login moves to', () => {
+  it('preselects the only team organization, the private one only as an explicit, labelled choice', async () => {
+    const w = await kasWorld();
+    const own = await addOrg(w, true);
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    const select = (await screen.findByTestId('credentials.item.kas.move.org')) as HTMLSelectElement;
+    expect(select.value).toBe(w.t.org);
+    const labels = [...select.options].map((option) => option.textContent ?? '');
+    expect(labels).toHaveLength(2);
+    expect(labels[1]).toMatch(/\(private\)$/);
+    expect(labels[0]).not.toMatch(/private/);
+    expect(screen.getByTestId('credentials.item.kas.move')).toBeEnabled();
+    // the private organization's card says so
+    const cards = await screen.findAllByTestId('orgkas.org');
+    expect(cards.find((card) => card.dataset.org === own.org)).toHaveAttribute('data-private', 'true');
+    expect(cards.find((card) => card.dataset.org === w.t.org)).toHaveAttribute('data-private', 'false');
+    fireEvent.click(screen.getByTestId('credentials.item.kas.move'));
+    await waitFor(() => expect(w.kas.stored).not.toBeNull());
+    expect(own.moves).toEqual([]);
+  });
+
+  it('preselects nothing among two team organizations and moves only after a choice', async () => {
+    const w = await kasWorld();
+    const second = await addOrg(w, false);
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    const select = (await screen.findByTestId('credentials.item.kas.move.org')) as HTMLSelectElement;
+    expect(select.value).toBe('');
+    const move = screen.getByTestId('credentials.item.kas.move');
+    expect(move).toBeDisabled();
+    fireEvent.click(move);
+    expect(w.t.client.calls.some((call) => call.target.endsWith('/kas/move'))).toBe(false);
+    fireEvent.change(select, { target: { value: second.org } });
+    expect(move).toBeEnabled();
+    fireEvent.click(move);
+    await waitFor(() => expect(second.moves).toHaveLength(1));
+    expect(w.kas.stored).toBeNull();
+  });
+
+  it('moves to the private organization only when it is chosen explicitly', async () => {
+    const w = await kasWorld();
+    // the user is admin of no team organization: only its private one
+    setProfile(w.t.store, { ...w.t.store.getState().me.profile!, orgs: [] });
+    const own = await addOrg(w, true);
+    await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    show(w);
+    const select = (await screen.findByTestId('credentials.item.kas.move.org')) as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect(screen.getByTestId('credentials.item.kas.move')).toBeDisabled();
+    fireEvent.change(select, { target: { value: own.org } });
+    fireEvent.click(screen.getByTestId('credentials.item.kas.move'));
+    await waitFor(() => expect(own.moves).toHaveLength(1));
+    expect((own.moves[0] as { record: { header: { owner: string } } }).record.header.owner).toBe(own.org);
   });
 });
 
