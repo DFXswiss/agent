@@ -71,7 +71,7 @@ ACCESS_KINDS = frozenset(CREDENTIAL_KINDS[CLAUDE])
 """The access kinds of an owner's own record (`api_key`, `subscription`), the same for every family."""
 LOG_PROVIDERS = frozenset({CLAUDE, OPENAI})
 """The closed list of the provider families whose sessions may run once their task has read production logs, and may
-read them (ADR-775 section 3 as amended on 2026-12-23: since that day the first and the second agent program's provider
+read them (ADR-775 section 3 as amended on 2026-12-23: the first and the second agent program's provider
 families are treated alike): the
 first
 program's family and the second program's, each on its own access kinds (`ACCESS_KINDS`). DFX access (`platform`,

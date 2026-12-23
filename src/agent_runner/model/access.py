@@ -26,7 +26,7 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
   (`Desired.model_required`, ADR-641 section 2) - a required model is never replaced by another one;
 - `logs_read(env, desired)` and `logs_permitted(kind, family)`: **production logs stay with the permitted provider
   families** (ADR-775 section 3 as amended on 2026-12-23, `provision.LOG_PROVIDERS`): an access kind of the first
-  program's family `claude` or of the second program's family `openai` (since 2026-12-23 the two are
+  program's family `claude` or of the second program's family `openai` (the two are
   treated alike); DFX access and every other or unknown family are outside (fail closed). The hub leaves an
   access outside them out of its decision once the task has read production logs (`agent_hub.models.access`); the
   runner's check of a start or resume on an ordered access outside them (`model.ordered.outside`: DFX access, and an

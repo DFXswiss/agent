@@ -126,7 +126,7 @@ fails with `combination_unavailable` detail `credential`, a record the device ca
 once the task has read production logs the step is left out.
 The relay is no condition of it.*
 
-*Amended 2026-12-23 (ADR-775 section 3 amendment of 2026-12-23: since that day the first and the second agent
+*Amended 2026-12-23 (ADR-775 section 3 amendment of 2026-12-23: the first and the second agent
 program's provider families are treated alike): the step of `openai` is
 no longer left out once the task has read production logs - `openai` is a permitted provider family like `claude`
 (`agent_hub.agents.combinations.LOG_PROVIDERS`, `agent_hub.models.access._logs_bar`); a pinned family outside the list

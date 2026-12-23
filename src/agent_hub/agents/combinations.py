@@ -59,7 +59,7 @@ family `openai` left it with the owner decision of 2026-12-14: its credentials a
 
 LOG_PROVIDERS = frozenset({CLAUDE, OPENAI})
 """The one closed list of the provider families whose sessions may run once their task has read production logs, and
-whose sessions may read them (ADR-775 section 3 as amended on 2026-12-23; since that day the first and the second agent
+whose sessions may read them (ADR-775 section 3 as amended on 2026-12-23; the first and the second agent
 program's provider families are treated alike): the
 first program's family `claude` and the second program's family `openai`, with their own access kinds
 `subscription` and `api_key` (`logs_permitted`). Every other family - DFX access over OpenRouter (`openrouter`,

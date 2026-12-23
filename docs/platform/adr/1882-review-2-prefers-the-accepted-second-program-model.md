@@ -56,7 +56,8 @@ What stood in the way:
    A `subagent.request` of a session of a task of the first program that asks with the rights profile `review` for the preferred model of an accepted program gets a child that runs that program with its own combination (`hub.session_combination`, migration `20261221084416_session_combination`); the task and every other session of it keep the task's pin.
    The child's access is the subscription of the program's family that the task's organization holds (amendment of 2026-12-21 below), else the task owner's own record of the family - the subscription where there is one, else the API key -, opened like that of any session of the program; no credential is copied.
    The hub refuses such a request with `combination_unavailable`, never with another model, when the task has read production logs (ADR-775 section 3 before its amendment of 2026-12-23; no reason since then) or neither the organization nor the owner holds a record of the family.
-   The child goes only to another device than its parent's that announces the program's runtime and `capacity.move` (amendment of 2026-12-21 below); access, quota keys, the device state, the relay and the outside claims of production logs read its own combination before the task's pin, and a log query of the task is refused while such a reviewer runs.
+   The child goes only to another device than its parent's that announces the program's runtime and `capacity.move` (amendment of 2026-12-21 below);
+   access, quota keys, the device state, the relay and the outside claims of production logs read its own combination before the task's pin, and a log query of the task is admitted while such a reviewer runs on its own access of the permitted family (amendment "production logs are no reason" below; before it, such a query was refused).
    Any other profile, model or program takes the ordinary path, which refuses a model outside the task's pin: there is no general way across providers.
 5. **Selection before the review runs.**
    Only where the central policy governs Review 2 of the base (a base of a repository it serves that names a `review2_model`):
@@ -82,8 +83,8 @@ What stood in the way:
 
 ### Rule
 
-Since 2026-12-23 the first and the second agent program's provider families are treated alike, also for Review 2
-after a task read production logs.
+The first and the second agent program's provider families are treated alike, also for Review 2 after a task read
+production logs.
 Before, [ADR-775](775-production-logs-through-the-hub.md) section 3 kept such tasks with the first program's family,
 so their reviewer fell back to the base's model (reason `logs_read`).
 ADR-775 section 3 is amended the same day: the second program's family `openai` is a permitted provider
@@ -109,9 +110,11 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    No migration and
    no contract change.
 3. Every other reason falls back as before: `credential`, `quota`, `start_failed`, `no_device`.
-   This amendment supersedes every sentence of the earlier amendments that says ADR-775 section 3 keeps a task that
-   read production logs from the second program's family or its reviewer (also the one naming `review_child.LOGS_READ`
-   in the amendment "held exactly like the first-program subscriptions", left as written).
+   In both directions the rule is: a task that has read production logs gets the reviewer of the second program and
+   its access, and a log query of the task is admitted while such a reviewer runs on its own access of the permitted
+   family.
+   This supersedes every earlier sentence of this ADR that says otherwise (decision 4, and the sentence naming
+   `review_child.LOGS_READ` in the amendment "held exactly like the first-program subscriptions", left as written).
 4. The reviewer has no scope of its own any more: `review_child.SCOPE` and `review_child.out_of_scope` (check H4 of
    `agent_hub.operations.register`) are removed, so the reviewer of the second program is bounded by its `review`
    rights profile exactly like a first-program review subagent - an operation the profile allows is admitted for both,

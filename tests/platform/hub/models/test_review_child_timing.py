@@ -3,7 +3,7 @@ volume like production's.
 
 The changed calls: the registration of a `subagent.request` (H4b with `review_child.decide`, the child's placement on a
 device that runs the program, its own combination and its access decision), the registration of an operation of a
-review child (bounded by its `review` profile alone since 2026-12-23, like any review subagent), the device state
+review child (bounded by its `review` profile alone, like any review subagent), the device state
 (`GET /v1/device/state`: the own combination joined, `review2_models`), the access facts of a session
 (`access.SESSION` with the own combination joined) and the outside check of a production-log query
 (`loki.service.OUTSIDE`). The volume is the one of `test_program_limits_timing.volume` (sessions of many owners, most of

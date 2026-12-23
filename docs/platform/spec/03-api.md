@@ -2240,11 +2240,13 @@ names its own in `combination_detail` (below).
   The one exception is the Review 2 subagent of ADR-1882: a `subagent.request` of a first-program task with the profile
   `review` that names the preferred Review 2 model of an accepted program runs that program with its own combination
   (`hub.session_combination`) while that model is in effect (every device the hub gives gate work takes the decision,
-  ADR-1932 section 2 as amended on 2026-12-22, `policy.in_effect`); it is refused `combination_unavailable` when the
-  task read production logs or neither the task's organization holds a subscription of the family nor the owner an own
-  record of it (ADR-1882 as amended on 2026-12-21; since its amendments of 2026-12-23 it falls back to the base's
-  model instead, and production logs are no reason), and its child's operations are bounded by its `review` profile
-  exactly like those of a first-program review subagent (no scope of its own since 2026-12-23).
+  ADR-1932 section 2 as amended on 2026-12-22, `policy.in_effect`); when neither the task's organization holds a
+  subscription of the family nor the owner an own record of it, or another reason of ADR-1882 holds, the reviewer
+  falls back to the base's model (ADR-1882, amendments of 2026-12-23).
+  A task that has read production logs is no reason: it gets this reviewer like any task, and a log query of the task
+  is admitted while the reviewer runs on its own access of the permitted family (ADR-775 section 3).
+  The child's operations are bounded by its `review` profile exactly like those of a first-program review subagent;
+  it has no scope of its own.
   No fallback: the settings `fallback_own_to_dfx`, `fallback_operator_to_platform` and `model_consent` do
   not apply to it.
   `GET /v1/device/state` names the pinned program in `sessions[].agent_program`, and the runner names

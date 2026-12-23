@@ -175,8 +175,8 @@ def test_a_session_of_a_program_outside_the_permitted_families_counts_as_outside
 
 @pytest.mark.parametrize("access_kind", ["api_key", "subscription"])
 def test_a_session_of_the_second_program_reads_logs_like_the_first(store_dsn: str, access_kind: str) -> None:
-    """ADR-775 section 3 as amended on 2026-12-23 (since that day
-    the first and the second agent program's provider families are treated alike): a running session of the second
+    """ADR-775 section 3 as amended on 2026-12-23 (the first and the second agent program's provider families are
+    treated alike): a running session of the second
     program on its own access kind does not hold a read
     back; the query reaches the hub."""
 

@@ -279,7 +279,7 @@ def test_the_program_runs_on_the_owners_record_of_its_family(provide: Any, kind:
     env = Env(access.Opened(TOKEN, 7, ACCOUNT))
     found = provide(env, desired(), order(kind))
     assert env.asked == [credential]  # the record of the program's family, never the first program's
-    assert env.outside == []  # a permitted provider family: no check of production logs (ADR-775, 2026-12-23)
+    assert env.outside == []  # a permitted provider family: no check of production logs (ADR-775 section 3)
     assert found.stamp == access.Stamp(access=kind, owner_id=OWNER, version=7)
     assert found.label == kind
     assert found.key is None
@@ -297,7 +297,7 @@ def test_the_program_runs_on_the_owners_record_of_its_family(provide: Any, kind:
 @pytest.mark.parametrize(
     ("program", "kind", "checked"),
     [
-        ("codex-app-server", "api_key", False),  # the second program's own key: a permitted family (2026-12-23)
+        ("codex-app-server", "api_key", False),  # the second program's own key: a permitted family
         ("codex-app-server", "subscription", False),
         ("antigravity-cli", "api_key", True),  # a family outside the list (no direct path) fails closed
         (None, "api_key", False),  # the first program's own access is permitted
@@ -309,7 +309,7 @@ def test_a_start_in_the_relay_form_checks_production_logs_outside_the_permitted_
 ) -> None:
     """Parity with the direct path: the relay form of an own access of a family outside the permitted provider families
     makes the check of production logs at a start (ADR-775 section 3), as DFX access does; the own access of the first
-    and of the second program does not (the amendment of 2026-12-23)."""
+    and of the second program does not (ADR-775 section 3)."""
     seen: list[str] = []
 
     async def outside(_env: Any, found: Desired) -> None:
@@ -417,7 +417,7 @@ def test_the_direct_path_opens_the_organizations_subscription_with_its_key(
     found = provide(env, desired(), given)
     assert org_cache["asked"] == [(desired().org_id, "openai_subscription")]
     assert env.asked == []  # the owner's own record is not opened
-    assert env.outside == []  # a permitted provider family: no check of production logs (ADR-775, 2026-12-23)
+    assert env.outside == []  # a permitted provider family: no check of production logs (ADR-775 section 3)
     assert found.stamp == access.Stamp(access="subscription", owner_id=desired().org_id, version=5)
     assert (found.label, found.key) == ("subscription", None)
     assert found.credential["wire"] == "openai-responses"

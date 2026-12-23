@@ -83,9 +83,9 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
   deletes nothing it received (rule E-66).
 - The hub admits an attempt only for a registered `loki.query` of that session on the asking device that is
   `accepted` or `executing`, whose session has not ended and whose task is not closed.
-- **The permitted provider families only** (until the amendment of 2026-12-23: Anthropic only).
+- **The permitted provider families only.**
   Production logs may carry personal data; the exception that admits them to a model covers the permitted provider
-  families only: the first program's family `claude` and, since the amendment of 2026-12-23, the second program's
+  families only: the first program's family `claude` and the second program's
   family `openai`, each on its own access kinds (`agent_hub.agents.combinations.LOG_PROVIDERS`, the runner's twin
   `agent_runner.model.provision.LOG_PROVIDERS`).
   The runner refuses (`rights_denied`) a session whose recorded model access is not an own access of such a family
@@ -216,7 +216,7 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
 
 ## Amendment of 2026-12-23: the second program's family is treated like the first
 
-Since 2026-12-23 the first and the second agent program's provider families are treated alike: no rule treats the two
+The first and the second agent program's provider families are treated alike: no rule treats the two
 differently.
 This holds for every session, also for Review 2 after a task read production logs (ADR-1882).
 
