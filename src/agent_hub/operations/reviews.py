@@ -235,6 +235,21 @@ def repeated(facts: ReviewFacts) -> bool:
     )
 
 
+RECORDED_PULL = (
+    "SELECT 1 FROM hub.pr_link_watch w JOIN hub.core_repo r ON r.id = w.repo_id"
+    " WHERE w.wg_id = %s AND w.epoch = %s AND w.tag = %s AND r.unlisted_at IS NULL AND r.coordinated"
+)
+"""The pull request of a review comment's link tag is one of a listed coordinated core repository: the watch of the
+workgroup's link with that tag names it (`hub.pr_link_watch.repo_id`, primary key), so its review is a record while
+the switch `records_decide` is on (`claim`)."""
+
+
+def recorded(connection: Connection, pull: PullTag, wg_id: UUID) -> bool:
+    """The review comment's pull request is one whose review the record decides (`RECORDED_PULL`); a tag no link of the
+    workgroup names, or a pull request of another repository, is not (its comment still decides)."""
+    return connection.execute(RECORDED_PULL, (wg_id, pull.epoch, pull.tag)).fetchone() is not None
+
+
 def claim(
     connection: Connection,
     operation_type: str,
@@ -243,6 +258,7 @@ def claim(
     wg_id: UUID,
     operation: UUID,
     now: datetime,
+    records: bool = False,
 ) -> bool:
     """Record the review of an operation the hub accepts (module docstring, "Two registrations"): one live row of
     `hub.review_claim` per workgroup, pull request, head, kind, result - `defects` and, for Review 2, `blocks_merge`
@@ -254,9 +270,14 @@ def claim(
     and kind, so two such registrations are serialized), so this one is refused with `CODE`. A live row whose model
     was never recorded (`model_read` false) stops holding a Review 2 of a known model once its operation succeeded
     `SETTLED` ago or earlier (module docstring); a row without its operation holds. Every other operation claims
-    nothing (True)."""
+    nothing (True). With `records` (the switch `records_decide`), a review comment of a pull request whose review the
+    record decides (`recorded`) claims nothing either: the uniqueness of the review record of its run and head
+    (`hub.pull_record`, `agent_hub.records.store.insert_record`, `review_recorded`) takes the claim's place, and the
+    comment decides nothing."""
     if operation_type not in REVIEW_TYPES or facts is None or not facts.review or facts.pull is None:
         return True  # no review, or one `refusal` refused already (`repeated`: a review without `pull`)
+    if records and recorded(connection, facts.pull, wg_id):
+        return True
     flag = blocks(facts.run, flag_of(facts))  # ADR-2294: `merge_blockers` > 0 where the facts carry the count
     model = model_of(facts.run, facts.model)
     read = "model" in facts.model_fields_set

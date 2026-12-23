@@ -10,7 +10,9 @@
   (`hub.core_pull_facts`) with the inputs of `agent_hub.mergepolicy.inputs`; it takes the facts only while they are
   fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`). The same
   statement reads the pull request's `open_blockers`; the assessment asks it only while the switch `finding_classes`
-  is on (ADR-2294).
+  is on (ADR-2294). While the switch `records_decide` is on, Review 1 and Review 2 come from the pull request's review
+  columns, which only review records set then (`agent_hub.automerge.review_columns`); the request's pull request is
+  always one of a listed coordinated repository (`_ROW`), the switch's scope.
 - The request passes only when the assessment names the pinned head and its verdict is `merge`, or `person` for a
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,
   which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
@@ -38,10 +40,10 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
-from agent_hub.features import FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR
+from agent_hub.features import FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
@@ -98,7 +100,25 @@ _ROW = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number"
     " WHERE m.id = %s"
 )
-"""The request, its pull request and the kept facts of its head, by the request's key (module docstring)."""
+"""The request, its pull request and the kept facts of its head, by the request's key (module docstring); the statement
+while the switch `records_decide` is off."""
+_ROW_RECORDED = (
+    "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure,"
+    " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
+    " p.open_blockers, "
+    + review_columns.COLUMNS
+    + " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
+    " AND r.unlisted_at IS NULL AND r.coordinated"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number"
+    " WHERE m.id = %s"
+)
+"""`_ROW` with the review columns of the pull request as its last columns (`review_columns.COLUMNS`, from `REVIEWS`
+on), read only while the switch `records_decide` is on."""
+OPEN_BLOCKERS = 16
+"""The index of `p.open_blockers` in `_ROW` and `_ROW_RECORDED`."""
+REVIEWS = 17
+"""The index of the first review column in `_ROW_RECORDED`."""
 
 
 def _policy() -> approval.Policy | None:
@@ -122,14 +142,19 @@ def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
 
 
 def _blockers(row: tuple[Any, ...]) -> int | None:
-    """The pull request's `open_blockers` (index 16 of `_ROW`); None when the row does not carry it."""
-    found = row[16] if len(row) > 16 else None
+    """The pull request's `open_blockers` (`OPEN_BLOCKERS`); None when the row does not carry it."""
+    found = row[OPEN_BLOCKERS] if len(row) > OPEN_BLOCKERS else None
     return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
-def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: bool = False) -> tuple[Inputs, str]:
+def inputs_of(
+    row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: bool = False, records: bool = False
+) -> tuple[Inputs, str]:
     """The assessment's inputs of the read row and the request's origin; `classes` is the switch `finding_classes`
-    (ADR-2294), which adds the open merge blockers of the pull request (`_blockers`) as a condition."""
+    (ADR-2294), which adds the open merge blockers of the pull request (`_blockers`) as a condition; with `records`
+    (the switch `records_decide`) Review 1 and Review 2 come from the review columns of the row's last
+    `review_columns.COUNT` columns (from `REVIEWS` on), not from the comments the kept facts were built from
+    (`review_columns.reviews_of`)."""
     origin, default, head_ref, pull_head, built_head, facts, checks_read = row[:7]
     reads = (pull_head, built_head, facts, *row[7:14])
     fresh = hubfacts.fresh(reads, now)
@@ -138,6 +163,8 @@ def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: 
     if fresh:
         kept = hubfacts.Kept(cast(UUID, row[14]), int(row[15]), str(pull_head), dict(facts), bool(checks_read))
         found = hubfacts.facts_of(kept, conditions)
+        if records:
+            found = review_columns.reviews_of(found, row[REVIEWS : REVIEWS + review_columns.COUNT])
     unread = None if fresh else (str(row[7]) if row[7] is not None else "not_read_yet")
     kept_inputs = facts.get(KEY) if fresh and isinstance(facts, dict) else None
     config = kept_inputs.get("config") if isinstance(kept_inputs, dict) else None
@@ -174,6 +201,7 @@ class HubAssessor:
         criteria_on_hub: bool = False,
         criteria: Criteria = no_kept_criteria,
         classes: bool = False,
+        records: bool = False,
     ) -> None:
         self.pool = pool
         self.clock = clock
@@ -181,6 +209,8 @@ class HubAssessor:
         self.criteria = criteria
         self.classes = classes
         """The switch `finding_classes` (ADR-2294): on, an open merge blocker of the pull request holds the merge."""
+        self.records = records
+        """The switch `records_decide`: Review 1 and Review 2 from the review columns (`inputs_of`)."""
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return VERSION
@@ -191,11 +221,11 @@ class HubAssessor:
             # (ADR-1660 section 5)
             return Assessment(False, "", VERSION, None, (CRITERIA,))
         with self.pool.connection() as connection:
-            row = connection.execute(_ROW, (request.id,)).fetchone()
+            row = connection.execute(_ROW_RECORDED if self.records else _ROW, (request.id,)).fetchone()
             refused = None if row is None else self.criteria(connection, request)
         if row is None:
             return Assessment(False, "", VERSION, None, ("pull_unknown",))
-        inputs, origin = inputs_of(tuple(row), request, self.clock(), classes=self.classes)
+        inputs, origin = inputs_of(tuple(row), request, self.clock(), classes=self.classes, records=self.records)
         found = assess(inputs)
         unread = found.verdict == "unknown" and found.first_failing == "facts"
         if unread and refused in (None, UNREAD):
@@ -227,6 +257,7 @@ def install(context: Any) -> bool:
         criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB),
         criteria=criteria,
         classes=features.enabled(FINDING_CLASSES),
+        records=features.enabled(RECORDS_DECIDE),
     )
     policy.configure(assessor=assessor, writer_=policy.writer())
     return True

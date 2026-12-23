@@ -209,7 +209,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
-from agent_hub.features import FINDING_CLASSES, OFF, TASK_TODOS, Switches
+from agent_hub.features import FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -1223,7 +1223,13 @@ def _decide(
     # H3b: one live review of a kind per pull request, head and result, also against a registration close before
     # (ADR-1145)
     if not reviews.claim(
-        connection, request.type, request.review_once, wg_id=task.wg_id, operation=UUID(request.operation_id), now=now
+        connection,
+        request.type,
+        request.review_once,
+        wg_id=task.wg_id,
+        operation=UUID(request.operation_id),
+        now=now,
+        records=features.enabled(RECORDS_DECIDE),
     ):
         return "rejected", reviews.CODE, None
     return "accepted", None, None
