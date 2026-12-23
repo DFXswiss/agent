@@ -142,6 +142,16 @@ def cause(text: str) -> str | None:
         ("Finished everything but the TODO.", "open"),
         ("I have not addressed the remaining points.", "open"),
         ("Ich habe das TODO nicht entfernt.", "open"),
+        # #2310 Review 1 at bdb60ea: a quantifier of a part or an exception names no finished work either
+        ("Not all TODOs are done yet.", "open"),
+        ("None of the TODOs have been addressed.", "open"),
+        ("Completed some of the TODOs.", "open"),
+        ("Finished all TODOs but one.", "open"),
+        ("Only some of the remaining points are fixed.", "open"),
+        ("Fixed most of the remaining items.", "open"),
+        ("Ich habe nicht alle TODOs behoben.", "open"),
+        ("Noch nicht alle TODOs entfernt.", "open"),
+        ("Ich habe alles außer dem TODO entfernt.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -242,6 +252,9 @@ def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
         "Offene Punkte sind behoben.",
         "Offene Punkte habe ich alle behoben.",
         "Ich habe das TODO entfernt.",
+        # #2310 Review 1 at bdb60ea: "other" is a word of the closed gap, only "other than" after the TODO bars it
+        "Removed the other TODO as well.",
+        "Fixed the other two TODOs.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:

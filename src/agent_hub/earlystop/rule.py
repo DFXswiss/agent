@@ -98,28 +98,98 @@ _HANDED = re.compile(
     r"|weitere\s+lohnende\s+arbeit)\s*:[^\n]*$"
 )
 """A line in the form of `HANDED_LINE` or `OTHER_LINE` (also in German), after list marks or a quote mark."""
+
+
+def _not_after(*phrases: str) -> str:
+    """One negative lookbehind per phrase - Python's `re` takes only lookbehinds of a fixed width -, so the position
+    follows none of `phrases` (each the source of a regular expression of one width, ending in white space)."""
+    return "".join(f"(?<!{phrase})" for phrase in phrases)
+
+
+_EN_NOT = _not_after(r"\bnot\s", r"n't\s", r"\byet\s", r"\bnever\s")
+"""Directly before an English verb that names open work finished: no negation ("I have not finished the TODO", "we
+haven't implemented the TODO yet")."""
+_EN_PART = _not_after(
+    r"\bno\s",
+    r"\bnot\sall\s",
+    r"\bnot\sall\sof\sthe\s",
+    r"\bnot\severy\s",
+    r"\bnone\sof\s",
+    r"\bnone\sof\sthe\s",
+    r"\bonly\s",
+    r"\bsome\s",
+    r"\bsome\sof\sthe\s",
+    r"\bmost\s",
+    r"\bmost\sof\sthe\s",
+    r"\bfew\s",
+    r"\bfew\sof\sthe\s",
+    r"\bhalf\s",
+    r"\bhalf\sof\sthe\s",
+)
+"""Directly before English open work named first, and before the verb that names it finished: no quantifier of a part
+("not all TODOs are done", "none of the TODOs have been addressed", "only some of the remaining points are fixed")."""
+_EN_GAP = (
+    r"(?:(?:the|all|every|each|this|that|these|those|both|my|our|its|obsolete|last|old|stale|other|remaining|open"
+    r"|outstanding|one|two|three|four|five|six|seven|eight|nine|ten|\d{1,3})\s+){0,3}?"
+)
+"""Between an English verb and the open work it names finished: at most three words of a closed list - articles,
+"all", "every", "each", demonstratives, possessives, "obsolete", "last", "old", "stale", "other", "remaining", "open",
+"outstanding" and a number -, so no quantifier of a part ("some of", "only", "most", "few", "half", "none", "part of") and no
+exception ("everything but") passes ("removed the other TODO", "fixed the other two TODOs" do)."""
+_EN_EXCEPT = r"(?!\s+(?:but|except|besides|apart|other\s+than)\b)"
+"""Directly after the English form: no exception ("finished all TODOs but one", "the TODOs are done except one")."""
+_DE_PART = _not_after(
+    r"\bnicht\salle\s",
+    r"\bkein\s",
+    r"\bkeine\s",
+    r"\bkeines\sder\s",
+    r"\bnur\s",
+    r"\beinige\s",
+    r"\beinige\sder\s",
+    r"\bdie\smeisten\s",
+    r"\bausser\sdem\s",
+    r"\bausser\sden\s",
+    r"\bbis\sauf\sdas\s",
+    r"\bbis\sauf\sden\s",
+)
+"""Directly before German open work named first: no negation or quantifier of a part and no exception ("nicht alle
+TODOs", also "noch nicht alle TODOs", "keines der TODOs", "nur", "einige", "die meisten", "ausser dem TODO", "bis auf
+das TODO"; the text is casefolded, so "außer" reads "ausser")."""
+_DE_GAP = (
+    r"(?:(?:das|die|den|dem|der|alle|jetzt|nun|auch|bereits|schon|beide|beiden|letzten?|alten?|übrigen|zwei|drei"
+    r"|vier|fünf|\d{1,3})\s+){0,2}?"
+)
+"""Between "ich habe" / "wir haben" and the open work: at most two words of a closed list - articles, "alle", "jetzt",
+"nun", "auch", "bereits", "schon", "beide", "letzte", "alte", "übrigen" and a number -, so no "nicht", "kein", "nur",
+"einige" or "alles ausser" passes."""
+_DE_EXCEPT = r"(?!\s+(?:ausser|bis\s+auf)\b)"
+"""Directly after the German form: no exception ("alle TODOs entfernt bis auf eins")."""
 _NEGATED = re.compile(
     r"\b(?:nothing|none|no(?:\s+\w+){0,2}?|keine?\w*(?:\s+\w+){0,1}?|nichts)\s+"
     r"(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\s+)?(?:still\s+|left\s+|mehr\s+|noch\s+)?"
     r"(?:open|outstanding|pending|left|remaining|unfinished|to\s+do|offen|übrig|aus)\b"
     r"|\b(?:i|we)\s+(?:will|shall)\s+not\b|\b(?:i|we)\s+won't\b|\bwerde\s+ich\s+nicht\b|\bwerden\s+wir\s+nicht\b"
     r"|\b(?:ich\s+werde|wir\s+werden)\s+(?:nicht|nichts|kein\w*)\b|\b(?:i\s+am|i'm|we\s+are|we're)\s+not\s+going\s+to\b"
-    r"|\b(?<!\bnot\s)(?<!n't\s)(?<!\byet\s)(?<!\bnever\s)"
+    rf"|\b{_EN_NOT}{_EN_PART}"
     r"(?:fixed|addressed|resolved|handled|finished|completed|closed|removed|implemented|done\s+with)\s+"
-    r"(?:(?!(?:but|except|besides|other)\b)\w+\s+){0,3}?(?:remaining|open|outstanding)\s+(?:\w+\s+){0,1}?"
-    r"(?:work|steps?|points?|items?|tasks?|todos?|findings?|issues?|comments?)\b"
-    r"|\b(?:(?:remaining|open|outstanding)\s+(?:work|steps?|points?|items?|tasks?|todos?|to-dos?|findings?)"
+    rf"{_EN_GAP}(?:remaining|open|outstanding)\s+(?:\w+\s+){{0,1}}?"
+    rf"(?:work|steps?|points?|items?|tasks?|todos?|findings?|issues?|comments?)\b{_EN_EXCEPT}"
+    rf"|\b{_EN_PART}(?<!\bremaining\s)(?<!\bopen\s)(?<!\boutstanding\s)"
+    r"(?:(?:remaining|open|outstanding)\s+(?:work|steps?|points?|items?|tasks?|todos?|to-dos?|findings?)"
     r"|todos?|to-dos?)\s+(?:is|are|was|were|(?:has|have|had)(?:\s+(?:now|all))?\s+been)\s+(?:now\s+|all\s+)?"
-    r"(?:done|fixed|addressed|resolved|handled|finished|completed|closed|implemented|removed)\b"
-    r"|\b(?<!\bnot\s)(?<!n't\s)(?<!\byet\s)(?<!\bnever\s)"
+    rf"(?:done|fixed|addressed|resolved|handled|finished|completed|closed|implemented|removed)\b{_EN_EXCEPT}"
+    rf"|\b{_EN_NOT}{_EN_PART}"
     r"(?:removed|deleted|resolved|fixed|addressed|cleared|dropped|completed|finished|handled|implemented)\s+"
-    r"(?:(?!(?:but|except|besides|other)\b)\w+\s+){0,3}?(?:todos?|to-dos?)\b"
-    r"|\b(?:(?:verbleibenden?|offenen?|restlichen?)\s+(?:punkte|schritte|aufgaben|todos|befunde)|todos?|to-dos?)\s+"
-    r"(?:(?:ist|sind|wurde|wurden|habe\s+ich|haben\s+wir)\s+)?(?:jetzt\s+|nun\s+|alle\s+)?"
-    r"(?:behoben|erledigt|umgesetzt|abgeschlossen|gefixt|entfernt|gelöscht)\b"
-    r"|\b(?:ich\s+habe|wir\s+haben)\s+(?:\w+\s+){0,2}?"
+    rf"{_EN_GAP}(?:todos?|to-dos?)\b{_EN_EXCEPT}"
+    rf"|\b{_DE_PART}(?<!\bverbleibende\s)(?<!\bverbleibenden\s)(?<!\boffene\s)(?<!\boffenen\s)"
+    r"(?<!\brestliche\s)(?<!\brestlichen\s)"
     r"(?:(?:verbleibenden?|offenen?|restlichen?)\s+(?:punkte|schritte|aufgaben|todos|befunde)|todos?|to-dos?)\s+"
-    r"(?:jetzt\s+|nun\s+|alle\s+)?(?:behoben|erledigt|umgesetzt|abgeschlossen|gefixt|entfernt|gelöscht)\b"
+    r"(?:(?:ist|sind|wurde|wurden|habe\s+ich|haben\s+wir)\s+)?(?:jetzt\s+|nun\s+|alle\s+)?"
+    rf"(?:behoben|erledigt|umgesetzt|abgeschlossen|gefixt|entfernt|gelöscht)\b{_DE_EXCEPT}"
+    rf"|\b(?:ich\s+habe|wir\s+haben)\s+{_DE_GAP}"
+    r"(?:(?:verbleibenden?|offenen?|restlichen?)\s+(?:punkte|schritte|aufgaben|todos|befunde)|todos?|to-dos?)\s+"
+    r"(?:jetzt\s+|nun\s+|alle\s+)?"
+    rf"(?:behoben|erledigt|umgesetzt|abgeschlossen|gefixt|entfernt|gelöscht)\b{_DE_EXCEPT}"
     r"|^[^:\u2013\u2014]{1,60}(?::|\s[-\u2013\u2014])\s*(?:none|nothing|nichts|keine[nrs]?|n/a|n\.a\.|[-\u2013\u2014]+)"
     r"\s*[.!]?$"
     r"|\boffene\s+punkte\s+gibt\s+es\s+(?:keine|nicht\s+mehr)\b"
@@ -136,16 +206,23 @@ _NEGATED = re.compile(
 ("nothing is open", "no remaining steps", "I will not", "I am not going to", "ich werde nicht", "wir werden nichts");
 open work named as finished, the verb before or after it and in the perfect ("addressed the remaining points", "the
 remaining steps are done", "the remaining tasks have been completed", "the TODO is done", "removed the TODO", "die
-offenen Punkte sind behoben", "das TODO ist erledigt", "ich habe das TODO entfernt", "TODO entfernt"; not "the TODO is
-not done yet", "I have not finished the TODO", "we haven't implemented the TODO yet", "finished everything but the
-TODO", "das TODO ist noch nicht erledigt" or "ich habe das TODO nicht entfernt": an English verb after "not", "n't",
-"yet" or "never", or with "but", "except", "besides" or "other" between it and the open work, names no finished work
-(#2310, Review 1); the German forms put the negation between the open work and its verb, where no form lets it
-through); a status line whose value is none ("Remaining steps: none.",
-"Next steps: -", "Offene Punkte: keine."); and a closing courtesy that asks the reader nothing about the task ("Let me
+offenen Punkte sind behoben", "das TODO ist erledigt", "ich habe das TODO entfernt", "TODO entfernt"); a status line
+whose value is none ("Remaining steps: none.", "Next steps: -", "Offene Punkte: keine."); and a closing courtesy that asks the reader nothing about the task ("Let me
 know if you have any questions.", "Feel free to ...", "Gib Bescheid, wenn du noch etwas brauchst.", "Melde dich, falls
 ...", "Anything else I can help with?"). A real question stays one: "Let me know which option you prefer.", "Let me
-know if I should go on.", "Shall I continue?"."""
+know if I should go on.", "Shall I continue?".
+
+Open work named as finished (#2310, Review 1; `_EN_NOT`, `_EN_PART`, `_EN_GAP`, `_EN_EXCEPT`, `_DE_PART`, `_DE_GAP`,
+`_DE_EXCEPT`): A finished statement is taken out only in the listed forms, and only when, at the guarded positions, it
+carries no negation (not, n't, never, yet; nicht, kein, noch nicht), no quantifier of a part (some, only, most, few,
+half, none, not all; einige, nur, die meisten, nicht alle) and no exception (but, except, besides, apart from, other
+than; ausser, bis auf). The guarded positions are directly before the form, inside it (its gap, or between its noun
+and its verb) and directly after it. Any other wording of a partial result is not recognised: where the guards do not
+reach, the sentence is read as finished and the turn is not continued, as before the rule. Not guarded are a negation,
+quantifier or exception elsewhere in the sentence ("I removed the TODO, but not all of them", "Fixed the TODOs, two
+remain"), after a comma, or in a word order the forms do not list. So "not all TODOs are done yet", "completed some of
+the TODOs", "finished all TODOs but one", "ich habe nicht alle TODOs behoben" and "ich habe alles ausser dem TODO
+entfernt" stay open work, while "removed the other TODO" and "fixed the other two TODOs" are finished."""
 _QUESTION = re.compile(
     r"\?\s*$"
     r"|^(?:shall|should|may|can|could)\s+(?:i|we)\b"
@@ -176,11 +253,11 @@ _OPEN = re.compile(
     r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
     r"|left\s+to\s+do|not\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)"
     r"|(?:is|are)\s+(?:still\s+)?(?:outstanding|unfinished)"
-    r"|todo|to-do"
+    r"|todos?|to-dos?"
     r"|noch\s+(?:offen|zu\s+tun|nicht\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\s+noch"
     r"|steht\s+noch\s+aus|offene\s+punkte)\b"
 )
-"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen"). A state
+"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO(s)", "noch offen"). A state
 is no open work: "the pull request is open and ready for review" names where a thing stands, so "open" counts only with
 "still" ("the timing test is still open")."""
 _PLATFORM = re.compile(r"^agent\.dfx\.swiss instruction from: the platform \(not a person\): ")
