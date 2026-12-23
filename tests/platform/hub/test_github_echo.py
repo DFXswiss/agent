@@ -993,6 +993,38 @@ def test_another_account_s_waiting_delivery_never_replaces_the_own_one() -> None
     # the person's still waits, and settles no further write of the actor
     found.record("dfx_app", write, at(1))
     assert found.open_count() == 1
+    # the opposite order: the person's `edited` waits first, then the own one; the answer is settled by the own
+    other = echo()
+    other.actor("dfx_app", "dfx-agent[bot]")
+    heard(other, 2, *edited, sender="a-person")
+    heard(other, 3, *edited, sender="dfx-agent[bot]")
+    other.record("dfx_app", write, T0)
+    assert other.writes() == {("dfx_app", "text", ECHOED): 1}
+    assert f'{SECONDS_NAME}_sum{{family="text"}} 3.0' in other.lines()
+
+
+def test_a_delivery_that_waits_again_moves_to_the_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A waiting delivery of the same key and sender that comes again is the newest: it is not the one forgotten at
+    `MAX_EARLY`, and its old place does not hold the prune of the older ones behind it."""
+    monkeypatch.setattr(github_echo, "MAX_EARLY", 2)
+    one, two, three = ("comment", R, "id:1"), ("comment", R, "id:2"), ("comment", R, "id:3")
+    found = echo()
+    heard(found, 0, one)
+    heard(found, 1, two)
+    heard(found, 2, one)  # again: now behind `two`
+    heard(found, 3, three)  # beyond the bound: the oldest, `two`, is forgotten
+    found.record("dfx_app", Write(COMMENT, R, ("id:1",)), T0)
+    assert (found.writes(), found.open_count()) == ({("dfx_app", COMMENT, ECHOED): 1}, 0)
+    found.record("dfx_app", Write(COMMENT, R, ("id:2",)), T0)
+    assert found.open_count() == 1
+    pruned = echo()
+    heard(pruned, 0, one)
+    heard(pruned, 1, two)
+    heard(pruned, 5, one)  # again: its new time stands behind `two`
+    pruned.judge(at(github_echo.EARLY_SECONDS + 3), caught_up=True)  # waits end before 3 s: `two` is pruned
+    pruned.record("dfx_app", Write(COMMENT, R, ("id:2",)), T0)
+    pruned.record("dfx_app", Write(COMMENT, R, ("id:1",)), T0)
+    assert (pruned.writes(), pruned.open_count()) == ({("dfx_app", COMMENT, ECHOED): 1}, 1)
 
 
 def test_an_exit_learns_its_actor_from_its_comment_s_answer_and_from_get_app_only() -> None:
