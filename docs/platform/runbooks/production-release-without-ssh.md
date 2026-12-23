@@ -18,6 +18,15 @@ The one-step release of [ADR-1821](../adr/1821-one-step-production-release-of-df
 Nothing in the path is a session or an agent: the merge and the approval are a person's, the proposal and the release the device's.
 The hub only carries sealed entries and never decides a release.
 
+The runner package of own devices belongs to the same release ([ADR-2207](../adr/2207-one-approved-release-publishes-the-hub-and-its-runner-package.md)):
+a holder of a release key builds and notarises it from exactly the approved commit on a Mac and uploads its four files
+(package, `release.json`, `latest.json`, `latest.json.sig`) as the GitHub release `runner-<version>` of DFXswiss/agent;
+after the hub runs that commit, the gate publishes them into the hub's download area once the feed's signature verifies
+with a key `release_keys.py` of that commit lists and the feed, manifest and package name that commit.
+The approval never signs the package, and the release key never decides when a commit goes live.
+Until the gate's publication step is built, the package is published by hand
+([own-device-release.md §4](own-device-release.md#4-publish)).
+
 ## 2. What an approver needs, in order
 
 1. Membership with read access in the workgroup that holds the deploy target: the hub stores a signature only from a member who reads the workgroup, and the page opens the target with the workgroup key.
