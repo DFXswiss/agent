@@ -239,8 +239,8 @@ def child_desired(
     access for (`decided`: `child_model` of the registration answer, `orders.model_pref`), required where the hub
     says so - also when the request named another one: the hub may put a model in place of the requested one (the
     base's model of Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order
-    serves the model it decided, not the request's. For a request that names a model the hub decides for that model,
-    so the two are the same. Only when the answer names no model (`model_id` null, or an older hub without
+    serves the model it decided, not the request's. Otherwise, for a request that names a model, the hub decides for
+    that model, so the two are the same. Only when the answer names no model (`model_id` null, or an older hub without
     `child_model`) does the requested one count - then required, and the runner's check refuses an ordered access
     that does not serve it (`Desired.model_required`). The decided model of a child whose request named none: the
     model of the task owner's setting for subagents as a required model (ADR-1032 section 2: before the task's), else

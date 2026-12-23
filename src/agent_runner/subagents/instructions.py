@@ -104,11 +104,13 @@ async def add(
 
 async def requested_model(conn: AsyncConnection[Any], child_id: str) -> str | None:
     """The model the child of a `subagent.request` that named a `model_id` runs on, None for a request that named
-    none (or when the operation row is gone): the `requested_model` kept with its first instruction - the model the
-    hub decided for it, which may stand in place of the requested one (the base's model of Review 2, ADR-1882
-    amendment of 2026-12-23), kept by its start; for a child placed here for a parent on another device, which has
-    no operation row here, the model its start took (ADR-631 section 7, HOT-31) -, else, for a child started before
-    the start kept one, its operation's parameter on the parent's device."""
+    none: the `requested_model` kept with its first instruction, whether or not an operation row of the request is
+    there - the model the hub decided for it, which may stand in place of the requested one (the base's model of
+    Review 2, ADR-1882 amendment of 2026-12-23), kept by its start; for a child placed here for a parent on another
+    device, which has no operation row here, the model its start took (ADR-631 section 7, HOT-31; since migration
+    `0079_remote_children`) -, else, for a local child whose row keeps none (started before 2026-12-23), its
+    operation's parameter on the parent's device; None as well when neither is there (such a row whose operation row
+    is gone)."""
     cursor = await conn.execute(
         "SELECT COALESCE(i.requested_model, o.params->>'model_id') FROM runner.subagent_instruction i"
         " LEFT JOIN runner.operation o ON o.id = i.operation_id"
