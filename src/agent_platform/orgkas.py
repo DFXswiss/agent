@@ -34,7 +34,12 @@ them is `invalid_argument` `kas_org_ambiguous`.
   `credentials delete --kind kas` or the organization's with `delete-kas` and move again); a version written meanwhile
   is read again once; without an own record the answer says so (`moved` false, and the organization's record when it
   has one), so a repeat after a lost answer is safe.
-- `credentials delete-kas [--org]`: removes the organization's record (`not_found` `org_kas_missing` without one).
+- `credentials delete-kas [--org]`: removes the organization's record the tool read, named by its ID and version
+  (`DELETE /v1/orgs/{org}/kas?record_id=…&version=…`), so a login another admin stored meanwhile is never removed
+  (`hub_refused` `version_conflict`, nothing deleted: read it with `show-kas` and delete again); while a takeover of
+  `subscriptions mailbox --from-kas` holds the record it is refused (`hub_refused` `kas_takeover_running` with
+  `until`, nothing deleted). A record that does not open here is removed by the ID and version its header names (its
+  reservation cannot be read). `not_found` `org_kas_missing` without a record.
 - While the switch is on and the caller still holds an own `kas` record, these name it and the command that moves it:
   `credentials list` marks its row `must_move: true` with `next: "agent-platform credentials move-kas"`; the answers of
   `set-kas`, `show-kas` and `subscriptions mailbox --from-kas` (the dry run and a run without a failure) carry
@@ -77,6 +82,8 @@ MOVE = "agent-platform credentials move-kas"
 TAKEOVER = "takeover"
 """The optional field of the organization's record that reserves it for one run of `subscriptions mailbox --from-kas`
 (`agent_platform.kas_mailbox`, `credentials.valid_takeover`)."""
+RUNNING = "kas_takeover_running"
+"""The refusal while another run's reservation lasts (`kas_mailbox.Reservation`, `delete`)."""
 clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731 - replaced in tests
 """The time a reservation is compared with (`live`)."""
 
@@ -357,16 +364,48 @@ def reveal(account: Account, args: Any) -> dict[str, Any]:
         return {"org_id": org, "login": login, "version": version, "password": password}
 
 
+def _named(record: object) -> tuple[str, int]:
+    """The ID and version a fetched record's header names (the hub compares both with the stored record)."""
+    header = record.get("header") if isinstance(record, dict) else None
+    found = header if isinstance(header, dict) else {}
+    record_id, version = found.get("id"), found.get("version")
+    if not isinstance(record_id, str) or not isinstance(version, int) or isinstance(version, bool):
+        raise unverified("header_invalid")
+    return record_id, version
+
+
+def _held_by_run(account: Account, org: str, record: object) -> dict[str, Any] | None:
+    """The live reservation of a running takeover in `record` (`live`), None without one; a record that does not open
+    here (`unverified`: a refusal of the record itself, never one of the hub) shows none."""
+    try:
+        _version, _header, body = opened(account, org, record)
+    except PlatformError as error:
+        if error.code == "hub_refused" and "hub_error" not in error.fields:
+            return None
+        raise
+    held = live(body)
+    body.clear()
+    return held
+
+
 def delete(account: Account, args: Any) -> dict[str, Any]:
-    """`credentials delete-kas` (module docstring)."""
+    """`credentials delete-kas` (module docstring): the record the tool read, by its ID and version, never one stored
+    meanwhile (`version_conflict`); refused while a takeover holds it (`kas_takeover_running` with `until`)."""
     require_on(account)
     org = resolve_org(account, getattr(args, "org", None))
     with for_org(org):
+        found = fetch(account, org)
+        if found is None:
+            raise PlatformError("not_found", reason="org_kas_missing")
+        record_id, version = _named(found["record"])
+        held = _held_by_run(account, org, found["record"])
+        if held is not None:
+            raise PlatformError("hub_refused", reason=RUNNING, until=held["until"])
         try:
-            account.call("DELETE", _url(org))
+            account.call("DELETE", _url(org, f"?record_id={record_id}&version={version}"))
         except PlatformError as error:
             raise _refusal(error) from None
-        return {"org_id": org, "kind": KIND, "deleted": True}
+        return {"org_id": org, "kind": KIND, "deleted": True, "version": version}
 
 
 def _move_once(account: Account, org: str) -> dict[str, Any] | None:
