@@ -147,7 +147,7 @@ A record has two halves.
   Its review record is refused with its reason, and its review stays a comment, until a session of a task pushes to it through the platform, which fills the row.
 - The hub checks the clear facts: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
   For a pull request outside the core repositories, from the last step on, the head checked is the head of its row in `hub.pull_record_pull`, and the right to review follows from the task of that row and the task of the session.
-- In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`.
+- In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`; the last two from the step "The record decides" on (section "Order of the work"), so a record in addition to its comment does not count the same review twice.
   The rows are those the reader writes today from a parsed comment, with the record as their source instead of a comment ID.
   Everything that reads them today, the merge assessment, the plan of the pull request flow, the coordinator and the Pull Requests page, reads the same columns and does not change.
 - The rights profile `review` may give this operation.
@@ -156,15 +156,28 @@ A record has two halves.
 
 ### What follows a record instead of a comment
 
-- The light checks of a head start when the hub stored the Review 1 record of that head: the hub's flow plans the dispatch as it plans every other step ([hub orchestration](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)), and the workflow that listens for the comment ends.
+- The review facts come from the records: the record of a review writes its row of `hub.core_review` (no comment, the pull request's author) and the review columns of `hub.core_pull` with their change rows, in the transaction that stores it; the reader parses no review comment into them any more.
+  A comment without a record counts for nothing; rows of comments parsed before stay as history and authorize nothing.
+  Each run counts the record of the current head, so a pull request that returns to an earlier head counts that head's records again; the counts of the review columns count every record of the pull request.
+- The light checks of a head start when the hub stored the Review 1 record of that head without a merge blocker: the hub's flow plans the dispatch as it plans every other step ([hub orchestration](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)).
+  It plans it with the planner's own conditions, on the assessment of the head before the record: nothing while the assessment holds the pull request or its light checks are not required.
+  It records the dispatch as its intent in the same transaction; the job that carries out the flow's intents sends it, and no request waits for GitHub.
+  The workflow that listens for the comment ends with the comments, repository by repository.
   The rule itself does not change: no check with a runner before Review 1 of the current head.
-- The stored decision of the pull request is recomputed by the job that recomputes it today, queued in the same transaction.
-- The sessions of the pull request are told through the events they already read.
-- The claim that reserves the one review comment of a head becomes the uniqueness of the record row.
+- The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
+  Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor, the hub's flow and auto-merge's decision of a task link, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
+  The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown and the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)) do not apply to a head the record decides: it waits for its own reviews.
+  Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
+  Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader builds them again; until then the decision names the missing facts.
+- The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
+- The claim that reserves the one review comment of a head becomes the uniqueness of the record row, for every pull request whose records the hub stores; elsewhere the claim stays.
 - Auto-merge takes the class a review confirms from the clear half of its record; today it reads the line `Auto-merge class confirmed: <class>` from the comment's text, which the hub cannot read in a sealed half.
 - The carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)) and a scoped Review 1 ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) name an earlier review by its record, not by its comment ID, and read its clear facts, not the comment's text.
 - The devices that wait for Review 1 today read it from the comments: the hold of the full suite, the facts of the label `ci`, the order of the local CI report, the merge pre-check, the approval gate and the CI controller.
   They read the Review 1 record of the head from the hub instead.
+- The switch `records_decide` is one line for the hub, like every switch, and acts per repository: only on a repository whose Ready, CI and merge the hub decides, a listed one marked `hub.core_repo.coordinated` (an entry of `core_repos.json`), the scope of the hub's flow and of the stored decision.
+  A repository the hub reads only for the overview keeps deciding by its comments, also with the switch on.
+  The switch is never turned on before the registration of review records is merged: the reader stops parsing review comments and the claim of the one review comment stops, so without records no review would count.
 
 ### What stays on GitHub
 
@@ -198,10 +211,14 @@ A record has two halves.
 ### Repositories that run a guard workflow
 
 No coordinated repository runs the guard workflow any more.
-The guard is the platform's check run `agent/approval`: for every repository with `.github/pr-guard.json` it reads the review comments (marker `A38-REVIEW:v1`, title and machine block), the local CI reports (`DFX-LOCAL-CI:v1`) and the guard's marker.
-It applies the keys `one_review_authors`, `a38.enforce` and `a38.exclude`, `public_ci_on_github` and `lifecycle.light_workflows` of that file, which are its keys that concern reviews; from the step "The record decides" on it reads records instead, and the same keys apply to them.
-Its lifecycle also reads `lifecycle.required_workflows`, `lifecycle.ignored_workflows` and `lifecycle.auto_ready`, which concern checks and Ready and not the comments.
-At `src/agent_cli/pr_lifecycle.py:1124`, `src/agent_cli/pr_lifecycle.py:1151` and `src/agent_cli/pr_lifecycle.py:1388`.
+Three places read `.github/pr-guard.json` and the comments today, and each switches on its own.
+The approval gate, the platform's check run `agent/approval`, runs the guard's assessment live and read only (`src/agent_runner/github/approval_gate.py:476` calls `assess_pull`, which returns at `src/agent_cli/a38_guard.py:3662` without writing).
+It reads the review comments (marker `A38-REVIEW:v1`, title and machine block) and the author's local CI report (`DFX-LOCAL-CI:v1`), and applies the keys `one_review_authors`, `a38.enforce`, `a38.exclude` and `public_ci_on_github`.
+From the step "The record decides" on it reads the review records instead; it reads the report comment until the kind `local_ci` starts; the same keys apply to the records.
+The CI controller reads `lifecycle.light_workflows` and dispatches those workflows after the Review 1 comment of the head (`src/agent_runner/ci/github.py:1084`, `src/agent_runner/ci/controller.py:1516`); from the step "The record decides" on the hub's flow dispatches them on the Review 1 record.
+The former guard workflow alone looked up its own comment by the guard's marker and published it (`src/agent_cli/a38_guard.py:3690` to `src/agent_cli/a38_guard.py:3693`, `src/agent_cli/a38_guard.py:4015`).
+Its lifecycle reads `lifecycle.required_workflows`, `lifecycle.ignored_workflows` and `lifecycle.auto_ready` (`src/agent_cli/pr_lifecycle.py:1124`, `src/agent_cli/pr_lifecycle.py:1151` and `src/agent_cli/pr_lifecycle.py:1388`), which concern checks and Ready and not the comments.
+The publication and the lifecycle run only where the workflow is installed and end with it (section "What ends when the comments end", "The guard's workflow code").
 Two of the coordinated repositories run a review bot of their own as a workflow, whose comment nothing reads.
 A repository leaves comments only when the hub decides Ready, CI and merge for it; until then it keeps its comments, and the hub stores the record in addition.
 The switch is per repository for this reason.
@@ -398,7 +415,7 @@ The limit and its measurement are those of [every hub API call answers within 10
   No read counts, sorts without an index or joins more than the rows of one page.
 - Every count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues.
 - Every write is one transaction with a fixed number of statements: the findings of a record and the to-dos they open are each one statement with several rows, bounded by the limits above.
-- No call makes a GitHub request: the link line, the dispatch of checks and the recomputed decision are jobs queued in the transaction.
+- No call makes a GitHub request: the link line and the dispatch of checks are jobs queued in the transaction, and the decision is recomputed by the next cycle of its job.
 - No call opens a sealed text: the hub cannot, and the browser does it after the answer.
 - Each new call and each changed one gets its row in the [hub call inventory](hub-call-inventory.md) with its statements and its measured time at the volume workgroup, before its switch is turned on.
 
@@ -445,7 +462,14 @@ Each step is complete in itself and behind its own switch.
 - The record decides: the hub takes reviews from records only, and the light checks start on the record.
   In the same step every device that waits for Review 1 reads the record from the hub, because the comments end only after it.
 - The comments end, repository by repository, and the link line is written.
-  Before a repository whose heavy checks of `.agent/ci.json` start by the comment command `/agent-ci run <head sha> [<check> ...]` leaves comments, the hub offers that start as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
+  Before a repository whose checks of `.agent/ci.json` the CI controller runs leaves comments, the hub offers the start of the comment command `/agent-ci run <head sha> [<check> ...]` as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
+  The action does what the command does: it names the current head of an open pull request and optionally checks, light or heavy; without names it starts every heavy check of the base's definition.
+  Within one run of the controller it starts a check that already has a run on the head only when that run ended `error`.
+  After a restart of the controller it starts a heavy check again whatever its earlier end, and a light check only after `error`.
+  On an ordinary head every check it starts, light or heavy, still waits for the Review 1 of the head, which is then the record.
+  The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.
+  The head of a release pull request `staging` -> `main` of a controller entry with `release=staging>main` starts its heavy checks by itself only while the pull request is no draft or carries the label `ci` ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
+  On a draft without `ci` it starts none, and there the action still starts the checks it names.
   The comment command keeps working until then.
   The link line comes in two steps.
   First the runner's write and the rule for pull request texts (pull request #2279).
@@ -542,10 +566,14 @@ A place that reads only what people write by hand stays, and its entry says so.
   The text the session then gets asks it to post the missing reviews as review comments on the merged pull request (`src/agent_runner/contexts/obligations.py:61` to `src/agent_runner/contexts/obligations.py:66`).
   Replaced by: the review records of the merged head, read from the hub, and a text that asks for `review.verdict`.
   Precondition: the switch `records_decide`.
-- `src/agent_runner/github/approval_gate.py:361` and `src/agent_runner/github/approval_gate.py:458`: the approval gate reads the review and report comments for its review rule and its inline assessment of the guard.
+- `src/agent_runner/github/approval_gate.py:361` and `src/agent_runner/github/approval_gate.py:458`, with `src/agent_cli/a38_guard.py:3592`: the approval gate reads the review comments for its review rule and for the review evaluation of its live assessment (`assess_pull`, called at `src/agent_runner/github/approval_gate.py:476`).
   The check run `agent/approval` depends on it.
-  Replaced by: the records of the head, read from the hub.
+  Replaced by: the review records of the head, read from the hub.
   Precondition: the switch `records_decide`.
+- `src/agent_cli/a38_guard.py:3567` to `src/agent_cli/a38_guard.py:3570`: the same live assessment selects the author's local CI report among the comments, apart from the reviews.
+  It keeps reading the report comment after `records_decide`, because no `local_ci` record exists before its kind starts.
+  Replaced by: the `local_ci` record of the head, read from the hub.
+  Precondition: the start of the kind `local_ci` (below).
 - `src/agent_cli/a38_review.py:1841` and `src/agent_cli/a38_review.py:1857`, called at `src/agent_cli/a38_review.py:2467` through `src/agent_runner/github/approval_gate.py:361`: the review rule reads the unresolved review threads and their decision markers.
   It stays: a review thread is what people write by hand (section "What stays on GitHub").
 - `src/agent_runner/github/approval_gate.py:310` with `src/agent_runner/github/approval-policy.json:48`: the approval gate reads the owner's Review 2 waiver from the comments of listed accounts; none is listed today.
@@ -554,6 +582,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   Replaced by: the time of the Review 1 record of the head.
   Precondition: the switch `records_decide`.
 - `src/agent_runner/ci/github.py:899`, `src/agent_runner/ci/github.py:1021` and `src/agent_runner/ci/controller.py:1451`: the CI controller reads the Review 1 comment of a head to release the checks of `.agent/ci.json` and to dispatch the CI gate when the label `ci` came after the comment.
+  In a repository whose `.github/pr-guard.json` names `lifecycle.light_workflows`, it reads that key and dispatches those workflows itself after the Review 1 comment (`src/agent_runner/ci/github.py:1084`, `src/agent_runner/ci/controller.py:1516`).
   Replaced by: the Review 1 record of the head, read from the hub; the dispatch is the hub's job `ci_dispatch`.
   Precondition: the switch `records_decide`.
 
@@ -586,8 +615,10 @@ A place that reads only what people write by hand stays, and its entry says so.
   Replaced by: nothing for records, of which no write is left; it stays for the writes that remain.
   Precondition: the end of the comments of the repository.
 - `src/agent_hub/prflow/triggers.py:87` and `src/agent_hub/prflow/triggers.py:224`: the inventory of triggers names the review comment as evidence and the `issue_comment` event as a start of the CI gate and the release gate.
-  Replaced by: entries that name the record as the evidence, once the workflows that listen for comments are gone.
-  Precondition: the end of the comments of the repository.
+  The entry of `issue_comment` (`src/agent_hub/prflow/triggers.py:224` to `src/agent_hub/prflow/triggers.py:227`) names both `.github/workflows/ci-after-review-1.yml` and `.github/workflows/platform-release-gate.yml`.
+  Replaced by: an evidence entry that names the record; when the CI gate workflow ends, its file leaves the entries of the inventory.
+  The `issue_comment` trigger of the release gate stays (`.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190` to `.github/workflows/platform-release-gate.yml:192`), because it reads the release records people write (section "What stays on GitHub"), and its entry stays with it.
+  Precondition: the end of the comments of the repository, with the end of the CI gate workflow.
 - The rules a session gets tell it to post review comments with `github.comment` and `"a38_review": true`, to start the full suite after the Review 1 comment, and when to set the label `ci`.
   At `images/harness/RULES.md:342`, `images/harness/RULES.md:803`, `images/harness/RULES.md:814`, `images/harness/RULES.md:827`, `images/harness/RULES.md:851`, `images/harness/RULES.md:865`, `images/harness/RULES.md:892`, `images/harness/RULES.md:923`, `images/harness/RULES.md:1187` and `images/harness/RULES.md:1420`.
   Replaced by: rules that name `review.verdict` and the Review 1 record.
@@ -639,7 +670,8 @@ A place that reads only what people write by hand stays, and its entry says so.
 - `src/agent_cli/a38.py:2436`, `src/agent_cli/local_ci.py:422`, `src/agent_runner/github/a38_report.py:110` and `src/agent_cli/a38_guard.py:684`: `agent a38 run` writes the local CI report, `github.comment` posts it after the guard's report gate, and the guard chooses the author's report among the comments.
   DFXswiss/agent needs none, because its guard configuration sets `public_ci_on_github` (`.github/pr-guard.json:3`).
   Auto-merge knows the marker `DFX-LOCAL-CI:v1` of a report (`src/agent_hub/automerge/rules/text.py:92`), and its copy of the guard uses it to spot a comment that is both a report and a review (`src/agent_hub/automerge/rules/guard_copy.py:177`).
-  Replaced by: the `local_ci` record.
+  The approval gate's live assessment selects the report at `src/agent_cli/a38_guard.py:3567` to `src/agent_cli/a38_guard.py:3570` and keeps reading the report comment after `records_decide` (subsection "With the record deciding").
+  Replaced by: the `local_ci` record, which the approval gate then reads from the hub as well.
   Precondition: the start of the kind `local_ci`.
 - `src/agent_cli/a38_visual.py:452`, `src/agent_cli/a38_visual.py:519` and `src/agent_hub/automerge/rules/visual_copy.py:393`: the visual review of screenshot baselines is written as a comment and read by the guard and by auto-merge.
   Replaced by: the `visual_review` record.
@@ -663,8 +695,10 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
 - `examples/a38-guard.yml:26` and `.github/actions/a38-guard/action.yml:108`: the guard workflow runs on every comment with a review or report marker.
   Replaced by: nothing; the workflow ends in that repository.
 - `src/agent_cli/a38_guard.py:3012`, `src/agent_cli/a38_review.py:1711` and `src/agent_cli/a38_review.py:2323`: the guard reads all comments and selects the review and report comments that count for Ready and the merge.
-  Replaced by: the stored decision of the hub, made from records.
+  These functions are no workflow code alone: the approval gate runs them live (`src/agent_runner/github/approval_gate.py:361`, `src/agent_runner/github/approval_gate.py:476`).
+  Replaced by: in the workflow, nothing, since it ends; in the approval gate, the review records at `records_decide` and the `local_ci` record at the start of its kind (subsection "With the record deciding").
 - `src/agent_cli/a38_guard.py:3806` with `src/agent_cli/a38_guard.py:4037`, and `src/agent_cli/a38_guard.py:3713` with `src/agent_cli/a38_guard.py:3783`: the guard posts and updates its assessment comment and its request for a maintainer's approval.
+  Before it writes, its publication looks up its own earlier comment by the guard's marker (`src/agent_cli/a38_guard.py:3690` to `src/agent_cli/a38_guard.py:3693`, `src/agent_cli/a38_guard.py:4015`); the live assessment of the approval gate does neither.
   Replaced by: the stored decision and its blockers on the page.
 - `src/agent_cli/pr_lifecycle.py:184`, with `src/agent_cli/pr_lifecycle.py:634`, `src/agent_cli/pr_lifecycle.py:695`, `src/agent_cli/pr_lifecycle.py:728`, `src/agent_cli/pr_lifecycle.py:811` and `src/agent_cli/pr_lifecycle.py:976`: the guard records its Ready and draft transitions, its authorization of held runs, cancelled runs, the CI result and a heavy suite started by hand.
   Replaced by: a `notice` of the hub for cancelled and hand-started runs; the hub approves held runs from its own facts, and the other records end.
@@ -673,9 +707,22 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
 
 #### Comment commands and the older command-line paths
 
-- `src/agent_runner/ci/github.py:1204` and `src/agent_hub/prflow/triggers.py:57`: the CI controller reads the comment command `/agent-ci run` of a person with write access and starts heavy checks of a head.
-  `images/harness/RULES.md:865` names the command to sessions.
-  Replaced by: the start of heavy checks as a platform action for a member with write rights, which the controller takes from the hub (section "Order of the work").
+- `src/agent_runner/ci/github.py:1204`: once per poll the CI controller reads the newest 100 comments of the whole repository for a line `/agent-ci run <head sha> [<check> ...]` ([ADR-889](adr/889-one-ci-start-rule.md)).
+  A command counts only when its author is a person's account (GitHub type `User`, never a bot or an App) with the permission `admin`, `maintain` or `write` on the repository; a session posts it only on a person's explicit order.
+  It starts the named checks of `.agent/ci.json`, light or heavy, for exactly the current head of an open pull request; without names, every heavy check of the base's definition.
+  A named light check runs also on a draft without the label `ci`.
+  On an ordinary head every check so started, light or heavy, still waits for the head's Review 1 comment ([ADR-655](adr/655-full-suite-after-review-1.md), `src/agent_runner/ci/controller.py:705` to `src/agent_runner/ci/controller.py:708`).
+  The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance and waits for none (`src/agent_runner/ci/controller.py:2419` to `src/agent_runner/ci/controller.py:2429`, ADR-1929 point 4).
+  Within one run of the controller a check that already has a run on the head starts again only when that run ended `error`.
+  After a restart a new command starts a heavy check again whatever its earlier end, and a light check only after `error` (`src/agent_runner/ci/controller.py:1877` to `src/agent_runner/ci/controller.py:1891`, `src/agent_runner/ci/controller.py:2515` to `src/agent_runner/ci/controller.py:2518`, ADR-1929 point 6).
+  The heavy checks of a `staging` -> `main` release head start by themselves only while the pull request is no draft or carries `ci` (ADR-1929 point 7).
+  The controller decides it at `src/agent_runner/ci/controller.py:421` to `src/agent_runner/ci/controller.py:424`, `src/agent_runner/ci/controller.py:2431` to `src/agent_runner/ci/controller.py:2433` and `src/agent_runner/ci/controller.py:2531`.
+  On a draft without `ci` only a command starts them.
+  A command for another head starts nothing.
+  The controller reads it only for a repository in its configuration; the configuration of DFXswiss/agent is the owner's decision (`docs/platform/runbooks/ci-controller.md`, section 10), and its heavy GitHub suites start only by a person's `workflow_dispatch` or `release suites`.
+  `images/harness/RULES.md:864` to `images/harness/RULES.md:865` names the command and `workflow_dispatch` to sessions.
+  `src/agent_hub/prflow/triggers.py:57` lists it as a command that is `ignored` once the hub alone coordinates the repository.
+  Replaced by: the start of checks as a platform action for a member with write rights, which the controller takes from the hub, with the same effect (section "Order of the work").
   Precondition: that action exists; the command keeps working until the comments of the repository end.
 - `src/agent_cli/conflict_mandate_github.py:199` and `src/agent_cli/conflict_mandate_github.py:343`: the conflict worker takes its mandate from a comment and posts its result as a comment.
   Replaced by: the coordinator's job to resolve a conflict; the worker's comments end.
@@ -713,7 +760,7 @@ The lines are those of these commits: DFXswiss/app `e88dce57cac750d71524feadd96c
 Two private coordinated repositories are counted here and not named, and their places are described by kind.
 The repositories stand in the order in which their comments can end.
 
-The precondition of every repository is the step "The record decides": the guard `agent/approval` and the dispatch of the light checks read the records, and the keys of the repository's `.github/pr-guard.json` apply to records.
+The precondition of every repository is the step "The record decides": the approval gate `agent/approval` reads the review records and applies the keys of the repository's `.github/pr-guard.json` to them, and the hub's flow dispatches the workflows of `lifecycle.light_workflows` on the Review 1 record instead of the CI controller on the comment.
 Each repository then ends its comments with its own switch, in a pull request that changes the documents and tests named below.
 A document or test is named by its file and the count of its lines that match `review (1 )?comment` in any case, also across a line break, at the commit named above.
 
@@ -776,7 +823,9 @@ A document or test is named by its file and the count of its lines that match `r
 #### DFXswiss/agent
 
 - DFXswiss/agent ends its comments after DFXswiss/app and before the last private repository.
-  It needs the start of heavy checks as a platform action, because its heavy checks start by `/agent-ci run`, and its CI gate workflow and the rules every session gets end with its comments.
+  Its CI gate workflow and the rules every session gets end with its comments.
+  Its heavy GitHub suites start only by hand and need no action of this concept.
+  It needs the start of checks as a platform action only while the CI controller runs its `.agent/ci.json`, because there the checks start by `/agent-ci run`.
   Its entries stand in the subsection "DFXswiss/agent" above.
 
 #### One private repository last
@@ -787,8 +836,8 @@ A document or test is named by its file and the count of its lines that match `r
   Replaced by: the step summary of the run, as in DFXswiss/app; it can switch at any time, independent of this order.
 - A release gate reads release records people write by hand; it has no comment trigger, and a person starts it again.
   It stays (section "What stays on GitHub").
-- The comment command `/agent-ci run` starts its heavy checks of `.agent/ci.json`.
-  Replaced by: the start of heavy checks as a platform action (section "Order of the work").
+- The comment command `/agent-ci run` starts its heavy checks of `.agent/ci.json` through the CI controller.
+  Replaced by: the start of checks as a platform action (section "Order of the work").
 - It has the largest set of tests that pin the start rule of its checks to the Review 1 comment.
   Replaced by: tests that pin it to the Review 1 record, changed in the pull request that ends its comments.
 

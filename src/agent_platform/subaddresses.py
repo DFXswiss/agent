@@ -16,11 +16,14 @@ Every subscription is named by its e-mail address, never by its owner's member n
   person's or the pool's the reader takes from the hub's `owner_id` (an organization the reader knows, a person, none
   for the pool), as the grouping of ADR-754 does. Every other author is ignored.
 
-Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
-(`missing`, the English texts of the web's catalog) and carries `address_missing` with the reason - also `outside`
-for one of the pool where the operator is a member of none of the reader's organizations (nobody can store it there:
-an organization's scope has no key a non-member could seal to), and `unloaded` when the organization it would stand
-in could not be read.
+Where no address can be shown the entry says exactly that with the subscription's ID (`missing`, the English texts of
+the web's catalog) and carries `address_missing` with the reason - also `outside` for one of the pool where the
+operator is a member of none of the reader's organizations (nobody can store it there: an organization's scope has no
+key a non-member could seal to), and `unloaded` when the organization it would stand in could not be read. The
+reasons `none`, `unverifiable` and `unloaded` name the step that repairs them. While the writes of
+`subscription.address` are stopped (ADR-1892 section 6b), `admins`, `person` and `operators` say that the address is
+not stored yet and a coming change stores it, `outside` says why it cannot be stored there, and `program` says only
+that it is not stored.
 """
 
 from __future__ import annotations
@@ -39,32 +42,19 @@ OPERATOR = "operator"
 EMAIL_RE = re.compile(r"^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$")
 
 MISSING = {
-    "admins": (
-        "Address not stored yet (subscription {id}) - an admin of the organization opens “My subscriptions”, which"
-        " stores it for every member."
-    ),
-    "person": (
-        "Address not stored yet (subscription {id}) - the person who owns the subscription opens “My subscriptions”,"
-        " which stores it for the members."
-    ),
-    "operators": (
-        "Address not stored yet (subscription {id}) - the operator opens “My subscriptions”, which stores it for the"
-        " members."
-    ),
+    "admins": "Address not stored yet (subscription {id}) - a coming change stores it.",
+    "person": "Address not stored yet (subscription {id}) - a coming change stores it.",
+    "operators": "Address not stored yet (subscription {id}) - a coming change stores it.",
     "outside": (
-        "Address not stored (pool subscription {id}) - its address reaches only organizations with a platform operator"
-        " as a member; an admin of this organization adds a platform operator as a member, then the operator's next"
-        " visit to “My subscriptions” stores it."
+        "Address not stored (pool subscription {id}) - the operator is no member of this organization, so its address"
+        " cannot be stored here."
     ),
     "none": (
         "No address stored (subscription {id}) - log the subscription in again, which stores its account's address."
     ),
     "unverifiable": "Address cannot be read: the subscription does not verify (subscription {id}) - log it in again.",
     "gone": "Subscription {id} is no longer in your list - it was removed or is no longer shared with you.",
-    "program": (
-        "No address known (subscription {id}) - its ChatGPT login names no address; log it in again under “Model"
-        " access”, then it shows its account's address."
-    ),
+    "program": "Address not stored (subscription {id}, ChatGPT login).",
 }
 """The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English)."""
 TOOL_MISSING = {"unloaded": "Address not loaded (subscription {id}) - run the command again."}
@@ -177,14 +167,15 @@ def read_book(account: Any) -> Book:
 
 
 def missing(reason: str, record_id: str) -> dict[str, Any]:
-    """The title of a subscription without an address to show: the sentence with its ID and repair, and the reason."""
+    """The title of a subscription without an address to show: the sentence with its ID (and its repair where one
+    works), and the reason."""
     text = MISSING.get(reason) or TOOL_MISSING[reason]
     return {"title": text.format(id=record_id), "address_missing": reason}
 
 
 def named(book: Book, record_id: str, owner: str | None) -> dict[str, Any]:
     """The title of a subscription of another owner known by its ID and owner (module docstring): `{title}` with its
-    address, else `missing` with who stores it - `unloaded` while an organization it would stand in could not be
+    address, else `missing` with why it is missing - `unloaded` while an organization it would stand in could not be
     read, `outside` for one of the pool the operator cannot reach."""
     email = book.address(record_id, owner)
     if email is not None:
