@@ -29,9 +29,9 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   provider sends only `PATCH .../pulls/{number}` with exactly the field `body`, `provider.WRITES`), only for a
   repository in the organization's scope of ADR-1778 the merge executor keeps (`Coordination.permits`), with the
   installation's one rate guard and request budget (`provider.RateGuard`). While the provider is not ready, acts for no
-  organization of the repository, or that scope is not known, nothing is written (`no_writer`); outside the scope
-  `refused:not_found`. Outside production no provider exists (ADR-1759 section 0), so a development or staging hub
-  writes nothing.
+  organization, or that scope is not known, nothing is read or written (`no_writer`); a repository that is no listed,
+  coordinated one of an organization the writer acts for is `not_coordinated`; outside the scope `refused:not_found`.
+  Outside production no provider exists (ADR-1759 section 0), so a development or staging hub writes nothing.
 - **Outcomes.** `present`, `written`, `not_coordinated`, `no_writer`, `refused:<code>` (nothing was sent, or GitHub
   refused) and `unclear:<code>` (the request was sent without a usable answer); each pull request's outcome is logged
   (`pulls.page_link repo= pr= outcome=`) and never retried by the job - a later delivery of the pull request notes it
@@ -72,11 +72,11 @@ ACTIONS = frozenset({"opened", "edited"})
 OPERATION = "pull.text"
 """The operation of `dfx_app.json` the job writes with (role `coordinator`)."""
 COORDINATED = (
-    "SELECT org_id, full_name FROM hub.core_repo WHERE lower(full_name) = lower(%s) AND unlisted_at IS NULL"
-    " AND coordinated AND full_name IS NOT NULL ORDER BY org_id"
+    "SELECT org_id, full_name FROM hub.core_repo WHERE org_id = ANY(%s::uuid[]) AND lower(full_name) = lower(%s)"
+    " AND unlisted_at IS NULL AND coordinated AND full_name IS NOT NULL ORDER BY org_id"
 )
-"""The listed, coordinated repositories of that name in every organization, with the name the hub keeps
-(`core_repo_listed_name`, compared without case as GitHub's names are; a repository is listed by few organizations)."""
+"""The listed, coordinated repositories of that name in the organizations the writer acts for, with the name the hub
+keeps (`core_repo_listed_name`, led by the organization; compared without case as GitHub's names are)."""
 PRESENT, WRITTEN, NOT_COORDINATED, NO_WRITER = "present", "written", "not_coordinated", "no_writer"
 _CODE = re.compile(r"[^a-z0-9_]")
 
@@ -225,15 +225,15 @@ WRITER: list[Any] = [TextWriter()]
 
 def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
     """The pull request to write as the hub keeps its repository, for an organization the writer acts for and whose
-    scope it may write; else the outcome (`NOT_COORDINATED`, `NO_WRITER`, `refused:not_found`)."""
-    with transaction(pool) as connection:
-        rows = connection.execute(COORDINATED, (noted.repo,)).fetchall()
-    if not rows:
-        return NOT_COORDINATED
+    scope it may write; else the outcome (`NO_WRITER` without a statement, `NOT_COORDINATED`, `refused:not_found`)."""
     acting = writer.organizations() if writer.available() and writer.known() else frozenset()
+    if not acting:
+        return NO_WRITER
+    with transaction(pool) as connection:
+        rows = connection.execute(COORDINATED, (sorted(acting), noted.repo)).fetchall()
     mine = [(str(row[0]), str(row[1])) for row in rows if str(row[0]).lower() in acting]
     if not mine:
-        return NO_WRITER
+        return NOT_COORDINATED
     org, name = mine[0]
     if not writer.permits(org, name):
         return "refused:not_found"

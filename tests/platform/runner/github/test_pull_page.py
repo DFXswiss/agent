@@ -28,7 +28,15 @@ LINE = PREFIX + "12"
 def test_the_hub_takes_the_fact_from_limits_api_10() -> None:
     assert pull_page.hub_takes({"limits": {"api": 10}})
     assert pull_page.hub_takes({"limits": {"api": 11}})
-    for desired in (None, {}, {"limits": {"api": 9}}, {"limits": {"api": True}}, {"limits": "x"}, {"limits": {}}):
+    refused: list[dict[str, Any] | None] = [
+        None,
+        {},
+        {"limits": {"api": 9}},
+        {"limits": {"api": True}},
+        {"limits": "x"},
+        {"limits": {}},
+    ]
+    for desired in refused:
         assert not pull_page.hub_takes(desired), desired
 
 

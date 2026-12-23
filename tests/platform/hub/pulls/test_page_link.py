@@ -132,7 +132,7 @@ def test_the_newest_delivery_of_a_pull_request_is_judged_after_it_settled() -> N
 def test_nothing_is_written_outside_the_coordinated_repositories_or_without_the_writer() -> None:
     for rows, writer, outcome in (
         ([], Writer(), page_link.NOT_COORDINATED),
-        ([("0193002d-0000-7000-8000-0000000000bb", REPO)], Writer(), page_link.NO_WRITER),
+        ([("0193002d-0000-7000-8000-0000000000bb", REPO)], Writer(), page_link.NOT_COORDINATED),
         ([(ORG, REPO)], Writer(acting=False), page_link.NO_WRITER),
         ([(ORG, REPO)], Writer(permits=False), "refused:not_found"),
         ([(ORG, REPO)], Writer(outcome="refused:http_403"), "refused:http_403"),
@@ -216,7 +216,7 @@ def test_the_job_is_registered_and_reads_the_switch_and_the_public_address() -> 
     context.config.features = Switches("local", frozenset({PULL_PAGE_LINK}))
     pending.switch(True)
     pending.note("pull_request", payload(), 5, EARLY)
-    assert page_link.run_job(context) == {page_link.NOT_COORDINATED: 1}
+    assert page_link.run_job(context) == {page_link.NO_WRITER: 1}
     pending.switch(False)
 
 
