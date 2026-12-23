@@ -285,10 +285,10 @@ describe('My subscriptions: the landing page', () => {
     expect(tools).toContainElement(screen.getByTestId('subscriptions.search'));
     expect(screen.getAllByTestId('subscriptions.add')).toHaveLength(1);
     expect(address(router)).toBe('/subscriptions');
-    // the search in the card's head narrows the rows the page holds, in the fragment of the address (never the query)
+    // the search in the card's head narrows the rows the page holds, in the card's state only (never the address)
     fireEvent.change(screen.getByTestId('subscriptions.search'), { target: { value: 'Seat 01' } });
     expect(address(router)).toBe('/subscriptions');
-    expect(router.state.location.hash).toBe('#q=Seat+01');
+    expect(router.state.location.hash).toBe('');
     await opened();
     expect(keys()).toEqual([id(1)]);
   });
@@ -780,23 +780,38 @@ describe('no e-mail address of a subscription leaves the browser (review of pull
   /** Lets the work a load started in the background end (the writes ran right after the records were opened). */
   const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 50)));
 
-  it('keeps an address typed into a search out of the query and out of every request', async () => {
+  it('keeps an address typed into a search out of the whole URL, the history, the storage and every request', async () => {
     const t = await manyWorld();
     const { router } = mount(t, PAGES, '/subscriptions');
     await screen.findByTestId('subscriptions.search');
     await opened();
     const typed = 'searched-seat@example.com';
-    // the card's search on the landing page
+    /** Nothing of the typed address in the address, the history entry or the storage, and no new history entry. */
+    const untouched = (key: string, pathname: string) => {
+      const { location } = router.state;
+      expect(location.pathname).toBe(pathname);
+      expect(location.search).toBe('');
+      expect(location.hash).toBe('');
+      expect(location.key).toBe(key);
+      expect(JSON.stringify(location.state ?? null)).not.toContain('searched-seat');
+      expect(JSON.stringify(window.history.state ?? null)).not.toContain('searched-seat');
+      for (const storage of [window.localStorage, window.sessionStorage]) {
+        const held = Object.keys(storage).map((item) => `${item}=${storage.getItem(item)}`);
+        expect(held.join('\n')).not.toContain('searched-seat');
+      }
+    };
+    // the card's search on the landing page: in the card's state only
+    const landing = router.state.location.key;
     fireEvent.change(screen.getByTestId('subscriptions.search'), { target: { value: typed } });
-    expect(router.state.location.search).toBe('');
-    expect(router.state.location.hash).toBe(`#${new URLSearchParams({ q: typed }).toString()}`);
+    expect(screen.getByTestId('subscriptions.search')).toHaveValue(typed);
     expect(keys()).toEqual([]);
-    // the full list keeps the fragment's search as well
+    untouched(landing, '/subscriptions');
+    // the full list's search: in the page's state only
     await act(() => router.navigate('/subscriptions/all'));
+    const full = router.state.location.key;
     fireEvent.change(await screen.findByTestId('calm.filter.search'), { target: { value: typed } });
-    expect(router.state.location.pathname).toBe('/subscriptions/all');
-    expect(router.state.location.search).toBe('');
-    expect(router.state.location.hash).toContain('q=');
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue(typed);
+    untouched(full, '/subscriptions/all');
     await settle();
     expect(sent(t, typed)).toEqual([]);
   });

@@ -924,11 +924,10 @@ describe('the page', () => {
     expect(landing.router.state.location.search).toBe('?next=%2Fsubscriptions');
     expect(screen.queryByTestId('subscriptions.page')).toBeNull();
     cleanup();
-    // the search text of the full list goes through the sign-in in the fragment, never in `next`
+    // the order of the full list goes through the sign-in in `next`; a fragment never enters `next`
     const searched = mount(t, ALL, '/subscriptions/all?sort=least-free#q=gamma');
     await waitFor(() => expect(searched.router.state.location.pathname).toBe('/login'));
     expect(searched.router.state.location.search).toBe('?next=%2Fsubscriptions%2Fall%3Fsort%3Dleast-free');
-    expect(searched.router.state.location.hash).toBe('#q=gamma');
   });
 
   it('never tells the hub what the browser could open and reads the course of the chart with the figures', async () => {
@@ -1061,8 +1060,10 @@ describe('the page', () => {
     expect(category('workspace')).toHaveAttribute('data-open', 'no');
     const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
     fireEvent.change(search, { target: { value: 'gamma' } });
-    // in the fragment of the address, which a browser never sends (D-796-4)
-    expect(`${router.state.location.pathname}${router.state.location.hash}`).toBe('/subscriptions/all#q=gamma');
+    // in the state of the page only, never in the address (review of pull request 2260)
+    expect(`${router.state.location.pathname}${router.state.location.search}${router.state.location.hash}`).toBe(
+      '/subscriptions/all',
+    );
     // the levels that hold the lines stand open, so what is found is seen without a click on each
     expect(category('workspace')).toHaveAttribute('data-open', 'yes');
     expect(category('view')).toHaveAttribute('data-open', 'yes');
@@ -1096,11 +1097,10 @@ describe('the page', () => {
     expect(screen.queryAllByTestId('subscriptions.account')).toHaveLength(0);
     expect(totals()).toEqual(before);
     cleanup();
-    // a link with a search opens the same view
+    // a link with a search of older pages takes nothing from the address: the field stays empty
     mount(t, ALL, '/subscriptions/all#q=gamma', 'de');
     await openedSections();
-    expect(screen.getByRole('searchbox', { name: 'Abos suchen' })).toHaveValue('gamma');
-    expect(shownKeys()).toEqual([id(5)]);
+    expect(screen.getByRole('searchbox', { name: 'Abos suchen' })).toHaveValue('');
   });
 
   it('names the use of a subscription shared with several organizations by their number', async () => {

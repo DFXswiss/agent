@@ -14,7 +14,7 @@
 // section 9) holds its whole list as a section (`FullListSection`): the same bar, number, order and rows under an
 // `<h2>`, without the head and the way back of a sub-page.
 import '../../core/i18n/lazy/calm';
-import { type ComponentType, type ReactNode, useId, useMemo } from 'react';
+import { type ComponentType, type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type AddressChanges, SEARCH_KEY, searchMatches, SORT_KEY } from '../../core/calm/query';
 import { formatNumber } from '../../core/i18n';
@@ -60,6 +60,9 @@ interface ShellProps {
   readonly searchLabel?: string;
   /** What the empty search field says it searches (default "Search"). */
   readonly searchPlaceholder?: string;
+  /** Keeps the search text in the state of the page only, never in the address (no query, no fragment, no history
+   *  entry): for a search whose text may be an e-mail address (the subscription pages, review of pull request 2260). */
+  readonly localSearch?: boolean;
   /** The filters (a stable array). */
   readonly filters?: readonly FilterDef[];
   /** The filters with controls of the page's own: behind "More filters" of the shell's bar, with their chips. */
@@ -146,20 +149,38 @@ function AddressedBar({ urlKey, ...bar }: FilterBarProps & { readonly urlKey: st
   return <FilterBar {...bar} more={{ open: value === '1', onChange: (open) => setValue(open ? '1' : null) }} />;
 }
 
-/** The search, the filters and the bar of a full list, all in the address (module comment). */
+/** The search, the filters and the bar of a full list, all in the address (module comment); with `localSearch` the
+ *  search text only in the state of the page. */
 function useListBar(
   searched: boolean,
   filters: readonly FilterDef[],
   custom: PageFilters | undefined,
-  labels: { readonly searchLabel?: string | undefined; readonly searchPlaceholder?: string | undefined },
+  labels: {
+    readonly searchLabel?: string | undefined;
+    readonly searchPlaceholder?: string | undefined;
+    readonly localSearch?: boolean | undefined;
+  },
 ) {
   const { t } = useI18n();
+  const local = searched && labels.localSearch === true;
   const keys = useMemo(
-    () => [...(searched ? [SEARCH_KEY] : []), ...filters.map((filter) => filter.key)],
-    [searched, filters],
+    () => [...(searched && !local ? [SEARCH_KEY] : []), ...filters.map((filter) => filter.key)],
+    [searched, local, filters],
   );
-  const { values, active, set, write } = useUrlFilters(keys);
-  const query = searched ? values[SEARCH_KEY]! : '';
+  const addressed = useUrlFilters(keys);
+  const { write } = addressed;
+  const [typed, setTyped] = useState('');
+  const values = useMemo(
+    () => (local ? { ...addressed.values, [SEARCH_KEY]: typed } : addressed.values),
+    [local, addressed.values, typed],
+  );
+  const active = local && typed !== '' ? [SEARCH_KEY, ...addressed.active] : addressed.active;
+  const setAddressed = addressed.set;
+  const set = useCallback(
+    (key: string, value: string) => (local && key === SEARCH_KEY ? setTyped(value) : setAddressed(key, value)),
+    [local, setAddressed],
+  );
+  const query = searched ? (values[SEARCH_KEY] ?? '') : '';
   const bar: FilterBarProps = {
     ...(searched && {
       search: {
@@ -173,6 +194,7 @@ function useListBar(
     // the one "Reset": the search and the filters of the shell and what the page names, in one change of the address
     onReset: () => {
       write({ ...Object.fromEntries(keys.map((key) => [key, null])), ...custom?.reset });
+      if (local) setTyped('');
       custom?.onReset?.();
     },
     ...(custom !== undefined && { custom }),

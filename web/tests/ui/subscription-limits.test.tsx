@@ -470,7 +470,7 @@ describe('refusals and limits of a subscription', () => {
     );
   });
 
-  it('filters by kind and state and searches, in the address', async () => {
+  it('filters by kind and state in the address and searches in the state of the page only', async () => {
     const t = await world();
     t.client.on(LIMITS, () => page(EVERY));
     const { router } = open(t, '?kind=blocked');
@@ -479,8 +479,12 @@ describe('refusals and limits of a subscription', () => {
     await waitFor(() => expect(kinds()).toEqual(['blocked', 'deferred']));
     act(() => void router.navigate(`/subscriptions/limits/${SUB}?state=ended&kind=runner_refused`));
     await waitFor(() => expect(kinds()).toEqual(['runner_refused']));
-    act(() => void router.navigate(`/subscriptions/limits/${SUB}#q=model`));
+    act(() => void router.navigate(`/subscriptions/limits/${SUB}`));
+    // the search never enters the address (review of pull request 2260)
+    fireEvent.change(await screen.findByTestId('calm.filter.search'), { target: { value: 'model' } });
     await waitFor(() => expect(kinds()).toEqual(['refused_model']));
+    expect(router.state.location.search).toBe('');
+    expect(router.state.location.hash).toBe('');
   });
 
   const REASONS: Readonly<Record<string, readonly [string, string]>> = {

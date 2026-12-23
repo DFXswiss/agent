@@ -195,7 +195,8 @@ describe('Manage subscriptions: the full list', () => {
     // search: name, address, note and mailbox
     const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
     fireEvent.change(search, { target: { value: 'review' } });
-    expect(address(router)).toBe('/subscriptions/manage/all#q=review');
+    // in the state of the page only, never in the address (review of pull request 2260)
+    expect(address(router)).toBe('/subscriptions/manage/all');
     expect(cards('submanage.all.rows')).toEqual([id(0)]);
     fireEvent.change(search, { target: { value: 'box@' } });
     expect(cards('submanage.all.rows')).toEqual([id(0)]);
