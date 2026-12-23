@@ -287,6 +287,8 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             "milestone.item",
             # the note of a work log (ADR-906 section 9)
             "task.worklog",
+            # the text of a to-do a person adds (pull-request-records.md)
+            "task.todo",
             # the name and the goal of a sprint (ADR-906 section 4)
             "sprint.profile",
             # the name and the description of an automation rule (ADR-906 section 8)

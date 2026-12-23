@@ -42,7 +42,8 @@
                   "reviews",
                   "agent",
                   "reopened",
-                  "completing"
+                  "completing",
+                  "todos_open"
                 ]
               }
             },

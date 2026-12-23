@@ -373,8 +373,12 @@ extended `review.verdict` stores a review record beside the comment and the page
 route and no operation is behind the switch, and off nothing reads or writes them."""
 TASK_TODOS = "task_todos"
 """The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): the table
-`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`; nothing
-calls it yet, no route and no operation is behind the switch, and off nothing reads or writes them."""
+`hub.task_todo_item`, the count of open to-dos `hub.task` keeps and their storage in `agent_hub.records.store`. Behind
+the switch: the operation types `task.todo_list`, `task.todo_add`, `task.todo_done` and `task.todo_drop`
+(`agent_hub.records.operations`), the routes of `agent_hub.records.routes`, the sealed kind `task.todo`, and the second
+condition of a finished task - an open to-do holds `task.complete` and the hub's own booking
+(`agent_hub.tasks.completion`). Off, the types are unknown, the routes do not exist, the kind is refused, and a task
+finishes as before; nothing reads or writes the to-dos."""
 FINDING_CLASSES = "finding_classes"
 """The three classes of a finding and the harms of a merge blocker (docs/platform/pull-request-records.md, "Three
 classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
@@ -457,6 +461,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "board.profile": WORK_MANAGEMENT,
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
+        "task.todo": TASK_TODOS,
         "task.worklog": WORK_MANAGEMENT,
         "sprint.profile": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,

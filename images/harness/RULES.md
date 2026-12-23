@@ -731,6 +731,17 @@ Operation types and parameter examples:
 - `milestone.link_task` – add your own task to a milestone; unlinking, ticking items, editing and cancelling are acts
   of people:
   `{"type": "milestone.link_task", "params": {"milestone_id": "0193002d-0000-7000-8000-0000000000d1"}}`
+- `task.todo_list` – the to-do list of your own task, 50 by position (`after` the `next_after` of the page before),
+  with each to-do's state and the count of open ones; an open to-do keeps your task from being finished
+  (`task.complete` is refused while one is open):
+  `{"type": "task.todo_list", "params": {}}`
+- `task.todo_add` – add a to-do to your own task, for example a missing test; its text stays sealed:
+  `{"type": "task.todo_add", "params": {"text": "Add the test of the empty input"}}`
+- `task.todo_done` – mark an open to-do of your task done by a pull request of a core repository at its head:
+  `{"type": "task.todo_done", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1", "repo": "example-org/example-repo", "number": 42, "head_sha": "0123456789abcdef0123456789abcdef01234567"}}`
+- `task.todo_drop` – only a person drops a to-do; a session's request is denied, so ask the person with
+  `human.question` to drop it:
+  `{"type": "task.todo_drop", "params": {"todo_id": "0193002d-0000-7000-8000-0000000000e1"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards.

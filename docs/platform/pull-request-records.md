@@ -240,6 +240,24 @@ Operations, the same for a session, a local agent and the hosted orchestrator, a
 A review does not call `task.todo_add` for its findings: the hub writes the to-dos of a review record itself, in the transaction that stores the record, for the task responsible for the pull request (`hub.core_pull_task`, or, outside the core repositories, the task of its row in `hub.pull_record_pull`).
 The reviewer cannot forget it, and the finding and the to-do cannot differ.
 
+### How the to-do list is built
+
+The details this concept left open, decided in its sense when the list was built (switch `task_todos`):
+
+- A session's to-do takes the ID of its `task.todo_add`, so its text is the sealed parameters of that operation; a person's to-do takes the ID the client sealed its text under, the event `task.todo` of the task's workgroup, stored before the to-do itself.
+- A session acts on the list of its own task; a review runs as a subagent of the task whose pull request it reviews, so "every review of one of its pull requests" is a session of that task.
+- `task.todo_add` is in the class `ask`, so a review session, whose profile does not write, may add one; `task.todo_list` is `read`, `task.todo_done` and `task.todo_drop` are `write`.
+- The hub denies `task.todo_drop` to every session (`rights_denied`); a person drops a to-do in the web, with `agent-platform todo drop`, or through the hosted orchestrator, which runs that command for its person.
+- `done` names a pull request of a listed core repository of the organization by `owner/name`, number and head; another repository is not found, because the table names core repositories only until the last step of the work.
+- Answers name a repository by `owner/name`, never by its row ID.
+- A refused session operation answers its reason with an existing operation error: `not_found`, `limit_exceeded` for 200 open to-dos, and `params_invalid` for a to-do that is not open (`todo_state`) or an ID that is taken (`todo_exists`).
+- A repeated registration writes nothing and answers the to-do as it stands.
+- `task.complete` carries an empty clear field to a hub that knows the second condition, which answers the refusal with the count of open to-dos; a device that does not know it is not asked.
+  The hub's own booking holds the task all the same: at the end of the turn, in the report of an outcome (`waiting` `todos_open`) and in the job `contexts.pulls_done`, which takes no task with an open to-do as a candidate.
+- Each of these reads the kept count of the task row, never the rows of the list.
+- No migration: the tables, the kept count and their checks exist.
+- The to-dos a pull request left are listed in the agent tool without their texts, since they belong to tasks of several workgroups; the list of a task opens them.
+
 ### What a review does with the list
 
 - It reads the list first.
