@@ -74,8 +74,9 @@ test('the page "Task handling" shows the defaults, saves a preselection and goes
   await expect(page.getByTestId('task-handling.form')).toHaveAttribute('data-admin', 'true');
   await expect(page.getByTestId('task-handling.stored')).toHaveText('The organization uses the defaults.');
   await expect(page.getByTestId('task-handling.orchestratorModel.default')).toHaveText('Default: Claude Fable 5.2');
-  await expect(page.getByTestId('task-handling.executorModel.default')).toHaveText('Default: Claude Opus 5.5');
-  await expect(page.getByTestId('task-handling.sessionModel.select')).toHaveValue('claude-opus-5-5');
+  // DFX's defaults of 2026-12-23: the 5.6 Opus model for the executor and the single session
+  await expect(page.getByTestId('task-handling.executorModel.default')).toHaveText('Default: Claude Opus 5.6');
+  await expect(page.getByTestId('task-handling.sessionModel.select')).toHaveValue('claude-opus-5-6');
   await expect(page.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'session');
   // an admin saves another single-session model and "To-do only" as the preselection
   await page.getByTestId('task-handling.sessionModel.select').selectOption('claude-sonnet-5-5');
@@ -84,7 +85,7 @@ test('the page "Task handling" shows the defaults, saves a preselection and goes
   await page.getByTestId('task-handling.save').click();
   expect((await saved).postDataJSON()).toEqual({
     orchestrator_model: 'claude-fable-5-2',
-    executor_model: 'claude-opus-5-5',
+    executor_model: 'claude-opus-5-6',
     session_model: 'claude-sonnet-5-5',
     default_handling: 'todo',
   });
@@ -102,8 +103,8 @@ test('the page "Task handling" shows the defaults, saves a preselection and goes
   await page.getByTestId('task-handling.save').click();
   expect((await restored).postDataJSON()).toEqual({
     orchestrator_model: 'claude-fable-5-2',
-    executor_model: 'claude-opus-5-5',
-    session_model: 'claude-opus-5-5',
+    executor_model: 'claude-opus-5-6',
+    session_model: 'claude-opus-5-6',
     default_handling: 'session',
   });
   await expect(page.getByTestId('task-handling.saved')).toBeVisible();

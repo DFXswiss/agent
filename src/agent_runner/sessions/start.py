@@ -155,32 +155,92 @@ DEFAULT_MODEL_VARIABLES = (
 """The hub's decision and the first program's variable it fills: a naming of the program's interface, no choice."""
 
 
+MODEL_GUEST_CHANGES = "model_guest_changes"
+"""The hub's decision that names, per model, the guest change a VM's golden must hold for the first program to know
+the model (`agent_hub.models.decisions`, decisions/CLI-355.md decision 9, amendment of 2026-12-23)."""
+
+
+def _first_on_credential(desired: Desired, choice: selection.Choice) -> bool:
+    """A session of the first program on `subscription` or `api_key` access: the sessions that take the hub's default
+    models and its rule of `MODEL_GUEST_CHANGES`."""
+    first = desired.program is None and provision.family_of(desired.agent_program) == provision.CLAUDE
+    return first and choice.access in DEFAULT_MODEL_ACCESS
+
+
+def _hub_value(name: str, what: str) -> Any:
+    """The hub's decision `name`; without it the start fails `agent_start_failed` with `decision_missing` in its
+    details, never with a value of the device's own (ADR-820 section 4)."""
+    try:
+        return decisions.require(name)
+    except decisions.DecisionMissing as missing:
+        cause = f"The hub named no {what} (decision_missing {missing.field})."
+        raise StartFailed(UNEXPECTED, {"step": "model", "decision_missing": missing.field, "cause": cause}) from None
+
+
+def _unknown_model(model: str, change: str) -> StartFailed:
+    """The visible failure of a start whose model the agent program of the VM's golden does not know."""
+    cause = (
+        f"The agent program of this VM's golden does not know the model {model}: it needs the guest change {change}"
+        " (decisions/CLI-355.md decision 9)."
+    )
+    return StartFailed(UNEXPECTED, {"step": "model", "model_guest_change": change, "cause": cause})
+
+
+async def known_model(env: Any, desired: Desired, choice: selection.Choice, vm_id: str | None) -> selection.Choice:
+    """`choice` as the guest of `vm_id` may run it (decisions/CLI-355.md decision 9, amendment of 2026-12-23): for a
+    session of the first program on `subscription` or `api_key` access, the hub names per model the guest change the
+    VM's golden must hold for the program to know the model (`MODEL_GUEST_CHANGES`); the runner applies that rule to
+    the VM it starts or resumes on, which only the runner knows. A model the guest knows, and every model the rule
+    names no change for, stays as it is. A model the guest does not know is never passed to it by ID: a required model
+    (`Desired.model_required` - a person's choice, a `subagent.request` model, a binding, ADR-641 section 2, ADR-791)
+    fails the start visibly (`agent_start_failed`, details `model_guest_change`), never replaced; a model that is only
+    a preference (a role model or the executor model, ADR-1012 section 4) is left out - the session starts without
+    `--model`, as `selection.choose_model` leaves out a preferred model the catalog lacks - logged
+    `model_guest_unsupported`. Without the hub's rule such a start fails (`decision_missing model_guest_changes`).
+    Called after the access is resolved and before the session record names its model, by every start, start set up
+    again and resume."""
+    if not _first_on_credential(desired, choice):
+        return choice
+    needed: Mapping[str, str] = _hub_value(MODEL_GUEST_CHANGES, "guest changes of the models")
+    model = choice.model_id
+    change = None if model is None else needed.get(model)
+    if model is None or change is None or await guest_features.holds_change(env.db, vm_id, change):
+        return choice
+    if desired.model_required:
+        raise _unknown_model(model, change)
+    env.line(
+        f"model_guest_unsupported session_id={desired.session_id} vm_id={vm_id} model_id={model} change={change}"
+    )
+    return replace(choice, model_id=None)
+
+
 async def model_body(env: Any, desired: Desired, choice: selection.Choice, vm_id: str | None) -> dict[str, Any]:
     """`model` of the guest start or resume of `desired` on the VM `vm_id`: the access, model and model environment of
-    `choice`, and for a session of the first program on `subscription` or `api_key` access the models the hub decided
-    for the program's own Opus and Sonnet choice (`decisions.default_models`, decisions/CLI-355.md decision 9), passed
-    unchanged - for every such session, a chosen model by ID or none. The device holds no model of its own for them:
-    without the hub's values the start fails `agent_start_failed` with `decision_missing` in its details, never with a
-    default, whatever the guest of the VM - the decision is required first. Only then a guest without the change
-    `CLI-355-default-models` (`DEFAULT_MODELS`, a VM of an older golden) gets none and is logged
-    `default_models_unsupported`: its contract refuses them, and its program is the older pin."""
+    `choice` (`known_model` applied first), and for a session of the first program on `subscription` or `api_key`
+    access the models the hub decided for the program's own Opus and Sonnet choice (`decisions.default_models`,
+    decisions/CLI-355.md decision 9), passed unchanged - for every such session, a chosen model by ID or none. The
+    device holds no model of its own for them: without the hub's values, or without its rule of `MODEL_GUEST_CHANGES`,
+    the start fails `agent_start_failed` with `decision_missing` in its details, never with a default, whatever the
+    guest of the VM - the decisions are required first. Only then a guest without the change `CLI-355-default-models`
+    (`DEFAULT_MODELS`, a VM of an older golden) gets none and is logged `default_models_unsupported`: its contract
+    refuses them, and its program is the older pin, which picks its own default. A guest that takes them gets them only
+    when it knows both models by the hub's rule; a default model it does not know fails the start visibly (the two
+    variables count only together, decision 9)."""
     body: dict[str, Any] = {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)}
-    first = desired.program is None and provision.family_of(desired.agent_program) == provision.CLAUDE
-    if not first or choice.access not in DEFAULT_MODEL_ACCESS:
+    if not _first_on_credential(desired, choice):
         return body
-    # the hub's decision first, for every guest: without it the start fails visibly, also on a VM of an older golden
+    # the hub's decisions first, for every guest: without them the start fails visibly, also on a VM of an older golden
     values: dict[str, Any] = {}
     for name, variable in DEFAULT_MODEL_VARIABLES:
-        try:
-            values[variable] = decisions.require(name)
-        except decisions.DecisionMissing as missing:
-            cause = f"The hub named no default models of the agent program (decision_missing {missing.field})."
-            raise StartFailed(
-                UNEXPECTED, {"step": "model", "decision_missing": missing.field, "cause": cause}
-            ) from None
+        values[variable] = _hub_value(name, "default models of the agent program")
+    needed: Mapping[str, str] = _hub_value(MODEL_GUEST_CHANGES, "guest changes of the models")
     if not await guest_features.current_guest(env.db, vm_id, DEFAULT_MODELS):
         env.line(f"default_models_unsupported session_id={desired.session_id} vm_id={vm_id}")
         return body
+    for model in values.values():
+        change = needed.get(model)
+        if change is not None and not await guest_features.holds_change(env.db, vm_id, change):
+            raise _unknown_model(model, change)
     body["env"].update(values)
     return body
 
@@ -407,6 +467,8 @@ class Starter:
             self.observe(sid, "vm_ready")
             env.watch(row)
             choice, credential = await self._model(desired)
+            # the model as the guest of this VM may run it (the hub's rule, decisions/CLI-355.md decision 9)
+            choice = await known_model(env, desired, choice, row.id)
             await self._set(sid, model_access=choice.access, model_id=choice.model_id)
             self.observe(sid, "model")
             request = await self._request(desired, choice)
@@ -459,6 +521,7 @@ class Starter:
                 await self._check_guest(guest, desired)
                 env.watch(row)
                 choice, credential = await self._model(desired)
+                choice = await known_model(env, desired, choice, row.id)  # for the guest of the new VM
                 # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists,
                 # as a first start does, so the next transition names the access the session runs on
                 await self._set(sid, model_access=choice.access, model_id=choice.model_id)

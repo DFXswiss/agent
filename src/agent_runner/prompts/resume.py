@@ -86,7 +86,15 @@ from agent_runner.sessions.desired import Desired, desired_sessions, program_fie
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key, model_body, refusal_reason
+from agent_runner.sessions.start import (
+    OrderPending,
+    Starter,
+    StartFailed,
+    boot_key,
+    known_model,
+    model_body,
+    refusal_reason,
+)
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
@@ -390,6 +398,8 @@ class Resumer:
             await self.starter._check_guest(guest, desired)
             # never waiting for an order: a resume runs inside reconcile steps (`model.fallback`, `billing`)
             choice, credential = await self.starter._model(desired, wait=False)
+            # the model as the guest of the VM it resumes on may run it (the hub's rule, decisions/CLI-355.md decision 9)
+            choice = await known_model(env, desired, choice, row.id)
             request: dict[str, Any] = {
                 "session_id": session.id,
                 "task_id": session.task_id,

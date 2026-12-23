@@ -754,6 +754,17 @@ async def _guest(conn: AsyncConnection[Any], vm_id: str) -> tuple[str, list[str]
     return None if row is None else (str(row[0]), [str(name) for name in row[1]])
 
 
+async def holds_change(db_or_conn: Any, vm_id: str | None, name: str) -> bool:
+    """Whether the guest of `vm_id` holds the guest contract change `name` that the hub named (not a gate of this
+    tree: `decisions.model_guest_changes`, decisions/CLI-355.md decision 9, amendment of 2026-12-23). A name this tree
+    has no change file for is held by no golden of this device - a golden holds exactly the names of the tree it was
+    built from - so it is False, also for a new VM (`vm_id` None); every other name is `current_guest` of its `Change`.
+    `name` has the contract's form (`agent_runner.decisions`), so it names a file of the directory or none."""
+    if not (contract_version.DIRECTORY / f"{name}.json").is_file():
+        return False
+    return await current_guest(db_or_conn, vm_id, Change(name))
+
+
 async def current_guest(db_or_conn: Any, vm_id: str | None, version: Feature = CURRENT) -> bool:
     """True when the guest of `vm_id` has `version`: at least that version, or that named change (module docstring);
     `db_or_conn` is a pool or a connection."""

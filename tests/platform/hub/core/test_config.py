@@ -485,8 +485,9 @@ def test_the_first_program_defaults_are_allowed_for_both_credential_kinds() -> N
     """decisions/CLI-355.md decision 9: the catalog names the first program's default Opus and Sonnet model, each
     allowed for `api_key` and `subscription`; a catalog without them stays valid and names none."""
     base = example_catalog()
+    # the 5.6 Opus model since the owner's decision of 2026-12-23 (decision 9, amendment); the Sonnet slot stays
     assert parse_model_catalog(base).first_program_defaults() == {
-        "opus": "claude-opus-5-5",
+        "opus": "claude-opus-5-6",
         "sonnet": "claude-sonnet-5-5",
     }
     plain = {key: value for key, value in base.items() if key != "first_program_defaults"}
@@ -503,6 +504,38 @@ def test_the_first_program_defaults_are_allowed_for_both_credential_kinds() -> N
     for broken in (None, {"opus": "claude-opus-5-5"}, {**base["first_program_defaults"], "haiku": "claude-haiku-5-5"}):
         with pytest.raises(CatalogInvalid, match="first_program_defaults must be an object"):
             parse_model_catalog({**base, "first_program_defaults": broken})
+
+
+def test_a_model_names_the_guest_change_its_program_needs() -> None:
+    """decisions/CLI-355.md decision 9, amendment of 2026-12-23: a model entry may name `requires_guest_change`, the
+    guest contract change a VM's golden must hold for the first program to know the model; the two 5.6 models name
+    `CLI-355-default-models`, no other model names one, the catalog keeps the map from its reading on, and a value
+    that is no change name is refused like the schema refuses it."""
+    base = example_catalog()
+    catalog = parse_model_catalog(base)
+    assert catalog.guest_changes() == {
+        "claude-opus-5-6": "CLI-355-default-models",
+        "claude-sonnet-5-6": "CLI-355-default-models",
+    }
+    assert catalog.guest_changes() is catalog.guest_changes()  # computed once, not per request
+    for wrong in ("cli-355", "A/B", "", "A" * 65, 5, None):
+        broken = copy.deepcopy(base)
+        broken["models"]["claude-opus-5-6"]["requires_guest_change"] = wrong
+        with pytest.raises(CatalogInvalid, match="requires_guest_change must be the name of a guest contract change"):
+            parse_model_catalog(broken)
+    # the first program's default models: the Opus slot needs the change of the golden that knows it
+    defaults = catalog.first_program_defaults()
+    assert defaults is not None
+    assert catalog.guest_changes()[defaults["opus"]] == "CLI-355-default-models"
+    assert defaults["sonnet"] not in catalog.guest_changes()
+
+
+def test_the_change_of_a_model_is_a_change_file_of_the_guest() -> None:
+    """Every `requires_guest_change` of the example catalog names a change file of the guest tree, so a golden built
+    from a commit of this catalog can hold it (`agent_runner.subagents.guest_features.holds_change`)."""
+    changes = TEST_MODEL_CATALOG.parents[1] / "src/agent_guest/contract_changes"
+    for change in parse_model_catalog(example_catalog()).guest_changes().values():
+        assert (changes / f"{change}.json").is_file(), change
 
 
 def test_catalog_fixtures() -> None:

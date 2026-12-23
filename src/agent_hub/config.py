@@ -280,6 +280,9 @@ _BUDGET_RE = re.compile(r"(?:0|[1-9][0-9]{0,8})(?:\.[0-9]{1,6})?")
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 _LABEL_TEXT_RE = re.compile(r"[ -~]{1,64}")
 _DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_GUEST_CHANGE_RE = re.compile(r"[A-Z0-9][A-Za-z0-9._-]{0,63}")
+"""The name of a guest contract change (`agent_guest.contract_version.NAME_RE`, the hub imports nothing of the guest):
+`requires_guest_change` of a model entry."""
 _COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}")
 WITHHELD_REASONS = ("verified_organizations_only", "retired")
 DEFAULT_PORTS = {"http": 80, "https": 443}
@@ -325,6 +328,8 @@ class ModelCatalog:
     platform_default: str
     allowed: Mapping[str, tuple[str, ...]]
     document: Mapping[str, Any] = field(repr=False)
+    guest_change_of: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """`requires_guest_change` by model (`guest_changes`), taken from `document` once by `parse_model_catalog`."""
 
     def models(self) -> Mapping[str, Mapping[str, Any]]:
         """Every model of the catalog in catalog order with its entry (context window, output limit, prices and,
@@ -341,6 +346,14 @@ class ModelCatalog:
         9); None when the catalog names none. The hub sends them to every device (`decisions.default_models`,
         `agent_hub.models.decisions`)."""
         return cast(Mapping[str, str] | None, self.document.get("first_program_defaults"))
+
+    def guest_changes(self) -> Mapping[str, str]:
+        """Each model of the catalog that names `requires_guest_change`, with that guest contract change: the change a
+        VM's golden must hold for the first agent program to know the model (decisions/CLI-355.md decision 9, amendment
+        of 2026-12-23). The hub sends it to every device (`decisions.model_guest_changes`,
+        `agent_hub.models.decisions`); empty when no model names one. Computed once when the catalog is read
+        (`parse_model_catalog`), so a device state repeats no work for it (ADR-1191)."""
+        return self.guest_change_of
 
     def offered(self, model_id: str) -> bool:
         """The catalog allows `model_id` for at least one access kind (the check of `PUT /v1/me/settings` with `auto`
@@ -810,12 +823,15 @@ def parse_model_catalog(document: object) -> ModelCatalog:
             spec,
             "a model entry",
             frozenset({"context_window", "max_output", "price_per_mtok"}),
-            frozenset({"label", "retires"}),
+            frozenset({"label", "retires", "requires_guest_change"}),
         )
         if "label" in entry:
             _label(entry["label"], "label")
         if "retires" in entry and (not isinstance(entry["retires"], str) or not _DAY_RE.fullmatch(entry["retires"])):
             raise CatalogInvalid("retires must be a day YYYY-MM-DD")
+        change = entry.get("requires_guest_change", _ABSENT)
+        if change is not _ABSENT and (not isinstance(change, str) or not _GUEST_CHANGE_RE.fullmatch(change)):
+            raise CatalogInvalid("requires_guest_change must be the name of a guest contract change")
         _token_count(entry["context_window"], "context_window")
         _token_count(entry["max_output"], "max_output")
         prices = _object(entry["price_per_mtok"], "price_per_mtok", PRICE_KEYS)
@@ -831,10 +847,17 @@ def parse_model_catalog(document: object) -> ModelCatalog:
         if set(top["withheld"]) & listed:
             raise CatalogInvalid("a withheld model must not be a default or an allowed model")
     _first_program_defaults(top.get("first_program_defaults", _ABSENT), allowed)
+    # a key that is no model ID is never named by an access (above), so it needs no guest change either
+    changes = {
+        model: spec["requires_guest_change"]
+        for model, spec in models.items()
+        if "requires_guest_change" in spec and _MODEL_ID_RE.fullmatch(model)
+    }
     return ModelCatalog(
         platform_default=platform_default,
         allowed=MappingProxyType(allowed),
         document=MappingProxyType(top),
+        guest_change_of=MappingProxyType(changes),
     )
 
 
