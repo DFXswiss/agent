@@ -1,23 +1,23 @@
-"""Check H3f of `POST /v1/device/operations` for the visual review record answers within 100 ms at a production-like
-volume (the owner's rule for every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "The
-visual review as a record").
+"""Check H3f of `POST /v1/device/operations` for the visual review record answers every single request within 100 ms
+(the owner's rule for every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "The visual
+review as a record").
 
 The registration of a `review.verdict` with `visual_record` adds the statements of check H3f: the repository by its
 name (`REPO`), the pull request's row held with the link of the session's task (`PULL_HELD`) and, for an accepted one,
 the organization of the task, the pull request's row locked, the record and the pull request's `changed_at`
 (`store.insert_visual`). A `github.comment` with `visual_comment` adds one statement while `records_decide` is on
 (`REPO`), none while it is off. Measured in the test hub's own state (every feature on, so the record decides and the
-comment is refused) on the volume of `test_review_records_timing` - `REPOS` repositories of `PULLS` pull requests, the
-measured pull request with `BUSY_HEADS` earlier heads of review records and comments - and `VISUALS` visual review
-records of every earlier head of the measured pull request.
+comment is refused) on the scene of `test_review_records.seed`: no volume is seeded, by the owner's decision of
+2026-12-23 that the records need no measurement at production's volume (docs/platform/pull-request-records.md, "The one
+activation"); the plans are held to their indexes by `tests/platform/hub/automerge/test_visual_carry.py`.
 
 Measured, `ROUNDS` times, each on a new head: an accepted visual record (`decides`), its repetition, the same verdict
 under a new operation ID (`duplicate`), a later rejection of the same head, a record of an earlier head (`stale_head`),
 one out of the rules (`visual_facts`), the visual review comment (`visual_recorded`) and a plain comment - every single
 request from the client's call to its answer, and at the hub every request and every statement of the route held to
-the bound (ADR-1191 section 2). Beside them, timed in the test's own call: the visual records of `PER_PASS` due heads
-(`store.visual_of_heads`, the facts build) and the review columns with the carry (`review_columns.COLUMNS`) of the
-measured pull request, each statement held to the bound. Marked `timing`: CI runs it without coverage tracing."""
+the bound (ADR-1191 section 2). Beside them, timed in the test's own call: the visual records of the measured pull
+request's head (`store.visual_of_heads`, the facts build) and its review columns with the carry
+(`review_columns.COLUMNS`), each statement held to the bound. Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
@@ -29,13 +29,11 @@ import psycopg
 import pytest
 
 from agent_hub.automerge import review_columns, visual_carry
-from agent_hub.automerge.hubfacts import PER_PASS
 from agent_hub.http import timing
 from agent_hub.records import store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_review_records import DUPLICATE, REPO, refused, told
-from tests.platform.hub.operations import test_review_records_timing as review_timing
+from tests.platform.hub.operations.test_review_records import DUPLICATE, REPO, refused, seed, told
 from tests.platform.hub.operations.test_visual_records import (
     COMMENT_REFUSED,
     DECIDES,
@@ -47,19 +45,10 @@ from tests.platform.hub.operations.test_visual_records import (
 from tests.platform.hub.quiet import quiet
 
 ROUNDS = 20
-VISUALS = 3
 BOUND_MS = 100.0
 ROUTE = "POST /v1/device/operations"
-HISTORY = f"""
-INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,
-  visual_base_sha, visual_result, visual_defects, visual_files, visual_digest)
-SELECT gen_random_uuid(), %(org)s, %(wg)s, %(repo)s, 7, 'visual_review', lpad(to_hex(h), 40, '0'), gen_random_uuid(),
-  gen_random_uuid(), %(now)s - make_interval(mins => h * 10 - k), lpad(to_hex(h + 1), 40, '0'), 'approved', 0, 3,
-  repeat('e', 64)
-FROM generate_series(1, {review_timing.BUSY_HEADS}) h CROSS JOIN generate_series(1, {VISUALS}) k
-"""
-"""`VISUALS` visual review records of every earlier head of the measured pull request."""
-SEEDED = (*review_timing.SEEDED, "hub.core_pull_facts")
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_task", "hub.pull_record")
+"""The tables the scene fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
 CASES = (
     "decides",
     "decides repeated",
@@ -76,22 +65,25 @@ def _head(round_: int) -> str:
     return f"c{round_:039x}"
 
 
+def _round(owner: psycopg.Connection[Any], repo: Any, round_: int) -> None:
+    """The measured pull request moves to the round's head (not measured)."""
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s AND number = 7", (_head(round_), repo))
+
+
 @pytest.mark.timing
 def test_every_registration_of_a_visual_record_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     task, session = ops.session()
-    repo = review_timing._seed(owner, ops, task)
-    owner.execute(HISTORY, {"org": ops.desk.org, "wg": ops.desk.wg, "repo": repo, "now": ops.hub.clock()})
-    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    repo = seed(ops, task)
     quiet(migrated_db, *SEEDED)
-    review_timing._round(owner, ops, repo, ROUNDS + 1)  # the warm-up, not measured
+    _round(owner, repo, ROUNDS + 1)  # the warm-up, not measured
     assert _timed(ops, visual_verdict(ops, session, head_sha=_head(ROUNDS + 1)))[0] == DECIDES
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     took: dict[str, list[float]] = {case: [] for case in CASES}
     for round_ in range(ROUNDS):
-        review_timing._round(owner, ops, repo, round_)
+        _round(owner, repo, round_)
         for case, ms in _measured_round(ops, session, round_).items():
             took[case].append(ms)
     _report(figures, took)
@@ -134,7 +126,7 @@ def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
     hub = max(found.largest for found in snapshot.routes if f"{found.method} {found.route}" == ROUTE)
     # the figures of the hub call inventory
     print(
-        f"{ROUTE} visual ({REPO} #7, {review_timing.BUSY_HEADS} heads): slowest {hub * 1000:.1f} ms at the hub;"
+        f"{ROUTE} visual ({REPO} #7): slowest {hub * 1000:.1f} ms at the hub;"
         f" {sum(kept.count for kept in statements)} statements, the longest {longest.largest * 1000:.1f} ms"
         f" ({longest.shape.text[:150]!r})"
     )
@@ -149,15 +141,7 @@ def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
 
 
 def _timed_statements(owner: psycopg.Connection[Any], ops: Ops, repo: Any) -> None:
-    """The visual records of `PER_PASS` due heads and the review columns with the carry, each run `ROUNDS` times."""
-    pulls = [(repo, 7)] + [
-        (row[0], row[1])
-        for row in owner.execute(
-            "SELECT repo_id, number FROM hub.core_pull WHERE org_id = %s AND repo_id <> %s ORDER BY repo_id, number"
-            " LIMIT %s",
-            (ops.desk.org, repo, PER_PASS - 1),
-        ).fetchall()
-    ]
+    """The visual records of the measured head and the review columns with the carry, each run `ROUNDS` times."""
     [found] = store.visual_of_heads(owner, [(repo, 7)])[(repo, 7)][:1]
     fact = json.dumps({visual_carry.KEY: [{"base": REVIEWED, "record": str(found.id)}]})
     owner.execute(
@@ -170,7 +154,7 @@ def _timed_statements(owner: psycopg.Connection[Any], ops: Ops, repo: Any) -> No
     took: dict[str, list[float]] = {"visual_of_heads": [], "review columns": []}
     for _ in range(ROUNDS):
         start = time.perf_counter()
-        store.visual_of_heads(owner, pulls)
+        store.visual_of_heads(owner, [(repo, 7)])
         took["visual_of_heads"].append((time.perf_counter() - start) * 1000)
         start = time.perf_counter()
         assert owner.execute(columns, (repo,)).fetchone() is not None
