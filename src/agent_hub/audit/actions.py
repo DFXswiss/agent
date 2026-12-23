@@ -153,6 +153,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge_setting",
         "pr.auto_merge",
         "pr.merge_request",  # ADR-1660
+        "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.release_approval",  # ADR-1821
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
@@ -421,6 +422,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.pr_link",
         "read.device.pr_watch",
         "read.device.fix_orders",  # ADR-1088 section 6
+        "read.device.ci_starts",  # pull-request-records.md "The comments end"
         "read.device.launcher_orders",  # ADR-2020 section 4, ML-03
         "read.device.guest_links",  # ADR-2020 D-2020-7, ML-06
         "read.device.notices",  # ADR-1316 P4
@@ -554,6 +556,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.merge_orders",  # ADR-1433
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660
+        "read.workgroup.ci_starts",  # pull-request-records.md "The comments end"
         "read.workgroup.release_approvals",  # ADR-1821
         "read.org.merge_freeze",  # ADR-1660
         "read.org.merge_managers",  # ADR-1660, owner decision of 2026-12-18
