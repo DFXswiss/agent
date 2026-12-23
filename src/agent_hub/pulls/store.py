@@ -454,7 +454,9 @@ def _write_reviews(
         if records and comment.comment_id not in stored:
             # pull request records: compared where the second of comment and record arrives, once per comment
             facts = (review.result, review.defects, review.model)
-            records_store.compare_with_record(connection, repo.id, pull.number, review.head, review.run, facts)
+            records_store.compare_with_record(
+                connection, repo.id, pull.number, review.head, run=review.run, comment=facts
+            )
     # a row of a comment GitHub no longer lists was read too: the pull request is read once for the model, never again
     connection.execute(
         "UPDATE hub.core_review SET model_read = true WHERE repo_id = %s AND number = %s AND NOT model_read",

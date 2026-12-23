@@ -878,9 +878,7 @@ def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: in
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
 
 
-def review_kept(
-    connection: Any, org: UUID, repo: str, number: int, head: str, run: int, *, session: UUID
-) -> bool:
+def review_kept(connection: Any, org: UUID, repo: str, number: int, head: str, *, run: int, session: UUID) -> bool:
     """The review record `session` gave of `run` at `head` of the pull request `number` of the listed core repository
     `repo` (`owner/name`) exists (`REVIEW_KEPT`)."""
     params = {"org": org, "repo": repo, "number": number, "head": head, "run": run, "session": session}
@@ -905,7 +903,7 @@ def count_agreement(connection: Any, repo: UUID, number: int, *, agreed: bool) -
 
 
 def compare_with_comment(
-    connection: Any, repo: UUID, number: int, head: str, run: int, record: ReviewFacts
+    connection: Any, repo: UUID, number: int, head: str, *, run: int, record: ReviewFacts
 ) -> bool | None:
     """Compare a new review record with the newest review comment of its head and run the reader keeps and count it
     (`agrees`, `count_agreement`); None, counting nothing, while no such comment is read yet: the reader compares it
@@ -919,7 +917,7 @@ def compare_with_comment(
 
 
 def compare_with_record(
-    connection: Any, repo: UUID, number: int, head: str, run: int, comment: CommentFacts
+    connection: Any, repo: UUID, number: int, head: str, *, run: int, comment: CommentFacts
 ) -> bool | None:
     """Compare a review comment the reader reads for the first time with the review record of its head and run and
     count it (`agrees`, `count_agreement`); None, counting nothing, without such a record: the record is compared when

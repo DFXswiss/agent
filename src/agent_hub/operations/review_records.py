@@ -266,7 +266,7 @@ def record(connection: Connection, decision: Decision | None, *, switches: Switc
         tuple(found.models or ()),
     )
     run = int(found.run or 0)
-    store.compare_with_comment(connection, found.repo, found.number, found.head, run, facts)
+    store.compare_with_comment(connection, found.repo, found.number, found.head, run=run, record=facts)
     if switches.enabled(RECORDS_DECIDE):
         _review_columns(connection, found, facts, now)
     return True
@@ -353,7 +353,7 @@ def kept(connection: Connection, facts: RecordFacts, *, org: UUID, session: str 
     """A repeated accepted registration stored its record (`store.review_kept`): only then does it answer `accepted`
     again; one accepted while `pull_records` was off stored none."""
     return store.review_kept(
-        connection, org, facts.repo, facts.number, facts.head_sha, facts.run, session=UUID(str(session))
+        connection, org, facts.repo, facts.number, facts.head_sha, run=facts.run, session=UUID(str(session))
     )
 
 

@@ -685,7 +685,8 @@ def _replay(
         task_id=session.task_id,
     )
     body.update(
-        readying.refused_field(readied) | _replayed_record(connection, request, decision, session, switches, now)
+        readying.refused_field(readied)
+        | _replayed_record(connection, request, decision, session, switches=switches, now=now)
     )
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
@@ -1060,6 +1061,7 @@ def _replayed_record(
     request: RegistrationRequest,
     decision: tuple[Any, ...],
     session: _Session,
+    *,
     switches: Switches,
     now: datetime,
 ) -> dict[str, Any]:

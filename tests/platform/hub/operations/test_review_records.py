@@ -196,9 +196,10 @@ def test_a_comment_read_after_the_record_is_compared_by_the_reader(ops: Ops) -> 
     one_model = {"run": 2, "models": ["model-a", "model-a"], "findings": [{"class": "hint"}]}
     assert told(ops.register(verdict(ops, session, **one_model)).json()) == ACCEPTED
     with ops.hub.pool.connection() as connection:
-        assert store.compare_with_record(connection, repo, 7, HEAD, 2, ("no_defect", 0, "model-a")) is True
-        assert store.compare_with_record(connection, repo, 7, HEAD, 2, ("no_defect", 0, "model-b")) is False
-        assert store.compare_with_record(connection, repo, 7, HEAD, 1, ("no_defect", 0, None)) is None  # no record
+        assert store.compare_with_record(connection, repo, 7, HEAD, run=2, comment=("no_defect", 0, "model-a")) is True
+        assert store.compare_with_record(connection, repo, 7, HEAD, run=2, comment=("no_defect", 0, "model-b")) is False
+        # no record of Review 1
+        assert store.compare_with_record(connection, repo, 7, HEAD, run=1, comment=("no_defect", 0, None)) is None
     assert pull_counts(ops)[:2] == (1, 1)
 
 
@@ -282,9 +283,7 @@ def test_a_repetition_of_a_registration_that_stored_no_record_is_not_told_accept
 
 
 @in_addition
-def test_a_refusal_of_an_earlier_check_names_no_reason_of_the_record(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_refusal_of_an_earlier_check_names_no_reason_of_the_record(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """Only H3f itself names its reason: a registration an earlier check refuses with the same code answers without
     `review_record`, although its facts would be refused too."""
     task, session = ops.session()
@@ -306,7 +305,7 @@ def test_the_reader_compares_each_new_comment_once(ops: Ops, monkeypatch: pytest
         "agrees": Review(1, HEAD, "defects", 2),
         "differs": Review(1, HEAD, "no_defect", 0),
     }
-    monkeypatch.setattr(pull_store.a38_reviews, "read_comment_once", lambda body: reviews.get(body))
+    monkeypatch.setattr(pull_store.a38_reviews, "read_comment_once", reviews.get)
     now = ops.hub.clock()
     kept = pull_store.Repo(repo, UUID(str(ops.desk.org)), REPO, None, "develop", None, "ok", 60, None, ())
 
