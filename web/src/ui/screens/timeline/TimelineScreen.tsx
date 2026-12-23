@@ -74,6 +74,7 @@ import {
   useDragDrop,
 } from '../../work/DragDrop';
 import { useReader } from '../../work/hooks';
+import { Progress } from '../../work/Progress';
 import { TaskKey } from '../../work/TaskName';
 import { RowTypeIcon } from '../../work/TicketParts';
 import { useOrgView, useTitle, useTitles } from '../tasks/hooks';
@@ -85,11 +86,15 @@ import '../../../core/i18n/lazy/work';
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
 
-/** What a page of the timeline is: being read (with the answer before, kept while a read runs), read, or failed. */
+/** What a page of the timeline is: being read (with the answer before, kept while a read runs), read - with the request
+ *  it answers (`asked`, the period or `''` for none) -, or failed. */
 export type Read =
   | { readonly status: 'loading'; readonly page: TimelinePage | null }
-  | { readonly status: 'ready'; readonly page: TimelinePage }
+  | { readonly status: 'ready'; readonly page: TimelinePage; readonly asked: string }
   | { readonly status: 'error'; readonly code: string; readonly page: TimelinePage | null };
+
+/** The request of a read for a period (`''`: the hub's window of the reader's day). */
+const askedOf = (from: string | null, to: string | null): string => (from === null ? '' : `${from} ${to}`);
 
 /** The two handles of a bar: the start (moves the whole bar) and the due date (moves the end). */
 export type Mode = 'move' | 'due';
@@ -188,7 +193,12 @@ function useTimelinePage(
   window: { readonly from: string; readonly to: string } | null,
   parent: string | null,
   reloads: ReloadsRef,
-): { readonly read: Read; readonly reload: () => Promise<void> } {
+): {
+  readonly read: Read;
+  readonly reload: () => Promise<void>;
+  /** The answer of the request the page makes now (not one of a period it showed before), null while there is none. */
+  readonly current: TimelinePage | null;
+} {
   const { app } = useAppEnv();
   const [read, setRead] = useState<Read>({ status: 'loading', page: null });
   const live = useRef(true);
@@ -202,7 +212,7 @@ function useTimelinePage(
         parent,
         limit: TIMELINE_SHOWN,
       });
-      if (live.current) setRead({ status: 'ready', page });
+      if (live.current) setRead({ status: 'ready', page, asked: askedOf(from, to) });
     } catch (failure) {
       if (live.current) setRead((was) => ({ status: 'error', code: sendErrorCode(failure), page: was.page }));
     }
@@ -218,7 +228,9 @@ function useTimelinePage(
       registry.delete(key);
     };
   }, [reload, parent, reloads]);
-  return { read, reload };
+  // right after the period changed the answer of the period before is still read (its read starts in an effect)
+  const current = read.status === 'ready' && read.asked === askedOf(from, to) ? read.page : null;
+  return { read, reload, current };
 }
 
 export function TimelineScreen() {
@@ -235,16 +247,16 @@ export function TimelineScreen() {
   // the reader's day, as the hub answers it to a read without a period (module comment): the start of its window
   // (kept while a later period is shown; adjusted while rendering, React's pattern for state derived from a read)
   const [today, setToday] = useState<string | null>(null);
-  const answeredToday = from === null && epics.read.status === 'ready' ? epics.read.page.window.from : null;
+  const answeredToday = from === null && epics.current !== null ? epics.current.window.from : null;
   if (answeredToday !== null && answeredToday !== today) setToday(answeredToday);
   // a zoom other than the hub's default without a period: once the hub named the reader's day, its window of that zoom
   useEffect(() => {
-    if (from === null && zoom !== DEFAULT_ZOOM && epics.read.status === 'ready') {
+    if (answeredToday !== null && zoom !== DEFAULT_ZOOM) {
       const next = new URLSearchParams(params);
-      next.set('from', epics.read.page.window.from);
+      next.set('from', answeredToday);
       setParams(next, { replace: true });
     }
-  }, [from, zoom, epics.read, params, setParams]);
+  }, [answeredToday, zoom, params, setParams]);
   const shown = page?.window ?? null;
   const setPeriod = (zoomTo: Zoom, start: string | null) => {
     const next = new URLSearchParams(params);
@@ -263,7 +275,7 @@ export function TimelineScreen() {
     <Page
       head={<PageHead title={t('timeline.title', { topic: name })} testId="timeline.head" />}
       testId="timeline"
-      data={{ 'data-read': String(epics.read.status === 'ready'), 'data-zoom': zoom }}
+      data={{ 'data-read': String(epics.current !== null), 'data-zoom': zoom }}
     >
       {page === null ? (
         <ReadState read={read} failed="timeline.failed" loading="timeline.loading" testId="timeline.read" />
@@ -279,7 +291,7 @@ export function TimelineScreen() {
             onToday={() => setPeriod(zoom, null)}
             onLater={() => setPeriod(zoom, addDays(shown!.to, 1))}
           />
-          <Chart
+          <TimelineChart
             org={org}
             topic={topic}
             page={page}
@@ -413,7 +425,7 @@ function Axis({
 }
 
 /** The chart: the axis, the rows of the epics with their open children, the arrows and the shared drag and drop. */
-function Chart({
+function TimelineChart({
   org,
   topic,
   page,
@@ -652,13 +664,16 @@ function RowView({
           <span className="flex min-w-0 items-center gap-2">
             <RowTypeIcon row={row as WorkRow} testId="timeline.row.type" />
             <Link
-              className="min-w-0 text-theme-accent-text underline [overflow-wrap:anywhere]"
+              // a touch target of 44 px (the row's text stays one inline run: the key and the title as one name)
+              className="flex min-h-11 min-w-0 items-center text-theme-accent-text underline [overflow-wrap:anywhere] md:min-h-9"
               to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}`}
               aria-describedby={description === '' ? undefined : descriptionId}
               data-testid="timeline.row.link"
             >
-              <TaskKey row={row} />
-              {title.status === 'verified' ? title.text : t('tasks.title.loading')}
+              <span className="min-w-0">
+                <TaskKey row={row} />
+                {title.status === 'verified' ? title.text : t('tasks.title.loading')}
+              </span>
             </Link>
           </span>
           <span className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-theme-text-muted">
@@ -681,6 +696,8 @@ function RowView({
             )}
             {pending && <PendingMark testId="timeline.row.pending" />}
           </span>
+          {/* the hub's progress of the children (the shared part of WM-06; nothing for a task without children) */}
+          <Progress task={row.task_id} testId="timeline.row.progress" />
           {description !== '' && (
             <span id={descriptionId} className="sr-only" data-testid="timeline.row.links">
               {description}

@@ -49,12 +49,15 @@ function Row({ item }: RowProps<Item>) {
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-testid="timeline.page.row">
       <RowTypeIcon row={row as WorkRow} testId="timeline.page.type" />
       <Link
-        className="min-w-0 grow basis-48 text-theme-accent-text underline [overflow-wrap:anywhere]"
+        // a touch target of 44 px (the key and the title stay one inline run)
+        className="flex min-h-11 min-w-0 grow basis-48 items-center text-theme-accent-text underline [overflow-wrap:anywhere] md:min-h-9"
         to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}`}
         data-testid="timeline.page.link"
       >
-        <TaskKey row={row} />
-        {title.status === 'verified' ? title.text : t('tasks.title.loading')}
+        <span className="min-w-0">
+          <TaskKey row={row} />
+          {title.status === 'verified' ? title.text : t('tasks.title.loading')}
+        </span>
       </Link>
       <span className="text-sm text-theme-text-muted" data-testid="timeline.page.dates">
         {span === null

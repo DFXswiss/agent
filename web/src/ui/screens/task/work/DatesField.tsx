@@ -15,10 +15,9 @@ import { LiveRegion } from '../../../a11y/LiveRegion';
 import { useI18n } from '../../../i18n';
 import { PendingMark, RefusalBox } from '../../../work/DragDrop';
 import { useReader } from '../../../work/hooks';
-import { INPUT } from '../../tasks/TicketForm';
-import { BUTTON, PRIMARY } from '../look';
 import type { DetailSectionProps } from './DetailColumn';
 import { DetailItem, refusedText, useTaskWords } from './parts';
+import { BUTTON, FIELD } from './TimeField';
 import { useFieldWrite } from './useFieldWrite';
 import '../../../../core/i18n/lazy/timeline';
 import '../../../../core/i18n/lazy/work';
@@ -74,105 +73,110 @@ export function DatesSection({ row, writer }: DetailSectionProps) {
   const day = (value: string | null) => (value === null ? t('timeline.dates.none') : formatDay(value, locale));
   return (
     <DetailItem label={t('timeline.dates.label')} testId="task.dates">
-      <span className="flex min-w-0 flex-col gap-1">
-        <span data-testid="task.dates.start">{t('timeline.dates.start-value', { day: day(own.start) })}</span>
-        <span data-testid="task.dates.due">{t('timeline.dates.due-value', { day: day(own.due) })}</span>
-        {overdue && (
-          <span className="font-medium text-theme-danger-text" data-testid="task.dates.overdue">
-            {t('timeline.row.overdue')}
+      {/* the dates, then their change below them, as the time of the same column (`TimeField.tsx`) */}
+      <div className="flex min-w-0 flex-col gap-2">
+        <span className="flex min-w-0 flex-col gap-1">
+          <span data-testid="task.dates.start">{t('timeline.dates.start-value', { day: day(own.start) })}</span>
+          <span data-testid="task.dates.due">{t('timeline.dates.due-value', { day: day(own.due) })}</span>
+          {overdue && (
+            <span className="font-medium text-theme-danger-text" data-testid="task.dates.overdue">
+              {t('timeline.row.overdue')}
+            </span>
+          )}
+        </span>
+        {writer && editing === null && (
+          <span>
+            <button
+              ref={button}
+              type="button"
+              className={`${BUTTON} aria-disabled:opacity-50`}
+              aria-expanded={false}
+              // while the write waits the button stays focusable and ignores activation
+              aria-disabled={pending || undefined}
+              onClick={() => {
+                if (!pending) setEditing({ start: own.start ?? '', due: own.due ?? '' });
+              }}
+              data-testid="task.dates.change"
+            >
+              {t('timeline.dates.change')}
+            </button>
           </span>
         )}
-      </span>
-      {writer && editing === null && (
-        <button
-          ref={button}
-          type="button"
-          className={`${BUTTON} aria-disabled:opacity-50`}
-          aria-expanded={false}
-          // while the write waits the button stays focusable and ignores activation
-          aria-disabled={pending || undefined}
-          onClick={() => {
-            if (!pending) setEditing({ start: own.start ?? '', due: own.due ?? '' });
-          }}
-          data-testid="task.dates.change"
-        >
-          {t('timeline.dates.change')}
-        </button>
-      )}
-      {editing !== null && (
-        <div
-          role="group"
-          aria-labelledby={`${id}-legend`}
-          className="flex w-full min-w-0 flex-col gap-2"
-          onKeyDown={onKeyDown}
-          data-testid="task.dates.form"
-        >
-          <span id={`${id}-legend`} className="sr-only">
-            {t('timeline.dates.form', { task })}
-          </span>
-          <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
-            <label className="flex min-w-0 flex-col gap-1 text-sm">
-              {t('timeline.dates.start')}
-              <input
-                type="date"
-                className={INPUT}
-                min={DAY_MIN}
-                max={DAY_MAX}
-                value={editing.start}
-                // the first field takes the focus where the form opens
-                autoFocus
-                onChange={(event) => setEditing({ ...editing, start: event.target.value })}
-                aria-describedby={problem === null ? undefined : `${id}-problem`}
-                data-testid="task.dates.start.input"
-              />
-            </label>
-            <label className="flex min-w-0 flex-col gap-1 text-sm">
-              {t('timeline.dates.due')}
-              <input
-                type="date"
-                className={INPUT}
-                min={DAY_MIN}
-                max={DAY_MAX}
-                value={editing.due}
-                onChange={(event) => setEditing({ ...editing, due: event.target.value })}
-                aria-describedby={problem === null ? undefined : `${id}-problem`}
-                data-testid="task.dates.due.input"
-              />
-            </label>
+        {editing !== null && (
+          <div
+            role="group"
+            aria-labelledby={`${id}-legend`}
+            className="flex w-full min-w-0 flex-col gap-2 rounded border border-theme-border p-2"
+            onKeyDown={onKeyDown}
+            data-testid="task.dates.form"
+          >
+            <span id={`${id}-legend`} className="sr-only">
+              {t('timeline.dates.form', { task })}
+            </span>
+            <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">
+              <label className="flex min-w-0 flex-col gap-1 text-xs text-theme-text-subtle">
+                {t('timeline.dates.start')}
+                <input
+                  type="date"
+                  className={FIELD}
+                  min={DAY_MIN}
+                  max={DAY_MAX}
+                  value={editing.start}
+                  // the first field takes the focus where the form opens
+                  autoFocus
+                  onChange={(event) => setEditing({ ...editing, start: event.target.value })}
+                  aria-describedby={problem === null ? undefined : `${id}-problem`}
+                  data-testid="task.dates.start.input"
+                />
+              </label>
+              <label className="flex min-w-0 flex-col gap-1 text-xs text-theme-text-subtle">
+                {t('timeline.dates.due')}
+                <input
+                  type="date"
+                  className={FIELD}
+                  min={DAY_MIN}
+                  max={DAY_MAX}
+                  value={editing.due}
+                  onChange={(event) => setEditing({ ...editing, due: event.target.value })}
+                  aria-describedby={problem === null ? undefined : `${id}-problem`}
+                  data-testid="task.dates.due.input"
+                />
+              </label>
+            </div>
+            {problem !== null && (
+              <p id={`${id}-problem`} className="text-sm text-theme-danger-text" data-testid="task.dates.problem">
+                {t(`timeline.dates.problem.${problem}`)}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={`${BUTTON} aria-disabled:opacity-50`}
+                aria-disabled={problem !== null || undefined}
+                onClick={save}
+                data-testid="task.dates.save"
+              >
+                {t('timeline.dates.save')}
+              </button>
+              <button type="button" className={BUTTON} onClick={close} data-testid="task.dates.cancel">
+                {t('timeline.dates.cancel')}
+              </button>
+            </div>
           </div>
-          {problem !== null && (
-            <p id={`${id}-problem`} className="text-sm text-theme-danger-text" data-testid="task.dates.problem">
-              {t(`timeline.dates.problem.${problem}`)}
-            </p>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={`${PRIMARY} aria-disabled:opacity-50`}
-              aria-disabled={problem !== null || undefined}
-              onClick={save}
-              data-testid="task.dates.save"
-            >
-              {t('timeline.dates.save')}
-            </button>
-            <button type="button" className={BUTTON} onClick={close} data-testid="task.dates.cancel">
-              {t('timeline.dates.cancel')}
-            </button>
-          </div>
-        </div>
-      )}
-      {pending && <PendingMark testId="task.dates.pending" />}
-      {refused !== null && (
-        <RefusalBox
-          text={refused.text}
-          reason={refused.refused.reason}
-          onDismiss={() => {
-            dismiss();
-            button.current?.focus();
-          }}
-          testId="task.dates.refused"
-        />
-      )}
+        )}
+        {pending && <PendingMark testId="task.dates.pending" />}
+        {refused !== null && (
+          <RefusalBox
+            text={refused.text}
+            reason={refused.refused.reason}
+            onDismiss={() => {
+              dismiss();
+              button.current?.focus();
+            }}
+            testId="task.dates.refused"
+          />
+        )}
+      </div>
       <LiveRegion text={said.text} round={said.round} testId="task.dates.live" />
     </DetailItem>
   );

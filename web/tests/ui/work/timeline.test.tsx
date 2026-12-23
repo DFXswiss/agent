@@ -166,12 +166,15 @@ describe('the timeline of a topic', () => {
     );
     expect(within(row(E3)).getByTestId('timeline.row.dates')).toHaveTextContent('No dates yet');
     expect(within(row(E3)).queryByTestId('timeline.bar')).toBeNull();
+    // the hub's progress of an epic's children, nothing for an epic without children
+    expect(within(row(E1)).getByTestId('timeline.row.progress')).toHaveTextContent('0 of 2 children completed');
+    expect(within(row(E3)).queryByTestId('timeline.row.progress')).toBeNull();
     // the hub's overdue state, a bar from the children dashed and without a handle
     expect(within(row(E2)).getByTestId('timeline.row.overdue')).toHaveTextContent('Overdue');
     expect(within(row(E2)).getByTestId('timeline.bar')).toHaveAttribute('data-from-children', 'true');
     expect(within(row(E2)).queryByTestId('timeline.move')).toBeNull();
-    expect(within(row(E1)).getByTestId('timeline.move')).toHaveAccessibleName(/the dates of SEC-21 Checkout/);
-    expect(within(row(E1)).getByTestId('timeline.due')).toHaveAccessibleName(/the due date of SEC-21 Checkout/);
+    expect(within(row(E1)).getByTestId('timeline.move')).toHaveAccessibleName('Move SEC-21 Checkout (dates)');
+    expect(within(row(E1)).getByTestId('timeline.due')).toHaveAccessibleName('Move SEC-21 Checkout (due date)');
     // the dependencies in words, beside the arrow
     expect(within(row(E1)).getByTestId('timeline.row.links')).toHaveTextContent('Blocks SEC-22 Onboarding.');
     expect(within(row(E2)).getByTestId('timeline.row.links')).toHaveTextContent('Blocked by SEC-21 Checkout.');
@@ -223,6 +226,15 @@ describe('the timeline of a topic', () => {
     fireEvent.click(within(screen.getByTestId('timeline.zoom')).getByRole('button', { name: 'Weeks' }));
     await waitFor(() => expect(address()).toBe(`${timelinePath(w.t)}?from=${TODAY}&zoom=week`));
     await waitFor(() => expect(asked(w).at(-1)).toMatchObject({ from: TODAY, to: '2027-01-19' }));
+    // "Today" from a later period of the week view: the hub's day, never the window of the period shown before
+    const search = () => Object.fromEntries(new URLSearchParams(address().split('?')[1] ?? ''));
+    fireEvent.click(screen.getByTestId('timeline.later'));
+    await waitFor(() => expect(search()).toEqual({ from: '2027-01-20', zoom: 'week' }));
+    await waitFor(() => expect(screen.getByTestId('timeline')).toHaveAttribute('data-read', 'true'));
+    fireEvent.click(screen.getByTestId('timeline.today'));
+    await waitFor(() => expect(search()).toEqual({ from: TODAY, zoom: 'week' }));
+    await waitFor(() => expect(asked(w).at(-1)).toMatchObject({ from: TODAY, to: '2027-01-19' }));
+    expect(search()).toEqual({ from: TODAY, zoom: 'week' });
     fireEvent.click(within(screen.getByTestId('timeline.zoom')).getByRole('button', { name: 'Months' }));
     await waitFor(() => expect(address()).toBe(`${timelinePath(w.t)}?from=${TODAY}`));
     fireEvent.click(screen.getByTestId('timeline.today'));
@@ -370,7 +382,7 @@ describe('moving a bar', () => {
     expect(within(row(E1)).getByTestId('timeline.row.pending')).toBeInTheDocument();
     expect(within(row(E1)).getByTestId('timeline.row.dates')).toHaveTextContent('Jan 7, 2027 to Feb 3, 2027');
     expect(screen.getByTestId('timeline.live')).toHaveTextContent(
-      'Moving the dates of SEC-21 Checkout to Jan 7, 2027, waiting for confirmation.',
+      'Moving SEC-21 Checkout (dates) to Jan 7, 2027, waiting for confirmation.',
     );
     const reads = w.t.client.of(READ(w)).length;
     w.spans[E1] = { start: '2027-01-07', due: '2027-02-03', from_children: false };
@@ -380,7 +392,7 @@ describe('moving a bar', () => {
     await waitFor(() => expect(within(row(E1)).queryByTestId('timeline.row.pending')).toBeNull());
     expect(w.t.client.of(READ(w)).length).toBe(reads + 1);
     expect(within(row(E1)).getByTestId('timeline.row.dates')).toHaveTextContent('Jan 7, 2027 to Feb 3, 2027');
-    expect(screen.getByTestId('timeline.live')).toHaveTextContent('Moved the dates of SEC-21 Checkout to Jan 7, 2027.');
+    expect(screen.getByTestId('timeline.live')).toHaveTextContent('Moved SEC-21 Checkout (dates) to Jan 7, 2027.');
     expect(within(row(E1)).getByTestId('timeline.move')).toHaveFocus();
   });
 
@@ -437,7 +449,7 @@ describe('moving a bar', () => {
     fireEvent.keyDown(due(), { key: 'ArrowLeft' });
     fireEvent.keyDown(due(), { key: ' ' });
     expect(await screen.findByTestId('timeline.refused')).toHaveTextContent(
-      'the due date of SEC-21 Checkout was not moved to Jan 30, 2027: the start would come after the due date.',
+      'SEC-21 Checkout (due date) was not moved to Jan 30, 2027: the start would come after the due date.',
     );
     expect(within(row(E1)).getByTestId('timeline.row.dates')).toHaveTextContent('Jan 4, 2027 to Jan 31, 2027');
     expect(due()).toHaveFocus();
