@@ -463,9 +463,9 @@ online and the interrupted turn still runs or the stopped session has not ended)
 the task's agent as the web's tab "Details" does (`agent_state`: `working`, `waiting` for a person, `no_agent`,
 `closed`, or `unknown` while the hub has not sent its attention record) and the task's `last_change`.
 
-Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
-VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
-it (ADR-552). The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
+Sessions run lint, formatting and tests of public and private repositories as test runs (operation `test.run`, each in a
+fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
+(ADR-552). The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
 head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
 session runs only targeted tests of the changed files (ADR-655). The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own

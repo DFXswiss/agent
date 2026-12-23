@@ -386,6 +386,22 @@
         "hub_pull_facts": {
           "type": "boolean",
           "description": "ADR-2032, pull request B: the query operation of GET /v1/device/core-pulls/{owner}/{name}/{number} answers the facts of that operation's write, so the text rule and the first read of a session's github.update_pull_request, where no decision rests on it, take the pull request from the hub instead of GitHub; off, the query is refused like any unknown one and every device reads GitHub as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_records": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, records in addition: the hub stores the record of a review beside the comment and the page shows the reviews; the tables exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "task_todos": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the to-do list of a task: its table and count exist, nothing writes them yet and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "finding_classes": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, three classes of finding: the classes, the harms of a merge blocker and the changed merge condition; nothing is behind it yet; absent from a hub older than the feature, which a client reads as off"
+        },
+        "records_decide": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the record decides: the hub takes reviews from records only and the light checks start on the record; nothing is behind it yet; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
