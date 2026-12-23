@@ -9,7 +9,8 @@ A record of an organization stored while the switch was on stays stored: it is l
 - New `PUT /v1/orgs/{org}/kas` (`org-kas-put`): `{record, expected_version}` -> `{version}`, an active admin (its identity or its own-identity agent, never a device) stores or replaces it, sealed under the organization's current credential key epoch, author the caller; audit `credential.put` with `owner_kind` `org`.
 - New `DELETE /v1/orgs/{org}/kas` (`org-kas-delete`): the query parameters `record_id` and `version` of the record the client showed, both required (`400 request_invalid` otherwise); another stored record or version is `409 version_conflict` with `detail.expected`, nothing deleted or audited; audit `credential.delete` with `owner_kind` `org`.
   A tool or web client that names neither (none exists outside this pull request, since the route is new) gets `400 request_invalid` and deletes nothing.
-  The tool and the web refuse to delete a record with a live reservation of a takeover (`kas_takeover_running` with `until`) before they send it.
+  The tool and the web refuse to delete a record that opens on them and holds a live reservation of a takeover (`kas_takeover_running` with `until`) before they send it; the hub never reads the sealed body and does not check it.
+  A record that does not open on the client (for example `org_key_missing`) is deleted by the ID and version in its header, because its reservation cannot be read; the run that held it stops at its next subscription with `takeover_lost`.
 - New `POST /v1/orgs/{org}/kas/reveal` (`org-kas-reveal`): `{record_id, version}` -> `{}`, the audit row `credential.reveal` (its target the record ID) of a password the client is about to show, without the value; another record or version than the stored one is `409 version_conflict`, nothing audited; only the person's own identity (`403 forbidden` with reason `human_only` for an agent).
 - Every write route of the KAS login (`PUT`, `DELETE`, `move`, `reveal`) reads the admin right again under the organization's lock, so a demotion that commits while the request waits answers `404 not_found` and nothing changes; the rotation decides a session's refusal under the same lock.
 - New `POST /v1/orgs/{org}/kas/move` (`org-kas-move`): `{record, expected_version}` -> `{version}`, the caller's own `kas` record becomes the organization's in one statement (same ID); `409 conflict` with reason `exists` while the organization holds one; audit `credential.delete` (`owner_kind` `user`) and `credential.put` (`owner_kind` `org`).
@@ -27,7 +28,7 @@ A record of an organization stored while the switch was on stays stored: it is l
 
 ## Credential body (`credentials/kas.json`)
 - An optional field `takeover` `{by, run, until}` (two UUIDv7 and a time): the reservation of the organization's login by one running `subscriptions mailbox --from-kas`, written with the record's versioned `PUT` (`expected_version`), so of two admins only one holds it.
-  No secret, never shown with the password; a store by the tool or the web keeps one whose `until` lies ahead and drops one that passed.
+  No secret, never shown with the password; a store by the tool or the web keeps one whose `until` lies ahead and drops one that passed; it keeps none of a record that does not open on the client, and the run that held it stops at its next subscription with `takeover_lost`.
   A client from before refuses a body with it (`params_invalid`), which the condition of switching `org_kas` on already excludes (every admin's tool and the web client updated first).
 
 ## Web (`06-web.md` section 8.2)
@@ -48,7 +49,7 @@ A record of an organization stored while the switch was on stays stored: it is l
 - `--from-kas` on the organization's path reserves the organization's KAS login for its run (the body field `takeover`, below).
   It is taken before the subscriptions, the mailboxes in use and the mail accounts are read, and checked before every subscription: only the first write creates it, a record without the run's own reservation is lost.
   A live reservation of another run is `hub_refused` `kas_takeover_running` with `until` before anything reaches the provider, and a run that lost its reservation marks the remaining subscriptions `failed` `takeover_lost` (nothing sent for them).
-  `delete-kas` names the record it read by ID and version and is refused with `kas_takeover_running` while a run holds it.
+  `delete-kas` names the record it read by ID and version and is refused with `kas_takeover_running` while a run holds a record that opens on the caller (one that does not open is deleted by its header, above).
   `show-kas` names a running one (`kas.takeover {by, until}`); new tool reasons `kas_takeover_running` and `takeover_lost`.
 - Every refusal of a command of one organization carries `org_id`, and its `next` names `--org <that organization>` in every command of it (`errors.PlatformError.to_json` fills `<org_id>`); `own_kas.next` and `must_move`'s `next` name `move-kas --org <org>`.
 - With the switch off (or against an older hub) every answer, `next` text and error of the tool's existing commands is the one of before, with the two exceptions below; only the new commands and `--org` answer `org_kas_off`.

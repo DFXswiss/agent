@@ -18,7 +18,8 @@ unknown or malformed organization get `404 not_found`, the rule of ADR-1892 (`ri
 - `delete(...)`: an active admin removes it, named by the ID and version its client showed (the query of `DELETE
   /v1/orgs/{org}/kas`): another record or version is `409 version_conflict` with `detail.expected`, nothing deleted
   or audited (`404 not_found` without one). The hub never reads the reservation of a takeover inside the sealed body;
-  the clients refuse to delete a record a takeover holds.
+  the clients refuse to delete a record a takeover holds while it opens on them, and delete one that does not open by
+  its header (the run that held it stops with `takeover_lost`).
 - `reveal(...)`: an active admin's client reports that it shows the password to the person (the client opens the
   record itself; the hub never sees the value). The hub writes the audit row `credential.reveal` without the value; the
   client shows the password only after this answered. The ID and version of the opened record must be the stored
