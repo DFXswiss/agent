@@ -1,10 +1,12 @@
 """U-HUB-subscriptions, ADR-1892 amendment of 2026-12-23 (owner order: every subscription is titled with its e-mail
-address): the org-scope event kind `subscription.address`, which every member may write and every member reads -
-the hub stores it like every sealed name of the organization and never sees the address -, and the batched read of an
-organization's sealed records (`GET /v1/orgs/{org}/subscriptions?records=sealed`), with which an admin's client opens
-them all in one request. The timing test measures, per ADR-1191 section 6, every single call at the bound of the
-records (200 subscriptions of the organization): the write of 100 address events, the read of the kind a member's page
-makes with 200 such events among the organization's events, and the batched list."""
+address): the org-scope event kind `subscription.address`, which every member reads and only who may open the record
+writes (`agent_hub.events.addresses`: an active admin for the organization's record, the owner or the owner's agent for
+a person's; at most `ADDRESSES_PER_REF` per record and scope) - the hub stores it like every sealed name of the
+organization and never sees the address -, and the batched read of an organization's sealed records
+(`GET /v1/orgs/{org}/subscriptions?records=sealed`), with which an admin's client opens them all in one request. The
+timing test measures, per ADR-1191 section 6, every single call at the bound of the records (200 subscriptions of the
+organization): the write of 50 and of 100 address events with the writer's check, the read of the kind a member's page
+makes with 400 such events among the organization's events, and the batched list."""
 
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.events.addresses import ADDRESSES_PER_REF
 from tests.platform.hub.credentials.login_timing import BOUND, report, slowest, status
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.subscriptions.test_org_owned import _first_key
@@ -38,26 +41,74 @@ def _event(studio: Studio, author: Any, ref: str) -> dict[str, Any]:
     return studio.scene.org_event(author, KIND, wg="", task="", ref=ref)
 
 
-def test_every_member_writes_an_address_and_reads_it_nobody_else(desk: Any) -> None:
+def _record(studio: Studio, owner: str, owner_kind: str, kind: str = "claude_subscription") -> str:
+    """A stored subscription record of `owner` (only its owner matters to the check; the content is a placeholder)."""
+    record = str(uuid7())
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', '\\x00', %s, now(), %s, now(), %s)",
+        record,
+        owner,
+        kind,
+        bytes(64),
+        owner_kind,
+        kind != "claude_subscription",
+    )
+    return record
+
+
+def _refused(response: Any) -> None:
+    assert (response.status_code, response.json()["error"]) == (403, "forbidden"), response.text
+
+
+def test_only_who_may_open_the_record_writes_its_address(desk: Any) -> None:
     studio = Studio(desk)
     scene = studio.scene
-    ref = str(uuid7())
-    # a member who is no admin may write it (a person sharing a record needs no admin): whom to trust is the reader's
-    taken = scene.post(scene.reader, _event(studio, scene.reader, ref))
-    assert taken.status_code == 200, taken.text
-    by_admin = scene.post(scene.admin, _event(studio, scene.admin, ref))
-    assert by_admin.status_code == 200, by_admin.text
-    # without a record ID, and from a device: refused
+    ours = _record(studio, studio.org, "org")
+    readers = _record(studio, str(scene.reader.id), "user")
+    program = _record(studio, str(scene.reader.id), "user", "openai_subscription")
+    # an organization's record: its admin, never a member who is no admin
+    assert scene.post(scene.admin, _event(studio, scene.admin, ours)).status_code == 200
+    _refused(scene.post(scene.reader, _event(studio, scene.reader, ours)))
+    # a person's record (also one of the operator's pool, whose owner is the operator): its owner, never an admin
+    assert scene.post(scene.reader, _event(studio, scene.reader, readers)).status_code == 200
+    assert scene.post(scene.reader, _event(studio, scene.reader, program)).status_code == 200
+    _refused(scene.post(scene.admin, _event(studio, scene.admin, readers)))
+    # another organization's record, an ID that is no subscription record, a record of another kind
+    _refused(scene.post(scene.admin, _event(studio, scene.admin, _record(studio, str(uuid7()), "org"))))
+    _refused(scene.post(scene.admin, _event(studio, scene.admin, str(uuid7()))))
+    _refused(
+        scene.post(scene.reader, _event(studio, scene.reader, _record(studio, str(scene.reader.id), "user", "mailbox")))
+    )
+    # without a record ID, and from a device: refused by the kind's rules before
     assert scene.post(scene.admin, studio.scene.org_event(scene.admin, KIND, wg="", task="", ref="")).status_code == 400
     device = desk.client(scene.device).post(
-        "/v1/events", json={"events": [{"event": _event(studio, scene.device, ref)}]}
+        "/v1/events", json={"events": [{"event": _event(studio, scene.device, ours)}]}
     )
     assert device.status_code in (400, 403), device.text
-    # a member reads the kind of the org scope; a stranger is no member
+    # a member reads the kind of the org scope - only the events the hub took; a stranger is no member
     read = scene.reader.browser.get(f"/v1/scopes/{studio.org}/events?{READ}")
     assert read.status_code == 200, read.text
-    assert [item["event"]["header"]["ref"] for item in read.json()["events"]] == [ref, ref]
+    assert sorted(item["event"]["header"]["ref"] for item in read.json()["events"]) == sorted([ours, readers, program])
     assert scene.stranger.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").status_code in (403, 404)
+
+
+def test_a_flood_of_one_record_stops_at_the_bound(desk: Any) -> None:
+    studio = Studio(desk)
+    scene = studio.scene
+    ours = _record(studio, studio.org, "org")
+    # a member who is no admin cannot add one event (above); the admin fills the bound, the next one is refused - also
+    # when it comes in the same request as the last free place
+    first = [_event(studio, scene.admin, ours) for _ in range(ADDRESSES_PER_REF - 1)]
+    assert scene.post(scene.admin, *first).status_code == 200
+    _refused(scene.post(scene.admin, _event(studio, scene.admin, ours), _event(studio, scene.admin, ours)))
+    assert scene.post(scene.admin, _event(studio, scene.admin, ours)).status_code == 200
+    _refused(scene.post(scene.admin, _event(studio, scene.admin, ours)))
+    # another record keeps its places
+    other = _record(studio, studio.org, "org")
+    assert scene.post(scene.admin, _event(studio, scene.admin, other)).status_code == 200
+    read = scene.reader.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").json()["events"]
+    assert len(read) == ADDRESSES_PER_REF + 1
 
 
 def test_an_admin_reads_every_sealed_record_of_the_organization_in_one_answer(desk: Any) -> None:
@@ -122,6 +173,6 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
     )
     report(figures)
     # the 100 events the route takes are reported: that bound is the route's before this change and no client of this
-    # change sends more than 50 (82-94 ms on one core of the work VM, a finding of the route, not of this kind)
+    # change sends more than 50 (82-139 ms on one core of the work VM, a finding of the route, not of this kind)
     asserted = {name: seconds for name, seconds in figures.items() if "(100 subscription.address)" not in name}
     assert all(seconds < BOUND for seconds in asserted.values()), figures

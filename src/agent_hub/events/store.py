@@ -33,6 +33,10 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    `agent_runner.sessions.journal`) and states so with this `ref`, which the signature and the AAD cover. An event of
    an older runner, which still carries file contents, is refused: in the outbox that one item is `rejected` and the
    session goes on. Readers do not check the `ref` of these kinds, so the events stored before stay readable;
+6b. a `subscription.address` event is authored by somebody who may open the record its `ref` names - an active admin
+   of the organization for a record it owns, the owner or the owner's agent for a person's - and its record holds fewer
+   than `ADDRESSES_PER_REF` of them in the scope (`403 forbidden` otherwise; `agent_hub.events.addresses`, the bound
+   again under the scope head's lock);
 7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`, `task.worklog`) names a
    task of the
    event's workgroup: the stored task's workgroup, or for a task the caller creates in the same transaction
@@ -76,7 +80,7 @@ from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, parse_time, require_keys
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
-from agent_hub.events import hooks
+from agent_hub.events import addresses, hooks
 from agent_hub.events import notify as event_notify
 from agent_hub.log.events import (
     DEVICE_ASSIGNED_WG_SESSION,
@@ -344,6 +348,8 @@ def _check(
     content_free(header)
     if header["kind"] == CI_CHECK:
         ci_run_binding(connection, header)
+    if header["kind"] == addresses.ADDRESS:
+        addresses.check_writer(connection, header, log.state)
     _task_in_scope(connection, header, created)
     author = cast(str, header["author"])
     readers = log.state.readers(scope, scope_id, excluded)
@@ -615,15 +621,25 @@ def append_events(
         stored: dict[int, StoredEvent] = {}
         for index, item in checked.items():
             replayed = _recheck(connection, item)
-            if replayed is None and item.header["kind"] == CI_CHECK:
-                # again under the run's lock: a first event of the run that a concurrent call stored has committed now
-                ci_run_binding(connection, item.header)
+            if replayed is None:
+                _check_locked(connection, item.header)
             stored[index] = replayed or _store(connection, item, now=now, origin_seq=origins[index])
     except CryptoError as error:
         raise hub_error(error) from None
     final = [_resolve(item, stored) for item in results]
     hooks.run(connection, [item for item in final if not item.replayed])
     return final
+
+
+def _check_locked(connection: Connection, header: Mapping[str, object]) -> None:
+    """The checks of an event that hold only under the locks (`append_events`): a `ci.check` again under its run's
+    lock - a first event of the run that a concurrent call stored has committed now -, and the bound of a
+    `subscription.address` under the scope head's lock, counting what this call stored before
+    (`agent_hub.events.addresses`)."""
+    if header["kind"] == CI_CHECK:
+        ci_run_binding(connection, header)
+    if header["kind"] == addresses.ADDRESS:
+        addresses.check_bound(connection, header)
 
 
 def _resolve(item: StoredEvent | tuple[bool, int], stored: Mapping[int, StoredEvent]) -> StoredEvent:
