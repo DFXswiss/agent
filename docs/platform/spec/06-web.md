@@ -4494,7 +4494,7 @@ German addresses the person as "du" and says "Session".
     Among several team organizations the choice "Organization" - one radio per organization in the shared searchable `Picker` (`ui/lists/Picker.tsx`, at most `PICKER_LIMIT` rows, a search field beyond that, "Search organizations") - starts with none chosen, and "Move to the organization" waits for the choice.
     The names of every target are read (the profiles of all of them, as the task dashboard names all organizations, `useDirectories`), not only of the rows shown, so the search reaches each target.
     A private organization is listed, marked as the user's private one, only as an explicit choice and never preselected.
-  - A refusal: `move-exists` for `409 conflict` `exists` ("This organization already has a KAS login, so nothing was moved.", the user's own record stays), `move-conflict` for `version_conflict` (nothing was moved; reload and try again), else "Moving failed: {reason}".
+  - A refusal: `move-exists` for `409 conflict` `exists` ("This organization held a KAS login of its own when you moved yours, so nothing was moved.", in the past tense, so it stays true once that login is deleted; the user's own record stays), `move-conflict` for `version_conflict` (nothing was moved; reload and try again), else "Moving failed: {reason}".
     After a move the list and the organization's cards are read again.
 
 **The organization's KAS login ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) as amended on 2026-12-23).**
@@ -4519,7 +4519,7 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   A malformed entry is `credentials.orgkas.invalid` (the login's characters and length, the password's length).
   It sends `PUT /v1/orgs/{org}/kas`: sealed under the organization's newest epoch, author the user, the stored record ID kept, one retry after a concurrent write.
   A reservation of a running takeover of the agent tool in the stored record (`takeover`, ADR-418 as amended) is kept while its `until` lies ahead and dropped once it passed; it is never shown.
-  A failure is "Storing failed: {reason}", a success "The KAS login is stored for the organization."
+  A failure is "Storing failed: {reason}", a success "The KAS login is stored for the organization." while the card shows the version read after the store (it ends with another one, as the note of a refused delete).
 - An organization without a credential key yet gets its first key epoch from the admin's store or move (`ensureOrgKey`, as the agent tool's `ensure_key`).
 - "Show password": the reveal is bound to the record the card shows (its ID and version): when the stored record is another one or another version it is refused before any report, and the card reads the record again; when a refresh reads another record or version, a password shown or on its way is hidden, so the login, version and password on the card always belong to one record.
   The revealed password carries the ID and version it was asked for, and a password of another record or version is left out of the very render that shows the replacement (and its "Copy password" with it), not only by the effect that ends the reveal afterwards.
@@ -4534,8 +4534,10 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   Its text says that the agent tool is taking subscription mailboxes over with this login right now, so it was not deleted, and asks to use "Delete" again once that run has ended, at the latest at that time, for the login the card then shows (the takeover's renewals and release write new versions).
   So the dialog never sends a record it was opened for again after such a refusal; "Delete" opened anew names the record the card shows then.
   `404` counts as done; any other failure is "Deleting failed: {reason}" in the open dialog, which deletes the same record on another try, and its note closes with the dialog.
+  The card's note of such a refusal shows from the card's first read after it and only while the card shows that read's record, version and state: it ends once a later read shows another one (a replacement, a deletion or a newer version), and with "Delete" or "Replace"; the takeover's text names when to delete again and stays true once that time passed.
 - The failure texts name their cases:
   - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, and `epoch_stale` when a newer epoch reached the admin meanwhile): "another admin changed the KAS login meanwhile.";
+  - `credentials.orgkas.delete.conflict` beside it for a delete refused for that reason (`version_conflict`): "Another admin changed the KAS login meanwhile, so it was not deleted.", with the card's stored login and "Delete" again (above);
   - `credentials.orgkas.key-missing` for a key that exists but that this admin does not hold, also when it still holds an older epoch: no epoch at all, a record under an epoch above every held one (load, show), or the hub's `epoch_stale` for a store or move while a fresh read of the wraps holds no newer epoch (`orgkas.ts`).
     Either it has not reached the admin yet (a device or another admin's browser passes it on), or the admin who made the current epoch was removed or demoted, so every admin's key of that epoch is refused and nothing passes it on (ADR-1892, open questions).
     The text names both and the safe order in words (calm rule C11): "an admin who stays rotates the organization's key with the agent tool before another admin is removed or loses the admin role; the command is behind "Copy the rotation command"."

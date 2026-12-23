@@ -12,7 +12,7 @@
 //
 // `KasMove` is the user's side: a `kas` record of the user from before is shown in the list with the notice that it
 // belongs to the organization now and one click that moves it there (`moveKasToOrg`, no password typed again).
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   deleteOrgKas,
   KAS_EXISTS,
@@ -122,10 +122,29 @@ interface DeleteFailure {
   readonly until: string | null;
 }
 
+/** `seq`: the number of the read of the card that answered (every read of a card counts up from 1). */
 type Load =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly found: OrgKas }
-  | { readonly kind: 'error'; readonly code: string };
+  | { readonly kind: 'ready'; readonly found: OrgKas; readonly seq: number }
+  | { readonly kind: 'error'; readonly code: string; readonly seq: number };
+
+/** A note of the card about something that happened to its record (a refused delete, a store), bound to the state of
+ *  the card the first read after it shows (`card`, read `after` the read number `started` held then): the note shows from
+ *  that read on, as long as the card still shows that record, version and state, and ends once the card shows another
+ *  one (a replacement or deletion read by the section's refresh), so its present-tense text never outlives the state it
+ *  describes. */
+function useCardNote<T>(card: string, read: number, started: { readonly current: number }) {
+  const [bound, setBound] = useState<{ readonly value: T; readonly after: number; readonly at: string | null } | null>(
+    null,
+  );
+  // the state follows the card during the render (React's adjustment of state to a prop, no effect): bound to the first
+  // read after the event, ended by another state of the card
+  if (bound !== null && bound.at === null && read > bound.after) setBound({ ...bound, at: card });
+  else if (bound !== null && bound.at !== null && bound.at !== card) setBound(null);
+  const set = useCallback((value: T) => setBound({ value, after: started.current, at: null }), [started]);
+  const clear = useCallback(() => setBound(null), []);
+  return { value: bound !== null && bound.at === card ? bound.value : null, set, clear };
+}
 
 function KasForm({
   org,
@@ -227,7 +246,8 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [own, setOwn] = useState(0);
   const [editing, setEditing] = useState(false);
-  const [saved, setSaved] = useState(false);
+  // the number of the newest read of the card started (`Load.seq`), for the notes bound to a read after their event
+  const started = useRef(0);
   // the shared reveal (`hooks/useReveal`, as the vault's): hidden after `REVEAL_MS` and when the page is hidden; the
   // revealed value carries the ID and version of the record it was asked for
   const revealing = useReveal<Revealed>({ hideAfterMs: REVEAL_MS, whileVisible: true });
@@ -239,9 +259,10 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   const reload = useCallback(() => setOwn((value) => value + 1), []);
   useEffect(() => {
     let current = true;
+    const seq = (started.current += 1);
     loadOrgKas(app.tasks, org).then(
-      (found) => current && setLoad({ kind: 'ready', found }),
-      (error: unknown) => current && setLoad({ kind: 'error', code: requestErrorCode(error) }),
+      (found) => current && setLoad({ kind: 'ready', found, seq }),
+      (error: unknown) => current && setLoad({ kind: 'error', code: requestErrorCode(error), seq }),
     );
     return () => {
       current = false;
@@ -255,6 +276,13 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   const shownKey = shown === null ? (found?.status ?? load.kind) : `${shown.recordId}:${shown.version}`;
   // the record a delete names: the stored one, or one that does not open here by the ID and version its header names
   const named = found === null || found.status === 'none' ? null : { recordId: found.recordId, version: found.version };
+  // the state of the card a note is bound to: the record and version it shows or names, and its status
+  const card = `${found?.status ?? load.kind}:${named === null ? '' : `${named.recordId}:${named.version}`}`;
+  const read = load.kind === 'loading' ? 0 : load.seq;
+  // a refused delete that closed its dialog (`STALE_DELETE`), and a stored login (`orgkas.saved`): both say what the
+  // card shows after them, so each ends with that state (`useCardNote`)
+  const refused = useCardNote<DeleteFailure>(card, read, started);
+  const saved = useCardNote<true>(card, read, started);
   // the password only beside the record it was asked for: a value of another record or version is excluded in this
   // very render, so no committed render shows it (or offers its copy) beside a replacement (`belongsTo`)
   const revealed = belongsTo(revealing.value, shown);
@@ -278,22 +306,24 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   // the delete names the record the card shows: one stored meanwhile is `version_conflict`, and one a takeover of the
   // agent tool holds is refused with the time the takeover ends at the latest (its renewals and its release write new
   // versions); after either the dialog's record is no longer the one to delete, so the card reads the record again,
-  // the dialog closes and the card says why: "Delete" opened anew names the record then shown, never the old one
+  // the dialog closes and the card says why, from the read after the refusal on and only while the card shows that read's
+  // state (`refused`): "Delete" opened anew names the record then shown, never the old one
   const confirmDelete = async (record: ShownKas) => {
     setDeleteBusy(true);
     setDeleteFailure(null);
     try {
       await deleteOrgKas(app.tasks, org, record);
       setDeleting(null);
-      setSaved(false);
+      saved.clear();
       reload();
     } catch (error) {
       const code = requestErrorCode(error);
-      setDeleteFailure({ code, until: error instanceof KasTakeoverRunning ? error.until : null });
+      const failed = { code, until: error instanceof KasTakeoverRunning ? error.until : null };
       if (STALE_DELETE.has(code)) {
+        refused.set(failed);
         reload();
         setDeleting(null);
-      }
+      } else setDeleteFailure(failed);
     } finally {
       setDeleteBusy(false);
     }
@@ -302,35 +332,34 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
     setDeleting(null);
     setDeleteFailure(null);
   };
-  const deleteNote = deleteFailure !== null && (
-    <p
-      role="alert"
-      className="text-sm text-red-800"
-      data-testid="orgkas.delete.failed"
-      data-code={deleteFailure.code}
-    >
-      {deleteFailure.until !== null ? (
-        <TimeSentence
-          text={(time) => t('credentials.orgkas.delete.running', { time })}
-          at={Date.parse(deleteFailure.until)}
-          now={now}
-          testId="orgkas.delete.running"
-        />
-      ) : deleteFailure.code === 'version_conflict' ? (
-        t('credentials.orgkas.delete.conflict')
-      ) : (
-        t('credentials.delete.failed', { reason: failure(deleteFailure.code) })
-      )}
-    </p>
-  );
-  // "Store" without a login, "Replace" with one; both end a reveal first
+  // the text of a failed delete: in the open dialog (`deleteFailure`), or on the card after a refusal (`refused`); the
+  // takeover's text names when to delete again ("at the latest {time}") and stays true once that time passed
+  const deleteNote = (shown: DeleteFailure | null) =>
+    shown !== null && (
+      <p role="alert" className="text-sm text-red-800" data-testid="orgkas.delete.failed" data-code={shown.code}>
+        {shown.until !== null ? (
+          <TimeSentence
+            text={(time) => t('credentials.orgkas.delete.running', { time })}
+            at={Date.parse(shown.until)}
+            now={now}
+            testId="orgkas.delete.running"
+          />
+        ) : shown.code === 'version_conflict' ? (
+          t('credentials.orgkas.delete.conflict')
+        ) : (
+          t('credentials.delete.failed', { reason: failure(shown.code) })
+        )}
+      </p>
+    );
+  // "Store" without a login, "Replace" with one; both end a reveal and the card's notes first
   const edit: Action = {
     id: 'edit',
     label: found?.status === 'none' ? t('credentials.orgkas.set') : t('credentials.orgkas.replace'),
     testId: 'orgkas.edit',
     onSelect: () => {
       revealing.hide();
-      setSaved(false);
+      saved.clear();
+      refused.clear();
       setEditing(true);
     },
   };
@@ -340,6 +369,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
     testId: 'orgkas.delete',
     onSelect: () => {
       revealing.hide();
+      refused.clear();
       setDeleteFailure(null);
       setDeleting(named);
     },
@@ -401,7 +431,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
         </p>
       )}
       {found?.status === 'unverifiable' && <RotateCommand org={org} code={found.code} />}
-      {saved && (
+      {saved.value !== null && (
         <p role="status" data-testid="orgkas.saved">
           {t('credentials.orgkas.saved')}
         </p>
@@ -434,8 +464,9 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
         </p>
       )}
       <RotateCommand org={org} code={revealFailure} />
-      {/* a refusal that closed the dialog (`STALE_DELETE`) says on the card why nothing was deleted */}
-      {deleting === null && deleteNote}
+      {/* a refusal that closed the dialog (`STALE_DELETE`) says on the card why nothing was deleted, while the card
+          shows the state read after it */}
+      {deleteNote(refused.value)}
       {found !== null && !editing && (
         // the card's actions (ADR-796 C13): one primary action, "Replace" in the menu, "Delete" apart in red
         <ActionGroup
@@ -452,7 +483,8 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
           replace={found.status !== 'none'}
           onSaved={() => {
             setEditing(false);
-            setSaved(true);
+            refused.clear();
+            saved.set(true);
             reload();
           }}
           onClose={() => setEditing(false)}
@@ -466,7 +498,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
           onClose={closeDelete}
         >
           <p>{t('credentials.orgkas.delete.body')}</p>
-          {deleteNote}
+          {deleteNote(deleteFailure)}
           <DialogActions>
             <button
               type="button"

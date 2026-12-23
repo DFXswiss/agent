@@ -361,7 +361,7 @@ describe("the user's own KAS login from before", () => {
     fireEvent.click(await screen.findByTestId('credentials.item.kas.move'));
     const failed = await screen.findByTestId('credentials.item.kas.move-failed');
     expect(failed).toHaveAttribute('data-code', 'kas_exists');
-    expect(failed).toHaveTextContent('This organization already has a KAS login, so nothing was moved.');
+    expect(failed).toHaveTextContent('This organization held a KAS login of its own when you moved yours, so nothing was moved.');
     expect(w.t.hub.records.has('kas')).toBe(true);
     expect(screen.getByTestId('credentials.item.kas')).toBeInTheDocument();
   });
@@ -615,7 +615,7 @@ describe('every state of the card and the move', () => {
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
     // the refusal closes the dialog, so no click can send the old version again, and the card says why
     await waitFor(() => expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull());
-    const failed = screen.getByTestId('orgkas.delete.failed');
+    const failed = await screen.findByTestId('orgkas.delete.failed');
     expect(failed).toHaveAttribute('data-code', 'version_conflict');
     expect(failed).toHaveTextContent('Another admin changed the KAS login meanwhile, so it was not deleted.');
     expect(failed).toHaveTextContent('use “Delete” again');
@@ -640,7 +640,7 @@ describe('every state of the card and the move', () => {
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
     // the refusal closes the dialog and the card says until when, so the old version is never sent again
     await waitFor(() => expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull());
-    const failed = screen.getByTestId('orgkas.delete.failed');
+    const failed = await screen.findByTestId('orgkas.delete.failed');
     expect(failed).toHaveAttribute('data-code', 'kas_takeover_running');
     expect(failed).toHaveTextContent('taking subscription mailboxes over with this KAS login right now');
     expect(failed).toHaveTextContent('use “Delete” again for the KAS login the card then shows');
@@ -670,6 +670,52 @@ describe('every state of the card and the move', () => {
     expect(screen.getByTestId('orgkas.delete.dialog')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('orgkas.delete.cancel'));
     expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull();
+  });
+
+  /** A refused delete of version 1 while version 2 is stored: the dialog closes and the card names the refusal beside
+   *  version 2. */
+  async function refusedBesideVersion2(w: KasWorld): Promise<void> {
+    await seedOrgKas(w);
+    show(w);
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent('version 1');
+    fireEvent.click(await menuAction('delete'));
+    await seedOrgKas(w, OTHER_KAS, { version: 2 });
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    expect(await screen.findByTestId('orgkas.delete.failed')).toHaveAttribute('data-code', 'version_conflict');
+    expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 2');
+  }
+
+  it.each(['deleted', 'newer'] as const)(
+    'ends the note of a refused delete once a refresh reads the login %s',
+    async (next) => {
+      const w = await kasWorld();
+      await refusedBesideVersion2(w);
+      if (next === 'deleted') w.kas.stored = null;
+      else await seedOrgKas(w, KAS, { version: 3 });
+      // the card reads it (a live reconnect): the note described version 2, so it ends
+      act(() => connectionFrames.hello!(w.t.store));
+      await waitFor(() => expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull());
+      if (next === 'deleted') expect(screen.getByTestId('orgkas.none')).toBeInTheDocument();
+      else expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 3');
+    },
+  );
+
+  it('ends the note of a refused delete with "Replace", and the saved note once another admin deletes the login', async () => {
+    const w = await kasWorld();
+    await refusedBesideVersion2(w);
+    fireEvent.click(await menuAction('edit'));
+    expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull();
+    fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: KAS.login } });
+    fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: KAS.password } });
+    fireEvent.click(screen.getByTestId('orgkas.form.save'));
+    expect(await screen.findByTestId('orgkas.saved')).toBeInTheDocument();
+    expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 3');
+    expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull();
+    // "stored for the organization" described version 3: a refresh that reads it deleted ends it
+    w.kas.stored = null;
+    act(() => connectionFrames.hello!(w.t.store));
+    await waitFor(() => expect(screen.queryByTestId('orgkas.saved')).toBeNull());
+    expect(screen.getByTestId('orgkas.none')).toBeInTheDocument();
   });
 
   it("shows the only organization's card directly, with no control that would not close it", async () => {
