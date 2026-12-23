@@ -8,12 +8,15 @@
 -- (`agent_hub.subscriptions.summary.series_steps`); the request reads the series of its rows and computes the lines
 -- (`agent_hub.subscriptions.courses`).
 --
--- `subscription_course_series`: one row per series - a record (`r:<record>`) or a token file as an operator is shown it
--- (`f:<user>:<label>`) - and step (300, 1800, 7200 or 21600 s), over the longest range of the step and two steps before it:
+-- `subscription_course_series`: one row per series - a record as its owner is shown it (`r:<record>`), a shared record
+-- as another owner's caller is shown it (`a:<record>`, every sample of the record) or a token file as an operator is
+-- shown it (`f:<user>:<label>`) - and step (300, 1800, 7200 or 21600 s), over the longest range of the step and two
+-- steps before it:
 -- `since` the start of its first step, `prepared_at` the time of its last preparation, and per step one byte `codes`
 -- (0 no sample, 1 a sample, 2 a fresh measurement) and one double per variant in `general` and `fable` (NaN: no
 -- figure). `scope`: what the series was computed for - of a record's series the record's owner at its preparation (it
--- holds only the samples stored under that owner, as the request read them before), of a token file's series the
+-- holds only the samples stored under that owner, as the request read them before), `*` of a shared record's series of
+-- every sample, of a token file's series the
 -- fingerprint of the (organization, device) pairs that list the file for the operator at its preparation; a pass whose
 -- scope differs computes the series again over its whole window, since no sample marks such a change, and a request
 -- reads no series of another scope. Replaced by the next pass, derived from the samples, which
@@ -34,7 +37,7 @@
 -- million samples on one core), blocking every writer of a sample.
 
 CREATE TABLE hub.subscription_course_series (
-  series       text        NOT NULL CHECK (series ~ '^(r|f):'),
+  series       text        NOT NULL CHECK (series ~ '^(r|a|f):'),
   step         integer     NOT NULL CHECK (step IN (300, 1800, 7200, 21600)),
   since        timestamptz NOT NULL,
   prepared_at  timestamptz NOT NULL,

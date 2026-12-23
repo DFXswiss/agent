@@ -191,6 +191,10 @@ PIECE_BEFORE = (
 `owners`, or one from before `origin` (the start of the prepared window) whoever stored it - so the window starts with
 the newest sample before it, as `OWN_BEFORE` gave the request, and inside it only the owner's samples count, as
 `OWN_SAMPLES` read them."""
+PIECE_EVERY_SAMPLE = RECORD_SAMPLES.replace("{which}", "p.credential_id = ANY(%(ids)s::uuid[])")
+PIECE_EVERY_BEFORE = RECORD_BEFORE.replace("{records}", "SELECT DISTINCT unnest(%(ids)s::uuid[]) AS id")
+"""`SHARED_SAMPLES` and the newest sample before the span of the records `ids`, whoever stored them: the pieces of a
+shared record's series of every sample (`record_rows` with `every`)."""
 OPERATOR_BEFORE = (
     f"SELECT DISTINCT ON (f.label) f.label, b.at, b.entry FROM ({CURRENT_FILES}) f"
     " CROSS JOIN LATERAL (SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = f.device_id"
@@ -390,17 +394,19 @@ def operator_label_rows(connection: Connection, org: UUID, labels: list[str], qu
 
 
 def record_rows(
-    connection: Connection, owners: Mapping[UUID, UUID], query: Query, origin: datetime
+    connection: Connection, owners: Mapping[UUID, UUID], query: Query, origin: datetime, *, every: bool = False
 ) -> list[tuple[Any, ...]]:
     """The rows of the records of `owners` (record -> its owner) of any kind in the span (`(record, at, reading, state,
     fable_state)`, the newest sample of each before the span first, then the newest of each step, oldest first), as
     `own_rows` gives them to the owner: only the samples stored under the record's owner, and before the span one from
     before `origin` whoever stored it (`PIECE_BEFORE`). The read of one piece of a span of the job that prepares the
     course (`agent_hub.subscriptions.prepared`, which keeps the pieces and the number of records small enough for 100 ms
-    per statement, `origin` the start of its window), never of a request."""
+    per statement, `origin` the start of its window), never of a request. `every`: every sample of the records whoever
+    stored it, as `shared_rows` gives them (`PIECE_EVERY_BEFORE`, `PIECE_EVERY_SAMPLE`)."""
     ids = list(owners)
     params = _params(query, ids=ids, owners=[owners[record] for record in ids], origin=origin)
-    return [row for statement in (PIECE_BEFORE, PIECE_SAMPLES) for row in connection.execute(statement, params)]
+    statements = (PIECE_EVERY_BEFORE, PIECE_EVERY_SAMPLE) if every else (PIECE_BEFORE, PIECE_SAMPLES)
+    return [row for statement in statements for row in connection.execute(statement, params)]
 
 
 def fable_floor(entry: dict[str, Any]) -> dict[str, Any]:

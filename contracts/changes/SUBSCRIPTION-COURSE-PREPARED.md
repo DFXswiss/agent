@@ -10,10 +10,10 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
   A course that used no part (none of the caller's subscriptions has a sample) has the time of the job's last pass that prepared every subscription and token file with samples.
   Absent from older hubs, and absent until the job has prepared every subscription and token file with samples once (right after the release): the course is then still an object with its steps, and every value is null, also where a first pass that ran out of its budget prepared some parts already; it is never null for a request with a span.
 - The course equals the one the request computed before from every sample at the time of its preparation; `subscriptions.prune_history` may since have removed samples it was computed from.
-  A record's part counts only the samples stored under the record's owner, as the request read the caller's own samples before; the newest sample before the prepared window counts whoever stored it, as the newest sample before the request's span did.
-  This holds for a subscription of another owner as well, where the request read every sample of the record before: a sample stored while the record had a former owner (an organization's transfer moves the record, not its samples) no longer counts there.
+  A record of the caller counts only the samples stored under the caller, as the request read the caller's own samples before; the newest sample before the prepared window counts whoever stored it, as the newest sample before the request's span did.
+  A subscription of another owner counts every sample of the record, also one stored while the record had a former owner, as the request read it before.
   A token file's part follows the devices that list the file now: when a device drops or adds the file, or an organization is granted or no longer granted, the next pass computes the file's part again over its whole window.
-  When a record changes its owner, the next pass computes its part again the same way.
+  When a record changes its owner, the next pass computes its owner's part again the same way, and when a record becomes shared, the next pass computes its part of every sample first.
   Until then the request takes no part of the earlier scope: the row has no figure in the course.
 - The course is the one the request computed before, also for a record named like a token file (`names`): the request folds the file's part into the record's where the record has no sample of its own.
 - A span whose `step` is none of 300, 1800, 7200 and 21600 seconds is `400 request_invalid` with the pointer `/step`, one whose `since` is not on the step's grid (a multiple of the step since the epoch) is `400 request_invalid` with the pointer `/since`: the hub prepares no course for them.
@@ -28,5 +28,6 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
 ## Data
 
 - Hub migration `20261222130258_subscription_course`: `hub.subscription_course_series` (one row per record or token file and step, replaced by the next pass; derived from the samples, in no export), `hub.subscription_course_pass` (the job's position), and `stored_at` of `hub.subscription_sample` and `hub.operator_sample` (when a sample was stored; the existing rows read `-infinity`).
-  Each row keeps its scope (`scope`): a record's the record's owner, a token file's the fingerprint of the organizations and devices that list the file.
+  A record has a row per step for its owner (`r:`, the owner's samples) and, while it is shared (`hub.subscription_use`), one for callers of other owners (`a:`, every sample).
+  Each row keeps its scope (`scope`): the record's owner, `*` for every sample, or a token file's fingerprint of the organizations and devices that list the file.
 - Hub migration `20261223001407_subscription_course_indexes` builds the indexes of `stored_at` concurrently, outside a transaction, so writers of samples are not blocked while they are built.

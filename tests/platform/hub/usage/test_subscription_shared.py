@@ -13,11 +13,13 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import history, store, usage
+from agent_hub.orgs.logs import platform_state
+from agent_hub.subscriptions import history, store, summary, usage
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.subscriptions.courses_support import prepared
@@ -545,6 +547,69 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     assert (found["source"], found["verdict"], found["figure"]) == ("shared", "unverifiable", None)
     owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
     assert [row["verdict"] for row in owned if row["key"] == forged] == ["unverifiable"]
+
+
+def _course_before(meter: Meter, user: str, query: dict[str, str]) -> dict[bool, Any]:
+    """The course as the request computed it before it was prepared (`history.own_rows` of the caller and
+    `history.shared_rows` of the subscriptions of other owners, every sample read at once), at the hub's now."""
+    now = meter.hub.clock()
+    span = history.checked(query["since"], query["until"], query["step"], now)
+    with meter.hub.pool.connection() as connection:
+        platform = platform_state(connection, meter.hub.config.platform_root_key)
+        found = summary.course_rows(connection, UUID(user), summary.Query({}, None), platform, now)
+        records = history.own_rows(connection, UUID(user), span)
+        if found.usable:
+            records += history.shared_rows(connection, [shared.id for shared in found.usable], span)
+        files = [history.operator_rows(connection, org, span) for org in found.orgs]
+    course = summary.course_of(summary.Inputs(found.rows, records, files), span) or summary.Course({}, {})
+    at = summary.ms_of(now)
+    countable = [row for row in found.rows if not summary.unverifiable(row)]
+    return summary.course_charts(course, countable, summary.lines_of(found.rows, at), span, at)
+
+
+def test_a_shared_record_counts_the_samples_of_its_former_owner_as_before(meter: Meter) -> None:
+    """A subscription of the reader shared with the writer's organization, transferred to the reader from a former
+    owner whose samples are still in the span: the writer's course counts every sample of the record, the former
+    owner's too, as the request read a subscription of another owner before (`history.SHARED_SAMPLES`); the reader's
+    own course counts only the reader's samples (`history.OWN_SAMPLES`). Both equal the course computed before."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    shared = _signed(meter, reader)
+    _use(meter, shared, reader, orgs=[meter.desk.org])
+    assert _reading(meter, reader, shared, window("five_hour", 30, meter.time(3600))) == ("ok", None)
+    reading, state, fable = meter.rows(
+        "SELECT reading, state, fable_state FROM hub.subscription_sample WHERE credential_id = %s", shared
+    )[0]
+    former = new_id()
+    for back in (50, 40, 30):  # the former owner's samples, at 90 % used
+        bucket = bucket_start(meter.hub.clock()) - timedelta(minutes=back)
+        meter.execute(
+            "INSERT INTO hub.subscription_sample (credential_id, owner_id, bucket, at, reading, state, fable_state)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+            shared,
+            former,
+            bucket,
+            bucket + timedelta(seconds=30),
+            Jsonb({**reading, "windows": [window("five_hour", 90, meter.time(3600))]}),
+            Jsonb(state),
+            Jsonb(fable),
+        )
+    since = bucket_start(meter.hub.clock()) - timedelta(hours=1)
+    query = {"since": format_time(since), "until": meter.time(60), "step": "300"}
+    prepared(meter.hub, writer.id)
+    values: dict[str, list[Any]] = {}
+    for actor in (writer, reader):
+        response = actor.browser.get("/v1/me/subscriptions/summary", params=query)
+        assert response.status_code == 200, response.text
+        expected = _course_before(meter, actor.id, query)
+        for fable_on, key in ((False, "general"), (True, "fable")):
+            found = {name: value for name, value in response.json()[key]["history"].items() if name != "prepared_at"}
+            assert found == expected[fable_on]
+        lines = response.json()["general"]["history"]["lines"]
+        values[actor.id] = [value for line in lines for value in line["values"] if value is not None]
+    # the writer's course holds the former owner's 90 % (10 % free), the owner's own course does not
+    assert 10 in values[writer.id]
+    assert 10 not in values[reader.id]
 
 
 def _blocked(meter: Meter, key: str, at: datetime) -> None:

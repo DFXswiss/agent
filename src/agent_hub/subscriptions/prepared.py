@@ -10,7 +10,9 @@ missed; page by page along `stored_at`, `DIRTY_PAGE` rows per statement, however
 steps before stay as they were prepared. So a pass reads the samples of a few minutes, not of 90 days.
 
 **Scope.** A record's series reads only the samples stored under the record's owner (`history.record_rows`, as the
-request read the caller's own samples before); a token file's series the samples of the devices of the operator's
+request read the caller's own samples before); a shared record (`OWNERS`) has a second series of every sample of the
+record (`courses.shared_series`, as the request read a subscription of another owner); a token file's series the
+samples of the devices of the operator's
 granted organizations that list the file now. Both change without any new sample (a transfer of the record to another
 owner; a device drops or adds the file, a device is added or removed, an organization is granted or no longer granted).
 Each series keeps its scope (`courses.record_scope`, `courses.file_scope`, column `scope`); a pass that finds another
@@ -126,8 +128,13 @@ record with samples, never a read of the credentials without any (`_discovered`)
 PAGE = 2000
 """The rows of one page of `KNOWN` and `SAMPLED`."""
 SERIES = courses.READ
-OWNERS = "SELECT id, owner_id FROM hub.credential WHERE id = ANY(%s::uuid[])"
-"""The owners of a page of records (`_owners`), through the primary key: the scope of their series."""
+OWNERS = (
+    "SELECT c.id, c.owner_id, c.kind = 'claude_subscription' AND NOT c.is_primary AND EXISTS (SELECT 1 FROM"
+    " hub.subscription_use u WHERE u.credential_id = c.id) FROM hub.credential c WHERE c.id = ANY(%s::uuid[])"
+)
+"""The owners of a page of records (`_owners`), through the primary key: the scope of their own series; and whether a
+record is shared (a further record with a use, the only ones `agent_hub.subscriptions.shared` lets another owner's
+sessions use, through the primary key of `subscription_use`): only a shared record has a series of every sample."""
 STORE = (
     "INSERT INTO hub.subscription_course_series (series, step, since, prepared_at, codes, general, fable, scope)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (series, step) DO UPDATE SET since = EXCLUDED.since,"
@@ -203,18 +210,28 @@ def batch_size(seconds: float) -> int:
     return max(1, min(BATCH, int(RECORD_SECONDS // piece)))
 
 
+def _series_of(record: str, every: bool) -> str:
+    """A record's own series, or with `every` its series of every sample."""
+    return courses.shared_series(record) if every else courses.record_series(record)
+
+
+def _scope_of(record: str, every: bool, owners: dict[str, str]) -> str:
+    """The scope of `_series_of`: every sample, or the samples of the record's owner now."""
+    return courses.EVERY_SAMPLE if every else courses.record_scope(owners[record])
+
+
 def _record_steps(
-    context: Any, owners: dict[str, str], span: history.Query, now: int, origin: datetime
+    context: Any, owners: dict[str, str], span: history.Query, now: int, origin: datetime, *, every: bool = False
 ) -> dict[str, _Parts]:
     """The parts of the records of `owners` (record -> owner) in `span`, piece by piece, of the samples stored under
-    the owner (`history.record_rows`; `origin` the start of the window)."""
+    the owner (`history.record_rows`; `origin` the start of the window), or with `every` of every sample."""
     ids = list(owners)
     found = {record: _parts() for record in ids}
     rows = [_plain(record) for record in ids]
     by_id = {UUID(record): UUID(owners[record]) for record in ids}
     for piece in pieces(span.since, span.until, span.step):
         with transaction(context.pool) as connection:
-            read = history.record_rows(connection, by_id, piece, origin)
+            read = history.record_rows(connection, by_id, piece, origin, every=every)
         course = summary.course_of(summary.Inputs(rows, read, []), piece) or summary.Course({}, {})
         for record, columns in zip(ids, summary.series_steps(course, rows, piece, now), strict=True):
             found[record].add(columns)
@@ -313,15 +330,17 @@ def _discovered(context: Any) -> list[str]:
         after = page[-1]
 
 
-def _owners(context: Any, records: list[str]) -> dict[str, str]:
-    """The owner of every record of `records` now, `PAGE` records per statement (`OWNERS`); a record that is gone is
-    missing."""
+def _owners(context: Any, records: list[str]) -> tuple[dict[str, str], set[str]]:
+    """The owner of every record of `records` now, and the shared ones among them, `PAGE` records per statement
+    (`OWNERS`); a record that is gone is missing."""
     found: dict[str, str] = {}
+    shared: set[str] = set()
     for first in range(0, len(records), PAGE):
         with transaction(context.pool) as connection:
             page = connection.execute(OWNERS, (records[first : first + PAGE],)).fetchall()
-        found.update({str(record): str(owner) for record, owner in page})
-    return found
+        found.update({str(record): str(owner) for record, owner, _shared in page})
+        shared.update(str(record) for record, _owner, is_shared in page if is_shared)
+    return found, shared
 
 
 def _page(context: Any, statement: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
@@ -381,22 +400,24 @@ class _Scope:
 def _advance_records(
     context: Any,
     scope: _Scope,
-    records: dict[str, datetime | None],
+    records: dict[tuple[str, bool], datetime | None],
     owners: dict[str, str],
     window: history.Query,
 ) -> None:
-    """The records' series of one step (`records`: each with the earliest bucket stored since the last pass; `owners`:
-    each record's owner now, the scope of its series): the advance first, by the start they share, then the first fills
+    """The records' series of one step (`records`: per record and kind - its own series, or with True its series of
+    every sample (`courses.shared_series`) - the earliest bucket stored since the last pass; `owners`: each record's
+    owner now, the scope of its own series): the advance first, by the start and kind they share, then the first fills
     (also of a series whose record changed its owner) while the budget lasts."""
     at = summary.ms_of(scope.now)
-    by_start: dict[datetime, list[str]] = {}
-    for record in sorted(records):
-        known = scope.known.get((courses.record_series(record), window.step))
-        start = _start(known, records[record], window, courses.record_scope(owners[record]))
-        by_start.setdefault(start, []).append(record)
+    by_start: dict[tuple[datetime, bool], list[str]] = {}
+    for record, every in sorted(records):
+        key = _series_of(record, every)
+        known = scope.known.get((key, window.step))
+        start = _start(known, records[(record, every)], window, _scope_of(record, every, owners))
+        by_start.setdefault((start, every), []).append(record)
     # the shortest spans first; a span longer than a piece (a first fill, a backlog, a late old sample) under the budget
-    for start in sorted(by_start, key=lambda moment: -moment.timestamp()):
-        group = by_start[start]
+    for start, every in sorted(by_start, key=lambda item: (-item[0].timestamp(), item[1])):
+        group = by_start[(start, every)]
         seconds = (window.until - start).total_seconds()
         fill = start == window.since or seconds > PIECE_SECONDS
         size = batch_size(seconds)
@@ -408,8 +429,8 @@ def _advance_records(
             span = history.Query(start, window.until, window.step)
             mine = {record: owners[record] for record in batch}
             computed: dict[str, tuple[datetime, _Parts, str]] = {
-                courses.record_series(record): (start, parts, courses.record_scope(mine[record]))
-                for record, parts in _record_steps(context, mine, span, at, window.since).items()
+                _series_of(record, every): (start, parts, _scope_of(record, every, owners))
+                for record, parts in _record_steps(context, mine, span, at, window.since, every=every).items()
             }
             _write(context, window, scope.now, computed)
             if fill:
@@ -487,12 +508,13 @@ def prepare_courses(context: Any) -> Pass:
     records = {key[0][2:] for key in known if key[0].startswith("r:")} | set(dirty)
     if not discovered:
         records |= set(_discovered(context))
-    owners = _owners(context, sorted(records))
+    owners, shared = _owners(context, sorted(records))
     records &= set(owners)  # a record that is gone has no row to show its series
     scope = _Scope(began, now, known, done, devices)
     for step in courses.STEPS:
         window = courses.window(step, now)
-        _advance_records(context, scope, {record: dirty.get(record) for record in records}, owners, window)
+        units = [(record, False) for record in records] + [(record, True) for record in records & shared]
+        _advance_records(context, scope, {unit: dirty.get(unit[0]) for unit in units}, owners, window)
         for user, rows in files.items():
             _advance_files(context, scope, user, rows, dirty=dirty_files, window=window)
     with transaction(context.pool) as connection:

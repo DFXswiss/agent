@@ -1608,10 +1608,13 @@ class Inputs:
 
 
 def series_key(row: Row, user: UUID | str) -> str:
-    """The prepared series of a row (`agent_hub.subscriptions.courses`): a token file's as `user` is shown it, else the
-    record's."""
+    """The prepared series of a row (`agent_hub.subscriptions.courses`): a token file's as `user` is shown it, a
+    subscription of another owner's series of every sample (as `history.SHARED_SAMPLES` read it), else the record's own
+    series (as `history.OWN_SAMPLES` read it)."""
     if row.source == "operator":
         return courses.file_series(user, row.key.removeprefix("operator:"))
+    if row.source == "shared":
+        return courses.shared_series(row.key)
     return courses.record_series(row.key)
 
 
@@ -1748,16 +1751,17 @@ def read(
         return Inputs(rows)
     countable = [row for row in rows if not unverifiable(row)]
     keys = [series_key(row, user) for row in countable]
-    # the scope each series must have (`agent_hub.subscriptions.courses`): a record's owner - the caller's for its own
-    # records, the owner's for a subscription of another owner -, a token file's devices that list it now
-    owners = {str(shared.id): str(shared.owner) for shared in found.usable}
+    # the scope each series must have (`agent_hub.subscriptions.courses`): the caller's own record's samples of the
+    # caller, every sample of a subscription of another owner, a token file's devices that list it now
     devices = {str(org): history.file_devices(connection, org) for org in found.orgs} if found.labels else {}
     scopes: dict[str, str] = {}
     for row, key in zip(countable, keys, strict=True):
         if row.source == "operator":
             scopes[key] = courses.file_scope(found.orgs, devices, row.key.removeprefix("operator:"))
+        elif row.source == "shared":
+            scopes[key] = courses.EVERY_SAMPLE
         else:
-            scopes[key] = courses.record_scope(owners.get(row.key, str(user)) if row.source == "shared" else user)
+            scopes[key] = courses.record_scope(user)
     # the token files of the fold: those the granted organizations list now, the first of a name (`sources`)
     files: dict[str, str] = {}
     for label in found.labels:

@@ -12,16 +12,21 @@ the figure per variant). Such a part depends only on the series' own samples (`_
 than its verdict), so it is the same for every caller whose row shows the series. The job
 `subscriptions.prepare_courses` (`agent_hub.subscriptions.prepared`) keeps them up to date.
 
-**The scope of a series** (column `scope`): what its samples are. A record's series holds only the samples stored under
-the record's owner at its preparation (`record_scope`; `subscription_sample.owner_id`), as the request read the caller's
-own samples before (`history.OWN_SAMPLES`, `p.owner_id = %(user)s`): a sample stored while the record had another owner
-(an organization's transfer, `agent_hub.subscriptions.orgowned`, moves the record, not its samples) never enters the
-course; the newest sample before the window counts whoever stored it, as the request's newest sample before its span
-(`history.OWN_BEFORE`). A token file's series holds the samples of the devices of the operator's granted organizations
-that list the file (`file_scope`). Neither change marks a sample, so the job computes a series whose scope changed
-again over its whole window, and a request reads a series only of the scope it expects - the caller for its own
-records, the owner for a subscription of another owner, the file's scope now for a token file -, else the row has no
-part until the series is computed again.
+**Two series of a record, the scope of a series** (column `scope`): what its samples are, so the course stays the one
+the request computed before for every caller. A record's own series (`record_series`) holds only the samples stored
+under the record's owner at its preparation (`record_scope`; `subscription_sample.owner_id`), as the request read the
+caller's own samples (`history.OWN_SAMPLES`, `p.owner_id = %(user)s`): a sample stored while the record had another
+owner (an organization's transfer, `agent_hub.subscriptions.orgowned`, moves the record, not its samples) never enters
+its owner's course; the newest sample before the window counts whoever stored it, as the request's newest sample before
+its span (`history.OWN_BEFORE`). A shared record (one with a `hub.subscription_use`, the only ones another owner's
+sessions may use) has a second series (`shared_series`, scope `EVERY_SAMPLE`): every sample of the record, as the
+request read a subscription of another owner (`history.SHARED_SAMPLES`), also a former owner's. A token file's series
+holds the
+samples of the devices of the operator's granted organizations that list the file (`file_scope`). An owner, a share or
+a file's devices change without a sample, so the job computes a series whose scope changed again over its whole window
+(and a shared series first when a record becomes shared), and a request reads its row's series only of the scope it
+expects - its own record's series of the caller, a shared record's every sample, the file's scope now for a token file
+-, else the row has no part until the series is computed.
 
 **What a request computes** (`read`, then `summary.course_values` in `summary.compute`): the caller's rows as before,
 each row's parts from its series - a record named like a token file its granted organizations list now (`names` of the
@@ -86,6 +91,17 @@ def record_series(record: str) -> str:
 def file_series(user: UUID | str, label: str) -> str:
     """The series of a token file as `user` is shown it (the newest read of the user's granted organizations)."""
     return f"f:{user}:{label}"
+
+
+def shared_series(record: UUID | str) -> str:
+    """The series of a subscription record as a caller of another owner whose sessions may use it is shown it: every
+    sample of the record, whoever stored it (`history.SHARED_SAMPLES`), kept only for a record that is shared
+    (`hub.subscription_use`; module docstring)."""
+    return f"a:{record}"
+
+
+EVERY_SAMPLE = "*"
+"""The scope of a `shared_series`: every sample of the record, whatever its owner."""
 
 
 def record_scope(owner: UUID | str) -> str:
