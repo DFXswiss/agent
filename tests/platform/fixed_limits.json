@@ -574,7 +574,8 @@
   "src/agent_hub/contexts/watch.py": {
    "ASSIGNED_MAX": "page",
    "ITEMS_MAX": "answer",
-   "NOTICES_MAX": "page"
+   "NOTICES_MAX": "page",
+   "READER_ENDED_MAX": "page"
   },
   "src/agent_hub/credentials/records.py": {
    "MAX_CT_CHARS": "size",
@@ -1304,6 +1305,9 @@
   },
   "src/agent_runner/github/pull_text.py": {
    "LISTING_MAX": "external"
+  },
+  "src/agent_runner/github/pull_page.py": {
+   "PREFIX_MAX": "size"
   },
   "src/agent_runner/github/pullbatch.py": {
    "MAX_PULLS": "answer"

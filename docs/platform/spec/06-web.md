@@ -3348,6 +3348,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state and a kept conflict ("Fix conflicts" needs the pull request's own state; `readsByItself`).
   The read runs in the background and its answer replaces the kept state in the row as it arrives, while a failed read leaves the kept state with the failure's reason.
   When the platform's watch of a pull request (ADR-608) sees its state change, the hub sends the live frame `pr_watch` to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
+  The hub sends the same frame when it writes a closed task's link from its own reader (ADR-608 amendment of 2026-12-22); the row takes it like any other.
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's

@@ -69,6 +69,8 @@ and a `checking` one ten seconds more, before it printed anything.
   device's watch report (`POST /v1/device/pr-watch`) that changed what a reader is shown of a link - a first report,
   another state, another conflict, or a state the hub no longer called current read again -, only to the readers of
   the link's workgroup; a `checking` of a stored state and a report that only confirms a current state send nothing.
+  The hub job `contexts.pr_watch_outcomes` sends it as well, after its commit, for each closed task's link whose watch
+  row it wrote from the hub's own reader (`watch.reader_ended`, ADR-608 amendment of 2026-12-22), with `untold` null.
 - The web client applies it to a link it holds (`core/store/slices/pulls.ts` `frames`): the row of the open "Pull
   requests" view shows the new kept state at once.
 

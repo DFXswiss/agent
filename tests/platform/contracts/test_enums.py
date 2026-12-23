@@ -706,6 +706,9 @@ TOPIC_MOVE_AUDIT = "topic.move_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
+TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop"
+"""A person or a session added a to-do to a task or marked it done, or a person dropped it (pull-request-records.md,
+"The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

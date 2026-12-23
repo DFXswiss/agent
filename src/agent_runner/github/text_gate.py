@@ -70,6 +70,7 @@ from agent_runner.github import (
     label_names,
     ops,
     precheck,
+    pull_page,
     pull_text,
     ready_rule,
     ready_target,
@@ -311,8 +312,11 @@ async def _judge_pull(
     titled = [] if title is None else text_rules.title_of(title, facts.rule)
     written: list[text_rules.Broken] = []
     if body is not None:
-        found = text_rules.summary(body, facts.rule, pull=True)
-        written = found + text_rules.required(body, facts.rule, markdown_only=facts.markdown_only, many=facts.many)
+        on = pull_page.published()  # the hub's switch `pull_page_link`, as the hub publishes it (PR-2279)
+        found = text_rules.summary(body, facts.rule, pull=True, page_line=on)
+        written = found + text_rules.required(
+            body, facts.rule, markdown_only=facts.markdown_only, many=facts.many, page_line=on
+        )
     if titled or written:
         pointers = (["/params/title"] if titled else []) + ([POINTER] if written else [])
         broken = list(dict.fromkeys([*titled, *written]))
