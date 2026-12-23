@@ -988,6 +988,25 @@ describe('the page of a rule', () => {
     );
   });
 
+  it('says in words that a rule naming a person who left cannot be switched here, and what an admin can do', async () => {
+    for (const [locale, words] of [
+      ['en', /names a person who is no longer a member.*Archive the rule/],
+      ['de', /nennt eine Person, die nicht mehr Mitglied.*Archiviere die Regel/],
+    ] as const) {
+      const t = await world();
+      hub(t, { one: rule(t, RULE, { actions: [{ kind: 'notify', to: UNKNOWN }] }) });
+      t.client.on(`PUT /v1/orgs/${t.org}/rules/${RULE}`, () => {
+        throw new HubError('request_invalid', 400, { pointers: ['/actions/0/to'] });
+      });
+      mount(t, rulePage(t), locale);
+      await ready('automation.rule.page');
+      fireEvent.click(screen.getByTestId('automation.rule.switch'));
+      await waitFor(() => expect(screen.getByTestId('automation.rule.notice')).toHaveTextContent(words));
+      expect(screen.getByTestId('automation.rule.notice')).not.toHaveTextContent('request_invalid');
+      cleanup();
+    }
+  });
+
   it('archives a rule after its confirmation, and says a refused archive', async () => {
     const t = await world();
     const state = hub(t);
@@ -1201,6 +1220,39 @@ describe('the runs of a rule', () => {
     cleanup();
     mount(w, rulePage(w));
     expect(await screen.findByTestId('automation.runs.no-workgroup')).toBeInTheDocument();
+  });
+});
+
+describe('a reader of a workgroup who does not read the organization', () => {
+  it('reads no runs and offers no workgroup on either page of a rule', async () => {
+    // a support person of a released workgroup: the organization's scope is not theirs (ADR-906, 06-web.md 12.1g)
+    readable.extra = OTHER_WG;
+    const t = await world({ member: true });
+    hub(t, { runs: [run(1)] });
+    stranger(t);
+    const runs = `GET /v1/orgs/${t.org}/rules/${RULE}/runs`;
+    mount(t, `${rulePage(t)}/runs`);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(t.client.of(runs)).toHaveLength(0);
+    expect(await screen.findByTestId('automation.runs.not-open')).toBeInTheDocument();
+    expect(screen.queryByTestId('automation.runs.page.workgroup')).toBeNull();
+    expect(screen.queryByTestId('automation.runs.item')).toBeNull();
+    cleanup();
+    mount(t, rulePage(t));
+    expect(await screen.findByTestId('automation.rule.not-open')).toBeInTheDocument();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(screen.queryByTestId('automation.runs.workgroup')).toBeNull();
+    expect(t.client.of(runs)).toHaveLength(0);
+    // nothing of the organization's rules is read either, on the organization's page and a topic's view
+    cleanup();
+    for (const path of [org(t), `${org(t)}/all`, `/o/${t.org}/topics/${TOPIC}/automation`]) {
+      mount(t, path);
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+      cleanup();
+    }
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules`)).toHaveLength(0);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}`)).toHaveLength(0);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/rule-catalog`)).toHaveLength(0);
   });
 });
 

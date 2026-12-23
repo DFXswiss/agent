@@ -339,6 +339,26 @@ describe('the writes of the rules', () => {
     expect(t.client.of(put)).toHaveLength(1);
   });
 
+  it('says a switch the hub refuses because the rule names a person who is no longer a member', async () => {
+    const t = await taskWorld();
+    const put = `PUT /v1/orgs/${t.org}/rules/${A}`;
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${A}`, () => ({ rule: rule(A, { actions: [{ kind: 'notify', to: USER }] }) }));
+    // every save re-checks the people a rule names as active members (`_check_names`), the switch's too
+    for (const pointer of ['/actions/0/to', '/actions/3/who', '/condition/actor']) {
+      t.client.on(put, () => {
+        throw new HubError('request_invalid', 400, { pointers: [pointer] });
+      });
+      expect(await switchRule(t.context, t.org, A, false)).toBe('former-member');
+    }
+    // another refusal of the save stays the hub's
+    for (const detail of [{ pointers: ['/topic_id'] }, { pointers: 'no' }, null]) {
+      t.client.on(put, () => {
+        throw new HubError('request_invalid', 400, detail);
+      });
+      await expect(switchRule(t.context, t.org, A, false)).rejects.toBeInstanceOf(HubError);
+    }
+  });
+
   it('seals a name with its description, and leaves an empty description out', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
