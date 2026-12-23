@@ -109,10 +109,10 @@ interface EntryItem {
 
 const entryKey = (item: EntryItem) => `${item.entry.issueType}:${item.entry.typeId ?? ''}`;
 
-/** The words of a configured name: the name, or the page's words for a missing or unreadable one. */
-function nameWords(name: ConfigName, t: (key: string) => string, area: 'type' | 'workflow'): string {
+/** The words of a type's configured name: the name, or the page's words for a missing or unreadable one. */
+function nameWords(name: ConfigName, t: (key: string) => string): string {
   if (name.kind === 'named') return name.name;
-  return t(name.kind === 'locked' ? `topicconfig.${area}.locked` : `topicconfig.${area}.unnamed`);
+  return t(name.kind === 'locked' ? 'topicconfig.type.locked' : 'topicconfig.type.unnamed');
 }
 
 /** One entry of the topic's types: its icon, its name, "Hidden" or "Archived", and an admin's menu. */
@@ -177,7 +177,7 @@ function useTopicSettings(org: string, topic: string) {
   const labelOf = (entry: TopicTypeEntry): { label: string; named: boolean } => {
     if (entry.typeId === null) return { label: t(`work.type.${entry.issueType}`), named: true };
     const name = configName(scope, TYPE_KIND, entry.typeId);
-    return { label: nameWords(name, t, 'type'), named: name.kind === 'named' };
+    return { label: nameWords(name, t), named: name.kind === 'named' };
   };
   /** The words of what `action` did with the type `name`, now at `place`. */
   const doneText = (action: TypesAction, name: string, place: number) => {
@@ -452,6 +452,14 @@ export function TopicSettingsScreen() {
   const scope = useStore((state) => state.events[org], app.store);
   const value = page.read.value;
   const key = topicKey(scope, topic);
+  // a sentence of its own for a workflow whose name is missing or cannot be opened here, never a phrase put in for
+  // the name
+  const workflowWords = (facts: WorkflowFacts) => {
+    const counts = { statuses: facts.liveStatuses, transitions: facts.liveTransitions };
+    const flow = configName(scope, WORKFLOW_KIND, facts.id);
+    if (flow.kind === 'named') return t('topicconfig.workflow.own', { name: flow.name, ...counts });
+    return t(flow.kind === 'locked' ? 'topicconfig.workflow.own-locked' : 'topicconfig.workflow.own-unnamed', counts);
+  };
   const head = <PageHead title={t('topicconfig.title', { topic: name })} testId="topicconfig.head" />;
   return (
     <Page head={head} testId="topicconfig" data={{ 'data-read': String(page.read.status === 'ready') }}>
@@ -478,13 +486,7 @@ export function TopicSettingsScreen() {
               {t('topicconfig.workflow.title')}
             </h2>
             <p className="text-sm text-theme-text-body" data-testid="topicconfig.workflow.used">
-              {value.facts === null
-                ? t('topicconfig.workflow.built-in')
-                : t('topicconfig.workflow.own', {
-                    name: nameWords(configName(scope, WORKFLOW_KIND, value.facts.id), t, 'workflow'),
-                    statuses: value.facts.liveStatuses,
-                    transitions: value.facts.liveTransitions,
-                  })}
+              {value.facts === null ? t('topicconfig.workflow.built-in') : workflowWords(value.facts)}
             </p>
           </section>
           <section className={SECTION} aria-labelledby="topicconfig-key" data-testid="topicconfig.key">

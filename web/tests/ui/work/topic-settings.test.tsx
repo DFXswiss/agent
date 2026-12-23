@@ -374,7 +374,9 @@ describe('the settings of a topic', () => {
     mount(t, settings(t));
     await read();
     await choose(screen.getAllByTestId('topicconfig.types.list.item')[0]!, 'topicconfig.type.hide');
-    expect(await screen.findByTestId('topicconfig.notice')).toHaveTextContent('At least one type that is not archived stays offered.');
+    expect(await screen.findByTestId('topicconfig.notice')).toHaveTextContent(
+      'At least one type that is not archived stays offered.',
+    );
     expect(t.client.of(`PUT /v1/orgs/${t.org}/topics/${TOPIC}/types`)).toHaveLength(0);
     // the hub refuses the list; the re-read is held, so no action is offered meanwhile
     let release = () => {};
