@@ -4602,7 +4602,8 @@
    "/$defs/vm_queue_entry/properties/cpus/anyOf/0/maximum": "integer",
    "/$defs/body_access_observation/oneOf/0/properties/record_version/maximum": "integer",
    "/$defs/body_audit/oneOf/38/properties/detail/properties/rule/maximum": "integer",
-   "/$defs/body_audit/oneOf/39/properties/detail/properties/rule/maximum": "integer"
+   "/$defs/body_audit/oneOf/39/properties/detail/properties/rule/maximum": "integer",
+   "/$defs/body_audit/oneOf/39/properties/detail/properties/turn/maximum": "integer"
   },
   "contracts/requests/claude.login.request.json": {
    "/oneOf/0/properties/account/properties/consents/maxItems": "answer",

@@ -6,8 +6,8 @@
 -- around the hand-over instead of the turn the case answers.
 --
 -- `turn` of a `found` row: the number of the turn the runner's store counted for the session when that turn ended
--- (`runner.session_turn`, `agent_runner.sessions.records`), as the report `session.stopped_early {rule, cause, at, turn}`
--- names it. The hub lists it with the continuation (`agent_hub.notices.early_stop`), and the device hands the
+-- (`runner.session_turn`, `agent_runner.sessions.records`), as the report `session.stopped_early` names it in its field
+-- `turn`. The hub lists it with the continuation (`agent_hub.notices.early_stop`), and the device hands the
 -- continuation only while, under the session's delivery lock, its own count is still that number. NULL for a report
 -- of a runner before #2310, which names none; every row before this migration has none. Only a `found` row carries one.
 --
