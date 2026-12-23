@@ -807,6 +807,16 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/topics/:topic',
     module: 'src/ui/screens/timeline/TimelineAllScreen.tsx',
   },
+  // every own issue type and every resolution of the organization, the archived ones too (WM-19a): the landing pages
+  // show the first ten live ones
+  '/o/:org/settings/issue-types/all': {
+    landing: '/o/:org/settings/issue-types',
+    module: 'src/ui/screens/work-config/IssueTypesScreen.tsx',
+  },
+  '/o/:org/settings/resolutions/all': {
+    landing: '/o/:org/settings/resolutions',
+    module: 'src/ui/screens/work-config/ResolutionsScreen.tsx',
+  },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
     landing: '/o/:org',
