@@ -55,6 +55,10 @@
     [
       "tried_at",
       "timestamp with time zone"
+    ],
+    [
+      "read_reset_at",
+      "timestamp with time zone"
     ]
   ],
   "primary_key": [

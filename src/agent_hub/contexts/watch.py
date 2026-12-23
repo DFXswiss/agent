@@ -1732,7 +1732,9 @@ def untold(
 ) -> dict[tuple[int, str], Any]:
     """`untold` of each link `(epoch, tag)` of the workgroup past the bound (module docstring, "Bound"): `{since,
     basis, reason}` (`_untold`), shown with the link (`GET /v1/workgroups/{wg}/pr-links`, the single link read and the
-    involvement answer's `link`); a link within the bound, told, settled or of a closed task is not in the answer."""
+    involvement answer's `link`); a link within the bound, told, settled or of a closed task is not in the answer -
+    except a closed task's link whose named pull request the hub's own read could not read (`_UNREAD`, ADR-1316 D-2),
+    shown with the reason `reader` and its cause."""
     if not links:
         return {}
     # `l.tag = ANY(...)` adds nothing to the pairs (every listed tag is one of them) but narrows the links to the listed
@@ -1753,7 +1755,27 @@ def untold(
         shown = _untold(row, now)
         if shown is not None:
             found[(row[1], row[2])] = shown
+    bound = now - timedelta(seconds=BOUND_S)
+    for epoch, tag, state, since, error, tried_at, reset_at in connection.execute(
+        _UNREAD.format(scope=scope), {**params, "bound": bound}
+    ).fetchall():
+        found[(epoch, tag)] = {
+            "since": format_time(since),
+            "basis": "conflict" if state == "conflict" else "read" if state is not None else "linked",
+            "reason": "reader",
+            "read": read_detail(error, tried_at, reset_at),
+        }
     return found
+
+
+def read_detail(error: str, at: datetime | None, reset_at: datetime | None) -> dict[str, Any]:
+    """The cause of a failed read of a named pull request (`_UNREAD`) in the form of `_reader`
+    (`agent_hub.automerge.reads.hold`): `source` hub, GitHub's or the hub's `code`, the time of the read (`at`) and,
+    for a hold of the budget, the time it reads again (`reset_at`)."""
+    shown = {"source": "hub", "code": error, "at": None if at is None else format_time(at)}
+    if reset_at is not None:
+        shown["reset_at"] = format_time(reset_at)
+    return {key: value for key, value in shown.items() if value is not None}
 
 
 _SINCE = (
@@ -1761,18 +1783,36 @@ _SINCE = (
     " ELSE l.created_at END"
 )
 """`_since` in SQL: the time an `_UNTOLD` row counts from, by its basis (`_basis`)."""
+_UNREAD_EXISTS = (
+    "EXISTS (SELECT 1 FROM hub.pr_link_pull p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
+    " AND p.read_error IS NOT NULL)"
+)
+"""The named pull request of the link `l` whose newest read by the hub failed or was held (`hub.pr_link_pull`)."""
+_UNREAD = (
+    f"SELECT l.epoch, l.tag, w.state, {_SINCE}, p.read_error, p.tried_at, p.read_reset_at"
+    f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+    " JOIN hub.pr_link_pull p ON p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag AND p.read_error IS NOT NULL"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    f" WHERE {{scope}} AND NOT ({_OPEN}) AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
+    f" AND w.state IS DISTINCT FROM 'closed' AND {_SINCE} <= %(bound)s"
+)
+"""The links of a closed task that no open task watches (ADR-1316 D-2, `agent_hub.pulls.linked`) whose named pull
+request the hub's own newest read could not read (`hub.pr_link_pull.read_error`: GitHub refused it, the installation
+does not reach it, the answer had another form, or a hold of the budget kept it), not settled, past the bound: shown
+with `untold` as a core link whose reader does not keep its repository current is (`reason` `reader`, `read` its cause,
+`_reader`), since `_SINCE`; `{scope}` narrows the links."""
 _UNTOLD_COUNT = (
     f"SELECT count(*) FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
-    f" WHERE l.wg_id = %(wg)s AND {_OPEN} AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
-    " AND w.state IS DISTINCT FROM 'closed'"
-    f" AND NOT (w.state IS NOT DISTINCT FROM 'conflict' AND {_TOLD} IS NOT DISTINCT FROM w.conflict_key)"
-    f" AND {_SINCE} <= %(bound)s"
+    " WHERE l.wg_id = %(wg)s AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
+    f" AND w.state IS DISTINCT FROM 'closed' AND {_SINCE} <= %(bound)s AND ((({_OPEN})"
+    f" AND NOT (w.state IS NOT DISTINCT FROM 'conflict' AND {_TOLD} IS NOT DISTINCT FROM w.conflict_key))"
+    f" OR (NOT ({_OPEN}) AND {_UNREAD_EXISTS}))"
 )
-"""The number of the links of a workgroup `_untold` shows: the rows of `_UNTOLD` for the whole workgroup with its two
+"""The number of the links of a workgroup `untold` shows: the rows of `_UNTOLD` for the whole workgroup with its two
 decisions (a told conflict is none; `since` past the bound) in SQL, without the newest main session and the device's
-presence, which decide only the reason."""
+presence, which decide only the reason - and the closed task's links of `_UNREAD`."""
 
 
 def untold_count(connection: Connection, wg_id: UUID, *, now: datetime) -> int:

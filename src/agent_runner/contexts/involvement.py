@@ -24,9 +24,10 @@ learns the role and the time but never the repository or the number - except for
 registrations first reads the hub's list - the core repositories and every repository the core organization's
 installation reaches - and their organization (`GET /v1/device/core-repos`, `core_repos`); a row of an operation of that
 organization and of a repository on that list (compared in lower case) also carries `pull {repo, number}` in the clear,
-so the hub joins the pull request to its task - a row of another organization never does, even for a listed
-repository (its tag stays opaque, ADR-650). The device decides nothing about it (E-76): the hub's answer names the
-organization and the repositories, and an empty list sends every row as before. Without
+so the hub keeps the pull request with the row's tag, and for a core repository also joins it to its task (for
+another repository of the installation it writes no task link) - a row of another organization never does, even for
+a listed repository (its tag stays opaque, ADR-650). The device decides nothing about it (E-76): the hub's answer
+names the organization and the repositories, and an empty list sends every row as before. Without
 the hub's list - a transport failure or any refusal, also an older hub's `404` - the round sends nothing: one log line
 names the failure (no payload, no repository), and every due row is retried with the backoff of a failing hub below
 (its attempts count, never given up), so the list is read again only when a row is due again. The hub is released

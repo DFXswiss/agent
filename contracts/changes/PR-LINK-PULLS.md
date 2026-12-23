@@ -35,6 +35,12 @@ No runner change: the runner names a pull request for every repository of the hu
   A tag of no link of the workgroup is `no_link`, a device's other name stays (`kept`), a member's earlier name is
   replaced and read afresh.
   The request takes the audit lock before any naming row; nothing is deleted.
+- `GET /v1/workgroups/{wg}/pr-links` and the single link read: `untold` (`pr_untold`, description only) is also shown for
+  a closed task's link whose named pull request the hub's own read could not read, past the bound, with the reason
+  `reader` and the cause as `read` (`auto_merge_read_detail`: source `hub`, code `not_installed`, `not_found`,
+  `forbidden`, `failed`, or `rate_limited` for a hold of the budget with `reset_at`, and `at` the time of the read);
+  the figure `untold` counts these links.
+  No new field and no new code of the reason.
 - New audit action `pr.named` `{epoch}` (`audit/pr.named.json`, group `pr`), target the link's tag, actor the user, one
   row per name stored.
 - Tool: `agent-platform pr name --wg <wg>` opens every open link of the workgroup with the user's key (the sealed body
@@ -46,7 +52,8 @@ No runner change: the runner names a pull request for every repository of the hu
 - Migration `20261222193000_pr_link_pull`: `hub.pr_link_pull` (key: workgroup, epoch, tag) with the organization,
   `repo` (`owner/name` in lower case), `number`, `source` (`device`, `member`), `named_by`, `named_at`, and the hub's own
   read: `state` (`open`, `merged`, `closed`), GitHub's `updated_at` of it (`github_at`), `read_at`, `read_error`
-  (`not_installed`, `not_found`, `forbidden`, `failed`) and `tried_at`.
+  (`not_installed`, `not_found`, `forbidden`, `failed`, `rate_limited`), `tried_at` and `read_reset_at` (the time a held
+  budget reads again, only with `rate_limited`).
   History trigger with the bump columns `read_at` and `tried_at`; writer grants SELECT, INSERT, UPDATE.
 - The same migration: `hub.installation_reach` (key: organization) with `repos` (the repositories the organization's
   installation reaches as GitHub last answered), `read_at` (that answer) and `failed_at` (the newest failed ask, which
@@ -67,7 +74,10 @@ No runner change: the runner names a pull request for every repository of the hu
   (`github_access.linked_client_for`), only while its budget is `ok`.
   At most 5 repositories per pass, one GraphQL query of at most 50 pull requests each; a pull request is read again
   after 10 minutes, a closed one after 6 hours.
-  A repository the installation does not reach is not read (`not_installed`); a failed read keeps the stored state.
+  A repository the installation does not reach is not read (`not_installed`); a failed read keeps the stored state,
+  which no longer settles a link until a read or a delivery answers again; a hold of the budget records `rate_limited`.
+- It keeps GitHub's answer on the installation's repositories with the time of that answer and of a failed ask, not
+  the time of the pass.
 - A `pull_request` delivery writes the state it carries at once (`pulls.handoff`); the newer of GitHub's `updated_at`
   wins.
 - A read or a delivery writes the state only on the naming rows of the organization it belongs to (the read's

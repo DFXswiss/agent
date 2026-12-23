@@ -237,10 +237,17 @@ class Scope:
         installed: Callable[[], frozenset[str] | None] | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
+        wall: Callable[[], float] = time.time,
     ) -> None:
         self.org_id = org_id
         self._source = installed
         self._clock = clock
+        self._wall = wall
+        self.answered_on: float | None = None
+        """The wall time (seconds since the epoch) of GitHub's last answer on the installation's repositories, the time
+        the synchronizer keeps with it (`agent_hub.pulls.linked.keep_installed`); None before the first."""
+        self.failed_on: float | None = None
+        """The wall time of the newest failed ask after that answer (None: the last ask answered)."""
         self._listed: frozenset[str] = frozenset()
         self._installed: frozenset[str] = frozenset()
         self._installed_at: float | None = None
@@ -272,10 +279,11 @@ class Scope:
         if self._source is not None and self._due(now):
             found = self._source()
             if found is None:
-                self._failed_at = now
+                self._failed_at, self.failed_on = now, self._wall()
                 self.failures += 1
             else:
                 self._installed, self._installed_at, self._failed_at = found, now, None
+                self.answered_on, self.failed_on = self._wall(), None
                 self.answers += 1
         return self.repos
 
@@ -283,6 +291,7 @@ class Scope:
         """Take the installation's repositories as read elsewhere (a caller that read them itself, and tests)."""
         self._installed = frozenset(repo.lower() for repo in repos)
         self._installed_at, self._failed_at = self._clock(), None
+        self.answered_on, self.failed_on = self._wall(), None
         self.answers += 1
 
     @property

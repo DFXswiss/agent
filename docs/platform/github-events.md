@@ -59,7 +59,7 @@ The Review 1 and Review 2 comments of a pull request and a person's command `/ag
 
 Three parts of the platform take the deliveries.
 
-- **The hub's pull reader** (`agent_hub.pulls.handoff`, ADR-1137 section 3) keeps the state of the pull requests of the core repositories; a delivery of another repository changes nothing there.
+- **The hub's pull reader** (`agent_hub.pulls.handoff`, ADR-1137 section 3) keeps the state of the pull requests of the core repositories; a `pull_request` delivery of any repository the installation reaches also writes its state on the named links of that pull request (`agent_hub.pulls.linked.from_delivery`, ADR-1316 D-2), and changes nothing else for another repository.
 - **The central executor** (`agent_runner.github.events`, ADR-798 A1.4) ends the kept answers an event can change and wakes the sessions that wait for the checks of a commit.
 - **The conflict watch** (`agent_runner.github.watch`, task `github_pr_watch`) starts its next tick early after an event, at least `KEEPER_MIN_S` (15 s) after the last one; the branch keeper that did so before left the runner with ADR-1316 P9a.
 

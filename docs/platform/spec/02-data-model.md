@@ -696,7 +696,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     A closed task's link without an outcome is written by the hub's job `pulls.linked` as well (ADR-608 §4 amendment of 2026-12-22): `merged` or `closed` once the hub's own state of its named pull request (`pr_link_pull`) ended, `checking` once a stored `closed` is open again
 - Table: `pr_link_pull` **(new, ADR-1316 D-2)**
   - Columns: (`wg_id`,`epoch`,`tag`) PK (no FK: a tag may be named before a link has it), `org_id`, `repo` text (`owner/name` in lower case), `number` int (> 0), `source` text (`device`, `member`), `named_by` uuid NULL (the session, or the user), `named_at`,
-    `state` text NULL (`open`, `merged`, `closed`), `github_at` NULL (GitHub's `updated_at` of that state), `read_at` NULL (the hub's time of the read or delivery; the three all or none), `read_error` text NULL (`not_installed`, `not_found`, `forbidden`, `failed`), `tried_at` NULL;
+    `state` text NULL (`open`, `merged`, `closed`), `github_at` NULL (GitHub's `updated_at` of that state), `read_at` NULL (the hub's time of the read or delivery; the three all or none),
+    `read_error` text NULL (`not_installed`, `not_found`, `forbidden`, `failed`, `rate_limited` for a hold of the budget; while set, the stored state does not count), `tried_at` NULL, `read_reset_at` NULL (the time a held budget reads again, only with `rate_limited`);
     index `pr_link_pull_number` (`repo`, `number`); writer grants SELECT, INSERT, UPDATE; history trigger `pr_link_pull_history` (bump columns `read_at`, `tried_at`: a read that moves only them keeps nothing)
   - Notes: the pull request of a tag in the clear (hub migration `20261222193000_pr_link_pull`, contracts/changes/PR-LINK-PULLS.md, `agent_hub.pulls.linked`):
     named by a device's involvement row with `pull` (the first name stays) or by a member (`POST /v1/workgroups/{wg}/pr-links/pulls`, replaces only a member's);

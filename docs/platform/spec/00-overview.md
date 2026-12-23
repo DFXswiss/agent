@@ -92,7 +92,8 @@ fixture or commit names internal host names, IP addresses or secrets.
  only from the execution device. The hub never talks to them on behalf of content - with one exception: the
  log store of the production logs, which the hub queries itself with its own read login (loki.query, ADR-775),
  and GitHub for the pull requests of the core repositories, which the hub reads itself with a read-only
- GitHub App (ADR-1137, rule E-83).
+ GitHub App (ADR-1137, rule E-83), and with it whether a named linked pull request of any repository its
+ installation reaches ended (ADR-1316 D-2).
 ```
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): the credential vault,
@@ -111,7 +112,7 @@ fixture or commit names internal host names, IP addresses or secrets.
   - Repo / path: `agent-core`: `src/agent_hub/`
   - Runs on: hub device
   - Responsibility: Authentication (passkey session keys, device keys), membership-log enforcement, rights, ciphertext storage, plaintext metadata (tasks, sessions, operations, metrics), deterministic duplicate detection on opaque tags, device scheduling, live fan-out, audit and read log, serving the web build.
-    Never sees confidential content, except the parameters and the relayed result of a `loki.query` (ADR-775, §3) and the pull requests of the core repositories, which it reads itself with a read-only GitHub App and keeps in the clear (ADR-1137, rule E-83, §3).
+    Never sees confidential content, except the parameters and the relayed result of a `loki.query` (ADR-775, §3) and the pull requests of the core repositories, which it reads itself with a read-only GitHub App and keeps in the clear (ADR-1137, rule E-83, §3), and the repository, number and state of a named linked pull request of any repository its installation reaches (ADR-1316 D-2, §3).
 - ID: WEB
   - Component: Web client
   - Repo / path: `agent-core`: `web/`

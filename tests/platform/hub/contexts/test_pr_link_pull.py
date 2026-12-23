@@ -9,6 +9,8 @@ Red on develop: no `agent_hub.pulls.linked`, no `hub.pr_link_pull`; such a link 
 from __future__ import annotations
 
 import re
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -16,10 +18,15 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
+from agent_doubles.github import webhooks as gh
+from agent_doubles.github.repos import Pull, Repo
 from agent_hub import github_access
+from agent_hub.contexts import watch
 from agent_hub.crypto import context
+from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
@@ -103,6 +110,11 @@ class GitHub:
             else:
                 found[f"p{number}"] = {"state": answer[0], "updatedAt": answer[1].isoformat()}
         return GraphQLAnswer({"rateLimit": {}, "repository": found}, tuple(issues))
+
+
+def wall_of(ops: Ops) -> Callable[[], float]:
+    """The wall clock of a scope that follows the test hub's clock (`Scope.answered_on`, `Scope.failed_on`)."""
+    return lambda: float(ops.hub.clock().timestamp())
 
 
 def scope_of(org: str, *installed: str) -> github_access.Scope:
@@ -213,11 +225,11 @@ def test_a_read_error_keeps_it_open(ops: Ops, core_org: CoreOrg) -> None:
     assert job(ops, github, scope) == 1
     assert named(ops) == [(544, "device", None, "not_found"), (614, "device", "closed", None)]
     assert open_list(ops)[0] == [544]
-    # a hold of the budget reads nothing and records nothing
+    # a hold of the budget reads nothing and records the hold on what is due
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
     github.guard.hold(at(ops, 600).timestamp())
     assert job(ops, github, scope) == 0
-    assert named(ops)[0] == (544, "device", None, "not_found")
+    assert named(ops)[0] == (544, "device", None, "rate_limited")
     assert open_list(ops)[0] == [544]
 
 
@@ -424,7 +436,7 @@ def test_the_device_list_names_the_installations_repositories_from_the_database(
     # the job keeps GitHub's answer; a failed ask keeps the list and records only its time
     answers: list[frozenset[str] | None] = [frozenset({NAME, "bad name"}), None]
     clock = [0.0]
-    scope = github_access.Scope(ops.scene.org, lambda: answers.pop(0), clock=lambda: clock[0])
+    scope = github_access.Scope(ops.scene.org, lambda: answers.pop(0), clock=lambda: clock[0], wall=wall_of(ops))
     github = GitHub()
     job(ops, github, scope)
     kept = "SELECT repos, read_at, failed_at FROM hub.installation_reach WHERE org_id = %s"
@@ -678,6 +690,10 @@ def test_nothing_is_read_before_github_named_the_installation_s_repositories(ops
     assert job(ops, github, github_access.Scope(ops.scene.org)) == 0
     assert github.asked == []
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull WHERE tried_at IS NOT NULL") == [(0,)]
+    # a hold of the budget then records nothing either: no repository is known to be out of reach yet
+    github.guard.hold(at(ops, 600).timestamp())
+    assert job(ops, github, github_access.Scope(ops.scene.org)) == 0
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull WHERE tried_at IS NOT NULL") == [(0,)]
 
 
 def test_a_settled_link_drops_the_devices_earlier_reason(ops: Ops, core_org: CoreOrg) -> None:
@@ -710,16 +726,21 @@ def test_a_low_budget_ends_the_pass_between_repositories(ops: Ops, core_org: Cor
     github.graphql = spend  # type: ignore[method-assign]
     job(ops, github, scope_of(ops.scene.org, NAME, other))
     assert len(github.asked) == 1
+    # the repository the low budget kept from GitHub records the hold with the time the guard reads again
+    [(code, reset)] = ops.desk.rows("SELECT read_error, read_reset_at FROM hub.pr_link_pull WHERE number = 614")
+    assert code == "rate_limited"
+    assert abs((reset - at(ops, 3600)).total_seconds()) < 1
 
 
-def test_a_hold_github_names_while_reading_records_no_state_and_no_error(ops: Ops, core_org: CoreOrg) -> None:
-    """The claimed pull requests keep their state and error; they are read again once due."""
+def test_a_hold_github_names_while_reading_records_the_hold(ops: Ops, core_org: CoreOrg) -> None:
+    """The claimed pull requests keep their state and record the hold (`rate_limited`, Review 2 of 0f5745ff); they are
+    read again once due."""
     close(ops, scene(ops, core_org))
     github = GitHub()
     github.refusal = GitHubAppError("rate_limited", 403)
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert len(github.asked) == 1
-    assert named(ops) == [(544, "device", None, None), (614, "device", None, None)]
+    assert named(ops) == [(544, "device", None, "rate_limited"), (614, "device", None, "rate_limited")]
     assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
     assert len(github.asked) == 1  # claimed: not read again before it is due
     ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
@@ -781,3 +802,198 @@ def test_the_settling_waits_for_no_link_and_no_watch_row_another_transaction_hol
 
 def linked_tag(number: int) -> str:
     return context.pr_link_tag(context.pr_link_key(WK), REPO, number)
+
+
+def test_a_member_renames_a_link_whose_read_was_held(ops: Ops, core_org: CoreOrg) -> None:
+    """A member's other number clears the hold of the old pull request with its read (`read_reset_at` too)."""
+    close(ops, scene(ops, core_org, unnamed=(614,)))
+    path = f"/v1/workgroups/{ops.scene.wg}/pr-links/pulls"
+    for number in (614, 615):
+        if number == 615:
+            ops.desk.execute(
+                "UPDATE hub.pr_link_pull SET read_error = 'rate_limited', read_reset_at = now() WHERE number = 614"
+            )
+        body = {"items": [{"epoch": 1, "tag": OTHER, "repo": REPO, "number": number}]}
+        assert error(ops.scene.writer.browser.post(path, json=body))[1]["named"] == 1
+    assert ops.desk.rows("SELECT read_error, read_reset_at FROM hub.pr_link_pull WHERE number = 615") == [(None, None)]
+
+
+REFUSALS = {
+    "forbidden": GitHubAppError("forbidden", 403),
+    "not_found": GitHubAppError("not_found", 404),
+    "failed": GitHubAppError("unavailable", 502),
+    "not_installed": None,
+}
+
+
+@pytest.mark.parametrize("code", sorted(REFUSALS))
+def test_a_stored_end_does_not_settle_after_a_failed_read(ops: Ops, core_org: CoreOrg, code: str) -> None:
+    """Review 2 of 0f5745ff, defect 1: a `closed` state stored earlier (a delivery or an older read) does not settle the
+    link once the newest read failed - the pull request may have been reopened meanwhile; a later good read clears the
+    error (it reads it open again: still open), and a later delivery of its end settles it."""
+    close(ops, scene(ops, core_org))
+    earlier = at(ops, -3600)
+    ops.desk.execute(
+        "UPDATE hub.pr_link_pull SET state = 'closed', github_at = %s, read_at = %s WHERE number = 614",
+        earlier,
+        earlier,
+    )
+    github = GitHub()
+    github.refusal = REFUSALS[code]
+    scope = scope_of(ops.scene.org, NAME if code != "not_installed" else "example-org/another")
+    assert job(ops, github, scope) == 0
+    assert named(ops)[1] == (614, "device", "closed", code)
+    assert open_list(ops)[0] == [544, 614]
+    # a good read answers it open (reopened meanwhile): the error is gone, the link stays open
+    ops.hub.clock.advance(linked.RECHECK_CLOSED_S + 1)
+    github.refusal, github.answers = None, {544: ("OPEN", at(ops)), 614: ("OPEN", at(ops))}
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+    assert named(ops)[1] == (614, "device", "open", None)
+    assert open_list(ops)[0] == [544, 614]
+    # it fails again, then a delivery carries its end: the error is gone with it and the link settles
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github.refusal = REFUSALS[code] or GitHubAppError("forbidden", 403)
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+    assert open_list(ops)[0] == [544, 614]
+    stamp = at(ops, 1).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = {"pull_request": {"number": 614, "state": "closed", "merged": False, "updated_at": stamp}}
+    with transaction(ops.hub.pool) as connection:
+        assert linked.from_delivery(connection, [ops.scene.org], REPO, payload, at(ops)) == 1
+    assert named(ops)[1] == (614, "device", "closed", None)
+    assert job(ops, None, None) == 1
+    assert open_list(ops)[0] == [544]
+
+
+@pytest.mark.parametrize("code", [*sorted(REFUSALS), "rate_limited"])
+def test_the_cause_of_a_failed_read_is_shown_with_the_link(ops: Ops, core_org: CoreOrg, code: str) -> None:
+    """Review 2 of 0f5745ff, defect 2: the cause of a failed read of a closed task's named pull request, and a hold of
+    the budget, is shown with the link as a core link's reader shows it: `untold` with the reason `reader` and its
+    cause as `read` (source `hub`, the code, the time of the read; for a hold the time the budget reads again), past
+    the bound, and counted in the figure `untold`."""
+    close(ops, scene(ops, core_org))
+    github = GitHub()
+    scope = scope_of(ops.scene.org, NAME if code != "not_installed" else "example-org/another")
+    if code == "rate_limited":
+        github.guard.hold(at(ops, 600).timestamp())
+    else:
+        github.refusal = REFUSALS[code]
+    tried = at(ops)
+    assert job(ops, github, scope) == 0
+    path = f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"
+    status, body = error(ops.scene.writer.browser.get(path))
+    assert status == 200, body
+    assert [item.get("untold") for item in body["items"]] == [None, None]  # within the bound
+    ops.hub.clock.advance(watch.BOUND_S + 1)
+    status, body = error(ops.scene.writer.browser.get(path))
+    expected: dict[str, Any] = {"source": "hub", "code": code, "at": format_time(tried)}
+    if code == "rate_limited":
+        expected["reset_at"] = format_time(at(ops, 600 - watch.BOUND_S - 1))
+    for item in body["items"]:
+        assert {key: item["untold"][key] for key in ("basis", "reason", "read")} == {
+            "basis": "linked",
+            "reason": "reader",
+            "read": expected,
+        }
+    assert body["counts"]["untold"] == 2
+
+
+def test_a_delivery_and_an_involvement_report_of_the_same_tag_take_the_locks_in_one_order(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Review 2 of 0f5745ff, defect 3: a `pull_request` delivery of a listed core repository and a device's involvement
+    report of the same tag take the repository's claim lock before the naming row, both of them - before, the delivery
+    locked the naming row first and then waited for the claim lock the report held, while the report waited for that
+    naming row (a deadlock)."""
+    close(ops, scene(ops, core_org))
+    repo_id, now = new_id(), at(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, default_branch,"
+        " coordinated) VALUES (%s, %s, %s, %s, 'ok', 60, 'main', true)",
+        repo_id,
+        ops.scene.org,
+        NAME,
+        now,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)", ops.scene.org, [NAME], now
+    )
+    owner, name_ = REPO.split("/")
+    double = Repo(owner, name_, 7, 70, "Organization", False, "main", None, 0)
+    double.refs["refs/heads/feature"] = "a" * 40
+    pull = Pull(
+        number=614,
+        id=1614,
+        title="a title",
+        body=None,
+        head="feature",
+        base="main",
+        draft=False,
+        state="closed",
+        user="octocat",
+        created=1000,
+        labels=[],
+    )
+    payload = gh.pull_request(double, pull, "closed", int(now.timestamp()) + 60)
+    failures: list[BaseException] = []
+    with ops.hub.pool.connection() as connection:
+        dsn = connection.info.dsn
+
+    def deliver() -> None:
+        # a plain connection of the same database: its wait for the claim lock is the test's own scene, not a hub
+        # statement the statement budget measures
+        try:
+            with psycopg.connect(dsn) as connection, connection.transaction():
+                connection.execute("SET LOCAL lock_timeout = '5s'")
+                handoff.hand_off(connection, "pull_request", payload, 1, now)
+        except BaseException as caught:
+            failures.append(caught)
+
+    with ops.hub.pool.connection() as report, report.transaction():
+        report.execute("SET LOCAL lock_timeout = '3s'")
+        tasks.lock_claims(report, UUID(repo_id))  # as the report's `hub.core_pull_task` insert takes it
+        delivery = threading.Thread(target=deliver)
+        delivery.start()
+        time.sleep(1.0)  # the delivery reaches the lock it waits for
+        found = linked.name(
+            report,
+            link=(UUID(ops.scene.wg), 1, OTHER),
+            org_id=ops.scene.org,
+            pull=(REPO, 614),
+            source="device",
+            by=None,
+            now=now,
+        )
+        assert found == "unchanged"
+    delivery.join(10)
+    assert failures == []
+    assert named(ops)[1][:3] == (614, "device", "closed")
+
+
+def test_the_installations_list_keeps_the_times_of_githubs_answer_and_of_a_failed_ask(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """Review 2 of 0f5745ff, defect 4: `hub.installation_reach` keeps the time of GitHub's answer and of the failed ask,
+    never the time of the pass that keeps them - an answer kept late (a keep that failed, or a later pass) is no
+    fresher than it is, and an unkept answer followed by a failed ask keeps both."""
+    core_org(ops.scene.org)
+    kept = "SELECT repos, read_at, failed_at FROM hub.installation_reach WHERE org_id = %s"
+    answers: list[frozenset[str] | None] = [frozenset({NAME}), None]
+    clock = [0.0]
+    scope = github_access.Scope(ops.scene.org, lambda: answers.pop(0), clock=lambda: clock[0], wall=wall_of(ops))
+    answered = at(ops)
+    scope.refresh_installed()  # GitHub answers now; the keep of this answer failed (no pass kept it)
+    ops.hub.clock.advance(120)
+    job(ops, GitHub(), scope)
+    assert ops.desk.rows(kept, ops.scene.org) == [([NAME], answered, None)]
+    # another answer nobody keeps, then a failed ask: the next pass keeps both with their own times
+    answers[:] = [frozenset({NAME, "example-org/more"}), None]
+    clock[0] = github_access.INSTALLED_SECONDS + 1
+    answered = at(ops)
+    scope.refresh_installed()
+    ops.hub.clock.advance(30)
+    clock[0] += github_access.INSTALLED_SECONDS + 1
+    failed = at(ops)
+    scope.refresh_installed()
+    ops.hub.clock.advance(30)
+    job(ops, GitHub(), scope)
+    assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "example-org/more"]), answered, failed)]

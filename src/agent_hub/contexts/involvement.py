@@ -178,8 +178,9 @@ def register(
 ) -> bool:
     """Store a device's row (module docstring); True for a replay. A new row of a role in `LINKING` links a tag
     nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link). `pull`, the pull
-    request in the clear a device names for a core repository, also writes its task link with a new row, in the same
-    transaction (`pulls.tasks.link_operation`, ADR-1137 section 6; `core_org` the organization of
+    request in the clear a device names for a repository of `GET /v1/device/core-repos`, is kept with the row's tag
+    (`pulls.linked.name`, ADR-1316 D-2) and, for a listed coordinated core repository, also writes its task link with a
+    new row, in the same transaction (`pulls.tasks.link_operation`, ADR-1137 section 6; `core_org` the organization of
     `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(

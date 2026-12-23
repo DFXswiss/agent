@@ -19,7 +19,9 @@
 -- `merged`, `closed`) with GitHub's `updated_at` of it (`github_at`, a later read or delivery never sets an older one)
 -- and the hub's time of that read or delivery (`read_at`); both null while the hub never read it. A read that failed
 -- keeps the last state and records only `read_error` (a code, never GitHub's text) and `tried_at`: a failed read is never
--- taken as an end. The pull request of a repository the hub keeps itself (`hub.core_repo`) is never read here: its state
+-- taken as an end, and while `read_error` is set the stored state does not count either (it may be outdated). A read a
+-- hold of the budget kept from GitHub records `rate_limited` with the time the budget reads again (`read_reset_at`).
+-- The open list shows the cause with the link (`agent_hub.contexts.watch.untold`, reason `reader`). The pull request of a repository the hub keeps itself (`hub.core_repo`) is never read here: its state
 -- is the reader's (`hub.core_pull`).
 --
 -- The hub deletes no row (E-66); an overwritten row is kept in `hub.row_history` by the trigger, but for an update
@@ -42,8 +44,10 @@ CREATE TABLE hub.pr_link_pull (
   state      text        NULL CHECK (state IN ('open', 'merged', 'closed')),
   github_at  timestamptz NULL,
   read_at    timestamptz NULL,
-  read_error text        NULL CHECK (read_error IN ('not_installed', 'not_found', 'forbidden', 'failed')),
+  read_error text        NULL
+    CHECK (read_error IN ('not_installed', 'not_found', 'forbidden', 'failed', 'rate_limited')),
   tried_at   timestamptz NULL,
+  read_reset_at timestamptz NULL CHECK (read_reset_at IS NULL OR read_error = 'rate_limited'),
   PRIMARY KEY (wg_id, epoch, tag),
   CONSTRAINT pr_link_pull_read CHECK ((state IS NULL) = (read_at IS NULL) AND (state IS NULL) = (github_at IS NULL))
 );
