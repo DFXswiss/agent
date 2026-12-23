@@ -224,7 +224,10 @@ async def target(
             return found
     if kind == "platform":
         return await _platform_target(env, session)
-    if kind == "subscription":
+    # what the gateway holds decides, not the stored kind alone: a subagent's switch in place onto an entry of the pool
+    # whose delivery the guest took before the daemon stopped keeps `entry:<name>` while `model_access` still names the
+    # former kind (`taken` had not run yet), and an unknown holder may hold such an entry (Review 2 of #2371, finding 1)
+    if kind == "subscription" or await _pool_evidence(env, session, await _installed_entry(env, session)):
         return await _subscription_target(env, session, wanted)
     return await owner_target(env, session, wanted)
 
@@ -249,34 +252,45 @@ async def _platform_target(env: SessionEnv, session: LocalSession) -> tuple[Stam
 async def _subscription_target(
     env: SessionEnv, session: LocalSession, wanted: Any
 ) -> tuple[Stamp, dict[str, Any] | None] | str | None:
-    """`target` of a session on a subscription without an order that names another access."""
+    """`target` of a session on a subscription, or holding an entry of the pool (`_pool_evidence`), without an order
+    that names another access."""
     # without an order the gateway keeps what it holds (ADR-818 section 7): the entry of the pool it holds - the
     # confirmed stamp's, else the holder the session's row keeps -, never one a binding names that an order made
     # before its delivery (`_ordered_entry`, `access.on_entry`): a binding proves no completed change
     installed = await _installed_entry(env, session)
-    # a restarted daemon has no pool yet: a shared entry the session holds or is bound to makes it (`_shared_held`)
-    pool = operator.ensure(env.context, held=await _shared_held(env, session, installed))
-    if installed == access.UNKNOWN_HOLDER:
+    evidence = await _pool_evidence(env, session, installed)
+    # a restarted daemon has no pool yet: an entry the session holds or may hold makes it (`operator.ensure`)
+    pool = operator.ensure(env.context, held=evidence)
+    if installed == access.UNKNOWN_HOLDER and evidence and pool is not None:
         name = await operator.bound(env.context, session.id)
         if name is not None:
             return await _unknown_bound(env, session, name)
-    elif installed is not None and pool is not None:
-        return await bound_target(env, session, installed)
+        # unbound before a delivery that never completed: the guest may still hold the entry its binding named
+        _line(env, f"pool_holder_unknown session_id={session.id}")
+        return HOLDER_UNKNOWN
+    if installed not in (None, access.UNKNOWN_HOLDER) and pool is not None:
+        return await bound_target(env, session, str(installed))
     return await owner_target(env, session, wanted)
 
 
-async def _shared_held(env: SessionEnv, session: LocalSession, installed: str | None) -> bool:
-    """The session holds a shared entry of the organization's pool by its persisted state - the installed entry
-    (`_installed_entry`), or for an unknown holder the binding the store keeps (`operator.stored_binding`) -, so a
-    daemon restarted without a pool and without token files makes one for the complete list of the desired state,
-    also an empty one (`operator.ensure`): the list is evaluated against that entry - an ended release withdraws it,
-    an unknown holder bound to it is withdrawn -, never skipped (Review 2 of #2371, finding 1). False for a session
-    that never held such an entry."""
-    if env.context is None or operator.pool_for(env.context) is not None:
-        return False  # no daemon, or the pool exists already
-    if installed == access.UNKNOWN_HOLDER:
-        installed = await operator.stored_binding(env.context, session.id)
-    return installed is not None and installed.startswith(orders.SHARED_PREFIX)
+async def _pool_evidence(env: SessionEnv, session: LocalSession, installed: str | None) -> bool:
+    """The gateway of `session` holds, or may hold, an entry of the organization's pool by the persisted state: the
+    installed entry (`_installed_entry`), or for an unknown holder a binding the store keeps
+    (`operator.stored_binding`) or the session's origin on the pool (`operator.used_pool`: an order that moved it off
+    the pool unbound it and cleared its holder before a delivery that never completed). Then a daemon restarted without
+    a pool and without token files makes one for the complete list of the desired state, also an empty one
+    (`operator.ensure`), and the list is evaluated against that entry - an ended release withdraws it, an unknown holder
+    is withdrawn -, never skipped (Review 2 of #2371). False for a session that never held such an entry, and for an
+    unknown holder where no pool exists and none can be made (no device identity)."""
+    if env.context is None or installed is None:
+        return False
+    if installed != access.UNKNOWN_HOLDER:
+        return True
+    if operator.pool_for(env.context) is None and getattr(env.context, "identity", None) is None:
+        return False
+    if await operator.stored_binding(env.context, session.id) is not None:
+        return True
+    return await operator.used_pool(env.context, session.id)
 
 
 async def _unknown_bound(env: SessionEnv, session: LocalSession, name: str) -> str | None:
@@ -435,12 +449,12 @@ async def _waiting(env: SessionEnv, session: LocalSession, order: orders.Order) 
     order may have replaced before a delivery that did not complete (Review 2 of #2349, finding 3) - gets the test of an
     ended release (`ENDED`); a holder that is not known on a device with a pool is withdrawn (`HOLDER_UNKNOWN`), since
     the guest may hold an entry no check reaches; else the gateway keeps what it holds (`KEEP`). A restarted daemon
-    without a pool makes one when the session holds or is bound to a shared entry (`_shared_held`); a session that
-    never held one on a device without a pool keeps what it holds."""
+    without a pool makes one when the session holds or may hold an entry of the pool (`_pool_evidence`); a session
+    that never held one on a device without a pool keeps what it holds."""
     if env.context is None:
         return KEEP
     installed = await _installed_entry(env, session)
-    if operator.ensure(env.context, held=await _shared_held(env, session, installed)) is None:
+    if operator.ensure(env.context, held=await _pool_evidence(env, session, installed)) is None:
         return KEEP
     if installed == access.UNKNOWN_HOLDER:
         _line(env, f"bound_holder_unknown session_id={session.id} seq={order.seq}")
@@ -910,6 +924,7 @@ async def refresh(env: SessionEnv, session: LocalSession) -> None:
 UNDELIVERED = "credential_undelivered"
 """The cause of a withdrawal after a change of owner or record whose delivery the guest refused or did not confirm
 (`_renew`)."""
+
 
 def changes_holder(known: Stamp | None, stamp: Stamp) -> bool:
     """`stamp` names another holder than the provisioning the gateway holds (`known`): another entry of the

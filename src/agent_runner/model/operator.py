@@ -469,13 +469,23 @@ async def bound(context: Any, session_id: str, conn: Any = None) -> str | None:
 
 async def stored_binding(context: Any, session_id: str) -> str | None:
     """The entry the store binds `session_id` to (`runner.operator_binding`), read without a pool: after a restart
-    no pool may exist yet whose bindings `bound` reads (`gateways._shared_held`)."""
+    no pool may exist yet whose bindings `bound` reads (`gateways._pool_evidence`)."""
     async with store_session(context.pool) as conn:
         cursor = await conn.execute(
             "SELECT file_name FROM runner.operator_binding WHERE session_id = %s", (session_id,)
         )
         row = await cursor.fetchone()
     return None if row is None else str(row[0])
+
+
+async def used_pool(context: Any, session_id: str) -> bool:
+    """The session was bound to an entry of the pool once (`runner.operator_origin`, written by `bind` and kept by
+    `unbind`): durable evidence that its guest may still hold such an entry when an order that moved it off the pool
+    unbound it and cleared its holder before a delivery that never completed (`gateways._pool_evidence`)."""
+    async with store_session(context.pool) as conn:
+        cursor = await conn.execute("SELECT 1 FROM runner.operator_origin WHERE session_id = %s", (session_id,))
+        row = await cursor.fetchone()
+    return row is not None
 
 
 async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
@@ -575,7 +585,7 @@ def _desired(context: Any) -> Mapping[str, Any] | None:
 def ensure(context: Any, *, held: bool = False) -> Pool | None:
     """The pool of the daemon; one without the directory is made once the desired state lists a shared
     subscription (module docstring), or - `held`: a session of this device holds or is bound to a shared entry by
-    its persisted state (`gateways._shared_held`) - once the desired state has the complete list, also an empty one,
+    its persisted state (`gateways._pool_evidence`) - once the desired state has the complete list, also an empty one,
     so a daemon restarted after the list dropped that entry evaluates the list against what the session holds
     (Review 2 of #2371, finding 1)."""
     found = pool_for(context)

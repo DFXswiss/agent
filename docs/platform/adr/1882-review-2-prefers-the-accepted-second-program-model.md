@@ -313,7 +313,8 @@ It must work in production as it is now, without the relay.
    Without an order the renewal renews only the entry installed or kept on the row (`gateways._installed_entry`), and the pool's refresh opens the shared record a row keeps as its holder whatever the binding says (`operator.refresh_shared`, Review 2 of #2349).
    A bound session without an order whose holder is unknown is withdrawn: for an ended release or a revoked approval of the bound entry with that cause, otherwise as `holder_unknown`, since the guest may still hold an entry an earlier binding named.
    A subagent whose order waits tests the entry its gateway holds, never the binding, and is withdrawn as `holder_unknown` when that holder is unknown on a device with a pool (`gateways._waiting`).
-   A daemon restarted without a pool makes one for the complete list, also an empty one, when a session holds or is bound to a shared entry by its persisted state, so an ended release is still seen (`gateways._shared_held`, Review 2 of #2371).
+   A daemon restarted without a pool makes one for the complete list, also an empty one, when a session holds or is bound to a shared entry by its persisted state, so an ended release is still seen (`gateways._pool_evidence`, Review 2 of #2371).
+   A row that holds an entry of the pool is renewed as such whatever its stored kind says, and a session of unknown holder that was bound to the pool once (`operator.used_pool`) is withdrawn as `holder_unknown`, since an interrupted move off the pool may have left the entry with the guest.
    A start's or resume's proposal lives only for its attempt and is gone on every exit, also a retry or a cancellation (`access.attempt`).
    A purge withdraws a matching or unknown holder despite a binding.
    A withdrawal or purge that waited for the session's lock reads the session's row again under it, so it reaches the VM a resume moved the session to (`gateways._current`).

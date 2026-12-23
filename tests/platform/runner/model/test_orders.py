@@ -1168,6 +1168,7 @@ def test_a_lost_credential_keeps_the_last_holder_and_a_refused_change_after_it_w
     holds now (it is reported more than once, and an old record may be handled after a later delivery), so the
     reprovisioning keeps the holder the session's row names (`entry:a`). Failed deliveries of that holder keep the
     session; a failed delivery of another holder (`b`) withdraws, as a renewal's does (`gateways._undelivered`)."""
+
     async def body(found: FKit) -> None:
         env = found.kit.session_env
         sid = await started(found, 1, on_file("a"))
@@ -1256,6 +1257,7 @@ def test_a_failure_after_the_guests_hand_off_keeps_the_holder_it_may_have_taken(
     not take it (`guestlink.errors.credential_not_taken`). The guest holds nothing (a withdrawal it took, after a
     restart of the daemon); the delivery of `a` ends in a server error after the hand-off: `a` stays the kept holder,
     and a refused delivery of `b` after it withdraws - before, the error put back "nothing" and `a` stayed live."""
+
     async def body(found: FKit) -> None:
         sid = await started(found, 1, on_file("a"))
         async with found.env.pool.connection() as conn:
@@ -1301,6 +1303,7 @@ def test_a_delivery_whose_answer_was_lost_counts_as_taken(store_dsn: str, tmp_pa
     its answer is lost (`GuestUnreachable`). The holder the session's row keeps stays `a` (the guest may hold it), so
     after a restart, a refused delivery of entry `b` is another holder and the access is withdrawn - the credential of
     `a` is never left live."""
+
     async def body(found: FKit) -> None:
         env = found.kit.session_env
         sid = await started(found, 1, on_file("a"))
@@ -1329,6 +1332,7 @@ def test_an_undelivered_change_whose_withdrawal_is_not_confirmed_fails_the_sessi
     """Over the real store: the gateway holds entry `a`, the order names entry `b`, and the guest refuses every
     credential - the change of holder is not delivered (`UNDELIVERED`), and the withdrawal is not confirmed either. The
     session is never paused (its guest may still hold `a`): it ends `failed` and its guest is stopped."""
+
     async def body(found: FKit) -> None:
         sid = await started(found, 1, on_file("a"))
         found.guest.fail["put_credential"] = GuestRefused("put_credential", 409, "credential_refused")
@@ -1474,6 +1478,7 @@ def test_a_subagents_switch_of_kind_in_place_that_is_not_confirmed_is_purged_on_
     only the kind changes. The guest's answer is lost: it may hold either kind. The row keeps the holder with no known
     kind (`access.before_delivery`), the stamp of the former kind is dropped, and a purge of either kind of the owner's
     records withdraws it - before, the stamp of `subscription` stayed and a purge of the API key passed it by."""
+
     async def body(found: FKit) -> None:
         owner = desired().owner_id
         store_record(found.env, "anthropic_api_key", api_key_body())
@@ -2133,6 +2138,45 @@ def test_a_subagent_is_moved_between_the_kinds_of_one_upstream_in_place(store_ds
         ]
         assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(other)
         assert (await found.stored(other)).model_access == "subscription"
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_entry_taken_in_place_before_the_stored_kind_followed_is_renewed_as_an_entry_after_a_restart(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2371 at 1b197332, finding 1, over the real store: a subagent on its owner's API key is ordered onto
+    entry `b` of the organization's pool in place (`gateways._other_kind`); the guest took it and its row keeps
+    `entry:b`, but the daemon stopped before `taken` wrote the new kind, so `model_access` still says `api_key`. After
+    the restart, without an order, the renewal follows what the gateway holds, not the stale kind: the approval of the
+    pool for the organization was revoked, so the access is withdrawn and the API key is never delivered. Red before:
+    the stale kind sent the renewal to `owner_target`, which put the API key in place of `b` without an order."""
+
+    async def body(found: FKit) -> None:
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        parent = await started(found, 1, on_file("a"))
+        child = await started(found, 2, order(1, "api_key"), depth=1, parent_session_id=parent)
+        found.set_desired(obeying(listed(2, on_file("b", 2), depth=1, parent_session_id=parent)))
+
+        async def stopped(*_args: Any, **_kw: Any) -> Any:
+            raise asyncio.CancelledError  # the daemon stops between the delivery and the row's new kind
+
+        monkeypatch.setattr(gateways, "taken", stopped)
+        with pytest.raises(asyncio.CancelledError):
+            await renew(found, child)
+        monkeypatch.undo()
+        assert (await held_holder(found, child), await held_kind(found, child)) == ("entry:b", "subscription")
+        assert (await found.stored(child)).model_access == "api_key"
+        restart(found)
+        found.pool.orgs = frozenset()
+        found.set_desired(
+            state(listed(1, None), listed(2, None, depth=1, parent_session_id=parent), subscriptions=OLD_HUB)
+        )
+        delivered = len(found.credentials())
+        await renew(found, child)
+        assert [secret(body) for sid, body in found.credentials()[delivered:] if sid == child] == ["withdrawn"]
+        assert f"operator_access_revoked session_id={child}" in found.log()
+        assert child in access.provisions(found.context).withdrawn
 
     case(store_dsn, tmp_path, body)
 
