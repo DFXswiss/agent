@@ -3318,12 +3318,13 @@ reused element of the web client a file of the package imports it and uses it be
   `loadWorkNames` and `loadResolutionNames` (`web/src/core/work/names.ts:125`, `:186`), the shared pull `pullOnce` (`web/src/core/tasks/pull.ts:91`) of `PROFILE_KINDS` (`web/src/core/tasks/directory.ts:27`),
   and the verified log `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`)
   - For: whether the names a query reads are read (`useNamesRead`), each read shared with the query field, no read of its own
-- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:189`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:85`, `:96`)
+- Reused: the search of WM-18, `SearchBox` with its listbox, status and `LiveRegion` (`web/src/ui/work/HeaderWork.tsx:191`, `web/src/ui/a11y/LiveRegion.tsx:14`), `overviewSearchPath` and `optionsForm` (`web/src/core/work/search.ts:85`, `:96`)
   - For: the option of a query, the refusal in the status and its announcement, the title search of a refused or an unmarked query, the first option of an unmarked one
 - Changed: `SearchText` and `classifySearch` (`web/src/core/work/search.ts:32`, `:71`): the fifth kind `query`, with `marked`; a key, a number and a title keep their search
 - Added: `queryMarked` with `MARK_WORDS` (`web/src/core/work/search.ts:56`, `:49`), `overviewQueryPath` (`web/src/core/work/search.ts:90`)
-- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:120`, `:111`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:160`, `:145`), mounted only while the text is a query the parser takes, so the names are read for a query alone
-- Added: the texts `search.query`, `search.query-refused` and `search.query-unread` of the area `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
+- Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:122`, `:112`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:162`, `:147`), mounted only while the text is a query the parser takes, so the names are read for a query alone
+- Added: the texts `search.query`, `search.query-refused`, `search.query-unread` and `search.query-unverified` of the area
+  `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
 
 ## 14. Open decisions of the owner
 
