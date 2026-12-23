@@ -68,7 +68,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audits
 
 Connection = psycopg.Connection[Any]
 SAME = "pr.same"
@@ -102,6 +102,34 @@ _SERIALIZE = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s, 0))"
 def serialize(connection: Connection, wg_id: UUID) -> None:
     """The workgroup's lock of the writers of marks (module docstring, "Lock order", step 1), held to the commit."""
     connection.execute(_SERIALIZE, (f"pr_link_same:{wg_id}",))
+
+
+_SET_MARKS = (
+    "UPDATE hub.pr_link l SET same_epoch = u.same_epoch, same_tag = u.same_tag"
+    " FROM unnest(%s::int[], %s::text[], %s::int[], %s::text[]) AS u(epoch, tag, same_epoch, same_tag)"
+    " WHERE l.wg_id = %s AND l.epoch = u.epoch AND l.tag = u.tag"
+)
+"""The marks of several links the transaction holds, in one statement (ADR-1191: a group of 65 links is one update, not
+65, so a writer holds the workgroup's lock for a short time)."""
+
+
+def _set_marks(
+    connection: Connection, wg_id: UUID, marks: Sequence[tuple[tuple[int, str], tuple[int, str] | None]]
+) -> None:
+    """Set the mark of each link `key` to `target` (None: unmarked) in one statement; nothing for no marks. Every link
+    is one the transaction holds locked already, so the order of the rows the statement updates takes no new lock."""
+    if not marks:
+        return
+    connection.execute(
+        _SET_MARKS,
+        (
+            [key[0] for key, _target in marks],
+            [key[1] for key, _target in marks],
+            [None if target is None else target[0] for _key, target in marks],
+            [None if target is None else target[1] for _key, target in marks],
+            wg_id,
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -202,11 +230,8 @@ def marked(connection: Connection, wg_id: UUID, places: Sequence[tuple[int, str]
         current = None if row[5] is None else (int(row[4]), str(row[5]))
         if current == target:
             continue
-        connection.execute(
-            "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
-            (None if target is None else target[0], None if target is None else target[1], wg_id, *key),
-        )
         changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=target))
+    _set_marks(connection, wg_id, [((change.epoch, change.tag), change.same) for change in changes])
     return Recorded(changes, root, held, before)
 
 
@@ -271,11 +296,8 @@ def settle(connection: Connection, wg_id: UUID, keys: frozenset[tuple[int, str]]
         target = None if key == root else root
         if (None if row[5] is None else (int(row[4]), str(row[5]))) == target:
             continue
-        connection.execute(
-            "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
-            (None if target is None else target[0], None if target is None else target[1], wg_id, *key),
-        )
         changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=target))
+    _set_marks(connection, wg_id, [((change.epoch, change.tag), change.same) for change in changes])
     return changes
 
 
@@ -322,11 +344,8 @@ def detach(connection: Connection, wg_id: UUID, rows: Sequence[tuple[Any, ...]])
     for row in rows:
         key = (int(row[0]), str(row[1]))
         target = None if key == heir else heir
-        connection.execute(
-            "UPDATE hub.pr_link SET same_epoch = %s, same_tag = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
-            (None if target is None else target[0], None if target is None else target[1], wg_id, *key),
-        )
         changes.append(Change(epoch=key[0], tag=key[1], task_id=row[2], same=target))
+    _set_marks(connection, wg_id, [((change.epoch, change.tag), change.same) for change in changes])
     return changes
 
 
@@ -348,10 +367,13 @@ class Actor:
 
 def audit(connection: Connection, wg_id: UUID, actor: Actor, changes: Sequence[Change], *, now: datetime) -> None:
     """One audit row `pr.same {epoch, same_epoch, same_tag}` per changed link, its task and its tag the target
-    (contracts/audit/pr.same.json)."""
-    for change in changes:
-        append_audit(
-            connection,
+    (contracts/audit/pr.same.json), appended in one statement (`append_audits`); nothing, and no audit lock, without a
+    change."""
+    if not changes:
+        return
+    append_audits(
+        connection,
+        [
             AuditRow(
                 at=now,
                 actor_kind=actor.kind,
@@ -370,8 +392,10 @@ def audit(connection: Connection, wg_id: UUID, actor: Actor, changes: Sequence[C
                     "same_epoch": None if change.same is None else change.same[0],
                     "same_tag": None if change.same is None else change.same[1],
                 },
-            ),
-        )
+            )
+            for change in changes
+        ],
+    )
 
 
 def mark(connection: Connection, wg_id: UUID, actor: Actor, places: Sequence[tuple[int, str]], *, now: datetime) -> int:

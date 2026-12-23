@@ -14,10 +14,14 @@ with and without `aliases`, `POST /v1/device/pr-involvement` with `aliases`, and
 under each of `EPOCHS` key epochs (a request names its own tag and at most `same.ALIASES_MAX` others): a registration
 that marks the group, one that changes nothing, one that replaces a person's link that was the group's counted link,
 the unlink of a counted link with the others marked with it, and a link alone. Each call gets a group of its own,
-prepared before the test's call (`writes`), and each figure names the slowest statement the hub recorded for it.
+prepared before the test's call (`writes`), and each figure names the slowest statement the hub recorded for it. Each
+of the three routes is measured as well while another call of the workgroup holds the lock (`contended`): a device's
+link with `aliases` that marks a group of 65, the longest holder, runs in a second thread, and the measured call is sent
+once the holder holds the lock, so it waits for it (`same.serialize`, counted by ADR-1191 section 2). The writes count
+every measured call (`every`), and the member's route asserts its slowest statement too.
 
-The seed, its marks, the second key epoch, the links the routes name and the operations of the involvement rows are
-written by the fixtures `marked`, `pending` and `writes` before the test's call, as marked fixture setup
+The seed, its marks, the second key epoch, the links the routes name and the copies of the involvement rows'
+operation are written by the fixtures `marked`, `pending` and `writes` before the test's call, as marked fixture setup
 (`tests/platform/hub/statement_budget.py`): the test's own bulk SQL, reported with the test when it is slow, not hub
 work. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -26,6 +30,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import itertools
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -44,7 +50,6 @@ from tests.platform.hub.contexts.test_pr_stale_people_timing import (
     BUDGET_MS,
     OLD,
     OPEN,
-    ROUNDS,
     RUNS,
     SEEDED,
     TAG,
@@ -155,17 +160,47 @@ def test_naming_the_tags_of_one_pull_request_answers_within_100_ms(
         assert response.status_code == 200, response.text
         changed.append(response.json()["changed"])
 
-    took = measured(name)
+    with recorded() as figures:
+        took = measured(name)
     report("POST pr-links/same", took)
+    longest = slowest(figures, "POST")
+    print(f"POST pr-links/same: slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
     assert set(changed) == {0, 1}
     assert took[-1] <= BUDGET_MS, f"POST pr-links/same took up to {took[-1]:.1f} ms"
+    assert longest.largest * 1000 <= BUDGET_MS, f"a statement of POST pr-links/same over the bound: {longest}"
 
 
 EPOCHS = 1 + same.ALIASES_MAX
 """Key epochs of the largest group of links of one pull request a request names: its own tag and `ALIASES_MAX` others
 (one link per epoch, since a pull request has one tag under each key)."""
-CALLS = ROUNDS * (WARMUP + RUNS)
-"""Calls `measured` makes at most: each call that changes something gets a group of its own."""
+CALLS = WARMUP + RUNS
+"""Calls `every` makes: each call that changes something gets a group of its own."""
+CONTENDED = 20
+"""Calls of each route measured while another call of the workgroup holds the lock of `same` (`contended`)."""
+WAITED = ("wait_mark", "wait_involve", "wait_unlink")
+"""The cases of the calls that wait for the lock, one per route."""
+_LOCKED = (
+    "SELECT 1 FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND granted AND objsubid = 1"
+    " AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(%s, 0)"
+)
+"""The workgroup's lock of `same` (`same.serialize`) is held by a transaction."""
+SERIALIZE = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended("
+"""The start of the statement of `same.serialize`, as the hub's figures name its shape."""
+
+
+def every(call: Callable[[], None]) -> list[float]:
+    """`WARMUP` calls, then `RUNS` measured calls in one round, sorted: every measured call counts, so no later round
+    replaces a call over the bound (unlike `measured`)."""
+    for _ in range(WARMUP):
+        call()
+    took = []
+    for _ in range(RUNS):
+        start = time.perf_counter()
+        call()
+        took.append((time.perf_counter() - start) * 1000)
+    return sorted(took)
+
+
 LINK_KEYS = {
     epoch: context.pr_link_key(WK if epoch == 1 else hashlib.sha256(f"epoch {epoch}".encode()).digest())
     for epoch in range(1, EPOCHS + 1)
@@ -227,7 +262,8 @@ def writes(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, mar
         rows.append((epoch, pull_tag(epoch, number), task, session, None if session else scene.writer.id, age, *mark))
 
     def calls(case: str) -> list[Call]:
-        made = [Call(*ops.session(), next(NUMBERS)) for _ in range(CALLS)]
+        count = CONTENDED * len(WAITED) if case == "hold" else CONTENDED if case in WAITED else CALLS
+        made = [Call(*ops.session(), next(NUMBERS)) for _ in range(count)]
         found.cases[case] = made
         return made
 
@@ -240,8 +276,9 @@ def writes(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, mar
             EPOCHS,
         )
         # a pull request whose links under every other epoch an older runner stored unmarked, the links of a session
-        # of another task: a device's link and an involvement row name them all (`aliases`)
-        for case in ("mark", "involve"):
+        # of another task: a device's link and an involvement row name them all (`aliases`); `hold` are the calls that
+        # hold the workgroup's lock while a call of `WAITED` waits for it (`contended`)
+        for case in ("mark", "involve", "hold", "wait_mark", "wait_involve"):
             for call in calls(case):
                 older, other = ops.session()
                 for epoch in range(1, EPOCHS):
@@ -257,17 +294,20 @@ def writes(checkpoints: Checkpoints, migrated_db: HubDatabase, fleet: Fleet, mar
         # a pull request nothing links yet
         calls("plain")
         # a person's counted link with the links of every other epoch marked with it, and a person's link alone
-        for call in calls("unlink"):
-            link(1, call.number, call.task, session=None, age=(EPOCHS + 1) * 3600)
-            for epoch in range(2, EPOCHS + 1):
-                link(epoch, call.number, call.task, session=call.session, age=(EPOCHS - epoch) * 3600, root=1)
+        for case in ("unlink", "wait_unlink"):
+            for call in calls(case):
+                link(1, call.number, call.task, session=None, age=(EPOCHS + 1) * 3600)
+                for epoch in range(2, EPOCHS + 1):
+                    link(epoch, call.number, call.task, session=call.session, age=(EPOCHS - epoch) * 3600, root=1)
         for call in calls("unlink_single"):
             link(1, call.number, call.task, session=None, age=3600)
         desk.execute(_ROWS, scene.wg, BODY, hub.clock(), *(list(column) for column in zip(*rows, strict=True)))
-        # the succeeded `github.merge_base` of each involvement row's session: copies of one its first session decided
-        involve = found.cases["involve"]
-        model, _answer = ops.decide(involve[0].session, "github.merge_base")
-        ops.finish(model)
+    # the succeeded `github.merge_base` of each involvement row's session: copies of one operation a session decided
+    # through the hub's routes (requests, so outside the marker of fixture setup)
+    involve = found.cases["involve"] + found.cases["wait_involve"]
+    model, _answer = ops.decide(involve[0].session, "github.merge_base")
+    ops.finish(model)
+    with statement_budget.fixture_setup("writes"):
         for call in involve:
             call.operation = str(uuid7())
         desk.execute(
@@ -298,7 +338,9 @@ def recorded() -> Iterator[timing.Timings]:
 def test_the_writes_of_a_pull_requests_links_answer_within_100_ms(checkpoints: Checkpoints, writes: Writes) -> None:
     """ADR-1191 section 6: the three routes whose writes mark, re-root or lock the links of a pull request (module
     docstring), each case on the largest group of links one request names, every call within the bound, and the slowest
-    statement the hub recorded for each case within it as well."""
+    statement the hub recorded for each case within it as well; then each route once more while a call on the largest
+    group holds the workgroup's lock (`contended`), the waiting call, the holding call, the wait for the lock and the
+    slowest statement within the bound."""
     sender = Sender(checkpoints, writes)
     cases: list[tuple[str, str, Callable[[], None]]] = [
         ("POST /v1/device/pr-links with aliases, marks a group", "POST", sender.mark),
@@ -315,16 +357,53 @@ def test_the_writes_of_a_pull_requests_links_answer_within_100_ms(checkpoints: C
     over: list[str] = []
     for name, method, call in cases:
         with recorded() as figures:
-            took = measured(call)
-        statements = [kept for kept in figures.snapshot().statements if kept.owner.startswith(f"{method} ")]
-        assert statements, [kept.owner for kept in figures.snapshot().statements]
-        longest = max(statements, key=lambda kept: kept.largest)
+            took = every(call)
+        longest = slowest(figures, method)
         report(name, took)
         print(f"{name}: slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
         if took[-1] > BUDGET_MS or longest.largest * 1000 > BUDGET_MS:
             over.append(f"{name}: a call up to {took[-1]:.1f} ms, a statement {longest.largest * 1000:.1f} ms")
+    # the call of each route that waits for the workgroup's lock while a call on the largest group holds it
+    for name, case, owner in (
+        ("POST /v1/device/pr-links with aliases, marks a group, waiting", "wait_mark", "/v1/device/pr-links"),
+        (
+            "POST /v1/device/pr-involvement with aliases, marks a group, waiting",
+            "wait_involve",
+            "/v1/device/pr-involvement",
+        ),
+        ("DELETE .../pr-links/{epoch}/{tag} of a counted link with marked links, waiting", "wait_unlink", "DELETE "),
+    ):
+        with recorded() as figures:
+            waited, held, overlapped = contended(checkpoints, sender, case)
+        statements = [kept for kept in figures.snapshot().statements if owner in kept.owner]
+        longest = max(statements, key=lambda kept: kept.largest)
+        lock = max(
+            (kept for kept in statements if kept.shape.text.startswith(SERIALIZE)), key=lambda kept: kept.largest
+        )
+        report(name, waited)
+        report(f"{name}: the holding calls", held)
+        print(
+            f"{name}: {overlapped} of {CONTENDED} sent while the holder held the lock; the wait for the lock up to"
+            f" {lock.largest * 1000:.1f} ms; slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})"
+        )
+        assert overlapped == CONTENDED, f"{name}: only {overlapped} of {CONTENDED} calls waited for the lock"
+        if max(waited[-1], held[-1]) > BUDGET_MS or max(longest.largest, lock.largest) * 1000 > BUDGET_MS:
+            over.append(
+                f"{name}: a waiting call up to {waited[-1]:.1f} ms, a holding call up to {held[-1]:.1f} ms,"
+                f" a statement {longest.largest * 1000:.1f} ms, the lock {lock.largest * 1000:.1f} ms"
+            )
     # the marks the calls left: the first group of each case has one counted link, the oldest that is left
-    for case, epoch in (("mark", 1), ("replace", 1), ("replace_plain", 1), ("involve", 1), ("unlink", 2)):
+    for case, epoch in (
+        ("mark", 1),
+        ("replace", 1),
+        ("replace_plain", 1),
+        ("involve", 1),
+        ("unlink", 2),
+        ("hold", 1),
+        ("wait_mark", 1),
+        ("wait_involve", 1),
+        ("wait_unlink", 2),
+    ):
         number = writes.cases[case][0].number
         counted = checkpoints.outbox.desk.rows(
             "SELECT epoch FROM hub.pr_link WHERE wg_id = %s AND tag = ANY(%s) AND same_tag IS NULL",
@@ -335,23 +414,69 @@ def test_the_writes_of_a_pull_requests_links_answer_within_100_ms(checkpoints: C
     assert not over, over
 
 
+def slowest(figures: timing.Timings, method: str) -> timing.StatementFigures:
+    """The statement with the longest single run of the requests of `method` in the hub's figures."""
+    statements = [kept for kept in figures.snapshot().statements if kept.owner.startswith(f"{method} ")]
+    assert statements, [kept.owner for kept in figures.snapshot().statements]
+    return max(statements, key=lambda kept: kept.largest)
+
+
+def contended(checkpoints: Checkpoints, sender: Sender, case: str) -> tuple[list[float], list[float], int]:
+    """`CONTENDED` calls of `case`, each sent while a call on the largest group (`Sender.hold`, a device's link with
+    `aliases` that marks 65 links, the longest holder of the lock) holds the workgroup's lock of `same` in another
+    thread: the waiting calls' and the holding calls' milliseconds, sorted, and how many waiting calls were sent while
+    the holder held the lock and had not answered (each of them waits for the lock, `same.serialize`)."""
+    desk, key = checkpoints.outbox.desk, f"pr_link_same:{checkpoints.scene.wg}"
+    waited: list[float] = []
+    held: list[float] = []
+    overlapped = 0
+
+    def hold(failed: list[BaseException], done: threading.Event) -> None:
+        start = time.perf_counter()
+        try:
+            sender.hold()
+        except BaseException as error:  # asserted in the test's thread below
+            failed.append(error)
+        finally:
+            held.append((time.perf_counter() - start) * 1000)
+            done.set()
+
+    for _ in range(CONTENDED):
+        failed: list[BaseException] = []
+        done = threading.Event()
+        thread = threading.Thread(target=hold, args=(failed, done), name="pr-link-same-holder")
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not done.is_set() and not desk.rows(_LOCKED, key):
+            assert time.monotonic() < deadline, "the holding call never took the workgroup's lock"
+        overlapped += not done.is_set()
+        start = time.perf_counter()
+        getattr(sender, case)()
+        waited.append((time.perf_counter() - start) * 1000)
+        thread.join()
+        assert not failed, failed
+    return sorted(waited), sorted(held), overlapped
+
+
 class Sender:
     """The calls of `test_the_writes_of_a_pull_requests_links_answer_within_100_ms`, each on the next prepared call of
     its case (`writes`); a call that changes nothing repeats the last call of the case before it."""
 
     def __init__(self, checkpoints: Checkpoints, writes: Writes) -> None:
         self.device = writes.ops.fleet.client(writes.ops.device)
+        self.holding = writes.ops.fleet.client(writes.ops.device)  # the holder's own client, in its own thread
         self.browser = checkpoints.scene.writer.browser
         self.path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links"
         self.next = {case: iter(calls).__next__ for case, calls in writes.cases.items()}
         self.last: dict[str, Call] = {}
 
-    def _link(self, call: Call, *, aliases: bool, replayed: bool) -> None:
+    def _link(self, call: Call, *, aliases: bool, replayed: bool, holding: bool = False) -> None:
         body: dict[str, Any] = {"session_id": call.session, "epoch": EPOCHS, "tag": pull_tag(EPOCHS, call.number)}
         body["sealed"] = BODY
         if aliases:
             body["aliases"] = places(range(1, EPOCHS), call.number)
-        response = self.device.post("/v1/device/pr-links", json=body, extensions=NOT_CONTRACT)
+        client = self.holding if holding else self.device
+        response = client.post("/v1/device/pr-links", json=body, extensions=NOT_CONTRACT)
         assert response.status_code == 200, response.text
         assert response.json() == {"replayed": replayed}
 
@@ -404,3 +529,15 @@ class Sender:
 
     def unlink_single(self) -> None:
         self._unlink(self.next["unlink_single"]())
+
+    def hold(self) -> None:
+        self._link(self.next["hold"](), aliases=True, replayed=False, holding=True)
+
+    def wait_mark(self) -> None:
+        self._link(self.next["wait_mark"](), aliases=True, replayed=False)
+
+    def wait_involve(self) -> None:
+        self._involve(self.next["wait_involve"](), replayed=False)
+
+    def wait_unlink(self) -> None:
+        self._unlink(self.next["wait_unlink"]())
