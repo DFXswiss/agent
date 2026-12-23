@@ -39,7 +39,17 @@ import { useAppEnv } from '../../shell/context';
 import { COLOR_TEXT, IconOfCode, TypeIcon } from '../../work/TypeIcon';
 import { PRIMARY } from '../task/look';
 import { type ConfigPage, readView, useConfigNames, useConfigPage } from './hooks';
-import { INPUT, nameText, type Notice, NoticeLine, NotOpen, SECTION, SECTION_TITLE } from './parts';
+import {
+  INPUT,
+  NAME_LOCKED,
+  nameText,
+  type Notice,
+  NoticeLine,
+  NotOpen,
+  SECTION,
+  SECTION_TITLE,
+  writeCode,
+} from './parts';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/work';
 import '../../../core/i18n/lazy/workconfig';
@@ -176,7 +186,7 @@ function TypeDialog({
       }
       onSaved(checked ?? nameText(name, t, 'types'));
     } catch (error) {
-      setFailure({ code: requestErrorCode(error), rowStored });
+      setFailure({ code: writeCode(error), rowStored });
       setBusy(false);
     }
   };
@@ -308,9 +318,11 @@ function TypeDialog({
             data-testid="workconfig.type.failed"
             data-code={failure.code}
           >
-            {t(failure.rowStored ? 'workconfig.type.name-failed' : 'workconfig.type.failed', {
-              reason: reason(failure.code),
-            })}
+            {failure.code === NAME_LOCKED
+              ? t('workconfig.type.name-locked')
+              : t(failure.rowStored ? 'workconfig.type.name-failed' : 'workconfig.type.failed', {
+                  reason: reason(failure.code),
+                })}
           </p>
         )}
         <DialogActions>

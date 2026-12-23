@@ -44,6 +44,7 @@
   "type.saving": "Saving …",
   "type.failed": "The type could not be saved: {reason}",
   "type.name-failed": "The type is saved, but its name could not be stored: {reason}. Save again to store the name.",
+  "type.name-locked": "The name cannot be read in this browser, so it cannot be replaced here. Leave the field empty to keep the name and save the rest.",
   "type.saved": "{name} is saved.",
   "level.epic": "Epic level",
   "level.standard": "Standard level",
@@ -102,5 +103,6 @@
   "resolution.saving": "Saving …",
   "resolution.failed": "The resolution could not be saved: {reason}",
   "resolution.name-failed": "The resolution is saved, but its name could not be stored: {reason}. Save again to store the name.",
+  "resolution.name-locked": "The name cannot be read in this browser, so it cannot be replaced here.",
   "resolution.saved": "{name} is saved."
 }

@@ -44,6 +44,7 @@
   "type.saving": "Wird gespeichert …",
   "type.failed": "Der Typ konnte nicht gespeichert werden: {reason}",
   "type.name-failed": "Der Typ ist gespeichert, aber sein Name konnte nicht abgelegt werden: {reason}. Speichere erneut, um den Namen abzulegen.",
+  "type.name-locked": "Der Name lässt sich in diesem Browser nicht lesen und darum hier nicht ersetzen. Lass das Feld leer, um den Namen zu behalten und den Rest zu speichern.",
   "type.saved": "{name} ist gespeichert.",
   "level.epic": "Epic-Ebene",
   "level.standard": "Standard-Ebene",
@@ -102,5 +103,6 @@
   "resolution.saving": "Wird gespeichert …",
   "resolution.failed": "Die Lösung konnte nicht gespeichert werden: {reason}",
   "resolution.name-failed": "Die Lösung ist gespeichert, aber ihr Name konnte nicht abgelegt werden: {reason}. Speichere erneut, um den Namen abzulegen.",
+  "resolution.name-locked": "Der Name lässt sich in diesem Browser nicht lesen und darum hier nicht ersetzen.",
   "resolution.saved": "{name} ist gespeichert."
 }

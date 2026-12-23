@@ -40,7 +40,17 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { PRIMARY } from '../task/look';
 import { type ConfigPage, readView, useConfigNames, useConfigPage } from './hooks';
-import { INPUT, nameText, type Notice, NoticeLine, NotOpen, SECTION, SECTION_TITLE } from './parts';
+import {
+  INPUT,
+  NAME_LOCKED,
+  nameText,
+  type Notice,
+  NoticeLine,
+  NotOpen,
+  SECTION,
+  SECTION_TITLE,
+  writeCode,
+} from './parts';
 import '../../../core/i18n/lazy/workconfig';
 
 /** The landing page and its full list. */
@@ -138,7 +148,7 @@ function ResolutionDialog({
       onSaved(checked);
     } catch (error) {
       // a rename of a stored resolution only writes the name: its failure is the plain one
-      setFailure({ code: requestErrorCode(error), rowStored: stored && row === undefined });
+      setFailure({ code: writeCode(error), rowStored: stored && row === undefined });
       setBusy(false);
     }
   };
@@ -193,9 +203,11 @@ function ResolutionDialog({
             data-testid="workconfig.resolution.failed"
             data-code={failure.code}
           >
-            {t(failure.rowStored ? 'workconfig.resolution.name-failed' : 'workconfig.resolution.failed', {
-              reason: reason(failure.code),
-            })}
+            {failure.code === NAME_LOCKED
+              ? t('workconfig.resolution.name-locked')
+              : t(failure.rowStored ? 'workconfig.resolution.name-failed' : 'workconfig.resolution.failed', {
+                  reason: reason(failure.code),
+                })}
           </p>
         )}
         <DialogActions>

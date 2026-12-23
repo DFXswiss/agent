@@ -2,9 +2,20 @@
 // sees it, the line that says what an action did, and what a page shows to a reader who cannot open the organization's
 // configuration (invariant 16).
 import { useEffect, useRef } from 'react';
+import { requestErrorCode } from '../../../core/requests/client';
+import { SendError } from '../../../core/tasks/send';
 import type { ConfigName } from '../../../core/work/config';
 import { useI18n } from '../../i18n';
 import '../../../core/i18n/lazy/workconfig';
+
+/** The code of a failed save: the refusal of the sealed name's write (`SendError` of `changeOrgEvent`, among them
+ *  `locked` for a name this browser cannot open) or of a hub request. */
+export function writeCode(error: unknown): string {
+  return error instanceof SendError ? error.code : requestErrorCode(error);
+}
+
+/** The code `changeOrgEvent` refuses a name with that this browser cannot open: it cannot be replaced here. */
+export const NAME_LOCKED = 'locked';
 
 /** A field of a dialog (the capture form's look). */
 export const INPUT = 'min-h-11 w-full rounded border border-gray-300 px-2';
