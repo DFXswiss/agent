@@ -491,8 +491,8 @@ def test_a_pending_move_of_the_login_takes_no_place_of_the_further_subscriptions
 
 def test_a_login_has_at_most_one_outstanding_move(desk: Any) -> None:
     """A second job of the same program login while the first one's item is pending is `409 conflict` `duplicate`
-    (the first job is resumed with `--job`), also for a repeat with a new job ID; once the item is done, the way back is
-    a job of its own."""
+    naming the first job (`transfer_id`, which the person resumes with `--job`), also for a repeat with a new job ID;
+    once the item is done, the way back is a job of its own."""
     studio = Studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
@@ -501,7 +501,10 @@ def test_a_login_has_at_most_one_outstanding_move(desk: Any) -> None:
     for _ in range(2):
         body = {"id": uuid7(), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
         again = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
-        assert (again.status_code, again.json()) == (409, {"error": "conflict", "detail": {"reason": "duplicate"}})
+        assert (again.status_code, again.json()) == (
+            409,
+            {"error": "conflict", "detail": {"reason": "duplicate", "transfer_id": job}},
+        )
     assert studio.rows("SELECT count(*) FROM hub.subscription_transfer_item WHERE credential_id = %s", record_id) == [
         (1,)
     ]
@@ -509,11 +512,129 @@ def test_a_login_has_at_most_one_outstanding_move(desk: Any) -> None:
     assert _job(studio, admin, "to_user", record_id, f"back={job}")
 
 
-def test_two_concurrent_starts_of_the_same_login_reserve_it_once(desk: Any) -> None:
-    """The records of a start are locked before their owners are read (`orgowned._LOCK_RECORDS`): a second start of the
-    same login waits for the first one's transaction and then finds its pending item (`duplicate`)."""
+def _start(studio: Studio, person: Any, transfer_id: UUID, record_id: str, filter_text: str = "program") -> Any:
+    """`orgowned.start_transfer` of one record towards the organization, as the route calls it."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    def start(connection: Any) -> Any:
+        return orgowned.start_transfer(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(person.id),
+            transfer_id=transfer_id,
+            direction="to_org",
+            filter_text=filter_text,
+            subscriptions=[UUID(record_id)],
+            now=studio.hub.clock(),
+        )
+
+    return start
+
+
+def _concurrent(studio: Studio, first: Any, second: Any) -> Any:
+    """`second` runs in a transaction of its own while `first`'s transaction is open: it waits for it (a row lock or the
+    job's primary key), and its answer (or `HubError`) once `first` committed."""
     import threading  # noqa: PLC0415
 
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    pool, found = studio.hub.pool, []
+
+    def other() -> None:
+        with pool.connection() as connection, connection.transaction():
+            try:
+                found.append(second(connection))
+            except HubError as error:
+                found.append(error)
+
+    with pool.connection() as connection, connection.transaction():
+        first(connection)
+        waiting = threading.Thread(target=other)
+        waiting.start()
+        # it waits for the first transaction, which ends well within the statement budget of the wait
+        waiting.join(timeout=0.05)
+        assert waiting.is_alive()
+        assert found == []
+    waiting.join(timeout=10.0)
+    [result] = found
+    return result
+
+
+def test_two_concurrent_starts_of_the_same_login_reserve_it_once(desk: Any) -> None:
+    """The records of a start are locked before their owners are read (`orgowned._LOCK_RECORDS`): a second start of the
+    same login waits for the first one's transaction and then finds its pending item (`duplicate`, naming the job)."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    first = UUID(uuid7())
+    result = _concurrent(
+        studio, _start(studio, admin, first, record_id), _start(studio, admin, UUID(uuid7()), record_id)
+    )
+    assert isinstance(result, HubError)
+    assert (result.code, result.detail) == ("conflict", {"reason": "duplicate", "transfer_id": str(first)})
+
+
+def _further(studio: Studio, person: Any) -> str:
+    record_id = uuid7()
+    made = studio.desk.record(person, "claude_subscription", record_id=record_id, body={"kind": "oauth_login"})
+    stored = person.browser.put(f"/v1/subscriptions/{record_id}", json={"record": made, "expected_version": 0})
+    assert stored.status_code == 200, stored.text
+    return record_id
+
+
+def test_a_concurrent_identical_start_is_answered_with_the_stored_job(desk: Any) -> None:
+    """Review 2 of #2266: two identical starts under the same job ID at the same time (a client's retry): the second
+    one waits on the record's lock, finds the job the first one committed (`orgowned._repeat` after the lock) and is
+    answered with it - never `duplicate`, and the login is reserved once."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = UUID(uuid7())
+    result = _concurrent(studio, _start(studio, admin, job, record_id), _start(studio, admin, job, record_id))
+    assert isinstance(result, dict)
+    assert (result["transfer"]["id"], [item["state"] for item in result["items"]]) == (str(job), ["pending"])
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer_item WHERE credential_id = %s", record_id) == [
+        (1,)
+    ]
+    # and the same repeat afterwards, through the route: the stored job again
+    body = {"id": str(job), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
+    again = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (again.status_code, again.json()["transfer"]["id"]) == (200, str(job))
+
+
+@pytest.mark.parametrize("other", ["filter", "records"])
+def test_a_concurrent_other_start_under_the_same_id_is_an_id_conflict(desk: Any, other: str) -> None:
+    """Another body under the ID of a job that commits at the same time is `409 id_conflict`
+    (`03-api.md`): another filter of the same record waits on its lock and then compares the stored job; another record
+    takes no common lock, and the job's insert waits on the first one's ID (`ON CONFLICT`). The same refusal
+    afterwards: the comparison names the records too."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = UUID(uuid7())
+    if other == "filter":
+        second = _start(studio, admin, job, record_id, "program=again")
+    else:
+        second = _start(studio, admin, job, _further(studio, admin), "domain=example.com")
+    result = _concurrent(studio, _start(studio, admin, job, record_id), second)
+    assert isinstance(result, HubError)
+    assert result.code == "id_conflict"
+    later = {"id": str(job), "direction": "to_org", "filter": "program", "subscriptions": [_further(studio, admin)]}
+    refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=later)
+    assert (refused.status_code, refused.json()["error"]) == (409, "id_conflict")
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer WHERE id = %s", str(job)) == [(1,)]
+
+
+def test_a_start_names_each_record_once(desk: Any) -> None:
+    """A record named twice in `subscriptions` is `request_invalid` at `/subscriptions` before anything is read (the
+    request contract's `uniqueItems` refuses it at the route already; `start_transfer` itself refuses it too)."""
     from agent_hub.errors import HubError  # noqa: PLC0415
     from agent_hub.subscriptions import orgowned  # noqa: PLC0415
 
@@ -521,40 +642,123 @@ def test_two_concurrent_starts_of_the_same_login_reserve_it_once(desk: Any) -> N
     admin = studio.scene.admin
     _first_key(studio)
     record_id = UUID(_own(studio, admin))
-    pool, now = studio.hub.pool, studio.hub.clock()
-    found: list[Any] = []
-
-    def start(connection: Any) -> Any:
-        return orgowned.start_transfer(
+    with studio.hub.pool.connection() as connection, connection.transaction(), pytest.raises(HubError) as refused:
+        orgowned.start_transfer(
             connection,
             org=UUID(studio.org),
             user=UUID(admin.id),
             transfer_id=UUID(uuid7()),
             direction="to_org",
             filter_text="program",
-            subscriptions=[record_id],
-            now=now,
+            subscriptions=[record_id, record_id],
+            now=studio.hub.clock(),
         )
+    assert (refused.value.code, refused.value.detail) == ("request_invalid", {"pointers": ["/subscriptions"]})
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer") == [(0,)]
 
-    def second() -> None:
-        with pool.connection() as connection, connection.transaction():
-            try:
-                found.append(start(connection))
-            except HubError as error:
-                found.append(error)
 
-    with pool.connection() as connection, connection.transaction():
-        start(connection)
-        waiting = threading.Thread(target=second)
-        waiting.start()
-        # it waits on the locked record; the first transaction ends well within the statement budget of the wait
-        waiting.join(timeout=0.05)
-        assert waiting.is_alive()
-        assert found == []
-    waiting.join(timeout=10.0)
-    [result] = found
-    assert isinstance(result, HubError)
-    assert (result.code, result.detail) == ("conflict", {"reason": "duplicate"})
+def _demote(studio: Studio, person: Any, role: str = "member") -> None:
+    draft = studio.scene.draft
+    draft.add("role", studio.scene.admin, subject=person.id, role=role)
+    response = draft.post(studio.scene.admin)
+    assert response.status_code == 200, response.text
+
+
+def test_a_reservation_older_than_its_time_is_released_by_a_new_start(desk: Any) -> None:
+    """Review 2 of #2266: a pending item whose job was left (the tool stopped after the start and never printed the
+    job) reserves the login for `orgowned.RESERVATION_S` only: a new start afterwards ends it `failed` (`released`,
+    audited) and moves the login by its own job; the old job's write is refused (`transfer_item_moved`) - one record,
+    never two live copies."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    left = _job(studio, admin, "to_org", record_id)
+    studio.hub.clock.advance(orgowned.RESERVATION_S - 1)
+    body = {"id": uuid7(), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
+    early = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (early.status_code, early.json()["detail"]) == (409, {"reason": "duplicate", "transfer_id": left})
+    studio.hub.clock.advance(1)
+    fresh = _job(studio, admin, "to_org", record_id)
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{left}").json()
+    assert ([item["state"] for item in view["items"]], view["items"][0]["reason"]) == (["failed"], "released")
+    assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
+    moved = _record(studio, admin, version=2, record_id=record_id)
+    stale = _item(studio, admin, left, moved, 1)
+    assert (stale.status_code, stale.json()["detail"]) == (409, {"reason": "transfer_item_moved"})
+    assert _item(studio, admin, fresh, moved, 1).json() == {"state": "done", "version": 2}
+    assert _owner(studio, record_id) == [(studio.org, "org", True, 2)]
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+    released = [row for row in studio.audit("subscription.transfer_item") if "released" in str(row)]
+    assert len(released) == 1
+
+
+def test_a_starter_who_lost_the_admin_right_resumes_after_regaining_it(desk: Any) -> None:
+    """Review 2 of #2266: the person started the move as an admin and lost the right before the item's write. Nothing
+    of the job can be written then (`403`), and no new start either; the login stays the person's own. Once the
+    person is an admin again the pending job resumes - a new start names it (`duplicate` with its `transfer_id`) - and
+    moves the one record."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    record_id = _own(studio, second)
+    job = _job(studio, second, "to_org", record_id)
+    _demote(studio, second)
+    moved = _record(studio, second, version=2, record_id=record_id)
+    assert _item(studio, second, job, moved, 1).status_code in (403, 404)
+    body = {"id": uuid7(), "direction": "to_org", "filter": "program", "subscriptions": [record_id]}
+    assert second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body).status_code in (403, 404)
+    assert _owner(studio, record_id) == [(second.id, "user", True, 1)]
+    _demote(studio, second, "admin")
+    again = second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (again.status_code, again.json()["detail"]) == (409, {"reason": "duplicate", "transfer_id": job})
+    assert _item(studio, second, job, moved, 1).json() == {"state": "done", "version": 2}
+    assert _owner(studio, record_id) == [(studio.org, "org", True, 2)]
+
+
+def test_a_reservation_nobody_can_finish_is_released_by_a_new_start(desk: Any) -> None:
+    """A pending item whose job's starter is no admin of its organization any more (`rights.ORG_ADMIN`) can never be
+    written: the next start of the login releases it at once (`released`) and reserves the login for its own job. Here
+    the job's starter is a member that is no admin (the state after a demotion of the job's starter)."""
+    studio = Studio(desk)
+    scene = studio.scene
+    admin = scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    left = _job(studio, admin, "to_org", record_id)
+    studio.execute("UPDATE hub.subscription_transfer SET started_by = %s WHERE id = %s", scene.writer.id, left)
+    fresh = _job(studio, admin, "to_org", record_id)
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{left}").json()
+    assert [(item["state"], item["reason"]) for item in view["items"]] == [("failed", "released")]
+    assert _item(studio, admin, fresh, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+
+
+def test_an_item_of_a_record_that_is_gone_is_refused_as_moved(desk: Any) -> None:
+    """The record of a pending item was deleted (`DELETE /v1/subscriptions/{id}`): `orgowned._kind_of` reads it as a
+    further subscription, and its write is `409 conflict` `transfer_item_moved`; nothing is stored."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _further(studio, admin)
+    job = _job(studio, admin, "to_org", record_id, "domain=example.com")
+    assert admin.browser.delete(f"/v1/subscriptions/{record_id}").status_code == 200
+    made = studio.desk.record(
+        studio.org_actor,
+        "claude_subscription",
+        version=2,
+        epoch=1,
+        author=admin,
+        key=studio.org_key(1),
+        body={"kind": "oauth_login"},
+        record_id=record_id,
+    )
+    gone = _item(studio, admin, job, made, 1)
+    assert (gone.status_code, gone.json()) == (409, {"error": "conflict", "detail": {"reason": "transfer_item_moved"}})
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE id = %s", record_id) == [(0,)]
 
 
 def test_nobody_moves_another_persons_login(desk: Any) -> None:
@@ -569,3 +773,65 @@ def test_nobody_moves_another_persons_login(desk: Any) -> None:
     refused = second.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
     assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
     assert _owner(studio, record_id) == [(scene.admin.id, "user", True, 1)]
+
+
+def test_only_the_jobs_starter_writes_or_fails_its_items_and_each_once(desk: Any) -> None:
+    """The item's write and its failure take the record's lock first, then the job's and the item's
+    (`orgowned._LOCK_RECORDS`): another admin writes and fails nothing of the job (`403 forbidden`); an item the job
+    does not have is `404`; a record whose header names another ID or version is `400 request_invalid`
+    (`/record/header`); and a failure of an item that is no longer pending changes nothing and answers the item's
+    state (Review 2 of #2266: it answered `failed` for a moved item before, with no audit row)."""
+    studio = Studio(desk)
+    scene = studio.scene
+    admin = scene.admin
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    moved = _record(studio, admin, version=2, record_id=record_id)
+    base = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items"
+    assert _item(studio, second, job, moved, 1).json()["error"] == "forbidden"
+    failed = second.browser.put(f"{base}/{record_id}", json={"failed": "other"})
+    assert (failed.status_code, failed.json()["error"]) == (403, "forbidden")
+    stranger = admin.browser.put(f"{base}/{uuid7()}", json={"record": moved, "expected_version": 1})
+    assert (stranger.status_code, stranger.json()["error"]) == (404, "not_found")
+    skipped = _item(studio, admin, job, _record(studio, admin, version=3, record_id=record_id), 1)
+    assert (skipped.status_code, skipped.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/record/header"]}},
+    )
+    assert _item(studio, admin, job, moved, 1).json() == {"state": "done", "version": 2}
+    late = admin.browser.put(f"{base}/{record_id}", json={"failed": "late"})
+    assert (late.status_code, late.json()) == (200, {"state": "done"})  # it moved: the failure changes nothing
+    unknown = admin.browser.put(f"{base}/{uuid7()}", json={"failed": "late"})
+    assert (unknown.status_code, unknown.json()["error"]) == (404, "not_found")
+    for body in ({"record": moved}, {"failed": "x", "record": moved, "expected_version": 1}):
+        both = admin.browser.put(f"{base}/{record_id}", json=body)
+        assert (both.status_code, both.json()) == (
+            400,
+            {"error": "request_invalid", "detail": {"pointers": ["/record"]}},
+        )
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert ([item["state"] for item in view["items"]], view["transfer"]["failed"]) == (["done"], 0)
+    assert _owner(studio, record_id) == [(studio.org, "org", True, 2)]
+
+
+def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
+    """`orgowned._fail_pending` counts an item in its job only while it is pending: a second end of the same item
+    changes neither the item nor the job's count."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        now = studio.hub.clock()
+        assert orgowned._fail_pending(connection, UUID(job), UUID(record_id), orgowned.RELEASED, now) is True
+        assert orgowned._fail_pending(connection, UUID(job), UUID(record_id), "again", now) is False
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert ([(item["state"], item["reason"]) for item in view["items"]], view["transfer"]["failed"]) == (
+        [("failed", "released")],
+        1,
+    )

@@ -1647,6 +1647,10 @@
             "expected": {
               "$ref": "#/$defs/seq"
             },
+            "transfer_id": {
+              "$ref": "#/$defs/uuid",
+              "description": "conflict with reason duplicate of POST /v1/orgs/{org}/subscription-transfers: the job whose pending item holds the program login, which the caller resumes (ADR-1882 amendment of 2026-12-23)"
+            },
             "candidates_available": {
               "type": "boolean"
             },
@@ -1735,6 +1739,7 @@
                 "orchestrator",
                 "device_short",
                 "exists",
+                "transfer_item_moved",
                 "bot_in_use",
                 "record_outdated",
                 "revoked",

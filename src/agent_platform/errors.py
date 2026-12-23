@@ -259,7 +259,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The access token of this login became due for its renewal while the move ran, so its item stays pending in "
         "the job `transfer_id`: after `retry_after` go on with exactly that job, `agent-platform subscriptions "
         "transfer --org <org_id> --job <transfer_id>` (also on the way back); a new transfer of the same login is "
-        "refused while this one is pending."
+        "refused while this one is pending, for at most an hour."
+    ),
+    ("invalid_argument", "transfer_pending"): (
+        "This login is reserved by the pending item of an earlier transfer `transfer_id` that can still finish, so no "
+        "second one was started: go on with exactly that job, `agent-platform subscriptions transfer --org <org_id> "
+        "--job <transfer_id>` (`--back --job <transfer_id>` brings a moved login back). A new transfer releases the "
+        "item by itself once it is an hour old, its starter is no admin of its organization any more, or it moves the "
+        "login to another organization."
     ),
     ("invalid_argument", "program_missing"): (
         "You hold no own subscription login of the second agent program to move (`agent-platform credentials list`); "

@@ -206,25 +206,96 @@ _PENDING_FURTHER = (
 """The pending items of further subscriptions towards an owner (`start_transfer`'s bound): a pending item of a record of
 `PROGRAM_KINDS` is no further subscription and takes no place of the bound."""
 _LOCK_RECORDS = "SELECT id FROM hub.credential WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE"
-"""The records of a new job locked in ID order before their owners are read (`start_transfer`, one probe of the
-primary key per record): two starts of the same program login wait for one another, so only one of them reserves it
-(`_reserve_program`), and an item that moves the record meanwhile is committed before the owner is read."""
-_PENDING_ITEM = (
-    "SELECT 1 FROM hub.subscription_transfer_item WHERE credential_id = ANY(%s::uuid[]) AND state = 'pending' LIMIT 1"
+"""The records of a job locked in ID order, the first lock of every write of a job (`start_transfer`, `put_item`,
+`fail_item`; one probe of the primary key per record): two starts of the same program login wait for one another, so
+only one of them reserves it (`_reserve_program`), an item that moves the record meanwhile is committed before the
+owner is read, and the job and item rows are always locked after the record, so no two writes wait for each other."""
+_PENDING_PROGRAM = (
+    "SELECT i.transfer_id, i.credential_id,"
+    " (SELECT t.org_id FROM hub.subscription_transfer t WHERE t.id = i.transfer_id),"
+    " (SELECT t.started_by FROM hub.subscription_transfer t WHERE t.id = i.transfer_id), i.updated_at, i.state"
+    " FROM hub.subscription_transfer_item i WHERE i.credential_id = ANY(%s::uuid[]) ORDER BY i.transfer_id"
 )
-"""A pending item of one of the records (`subscription_transfer_item_credential`)."""
+"""The items of program logins with their job's organization, starter and state: the items by
+`subscription_transfer_item_credential` and each job by its primary key (scalar subqueries, never a join that reads
+every job); the pending ones are kept in `_reserve_program`, so the plan never reads the index of every pending item
+(`subscription_transfer_item_pending`)."""
+RESERVATION_S = 3600
+"""How long a pending item reserves its program login (`_reserve_program`): longer than the tool waits for a renewal
+before it goes on with the job (`agent_platform.orgsubs`, `RENEW_BEFORE_S` plus `MOVE_MARGIN_S`); after it a new start
+of the same login releases the item."""
+RELEASED = "released"
+"""The reason of a pending item a new start released (`_reserve_program`)."""
 
 
-def _reserve_program(connection: Connection, logins: Sequence[UUID]) -> None:
+def _reserve_program(connection: Connection, *, org: UUID, logins: Sequence[UUID], now: datetime) -> None:
     """At most one outstanding item per program login (`PROGRAM_KINDS`): the caller locked the records
-    (`_LOCK_RECORDS`, so concurrent starts of the same login run one after the other), and a login with a pending item
-    of another job is `409 conflict` with the reason `duplicate` - its job is resumed with `--job`, never a second one
-    started."""
+    (`_LOCK_RECORDS`, so concurrent starts of the same login run one after the other). A pending item of another job
+    that can still finish is `409 conflict` with the reason `duplicate` and the job's `transfer_id`, which the person
+    resumes (`--job`). One that cannot is obsolete, and this start releases it (`failed` with the reason `released`,
+    as `fail_item` ends an item): its job's starter is no active admin of that job's organization any more, so nobody
+    can finish it; its job moves the login to another organization (the login is still the caller's, the record never
+    left it: the person moves it elsewhere now); or it is older than `RESERVATION_S`. The record is one row, and its
+    owner changes only in `put_item` under the same record lock, so no release can make a second copy of the login."""
     if not logins:
         return
     ids = sorted(str(item) for item in logins)
-    if connection.execute(_PENDING_ITEM, (ids,)).fetchone() is not None:
-        raise HubError("conflict", detail={"reason": "duplicate"})
+    for job, record_id, job_org, starter, updated, state in connection.execute(_PENDING_PROGRAM, (ids,)).fetchall():
+        if state != "pending":
+            continue
+        obsolete = (
+            UUID(str(job_org)) != org
+            or updated.timestamp() + RESERVATION_S <= now.timestamp()
+            or not rights.can(connection, UUID(str(starter)), rights.ORG_ADMIN, org_id=UUID(str(job_org)))
+        )
+        if not obsolete:
+            raise HubError("conflict", detail={"reason": "duplicate", "transfer_id": str(job)})
+        _fail_pending(connection, UUID(str(job)), UUID(str(record_id)), RELEASED, now)
+        _audit(
+            connection,
+            "subscription.transfer_item",
+            UUID(str(starter)),
+            now,
+            UUID(str(job_org)),
+            target_id=str(job),
+            detail={"transfer_id": str(job), "subscription_id": str(record_id), "failed": RELEASED},
+        )
+
+
+def _fail_pending(connection: Connection, transfer_id: UUID, record_id: UUID, reason: str, now: datetime) -> bool:
+    """End a pending item `failed` with `reason` and count it in its job; True when it was pending."""
+    changed = connection.execute(
+        "UPDATE hub.subscription_transfer_item SET state = 'failed', reason = %s, updated_at = %s"
+        " WHERE transfer_id = %s AND credential_id = %s AND state = 'pending'",
+        (reason, now, transfer_id, record_id),
+    ).rowcount
+    if changed:
+        connection.execute(
+            "UPDATE hub.subscription_transfer SET failed = failed + 1, updated_at = %s WHERE id = %s",
+            (now, transfer_id),
+        )
+    return bool(changed)
+
+
+_STORED_JOB = (
+    "SELECT t.org_id, t.started_by, t.direction, t.filter,"
+    " array(SELECT i.credential_id::text FROM hub.subscription_transfer_item i WHERE i.transfer_id = t.id"
+    " ORDER BY i.credential_id) FROM hub.subscription_transfer t WHERE t.id = %s"
+)
+"""A stored job with the IDs of its records (`_repeat`; the job's primary key and `subscription_transfer_item`'s)."""
+
+
+def _repeat(connection: Connection, org: UUID, transfer_id: UUID, asked: tuple[Any, ...]) -> dict[str, Any] | None:
+    """The answer to a start under the ID of a stored job: the job itself for an identical repeat (`asked`: the same
+    organization, starter, direction, filter and records), `409 id_conflict` for any other body; None without one."""
+    stored = connection.execute(_STORED_JOB, (transfer_id,)).fetchone()
+    if stored is None:
+        return None
+    body = (UUID(str(stored[0])), UUID(str(stored[1])), stored[2], stored[3], sorted(str(item) for item in stored[4]))
+    if body != asked:
+        raise HubError("id_conflict")
+    unchanged()  # an identical repeat writes nothing
+    return transfer_view(connection, org, transfer_id)
 
 
 def start_transfer(
@@ -238,23 +309,23 @@ def start_transfer(
     subscriptions: Sequence[UUID],
     now: datetime,
 ) -> dict[str, Any]:
-    """Record a job (module docstring); an identical repeat of a stored job is answered with it."""
+    """Record a job (module docstring); an identical repeat of a stored job is answered with it, also one that ran at
+    the same time (`_repeat` again after the records' lock; the insert's `ON CONFLICT` for a job of other records)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     wanted = sorted(set(subscriptions), key=str)
     if direction not in DIRECTIONS or not 1 <= len(wanted) <= MAX_ITEMS or len(wanted) != len(subscriptions):
         raise HubError("request_invalid", detail={"pointers": ["/subscriptions"]})
-    stored = connection.execute(
-        "SELECT org_id, started_by, direction, filter FROM hub.subscription_transfer WHERE id = %s", (transfer_id,)
-    ).fetchone()
-    if stored is not None:
-        if (stored[0], stored[1], stored[2], stored[3]) != (org, user, direction, filter_text):
-            raise HubError("id_conflict")
-        unchanged()  # an identical repeat writes nothing
-        return transfer_view(connection, org, transfer_id)
-    # the records are locked before their owners are read: a concurrent start or item of the same record waits
+    asked = (org, user, direction, filter_text, [str(item) for item in wanted])
+    if (answer := _repeat(connection, org, transfer_id, asked)) is not None:
+        return answer
+    # the records are locked before their owners are read: a concurrent start or item of the same record waits, and a
+    # start of the same job that committed meanwhile is a repeat
     connection.execute(_LOCK_RECORDS, ([str(item) for item in wanted],)).fetchall()
+    if (answer := _repeat(connection, org, transfer_id, asked)) is not None:
+        return answer
     owners = _item_owners(connection, org, user, direction, wanted)
-    _reserve_program(connection, [item.record_id for item in owners if item.kind in PROGRAM_KINDS])
+    logins = [item.record_id for item in owners if item.kind in PROGRAM_KINDS]
+    _reserve_program(connection, org=org, logins=logins, now=now)
     # the new owner holds at most `MAX_SUBSCRIPTIONS` further subscriptions: its own and those of its pending items
     # (ADR-1892); a primary record of `PROGRAM_KINDS` is no further subscription and counts in no such bound, neither
     # as an item of this job nor as a pending item of another one
@@ -264,11 +335,14 @@ def start_transfer(
         pending = connection.execute(_PENDING_FURTHER, (KIND, target)).fetchone()
         if _held(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
             raise HubError("size_exceeded")
-    connection.execute(
+    inserted = connection.execute(
         "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
-        " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
         (transfer_id, org, user, direction, filter_text, len(owners), now, now),
-    )
+    ).rowcount
+    if not inserted:
+        # a start under the same ID with other records committed meanwhile (the insert waited for it): no repeat
+        raise HubError("id_conflict")
     with connection.cursor() as cursor:
         cursor.executemany(
             "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
@@ -389,6 +463,7 @@ def put_item(
     admin; the record must be sealed for the new owner under its current epoch, signed by the caller, with the same ID
     and the next version. A done item answers its stored version again (an idempotent retry)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    connection.execute(_LOCK_RECORDS, ([str(record_id)],)).fetchall()  # the record first, then job and item
     job = _job(connection, org, transfer_id, lock=True)
     if job[2] != user:
         raise HubError("forbidden")
@@ -483,32 +558,35 @@ def _kind_of(connection: Connection, record_id: UUID) -> str:
 
 def fail_item(
     connection: Connection, *, org: UUID, user: UUID, transfer_id: UUID, record_id: UUID, reason: str, now: datetime
-) -> None:
+) -> str:
     """The client could not move one record (for example a record that does not open): the item ends `failed` with
-    the client's reason (a short code), so the job's status says so."""
+    the client's reason (a short code), so the job's status says so. Answers the item's state: `failed`, or the state
+    of an item that was no longer pending (`done`: its record moved; `failed` already), which this call leaves as it is;
+    an item the job does not have is `404 not_found`."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    connection.execute(_LOCK_RECORDS, ([str(record_id)],)).fetchall()  # the record first, then job and item
     job = _job(connection, org, transfer_id, lock=True)
     if job[2] != user:
         raise HubError("forbidden")
-    changed = connection.execute(
-        "UPDATE hub.subscription_transfer_item SET state = 'failed', reason = %s, updated_at = %s"
-        " WHERE transfer_id = %s AND credential_id = %s AND state = 'pending'",
-        (reason, now, transfer_id, record_id),
-    ).rowcount
-    if changed:
-        connection.execute(
-            "UPDATE hub.subscription_transfer SET failed = failed + 1, updated_at = %s WHERE id = %s",
-            (now, transfer_id),
-        )
-        _audit(
-            connection,
-            "subscription.transfer_item",
-            user,
-            now,
-            org,
-            target_id=str(transfer_id),
-            detail={"transfer_id": str(transfer_id), "subscription_id": str(record_id), "failed": reason},
-        )
+    if not _fail_pending(connection, transfer_id, record_id, reason, now):
+        row = connection.execute(
+            "SELECT state FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s",
+            (transfer_id, record_id),
+        ).fetchone()
+        if row is None:
+            raise HubError("not_found")
+        unchanged()  # an item that is no longer pending stays as it is
+        return str(row[0])
+    _audit(
+        connection,
+        "subscription.transfer_item",
+        user,
+        now,
+        org,
+        target_id=str(transfer_id),
+        detail={"transfer_id": str(transfer_id), "subscription_id": str(record_id), "failed": reason},
+    )
+    return "failed"
 
 
 # --- rotation of the organization's credential key ----------------------------------------------------------------

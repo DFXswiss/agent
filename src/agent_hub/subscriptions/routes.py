@@ -652,11 +652,21 @@ async def put_subscription_transfer_item(
     if (body.failed is None) == (body.record is None) or (body.record is None) != (body.expected_version is None):
         raise HubError("request_invalid", detail={"pointers": ["/record"]})
     effects = Effects()
+    ended: list[str] = []
 
     def work(connection: Any) -> tuple[records.Change | None, UUID | None]:
         if body.failed is not None:
-            orgowned.fail_item(
-                connection, org=found, user=user, transfer_id=transfer, record_id=record_id, reason=body.failed, now=now
+            # the item's state: `failed`, or that of an item that was no longer pending (`orgowned.fail_item`)
+            ended.append(
+                orgowned.fail_item(
+                    connection,
+                    org=found,
+                    user=user,
+                    transfer_id=transfer,
+                    record_id=record_id,
+                    reason=body.failed,
+                    now=now,
+                )
             )
             return None, None
         change = orgowned.put_item(
@@ -685,7 +695,7 @@ async def put_subscription_transfer_item(
 
     change, owner_id = await _in_transaction(context, work)
     if change is None:
-        return {"state": "failed"}
+        return {"state": ended[-1]}
     assert owner_id is not None  # a stored or repeated item names its record's owner
     await _after(context, change, owner_id, [])
     effects.flush()

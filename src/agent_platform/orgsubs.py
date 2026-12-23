@@ -205,8 +205,20 @@ def _program_transfer(account: Account, org: str, *, dry_run: bool) -> dict[str,
     _ensure_key(account, org)
     job = uuid7()
     body_of_job = {"id": job, "direction": "to_org", "filter": f"program={PROGRAM_KIND}", "subscriptions": [record_id]}
-    account.call("POST", f"{_base(org)}/subscription-transfers", body_of_job)
-    return _resume(account, org, job)
+    try:
+        account.call("POST", f"{_base(org)}/subscription-transfers", body_of_job)
+    except PlatformError as error:
+        pending = error.detail.get("transfer_id")
+        if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "duplicate" and pending:
+            # the login has a pending item of an earlier job, which can still finish: go on with exactly that one
+            raise PlatformError("invalid_argument", reason="transfer_pending", transfer_id=str(pending)) from None
+        raise
+    try:
+        return _resume(account, org, job)
+    except PlatformError as error:
+        # the job exists from here on: every refusal names it, so `--job` (or `--back --job`) finds it again
+        error.fields.setdefault("transfer_id", job)
+        raise
 
 
 def _program_id(account: Account, org: str, *, to_org: bool) -> str | None:

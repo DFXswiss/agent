@@ -268,9 +268,18 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
     job("to_org", "program", 409, " exists")
     with owner.transaction():
         owner.execute("DELETE FROM hub.credential WHERE id = %s", (record_id,))
-    forth = job("to_org", "program", 200)
+    left = job("to_org", "program", 200)
     # a second job of the same login while the first one's item is pending: `duplicate` (`orgowned._reserve_program`)
     job("to_org", "program", 409, " duplicate")
+    # the first job's item an hour old (aged by the owner connection, outside the measure): the next start releases it
+    # (`released`, `orgowned.RESERVATION_S`) and reserves the login for itself
+    with owner.transaction():
+        owner.execute(
+            "UPDATE hub.subscription_transfer_item SET updated_at = updated_at - interval '1 hour'"
+            " WHERE transfer_id = %s",
+            (left,),
+        )
+    forth = job("to_org", "program", 200, " releasing an hour-old reservation")
     sealed = studio.desk.record(
         studio.org_actor, KIND, record_id=moved_id, version=2, epoch=epoch, author=admin, key=studio.org_key(epoch),
         body=PROGRAM_LOGIN,

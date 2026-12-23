@@ -69,6 +69,9 @@ class Hub:
         """A further subscription whose item's next write the hub refuses `version_conflict`."""
         self.credential_error: str | None = None
         """The hub's refusal of `GET /v1/me/credentials/<program kind>` other than `not_found`."""
+        self.pending: str | None = None
+        """The job whose pending item reserves the program login: a new start of it is `409 conflict` `duplicate`
+        naming that job (`orgowned._reserve_program`)."""
 
     def _identity(self, rid: str) -> Json:
         header = self.company[rid]["header"]
@@ -106,6 +109,10 @@ class Hub:
                 raise PlatformError("hub_refused", hub_error="not_found")
             return {"owner_id": self.owners[rid], "primary": False, "record": self.records[rid]}
         if (method, path) == ("POST", f"{base}/subscription-transfers"):
+            if self.pending is not None and body["filter"].startswith("program"):
+                refused = PlatformError("hub_refused", hub_error="conflict", status=409, reason="duplicate")
+                refused.detail = {"reason": "duplicate", "transfer_id": self.pending}
+                raise refused
             source, target = (self.user, self.org) if body["direction"] == "to_org" else (self.org, self.user)
             items = [
                 {"subscription_id": rid, "from_owner": source, "to_owner": target, "state": "pending", "reason": None}
@@ -590,6 +597,63 @@ def test_a_renewal_during_the_move_is_moved_with_it(account: Account) -> None:
     assert _open_org(account, account.hub.program[rid])["refresh_token"] == "r2"
     puts = [call for call in account.hub.calls if call[0] == "PUT"]
     assert len(puts) == 2  # the refused write, then the renewed version
+
+
+def test_a_failure_after_the_start_names_the_job_and_it_resumes_without_a_second_copy(account: Account) -> None:
+    """Review 2 of #2266: the job exists once its start answered, so a refusal after it (here the item's write is
+    unavailable) names its `transfer_id`; `--job <transfer_id>` moves the one record, and the person holds none
+    afterwards - never two live copies, and no second job."""
+    _with_key(account)
+    own = _own_program(account, _login())
+    rid = own["header"]["id"]
+    account.hub.own_program = own
+    account.hub.fail_item = rid
+    with pytest.raises(PlatformError) as stopped:
+        orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    job = stopped.value.fields["transfer_id"]
+    assert (stopped.value.code, stopped.value.fields["hub_error"], list(account.hub.jobs)) == (
+        "hub_refused",
+        "unavailable",
+        [job],
+    )
+    assert stopped.value.to_json()["transfer_id"] == job
+    assert (_held(account), account.hub.program) == (own, {})
+    resumed = orgsubs.transfer(account, _program_args(account, program=False, job=job), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"], item["version"]) for item in resumed["moved"]] == [(rid, "done", 2)]
+    assert _held(account) is None
+    assert list(account.hub.program) == [rid]
+    assert list(account.hub.jobs) == [job]
+
+
+def test_a_start_of_a_login_with_a_pending_job_names_that_job(account: Account) -> None:
+    """A login with a pending item of an earlier job that can still finish (`409 conflict` `duplicate` with its
+    `transfer_id`): the tool starts nothing more and names the job to go on with (`transfer_pending`, next step
+    `--job <transfer_id>`); another refusal of the start is passed on as it is."""
+    _with_key(account)
+    account.hub.own_program = _own_program(account, _login())
+    account.hub.pending = "01a2a281-0000-7000-8000-000000000001"
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.fields) == (
+        "invalid_argument",
+        {"reason": "transfer_pending", "transfer_id": account.hub.pending},
+    )
+    assert "--job <transfer_id>" in str(refused.value.to_json()["next"])
+    assert account.hub.jobs == {}
+    account.hub.pending = None
+    account.hub.credential_error = None
+
+    def conflict(_method: str, _path: str, _body: Any = None) -> Json:
+        raise PlatformError("hub_refused", hub_error="conflict", status=409, reason="exists")
+
+    original = account.hub.call
+    account.hub.call = lambda method, path, body=None: (  # type: ignore[method-assign]
+        conflict(method, path, body) if method == "POST" else original(method, path, body)
+    )
+    with pytest.raises(PlatformError) as passed:
+        orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    assert (passed.value.code, passed.value.fields["reason"]) == ("hub_refused", "exists")
+    assert "transfer_id" not in passed.value.fields
 
 
 def test_a_login_whose_renewal_is_due_is_not_moved(account: Account) -> None:
