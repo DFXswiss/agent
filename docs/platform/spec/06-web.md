@@ -3647,7 +3647,7 @@ The pages
 exist only while the hub has the feature `direct_messages` switched on (`GET /v1/config`); otherwise neither the routes
 nor the navigation entry nor the link in the member list exist, and a `message.direct` notification only marks itself
 read.
-Both pages are calm pages (ADR-796): a landing page with the newest ten and "Show all {n}", and a full list.
+Both pages are calm pages (ADR-796): a landing page (the newest ten conversations, or the newest five messages of one conversation) and "Show all {n}", and a full list.
 
 - **Conversations** (`/o/:org/messages`): the hub's figures (unread messages, conversations), the newest ten
   conversations (the other person's name, the hub's unread count, the number of messages, the time of the newest one,
