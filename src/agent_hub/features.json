@@ -209,6 +209,14 @@
         "local": true
       }
     },
+    "pull_page_link": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "pull_supervision": {
       "environments": {
         "dev": false,
