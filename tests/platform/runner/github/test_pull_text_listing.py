@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import pull_text, quota
+from agent_runner.github import pull_text, quota, text_gate, text_rules
 from agent_runner.github.client import GitHubClient, RateGate
 
 NOW = 1_800_000_000.0
@@ -238,6 +238,61 @@ def test_a_listing_that_does_not_tell_asks_the_file_as_before(
     old = reads(files, monkeypatch, before=True, override={".github": listing})
     assert answers(now) == answers(old)
     assert [path for path, _ in now[0][1]][:2] == [".github", HIDDEN]
+
+
+RULE_TEXT = (
+    "Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:`"
+    " on their own lines.\n"
+    "Required sections: `Production impact` and `Depends on`, visible after the summary in every pull request that is"
+    " not Markdown-only, each once and at most six sentences or lines.\n"
+)
+"""A rule that requires the sections, as this repository's `CONTRIBUTING.md` states it."""
+
+
+def test_a_rate_limited_listing_leaves_the_note_so_a_broken_text_keeps_its_own_refusal() -> None:
+    """Second review of #2276: GitHub refuses the listing with `429` and `Retry-After`, which notes the wait for the
+    running step; the path's read replaces the listing (`_named` names the file), so `_named` leaves the step's note as
+    it was (`client.note_kept`, as `graphql_try`). The pipeline's `_noted_check` then neither holds the operation nor
+    rewrites the pre-check's refusal to the quota's message (it does both only while `note.seconds` is set): a text that
+    breaks the rule is refused `params_invalid` with the text rule's own message."""
+    repo = Repo({HIDDEN: RULE_TEXT, WORKFLOW: "on: push"})
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"{CONTENTS}.github":
+            repo.sent.append((".github", 429))
+            return httpx.Response(429, json={"message": "slow down"}, headers={"retry-after": "30"})
+        return repo.handle(request)
+
+    async def sleep(_seconds: float) -> None:
+        return None
+
+    async def run() -> tuple[quota.Note, text_rules.Rule]:
+        note = quota.Note()
+        token = quota.NOTE.set(note)
+        try:
+            transport = httpx.MockTransport(handle)
+            client = GitHubClient(
+                api_url="https://api.example",
+                web_url="https://example",
+                token="double-token",  # not a secret: the mock answers any token
+                wall=lambda: NOW,
+                sleep=sleep,
+                gate=RateGate(),
+                transport=transport,
+                cache=quota.ResponseCache(),
+            )
+            async with client:
+                rule = await pull_text.rule_at(client, "o/r", "develop")
+        finally:
+            quota.NOTE.reset(token)
+        return note, rule
+
+    note, rule = asyncio.run(run())
+    assert repo.sent == [(".github", 429), (HIDDEN, 200)]
+    assert (note.seconds, note.transient) == (None, False)  # nothing for the pipeline to hold or rewrite
+    broken = text_rules.required("EN:\nOne sentence.\n", rule, markdown_only=False)
+    assert broken
+    assert text_gate.refused(broken).error()["code"] == "params_invalid"
 
 
 def test_a_whole_listing_without_the_name_skips_the_path(monkeypatch: pytest.MonkeyPatch) -> None:
