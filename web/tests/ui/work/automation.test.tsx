@@ -839,7 +839,16 @@ describe('the page of a rule', () => {
     }));
     const said = {
       en: ['1 s', '1 min 30 s', '0 min', '1 min', '1 h', '1 h 1 min 1 s', '2 h 30 min', '10,000 h'],
-      de: ['1 Sek.', '1 Min. 30 Sek.', '0 Min.', '1 Min.', '1 Std.', '1 Std. 1 Min. 1 Sek.', '2 Std. 30 Min.', '10.000 Std.'],
+      de: [
+        '1 Sek.',
+        '1 Min. 30 Sek.',
+        '0 Min.',
+        '1 Min.',
+        '1 Std.',
+        '1 Std. 1 Min. 1 Sek.',
+        '2 Std. 30 Min.',
+        '10.000 Std.',
+      ],
     } as const;
     const field = {
       en: ['Original estimate', 'Remaining estimate'],

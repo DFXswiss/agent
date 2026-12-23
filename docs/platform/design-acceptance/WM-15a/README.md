@@ -15,7 +15,8 @@ with a sub-task whose completion let the hub's job `automation.rules` run the ru
 The device's colour scheme was set to light or dark.
 Desktop: 1280 × 720 CSS px; phone: the suite's profile Pixel 7.
 The spec checks the state each picture shows before it is taken (the list read, the dialog open with its fields, the
-run listed, the name typed, the full lists read).
+run listed, the name typed, the full lists read, the archive in the menu's destructive group and the whole menu inside
+the viewport).
 Every picture's page passed the suite's checks first: no axe violation in both themes, no layout problem, no sideways
 scroll; the organization's page, the rule's page, the topic's view and both full lists also passed the calm-page check
 (C2, C3, C7, C8, C9, C12).
@@ -28,18 +29,20 @@ the story the rule moved, not a part of this package.
 
 - `01-automation` - the page "Automation" of the category "Organization", its tab after "Issue types" and
   "Resolutions" ("Sidebar": the organization's configuration in the same tree), right after a rule was saved: the line
-  that says so, the two figures switched on and off, the rule as a row with its name as the link to its page, what it
-  applies to and its state, and the link to the full list with the archived rules ("Calm pages": figures, then at most
-  ten rows).
+  that says so, the rule as a row with its name as the link to its page, what it applies to and its state, and the
+  link to the full list with the archived rules ("Calm pages": at most ten rows).
+  No figure stands above the rules: the figures are the hub's answer (#2323), which the hub of this branch does not
+  give yet, and the page computes none itself (invariant 7); with #2323 merged, the figures switched on and off stand
+  there.
 - `02-new-rule` - "New rule" in the one dialog of the client, centred on the desktop and a sheet on the phone ("dialogs
   become sheets"): the three ready rules of section 8 as a choice, each with its name and a sentence of what it does,
   the name taken from the chosen ready rule, the description typed, "Switch the rule on at once" and the sentence that
   the rule acts with the person's rights (section 8, "A rule acts with the rights of the person who last saved it").
 - `03-rule` - the page of the rule, scrolled to its runs: the facts in words below the name and description - what it
   applies to, its state, when, only if, then, who saved it last -, and the run on the story with its handle and title as
-  the link, its outcome "Done" and its time (section 8, "Every run is recorded"); on the desktop an admin's actions
-  "Name and description", "Switch off" and "Archive" at the head, which the phone's picture has scrolled past (picture
-  04 shows them on the phone).
+  the link, its outcome "Done" and its time (section 8, "Every run is recorded"); on the desktop an admin's actions at
+  the head, "Switch off" beside the menu "More actions of the rule", which the phone's picture has scrolled past
+  (picture 08 shows the menu opened).
 - `04-rule-name` - "Name and description of the rule" in the one dialog, with the new name typed and the description
   kept.
 - `05-runs-all` - the full list of the rule's runs on the tasks of the workgroup in the sub-page shell with its search,
@@ -48,3 +51,7 @@ the story the rule moved, not a part of this package.
   of the topic ("Topic views"): the rule of the whole organization, which acts on the topic's tasks too.
 - `07-automation-all` - the full list of the organization's rules after the rule was archived: the row says "Archived",
   in the sub-page shell with its search and "Back to the automation" ("Tokens, light and dark").
+- `08-rule-actions` - the rule's actions with their menu opened (calm pages C13, ADR-796): "Switch off" the one action
+  beside the menu, "Name and description" in it, and "Archive" alone below the divider, in red, as its destructive
+  group; on the phone the actions stand at the page's left edge and the menu opens from their start, inside the
+  viewport.

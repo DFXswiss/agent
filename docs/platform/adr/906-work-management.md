@@ -3352,8 +3352,9 @@ of work management").
   Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
   nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
   reads nothing (invariant 16).
-  It reuses WM-19a's parts unchanged (`useConfigPage`, the notice line, the hold until the re-read); no shared component
-  changes.
+  It reuses WM-19a's parts unchanged (`useConfigPage`, the notice line, the hold until the re-read); the one shared
+  component that changes is the action group, by an opt-in of its own (`flipStart`: the menu opens from the group's
+  start where from its end it would leave the viewport, as the rule's head on a phone), which no other page takes.
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the three full lists use the sub-page shell, are entered into the one-place
   check and measured by the volume gate (`e2e/volume/automation.spec.ts`; the volume data hold 2,000 rules, 200 of them
@@ -3967,18 +3968,20 @@ reused element of the web client a file of the package imports it and uses it be
 - Reused: `Sheet`, `DialogActions`, `DIALOG_BUTTON` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`, `:16`), `PRIMARY`, `BUTTON`, `FACTS`, `FACT_LABEL`, `FACT_VALUE` (`web/src/ui/screens/task/look.ts:75`, `:71`, `:62`, `:65`, `:68`), `WORK_ROUTE` (`web/src/core/work/features.ts:51`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `uuid7` (`web/src/core/encoding/ids.ts:14`)
   - For: ten rows at most with "Show all", the full lists with their search and "Load more", the facts of a rule, the times, the dialogs, the switch, the pages as lazy chunks, the ID of a new rule chosen once
 - Added: `RULE_KIND`, `RULE_NAME_MAX`, `RULE_DESCRIPTION_MAX`, `RULES_LIVE_MAX`, `PAGE_MAX`, `RUNS_SHOWN`, `TRIGGERS`, `OUTCOMES`, `RULE_STATES`, `CATEGORIES`, `SET_FIELDS`, `NOTIFY_WORDS` (`web/src/core/work/automation.ts:21`, `:24`, `:25`, `:29`, `:30`, `:33`, `:35`, `:46`, `:59`, `:63`, `:65`, `:78`)
-- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:80`, `:87`, `:93`, `:103`, `:112`, `:128`, `:140`, `:146`, `:219`, `:248`, `:274`, `:276`, `:279`)
-- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `putRule`, `archiveRule`, `specOf`, `SwitchRefusal`, `namesFormerMember`, `switchRule` (`web/src/core/work/automation.ts:308`, `:315`, `:329`, `:336`, `:342`, `:358`, `:370`, `:377`, `:383`, `:391`, `:404`)
+- Reused: `ActionGroup` (`web/src/ui/calm/ActionGroup.tsx:113`), with an opt-in added for it: `flipStart`, `opensStart` (`web/src/ui/calm/ActionGroup.tsx:41`, `:100`)
+  - For: a rule's actions, the switch beside its menu and the archive in its destructive group (C13), the menu inside a phone's viewport
+- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `RuleFigures`, `RulesPage`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:80`, `:87`, `:93`, `:103`, `:112`, `:128`, `:140`, `:146`, `:152`, `:160`, `:233`, `:262`, `:290`, `:306`, `:309`)
+- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `putRule`, `archiveRule`, `specOf`, `SwitchRefusal`, `namesFormerMember`, `switchRule` (`web/src/core/work/automation.ts:338`, `:345`, `:359`, `:366`, `:372`, `:388`, `:400`, `:407`, `:413`, `:421`, `:434`)
   - For: the rules, the catalog's ready rules and the runs read and checked against their contracts, a rule stored under the client's ID, archived, and switched on the rule read right before the write, a switch refused for a person who left said in words
-- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `shownOrder` (`web/src/core/work/automation.ts:423`, `:436`, `:447`, `:455`, `:461`, `:467`, `:473`, `:485`)
+- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `shownOrder` (`web/src/core/work/automation.ts:453`, `:466`, `:477`, `:485`, `:491`, `:497`, `:503`, `:515`)
   - For: the name and description of a rule as the reader sees them, counted in code points as the contract counts them
 - Added: `ValueName`, `conditionText` (`web/src/core/work/rule-text.ts:29`, `:75`)
   - For: a rule's condition shown as text of the query language, an ID by its name or in words
-- Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups`, `RunsRead`, `useRuns`, `useActionNames` (`web/src/ui/screens/automation/hooks.ts:33`, `:40`, `:52`, `:73`, `:98`, `:105`, `:111`, `:120`, `:153`)
+- Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups`, `RunsRead`, `useRuns`, `useActionNames` (`web/src/ui/screens/automation/hooks.ts:35`, `:44`, `:56`, `:77`, `:102`, `:109`, `:115`, `:124`, `:162`)
   - For: every read guarded per request, the later pages of a full list belonging to the first page they follow
-- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:53`, `:58`, `:64`, `:67`, `:76`, `:89`)
+- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:53`, `:58`, `:64`, `:67`, `:88`, `:101`)
 - Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:30`, `:31`, `:32`, `:33`, `:37`, `:46`, `:59`, `:62`, `:154`, `:171`, `:338`)
-- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:35`, `:296`, `:312`, `:327`, `:343`), `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:459`, `:557`)
+- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:37`, `:309`, `:325`, `:340`, `:356`), `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:470`, `:568`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
 - Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:65`, `:66`)
