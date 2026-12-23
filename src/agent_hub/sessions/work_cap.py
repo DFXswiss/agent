@@ -6,7 +6,7 @@ platform browser - has exactly one core. The two kinds of test VM keep the sizes
 of `test.run` (scope `run`) and the VM of a CI check (scope `ci`), both started by the runner's own executors, never by
 a size a session names. The Claude session hosts (`session_vm_cpus`, the placement of subagents), the login VMs of
 the providers and the dedicated Macs are not touched, and neither is the catalogue `contracts/vm/packages.json` nor a
-device's `WORKVM_MAX_CPUS`.
+device's `decisions.workvm.max_size`.
 
 The owner's decision of 2026-12-22 (KONZEPT E-97, ADR-2054), in the owner's words: "das ist ein problem, es sollen nur
 1 core arbeits vm erlaubt sein". While `work_vm_one_core_all` is on, every work VM has exactly one core, the test VM of

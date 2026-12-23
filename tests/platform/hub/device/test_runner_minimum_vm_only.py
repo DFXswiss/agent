@@ -13,6 +13,10 @@ What fails here:
 - while `policy.gates_take_decision` is false: a Review 2 model that a runner of version 6, whose GitHub gates take the
   base's `review2_model` themselves, would not take - the preferred model of a base can only take effect once those
   gates no longer run on a runner (the hub's own condition since #1986, `policy.gates_take_decision`);
+- while the minimum is below `runner_version.DECISIONS_VERSION` (ADR-820 WP-00): a platform or kind default of
+  `decisions` the migrations store that is not the former runner default, which an older runner keeps;
+- a `DECISIONS_VERSION` that is not the number of its raise file `ADR-820.json` in merge order (develop's history
+  where the checkout has it);
 - a module of the runner or the guest (`agent_runner`, `agent_guest`) outside `ALLOWED` that decides which reviews,
   which Review 2 model or which light checks a merge or Ready needs: it imports the runner's review rule, light-check
   rule or Review 2 decision (`GATES`), or reads a Review 2 model key of the approval policy or the device state
@@ -36,13 +40,15 @@ either, so `PENDING` is empty.
 from __future__ import annotations
 
 import ast
+import subprocess
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from agent_hub.automerge.rules import policy
-from agent_hub.device import runner_version
+from agent_hub.device import decisions, runner_version
 from agent_hub.sessions import review2
 from agent_runner.sync import ws as runner_ws
+from tests.platform.hub.conftest import HubDatabase
 
 KINDS = frozenset({runner_version.VM, runner_version.RULE})
 REVIEW2_DEVICE_VERSION = 7
@@ -97,6 +103,100 @@ def test_the_minimum_rises_for_vm_operation_only() -> None:
 def test_the_review2_model_rule_is_recorded_as_a_rule() -> None:
     """The incident's version is recorded as a business rule, so it can never be the minimum again."""
     assert runner_version.RAISES[REVIEW2_DEVICE_VERSION].kind == runner_version.RULE
+
+
+FORMER_DEFAULTS: dict[tuple[str | None, str], object] = {
+    (None, "vm_size.cpus"): 4,
+    (None, "idle.session_s"): 1800,
+    (None, "idle.vm_s"): 1800,
+    (None, "idle.workvm_s"): 600,
+    (None, "idle.workvm_keep_stopped_s"): 86_400,
+    (None, "idle.browser_s"): 600,
+    (None, "idle.mac_s"): 3600,
+    (None, "idle.mac_lost_s"): 300,
+    (None, "queue.workvm_s"): 900,
+    (None, "queue.mac_s"): 3600,
+    (None, "pool.session"): 1,
+    (None, "pool.workvm"): 1,
+    (None, "workvm.max_size"): 8,
+    (None, "context.interval_s"): 600,
+    (None, "context.workspace_mib"): 4096,
+    (None, "context.transcript_mib"): 4096,
+    (None, "context.wait_s"): 180,
+    (None, "log_max_mib"): 256,
+    (None, "browser.live_max_kbps"): 3000,
+    (None, "browser.search_url"): "",
+    ("platform", "guest_operator_root"): True,
+    ("org", "guest_operator_root"): False,
+}
+"""The defaults a runner before `DECISIONS_VERSION` holds in its own code (`agent_runner.config` of `develop` c9625021,
+the last before ADR-820 WP-00), by device kind (None: every kind) and leaf: such a runner ignores `decisions` and runs
+with these."""
+
+
+def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_decisions_version(
+    migrated_db: HubDatabase,
+) -> None:
+    """While the hub accepts runners that ignore `decisions` (`MINIMUM` below `DECISIONS_VERSION`, Review 1 of #1966),
+    every platform and kind default the migrations store is the former runner default, so a runner of
+    `DECISIONS_VERSION` and an older one run the same: a default may change only in the release that raises the
+    minimum."""
+    if runner_version.MINIMUM >= runner_version.DECISIONS_VERSION:
+        return
+    with migrated_db.connect(migrated_db.owner_role) as connection:
+        rows = connection.execute(
+            "SELECT device_kind, field, value FROM hub.device_decision WHERE device_id IS NULL"
+        ).fetchall()
+    stored = {(row[0], row[1]): row[2] for row in rows}
+    assert stored == FORMER_DEFAULTS
+    # the hub's own copy, which `PUT /v1/platform/decisions` takes as the only allowed default meanwhile
+    assert dict(decisions.FORMER_DEFAULTS) == FORMER_DEFAULTS
+
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+DECISIONS_RAISE = "ADR-820.json"
+"""The raise file of `runner_version.DECISIONS_VERSION` (ADR-820 WP-00)."""
+
+
+def _merge_order() -> list[str] | None:
+    """The raise files develop's first-parent history added, oldest first, each at its last addition (the order of
+    `scripts/runner_raises.py`); None without develop's history in the checkout."""
+    done = subprocess.run(
+        [
+            *("git", "-C", str(REPO_ROOT), "log", "--first-parent", "--diff-filter=A", "--no-renames", "--reverse"),
+            *("--name-only", "--format=", "origin/develop", "--", f"src/agent_hub/{runner_version.RAISES_DIR}"),
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    if done.returncode != 0:
+        return None
+    order: list[str] = []
+    for name in (line.rsplit("/", 1)[-1] for line in done.stdout.splitlines() if line):
+        if runner_version.RAISE_NAME.fullmatch(name):
+            order = [*(known for known in order if known != name), name]
+    return order
+
+
+def test_the_decisions_version_is_the_number_of_its_raise() -> None:
+    """`DECISIONS_VERSION` is the number the raise file `ADR-820.json`, of the kind `vm`, takes in merge order: the
+    frozen version plus its place among the raise files develop added, or - while it is not on develop - after them,
+    among this tree's new files by name (`scripts/runner_raises.py`). A raise file that reaches develop first moves it
+    on, and the merge of develop that brings it fails here until the number follows."""
+    files = runner_version.raise_files()
+    assert DECISIONS_RAISE in files
+    directory = REPO_ROOT / "src" / "agent_hub" / runner_version.RAISES_DIR
+    assert runner_version.read_raise(directory / DECISIONS_RAISE).kind == runner_version.VM
+    assert runner_version.FROZEN_VERSION < runner_version.DECISIONS_VERSION <= runner_version.RELEASE_VERSION
+    order = _merge_order()
+    if order is None:
+        return
+    merged = [name for name in order if name in files]
+    if DECISIONS_RAISE not in merged:
+        merged += sorted(name for name in files if name not in merged)
+    number = runner_version.FROZEN_VERSION + merged.index(DECISIONS_RAISE) + 1
+    assert number == runner_version.DECISIONS_VERSION
 
 
 def test_a_runner_below_the_review2_version_decides_what_the_hub_decides() -> None:

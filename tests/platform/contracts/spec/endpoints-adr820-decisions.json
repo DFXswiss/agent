@@ -1,0 +1,28 @@
+{
+  "description": "Endpoints of the decisions of the devices (ADR-820, rule E-76, work package WP-00): a platform operator sets a decision for the platform, a device kind or a device, an organisation's admin sets operator root in the guest VMs of a device of the organisation (03-api.md sections 4.5 and 4.11).",
+  "rights": [
+    "org:admin",
+    "platform:operator"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/platform/decisions",
+      "rights": [
+        "platform:operator"
+      ],
+      "section": "4.11"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/devices/{device}/operator-root",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

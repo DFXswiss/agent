@@ -54,7 +54,7 @@ Package: evidence for a fresh context per task (KONZEPT idea 43), the live view 
    ordered step; every further task is answered by a side step.
 8. **Sessions stay alive between steps.**
    Each session ends its turn and stays `idle` with its Claude Code process
-   in its sandbox (`SESSION_IDLE_SECONDS` 1800 s is longer than either part of the measurement), so the load of a step is all
+   in its sandbox (`decisions.idle.session_s` 1800 s is longer than either part of the measurement), so the load of a step is all
    earlier sessions plus the new ones - the realistic case of many open tasks.
 9. **The kernel-refusal counter counts what reaches a tool result.**
    The guest image runs Linux 6.8 (Ubuntu 24.04),
