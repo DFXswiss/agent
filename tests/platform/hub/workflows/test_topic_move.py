@@ -33,7 +33,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.workflows import moves, store
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.lock_waits import until_waiting
-from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import (
     UNANNOUNCED,
@@ -268,6 +268,26 @@ def test_a_reader_of_one_of_two_workgroups_learns_no_figure(desk: Desk) -> None:
     assert read["state"] == "running"
     both = _read(desk, subject, desk.scene.admin)["move"]
     assert (both["moved"], both["pending"], both["pending_more"]) == (0, 2, False)
+
+
+def test_a_small_move_of_another_organization_is_not_held_behind_a_large_one(
+    desk: Desk, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job is fair: a pass takes one step of each due move in turn and a move that stepped goes behind the others,
+    so a small move of another organization ends within the first pass while a large one, recorded before it, runs on
+    (before, a change of up to 2,000 tasks ended inside its request; the job must not make it wait for minutes)."""
+    monkeypatch.setattr(moves, "BATCH", 1)
+    monkeypatch.setattr(moves, "PASS_STEPS", 4)
+    large = _changed(desk, count=8)[0]
+    desk.hub.clock.advance(1)
+    other = Desk.build(world)
+    small, small_tasks, _other_new, other_own = _changed(other, count=1)
+    moves.run(_context(desk))
+    assert _row(other, small)[0] == "done"
+    assert _held(other, small_tasks) == [other_own[0]]
+    assert _row(desk, large)[0] == "running"
+    _drain(desk)
+    assert _row(desk, large)[0] == "done"
 
 
 def test_the_read_answers_404_for_an_unknown_topic(desk: Desk) -> None:
