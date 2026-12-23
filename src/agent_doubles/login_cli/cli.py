@@ -36,9 +36,10 @@ in…", "If the browser didn't open, visit:", the code page's authorize URL (sco
 with ``--email``) and "Paste code here if prompted >", then "Finishing sign-in…". A refused code ends it at once with
 `REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does - a missing code,
 a code without its state, a wrong state, or a grant the token endpoint refuses (``invalid_grant``); a technical
-failure of the exchange (the endpoint not reached, another error answer, an answer that cannot be read or parsed,
-also one nested too deep, no valid token, an ``expires_in`` that is missing, malformed or too large, a
-``refresh_token``, ``scope`` or ``account.email_address`` that is neither text nor null) ends with `FAILED_PREFIX`
+failure of the exchange (whatever the request or a read raises, another error answer or one of another shape, an
+answer that cannot be read or parsed, also one nested too deep, an answer that is no object or holds no valid token,
+an ``expires_in`` that is missing, malformed or too large, a ``refresh_token``, ``scope`` or
+``account.email_address`` that is neither text nor null) ends with `FAILED_PREFIX`
 and the double's own reason and exit 1, before the keychain is asked, never with the refusal text or a text of the
 endpoint, and nothing is stored (assumed, see `FAILED_PREFIX`); no code before ``--code-timeout`` or the end of the
 input shows "OAuth error: …" and stays open until then.
@@ -63,7 +64,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import http.client
 import json
 import os
 import select
@@ -108,8 +108,8 @@ REFUSED = (
 """The full login's answer to a refused code, word for word as the real program shows it before it ends."""
 FAILED_PREFIX = "Couldn't log in: "
 """The start of the full login's answer to a technical failure of the code exchange (the token endpoint not
-reached, an answer other than a refused grant, an answer that cannot be read or parsed, no valid token, no valid
-expiry, a malformed field it stores).
+reached or any other failure of the request or a read, an answer other than a refused grant, an answer that cannot
+be read or parsed, no valid token, no valid expiry, a malformed field it stores).
 Measured: the real program ends a refused code with `REFUSED` and exit 1, with 2.1.330 and 2.1.355 (CLI-355
 decision 7); it ends a failed keychain lookup, a failure to save the login, with ``Couldn't log in: Couldn't
 save your login …`` and exit 1, with 2.1.330 only (KOR-71).
@@ -130,12 +130,12 @@ class LoginError(Exception):
 
 
 class ExchangeFailed(LoginError):
-    """A technical failure of the code exchange, not a refused code, state or grant: the token endpoint could not
-    be reached, answered other than with a refused grant, gave an answer that cannot be read or parsed, or gave no
-    valid token, no valid expiry or a malformed field the full login stores. ``setup-token`` shows its message as
-    every other ``OAuth error`` (KOR-21 decision 6), with the endpoint's description where it gave one; the full
-    login shows `FAILED_PREFIX` and `reason`, the double's own text, which names no text of the endpoint (a
-    description could hold a label the relay reads)."""
+    """A technical failure of the code exchange, not a refused code, state or grant: the request or a read failed in
+    any way (`_transport_failure`), the token endpoint answered other than with a refused grant, gave an answer that
+    cannot be read or parsed or is no object, or gave no valid token, no valid expiry or a malformed field the full
+    login stores. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21 decision 6), with the
+    endpoint's description where it gave one as text; the full login shows `FAILED_PREFIX` and `reason`, the
+    double's own text, which names no text of the endpoint (a description could hold a label the relay reads)."""
 
     def __init__(self, message: str, reason: str) -> None:
         super().__init__(message)
@@ -251,14 +251,15 @@ def exchange_answer(
             raw = response.read()
     except urllib.error.HTTPError as exc:
         raise _error_answer(exc) from None
-    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as exc:
-        # not reached, or the answer could not be read (a truncated body raises `http.client.IncompleteRead`)
+    except Exception as exc:
+        # not reached, or the answer could not be read: every failure of the request and the read
+        # (`_transport_failure` lists them)
         raise _transport_failure(exc) from None
     try:
         answer = json.loads(raw)
-    except (ValueError, RecursionError) as exc:
-        # up to Python 3.13 a body nested beyond the recursion limit raises `RecursionError`, not `ValueError`
-        # (as `agent_runner.crypto.encoding.parse_json` handles it)
+    except Exception as exc:
+        # no JSON: also bytes that are no text, a body nested too deep (`RecursionError` up to Python 3.13, as
+        # `agent_runner.crypto.encoding.parse_json` handles it), or an injected read that returned no bytes
         raise _transport_failure(exc) from None
     token = answer.get("access_token") if isinstance(answer, dict) else None
     if not isinstance(token, str) or not codes.TOKEN_PATTERN.fullmatch(token):
@@ -293,25 +294,37 @@ def _stored_fields_valid(answer: Mapping[str, Any]) -> bool:
     return email is None or isinstance(email, str)
 
 
-def _transport_failure(exc: BaseException) -> ExchangeFailed:
-    """The token request failed or its answer could not be read or parsed: a technical failure whose reason
-    names only the class of the exception."""
+def _transport_failure(exc: Exception) -> ExchangeFailed:
+    """The token request failed or its answer could not be read or parsed: a technical failure whose reason names
+    only the class of the exception.
+
+    The read sites of the exchange (the request and the read of the answer, its decoding, the read and decoding of
+    an error body) catch `Exception`, which the repository's lint allows (it selects no rule against it): ``OSError``
+    (also a timeout, an SSL error and ``urllib.error.URLError``), ``http.client.HTTPException`` (also
+    ``IncompleteRead``), ``ValueError`` (also ``UnicodeDecodeError`` and ``JSONDecodeError``), ``RecursionError``,
+    ``OverflowError`` and every other ``ArithmeticError``, ``TypeError``, ``AttributeError``, ``LookupError`` and
+    whatever an injected `urlopen` raises. ``KeyboardInterrupt``, ``SystemExit`` and ``GeneratorExit`` are no
+    `Exception` and still end the program. ``MemoryError`` is caught on purpose: a body too large to hold is a
+    failure of the exchange like any other, the failed allocation holds nothing, and the double ends with its
+    technical-failure screen instead of a traceback."""
     text = f"token request failed ({type(exc).__name__})"
     return ExchangeFailed(text, text)
 
 
 def _error_answer(exc: urllib.error.HTTPError) -> LoginError:
     """An error answer of the token endpoint: a refused grant (`REFUSED_GRANT`) is a refused code; any other
-    answer, also one whose body cannot be read, is a technical failure. Its message keeps the endpoint's
-    description for the token setup's ``OAuth error`` row; its reason, for the full login's screen, holds only
-    the status."""
+    answer, also one whose body cannot be read or decoded (`_transport_failure`), is not an object, or names its
+    error in another shape, is a technical failure. Its message keeps the endpoint's description, when it is text,
+    for the token setup's ``OAuth error`` row; its reason, for the full login's screen, holds only the status."""
     try:
         error = json.loads(exc.read())
-    except (ValueError, RecursionError, AttributeError, OSError, http.client.HTTPException):
-        error = None  # no body, or one that cannot be read or parsed (also one nested too deep)
+    except Exception:
+        error = None  # no body, or one that cannot be read or decoded
     code = error.get("error") if isinstance(error, dict) else None
-    detail = error.get("error_description") if isinstance(error, dict) else None
-    status = f"Request failed with status code {exc.code}"
+    description = error.get("error_description") if isinstance(error, dict) else None
+    detail = description if isinstance(description, str) and description else None
+    number = getattr(exc, "code", None)  # an injected error may carry any status
+    status = f"Request failed with status code {number}" if isinstance(number, int) else "Request failed"
     if code == REFUSED_GRANT:
         return LoginError(detail or status)  # the endpoint refused the code
     return ExchangeFailed(detail or status, status)

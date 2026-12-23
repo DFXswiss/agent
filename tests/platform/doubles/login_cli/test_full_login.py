@@ -9,6 +9,7 @@ import http.client
 import io
 import json
 import os
+import ssl
 import subprocess
 import time
 import urllib.error
@@ -342,6 +343,175 @@ def test_a_body_nested_too_deep_is_a_technical_failure(login: Login, urlopen: An
     with pytest.raises(cli.ExchangeFailed) as failed:
         cli.exchange("https://127.0.0.1:1", "s", _state_code().decode().strip(), None, urlopen)
     assert failed.value.reason.startswith(reason)
+
+
+def _technical(login: Login, urlopen: Any) -> cli.ExchangeFailed:
+    """The full login with `urlopen` ends as a technical failure (exit 1, the double's own reason as the last row,
+    neither label the relay reads as a refused code, no keychain call), and the exchange raises
+    `cli.ExchangeFailed` with that reason; the exception."""
+    code, lines, calls = _run(_argv(login), _state_code(), {"find-generic-password": 44}, urlopen=urlopen)
+    assert code == 1
+    assert not setup_token.shown(lines, setup_token.ERROR_LABEL)
+    assert not setup_token.shown(lines, full_login.REFUSED_LABEL)
+    assert not any(argv[0] == "security" for argv, _ in calls)
+    with pytest.raises(cli.ExchangeFailed) as failed:
+        cli.exchange("https://127.0.0.1:1", "s", _state_code().decode().strip(), None, urlopen)
+    assert lines[-1] == f"{cli.FAILED_PREFIX}{failed.value.reason}"
+    return failed.value
+
+
+class _Failing(_Answer):
+    """An answer whose read raises `error`."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(b"")
+        self.error = error
+
+    def read(self) -> bytes:
+        raise self.error
+
+
+def _reading(error: Exception) -> Any:
+    def urlopen(_request: Any, **_kwargs: Any) -> _Failing:
+        return _Failing(error)
+
+    return urlopen
+
+
+class _FailingBody(io.BytesIO):
+    """An error body whose read raises `error`."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__(b"")
+        self.error = error
+
+    def read(self, *_args: Any) -> bytes:
+        raise self.error
+
+
+def _error_reading(error: Exception) -> Any:
+    def urlopen(request: Any, **_kwargs: Any) -> Any:
+        raise urllib.error.HTTPError(request.full_url, 500, "refused", Message(), _FailingBody(error))
+
+    return urlopen
+
+
+def _raising(error: Exception) -> Any:
+    def urlopen(_request: Any, **_kwargs: Any) -> Any:
+        raise error
+
+    return urlopen
+
+
+def _error_body(status: int, body: bytes) -> Any:
+    def urlopen(request: Any, **_kwargs: Any) -> Any:
+        raise urllib.error.HTTPError(request.full_url, status, "refused", Message(), io.BytesIO(body))
+
+    return urlopen
+
+
+OVERFLOW = "cannot fit 'int' into an index-sized integer"
+"""The message of the `OverflowError` a read with an oversized length raises."""
+
+
+@pytest.mark.parametrize(
+    ("urlopen", "reason"),
+    [
+        (_reading(OverflowError(OVERFLOW)), "token request failed (OverflowError)"),
+        (_error_reading(OverflowError(OVERFLOW)), "Request failed with status code 500"),
+    ],
+    ids=["answer-overflow", "error-body-overflow"],
+)
+def test_a_read_that_overflows_is_a_technical_failure(login: Login, urlopen: Any, reason: str) -> None:
+    """A read of the answer or of an error body that raises `OverflowError` (a huge decimal Content-Length reaches
+    the buffered read as an oversized length): the double's own reason, the status for the error body."""
+    assert _technical(login, urlopen).reason == reason
+
+
+class _Unexpected(Exception):
+    """An exception type no list of expected failures names."""
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        TimeoutError("timed out"),
+        ssl.SSLError("bad record mac"),
+        KeyError("x"),
+        ZeroDivisionError(),
+        MemoryError(),
+        _Unexpected(),
+    ],
+    ids=["timeout", "ssl", "key-error", "arithmetic", "memory", "unexpected"],
+)
+def test_whatever_the_request_raises_is_a_technical_failure(login: Login, error: Exception) -> None:
+    """Whatever an (injected) request raises ends as a technical failure naming only the exception's class."""
+    assert _technical(login, _raising(error)).reason == f"token request failed ({type(error).__name__})"
+
+
+@pytest.mark.parametrize(
+    "body", [b"[]", b'"token"', b"7", b"null", b"true"], ids=["list", "text", "number", "null", "bool"]
+)
+def test_an_answer_that_is_no_object_is_a_technical_failure(login: Login, body: bytes) -> None:
+    """A JSON answer that is no object holds no token: a technical failure, not an exception of its shape."""
+    assert _technical(login, _answering(body)).reason == cli.NO_TOKEN
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"[1]",
+        b'"invalid_grant"',
+        b"null",
+        json.dumps({"error": ["invalid_grant"]}).encode(),
+        json.dumps({"error": {"code": "invalid_grant"}}).encode(),
+        json.dumps({"error": "server_error", "error_description": ["OAuth error"]}).encode(),
+        json.dumps({"error": "server_error", "error_description": {"text": "OAuth error"}}).encode(),
+        json.dumps({"error": "server_error", "error_description": 7}).encode(),
+        json.dumps({"error": "server_error", "error_description": ""}).encode(),
+    ],
+    ids=[
+        "list",
+        "text",
+        "null",
+        "error-list",
+        "error-object",
+        "description-list",
+        "description-object",
+        "description-number",
+        "description-empty",
+    ],
+)
+def test_an_error_body_of_another_shape_is_a_technical_failure(login: Login, body: bytes) -> None:
+    """An error body that is no object, names its error in another shape than text, or describes it with something
+    other than text: a technical failure; the token setup's row (the exception's message) and the full login's
+    screen both name only the status, never the raw value."""
+    failed = _technical(login, _error_body(400, body))
+    assert (str(failed), failed.reason) == ("Request failed with status code 400",) * 2
+
+
+def test_a_refused_grant_whose_description_is_no_text_shows_the_status(login: Login) -> None:
+    """A refused grant stays a refused code when its description is no text; the token setup's row then names the
+    status instead of the raw value."""
+    refusing = _error_body(400, json.dumps({"error": cli.REFUSED_GRANT, "error_description": ["x"]}).encode())
+    code, lines, _ = _run(_argv(login), _state_code(), {"find-generic-password": 44}, urlopen=refusing)
+    assert (code, lines[-1]) == (1, cli.REFUSED)
+    with pytest.raises(cli.LoginError) as refused:
+        cli.exchange("https://127.0.0.1:1", "s", _state_code().decode().strip(), None, refusing)
+    assert not isinstance(refused.value, cli.ExchangeFailed)
+    assert str(refused.value) == "Request failed with status code 400"
+
+
+def test_an_error_without_a_numeric_status_names_none(login: Login) -> None:
+    """An (injected) error whose status is no number: a technical failure that names no status."""
+
+    def urlopen(request: Any, **_kwargs: Any) -> Any:
+        error: Any = urllib.error.HTTPError(request.full_url, 500, "refused", Message(), io.BytesIO(b"{}"))
+        error.code = "teapot"
+        raise error
+
+    failed = _technical(login, urlopen)
+    assert (str(failed), failed.reason) == ("Request failed", "Request failed")
 
 
 def _token_answer(**fields: Any) -> bytes:
