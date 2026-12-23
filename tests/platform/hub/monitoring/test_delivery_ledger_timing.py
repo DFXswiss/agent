@@ -40,7 +40,7 @@ import re
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -168,6 +168,43 @@ def _seed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
     for statement in SEED.split(";"):
         if statement.strip():
             owner.execute(statement, values)
+
+
+def _seed_asks(owner: psycopg.Connection[Any], now: datetime) -> None:
+    """The measured hook's own asks (`ASKS_SEED`) of `test_every_statement_of_the_job_stays_below_100_ms`."""
+    seeded = {
+        "measured": HOOK,
+        "now": now,
+        "before": now - timedelta(days=2),
+        "recovered": RECOVERED,
+        "rounds": ROUNDS,
+    }
+    for statement in ASKS_SEED:
+        owner.execute(statement, seeded)
+
+
+def _assert_asks_changed(pool: Any) -> None:
+    """After the measurement of `test_every_statement_of_the_job_stays_below_100_ms`: every measured `take` counted
+    its ask, every measured `answered` recorded it and every measured `recover_pending` recorded a full batch."""
+    with pool.connection() as connection:
+        [[unanswered]] = connection.execute(
+            "SELECT count(*) FROM hub.gh_delivery_gap WHERE hook = %s AND delivery_id LIKE 'take-%%'"
+            " AND (asks <> 1 OR ask_pending OR closed_at IS NOT NULL)",
+            (HOOK,),
+        ).fetchall()
+        [[still_pending]] = connection.execute(
+            "SELECT count(*) FROM hub.gh_delivery_gap WHERE hook = %s AND ask_pending", (HOOK,)
+        ).fetchall()
+        [[unrecorded]] = connection.execute(
+            "SELECT count(*) FROM hub.gh_redelivery WHERE hook = %s AND outcome = 'unrecorded'", (HOOK,)
+        ).fetchall()
+        [[this_hour]] = connection.execute(
+            "SELECT this_hour FROM hub.gh_redelivery_budget WHERE identity = %s", (HOOK,)
+        ).fetchall()
+    assert unanswered == 0  # every measured take counted its ask and every measured answer recorded it
+    assert still_pending == 0
+    assert unrecorded == RECOVERED  # every measured recover_pending recorded a full batch
+    assert this_hour == ROUNDS
 
 
 def _attempts(start: int) -> list[tuple[listing.Attempt, str]]:
@@ -397,15 +434,7 @@ def test_every_statement_of_the_job_stays_below_100_ms(
 ) -> None:
     _seed(watch, owner)
     pool, now = watch.hub.app.state.hub.pool, watch.hub.clock()
-    seeded = {
-        "measured": HOOK,
-        "now": now,
-        "before": now - timedelta(days=2),
-        "recovered": RECOVERED,
-        "rounds": ROUNDS,
-    }
-    for statement in ASKS_SEED:
-        owner.execute(statement, seeded)
+    _seed_asks(owner, now)
     quiet(migrated_db, *SEEDED)
     _NOW[0] = now
     window = now - timedelta(seconds=ledger.WINDOW_SECONDS)
@@ -558,23 +587,5 @@ def test_every_statement_of_the_job_stays_below_100_ms(
         "budgets (the route's)": run(askstore.budgets),
     }
     measured = _measure(statements)
-    with pool.connection() as connection:
-        [[unanswered]] = connection.execute(
-            "SELECT count(*) FROM hub.gh_delivery_gap WHERE hook = %s AND delivery_id LIKE 'take-%%'"
-            " AND (asks <> 1 OR ask_pending OR closed_at IS NOT NULL)",
-            (HOOK,),
-        ).fetchall()
-        [[still_pending]] = connection.execute(
-            "SELECT count(*) FROM hub.gh_delivery_gap WHERE hook = %s AND ask_pending", (HOOK,)
-        ).fetchall()
-        [[unrecorded]] = connection.execute(
-            "SELECT count(*) FROM hub.gh_redelivery WHERE hook = %s AND outcome = 'unrecorded'", (HOOK,)
-        ).fetchall()
-        [[this_hour]] = connection.execute(
-            "SELECT this_hour FROM hub.gh_redelivery_budget WHERE identity = %s", (HOOK,)
-        ).fetchall()
-    assert unanswered == 0  # every measured take counted its ask and every measured answer recorded it
-    assert still_pending == 0
-    assert unrecorded == RECOVERED  # every measured recover_pending recorded a full batch
-    assert this_hour == ROUNDS
+    _assert_asks_changed(pool)
     _report(measured)

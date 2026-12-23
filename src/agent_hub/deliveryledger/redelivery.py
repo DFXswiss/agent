@@ -172,13 +172,13 @@ def _arm(run: Any, claimed: store.Claimed, accepted: datetime) -> None:
     statement while the deadline has not passed, once per accepted delivery (`armed_through`) and
     again after a pass opened a `signature` gap (`store.open_gaps` clears `armed_through`, which
     `claimed` read before)."""
-    armed = claimed.armed_through
-    if not run.opened_signature and armed is not None and accepted <= armed:
+    armed_through = claimed.armed_through
+    if not run.opened_signature and armed_through is not None and accepted <= armed_through:
         return
     while not run.late():
         with run.write() as connection:
-            armed = askstore.arm_signature(connection, run.hook, accepted, run.now_of(), WAITS)
-            if armed < store.BATCH:
+            made_due: int = askstore.arm_signature(connection, run.hook, accepted, run.now_of(), WAITS)
+            if made_due < store.BATCH:
                 askstore.note_armed(connection, run.hook, accepted, run.now_of())
                 return
 
