@@ -85,6 +85,40 @@ def test_full_is_the_organization_s_bound_also_on_a_topic(desk: Desk, monkeypatc
     assert _list(desk)["figures"] == {"enabled": 1, "disabled": 0, "archived": 2}
 
 
+def _bound(desk: Desk, **params: str) -> tuple[bool, str | None]:
+    found = _list(desk, **params)
+    return found["full"], found["full_reason"]
+
+
+def test_full_reason_names_the_bound_that_is_reached(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`full_reason` names which bound refuses a new rule, organization-wide also on a topic's answer: null while
+    neither is reached, `live` at `LIVE_MAX` rules not archived (archiving one frees a place), `stored` at `STORED_MAX`
+    rules in all (archiving frees none) - `stored` also when both are reached, since archiving cannot help then."""
+    estate, other = topic(desk), topic(desk)
+    monkeypatch.setattr(store, "LIVE_MAX", 2)
+    monkeypatch.setattr(store, "STORED_MAX", 4)
+    assert _bound(desk) == _bound(desk, topic=estate) == (False, None)
+    first = rule(desk, spec("task_created", DONE, topic=other))
+    rule(desk, spec("task_created", DONE, topic=other))
+    # the live bound: two live rules of two, both of another topic - the empty topic's answer names it too
+    assert _bound(desk) == _bound(desk, topic=estate) == _bound(desk, archived="true") == (True, "live")
+    assert _list(desk, topic=estate)["figures"] == ZERO
+    _archive(desk, first)
+    assert _bound(desk) == (False, None)
+    rule(desk, spec("task_created", DONE))
+    # two live, three stored: the live bound alone
+    assert _bound(desk) == (True, "live")
+    _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
+    rule(desk, spec("task_created", DONE))
+    # two live and four stored: both reached - the stored bound, which archiving cannot free
+    assert _bound(desk) == _bound(desk, topic=estate) == (True, "stored")
+    _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
+    # one live rule of two, four stored: the stored bound alone
+    assert _bound(desk) == _bound(desk, topic=estate) == (True, "stored")
+    refused = save(desk, spec("task_created", DONE, topic=estate))
+    assert (refused.status_code, refused.json()["error"]) == (413, "quota_exceeded"), refused.text
+
+
 class _Interleaved:
     """A reading connection that lets `write` commit on another connection right after its first statement that reads
     `hub.automation_rule`: a list that took its figures in a statement of their own would count another state of the

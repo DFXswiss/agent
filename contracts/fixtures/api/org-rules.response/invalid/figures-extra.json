@@ -31,5 +31,6 @@
     "archived": 0,
     "live": 1
   },
-  "full": false
+  "full": false,
+  "full_reason": null
 }

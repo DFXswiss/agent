@@ -30,5 +30,6 @@
     "disabled": -1,
     "archived": 0
   },
-  "full": false
+  "full": false,
+  "full_reason": null
 }

@@ -30,5 +30,6 @@
     "disabled": 50,
     "archived": 12
   },
-  "full": true
+  "full": true,
+  "full_reason": "live"
 }

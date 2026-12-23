@@ -29,5 +29,6 @@
     "enabled": 1,
     "disabled": 0,
     "archived": 0
-  }
+  },
+  "full_reason": null
 }

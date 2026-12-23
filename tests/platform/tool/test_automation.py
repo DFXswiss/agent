@@ -210,15 +210,27 @@ def test_the_list_prints_the_hub_s_figures_and_full_as_given(monkeypatch: pytest
     figures = {"enabled": 7, "disabled": 2, "archived": 30}
     pages = iter(
         [
-            {"rules": [{"rule_id": RULE}], "next_before": RULE, "figures": figures, "full": True},
-            {"rules": [{"rule_id": OTHER}], "next_before": None, "figures": figures, "full": True},
+            {
+                "rules": [{"rule_id": RULE}],
+                "next_before": RULE,
+                "figures": figures,
+                "full": True,
+                "full_reason": "stored",
+            },
+            {"rules": [{"rule_id": OTHER}], "next_before": None, "figures": figures, "full": True, "full_reason": "x"},
         ]
     )
     found = automation.rule_list(Hub({"GET /v1/orgs/": lambda _body: next(pages)}), ORG)  # type: ignore[arg-type]
-    assert (found["figures"], found["full"], len(found["rules"])) == (figures, True, 2)
+    assert (found["figures"], found["full"], found["full_reason"], len(found["rules"])) == (figures, True, "stored", 2)
+    for reason in ("live", None):
+        page = {"rules": [], "next_before": None, "figures": figures, "full": reason is not None, "full_reason": reason}
+        assert automation.rule_list(Hub({"GET /v1/orgs/": page}), ORG)["full_reason"] == reason  # type: ignore[arg-type]
+    # a reason out of form is no reason the tool repeats
+    odd = {"rules": [], "next_before": None, "figures": figures, "full": True, "full_reason": "archived"}
+    assert automation.rule_list(Hub({"GET /v1/orgs/": odd}), ORG)["full_reason"] is None  # type: ignore[arg-type]
     older = Hub({"GET /v1/orgs/": {"rules": [{"rule_id": RULE}], "next_before": None}})
     found = automation.rule_list(older, ORG)  # type: ignore[arg-type]
-    assert (found["figures"], found["full"]) == (None, None)
+    assert (found["figures"], found["full"], found["full_reason"]) == (None, None, None)
 
 
 def test_lists_stop_after_their_most_pages(monkeypatch: pytest.MonkeyPatch) -> None:
