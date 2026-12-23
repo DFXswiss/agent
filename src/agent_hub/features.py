@@ -432,7 +432,8 @@ valid for minutes), `GET /v1/device/guest-links` (the state of the device's rece
 `POST /v1/device/guest-links/end` (the device deleted the VM: its links end), `POST /v1/guest/enroll` (the VM signs in
 once with the code and its own new key) and `POST /v1/guest/health` (the VM's signed health report).
 A device that reads a link `live` takes it as the VM's answer instead of asking the VM through `limactl shell`, between
-its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows. The device state names `guest_links` true to a platform device while the switch is on
+its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows. The device state names `guest_links`
+true to a platform device while the switch is on
 (`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
 section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
 FEATURES = (
