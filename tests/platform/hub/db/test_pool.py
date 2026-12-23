@@ -210,6 +210,27 @@ def test_the_served_general_lane_opens_all_its_connections_warm(
         pool.close()
 
 
+def test_a_served_general_lane_that_does_not_open_closes_the_device_lane(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`open_served_pool`: when the general lane does not open, the device lane it opened first is closed and the
+    error reaches the caller (the hub does not start with half a pool)."""
+    opened: list[HubPool] = []
+    real = pool_module._open
+
+    def first_only(*args: Any, **kwargs: Any) -> HubPool:
+        if opened:
+            raise PoolTimeout("no connection")
+        opened.append(real(*args, **kwargs))
+        return opened[0]
+
+    monkeypatch.setattr(pool_module, "_open", first_only)
+    with pytest.raises(PoolTimeout):
+        pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
+    assert len(opened) == 1
+    assert opened[0].closed
+
+
 def test_the_warm_up_leaves_a_locked_table_cold_instead_of_waiting(migrated_db: HubDatabase) -> None:
     """`WARM` waits at most `WARM_LOCK_TIMEOUT` for the lock of one table: while another transaction holds an
     `ACCESS EXCLUSIVE` lock on a hub table, a new connection of the warm lane still opens, without an error."""
