@@ -3585,6 +3585,10 @@ Otherwise the runner provisions the direct form:
   Under that lock it also reads whether the record its provisioning was opened from (`Stamp.record`) is still the one
   this device caches (`model.access.record_present`): a record purged after its opening - whose purge may have found
   the session without that stamp - fails the session with `model_access_unavailable`, and nothing is delivered.
+  A provisioning of the owner's own record that names no record ID - the first program's own subscription and API
+  key - is checked there on its presence: the owner's record of that kind must still be cached, so a resume onto it
+  from a pool entry, from an empty holder or from another access kind, whose purge listener skips the session, never
+  delivers a record purged while the guest created its session (Review 2 of #2349, finding 1).
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it

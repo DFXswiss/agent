@@ -577,13 +577,17 @@ async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> 
     the organization's) is still the one this device caches for its owner and kind - read under the session's lock
     before a resume delivers it (`prompts.resume.Resumer._resume`): a purge deletes the cached record before its
     listener decides the sessions (`credentials.cache.purge`), so a record deleted between its opening and the delivery
-    is seen here, also one whose purge found the session without that stamp. A local read of the cache only: no fetch,
-    no purge. False without a stamp; True for every provisioning that names no record (the pool's entries, the relay,
-    the first program's records, which their own rules decide)."""
+    is seen here, also one whose purge found the session without that stamp. A provisioning of the owner's own direct
+    record that names no record ID (the first program's subscription and API key) is checked the same way on its
+    presence: the owner's record of that kind is still cached - its purge leaves no row, and the purge's listener skips
+    a session whose installed holder is another one (a pool entry, an empty holder, another access kind), so only this
+    check sees it (Review 2 of #2349). A local read of the cache only: no fetch, no purge. False without a stamp; True
+    for the pool's entries and the relay, which their own rules decide, and for an access kind without an owner's
+    record (DFX access)."""
     if stamp is None:
         return False
     family = provision.family_of(program)
-    if stamp.record is None or family is None or family == provision.CLAUDE:
+    if stamp.operator is not None or stamp.grant is not None or family is None:
         return True
     try:
         kind = provision.credential_kind(family, stamp.access)
@@ -591,6 +595,8 @@ async def record_present(env: Any, stamp: Stamp | None, program: str | None) -> 
         return True  # an access kind without an owner's record of the family names none
     async with store_session(env.context.pool) as conn:
         found = await cache.cached(conn, stamp.owner_id, kind)
+    if stamp.record is None:
+        return found is not None
     return record_of(found) == stamp.record
 
 

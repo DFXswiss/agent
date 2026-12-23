@@ -1644,6 +1644,73 @@ def test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened
     case(store_dsn, tmp_path, body)
 
 
+@pytest.mark.parametrize("purged", [True, False])
+@pytest.mark.parametrize("former", ["pool", "empty", "kind"])
+def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_its_record_is_cached(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, former: str, purged: bool
+) -> None:
+    """Review 2 of #2349 at 24396739, finding 1, over the real store, the real credential cache and the real resume: a
+    main session is resumed onto its owner's own first-program access while its gateway holds another one - a pool
+    entry (`pool`), nothing after a withdrawal the guest took (`empty`, `HELD_NONE`), or the own subscription before an
+    order of the own API key (`kind`). The purge's listener would skip such a session (its installed holder is not the
+    purged record), and the first program's stamp names no record ID. While the guest creates the session, the record
+    the resume opened is purged with the cache's own purge (`credentials.cache.purge`): under the session's lock the
+    resume finds the owner's record of that kind no longer cached (`access.record_present`), delivers nothing, fails
+    the session `model_access_unavailable`, stops the new guest session and leaves no stamp or proposal. While the
+    record is still cached it delivers it and installs its stamp."""
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        store_record(found.env, "anthropic_api_key", api_key_body())
+        if former == "pool":
+            sid = await started(found, 1, on_file("a"))
+            wanted, kind, held = order(2), "claude_subscription", TOKEN
+        elif former == "empty":
+            sid = await started(found, 1, order(1))
+            restart(found)
+            await access.keep_held(env, sid, access.HELD_NONE)
+            wanted, kind, held = order(2), "claude_subscription", TOKEN
+        else:
+            sid = await started(found, 1, order(1))
+            wanted, kind, held = order(2, "api_key"), "anthropic_api_key", API_KEY
+        await found.state(sid, "suspended")
+        found.set_desired(obeying(listed(1, wanted)))
+        found.guest.calls.clear()
+        kept = access.provisions(found.context)
+        create = found.guest.create_session
+
+        async def created_while_purged(request: Any) -> Any:
+            answer = await create(request)
+            if purged:
+                assert await cache.purge(found.context, ALICE, kind)
+            return answer
+
+        monkeypatch.setattr(found.guest, "create_session", created_while_purged)
+        outcome = await found.deliverer.resumer.resume(await found.stored(sid))
+        names = [name for name, _value in found.guest.calls]
+        assert "create_session" in names
+        assert sid not in kept.proposed
+        if purged:
+            assert outcome == "ended"
+            assert "put_credential" not in names
+            assert (await found.stored(sid)).state == "failed"
+            assert ("failed", access.UNAVAILABLE) in await found.kit.transitions(sid)
+            stops = [i for i, call in enumerate(found.guest.calls) if call == ("control", (sid, "stop"))]
+            assert stops
+            assert all(i > names.index("create_session") for i in stops)
+            assert sid not in kept.stamps
+            assert f"resume_record_gone session_id={sid}" in found.log()
+        else:
+            assert outcome == "resumed"
+            delivered = [credential for session, credential in found.credentials() if session == sid]
+            assert [secret(credential) for credential in delivered] == [held]
+            stamp = kept.stamps[sid]
+            assert (stamp.owner_id, stamp.access, stamp.operator) == (ALICE, wanted["kind"], None)
+            assert await held_holder(found, sid) == access.holder_of(stamp)
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_a_reprovisioning_that_cannot_deliver_for_an_unknown_holder_withdraws(store_dsn: str, tmp_path: Path) -> None:
     """Review 1 of #2334 at 0246740c: the gateway lost its credential (`credential_missing`), the holder it may have
     held is not known and nothing can be delivered now (`KEEP`: here the binding of an undelivered order, the same

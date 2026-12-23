@@ -884,9 +884,12 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
     provisioning of a further family's login names its record, and only while this device still caches exactly that
     record for its owner may it be delivered - a purge (`credentials.cache.purge`) deletes the cached row before its
     listener runs, so a record purged between its opening and the delivery is seen, also when the purge found the
-    session without that stamp. Provisionings that name no record are decided by their own rules; without a stamp
-    nothing is delivered. The whole resume over the real store: `test_orders.py`
-    `test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached`."""
+    session without that stamp. A provisioning of the owner's own record that names no record ID (the first program's)
+    is delivered only while that owner's record of the kind is cached (Review 2 of #2349, finding 1); the pool's
+    entries, the relay and DFX access are decided by their own rules; without a stamp nothing is delivered. The whole
+    resume over the real store: `test_orders.py`
+    `test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached` and
+    `test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_its_record_is_cached`."""
     from agent_runner.credentials import cache  # noqa: PLC0415
 
     from .kit import model_env  # noqa: PLC0415
@@ -915,8 +918,18 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
             assert await cache.purge(env.context, org, kind)
             assert not await present(stamp)  # purged
             assert not await present(None)
-            assert await present(replace(stamp, record=None))  # a provisioning that names no record
-            assert await present(stamp, None)  # the first program's family: its own rules
+            # a provisioning that names no record ID (the first program's own records): its presence in the cache
+            first = access.Stamp(access="subscription", owner_id=org, version=5)
+            assert not await present(first, None)
+            async with env.pool.connection() as conn:
+                await cache._store(conn, org, "claude_subscription", 5, {"header": {"id": OTHER_RECORD, "version": 5}})
+            assert await present(first, None)
+            assert await cache.purge(env.context, org, "claude_subscription")
+            assert not await present(first, None)  # purged
+            # the pool's entries, the relay and DFX access name no owner's record: their own rules decide
+            assert await present(replace(first, operator=("a", (0, 0, 1, 0))), None)
+            assert await present(replace(first, grant="g"), None)
+            assert await present(access.Stamp(access="platform", owner_id=org), None)
 
     asyncio.run(body())
 
