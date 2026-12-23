@@ -5,6 +5,7 @@ Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-onl
 Amended again by ADR-1932 (2026-12-21, WP-29c): the merge pre-check no longer reads it, and a runner of version 6, or of version 7 before WP-29c (the version is not raised, so the hub cannot tell them apart), fails closed.
 Amended on 2026-12-21 by the owner's decision on the subscription of the second program (section "Amendment of 2026-12-21: the organization's subscription"): decision 4 takes the organization's subscription of the family first, the task owner's own record after it.
 Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no subagent's model; the hub's check H4b alone does.
+Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back": the guard's order of a Review 2 of another model reaches a task in the working mode `coordinator` for a pull request it handed back.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3.
@@ -206,6 +207,7 @@ A task that had finished its reviews was idle or ended, so its pull request stoo
 - The order keeps that model (`hub.core_pull_order.review2_model`, hub migration `20261221221500_core_pull_order_review2`), which marks the once; the guard's hourly repeats name it too while the head stays so.
 - The guard's job runs every minute and decides from stored rows, so the first pass after a release that changes the decision finds every pull request already in that state, and so does every later pass; no operator step and no command is needed.
 - Its limits: a task in the working mode `coordinator` stays its hub's, a pull request that waits for a named person stays alone, and a record whose model (or, with defects, whose flag) the reader has not written yet is no ground.
+- Amended by the ADR-1417 addendum "The hand-back": a task in the working mode `coordinator` that handed the pull request back counts as a task without the mode for it.
 - Further limits, because the hub keeps no commits or changed files of a pull request: a Review 2 of an earlier head that the gate still counts over Markdown-only commits, and an `n_a` Review 2 of a Markdown-only pull request (decision 1, stored as `invalid`), are no ground; such a head is refused at the merge without this notice, and the guard's hourly notice still reaches its task.
 
 ## Amendment of 2026-12-21: the path tested end to end
