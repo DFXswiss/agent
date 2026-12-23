@@ -19,6 +19,7 @@ repeats `TRIES` registrations of the task beside the same history and times each
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import pytest
 
@@ -81,7 +82,10 @@ def test_the_replay_audit_lookup_reads_its_index_within_the_bound_in_its_generic
     for mode in ("auto", "force_generic_plan"):
         with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
             connection.execute(f"SET plan_cache_mode = {mode}")
-            cases = (("operation", operation, [("rejected", None, None, None)]), ("missing", missing, []))
+            cases: tuple[tuple[str, str, list[tuple[Any, ...]]], ...] = (
+                ("operation", operation, [("rejected", None, None, None)]),
+                ("missing", missing, []),
+            )
             for name, target, expected in cases:
                 took, rows = _timed(connection, register.REPLAY_AUDIT, (org, target, task))
                 assert rows == expected, (name, rows)

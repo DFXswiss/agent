@@ -356,7 +356,8 @@ def test_a_login_opened_while_another_record_replaces_it_names_the_record_of_its
         env.hub.records[(ALICE, KIND)] = former
         await cache.fetch(env.context, ALICE, KIND)
         moved_in = make_record(login(token="access-b"), kind=KIND, version=1)
-        real, replaced = cache._open, []
+        real = cache._open
+        replaced: list[bool] = []
 
         async def opening(context: Any, owner: str, kind: str, record: object) -> dict[str, Any]:
             opened_body = await real(context, owner, kind, record)

@@ -23,7 +23,14 @@ from agent_hub.automerge import review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.evaluation.jobs import JOBS
-from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
+from agent_hub.features import (
+    E93_AGENT_DB_AUTHORITY,
+    FINDING_CLASSES,
+    MERGE_CRITERIA_HUB,
+    MERGE_EXECUTOR,
+    RECORDS_DECIDE,
+    Switches,
+)
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
@@ -56,8 +63,15 @@ def stored(facts: Any) -> dict[str, Any]:
     return data
 
 
-def row(facts: Any, *, built_head: str | None = HEAD, state: str = "open", live: bool = True) -> tuple[Any, ...]:
-    """A row of `decide._ROW`."""
+def row(
+    facts: Any,
+    *,
+    built_head: str | None = HEAD,
+    state: str = "open",
+    live: bool = True,
+    open_blockers: int | None = None,
+) -> tuple[Any, ...]:
+    """A row of `decide._ROW`, or with `open_blockers` one of `decide._ROW_BLOCKERS` (the switch `finding_classes`)."""
     built = NOW - timedelta(minutes=1)
     kept = facts is not None
     return (
@@ -81,11 +95,18 @@ def row(facts: Any, *, built_head: str | None = HEAD, state: str = "open", live:
         "develop",
         state,
         live,
+        *(() if open_blockers is None else (open_blockers,)),
     )
 
 
+SWITCHED = [(False, False), (False, True), (True, False), (True, True)]
+"""Each state of the switches `finding_classes` and `records_decide`: off/off, records only, classes only, both."""
+ROWS = {decide.row_statement(classes=classes, records=records) for classes, records in SWITCHED}
+"""Step 2's statement of each state of the switches `finding_classes` and `records_decide`."""
+
+
 class FakePool:
-    """Answers `decide._OPEN` with `opened`, `decide._ROW` with `rows` by number and counts `decide._END`."""
+    """Answers `decide._OPEN` with `opened`, each statement of `ROWS` with `rows` by number and counts `decide._END`."""
 
     def __init__(self, opened: list[tuple[UUID, int]], rows: dict[int, tuple[Any, ...] | None], ended: int = 0) -> None:
         self.opened = opened
@@ -106,7 +127,7 @@ class FakePool:
                 pool.asked.append((sql, params))
                 if sql == decide._OPEN:
                     return SimpleNamespace(fetchall=lambda: pool.opened)
-                if sql in (decide._ROW, decide._ROW_RECORDED):
+                if sql in ROWS:
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
                 return SimpleNamespace(rowcount=pool.ended if sql == decide._END else 1)
 
@@ -183,7 +204,23 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     columns, rest = decide._ROW.split(" FROM ", 1)
     assert len(columns.split(",")) == decide.REVIEWS
     assert "review" not in columns
+    assert "open_blockers" not in decide._ROW + decide._ROW_RECORDED
     assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == decide._ROW_RECORDED
+    assert decide.row_statement(classes=False, records=False) == decide._ROW
+    assert decide.row_statement(classes=False, records=True) == decide._ROW_RECORDED
+
+
+def test_the_statements_of_finding_classes_add_open_blockers_before_the_review_columns() -> None:
+    """ADR-2294: only while the switch `finding_classes` is on does step 2 read `p.open_blockers`, at `OPEN_BLOCKERS`,
+    and the review columns of `records_decide` follow it (`reviews_at`)."""
+    columns, rest = decide._ROW.split(" FROM ", 1)
+    assert decide.row_statement(classes=True, records=False) == columns + ", p.open_blockers FROM " + rest
+    assert decide.row_statement(classes=True, records=True) == (
+        columns + ", p.open_blockers, " + review_columns.COLUMNS + " FROM " + rest
+    )
+    assert decide.OPEN_BLOCKERS == decide.REVIEWS
+    assert (decide.reviews_at(False), decide.reviews_at(True)) == (decide.REVIEWS, decide.REVIEWS + 1)
+    assert len(ROWS) == len(SWITCHED)
 
 
 @pytest.mark.parametrize("review2", ["missing", "waived"])
@@ -283,6 +320,40 @@ def test_a_pass_writes_one_decision_per_open_pull_request_by_its_key_and_ends_th
     assert gated.written()[0][5:7] == ("blocked", [engine.CRITERIA])
 
 
+@pytest.mark.parametrize(("classes", "blockers"), [(False, None), (True, 0)])
+def test_without_an_open_merge_blocker_or_the_switch_the_decision_is_as_before(
+    classes: bool, blockers: int | None
+) -> None:
+    """Switch `finding_classes` off (ADR-2294): the row carries no count of open merge blockers and the decision is the
+    one from before; on, a count of zero changes none either."""
+    found = row(stored(feature_facts(APP, change_class="tests")), open_blockers=blockers)
+    assert decide.decision_of(found, APP.name, "develop", NOW, classes=classes) == decide.Decision("merge", HEAD, ())
+
+
+@pytest.mark.parametrize(("classes", "records"), SWITCHED)
+def test_each_state_of_the_two_switches_takes_its_columns_of_its_row(classes: bool, records: bool) -> None:
+    """The source of Review 1 and Review 2 is the switch `records_decide`'s, what blocks a merge the switch
+    `finding_classes`'s: with `records` the clean review record of the head stands for the missing comments, with
+    `classes` an open merge blocker holds the merge, also when both are on (the review columns follow the count)."""
+    unread = feature_facts(APP, change_class="tests", review1="missing", review2="missing")
+    facts = stored(unread if records else feature_facts(APP, change_class="tests"))
+    found = (*row(facts, open_blockers=1 if classes else None), *(RECORDED if records else ()))
+    expected = decide.Decision("wait", HEAD, ("merge_blockers",)) if classes else decide.Decision("merge", HEAD, ())
+    assert decide.decision_of(found, APP.name, "develop", NOW, classes=classes, records=records) == expected
+    if classes:
+        cleared = (*row(facts, open_blockers=0), *(RECORDED if records else ()))
+        merged = decide.decision_of(cleared, APP.name, "develop", NOW, classes=classes, records=records)
+        assert merged == decide.Decision("merge", HEAD, ())
+
+
+def test_with_the_switch_on_an_open_merge_blocker_is_a_blocker_of_the_decision() -> None:
+    """Switch on: the decision names `merge_blockers` exactly as the executor's assessor refuses on it; the stored
+    decision on a real database is `tests/platform/hub/automerge/test_merge_blockers_lifecycle.py`."""
+    found = row(stored(feature_facts(APP, change_class="tests")), open_blockers=1)
+    on = decide.decision_of(found, APP.name, "develop", NOW, classes=True)
+    assert on == decide.Decision("wait", HEAD, ("merge_blockers",))
+
+
 @pytest.mark.parametrize("records", [False, True])
 def test_a_pass_stores_the_verdict_of_the_record_with_the_switch_on(records: bool) -> None:
     """The job's next cycle stores the verdict the record decides (switch `records_decide`): a comment without a record
@@ -294,8 +365,32 @@ def test_a_pass_stores_the_verdict_of_the_record_with_the_switch_on(records: boo
     decide.sweep(context(pool, *switches))
     verdicts = [params[5] for params in pool.written()]
     assert (verdicts[0] == "merge", verdicts[1] == "merge") == (not records, records)
-    read = {sql for sql, _params in pool.asked if sql in (decide._ROW, decide._ROW_RECORDED)}
+    read = {sql for sql, _params in pool.asked if sql in ROWS}
     assert read == {decide._ROW_RECORDED if records else decide._ROW}
+
+
+@pytest.mark.parametrize(("classes", "records"), SWITCHED)
+def test_a_pass_reads_the_one_statement_of_the_switches_through_decide_switched(
+    classes: bool, records: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every pull request of a pass is decided through `decide_switched`, the one reader of the switches, and its row is
+    the statement of exactly their state (both off: `decide._ROW`, the one from before both)."""
+    called: list[Switches] = []
+    switched = decide.decide_switched
+
+    def counted(connection: Any, repo_id: UUID, number: int, now: Any, switches: Switches) -> str:
+        called.append(switches)
+        return switched(connection, repo_id, number, now, switches)
+
+    monkeypatch.setattr(decide, "decide_switched", counted)
+    on = (*((FINDING_CLASSES,) if classes else ()), *((RECORDS_DECIDE,) if records else ()))
+    facts = stored(feature_facts(APP, change_class="tests"))
+    found = (*row(facts, open_blockers=0 if classes else None), *(RECORDED if records else ()))
+    pool = FakePool([(REPO_ID, 42)], {42: found})
+    assert decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY, MERGE_EXECUTOR, MERGE_CRITERIA_HUB, *on)) == {"merge": 1}
+    assert len(called) == 1
+    read = [sql for sql, _params in pool.asked if sql in ROWS]
+    assert read == [decide.row_statement(classes=classes, records=records)]
 
 
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -308,10 +403,12 @@ def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_one_failing_pull_request_never_stops_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(connection: Any, repo_id: UUID, number: int, now: Any, hub_gates: Any, *, records: bool) -> str:
+    def broken(
+        connection: Any, repo_id: UUID, number: int, now: Any, hub_gates: Any, *, classes: bool, records: bool
+    ) -> str:
         raise RuntimeError("lost connection")
 
-    monkeypatch.setattr(decide, "decide_one", broken)
+    monkeypatch.setattr(decide, "_decide", broken)
     pool = FakePool([(REPO_ID, 42), (REPO_ID, 43)], {})
     assert decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY)) == {"failed": 2}
     assert pool.asked[-1][0] == decide._END
@@ -322,9 +419,8 @@ def test_every_statement_is_by_a_key_or_bounded() -> None:
     assert "p.state = 'open'" in decide._OPEN
     assert "LIMIT %s)" in decide._END
     assert "d.verdict <> 'ended'" in decide._END
-    assert decide._ROW.endswith("WHERE p.repo_id = %s AND p.number = %s")
-    assert decide._ROW_RECORDED.endswith("WHERE p.repo_id = %s AND p.number = %s")
+    assert all(statement.endswith("WHERE p.repo_id = %s AND p.number = %s") for statement in ROWS)
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE
-    statements = (decide._OPEN, decide._ROW, decide._ROW_RECORDED, decide._WRITE, decide._END)
+    statements = (decide._OPEN, *ROWS, decide._WRITE, decide._END)
     assert "DELETE" not in " ".join(statements).upper()
     assert {*contract.VERDICTS, "ended"} == decide.VERDICTS

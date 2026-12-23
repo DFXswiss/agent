@@ -28,7 +28,7 @@ import {
 import { validRequestBody } from '../../../src/core/requests/bodies';
 import { prepareRequest } from '../../../src/core/requests/client';
 import { adminOrgIds, loadOrgSubscriptions, orgWaiting } from '../../../src/core/subscriptions/orgs';
-import { D, GONE, ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
+import { D, ORG_MAILBOX as MAILBOX, orgDevices, orgWorld } from './org-hub';
 import { A, B, C } from './sub-hub';
 import type { CredWorld } from './world';
 

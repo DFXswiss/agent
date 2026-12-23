@@ -116,7 +116,7 @@ from agent_hub.models.quotas import further_state, is_fable, operator_subscripti
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Shared, released_in, usable_by
+from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
     blocked_since,
     family_records,
@@ -1637,6 +1637,8 @@ def org_rows(
     now: datetime,
     platform: PlatformState | None,
     devices: Sequence[UUID | str] | None = None,
+    *,
+    admin: bool = False,
 ) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
@@ -1644,8 +1646,13 @@ def org_rows(
     `devices`: only the further subscriptions whose owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
     session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
-    subscriptions the sessions on these devices may actually run on; None: all of them."""
-    releases = released_in(connection, [str(org)], platform)
+    subscriptions the sessions on these devices may actually run on; None: all of them. For an admin's private
+    organization while the switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the organizations
+    its sessions are served for (`shared.admin_orgs_of`), as they are placed on them; never the other way."""
+    served = [org, *(UUID(found) for found in admin_orgs_of(connection, [str(org)], on=admin))]
+    # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
+    private = str(org) if len(served) > 1 else None
+    releases = released_in(connection, [str(found) for found in served], platform, private=private)
     if devices is not None:
         # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
@@ -1655,7 +1662,7 @@ def org_rows(
     usable = [
         Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled) for release in releases
     ]
-    granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
+    granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = [file_row(entry) for entry in _files(connection, granted, now)]
     return [*files, *shared_rows(connection, usable, now, platform)]
 
