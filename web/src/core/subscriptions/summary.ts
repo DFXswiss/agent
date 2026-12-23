@@ -33,6 +33,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
+import { ownProgramAddress, programAddress } from './addresses';
 import {
   byName,
   need,
@@ -329,7 +330,29 @@ export async function loadSummary(
   const found = parseSummary(await context.client.request('GET', target));
   // the variant asked for must be there (the other one is null only when one was asked for)
   if (only !== null ? found[only] === null : found.general === null || found.fable === null) return unavailable();
-  return found;
+  return withProgramAddress(context, found);
+}
+
+/** `summary` with the address of the owner's own login of the second program, opened from its record at this read
+ *  (`ownProgramAddress`, one more read only when the summary names that login; nothing is kept for a later read). */
+async function withProgramAddress(context: RequestsContext, summary: Summary): Promise<Summary> {
+  const named = [summary.general, summary.fable].some(
+    (item) => item?.accounts.some((account) => account.program !== null) === true,
+  );
+  if (!named) return summary;
+  const opened = await ownProgramAddress(context);
+  const variant = (item: Variant | null): Variant | null =>
+    item === null
+      ? null
+      : {
+          ...item,
+          accounts: item.accounts.map((account) =>
+            account.program === null
+              ? account
+              : { ...account, program: { ...account.program, address: programAddress(opened, account.program.key) } },
+          ),
+        };
+  return { ...summary, general: variant(summary.general), fable: variant(summary.fable) };
 }
 
 // --- the answer ---

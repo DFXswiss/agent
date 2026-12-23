@@ -383,14 +383,18 @@ def sweep(pool: Any, now: datetime, pending: Pending) -> int:
     received in it to the newest one); a sweep ends when it read its last `seq` (`sweep_until`) or a page comes back
     short.
     The start counts as swept only once the transaction of `WINDOW` committed and its result is taken: a failure of it
-    (the connection, the statement, the commit) raises and leaves the start due, so the next pass reads `WINDOW`
-    again."""
+    (the connection, the statement, the commit) raises, and an answer without its row notes nothing; both leave the
+    start due, so the next pass reads `WINDOW` again."""
     with pending._lock:
         starting = not pending.started
     if starting:
-        params = {"before": now - SWEEP_WINDOW - WINDOW_MARGIN, "limit": WINDOW_LIMIT}
+        window = {"before": now - SWEEP_WINDOW - WINDOW_MARGIN, "limit": WINDOW_LIMIT}
         with transaction(pool) as connection:
-            bound, top = connection.execute(WINDOW, params).fetchone()
+            row = connection.execute(WINDOW, window).fetchone()
+        if row is None:  # two aggregates answer one row: none is a failure, the start stays due for the next pass
+            LOG.warning("pulls.page_link window answered no row")
+            return 0
+        bound, top = row
         with pending._lock:
             pending.started = True
             if top is not None:  # an empty table has nothing to sweep
