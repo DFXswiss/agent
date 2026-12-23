@@ -473,6 +473,7 @@ def ranked_device(
     refused: frozenset[str] = frozenset(),
     sized: Mapping[str, Sequence[int]] | None = None,
     disks: dict[str, int] | None = None,
+    unmeasured: set[str] | None = None,
 ) -> str | None:
     """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
     has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452), or None while none has room; the
@@ -487,16 +488,21 @@ def ranked_device(
     `capacity.disk.judge` admits without its reservations, takes none) and holds the disk the VM's
     clone takes in its class by those figures less the hub's reservations not yet in them (`capacity.disk.judge`
     with `diskroom.Reads`, read after the placement lock: the work starts, placed runs and work VMs and the live image
-    builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them), and its room is
+    builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them - judged against
+    the same measurement as the figures: a device whose stored figures changed between the two reads, a heartbeat
+    in between, takes none in this call, `Reserved.image_figures`), and its room is
     judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of the new one) and one free slot
     per held build, instead of `placed` and 2 GiB per core. `disks` takes the disk admitted on each device that has
-    room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`)."""
+    room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`); `unmeasured` takes the
+    devices that announced `feature` and would be judged but report no measured disk figure, so the placement can say
+    why a build waits."""
     from agent_hub import vm_size  # noqa: PLC0415 - only the sized room reads the class table
     from agent_hub.capacity import disk  # noqa: PLC0415 - the capacity area imports the scheduler
     from agent_hub.scheduler import core, diskroom, load, occupancy  # noqa: PLC0415 - the scheduler imports the area
 
     taken = placed or {}
     classes: dict[str, str | None] = {}
+    blocked: set[str] = set()
     run = sized is not None
     reads = diskroom.Reads(connection, now) if run else None
 
@@ -511,10 +517,15 @@ def ranked_device(
         if vm_class is None or vm_class not in vm_size.CLASSES or vm_size.CLASSES[vm_class].size(cpus) is None:
             return False  # the class offers no VM of this size: the build never runs there
         if not any(key in candidate.capacity.optional for key in disk.MEASURED):
+            blocked.add(candidate.device_id)
             return False  # no measured disk figure (none or only the legacy room): no reservation could hold its disk
         need_disk = disk.clone_mib(candidate.capacity, disk.need_mib(cpus, vm_class))
-        if disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved) != disk.FITS:
-            return False  # its disk less every promise not yet measured holds no clone of this size now
+        # a heartbeat between the reads of its figures and of its reservations (judged by the next pass), or its disk
+        # less every promise not yet measured holds no clone of this size now
+        if candidate.reserved.image_figures not in (None, diskroom.stamp(candidate.capacity.optional)) or (
+            disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved) != disk.FITS
+        ):
+            return False
         budget = candidate.capacity.vm_memory_budget_mib
         used = sum(vm_size.memory_mib(held_cpus, vm_class, budget) for held_cpus in held)
         free = budget - candidate.capacity.vm_memory_used_mib - used
@@ -544,12 +555,10 @@ def ranked_device(
         rows = connection.execute(CLASSES, ([candidate.device_id for candidate in listed],)).fetchall()
         classes.update({str(row[0]): None if row[1] is None else str(row[1]) for row in rows})
     found = [candidate for candidate in listed if room(candidate)]
-    announced = {
-        str(device)
-        for (device,) in connection.execute(
-            ANNOUNCED, ([candidate.device_id for candidate in found], feature)
-        ).fetchall()
-    }
+    asked = [candidate.device_id for candidate in found] + sorted(blocked)
+    announced = {str(device) for (device,) in connection.execute(ANNOUNCED, (asked, feature)).fetchall()}
+    if unmeasured is not None:
+        unmeasured.update(blocked & announced)
     eligible = [candidate for candidate in found if candidate.device_id in announced]
     # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows of this
     # transaction already, so they count), then the lowest load score - or, while every eligible build device has a

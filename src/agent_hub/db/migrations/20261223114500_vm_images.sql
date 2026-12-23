@@ -32,12 +32,14 @@
 -- a build is the disk its placement admitted on its device (NULL while it waits), `started_at` the time its device
 -- reported the build VM started (NULL until then and after it goes back to waiting): the hub's disk reservations count
 -- the disk of a live build that has not started whole, and of a started one until the device's measurement after its
--- start holds it (`agent_hub.scheduler.diskroom.IMAGE_RESERVED_SQL`).
+-- start holds it (`agent_hub.scheduler.diskroom.IMAGE_RESERVED_SQL`). A waiting build's `reason` may also say why it
+-- waits (`unmeasured_disk`, `agent_hub.images.store.UNMEASURED_DISK`).
 --
--- `launcher_order_image_delete` on `hub.launcher_order` (the launcher's delete orders of a device by image, with the time
--- each ended): the job asks whether a delete of an image a device's launcher report names ended after that report was
--- measured or still waits, one probe (`agent_hub.images.store._HOLDERS`), so an unchanged report gives one delete and
--- no more, and only a report measured after that delete ended gives another.
+-- `launcher_order_image_delete` and `launcher_order_image_start` on `hub.launcher_order` (the launcher's delete and
+-- start orders of a device by image, with the time each ended): the job asks whether a delete of an image a device's
+-- launcher report names, or a start of it, ended after that report's evidence, one probe each
+-- (`agent_hub.images.store._HOLDERS`), so an unchanged report gives one delete and no more, only a report evidenced
+-- after that delete ended gives another, and no delete follows a start that may still run before a later report.
 --
 -- `hub.vm_image_executor` holds one row per central executor the job last verified as a keeper of images (a valid
 -- central certificate by the verified platform log, the feature `central.images` announced), with the time of that
@@ -143,6 +145,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON hub.vm_image_executor TO {writer};
 
 CREATE INDEX launcher_order_image_delete ON hub.launcher_order (device_id, (spec ->> 'image_sha256'), ended_at)
   WHERE kind = 'delete';
+CREATE INDEX launcher_order_image_start ON hub.launcher_order (device_id, ((spec -> 'image') ->> 'sha256'), ended_at)
+  WHERE kind = 'start';
 
 ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
 ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check

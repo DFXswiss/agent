@@ -1038,7 +1038,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261222201830_launcher_orders), ended once (done, failed or expired by the job launcher.expire) and"
             " never deleted (E-66); grows with the orders, the boot data of a start cleared when it ends; readers load"
             " the queued orders of one device (index launcher_order_queued) and, for the job images.loop, whether a"
-            " delete of one image of one device ended since a report (index launcher_order_image_delete)",
+            " delete of one image of one device ended since a report (index launcher_order_image_delete) and whether"
+            " a start naming that image is queued or ended since (index launcher_order_image_start)",
         ),
         "launcher_report": (
             "latest",

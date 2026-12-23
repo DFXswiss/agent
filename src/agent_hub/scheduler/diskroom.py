@@ -12,7 +12,7 @@ depend on it.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -97,6 +97,12 @@ class Reserved:
     """Per workgroup the sessions placed on the device whose session VM is not known yet (the `n` behind `pending`):
     each lets expect one work VM (ADR-2020 D-2020-15, ML-22, `Candidate.expected_work_vms`). Not in `container_mib`:
     only a new session's room counts their work VMs, never the free figure or a work start."""
+    image_figures: tuple[tuple[str, int], ...] | None = field(default=None, compare=False)
+    """The measurement the disk of the live image builds in `work_mib` was judged against (`stamp` of the capacity
+    `IMAGE_RESERVED_SQL` read), None while the hub counts no image build: a judgement that read the device's figures
+    in an earlier statement admits only while they are the same (`agent_hub.centralbuilds.store.ranked_device`), so a
+    heartbeat between the two reads never drops a started build's promise beside the older, larger free figure. Not
+    part of the comparison of two reservations."""
 
     @property
     def expected_sessions(self) -> int:
@@ -214,20 +220,43 @@ WINDOW = timedelta(minutes=10)
 """How long a grant or a new session VM counts at most (`RESERVED_SQL`): a device reports every 15 seconds, so a VM's
 disk is in its measured growth within a minute; a grant whose VM never came (refused, lapsed) frees its disk then."""
 IMAGE_RESERVED_SQL = (
-    "SELECT b.device_id::text, coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b"
-    " JOIN hub.device d ON d.id = b.device_id WHERE b.device_id = ANY(%(ids)s::uuid[])"
-    f" AND b.state IN ({IMAGE_LIVE_SQL})"
-    f" AND (b.started_at IS NULL OR (b.started_at > {_SINCE} AND b.started_at > %(floor)s)) GROUP BY b.device_id"
+    "SELECT d.id::text, (SELECT coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b WHERE b.device_id = d.id"
+    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND (b.started_at IS NULL OR b.started_at > {_SINCE})), d.capacity"
+    " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
 )
 """Per device the disk of the live builds of VM images placed on it (ADR-2020 D-2020-8, ML-05,
-`agent_hub.images.store.place_pass`, which records the disk it admitted in `hub.vm_image_build.disk_mib`): a build
-whose VM has not started (`started_at` NULL) whole, however many measurements came since its placement - its VM does
-not exist, so no measurement holds its disk - until it starts or its placement ends (it leaves the live states); a
-started one by the rule and the floor of `RESERVED_SQL` from its start (`started_at`): until the device's measurement
-after the start holds it. A build VM lands on the work volume and in the container, as a placed work VM. Read
-only while the hub counts the image builds (`agent_hub.scheduler.occupancy.counting_images`, the switch
-`central_images`), as a statement of its own, so the statements of the switch off are those of before, byte for byte;
-the partial index `vm_image_build_device` of the live builds, at most `DEVICE_BUILDS` of them per device."""
+`agent_hub.images.store.place_pass`, which records the disk it admitted in `hub.vm_image_build.disk_mib`), with the
+stored capacity it was judged against (`Reserved.image_figures`): a build whose VM has not started (`started_at` NULL)
+whole, however many measurements came since its placement - its VM does not exist, so no measurement holds its disk -
+until it starts or its placement ends (it leaves the live states); a started one until the device's measurement after
+the start holds it (`started_at` before the rule of `RESERVED_SQL`), however long that takes - no floor (`WINDOW`)
+ends it, since the build VM exists and holds its disk until a measurement says so. A build VM lands on the work volume
+and in the container, as a placed work VM. Read only while the hub counts the image builds
+(`agent_hub.scheduler.occupancy.counting_images`, the switch `central_images`), as a statement of its own, so the
+statements of the switch off are those of before, byte for byte; one row per asked device, its live builds by the
+partial index `vm_image_build_device`, at most `DEVICE_BUILDS` of them per device."""
+STAMPED = (*MEASURED, MEASURED_AT)
+"""The figures of a stored capacity that decide what a measurement holds (`stamp`): the measured disk figures and the
+time of the measurement."""
+
+
+_FIGURE_MAX = 9007199254740991
+"""The largest figure the scheduler reads from a stored capacity (`agent_hub.scheduler.core.MAX_COUNT`, 2^53 - 1)."""
+
+
+def _figure(value: object) -> int:
+    """A stored figure as the scheduler reads it (`agent_hub.scheduler.core.Capacity.of`): a non-negative integer,
+    anything else 0."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return 0
+    return min(max(value, 0), _FIGURE_MAX)
+
+
+def stamp(figures: Mapping[str, Any]) -> tuple[tuple[str, int], ...]:
+    """The measurement of `figures` (a stored capacity, or a candidate's optional figures, which `Capacity.of` read
+    from it the same way): its `STAMPED` figures, so a judgement can tell whether two reads saw the same measurement
+    (`Reserved.image_figures`)."""
+    return tuple((key, _figure(figures[key])) for key in STAMPED if key in figures)
 
 
 def reservations(
@@ -241,17 +270,19 @@ def reservations(
         return {}
     params = {"ids": ids, "floor": now - WINDOW, "skew": SKEW.total_seconds()}
     rows = connection.execute(RESERVED_SQL, params).fetchall()
-    images: dict[str, int] = {}
+    images: dict[str, tuple[int, tuple[tuple[str, int], ...]]] = {}
     if occupancy.counting_images():  # the live image builds' disk (`IMAGE_RESERVED_SQL`), only with the switch on
-        images = {str(row[0]): int(row[1]) for row in connection.execute(IMAGE_RESERVED_SQL, params).fetchall()}
+        found = connection.execute(IMAGE_RESERVED_SQL, params).fetchall()
+        images = {str(row[0]): (int(row[1]), stamp(row[2] or {})) for row in found}
     return {
         str(row[0]): Reserved(
-            int(row[1]) + images.get(str(row[0]), 0),
+            int(row[1]) + images.get(str(row[0]), (0, ()))[0],
             int(row[2]),
             _pending(row[3], row[4], row[5] or 0),
             _claims(row[3], row[4], row[5] or 0),
             _restarts(row[6]),
             _sessions(row[3], row[4]) if sessions else (),
+            image_figures=images[str(row[0])][1] if str(row[0]) in images else None,
         )
         for row in rows
     }

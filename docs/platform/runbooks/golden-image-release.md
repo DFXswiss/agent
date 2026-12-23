@@ -59,12 +59,12 @@ Part 1 (the hub's side, switch `central_images` in `src/agent_hub/features.json`
 
 Release order of part 1, the hub alone:
 
-1. Deploy the hub; the migration `20261223114500_vm_images` adds three empty tables - `hub.vm_image_build`, `hub.vm_image` and `hub.vm_image_executor` - and the index `launcher_order_image_delete` on `hub.launcher_order`.
+1. Deploy the hub; the migration `20261223114500_vm_images` adds three empty tables - `hub.vm_image_build`, `hub.vm_image` and `hub.vm_image_executor` - and the indexes `launcher_order_image_delete` and `launcher_order_image_start` on `hub.launcher_order`.
    `hub.vm_image_executor` is a projection the job `images.loop` writes.
    In each pass the job verifies the central executors that keep images (a valid central certificate by the verified platform log, the feature `central.images`), records at most 32 of them with the time of that verification and drops the rest.
    Every request reads only that record, the executors verified within the last 90 seconds, so no request verifies a certificate or the platform log itself.
    Check: `agent-hub platform images --key-file <root key> --hub <hub>` answers `no image and no build` once the switch is on, and `404` while it is off.
-   Way back: the previous hub; it never names the three tables, the index serves no statement of it, and its occupancy and disk reservations count no image build.
+   Way back: the previous hub; it never names the three tables, the two indexes serve no statement of it, and its occupancy and disk reservations count no image build.
 2. With the switch on, `agent_hub.scheduler.occupancy.counts` runs one statement more (`IMAGE_BUILDS`); with it off, none.
    All twelve request paths that count the occupancy have their own timing scenes with the switch off and on, listed in `contracts/changes/ML-05.md` and `tests/platform/hub/images/occupancy_switch.py`.
    The entries V2, V7, V17, V23, V25, V33, V42, V48, M54, M71 and M-PR2142 of `docs/platform/hub-call-inventory` name their scenes; `PUT /v1/tasks/{task}/placement` has no entry, and its scene asserts every call within 100 ms, as the other four new scenes do.
@@ -77,6 +77,9 @@ Release order of part 1, the hub alone:
    Switched on again, the job's loss check reaches every live build in turn and ends or places again what went stale meanwhile.
 4. Order a build only after part 2 is released: `agent-hub platform image-build --key-file <root key> --hub <hub> --kind golden --commit <sha> --task <fixed task>`.
    Until a device announces `vm.image_build` and an executor `central.images`, the build waits `waiting`, which `images` shows.
+   Prerequisite: a device that builds reports measured disk figures in its capacity (`disk_container_free_mib` and the other measured figures with `disk_measured_s`); a runner whose disk measurement fails reports none and takes no build.
+   When only such devices could take a build, `images` shows it as `waiting (unmeasured_disk)` and the hub logs `images.placement unmeasured build=<id> devices=<count>` once per pass of the job.
+   Recovery: repair the disk measurement of the runners that should build (`agent_runner.vm.diskfit` measures it), and the next pass of the job places the build and clears the reason.
    An executor of part 2 sends a `stored` report again after `503 unavailable` with `Retry-After` (the kind's publications were held).
 
 ## The first golden with a boot key (ADR-538 step P3, part 1)
