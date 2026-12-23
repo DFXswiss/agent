@@ -19,8 +19,10 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   from the payload the step parses anyway (`_arrival`, guarded: a failure is counted by the echo and the arrival is
   None), and handed to the echo with the step's `seq` and time after the commit and after the reads went into the
   dirty queue; the pass's end decides the writes whose echo did not come, on the relay's frontier, so a relay that
-  falls behind (a full pass, or another relay at work, `BUSY`) makes no write `missing`. Each call of the echo is
-  guarded (`_echo`): no failure of it reaches the step, the queue or the pass. In memory, without a statement.
+  falls behind (a full pass, or another relay at work, `BUSY`) makes no write `missing`; a pass that finds nothing
+  more (`Idle`) hands the echo the relay's position its one read found (`store.next_step`), and a position past the
+  echo's last `seq` means another process relayed deliveries (`unseen`). Each call of the echo is guarded (`_echo`):
+  no failure of it reaches the step, the queue or the pass. In memory, without a statement of its own.
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -143,14 +145,21 @@ BUSY = Step(0, False)
 """What `relay_one` answers while another relay holds the lock: this pass hands nothing on and has not caught up."""
 
 
-def relay_one(connection: Any, now: datetime) -> Step | None:
-    """Hand on the next stored delivery in the caller's transaction; None when none waits, `BUSY` when another relay
-    runs."""
+@dataclass(frozen=True)
+class Idle:
+    """What `relay_one` answers when no stored delivery waits: the relay's position it read (`store.next_step`)."""
+
+    position: int
+
+
+def relay_one(connection: Any, now: datetime) -> Step | Idle:
+    """Hand on the next stored delivery in the caller's transaction; `Idle` with the position when none waits, `BUSY`
+    when another relay runs."""
     if not store.relay_lock(connection):
         return BUSY
-    stored = store.next_raw(connection)
+    position, stored = store.next_step(connection)
     if stored is None:
-        return None
+        return Idle(position)
     try:
         fed, reads, arrival = _hand_on(connection, stored, now)
         store.advance(connection, stored.seq, now)
@@ -179,12 +188,14 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
     now_of = clock or context.clock
     _echo("switch", lambda: github_echo.ECHO.switch(context.config.features.enabled(GITHUB_WRITE_ECHO)))
     relayed = unhinted = 0
-    caught_up = False
+    position: int | None = None
     while relayed < limit:
         with transaction(context.pool) as connection:
             step = relay_one(connection, now_of())
-        if step is None or step is BUSY:
-            caught_up = step is None
+        if isinstance(step, Idle):
+            position = step.position
+            break
+        if step is BUSY:
             break
         relayed += 1
         handoff.enqueue(step.reads)
@@ -196,7 +207,7 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
     if unhinted:
         _hint(context)
     now = now_of()
-    _echo("judge", lambda: github_echo.ECHO.judge(now, caught_up))
+    _echo("judge", lambda: github_echo.ECHO.judge(now, position is not None, position))
     return relayed
 
 

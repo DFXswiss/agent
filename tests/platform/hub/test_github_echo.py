@@ -101,13 +101,16 @@ DRAFT_QUERY = READY_QUERY.replace("markPullRequestReadyForReview", "convertPullR
         (
             "POST",
             REPO + "/issues/5/labels",
-            body({"labels": ["ci", {"name": "x"}, 3, ""]}),
+            body({"labels": ["CI", {"name": "x"}, 3, ""]}),
             None,
             Write("labels", R, ("labeled:#5:ci", "labeled:#5:x")),
         ),
         ("PUT", REPO + "/issues/5/labels", body({"labels": ["ci"]}), None, Write("labels", R, ("labeled:#5:ci",))),
         ("POST", REPO + "/issues/5/labels", b"", None, Write("other", R)),
         ("DELETE", REPO + "/issues/5/labels/a%20b", b"", None, Write("labels", R, ("unlabeled:#5:a b",))),
+        # the raw path, decoded once: a `/` inside the name, and a `%` that stays
+        ("DELETE", REPO + "/issues/5/labels/Area%2FHub", b"", None, Write("labels", R, ("unlabeled:#5:area/hub",))),
+        ("DELETE", REPO + "/issues/5/labels/a%2520b", b"", None, Write("labels", R, ("unlabeled:#5:a%20b",))),
         ("DELETE", REPO + "/issues/5/labels", b"", None, Write("other", R)),
         ("PATCH", REPO + "/pulls/5", body({"title": "t"}), None, Write("text", R, ("edited:#5",))),
         (
@@ -314,6 +317,9 @@ def test_a_delivery_without_a_repository_keys_its_writes_without_one() -> None:
     assert keys_of("push", None, None, payload) == (("ref", "", "r@a"),)
     assert arrival_of("push", None, None, payload, T0) == Arrival(None, T0, (("ref", "", "r@a"),), "push:None:r:None:a")
     assert arrival_of("status", None, R, {}, T0) == Arrival("dfx-org", T0, (), None)
+    sent = arrival_of("status", None, R, {"sender": {"login": "DFX-Agent[bot]"}}, T0)
+    assert sent.sender == "dfx-agent[bot]"
+    assert arrival_of("status", None, R, {"sender": {"id": 1}}, T0).sender is None
 
 
 SEQS: weakref.WeakKeyDictionary[Echo, int] = weakref.WeakKeyDictionary()
@@ -332,11 +338,13 @@ def heard(
     owner: str | None = "dfx-org",
     same: str | None = None,
     seq: int | None = None,
+    sender: str | None = None,
 ) -> None:
-    """A delivery stored at `seconds`, the next `seq` of `found` unless one is named; `same` is its identity."""
+    """A delivery stored at `seconds`, the next `seq` of `found` unless one is named; `same` is its identity, `sender`
+    the login of the account that acted."""
     number = SEQS.get(found, 0) + 1 if seq is None else seq
     SEQS[found] = number
-    found.arrived(number, at(seconds), Arrival(owner, at(seconds), keys, same))
+    found.arrived(number, at(seconds), Arrival(owner, at(seconds), keys, same, sender))
 
 
 COMMENT_5 = Write(COMMENT, R, ("id:5",))
@@ -777,6 +785,159 @@ def test_the_lines_write_every_series_from_zero() -> None:
     # by default the exits are those of S0's counter
     every = found.lines()
     assert f'{WRITES_NAME}{{exit="release_facts",family="run",outcome="missing"}} 0' in every
+
+
+def labeled(action: str, name: str) -> tuple[tuple[str, str, str], ...]:
+    return keys_of("pull_request", action, R, {**pull(action), "label": {"name": name}})
+
+
+def test_a_label_is_compared_without_its_case_and_by_its_action() -> None:
+    found = echo()
+    write = classify("POST", REPO + "/issues/5/labels", body({"labels": ["ci"]}), None)
+    assert write is not None
+    found.record("dfx_app", write, T0)
+    heard(found, 1, *labeled("unlabeled", "ci"))  # the label taken off: no echo of adding it
+    assert found.open_count() == 1
+    heard(found, 2, *labeled("labeled", "CI"))  # GitHub's spelling of the repository's label
+    assert found.writes() == {("dfx_app", "labels", ECHOED): 1}
+
+
+def test_a_label_in_the_path_is_taken_from_the_raw_path_and_decoded_once() -> None:
+    found = echo()
+    url = "https://api.github.test" + REPO + "/issues/5/labels/area%2Fhub"
+    found.sent("dfx_app", httpx.Request("DELETE", url), httpx.Response(200, content=b"[]"), T0)
+    heard(found, 1, *labeled("unlabeled", "Area/Hub"))
+    assert found.writes() == {("dfx_app", "labels", ECHOED): 1}
+
+
+@pytest.mark.parametrize(
+    ("write", "first", "second"),
+    [
+        # two labels in one request: the echo of the first settles it, the second finds nothing open
+        (
+            classify("POST", REPO + "/issues/5/labels", body({"labels": ["a", "b"]}), None),
+            labeled("labeled", "a"),
+            labeled("labeled", "b"),
+        ),
+        # a title and a state in one PATCH
+        (
+            classify("PATCH", REPO + "/pulls/5", body({"title": "t", "state": "closed"}), None),
+            keys_of("pull_request", "edited", R, pull("edited")),
+            keys_of("pull_request", "closed", R, pull("closed", merged=False)),
+        ),
+    ],
+)
+def test_a_settled_write_leaves_every_one_of_its_keys(
+    write: Write | None, first: tuple[tuple[str, str, str], ...], second: tuple[tuple[str, str, str], ...]
+) -> None:
+    assert write is not None
+    found = echo()
+    found.record("dfx_app", write, T0)
+    heard(found, 1, *first)
+    heard(found, 2, *second)
+    assert found.writes() == {("dfx_app", write.family, ECHOED): 1}
+    assert f'{SECONDS_NAME}_count{{family="{write.family}"}} 1' in found.lines()
+
+
+def test_a_write_takes_the_earliest_of_the_deliveries_that_wait_for_it() -> None:
+    found = echo()
+    write = classify("PATCH", REPO + "/pulls/5", body({"title": "t", "state": "closed"}), None)
+    assert write is not None
+    heard(found, 3, *keys_of("pull_request", "edited", R, pull("edited")))
+    heard(found, 1, *keys_of("pull_request", "closed", R, pull("closed", merged=False)))
+    found.record("dfx_app", write, T0)
+    lines = found.lines()
+    assert f'{SECONDS_NAME}_bucket{{family="text",le="1"}} 1' in lines
+    assert f'{SECONDS_NAME}_sum{{family="text"}} 1.0' in lines
+
+
+SENDER_CASES = [
+    (Write(COMMENT, R, ("id:5",)), (("comment", R, "id:5"),)),
+    (Write("labels", R, ("labeled:#5:ci",)), (("labels", R, "labeled:#5:ci"),)),
+    (Write("text", R, ("edited:#12",)), (("text", R, "edited:#12"),)),
+    (Write("text", R, ("closed:#12",)), (("text", R, "closed:#12"),)),
+    (Write("ready", None, ("node:PR_1",)), (("ready", "", "node:PR_1"),)),
+    (Write("draft", None, ("node:PR_1",)), (("draft", "", "node:PR_1"),)),
+    (Write("merge", R, ("#5",)), (("merge", R, "#5"),)),
+    (Write("ref", R, ("refs/heads/x@a",)), (("ref", R, "refs/heads/x@a"),)),
+    (Write("status", R, ("id:9",)), (("status", R, "id:9"),)),
+    (Write("check_run", R, ("id:8",)), (("check_run", R, "id:8"),)),
+    (Write("dispatch", R, ("ci.yml@dev",)), (("dispatch", R, "ci.yml@dev"),)),
+    (Write("run", R, ("9:requested",)), (("run", R, "9:requested"),)),
+    (Write("run", R, ("9:cancelled",)), (("run", R, "9:cancelled"),)),
+]
+
+
+@pytest.mark.parametrize(("write", "keys"), SENDER_CASES, ids=[write.keys[0] for write, _ in SENDER_CASES])
+def test_another_account_s_delivery_settles_no_write_of_a_known_actor(
+    write: Write, keys: tuple[tuple[str, str, str], ...]
+) -> None:
+    found = echo()
+    found.actor("dfx_app", "DFX-Agent[bot]")
+    found.record("dfx_app", write, T0)
+    heard(found, 1, *keys, sender="a-person")
+    assert found.open_count() == 1
+    heard(found, 2, *keys, sender="dfx-agent[bot]")
+    assert found.writes() == {("dfx_app", write.family, ECHOED): 1}
+    # a delivery of another account waits as one of that account: the next write of the actor does not take it
+    heard(found, 3, *keys, sender="a-person")
+    found.record("dfx_app", write, at(2))
+    assert found.open_count() == 1
+
+
+def test_without_a_known_actor_or_sender_the_sender_is_not_compared() -> None:
+    found = echo()
+    found.record("merge_writer", Write("merge", R, ("#5",)), T0)
+    heard(found, 1, ("merge", R, "#5"), sender="a-person")  # the merge writer's actor is not known
+    found.actor("dfx_app", "dfx-agent[bot]")
+    found.record("dfx_app", COMMENT_5, T0)
+    heard(found, 2, KEY_5)  # a delivery without a sender
+    assert found.writes() == {("merge_writer", "merge", ECHOED): 1, ("dfx_app", COMMENT, ECHOED): 1}
+    off = Echo(clock=lambda: T0)
+    off.actor("dfx_app", "x")  # learned nothing while off
+    off.switch(True)
+    off.record("dfx_app", COMMENT_5, T0)
+    heard(off, 1, KEY_5, sender="y")
+    assert off.open_count() == 0
+
+
+def test_the_actor_of_an_exit_is_learned_from_answers_that_name_it() -> None:
+    found = echo()
+    app = httpx.Request("GET", "https://api.github.test/app")
+    found.sent("dfx_app", app, httpx.Response(200, content=body({"slug": "DFX-Agent"})), T0)
+    found.sent("reader", app, httpx.Response(200, content=body({"id": 1})), T0)  # no slug: nothing learned
+    found.sent("dfx_app", httpx.Request("GET", "https://api.github.test/app/installations"), httpx.Response(200), T0)
+    comment = request("POST", REPO + "/issues/5/comments")
+    found.sent("merge_writer", comment, httpx.Response(201, content=body({"id": 6, "user": {"login": "Merger"}})), T0)
+    status = request("POST", REPO + "/statuses/" + SHA, body({"context": "ci"}))
+    found.sent("release_facts", status, httpx.Response(201, content=body({"id": 9, "creator": {"login": "Rel"}})), T0)
+    found.record("dfx_app", COMMENT_5, T0)
+    found.record("reader", Write(COMMENT, R, ("id:7",)), T0)
+    heard(found, 1, KEY_5, ("comment", R, "id:7"), ("comment", R, "id:6"), ("status", R, "id:9"), sender="merger")
+    # the App's bot is `dfx_app`'s actor; the reader learned none; the comment and the status named theirs
+    assert found.writes() == {
+        ("reader", COMMENT, ECHOED): 1,
+        ("merge_writer", COMMENT, ECHOED): 1,
+    }
+    heard(found, 2, KEY_5, ("status", R, "id:9"), sender="dfx-agent[bot]")
+    assert found.writes()[("dfx_app", COMMENT, ECHOED)] == 1
+    heard(found, 3, ("status", R, "id:9"), sender="rel")
+    assert found.writes()[("release_facts", "status", ECHOED)] == 1
+
+
+def test_a_position_past_the_last_relayed_seq_makes_the_open_writes_unseen() -> None:
+    found = echo()
+    found.record("dfx_app", COMMENT_5, T0)
+    found.judge(at(1), caught_up=True, position=4)  # the first position: nothing to compare with
+    heard(found, 2, seq=5)
+    found.judge(at(3), caught_up=True, position=5)  # this process relayed up to it
+    assert found.open_count() == 1
+    found.record("dfx_app", Write(COMMENT, R, ("id:6",)), at(9))  # sent after the pass: not before the gap
+    found.judge(at(4), caught_up=True, position=7)  # another process relayed 6 and 7
+    assert found.writes() == {("dfx_app", COMMENT, UNSEEN): 1}
+    assert found.open_count() == 1
+    found.judge(at(10), caught_up=True, position=7)
+    assert found.open_count() == 1
 
 
 def test_the_process_has_one_echo_that_starts_off() -> None:

@@ -32,9 +32,24 @@ What a write and a delivery are matched by - what both of them name (`classify`,
 - a dispatch by the workflow (its file or ID) and the branch, only for a run of the event `workflow_dispatch`; a re-run
   by the run with the action `requested`, a cancel by the run `completed` as `cancelled`.
 
-Where GitHub's answer names no ID (a body that is no JSON object), a comment falls back to its issue's number, and any
-comment on that number settles it; that is the one match that can take another actor's delivery, and the figures
-carry it.
+A label's name is compared without its case (GitHub matches labels so and sends the repository's spelling), and a
+label in a request's path is taken from the raw path and decoded once (`area%2Fhub` is the label `area/hub`). Where
+GitHub's answer names no ID (a body that is no JSON object), a comment falls back to its issue's number.
+
+Whose delivery: a delivery settles a write only when its `sender` is the account the write's exit writes as, its
+actor (`Echo.actor`), so another account's action on the same object settles nothing. The hub learns an exit's actor
+without a request of its own, from answers it gets anyway: `GET /app` of the provider's verification names the App's
+slug, whose bot `<slug>[bot]` is the actor of the exit `dfx_app`; a comment's answer names its `user` and a status's
+answer its `creator`, the actor of the exit that wrote it. Without a known actor the sender is not compared, in these
+cases exactly:
+
+- a write of an exit that has answered none of these since the hub started (or since the switch went on): today the
+  exit `merge_writer`, whose merges and merge queue mutations name no actor in their answers - a merge's echo, the
+  `closed` with `merged`, comes once per pull request, so no other account's delivery can be its echo - and every write
+  of `dfx_app` before its first verification;
+- a delivery without a `sender`.
+
+An exit writes as one actor; one that wrote as two accounts would be compared with the one it learned last.
 
 Which deliveries: the job `webhooks.relay` builds a delivery's arrival in the transaction of its step, from the payload
 the relay parses there anyway, guarded so that a failure is counted and never reaches the step
@@ -64,7 +79,9 @@ of the newest delivery the relay handed on, or the time of a pass that found not
 falls behind makes no write `missing`, while a hook that sends nothing at all does, since each caught-up pass moves
 the frontier. A second hub process on the same database may relay deliveries this one never sees: the echo keeps the
 `seq` it relayed last, and when the next one is not the following `seq`, every open write sent before the delivery
-that follows the gap is decided `unseen`, never `missing`.
+that follows the gap is decided `unseen`, never `missing`; a pass that finds nothing more to hand on compares the
+relay's position it read (`store.NEXT_RAW`, the same statement) with that `seq`, and a position past it decides every
+open write `unseen` too.
 
 The figures live in the hub process only, like S0's counter: no table, no statement, nothing in any request of the
 Agent API; a restart starts them anew and drops the open writes, which are then counted nowhere. At most `MAX_OPEN`
@@ -191,12 +208,13 @@ class Write:
 @dataclass(frozen=True)
 class Arrival:
     """A relayed delivery as the echo sees it: the owner it names, when the hub stored it, the keys of the writes it
-    may echo (`keys_of`) and its identity against a second copy (`identity`)."""
+    may echo (`keys_of`), its identity against a second copy (`identity`) and its `sender`'s login in lower case."""
 
     owner: str | None
     received_at: datetime
     keys: tuple[Key, ...]
     identity: str | None = None
+    sender: str | None = None
 
 
 @dataclass(eq=False)
@@ -279,7 +297,7 @@ def _labels(body: Mapping[str, Any]) -> list[str]:
     found = body.get("labels")
     items = found if isinstance(found, list) else []
     names = (item if isinstance(item, str) else _obj(item).get("name") for item in items)
-    return [name for name in names if isinstance(name, str) and name]
+    return [name.lower() for name in names if isinstance(name, str) and name]
 
 
 def _patched(number: str, body: Mapping[str, Any]) -> tuple[str, ...]:
@@ -303,7 +321,7 @@ def _repository_write(  # noqa: PLR0911 - one answer per kind of write below a r
     if (found := _LABELS.fullmatch(rest)) and method in ("POST", "PUT"):
         return LABELS, tuple(f"labeled:#{found.group(1)}:{name}" for name in _labels(body))
     if (found := _LABEL.fullmatch(rest)) and method == "DELETE":
-        return LABELS, (f"unlabeled:#{found.group(1)}:{unquote(found.group(2))}",)
+        return LABELS, (f"unlabeled:#{found.group(1)}:{unquote(found.group(2)).lower()}",)
     if (found := _PATCHED.fullmatch(rest)) and method == "PATCH":
         return TEXT, _patched(found.group(1), body)
     if (found := _MERGE.fullmatch(rest)) and method == "PUT":
@@ -347,6 +365,7 @@ def _issue_keys(event: str, action: str | None, payload: Mapping[str, Any]) -> l
     merged = event == "pull_request" and item.get("merged") is True
     if number is not None:
         label = _text(_obj(payload.get("label")).get("name"))
+        label = None if label is None else label.lower()  # GitHub matches labels without case
         if action in ("labeled", "unlabeled"):
             keys.append((TEXT, f"labels:#{number}"))
             if label is not None:
@@ -462,7 +481,14 @@ def arrival_of(
 ) -> Arrival:
     """The arrival of one relayed delivery (`Echo.arrived`); its owner is its repository's."""
     owner = None if repo is None else repo.split("/", 1)[0]
-    return Arrival(owner, received_at, keys_of(event, action, repo, payload), identity(event, action, payload))
+    keys, same = keys_of(event, action, repo, payload), identity(event, action, payload)
+    return Arrival(owner, received_at, keys, same, _login(payload.get("sender")))
+
+
+def _login(value: Any) -> str | None:
+    """The login of a user object in lower case, None without one."""
+    login = _text(_obj(value).get("login"))
+    return None if login is None else login.lower()
 
 
 def _errors(content: bytes) -> bool:
@@ -484,7 +510,8 @@ class Echo:
         self._open: list[_Open] = []
         self._pending = 0
         self._by_key: dict[Key, list[_Open]] = {}
-        self._early: OrderedDict[Key, datetime] = OrderedDict()
+        self._early: OrderedDict[Key, tuple[datetime, str | None]] = OrderedDict()
+        self._actors: dict[str, str] = {}
         self._seen: OrderedDict[str, datetime] = OrderedDict()
         self._owners: OrderedDict[str, datetime] = OrderedDict()
         self._streamed: weakref.WeakKeyDictionary[httpx.Response, tuple[str, datetime]] = weakref.WeakKeyDictionary()
@@ -516,12 +543,15 @@ class Echo:
 
     def sent(self, exit_name: str, request: httpx.Request, response: httpx.Response, at: datetime | None) -> None:
         """A request of the hub that GitHub answered (`agent_hub.github_calls.counted`), sent at `at` (`started`): a
-        write with its answer is recorded; one whose answer the caller still streams waits for `read`; anything else
-        is left alone. Never raises: the measurement never reaches the request."""
+        write with its answer is recorded, and `GET /app` names the actor of the exit; one whose answer the caller
+        still streams waits for `read`; anything else is left alone. Never raises: the measurement never reaches the
+        request."""
         if at is None:
             return
         try:
-            if request.method.upper() not in WRITE_METHODS or not 200 <= response.status_code < 300:
+            method = request.method.upper()
+            learns = method == "GET" and _path(request.url.path) == "/app"
+            if (method not in WRITE_METHODS and not learns) or not 200 <= response.status_code < 300:
                 return
             try:
                 answer = response.content
@@ -545,18 +575,42 @@ class Echo:
             self.failed("read", error)
 
     def _answered(self, exit_name: str, request: httpx.Request, answer: bytes, at: datetime) -> None:
+        """A request's answer (`sent`, `read`): `GET /app` names the exit's actor, the App's bot (`<slug>[bot]`); a
+        write is classified by its raw path, decoded once by `classify`, and a comment's `user` or a status's
+        `creator` in its answer names the exit's actor too."""
+        if request.method.upper() == "GET":  # `GET /app`, the one read `sent` hands on
+            slug = _text(_json(answer).get("slug"))
+            if slug is not None:
+                self.actor(exit_name, f"{slug}[bot]")
+            return
         try:
             content = request.content
         except httpx.RequestNotRead:
             content = b""
-        write = classify(request.method, request.url.path, content, answer)
-        if write is None or (_path(request.url.path) == "/graphql" and _errors(answer)):
+        path = request.url.raw_path.decode("ascii", "replace").split("?", 1)[0]
+        write = classify(request.method, path, content, answer)
+        if write is None or (_path(path) == "/graphql" and _errors(answer)):
             return
+        named = {COMMENT: "user", STATUS: "creator"}.get(write.family)
+        actor = None if named is None else _login(_json(answer).get(named))
+        if actor is not None:
+            self.actor(exit_name, actor)
         self.record(exit_name, write, at)
 
+    def actor(self, exit_name: str, login: str) -> None:
+        """The account the writes of `exit_name` are made as (module docstring), in lower case."""
+        with self._lock:
+            if self.on:
+                self._actors[exit_name] = login.lower()
+
+    def _from(self, exit_name: str, sender: str | None) -> bool:
+        """Whether a delivery of `sender` may echo a write of `exit_name`: its actor's own, or either is not known."""
+        actor = self._actors.get(exit_name)
+        return actor is None or sender is None or sender == actor
+
     def record(self, exit_name: str, write: Write, at: datetime) -> None:
-        """One write of `exit_name` sent at `at`: counted `none` when it expects no echo, settled at once by a delivery
-        that waits for it, else open until its echo arrives or `judge` decides it."""
+        """One write of `exit_name` sent at `at`: counted `none` when it expects no echo, settled at once by the
+        earliest delivery of its actor that waits for it, else open until its echo arrives or `judge` decides it."""
         with self._lock:
             if not self.on:
                 return
@@ -564,7 +618,11 @@ class Echo:
                 self._count(exit_name, write.family, NONE)
                 return
             entry = _Open(exit_name, write, at)
-            early = [(self._early[key], key) for key in write.matches if key in self._early and self._early[key] >= at]
+            early = []
+            for key in write.matches:
+                found = self._early.get(key)
+                if found is not None and found[0] >= at and self._from(exit_name, found[1]):
+                    early.append((found[0], key))
             if early:
                 when, key = min(early)
                 del self._early[key]
@@ -610,15 +668,18 @@ class Echo:
             if len(self._seen) > MAX_SEEN:
                 self._seen.popitem(last=False)
         for key in arrival.keys:
-            if not self._match(key, at):
+            if not self._match(key, at, arrival.sender):
                 self._early.pop(key, None)
-                self._early[key] = at
+                self._early[key] = (at, arrival.sender)
                 if len(self._early) > MAX_EARLY:
                     self._early.popitem(last=False)
 
-    def _match(self, key: Key, at: datetime) -> bool:
-        """Settle, of the open writes of `key` sent by `at`, the one sent first."""
-        candidates = [entry for entry in self._by_key.get(key, ()) if entry.sent_at <= at]
+    def _match(self, key: Key, at: datetime, sender: str | None) -> bool:
+        """Settle, of the open writes of `key` sent by `at` whose actor `sender` may be (`_from`), the one sent
+        first."""
+        candidates = [
+            entry for entry in self._by_key.get(key, ()) if entry.sent_at <= at and self._from(entry.exit, sender)
+        ]
         if not candidates:
             return False
         entry = min(candidates, key=lambda item: item.sent_at)
@@ -658,14 +719,18 @@ class Echo:
         key = (exit_name, family, outcome)
         self._writes[key] = self._writes.get(key, 0) + 1
 
-    def judge(self, now: datetime, caught_up: bool) -> None:
+    def judge(self, now: datetime, caught_up: bool, position: int | None = None) -> None:
         """Decide the open writes on the relay's frontier (module docstring): `now` when the pass found nothing more to
-        hand on (`caught_up`), else the arrival of the newest delivery it handed on. A write sent more than
-        `MAX_AGE_SECONDS` before the frontier without its echo is `missing`, or `unhooked` when its owner sent nothing
-        in `HOOKED_SECONDS`; the writes overdue by more than `MISSING_SECONDS` are counted per family."""
+        hand on (`caught_up`), else the arrival of the newest delivery it handed on. A caught-up pass names the relay's
+        `position`: past the `seq` this process relayed last, another process handed deliveries on, and every open
+        write is decided `unseen` first. A write sent more than `MAX_AGE_SECONDS` before the frontier without its echo
+        is `missing`, or `unhooked` when its owner sent nothing in `HOOKED_SECONDS`; the writes overdue by more than
+        `MISSING_SECONDS` are counted per family."""
         with self._lock:
             if not self.on:
                 return
+            if position is not None:
+                self._reached(position, now)
             if caught_up:
                 self._frontier = now if self._frontier is None else max(self._frontier, now)
             frontier = self._frontier
@@ -682,13 +747,21 @@ class Echo:
                 elif entry.sent_at < overdue:
                     self._overdue[entry.write.family] = self._overdue.get(entry.write.family, 0) + 1
             self._open = [entry for entry in self._open if not entry.done]
-            self._prune(self._early, frontier - timedelta(seconds=EARLY_SECONDS))
-            self._prune(self._seen, frontier - timedelta(seconds=MAX_AGE_SECONDS))
+            waited = frontier - timedelta(seconds=EARLY_SECONDS)
+            while self._early and next(iter(self._early.values()))[0] < waited:
+                self._early.popitem(last=False)
+            kept = frontier - timedelta(seconds=MAX_AGE_SECONDS)
+            while self._seen and next(iter(self._seen.values())) < kept:
+                self._seen.popitem(last=False)
 
-    @staticmethod
-    def _prune(kept: OrderedDict[Any, datetime], before: datetime) -> None:
-        while kept and next(iter(kept.values())) < before:
-            kept.popitem(last=False)
+    def _reached(self, position: int, now: datetime) -> None:
+        """The relay's position a caught-up pass read (`judge`): past the `seq` this process relayed last, another
+        process handed deliveries on, so every open write sent by `now` is `unseen`."""
+        if self._last_seq is not None and position > self._last_seq:
+            for entry in self._open:
+                if not entry.done and entry.sent_at <= now:
+                    self._decide(entry, UNSEEN)
+        self._last_seq = position if self._last_seq is None else max(self._last_seq, position)
 
     def _hooked(self, write: Write, frontier: datetime) -> bool:
         owner = write.owner

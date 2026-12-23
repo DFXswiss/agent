@@ -157,10 +157,30 @@ def test_another_relay_s_deliveries_make_the_writes_before_them_unseen(watch: Wa
     comment = gh.deliver("issue_comment", gh.issue_comment(repo(), 12, "created", 0), secret_of(hook))
     assert post(watch, comment).status_code == 200
     with transaction(watch.hub.pool) as other:  # the other process's relay hands it on; this echo sees nothing
-        assert relay.relay_one(other, watch.hub.clock()) not in (None, relay.BUSY)
+        step = relay.relay_one(other, watch.hub.clock())
+        assert isinstance(step, relay.Step)
+        assert step is not relay.BUSY
     watch.hub.clock.advance(2)
     pushed(watch, hook)
     assert github_echo.ECHO.writes() == {("dfx_app", "comment", "unseen"): 1}
+
+
+def test_another_relay_s_delivery_before_a_pass_that_relays_nothing_makes_the_write_unseen(watch: Watch) -> None:
+    """Review 1's probe: the other process relays the echo and this process's next pass finds nothing more; the
+    position its one read found is past the last `seq` it relayed, so the write is `unseen`, never `missing`."""
+    hook = switched_on(watch)
+    pushed(watch, hook)
+    with client() as writer:
+        writer.post("/repos/DFX-Org/Agent/issues/12/comments", json={"body": "x"})
+    comment = gh.deliver("issue_comment", gh.issue_comment(repo(), 12, "created", 0), secret_of(hook))
+    assert post(watch, comment).status_code == 200
+    with transaction(watch.hub.pool) as other:
+        assert isinstance(relay.relay_one(other, watch.hub.clock()), relay.Step)
+    watch.hub.clock.advance(400)
+    assert relayed(watch) == 0
+    assert github_echo.ECHO.writes() == {("dfx_app", "comment", "unseen"): 1}
+    with transaction(watch.hub.pool) as connection:  # nothing waits: the position it read
+        assert relay.relay_one(connection, watch.hub.clock()) == relay.Idle(2)
 
 
 def failing(stage: str, done: list[str] | None = None) -> Any:
