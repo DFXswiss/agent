@@ -26,8 +26,8 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
 from agent_hub.mergepolicy import engine
-from agent_hub.merging import freeze
 from agent_hub.mergepolicy.inputs import KEY, config_subset
+from agent_hub.merging import freeze
 from tests.platform.hub.conftest import FixedClock
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts
 
