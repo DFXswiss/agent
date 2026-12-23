@@ -10,8 +10,9 @@ time. The plans of the two bounded statements must use the partial indexes `core
 one pull request by its key, the write of its decision (a changed verdict, so its history row is written too) and the
 end of the ended decisions - every call, never an average. The reads of the switch `records_decide` join the
 organization's freeze by its key (ADR-2363) and are measured without a freeze row, frozen and thawed; the write, which
-compares the inputs it was computed from with the pull request's current ones by the same key, is measured both when
-it replaces the decision and when it writes nothing.
+compares the inputs it was computed from with the pull request's current ones by the same key and with the stored
+decision's own times, is measured when it replaces the decision, when its inputs are older and when the stored
+decision is newer.
 """
 
 from __future__ import annotations
@@ -128,8 +129,9 @@ def _reader(
 def _writes(writer: psycopg.Connection[Any], repo: UUID, number: int, found: tuple[Any, ...], now: Any) -> None:
     """The decision's write of the pull request `number` (`found`, its row of `decide._ROW`), each call within 100 ms:
     with the inputs it read still current it replaces the stored decision with a changed verdict, so its history row is
-    written too; with older inputs (an earlier `changed_at`) the same statement writes nothing (ADR-2363)."""
-    verdicts = iter(["wait", "blocked"] * (CALLS + 1) * 2)
+    written too; with older inputs (an earlier `changed_at`) the same statement writes nothing, and so it does with the
+    current inputs against a stored decision of newer times, the guard on the conflicting row (ADR-2363)."""
+    verdicts = iter(["wait", "blocked"] * (CALLS + 1) * 3)
     written: list[int] = []
 
     def writing(changed: Any) -> Callable[[], None]:
@@ -146,6 +148,13 @@ def _writes(writer: psycopg.Connection[Any], repo: UUID, number: int, found: tup
     assert set(written) == {1}
     written.clear()
     _each_call("write of older inputs", writing(found[9] - timedelta(seconds=1)))
+    assert set(written) == {0}
+    written.clear()
+    writer.execute(  # a decision of a newer `changed_at` is stored: the join of the inputs matches, its guard does not
+        "UPDATE hub.core_pull_decision SET source_changed_at = %s WHERE repo_id = %s AND number = %s",
+        (found[9] + timedelta(seconds=1), repo, number),
+    )
+    _each_call("write behind a newer decision", writing(found[9]))
     assert set(written) == {0}
 
 

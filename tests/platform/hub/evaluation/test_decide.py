@@ -499,7 +499,10 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
         kept = decide.decided(connection, REPO_ID, 42, NOW, switches)
     assert kept is not None
     assert kept.stored is True
-    assert "WHERE EXISTS (SELECT 1 FROM hub.core_pull p" in decide._WRITE
+    # both guards: the inputs joined by the key (also for the first insert) and the stored decision's own times
+    assert "JOIN hub.core_pull p ON p.repo_id = v.repo_id AND p.number = v.number" in decide._WRITE
+    assert "EXCLUDED.source_changed_at >= hub.core_pull_decision.source_changed_at" in decide._WRITE
+    assert "EXCLUDED.facts_built_at >= hub.core_pull_decision.facts_built_at" in decide._WRITE
 
 
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -542,6 +542,7 @@ def test_held_names_why_the_executor_waits() -> None:
     frozen = decide.Decision("blocked", HEAD, (decide.FROZEN, "checks"))
     assert engine.held(frozen, None) == policy.FROZEN
     assert engine.held(frozen, "checks_not_green") == policy.FROZEN  # the freeze waits before any refusal
+    assert engine.held(dataclasses.replace(frozen, stored=False), None) == policy.FROZEN  # a requeue is always safe
     unread = decide.Decision("unknown", None, ("facts",))
     assert engine.held(unread, None) == FACTS_PENDING
     assert engine.held(unread, "checks_not_green") is None

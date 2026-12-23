@@ -235,16 +235,14 @@ def admitted(decision: Decision, origin: str) -> bool:
 
 
 def held(decision: Decision, refused: str | None) -> str | None:
-    """Why the executor waits instead of judging the stored decision, None when it judges it: a decision a computation
-    of newer inputs superseded (`Decision.stored` false) is stale and waits like a head without fresh facts
-    (`FACTS_PENDING`); a frozen organization (`FROZEN` first) waits in the queue (`policy.FROZEN`, the executor's
-    requeue); a head not judged for want of fresh facts waits (`FACTS_PENDING`) as before, also where the workgroup's
-    kept criteria found none to judge."""
-    if not decision.stored:
-        return FACTS_PENDING
+    """Why the executor waits instead of judging the decision, None when it judges it: a frozen organization (`FROZEN`
+    first) waits in the queue (`policy.FROZEN`, the executor's requeue), first of all, since a requeue is always safe,
+    also for a decision that was not stored; a decision whose write stored nothing (`Decision.stored` false) is stale
+    and waits like a head without fresh facts (`FACTS_PENDING`); a head not judged for want of fresh facts waits
+    (`FACTS_PENDING`) as before, also where the workgroup's kept criteria found none to judge."""
     if decision.blockers[:1] == (FROZEN,):
         return FROZEN
-    if decision.unread() and refused in (None, UNREAD):
+    if not decision.stored or (decision.unread() and refused in (None, UNREAD)):
         return FACTS_PENDING
     return None
 

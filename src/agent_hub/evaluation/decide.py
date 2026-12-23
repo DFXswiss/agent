@@ -37,8 +37,9 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
    the executor pins (`engine.VERSION`) and the times it read. A verdict `merge` that does not name exactly the head
    or names a blocker is contradictory: it is stored as `unknown` with `decision_contradictory` first (fail closed).
-   The write replaces a stored decision only while the head, `p.changed_at` and `f.built_at` it read are still current
-   (`_WRITE`), so a computation of older inputs never replaces a newer one's and is answered `superseded`;
+   The write, also the first one, stores the decision only while the head, `p.changed_at` and `f.built_at` it read are
+   still current and not older than the times of the stored decision (`_WRITE`), so under concurrent writes a
+   computation of older inputs never replaces a newer one's and is answered `superseded`;
 4. ends, in one statement, at most `ENDED_BATCH` decisions whose pull request is no longer open or whose repository is
    no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`).
 
@@ -90,7 +91,8 @@ ORIGIN = "evaluation"
 """The origin the assessment is given: no merge order, no person's request (`engine.inputs_of`)."""
 ENDED = "ended"
 SUPERSEDED = "superseded"
-"""The outcome of a computation whose write a computation of newer inputs won (`_WRITE`, `decide_switched`)."""
+"""The outcome of a computation whose write stored nothing: its inputs moved on, or a decision of newer inputs is stored
+(`_WRITE`, `decide_switched`)."""
 VERDICTS = frozenset((*contract.VERDICTS, ENDED))
 CONTRADICTORY = "decision_contradictory"
 FAILED = "assessment_failed"
@@ -167,23 +169,39 @@ def frozen_at(classes: bool) -> int:
 
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-    " rule_version, assessed_at, facts_built_at, source_changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " rule_version, assessed_at, facts_built_at, source_changed_at)"
+    " SELECT v.* FROM (VALUES (%s::uuid, %s::integer, %s::uuid, %s::text, %s::text, %s::text, %s::text[], %s::text,"
+    " %s::timestamptz, %s::timestamptz, %s::timestamptz)) AS v (repo_id, number, org_id, head_sha, assessed_sha,"
+    " verdict, blockers, rule_version, assessed_at, facts_built_at, source_changed_at)"
+    " JOIN hub.core_pull p ON p.repo_id = v.repo_id AND p.number = v.number AND p.head_sha = v.head_sha"
+    " AND p.changed_at IS NOT DISTINCT FROM v.source_changed_at"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE f.built_at IS NOT DISTINCT FROM v.facts_built_at"
     " ON CONFLICT (repo_id, number) DO UPDATE SET org_id = EXCLUDED.org_id, head_sha = EXCLUDED.head_sha,"
     " assessed_sha = EXCLUDED.assessed_sha, verdict = EXCLUDED.verdict, blockers = EXCLUDED.blockers,"
     " rule_version = EXCLUDED.rule_version, assessed_at = EXCLUDED.assessed_at,"
     " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at"
-    " WHERE EXISTS (SELECT 1 FROM hub.core_pull p LEFT JOIN hub.core_pull_facts f"
-    " ON f.repo_id = p.repo_id AND f.number = p.number"
-    " WHERE p.repo_id = EXCLUDED.repo_id AND p.number = EXCLUDED.number AND p.head_sha = EXCLUDED.head_sha"
-    " AND p.changed_at IS NOT DISTINCT FROM EXCLUDED.source_changed_at"
-    " AND f.built_at IS NOT DISTINCT FROM EXCLUDED.facts_built_at)"
+    " WHERE (hub.core_pull_decision.source_changed_at IS NULL"
+    " OR EXCLUDED.source_changed_at >= hub.core_pull_decision.source_changed_at)"
+    " AND (hub.core_pull_decision.facts_built_at IS NULL"
+    " OR EXCLUDED.facts_built_at >= hub.core_pull_decision.facts_built_at)"
 )
-"""Step 3: the decision, by the pull request's key. It replaces a stored decision only while the inputs it was computed
-from are still the pull request's current ones - its head (`p.head_sha`), the reader's time of its newest change
-(`p.changed_at`, which every write of the reader, a check, a review comment and a review record moves) and the time
-its kept facts were built (`f.built_at`) - read in the same statement by the same key (ADR-2363). So a computation
-that read older inputs never replaces the decision of a newer one, in whichever order they write: the older one
-writes nothing (`rowcount` 0) and the newer one stays. A first decision of the pull request is inserted as before."""
+"""Step 3: the decision, by the pull request's key, in one statement with two guards (ADR-2363).
+
+- The inputs: the row to write comes from a join of its values with the pull request and its kept facts by the same
+  key, so it exists only while the inputs the decision was computed from are still the pull request's current ones -
+  its head (`p.head_sha`), the reader's time of its newest change (`p.changed_at`, which every write of the reader, a
+  check, a review comment and a review record moves forward, never back) and the time its kept facts were built
+  (`f.built_at`). This guards the first decision of a pull request as well: a stale one inserts nothing.
+- The stored decision's own times: an existing row is replaced only while the times the new decision read are not
+  older than the times the stored one read (`source_changed_at`, `facts_built_at`; a stored time of NULL is no bound,
+  a NULL against a stored time is older). The conflicting row is read at its newest version, also after waiting on
+  the lock of a concurrent writer under READ COMMITTED, whose snapshot the join of the inputs cannot see; a
+  repetition of the same inputs still writes (`>=`).
+
+So a computation of older inputs never replaces the decision of a newer one, in whichever order and however
+concurrently they write: the older one writes nothing (`rowcount` 0) and the newer one stays. The parameters are the
+eleven values in the order of the columns."""
 _END = (
     "UPDATE hub.core_pull_decision SET verdict = 'ended', assessed_sha = NULL, blockers = '{}', assessed_at = %s"
     " WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
@@ -209,8 +227,9 @@ class Decision:
     method: str | None = field(default=None, compare=False)
     stage: str | None = field(default=None, compare=False)
     stored: bool = field(default=True, compare=False)
-    """Whether `decided` stored it; false when a computation of newer inputs stored its own decision first (`_WRITE`),
-    so this one is stale and nobody may act on it."""
+    """Whether `decided` stored it; false when its write stored nothing because its inputs are no longer the pull
+    request's current ones or a decision of newer inputs is stored (`_WRITE`), so this one is stale and nobody may act
+    on it."""
 
     def unread(self) -> bool:
         """The head was not judged for want of fresh facts: the verdict is `unknown` and the first blocker after the
@@ -326,8 +345,8 @@ def decide_switched(connection: Any, repo_id: UUID, number: int, now: datetime, 
     `finding_classes` (ADR-2294) and the review columns and the freeze of the switch `records_decide` (the source of
     Review 1 and Review 2). The job's pass calls it for each pull request, and so does every caller that decides one
     pull request outside the pass, so the decision of every path is the one the next pass stores; its verdict,
-    `not_open` (`decided` None) or `superseded` when a computation of newer inputs stored its decision first
-    (`Decision.stored`)."""
+    `not_open` (`decided` None) or `superseded` when its write stored nothing because its inputs moved on or a decision
+    of newer inputs is stored (`Decision.stored`)."""
     found = decided(connection, repo_id, number, now, switches)
     if found is None:
         return "not_open"
