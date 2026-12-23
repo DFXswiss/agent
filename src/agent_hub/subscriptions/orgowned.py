@@ -155,14 +155,16 @@ class Item:
 _MOVED_BY = (
     "SELECT r.id FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT i.transfer_id, i.from_owner, i.to_owner"
     " FROM hub.subscription_transfer_item i WHERE i.credential_id = r.id AND i.state = 'done'"
-    " ORDER BY i.updated_at DESC LIMIT 1) AS last"
+    " ORDER BY i.done_seq DESC LIMIT 1) AS last"
     " WHERE last.from_owner = %s AND last.to_owner = %s"
     " AND (SELECT t.direction FROM hub.subscription_transfer t WHERE t.id = last.transfer_id) = 'to_org'"
 )
 """The records among some whose last done move brought them from the user to the organization (the rollback's
-condition): per record its newest done item alone, by the partial index `subscription_transfer_item_credential_done`
-(the migration `20261223155634_subscription_transfer_item_last_done`), and that item's job by its primary key - so a
-long finished history of a record is never read."""
+condition): per record its last done item by the completion order `done_seq` - numbered per record under both owners'
+locks when the item became done, never the wall clock of `updated_at`, which two moves may share - read as one entry of
+the unique partial index `subscription_transfer_item_credential_last` (the migration
+`20261223184358_transfer_login_replay_order`), and that item's job by its primary key - so a long finished history of a
+record is never read."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
 second agent program's family, which a person holds as its one primary record of the kind and an organization holds as

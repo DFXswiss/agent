@@ -1787,6 +1787,7 @@ audit row.
   - Columns: `id` PK, `user_id`, `device_id`, `kind` CHECK in (`github.connect`,`claude.login`,`credential.check`,`mailbox.check`,`github.pull_status`, later `vnc.open`, `mac.restore`, `process.profile` and `terminal.attach` of migration `0077_terminal_attach`, ADR-544, `telegram.link` of migration `0099_telegram_bot`, ADR-706,
     `model.check` and `model.login` of migration `20261212104023_central_credential`, ADR-1027, and `program.login` of migration `20261214065326_second_program_credentials`),
     `state` CHECK in (`pending`,`delivered`,`answered`,`failed`,`expired`), `envelope` text, `org_id` NULL (a `github.connect` for a company account, KOR-47), `slot` NULL (the root's subject, KOR-73, migration `0041_request_slot`: replacement only within one slot), `created_at`, `expires_at` (+15 min; +12 hours for `terminal.attach`; +10 min for `telegram.link`)
+  - Notes: `credential_id` NULL (migration `20261223184358_transfer_login_replay_order`, ADR-1882 amendment): the record the first stored write of a `program.login` request named; a repeat of the write that names another record is refused (`requests.store.bind_record`).
 - Table: `device_response`
   - Columns: (`request_id`,`seq`) PK, `envelope` text, `created_at`
   - Notes: no picture from runners of this release on: their `verify` response names its frame only (ADR-100 amendment of 2026-12-12); the `verify` rows written before, and those of a runner of the previous release until it is updated, carry the sealed picture (the hub cannot read the body; not deleted, E-66)
@@ -1998,6 +1999,7 @@ audit row.
 - Table: `subscription_transfer_item`
   - Columns: (`transfer_id` → `subscription_transfer`, `credential_id`) PK, `from_owner`, `to_owner`, `state` CHECK in (`pending`,`done`,`failed`), `reason` NULL (at most 64 characters), `updated_at`; indexes (`credential_id`), (`to_owner`) WHERE `state = 'pending'`
   - Notes: one record of a transfer job; the client seals the record again under the new owner's key and writes it with the item (`PUT .../items/{subscription}`), which moves the record's mirrors with it; never deleted
+  - Notes: `done_seq` integer NULL, set for every `done` item (migration `20261223184358_transfer_login_replay_order`, ADR-1882 amendment): the trigger `subscription_transfer_item_done_seq` numbers a record's done moves 1, 2, 3, ... under both owners' locks, UNIQUE (`credential_id`, `done_seq`) WHERE `state = 'done'`; the way back reads the highest one.
 - Table: `quota_limit`
   - Columns: `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at`
   - Notes: the latest observed limit of an owner's own subscription (`quota.limited`, ADR-081 §6, KOR-50)

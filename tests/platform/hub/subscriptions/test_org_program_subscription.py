@@ -22,7 +22,14 @@ import pytest
 
 from agent_hub.credentials import eligibility, notices
 from agent_hub.crypto.ids import uuid7
-from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, _renew, program_device
+from tests.platform.hub.credentials.test_device import (
+    LOGIN_BODY,
+    PROGRAM_LOGIN,
+    _device_put,
+    _renew,
+    _request,
+    program_device,
+)
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.subscriptions.test_org_owned import (
     _first_key,
@@ -1335,3 +1342,137 @@ def test_items_of_both_directions_take_the_owners_in_one_order(desk: Any) -> Non
     assert result.version == 3
     owners = studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE id = ANY(%s::uuid[])", [forth, back])
     assert sorted(owners) == sorted([(forth, "org"), (back, "user")])
+
+
+# --- findings 5 and 6 of the second review of #2302: one record per login request, the order of done moves ---------
+
+
+def test_a_repeated_login_write_after_a_move_never_recreates_the_login_under_the_former_owner(desk: Any) -> None:
+    """Second review of #2302, finding 5, the person's own login: the device's write of version 2 answering the
+    person's `program.login` commits and its answer is lost; the login moves to the organization before the runner
+    repeats it. The repeat of the same bytes finds the person's slot empty (`version_conflict`), and the write the
+    runner then builds for the empty slot names a new record ID: the request is bound to the record its first write
+    named (`requests.store.bind_record`), so it is refused (`request_invalid`, `/record/header/id`) and nothing is
+    created - one record of the login, the organization's."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    record_id = _own(studio, second)
+    request_id = _request(desk, second, scene.device, "program.login", body=LOGIN_BODY)
+    client = desk.client(scene.device)
+    written = desk.record(second, KIND, author=scene.device, version=2, record_id=record_id, body=PROGRAM_LOGIN)
+    assert _device_put(client, second, written, 1, request_id).json() == {"version": 2}
+    assert studio.rows("SELECT credential_id::text FROM hub.device_request WHERE id = %s", request_id) == [(record_id,)]
+    job = _job(studio, second, "to_org", record_id)
+    assert _item(studio, second, job, _record(studio, second, version=3, record_id=record_id), 2).status_code == 200
+    repeat = _device_put(client, second, written, 1, request_id)
+    assert (repeat.status_code, repeat.json()["error"]) == (409, "version_conflict")
+    fresh = desk.record(second, KIND, author=scene.device, version=1, body=PROGRAM_LOGIN)
+    refused = _device_put(client, second, fresh, 0, request_id)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}},
+    )
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [
+        (record_id, "org")
+    ]
+
+
+def test_a_repeated_login_write_of_the_organization_after_the_way_back_creates_nothing(desk: Any) -> None:
+    """The same in the other direction: an admin's `program.login` of the organization writes the organization's
+    record (moved there from the admin), the record goes back to the admin, and the repeat of the organization's
+    write for the empty slot names a new record ID - refused, nothing is created under the organization."""
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    record_id = _own(studio, second)
+    job = _job(studio, second, "to_org", record_id)
+    assert _item(studio, second, job, _record(studio, second, version=2, record_id=record_id), 1).status_code == 200
+    request_id = _login(studio, second)
+    written = _record(studio, scene.device, version=3, record_id=record_id)
+    assert _store(studio, written, 2, request_id=request_id).json() == {"version": 3}
+    back = _job(studio, second, "to_user", record_id, f"back={job}")
+    returned = studio.desk.record(second, KIND, record_id=record_id, version=4, body=PROGRAM_LOGIN)
+    assert _item(studio, second, back, returned, 3).json() == {"state": "done", "version": 4}
+    refused = _store(studio, _record(studio, scene.device), 0, request_id=request_id)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}},
+    )
+    assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [
+        (record_id, "user")
+    ]
+
+
+def test_the_way_back_reads_the_last_done_move_by_its_completion_order(desk: Any) -> None:
+    """Second review of #2302, finding 6: three moves of one login at one clock value (the hub's clock does not move
+    here) - forth, back, forth - share their `updated_at`; their completion order is `done_seq` 1, 2, 3, numbered under
+    both owners' locks. The way back after them reads the last one (forth, from the person) and is admitted; once it is
+    done, a further way back is refused - its last move is a move back."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    first = _job(studio, admin, "to_org", record_id)
+    assert _item(studio, admin, first, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
+    back = _job(studio, admin, "to_user", record_id, f"back={first}")
+    returned = studio.desk.record(admin, KIND, record_id=record_id, version=3, body=PROGRAM_LOGIN)
+    assert _item(studio, admin, back, returned, 2).status_code == 200
+    again = _job(studio, admin, "to_org", record_id)
+    assert _item(studio, admin, again, _record(studio, admin, version=4, record_id=record_id), 3).status_code == 200
+    done = studio.rows(
+        "SELECT transfer_id::text, done_seq, updated_at FROM hub.subscription_transfer_item"
+        " WHERE credential_id = %s AND state = 'done' ORDER BY done_seq",
+        record_id,
+    )
+    assert [(job, seq) for job, seq, _at in done] == [(first, 1), (back, 2), (again, 3)]
+    assert len({at for _job, _seq, at in done}) == 1  # one clock value: `updated_at` orders nothing
+    last = _job(studio, admin, "to_user", record_id, f"back={again}")
+    home = studio.desk.record(admin, KIND, record_id=record_id, version=5, body=PROGRAM_LOGIN)
+    assert _item(studio, admin, last, home, 4).json() == {"state": "done", "version": 5}
+    assert studio.rows(
+        "SELECT done_seq FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s",
+        last,
+        record_id,
+    ) == [(4,)]
+
+
+def test_a_later_move_to_another_organization_at_the_same_clock_value_refuses_the_way_back(desk: Any) -> None:
+    """The same order with a move to another organization: after the login's move to this organization, a later done
+    move of the record towards another organization (the hub's second organization, written as its item would be,
+    at the same clock value) is the last one - numbered after it by the trigger -, so the way back to the person from
+    this organization is refused (`request_invalid`); the wall clock could not tell the two apart."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    first = _job(studio, admin, "to_org", record_id)
+    assert _item(studio, admin, first, _record(studio, admin, version=2, record_id=record_id), 1).status_code == 200
+    [(other,)] = studio.rows("SELECT id::text FROM hub.org WHERE id <> %s LIMIT 1", studio.org)
+    later, now = uuid7(), studio.hub.clock()
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+            " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'program', 1, 1, 0, %s, %s)",
+            (later, other, admin.id, now, now),
+        )
+        connection.execute(
+            "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+            " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
+            (later, record_id, admin.id, other, now),
+        )
+    assert studio.rows(
+        "SELECT transfer_id::text, done_seq FROM hub.subscription_transfer_item WHERE credential_id = %s"
+        " AND state = 'done' ORDER BY done_seq",
+        record_id,
+    ) == [(first, 1), (later, 2)]
+    body = {"id": uuid7(), "direction": "to_user", "filter": f"back={first}", "subscriptions": [record_id]}
+    refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
+    assert (refused.status_code, refused.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/subscriptions"]}},
+    )

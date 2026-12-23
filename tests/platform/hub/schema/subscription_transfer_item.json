@@ -6,17 +6,36 @@
     ["to_owner", "uuid"],
     ["state", "text"],
     ["reason", "text"],
-    ["updated_at", "timestamp with time zone"]
+    ["updated_at", "timestamp with time zone"],
+    ["done_seq", "integer"]
   ],
   "primary_key": ["transfer_id", "credential_id"],
+  "unique": [
+    "credential_id, done_seq) WHERE (state = 'done'::text"
+  ],
   "indexes": [
     "(credential_id)",
     "(to_owner) WHERE (state = 'pending'::text)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["subscription_transfer_item_done_seq", "A", ["row", "before", "insert", "update"], "subscription_transfer_item_done_seq"]
+  ],
   "notes": {
+    "columns": [
+      "ADR-1882 amendment, migration 20261223184358_transfer_login_replay_order: the completion order of a record's",
+      "done moves"
+    ],
     "primary_key": [
       "one item per transfer job and record (ADR-1892, migration 20261221110000_subscription_transfer)"
+    ],
+    "unique": [
+      "ADR-1882 amendment, migration 20261223184358_transfer_login_replay_order: a record's done moves numbered once",
+      "each, its last one read as one entry"
+    ],
+    "triggers": [
+      "the completion order of an item that becomes done, for every writer (ADR-1882 amendment, migration",
+      "20261223184358_transfer_login_replay_order; 1 = row, 2 = before, 4 = insert, 16 = update of state)"
     ],
     "writer": [
       "never deleted (E-66, ADR-1892)"

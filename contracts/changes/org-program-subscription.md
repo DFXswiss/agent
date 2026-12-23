@@ -49,3 +49,5 @@ Roll-out: update the hub and the runners together, then the agent tool.
 - An older agent tool has no `subscriptions transfer --program`; nothing else of it changes.
 - A runner below the raise `runner_raises/PR-2266.json` keeps the token of the organization's record under an order of the owner's own record of the same version, and withdraws on a purge by the session's owner outside the session's lock, so the move withdraws the sessions already on the organization's record: the move waits until every runner of the organization's devices carries that raise.
 - An older tool reads no `transfer_id` of the `duplicate` refusal and answers it as a hub refusal; the job is still resumed with `--job`.
+- The hub refuses a repeat of a `program.login` write that names another record than the request's first stored write (`400 request_invalid`, pointer `/record/header/id`, an existing form).
+- Every runner, older or new, reports that refusal as `upstream_error`, so no runner raise is needed and no second record of the login is created under the former owner.

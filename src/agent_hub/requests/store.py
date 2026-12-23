@@ -457,6 +457,21 @@ def _admin_of_named_org(connection: Connection, row: RequestRow, owner_id: UUID)
     )
 
 
+def bind_record(connection: Connection, request_id: UUID, record_id: str) -> bool:
+    """Bind a `program.login` request to the record its first stored write named, in the write's transaction (the
+    migration `20261223184358_transfer_login_replay_order`): False when the request is bound to another record
+    already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
+    another owner meanwhile - can then never create a second record of the same login under the former owner: the
+    repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request
+    of another kind binds nothing (True)."""
+    row = connection.execute(
+        "UPDATE hub.device_request SET credential_id = COALESCE(credential_id, %s::uuid) WHERE id = %s AND kind = %s"
+        " RETURNING credential_id",
+        (record_id, request_id, PROGRAM_LOGIN),
+    ).fetchone()
+    return row is None or str(row[0]) == str(UUID(record_id))
+
+
 def request_org(connection: Connection, request_id: UUID) -> UUID | None:
     """The organization a request names (`github.connect` for a company identity), None for a user's request."""
     row = connection.execute("SELECT (SELECT org_id FROM hub.device_request WHERE id = %s)", (request_id,)).fetchone()

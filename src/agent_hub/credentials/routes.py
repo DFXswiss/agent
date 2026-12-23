@@ -108,7 +108,7 @@ from agent_hub.models import occasions, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write
+from agent_hub.requests.store import authorizes_write, bind_record
 from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, publish
@@ -457,6 +457,13 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
         )
+        # a login's request writes one record, the one its first stored write named (`bind_record`): a repeat that
+        # names another one - the former owner's slot read empty after the record moved - is refused, and the
+        # transaction with its write rolls back
+        if body.request_id is not None and not bind_record(
+            connection, UUID(body.request_id), str(body.record["header"]["id"])
+        ):
+            raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
             model_retry.after_credential(connection, owner_id, kind, written, effects)
