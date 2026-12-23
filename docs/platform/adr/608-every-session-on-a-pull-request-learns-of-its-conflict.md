@@ -276,7 +276,8 @@ Amended on 2026-12-22 as well (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md)
 watches: `merged` or `closed` on its watch row when the hub's state of that pull request says so - the reader's
 (ADR-1137) where the reader holds it current (`agent_hub.pulls.held.READER_HOLDS`), else the job's own read with the
 hub's own installation - and `checking` for a stored `closed` the hub reads open again; a stored `merged` is final.
-It writes the same columns as `watch.reader_ended`. Where both jobs take a link (a coordinated core repository the
+It writes the same columns as `watch.reader_ended`.
+Where both jobs take a link (a coordinated core repository the
 reader keeps current, a pull request tied to the link's task) they read the same reader row and each leaves a row
 whose state is its target already, so the second writes nothing; where the reader does not keep a core repository
 current, `watch.reader_ended` takes nothing and `pulls.linked` reads the pull request itself (module docstring of

@@ -36,6 +36,18 @@ The hub cannot check a name against the tag (an HMAC under a key it does not hol
 ADR-1137 section 6 it takes the word of the device or the member who computed both, and only its own read of GitHub
 decides whether the pull request ended.
 
+**A group marked same** (`spread`, at the start of every pass): the links of one pull request under several key epochs
+that the hub holds marked same (`agent_hub.contexts.same`, the marks of a device's `aliases` or of `pr same`) are one
+pull request, and the open list shows only the link that counts for it. So a name of one of them is the name of all:
+each unnamed link of a closed task without an outcome takes the name of the other links of its group, where those all
+name one pull request of one organization (the first name stored gives its source and namer, so a member may name it
+otherwise as before, a device's stays). Only links of the same workgroup, only a group the hub itself holds marked, and
+never over a stored name: a link named already keeps its name, and a group whose names differ gives none. Whichever
+comes first, the name or the mark (`pr name` before `pr same`, or a device's `pull` with `aliases`), the next pass names
+the rest, then reads and settles them with the named link, so one run of `pr name` ends the whole pull request. A name
+taken so is not audited: the name it repeats and the mark were. A member's later other name of one link of a group is
+not taken by the others (the names differ then); `pr name` names each link it opens.
+
 **The state, read by the hub's synchronizer** (KONZEPT E-88, E-93: no device reads it, no device is asked):
 
 - A pull request the hub's reader holds (a `hub.core_pull` row of a listed `hub.core_repo` of the link's organization)
@@ -76,6 +88,7 @@ link whose cause appeared, changed or went away, `cause_frames`; the locks are l
 | `name`, device | a new tag's name | - | no name yet | none |
 | `name`, member's first name | a new tag's name | - | no name yet | none |
 | `name`, member's other number | the name | state, cause, mark, `tried_at`; watch | a member's name | link |
+| `spread` | a group's name of a link | - | no name yet, one name in the group | none |
 | `claim` | `tried_at`, mark | an earlier mark | due, `LOCK_KEY` | none |
 | `store_reads`, answer | state | cause, mark | none stored, newer, or equal and its mark | cause |
 | `from_delivery` | state | cause, mark | none stored, newer, or equal and a change | cause |
@@ -139,9 +152,11 @@ a later one:
 5. naming rows, then watch rows (`hub.pr_link_watch`, also through a cascade of a link's delete).
 
 The settling (`_SETTLE`) and the bound's pass (`watch.untold_link`) lock only with `SKIP LOCKED` after whatever they
-hold, so they never wait for a row and close no cycle. The job holds the names lock only for one short statement group
-(a claim, one repository's result, a hold, one call of `unreadable`), never while GitHub answers; a delivery and a
-device's report hold it only for their own few rows, a member's request for a few set-wide statements
+hold, so they never wait for a row and close no cycle. `spread` takes the names lock alone and inserts naming rows
+(step 4 and 5); it reads the links and their marks without a lock, so a mark committed after its statement began is
+taken in the next pass. The job holds the names lock only for one short statement group
+(a claim, one repository's result, a hold, one call of `unreadable`, one `spread`), never while GitHub answers;
+a delivery and a device's report hold it only for their own few rows, a member's request for a few set-wide statements
 (`named_by_member`). Every writer that waits for the lock behind its longest holder stays within 100 ms at the volume
 of `tests/platform/hub/contexts/test_pr_link_pull_timing.py` (ADR-1191 section 2).
 """
@@ -492,6 +507,39 @@ def named_by_member(
                 connection, effects, org_id, (str(wg_id), epoch, tag), now=now, shown=shown.get((epoch, tag))
             )
     return counts
+
+
+_SPREAD: LiteralString = (
+    # the closed task's links without a name and without an outcome that belong to a group marked same (marked with
+    # another link, or another link marked with them), each with its group's root
+    "WITH unnamed AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag, coalesce(l.same_epoch, l.epoch) AS root_epoch,"
+    " coalesce(l.same_tag, l.tag) AS root_tag FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+    " WHERE t.state = 'closed' AND l.outcome IS NULL AND (l.same_tag IS NOT NULL OR EXISTS (SELECT 1 FROM hub.pr_link m"
+    " WHERE m.wg_id = l.wg_id AND m.same_epoch = l.epoch AND m.same_tag = l.tag)) AND NOT EXISTS (SELECT 1"
+    " FROM hub.pr_link_pull n WHERE n.wg_id = l.wg_id AND n.epoch = l.epoch AND n.tag = l.tag)),"
+    # the names of the other links of each group: taken only where they all name one pull request of one organization;
+    # the first name stored gives the source and the namer
+    " names AS (SELECT u.wg_id, u.epoch, u.tag, min(p.org_id::text) AS org_id, min(p.repo) AS repo,"
+    ' min(p.number) AS number, (array_agg(p.source ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1] AS source,'
+    ' (array_agg(p.named_by ORDER BY p.named_at, p.epoch, p.tag COLLATE "C"))[1] AS named_by FROM unnamed u'
+    " JOIN hub.pr_link m ON m.wg_id = u.wg_id AND ((m.epoch = u.root_epoch AND m.tag = u.root_tag)"
+    " OR (m.same_epoch = u.root_epoch AND m.same_tag = u.root_tag))"
+    " JOIN hub.pr_link_pull p ON p.wg_id = m.wg_id AND p.epoch = m.epoch AND p.tag = m.tag"
+    " GROUP BY u.wg_id, u.epoch, u.tag HAVING count(DISTINCT (p.org_id, p.repo, p.number)) = 1)"
+    " INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_by, named_at)"
+    " SELECT wg_id, epoch, tag, org_id::uuid, repo, number, source, named_by, %(now)s FROM names"
+    ' ORDER BY wg_id, epoch, tag COLLATE "C" LIMIT %(max)s ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
+    " RETURNING wg_id, epoch, tag"
+)
+"""A group's name for its closed task's unnamed links (`spread`, module docstring, "A group marked same")."""
+
+
+def spread(connection: Connection, now: datetime) -> int:
+    """Give every unnamed link of a closed task, without an outcome, the name of the other links of its group marked
+    same (`agent_hub.contexts.same`) where those all name one pull request (`_SPREAD`, at most `SETTLE_MAX` a pass;
+    module docstring, "A group marked same"), under the names lock alone; the number of links named."""
+    lock_names(connection)
+    return len(connection.execute(_SPREAD, {"now": now, "max": SETTLE_MAX}).fetchall())
 
 
 # --- the state from a delivery ------------------------------------------------------------------------------------
@@ -1099,12 +1147,14 @@ def read_pass(
 
 
 def run_pass(context: Any) -> int:
-    """One pass: the read, then the settling and its frames, then the frames of every link whose shown cause of a
-    failed read appeared, changed or went away with this pass's reads (`watch.unread_frames`: each such closed task's
-    link past the bound and not settled, all of them, none dropped); the number of links settled. A cause that appears
-    only as the bound passes is framed and audited by the bound's pass (`contexts.pr_watch_untold`), as a core
-    link's."""
+    """One pass: the names of the groups marked same (`spread`), the read, then the settling and its frames, then the
+    frames of every link whose shown cause of a failed read appeared, changed or went away with this pass's reads
+    (`watch.unread_frames`: each such closed task's link past the bound and not settled, all of them, none dropped); the
+    number of links settled. A cause that appears only as the bound passes is framed and audited by the bound's pass
+    (`contexts.pr_watch_untold`), as a core link's."""
     causes: list[Link] = []
+    with transaction(context.pool) as connection:
+        spread(connection, context.clock())  # before the read: a link named here is read and settled in this pass
     read_pass(context, app_of(context), STATE.scope, causes)
     now = context.clock()
     with transaction(context.pool) as connection:

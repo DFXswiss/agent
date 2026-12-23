@@ -1247,27 +1247,35 @@ ONE = one_pull.REPO, 4212
 """The pull request of `one_pull`'s tags (`test_pr_link_same`): no core repository, `NAME` its repository."""
 
 
-def one_pull_twice(ops: Ops, core_org: CoreOrg, *, second_named: bool) -> str:
+def one_pull_twice(
+    ops: Ops, core_org: CoreOrg, *, second_named: bool, first_named: bool = True, marked: bool = True
+) -> str:
     """A task of the core organization whose session linked one pull request under epoch 1 five days ago, then, after a
     rotation of the workgroup key, again under epoch 2 with the tag of epoch 1 as its alias (`aliases`), so the hub
-    marked the second link with the first (contracts/changes/PR-LINK-SAME.md); the first row names the pull request in
-    the clear, the second one too when `second_named`; the task."""
+    marked the second link with the first (contracts/changes/PR-LINK-SAME.md) - without the alias, unmarked, unless
+    `marked`; the first row names the pull request in the clear when `first_named`, the second one when
+    `second_named` (a row without `pull` as an older runner stored it); the task."""
     core_org(ops.scene.org)
     task, session = ops.session()
     pull = {"pull": {"repo": ONE[0], "number": ONE[1]}}
-    assert one_pull.resolve(ops, session, 1, **pull) == (200, {"replayed": False})
+    assert one_pull.resolve(ops, session, 1, **(pull if first_named else {})) == (200, {"replayed": False})
     one_pull.made(ops, 1, 5 * one_pull.DAY)
     one_pull.rotate(ops, 2)
-    second = pull if second_named else {}
-    assert one_pull.resolve(ops, session, 2, aliases=one_pull.aliases(1), **second) == (200, {"replayed": False})
-    assert one_pull.stored(ops) == [(1, one_pull.tag(1), None, None), (2, one_pull.tag(2), 1, one_pull.tag(1))]
+    second = {**(pull if second_named else {}), **({"aliases": one_pull.aliases(1)} if marked else {})}
+    assert one_pull.resolve(ops, session, 2, **second) == (200, {"replayed": False})
+    mark = (1, one_pull.tag(1)) if marked else (None, None)
+    assert one_pull.stored(ops) == [(1, one_pull.tag(1), None, None), (2, one_pull.tag(2), *mark)]
     return task
+
+
+def settled(ops: Ops) -> list[tuple[Any, ...]]:
+    return [tuple(row) for row in ops.desk.rows("SELECT epoch, state FROM hub.pr_link_watch ORDER BY epoch")]
 
 
 def page(ops: Ops) -> dict[str, Any]:
     status, body = error(ops.scene.writer.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"))
     assert status == 200, body
-    return cast(dict[str, Any], body)
+    return body
 
 
 def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_once_in_untold(
@@ -1293,34 +1301,101 @@ def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_
 def test_a_settled_link_of_a_group_marked_same_follows_the_rule_of_one_pull_request(
     ops: Ops, core_org: CoreOrg
 ) -> None:
-    """The job `pulls.linked` settles the named link of a group marked same; the group follows the rule of
-    contracts/changes/PR-LINK-SAME.md: a closed link hides no open one of the same pull request, a reopened one counts
-    with the age of the oldest open link, and a merged one ends the whole group, its unnamed open link included."""
+    """The job `pulls.linked` settles every link of a group marked same once one of them is named: the unnamed second
+    link takes the first one's name (`linked.spread`, Review 2 of e12388d0: before, it stayed open and stood for the
+    pull request once the named one was read closed). The group follows the rule of contracts/changes/PR-LINK-SAME.md:
+    closed, it leaves the list; reopened, it is one row with the age of its oldest open link; merged, it ends."""
     close(ops, one_pull_twice(ops, core_org, second_named=False))
     github, scope = GitHub(), scope_of(ops.scene.org, NAME)
     github.answers = {4212: ("CLOSED", at(ops))}
-    assert job(ops, github, scope) == 1
-    assert ops.desk.rows("SELECT epoch, state FROM hub.pr_link_watch") == [(1, "closed")]
-    body = page(ops)
-    # the second link has not ended: one row, aged by itself (the closed first link does not count)
-    assert [item["tag"] for item in body["items"]] == [one_pull.tag(2)]
-    assert {key: body["counts"][key] for key in ("open", "stale")} == {"open": 1, "stale": 0}
-    # reopened: still one row, aged by the first link (five days)
-    ops.hub.clock.advance(linked.RECHECK_CLOSED_S + 1)
-    github.answers = {4212: ("OPEN", at(ops))}
-    assert job(ops, github, scope) == 1
-    assert ops.desk.rows("SELECT epoch, state FROM hub.pr_link_watch") == [(1, "checking")]
-    body = page(ops)
-    assert [item["tag"] for item in body["items"]] == [one_pull.tag(2)]
-    assert {key: body["counts"][key] for key in ("open", "stale")} == {"open": 1, "stale": 1}
-    # merged: the merged member ends the group, the unnamed open link of the same pull request with it
-    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
-    github.answers = {4212: ("MERGED", at(ops))}
-    assert job(ops, github, scope) == 1
-    assert ops.desk.rows("SELECT epoch, state FROM hub.pr_link_watch") == [(1, "merged")]
+    assert job(ops, github, scope) == 2
+    assert named(ops) == [(4212, "device", "closed", None)] * 2
+    assert settled(ops) == [(1, "closed"), (2, "closed")]
     body = page(ops)
     assert body["items"] == []
     assert {key: body["counts"][key] for key in FIGURES} == NONE
+    # reopened: one row, the newer link, aged by the first link (five days)
+    ops.hub.clock.advance(linked.RECHECK_CLOSED_S + 1)
+    github.answers = {4212: ("OPEN", at(ops))}
+    assert job(ops, github, scope) == 2
+    assert settled(ops) == [(1, "checking"), (2, "checking")]
+    body = page(ops)
+    assert [item["tag"] for item in body["items"]] == [one_pull.tag(2)]
+    assert {key: body["counts"][key] for key in ("open", "stale")} == {"open": 1, "stale": 1}
+    # merged: the whole group ends
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github.answers = {4212: ("MERGED", at(ops))}
+    assert job(ops, github, scope) == 2
+    assert settled(ops) == [(1, "merged"), (2, "merged")]
+    body = page(ops)
+    assert body["items"] == []
+    assert {key: body["counts"][key] for key in FIGURES} == NONE
+
+
+def ended_once(ops: Ops, settled_links: int) -> None:
+    """One pass reads the pull request closed: `settled_links` links settle, both links of the pull request are
+    `closed`, and the open list and every figure are empty."""
+    github = GitHub()
+    github.answers = {4212: ("CLOSED", at(ops))}
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == settled_links
+    assert settled(ops) == [(1, "closed"), (2, "closed")]
+    body = page(ops)
+    assert body["items"] == []
+    assert {key: body["counts"][key] for key in FIGURES} == NONE
+
+
+def test_one_run_of_pr_name_ends_a_pull_request_of_two_unnamed_links_marked_same(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of e12388d0: two links of one pull request of a closed task, marked same and stored before this change
+    without a name. The open list shows one of them (the one that counts), so `pr name` sends that one alone; the job
+    gives its name to the other (`linked.spread`), reads the pull request closed and settles both: the open list and
+    every figure are empty after one run."""
+    close(ops, one_pull_twice(ops, core_org, second_named=False, first_named=False))
+    shown = page(ops)["items"]
+    assert [(item["epoch"], item["tag"]) for item in shown] == [(2, one_pull.tag(2))]
+    path = f"/v1/workgroups/{ops.scene.wg}/pr-links/pulls"
+    items = [{"epoch": item["epoch"], "tag": item["tag"], "repo": ONE[0], "number": ONE[1]} for item in shown]
+    assert error(ops.scene.writer.browser.post(path, json={"items": items})) == (
+        200,
+        {"named": 1, "unchanged": 0, "kept": 0, "no_link": 0},
+    )
+    ended_once(ops, 2)
+    assert named(ops) == [(4212, "member", "closed", None)] * 2
+
+
+def test_a_devices_row_with_pull_and_aliases_ends_the_older_unnamed_link_as_well(ops: Ops, core_org: CoreOrg) -> None:
+    """The same through `involvement.register`: the device names the pull request of its new row and the tag of the
+    older, unnamed link as an alias; the hub marks the two same, and the job names, reads and settles both."""
+    close(ops, one_pull_twice(ops, core_org, second_named=True, first_named=False))
+    assert named(ops) == [(4212, "device", None, None)]
+    ended_once(ops, 2)
+    assert named(ops) == [(4212, "device", "closed", None)] * 2
+
+
+def test_a_link_named_before_its_group_is_marked_same_ends_the_group_as_well(ops: Ops, core_org: CoreOrg) -> None:
+    """The reverse order: the second link is named (a device's row with `pull`, without `aliases`) and settled closed
+    while the first, unnamed link of the same pull request is not marked with it, so that one stays open. Once a member
+    marks the two same (`pr same`), the next pass names the first link too and settles it: the same end as above. An
+    unnamed link takes its group's name as stored, once; a stored name is never replaced."""
+    close(ops, one_pull_twice(ops, core_org, second_named=True, first_named=False, marked=False))
+    github, scope = GitHub(), scope_of(ops.scene.org, NAME)
+    github.answers = {4212: ("CLOSED", at(ops))}
+    assert job(ops, github, scope) == 1
+    assert settled(ops) == [(2, "closed")]
+    assert [item["tag"] for item in page(ops)["items"]] == [one_pull.tag(1)]
+    same_path = f"/v1/workgroups/{ops.scene.wg}/pr-links/same"
+    assert error(ops.scene.writer.browser.post(same_path, json={"places": one_pull.aliases(1, 2)})) == (
+        200,
+        {"changed": 1},
+    )
+    ended_once(ops, 1)
+    assert named(ops) == [(4212, "device", "closed", None)] * 2
+    # an unnamed link takes the group's name as stored, once
+    ops.desk.execute("DELETE FROM hub.pr_link_pull WHERE epoch = 1")
+    ops.desk.execute("UPDATE hub.pr_link_pull SET number = 4213 WHERE epoch = 2")
+    with transaction(ops.hub.pool) as connection:
+        assert linked.spread(connection, at(ops)) == 1
+        assert linked.spread(connection, at(ops)) == 0
+    assert ops.desk.rows("SELECT epoch, number FROM hub.pr_link_pull ORDER BY epoch") == [(1, 4213), (2, 4213)]
 
 
 @pytest.mark.parametrize("ended", ["merged", "closed"])

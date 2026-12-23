@@ -7,7 +7,9 @@ the hub keeps as open in the workgroup with the user's own key of its epoch (`pu
 sealed body against its tag) and posts the repository and number of each opened link to the hub
 (`POST /v1/workgroups/{wg}/pr-links/pulls`, at most `BATCH` per request). The hub then reads whether the pull request
 ended with its own installation and settles the link by its own state; it deletes nothing, and a link it cannot read
-stays open (`agent_hub.pulls.linked`).
+stays open (`agent_hub.pulls.linked`). The open list shows one link per pull request (the one that counts for it,
+contracts/changes/PR-LINK-SAME.md); the hub gives a named link's name to the other links of a closed task it holds
+marked same with it (`linked.spread`), so one run ends a pull request linked under several key epochs as well.
 
 A link the user holds no key of (`locked`), one without a sealed body (`unavailable`) and one that does not verify
 (`unverified`) is not named and counted. The answer adds up the hub's counts per request: `named` (stored now),

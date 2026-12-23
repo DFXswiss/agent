@@ -46,9 +46,12 @@ No runner change: the runner names a pull request for every repository of the hu
   No new field and no new code of the reason.
 - New audit action `pr.named` `{epoch}` (`audit/pr.named.json`, group `pr`), target the link's tag, actor the user, one
   row per name stored.
-- Tool: `agent-platform pr name --wg <wg>` opens every open link of the workgroup with the user's key (the sealed body
-  verified against its tag) and posts the opened ones in pages of 50.
+- Tool: `agent-platform pr name --wg <wg>` opens every link of the workgroup's open list with the user's key (the sealed
+  body verified against its tag) and posts the opened ones in pages of 50.
   Locked, unavailable and unverified links are counted, never sent.
+  The open list shows one link per pull request (PR-LINK-SAME.md); the job gives a named link's name to the closed
+  task's unnamed links the hub holds marked same with it, in either order of the name and the mark, so one run ends
+  such a pull request with all its links (`agent_hub.pulls.linked`, "A group marked same").
 
 ## Data
 
