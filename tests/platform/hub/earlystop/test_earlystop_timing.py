@@ -5,7 +5,11 @@ the hub's process, and so does each decision of the job `earlystop.decide`, on a
 The volume: `OTHER_ROWS` rows of `hub.early_stop_event` of other sessions (found, ordered and delivered cases), and
 `LISTED` idle main sessions on the measured device, each with a continuation the hub ordered. Around the measured
 session the moved-target check's production-shaped seed (`test_movedtarget_timing._seed`): other sessions, their
-transitions, operations and pull request links, and the measured session's own long history. Each timed decision
+transitions, operations and pull request links, and the measured session's own long history. Beside it the reads of a
+person's stop and interrupt and of an urgency hold at volume (`test_earlystop_plan_timing.seed_holds_and_controls`,
+Review 1 at 0d43cda): `HOLDS` urgency holds, `audit_rows()` audit rows of other sessions with every tenth a person's
+`session.control`, and each listed session's own control rows and released holds, none of which holds it, so the
+listing and each decision read them and still list and continue every session. Each timed decision
 reaches the continuation (step 5 of `store`), so every statement of the decision runs. Measured around the hub app's
 whole ASGI stack (`monitorops.test_notices_timing._measure`), `CALLS` calls each after `WARM` ones:
 
@@ -38,6 +42,7 @@ from agent_hub.http import limits
 from agent_hub.notices import early_stop
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, figures, ok
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.earlystop.test_earlystop_plan_timing import seed_holds_and_controls
 from tests.platform.hub.monitorops.test_notices_timing import _measure
 from tests.platform.hub.movedtarget.test_movedtarget import _pull, _turn
 from tests.platform.hub.movedtarget.test_movedtarget_timing import _seed
@@ -129,7 +134,18 @@ def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  #
         _turn(ops, session, now - timedelta(minutes=5))
         _order(ops, session, task, now)
         sessions.append((task, session))
-    owner.execute("ANALYZE hub.early_stop_event")
+    seed_holds_and_controls(
+        owner,
+        org=str(ops.desk.org),
+        wg=str(ops.desk.wg),
+        owner=str(ops.desk.scene.writer.id),
+        now=now,
+        before=now - timedelta(hours=1),  # before every listed session's turn, which began five minutes ago
+        prefixes=("s", "t"),
+        sessions_count=500,
+        measured=[session for _task, session in sessions],
+    )
+    owner.execute("ANALYZE hub.early_stop_event, hub.urgency_hold, hub.audit")
     client = ops.fleet.client(ops.device)
     listed = [item for item in ok(client.get("/v1/device/notices"))["notices"] if item["kind"] == early_stop.KIND]
     assert len(listed) == LISTED
