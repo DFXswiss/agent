@@ -57,7 +57,6 @@
   "detail.title": "Nutzung eines Abos",
   "detail.search": "Personen suchen",
   "detail.gone": "Zu diesem Abo gibt es in diesem Zeitraum keine Nutzung, die du sehen darfst.",
-  "foreign": "Abo von {name}",
   "foreign.note": "Abo einer anderen Person: du siehst nur deine eigene Nutzung.",
   "workspace.note": "Ein Abo deines Workspace: du siehst die Nutzung aller Mitglieder deiner Organisationen, die es genutzt haben.",
   "span": "{since} bis {until}",

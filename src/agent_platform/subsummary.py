@@ -64,7 +64,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import urgencyhold
+from agent_platform import subaddresses, urgencyhold
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -178,23 +178,24 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def _name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
-    """The name of a subscription as the page names it: a token file by its label, a record by its name, one that does
-    not verify never by what it claims, one of another owner (ADR-703) by its label of `subscriptions list`, never
-    by its owner, the user's own login of the second agent program by its provider (its record is sealed under the
-    owner's `CK` like the first program's, and `subscriptions list` does not open it; `rowName` of the page)."""
+    """The name of a subscription as the page names it (owner order of 2026-12-23, `agent_platform.subaddresses`): its
+    e-mail address - an own record's from the opened record, one of another owner and the own login of the second
+    program from the address sealed for the members (`title`) -, else why there is none with its ID and the repair;
+    a token file by its label; one that does not verify never by what it claims; never an owner's name."""
+    key = str(item["key"])
     if item["source"] == "operator":
-        return str(item["key"]).removeprefix("operator:")
-    if item["source"] == SHARED:
-        return shared_label(str(item["key"]))
-    if item["source"] == PROGRAM:
-        if item["verdict"] == "unverifiable":
-            return "not verifiable"
-        return f"Your {PROVIDER_NAMES.get(item['provider'], item['provider'])} subscription"
-    entry = entries.get(item["key"], {})
+        return key.removeprefix("operator:")
+    entry = entries.get(key, {})
     if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":
-        return "not verifiable"
-    name = entry.get("name") or entry.get("email")
-    return str(name) if name else "unnamed"
+        return str(subaddresses.missing("unverifiable", key)["title"])
+    if isinstance(entry.get("title"), str):
+        return str(entry["title"])
+    if item["source"] == SHARED:
+        # one the list of `subscriptions list` does not hold (its titles name every one it holds)
+        return str(subaddresses.missing("gone", key)["title"])
+    if item["source"] == PROGRAM:
+        return str(subaddresses.missing("program", key)["title"])
+    return str(subaddresses.own_title({"id": key, **entry})["title"])
 
 
 def _sort_name(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> str:
@@ -301,8 +302,8 @@ def login_command(record_id: str) -> str:
 
 def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> Json:
     """One subscription behind a reason of `held`: its key; its name by `_name` from its item of `subscriptions[]`, or
-    for a key not there (the hub sends none) as a verified record: by the tool's entry of it (`not verifiable`, its
-    name, its address), `unnamed` without one; and `next` exactly when that entry has the login command as `next`
+    for a key not there (the hub sends none) as a verified record: by the tool's entry of it (its address, or why it
+    shows none with its ID); and `next` exactly when that entry has the login command as `next`
     (`login_command`) - the list's rule decides alone, so no entry (a token file, a shared one, an unlisted key), an
     entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
@@ -416,10 +417,21 @@ def _sentence(
     return f"{CATEGORY_NAMES.get(section['category'], section['category'])}: " + ", ".join(parts)
 
 
-def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bool, sort: str) -> dict[str, Any]:
-    """The answer of `subscriptions summary` from the hub's answer (module docstring)."""
+def overview(
+    answer: dict[str, Any],
+    entries: list[dict[str, Any]],
+    *,
+    fable: bool,
+    sort: str,
+    titles: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """The answer of `subscriptions summary` from the hub's answer (module docstring); `titles`: the one name of each
+    subscription of another owner and of the own login of the second program by its key (`agent_platform.subaddresses`,
+    owner order of 2026-12-23)."""
     variant = _variant(answer, fable)
     by_id = _named(entries)
+    for key, title in (titles or {}).items():
+        by_id[key] = {**by_id.get(key, {}), "title": title}
     items = {item["key"]: item for item in variant["subscriptions"]}
     categories = []
     for section in variant["sections"]:
@@ -464,28 +476,46 @@ def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bo
     return found
 
 
-def summary_lines(account: Account, entries: list[dict[str, Any]]) -> list[str]:
+def summary_lines(account: Account, entries: list[dict[str, Any]], titles: dict[str, str] | None = None) -> list[str]:
     """The lines of `subscriptions summary` for `subscriptions list` (as the page shows them, switch "Fable" off): the
-    line of every category and, from a hub that sends `owner_requests`, the line "Action needed"."""
-    lines: list[str] = overview(read(account, entries), entries, fable=False, sort="name")["lines"]
+    line of every category and, from a hub that sends `owner_requests`, the line "Action needed"; `titles` as in
+    `overview`."""
+    found = overview(read(account, entries), entries, fable=False, sort="name", titles=titles)
+    lines: list[str] = found["lines"]
     return lines
 
 
-def _listed(account: Account) -> list[dict[str, Any]]:
-    """The own records of `subscriptions list`."""
+def titles_of(account: Account, shared: list[dict[str, Any]]) -> dict[str, str]:
+    """The one name of every subscription of another owner `shared` (`{id, owner_id}`) and of the own login of the
+    second program (published by the owner's browser, owner `account.user_id`) by its key, from the addresses sealed
+    for the user's organizations (`agent_platform.subaddresses`; one read per organization)."""
+    book = subaddresses.read_book(account)
+    found = {
+        str(item["id"]): str(subaddresses.named(book, str(item["id"]), item.get("owner_id"))["title"])
+        for item in shared
+    }
+    for key in book.own_keys(account.user_id):
+        found[key] = str(book.address(key, account.user_id))
+    return found
+
+
+def _listed(account: Account) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """The own records of `subscriptions list` and the titles of the subscriptions of other owners (`titles_of`)."""
     # a module, not its names: `subscriptions` imports this module for the line of `subscriptions list`
     from agent_platform import subscriptions  # noqa: PLC0415
 
-    # the own records only: the names of the shared ones are not read (ADR-754, `named`)
-    entries: list[dict[str, Any]] = subscriptions.overview(account, named=False)["subscriptions"]
-    return entries
+    # the own records; of the shared ones their addresses, never their owners' names (owner order of 2026-12-23)
+    found = subscriptions.overview(account, named=False)
+    entries: list[dict[str, Any]] = found["subscriptions"]
+    shared = [item for group in found["shared"] for item in group["subscriptions"]]
+    return entries, titles_of(account, shared)
 
 
 def _summary(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if args.sort not in SORTS:
         raise PlatformError("invalid_argument", reason="sort")
-    entries = _listed(account)
-    return overview(read(account, entries), entries, fable=args.fable, sort=args.sort)
+    entries, titles = _listed(account)
+    return overview(read(account, entries), entries, fable=args.fable, sort=args.sort, titles=titles)
 
 
 def _text(ms: int) -> str:
@@ -513,7 +543,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     until = (now_ms() // (step * 1000) + 1) * step * 1000
     since = until - seconds * 1000
     span = {"since": _text(since), "until": _text(until), "step": str(step)}
-    entries = _listed(account)
+    entries, titles = _listed(account)
     variant = _variant(read(account, entries, span), fable)
     course = variant.get("history")
     if not isinstance(course, dict):
@@ -522,6 +552,8 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
     result: dict[str, Any] = {"range": range_id, **span, "step": step, "fable": fable, "lines": lines}
     if ahead:
         items, by_id = {item["key"]: item for item in variant["subscriptions"]}, _named(entries)
+        for key, title in titles.items():
+            by_id[key] = {**by_id.get(key, {}), "title": title}
         # the 7 days of the milestones, whatever the range: the answer has no axis to centre, unlike the page's chart
         # (its `ahead`, as long as the range; a written exception of `docs/platform/agent-parity.md`)
         preview = variant["preview"]

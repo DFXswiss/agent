@@ -13,13 +13,24 @@
 //   its code; it is never logged in from here.
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
+import { openCredential, verifyCredential } from '../crypto/credential';
+import { parseJson } from '../encoding/json';
 import { isMailbox, openSubscription } from '../credentials/subscriptions';
-import { adminLog, orgKeys } from '../credentials/orgkeys';
+import { adminLog, orgAuthorKey, orgKeys } from '../credentials/orgkeys';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { type RequestsContext, requestErrorCode } from '../requests/client';
 import type { StoreState } from '../store';
+import type { TasksContext } from '../tasks/pull';
 import { featureOn } from '../work/features';
+import {
+  type AddressWrite,
+  isAddress,
+  orgAddressesMissing,
+  PROGRAM_KIND,
+  tokenAddress,
+  writeAddresses,
+} from './addresses';
 import { listedItems, type Need, type Reading } from './subscriptions';
 
 export const ORG_SUBSCRIPTIONS = 'org_subscriptions';
@@ -103,6 +114,90 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     }
   }
   return { org, rows, asking, rotationDue: body.rotation_due };
+}
+
+/** The organization's records sealed as stored (`records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`) and
+ *  its record of the second program (`program_records`), by ID. */
+function sealedOf(body: unknown): { readonly records: Map<string, unknown>; readonly program: Map<string, unknown> } {
+  const records = new Map<string, unknown>();
+  const program = new Map<string, unknown>();
+  if (!isRecord(body)) return { records, program };
+  for (const [list, into] of [
+    [body.records, records],
+    [body.program_records, program],
+  ] as const) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const record = isRecord(item) ? item.record : null;
+      const id = isRecord(record) && isRecord(record.header) ? record.header.id : null;
+      if (typeof id === 'string') into.set(id, record);
+    }
+  }
+  return { records, program };
+}
+
+/** Opens the organization's record of the second program with its key and an author its verified log names a reader
+ *  of the key (`orgAuthorKey`), as `openSubscription` opens its subscriptions; the address its access token carries
+ *  (`tokenAddress`), null without one. */
+async function programAddress(
+  context: RequestsContext,
+  org: string,
+  record: unknown,
+  keys: readonly { readonly epoch: number; readonly key: Parameters<typeof openCredential>[0] }[],
+): Promise<string | null> {
+  const header = isRecord(record) && isRecord(record.header) ? record.header : {};
+  if (header.owner !== org || header.kind !== PROGRAM_KIND) return null;
+  const sigKey = orgAuthorKey(context.store, org, header.author);
+  if (sigKey === null) return null;
+  const checked = await verifyCredential(record, sigKey);
+  const secret = keys.find((item) => item.epoch === checked.epoch)?.key;
+  if (secret === undefined) return null;
+  const body = parseJson(await openCredential(secret, record, sigKey));
+  return isRecord(body) ? tokenAddress(body.token) : null;
+}
+
+/**
+ * Writes the address of every subscription of `org` that has no trusted address in the organization's scope yet,
+ * sealed for its members (ADR-1892 amendment of 2026-12-23, `core/subscriptions/addresses.ts`): an active admin's
+ * browser reads the organization's subscriptions with every record sealed as stored in ONE request
+ * (`GET /v1/orgs/{org}/subscriptions?records=sealed`), opens the records without an address with the organization's
+ * key - also its record of the second program, whose address its access token carries - and sends their addresses in
+ * one request. So the sync is a fixed number of requests (the key's wraps, the list, the write) whatever the number of
+ * records. A record that does not open, or names no address, is left out: its rows keep saying that the address is
+ * missing. Returns the number written; nothing for a non-admin or while the switch is off. The organization's
+ * addresses must have been read first (`loadAddresses`), so nothing is written twice.
+ */
+export async function syncOrgAddresses(context: TasksContext, org: string): Promise<number> {
+  if (!adminOrgIds(context.store.getState()).includes(org)) return 0;
+  const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions?records=sealed`);
+  const sealed = sealedOf(body);
+  const keys = [...listedItems(body).map((item) => item.id), ...sealed.program.keys()];
+  const missing = orgAddressesMissing(context.store.getState(), org, keys);
+  if (missing.length === 0) return 0;
+  const orgKeyList = await orgKeys(context, org);
+  const found: AddressWrite[] = [];
+  for (const id of missing) {
+    try {
+      const program = sealed.program.get(id);
+      const email =
+        program !== undefined
+          ? await programAddress(context, org, program, orgKeyList)
+          : sealed.records.has(id)
+            ? (await openSubscription(context, id, { owner_id: org, record: sealed.records.get(id) }, orgKeyList, org))
+                .body.email
+            : null;
+      if (isAddress(email)) found.push({ org, ref: id, email });
+    } catch {
+      // the row says that its address is missing and how it is repaired
+    }
+  }
+  return found.length === 0
+    ? 0
+    : writeAddresses(
+        context,
+        org,
+        found.sort((a, b) => a.ref.localeCompare(b.ref)),
+      );
 }
 
 /** The rows that ask an admin to act (module comment) - the only ones `loadOrgSubscriptions` opens -, the longest
