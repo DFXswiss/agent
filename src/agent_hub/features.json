@@ -416,6 +416,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "pr_outcomes_compare": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

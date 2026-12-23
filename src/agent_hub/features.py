@@ -334,6 +334,12 @@ deliveries are stored and fed, never handed to the pull reader, `relay.APP_HOOK_
 owner, and an operator may create an `app` hook (`POST /v1/platform/github-hooks` with `kind` `app` and `app_id`). Off,
 every hook is checked against its own owner as before and an `app` hook cannot be created; a stored `app` hook stays
 stored. No route is behind it."""
+PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
+"""The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
+`agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every link of an open
+task whose core pull request the hub's reader keeps and keeps it beside the booked outcome in `hub.pr_outcome_compare`,
+with the kind of their difference. It books, closes and answers nothing. Off, the job reads and writes nothing; the
+rows stay. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -387,6 +393,7 @@ FEATURES = (
     CI_CHECK_ANYWHERE,
     WORK_VM_ANYWHERE,
     GITHUB_HOOK_KINDS,
+    PR_OUTCOMES_COMPARE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

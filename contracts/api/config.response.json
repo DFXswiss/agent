@@ -362,6 +362,10 @@
         "github_hook_kinds": {
           "type": "boolean",
           "description": "ADR-1937 W2, ADR-2032 S2: the hub's webhook route accepts a delivery of an app hook for an installation of its App that a public organization of the platform has bound (an unverified choice until ADR-2032 S5; until then such deliveries are stored and fed, never handed to the pull reader), and an operator may create an app hook (POST /v1/platform/github-hooks kind app); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pr_outcomes_compare": {
+          "type": "boolean",
+          "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every link of an open task whose core pull request its reader keeps and keeps it beside the booked outcome with the kind of their difference; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
