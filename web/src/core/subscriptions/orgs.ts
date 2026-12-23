@@ -27,6 +27,7 @@ import type { TasksContext } from '../tasks/pull';
 import { featureOn } from '../work/features';
 import {
   type AddressEntry,
+  type AddressOutcome,
   addressEntries,
   addressWrites,
   isAddress,
@@ -162,7 +163,8 @@ function sealedOf(body: unknown): SealedRecords {
 
 /** Opens the organization's record of the second program with its key and an author its verified log names a reader
  *  of the key (`orgAuthorKey`), as `openSubscription` opens its subscriptions; the address its access token carries
- *  (`tokenAddress`), null without one. */
+ *  (`tokenAddress`), null when the opened record names none. A record that does not verify or open throws (`HubError`
+ *  `unverifiable`), so it is never taken for one that names no address. */
 async function programAddress(
   context: RequestsContext,
   org: string,
@@ -170,14 +172,15 @@ async function programAddress(
   keys: readonly OrgKey[],
 ): Promise<string | null> {
   const header = isRecord(record) && isRecord(record.header) ? record.header : {};
-  if (header.owner !== org || header.kind !== PROGRAM_KIND) return null;
+  if (header.owner !== org || header.kind !== PROGRAM_KIND) throw new HubError('unverifiable', 200);
   const sigKey = orgAuthorKey(context.store, org, header.author);
-  if (sigKey === null) return null;
+  if (sigKey === null) throw new HubError('unverifiable', 200);
   const checked = await verifyCredential(record, sigKey);
   const secret = keys.find((item) => item.epoch === checked.epoch)?.key;
-  if (secret === undefined) return null;
+  if (secret === undefined) throw new HubError('unverifiable', 200);
   const body = parseJson(await openCredential(secret, record, sigKey));
-  return isRecord(body) ? tokenAddress(body.token) : null;
+  if (!isRecord(body)) throw new HubError('unverifiable', 200);
+  return tokenAddress(body.token);
 }
 
 /**
@@ -187,38 +190,37 @@ async function programAddress(
  * answer `loadOrgSubscriptions` read: an active admin's browser opens every record of that answer with the
  * organization's key - also its record of the second program, whose address its access token carries -, compares the
  * address with the stored ones (`addressWrites`), seals each new one with the organization's current member key and
- * stores it, one request per record, each only while `live()`. No further read: the requests are the writes alone. A
- * record that does not open, or names no address, is left out: its rows keep saying why the address is missing.
- * Returns the number of records written; nothing for a non-admin or while the switch is off.
+ * stores it under the version the answer names, in requests of at most `MAX_WRITE` addresses, each only while `live()`.
+ * No further read: the requests are the writes alone. A verified record that names no address ends the stored ones; a
+ * record that does not open is written nothing (`unreadable`). Returns the outcome of every record with work; nothing
+ * for a non-admin or while the switch is off.
  */
 export async function syncOrgAddresses(
   context: TasksContext,
   found: OrgSubscriptions,
   live: () => boolean,
-): Promise<number> {
+): Promise<AddressOutcome[]> {
   const { org } = found;
-  if (!adminOrgIds(context.store.getState()).includes(org)) return 0;
+  if (!adminOrgIds(context.store.getState()).includes(org)) return [];
   const { entries, sealed, keys } = found.addresses;
-  const emails = new Map<string, string>();
-  for (const row of found.rows) if (row.code === null && isAddress(row.email)) emails.set(row.key, row.email);
+  const opened = new Map<string, string | null>();
+  for (const row of found.rows) if (row.code === null) opened.set(row.key, isAddress(row.email) ? row.email : null);
   for (const entry of entries) {
-    if (emails.has(entry.id)) continue;
+    if (opened.has(entry.id)) continue;
+    const program = sealed.program.get(entry.id);
+    const record = sealed.records.get(entry.id);
     try {
-      const program = sealed.program.get(entry.id);
-      const record = sealed.records.get(entry.id);
-      const email =
-        program !== undefined
-          ? await programAddress(context, org, program, keys)
-          : record !== undefined
-            ? (await openSubscription(context, entry.id, { owner_id: org, record }, keys, org)).body.email
-            : null;
-      if (isAddress(email)) emails.set(entry.id, email);
+      if (program !== undefined) opened.set(entry.id, await programAddress(context, org, program, keys));
+      else if (record !== undefined) {
+        const { body } = await openSubscription(context, entry.id, { owner_id: org, record }, keys, org);
+        opened.set(entry.id, isAddress(body.email) ? body.email : null);
+      }
     } catch {
-      // the row says why its address is missing and how it is repaired
+      // not opened: nothing of it is written (`unreadable`), and its rows keep the hub's reason
     }
   }
-  const writes = await addressWrites(context.store.getState(), entries, emails);
-  return writeAddresses(context, writes, live);
+  const { writes, outcomes } = await addressWrites(context.store.getState(), entries, opened);
+  return [...outcomes, ...(await writeAddresses(context, writes, live))];
 }
 
 /** The rows that ask an admin to act (module comment) - the only ones `loadOrgSubscriptions` opens -, the longest

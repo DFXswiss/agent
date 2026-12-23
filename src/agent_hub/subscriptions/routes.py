@@ -411,18 +411,20 @@ async def delete_subscription(context: Context, principal: CurrentPrincipal, id:
 
 class AddressBody(BaseModel):
     """One address of `PUT /v1/subscriptions/{id}/addresses`: sealed for the members of `org_id` under the current
-    epoch of its scope key (04-crypto.md section 4.4d)."""
+    epoch of its scope key (04-crypto.md section 4.4d), or `sealed` null when the opened version names no address."""
 
     model_config = ConfigDict(extra="forbid")
     org_id: Uuid
     epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
-    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")]
+    sealed: Annotated[str, Field(min_length=496, max_length=496, pattern="^[A-Za-z0-9_-]+$")] | None
 
 
 class AddressesBody(BaseModel):
-    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c)."""
+    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c): the version of the record the writer
+    opened and at most `addresses.MAX_WRITE` addresses."""
 
     model_config = ConfigDict(extra="forbid")
+    version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     addresses: list[AddressBody] = Field(min_length=1, max_length=addresses.MAX_WRITE)
 
 
@@ -432,11 +434,12 @@ async def put_subscription_addresses(
 ) -> dict[str, Any]:
     """The addresses of a subscription record sealed for the members of its organizations (`addresses.write`, ADR-1892
     section 6c): the owner's client for a person's own record, an active admin's client for a record of the
-    organization; every other caller `404 not_found`. Appends one row per address in one statement."""
+    organization; every other caller `404 not_found`; a version other than the stored one `409 version_conflict`.
+    Appends one row per changed address in one statement."""
     user, record_id, now = user_id(principal), _path(id), context.clock()
     items = [(item.org_id, item.epoch, item.sealed) for item in body.addresses]
-    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, items, now))
-    return {"written": written}
+    written = await _in_transaction(context, lambda c: addresses.write(c, record_id, user, body.version, items, now))
+    return written.body()
 
 
 @router.get("/v1/device/subscriptions", auth="device", right="device_eligible", read_resource="device.subscriptions")
@@ -529,9 +532,10 @@ async def put_device_subscription(
             root_key=context.config.platform_root_key,
             kind=KIND,
         )
-        if body.request_id is not None:
+        if body.request_id is not None and change.stored:
             # Limit 1 of ADR-1892 section 6c: a login may name a new account, and the device holds no member key, so
-            # the stored addresses are cleared with the record's write; renewals and re-seals keep them
+            # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
+            # idempotent repeat of a login whose version is stored already (an address written since stays)
             addresses.clear_for_login(connection, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now)
         return change

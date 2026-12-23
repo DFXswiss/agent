@@ -277,6 +277,11 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
             # account since the write keeps its naming
             accounts.uploaded(connection, user, body.account_ref, now)
+            if not same:
+                # ADR-1892 section 6c: an upload of another account - or of one it does not name - replaces the
+                # account of the primary record, so its stored addresses end with the write, as with a login on a
+                # device (Limit 1); the owner's client writes the new ones
+                addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), now)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
@@ -457,9 +462,10 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
         )
-        if body.request_id is not None and kind in addresses.KINDS:
+        if body.request_id is not None and kind in addresses.KINDS and change.stored:
             # Limit 1 of ADR-1892 section 6c: a login may name another account and the device holds no member key, so
-            # the stored addresses of the record end with its write; a renewal is the same account and keeps them
+            # the stored addresses of the record end with its write; a renewal is the same account and keeps them, and
+            # an idempotent repeat of the login stores no version and keeps an address written since
             addresses.clear_for_login(connection, UUID(str(body.record["header"]["id"])), written)
         if owner_kind == records.USER:
             # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
+import { type AddressOutcome, reloadAfter } from '../../core/subscriptions/addresses';
 import {
   adminOrgIds,
   loadOrgSubscriptions,
@@ -31,6 +32,7 @@ import { type RowProps, WindowedList } from '../lists/WindowedList';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { addressIssues, AddressOutcomes } from './AddressOutcomes';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
 import { useTexts } from './texts';
@@ -40,7 +42,7 @@ import '../../core/i18n/lazy/subscriptions';
 
 type OrgState =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly found: Loaded }
+  | { readonly kind: 'ready'; readonly found: Loaded; readonly addresses: readonly AddressOutcome[] }
   | { readonly kind: 'error'; readonly code: string };
 
 /** What runs on one row now: its login (a new one on every click) or its mailbox form. */
@@ -68,10 +70,19 @@ function useOrgSubscriptions(orgs: readonly string[]): {
       loadOrgSubscriptions(app.tasks, org).then(
         (found) => {
           if (!current) return;
-          setStates((before) => new Map(before).set(org, { kind: 'ready', found }));
+          setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses: [] }));
           // the members' addresses of the organization's records from the same answer (`syncOrgAddresses`, ADR-1892
-          // section 6c): written in the background, only while this read is still the newest of the page
-          void syncOrgAddresses(app.tasks, found, () => current).catch(() => 0);
+          // section 6c): written in the background, only while this read is still the newest of the page; a write the
+          // hub refused as stale (a login stored a newer version meanwhile) reads the organizations again, every other
+          // record that was not stored is shown in its organization's section with why and its step
+          void syncOrgAddresses(app.tasks, found, () => current).then(
+            (addresses) => {
+              if (!current) return;
+              setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses }));
+              if (reloadAfter(addresses)) reload();
+            },
+            () => undefined,
+          );
         },
         (error: unknown) =>
           current && setStates((before) => new Map(before).set(org, { kind: 'error', code: requestErrorCode(error) })),
@@ -80,7 +91,7 @@ function useOrgSubscriptions(orgs: readonly string[]): {
     return () => {
       current = false;
     };
-  }, [app, orgs, round]);
+  }, [app, orgs, round, reload]);
   return { states, reload };
 }
 
@@ -266,7 +277,8 @@ function OrgSection({
       </p>
     );
   const waiting = orgWaiting(state.found);
-  if (waiting.length === 0 && !state.found.rotationDue) return null;
+  const issues = addressIssues(state.addresses);
+  if (waiting.length === 0 && !state.found.rotationDue && issues.length === 0) return null;
   const shown = waiting.slice(0, limit);
   const entry = (row: OrgSubscriptionRow): Entry => ({ row, now, open, onOpen, onChanged });
   return (
@@ -292,6 +304,7 @@ function OrgSection({
           />
         </div>
       )}
+      <AddressOutcomes outcomes={issues} testId="orgsubs.addresses" />
       {view !== null && waiting.length > 0 && <FullList org={org} waiting={waiting} view={view} entry={entry} />}
       {view === null && shown.length > 0 && (
         <ul className="flex flex-col divide-y divide-gray-100" data-testid="orgsubs.list">
