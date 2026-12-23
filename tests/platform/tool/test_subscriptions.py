@@ -363,20 +363,19 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     assert [group["org"] for group in listed["shared"]] == ["Acme", "Beta", None]
     (first, middle, third), (other,), (second,) = (group["subscriptions"] for group in listed["shared"])
     # never an owner's member name (owner order of 2026-12-23): the owner's ID and the title - its address sealed for
-    # the members, else that it is missing with the ID and who stores it (none is stored in this world)
+    # the members, else that it is not stored yet, with the ID (none is stored in this world; no step while the writes
+    # are stopped)
     assert (first["owner_id"], first["address_missing"], middle["address_missing"], "owner" in first) == (
         bob.id,
         "person",
         "person",
         False,
     )
-    assert first["title"] == (
-        f"Address not stored yet (subscription {org_share}) - the person who owns the subscription opens"
-        " “My subscriptions”, which stores it for the members."
-    )
+    assert first["title"] == f"Address not stored yet (subscription {org_share}) - a coming change stores it."
     assert middle["use"] == {"pool": True, "orgs": [beta, acme]}
     # the operator's pool names nobody; the operator is a member of none of the user's organizations here, so nobody
-    # can store its address there - the step that works is an admin's invitation (Review 1 of pull request 2260, D3)
+    # can store its address there (Review 1 of pull request 2260, D3); while the writes are stopped its row names no
+    # step, only that the address is not stored yet
     assert (other["owner_id"], other["address_missing"], second["owner_id"], second["address_missing"]) == (
         stranger,
         "person",

@@ -338,6 +338,8 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "ci-cancel-nothing.yml": {**OFF, "digest": "a26ebfd9dddd333e"},
     "ci-cancel.yml": {**OFF, "digest": "2ea50043d0ce52b6"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b87fcfd2f4a93a24"},
+    # the volume run of the hub (ADR-1191 section 7): by hand only, never called by the release suites
+    "platform-hub-volume.yml": {**OFF, "digest": "d6a0fac323d05299"},
     "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "a6a2301f7c9c8db2"},
     "platform-release-gate.yml": {
         **_cells("release PR + CI dispatch", NONE, "schedule + comment + CI run"),
