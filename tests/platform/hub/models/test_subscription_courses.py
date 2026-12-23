@@ -521,6 +521,72 @@ def test_token_files_advance_and_take_a_late_sample(keys: Keys) -> None:
         assert _without_time(answer[key]["history"]) == expected[fable]
 
 
+def _old_file_sample(keys: Keys, label: str, days: int) -> tuple[Any, ...]:
+    """A sample of the token file `label` of the issuing device `days` days ago (a reading the device keeps reporting,
+    `agent_runner.quota.operator`), as `history.record_operator` stores it; its row."""
+    device, entry = keys.rows(
+        "SELECT device_id, entry FROM hub.operator_sample WHERE label = %s ORDER BY bucket DESC LIMIT 1", label
+    )[0]
+    bucket = bucket_start(keys.hub.clock()) - timedelta(days=days)
+    row = (device, label, bucket, bucket + timedelta(seconds=10), Jsonb({**entry, "used_percent": 61}))
+    keys.bill.meter.execute(history.UPSERT_OPERATOR, *row)
+    return row
+
+
+def _settled(keys: Keys) -> None:
+    """Every sample stored an hour earlier: the next pass reads none of them as stored since the last one
+    (`LATE_SECONDS`)."""
+    for table in ("subscription_sample", "operator_sample"):
+        keys.execute(f"UPDATE hub.{table} SET stored_at = stored_at - interval '1 hour'")
+
+
+def test_a_reading_reported_again_unchanged_fills_nothing(keys: Keys) -> None:
+    """A device reports a token file's old reading again unchanged (and a record's sample is stored again unchanged):
+    no sample changes, so `stored_at` stays and the next pass only advances, the course equal to the computed one."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    row = _old_file_sample(keys, "seat-b", 10)
+    run_pass(keys.hub)
+    _settled(keys)
+    stored = keys.rows("SELECT stored_at FROM hub.operator_sample ORDER BY device_id, label, bucket")
+    keys.bill.meter.execute(history.UPSERT_OPERATOR, *row)  # the same reading again
+    samples = "SELECT stored_at FROM hub.subscription_sample ORDER BY credential_id, bucket"
+    kept = keys.rows(samples)
+    sample = keys.rows(
+        "SELECT s.credential_id, s.owner_id, s.bucket, s.at, s.reading, s.state, s.fable_state, c.kind, c.is_primary"
+        " FROM hub.subscription_sample s JOIN hub.credential c ON c.id = s.credential_id ORDER BY s.bucket LIMIT 1"
+    )[0]
+    names = ("id", "owner", "bucket", "at", "reading", "state", "fable", "kind", "primary")
+    params = dict(zip(names, sample, strict=True))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        found = {**params, **{name: Jsonb(params[name]) for name in ("reading", "state", "fable")}}
+        connection.execute(history.UPSERT_SAMPLE, found)  # the same sample of a record again
+    assert keys.rows("SELECT stored_at FROM hub.operator_sample ORDER BY device_id, label, bucket") == stored
+    assert keys.rows(samples) == kept
+    keys.hub.clock.advance(300)
+    again = run_pass(keys.hub)
+    assert (again.filled, again.left) == (0, 0)
+    assert again.advanced > 0
+    _same_course(keys, writer.id, query)
+
+
+def test_a_late_sample_of_one_token_file_fills_only_that_file(keys: Keys) -> None:
+    """A sample of seat-b stored late for a bucket ten days back: the next pass computes seat-b's series again from
+    that step (a fill of each step), and Seat-A's only advances; the course equals the computed one."""
+    writer = keys.bill.meter.scene.writer
+    query = fixed_scene(keys)
+    _operator(keys, writer.id)
+    run_pass(keys.hub)
+    _settled(keys)
+    assert {row[0] for row in keys.rows("SELECT DISTINCT label FROM hub.operator_sample")} >= {"Seat-A", "seat-b"}
+    _old_file_sample(keys, "seat-b", 10)
+    keys.hub.clock.advance(300)
+    again = run_pass(keys.hub)
+    assert (again.filled, again.left) == (len(courses.STEPS), 0)  # seat-b of every step, Seat-A not
+    _same_course(keys, writer.id, query)
+
+
 def _second_device(keys: Keys) -> tuple[Any, list[dict[str, Any]]]:
     """The scene's org device as a second platform device of the organization whose snapshot lists seat-b, read 10 s
     after the issuer's read (so the newest read of its step, which the file's course takes); the device and that

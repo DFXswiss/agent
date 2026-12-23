@@ -349,9 +349,10 @@ def _page(context: Any, statement: str, params: dict[str, Any]) -> list[tuple[An
         return list(connection.execute(statement, {**params, "page": DIRTY_PAGE}).fetchall())
 
 
-def _dirty(context: Any, since: datetime) -> tuple[dict[str, datetime], datetime | None]:
-    """The samples stored since `since`: per record its earliest bucket, and the earliest bucket of a token file's
-    sample (None: none), read page by page along `stored_at` (`DIRTY_PAGE` rows per statement)."""
+def _dirty(context: Any, since: datetime) -> tuple[dict[str, datetime], dict[str, datetime]]:
+    """The samples stored since `since`: per record its earliest bucket, and per token file (by label, of any device)
+    the earliest bucket of its samples, read page by page along `stored_at` (`DIRTY_PAGE` rows per statement): a late
+    sample of one file computes only that file's series again from its step."""
     records: dict[str, datetime] = {}
     key: dict[str, Any] = {"at": since, "id": ZERO, "bucket": NEVER}
     while page := _page(context, DIRTY_RECORDS, key):
@@ -360,11 +361,11 @@ def _dirty(context: Any, since: datetime) -> tuple[dict[str, datetime], datetime
         if len(page) < DIRTY_PAGE:
             break
         key = {"at": page[-1][0], "id": page[-1][1], "bucket": page[-1][2]}
-    files: datetime | None = None
+    files: dict[str, datetime] = {}
     key = {"at": since, "id": ZERO, "label": "", "bucket": NEVER}
     while page := _page(context, DIRTY_FILES, key):
-        earliest = min(row[3] for row in page)
-        files = earliest if files is None else min(files, earliest)
+        for _at, _device, label, bucket in page:
+            files[str(label)] = min(bucket, files.get(str(label), bucket))
         if len(page) < DIRTY_PAGE:
             break
         key = {"at": page[-1][0], "id": page[-1][1], "label": page[-1][2], "bucket": page[-1][3]}
@@ -445,19 +446,20 @@ def _advance_files(
     user: UUID,
     rows: summary.CourseRows,
     *,
-    dirty: datetime | None,
+    dirty: dict[str, datetime],
     window: history.Query,
 ) -> None:
     """An operator's token files of one step, by the start they share, at most `FILE_BATCH` files per statement (fewer
     over a longer span, `batch_size`); a span longer than a piece runs under the pass's budget, as a record's. A file
-    whose scope changed since its preparation (`file_scope`) is computed again over the whole window."""
+    whose scope changed since its preparation (`file_scope`) is computed again over the whole window; `dirty`: per
+    label the earliest bucket stored since the last pass, so only that file goes back to it."""
     by_start: dict[datetime, list[summary.Row]] = {}
     scopes: dict[str, str] = {}
     for row in rows.rows:
         label = row.key.removeprefix("operator:")
         scopes[label] = file_scope(rows.orgs, scope.devices, label)
         known = scope.known.get((courses.file_series(user, label), window.step))
-        by_start.setdefault(_start(known, dirty, window, scopes[label]), []).append(row)
+        by_start.setdefault(_start(known, dirty.get(label), window, scopes[label]), []).append(row)
     for start in sorted(by_start, key=lambda moment: -moment.timestamp()):
         group = by_start[start]
         seconds = (window.until - start).total_seconds()
@@ -504,7 +506,7 @@ def prepare_courses(context: Any) -> Pass:
         orgs = sorted({str(org) for rows in files.values() for org in rows.orgs})
         devices = {org: history.file_devices(connection, UUID(org)) for org in orgs}
     # what was stored since the last pass began, a little earlier for a transaction that committed late
-    dirty, dirty_files = ({}, None) if last is None else _dirty(context, last - timedelta(seconds=LATE_SECONDS))
+    dirty, dirty_files = ({}, {}) if last is None else _dirty(context, last - timedelta(seconds=LATE_SECONDS))
     records = {key[0][2:] for key in known if key[0].startswith("r:")} | set(dirty)
     if not discovered:
         records |= set(_discovered(context))

@@ -89,15 +89,21 @@ UPSERT_SAMPLE = (
     " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary = %(primary)s"
     " ON CONFLICT (credential_id, bucket) DO UPDATE SET at = EXCLUDED.at, reading = EXCLUDED.reading,"
     " state = EXCLUDED.state, fable_state = EXCLUDED.fable_state, stored_at = now()"
-    " WHERE hub.subscription_sample.at <= EXCLUDED.at"
+    " WHERE hub.subscription_sample.at <= EXCLUDED.at AND (hub.subscription_sample.at,"
+    " hub.subscription_sample.reading, hub.subscription_sample.state, hub.subscription_sample.fable_state)"
+    " IS DISTINCT FROM (EXCLUDED.at, EXCLUDED.reading, EXCLUDED.state, EXCLUDED.fable_state)"
 )
 """`stored_at` (its default on an insert) tells the job that prepares the course which samples it has not seen
-(`agent_hub.subscriptions.prepared`)."""
+(`agent_hub.subscriptions.prepared`): it moves only when the stored sample changes, so a reading reported again
+unchanged makes no pass compute its steps again."""
 UPSERT_OPERATOR = (
     "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry) VALUES (%s, %s, %s, %s, %s)"
     " ON CONFLICT (device_id, label, bucket) DO UPDATE SET at = EXCLUDED.at, entry = EXCLUDED.entry,"
     " stored_at = now() WHERE hub.operator_sample.at <= EXCLUDED.at"
+    " AND (hub.operator_sample.at, hub.operator_sample.entry) IS DISTINCT FROM (EXCLUDED.at, EXCLUDED.entry)"
 )
+"""The same per token file: a device re-reports a file's stale reading with every snapshot
+(`agent_runner.quota.operator`), which changes no sample and so moves no `stored_at`."""
 STEP_OF = "floor(extract(epoch FROM {table}.at - %(since)s) / %(step)s)"
 IN_SPAN = (
     " {table}.at >= %(since)s AND {table}.at < %(until)s"
