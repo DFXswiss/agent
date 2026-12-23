@@ -98,8 +98,10 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    `agent_hub.sessions.child_retry.planned`).
    The checks `review_child.LOGS_READ` and `child_retry._logs_read` are
    removed: every family a preferred Review 2 model may name (`review_child.FAMILY_OF`) and the only family
-   `hub.session_combination` admits are permitted, and `tests/platform/hub/models/test_logs_kept.py` and
-   `tests/platform/test_log_providers.py` fail when a family outside the list is added.
+   `hub.session_combination` admits are permitted.
+   `tests/platform/test_log_providers.py::test_every_preferred_review_2_program_has_a_permitted_family` fails when a
+   preferred program (`PREFERRED_PROGRAMS` of the hub's and the runner's approval policy) is not a key of
+   `review_child.FAMILY_OF` or its family is outside `combinations.LOG_PROVIDERS`.
 2. The fallback reason `logs_read` is no longer decided (`review2_fallback.DECIDED`).
    It stays in
    `review2_fallback.REASONS`, in the closed list of `hub.review2_fallback.reason` (migration

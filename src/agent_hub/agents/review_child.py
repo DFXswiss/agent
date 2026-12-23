@@ -68,9 +68,11 @@ Connection = psycopg.Connection[Any]
 PROFILE = "review"
 """The rights profile of a review subagent (`agent_hub.profiles.model.ROLE_CLASSES`)."""
 FAMILY_OF = {combinations.CODEX: combinations.OPENAI}
-"""The provider family of each program a preferred Review 2 model may name (`approval_policy.PREFERRED_PROGRAMS`).
-Each is one of `combinations.LOG_PROVIDERS` (a test keeps it so): a reviewer of a family outside the list would need
-the check of production logs back before it could be named here (ADR-775 section 3)."""
+"""The provider family of each program a preferred Review 2 model may name (`agent_hub.automerge.rules.policy.
+PREFERRED_PROGRAMS`, the runner's `agent_runner.github.approval_policy.PREFERRED_PROGRAMS`). Each is one of
+`combinations.LOG_PROVIDERS`, which `tests/platform/test_log_providers.py::
+test_every_preferred_review_2_program_has_a_permitted_family` keeps so: a reviewer of a family outside the list would
+need the check of production logs back before it could be named here (ADR-775 section 3)."""
 SESSION_PIN = " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
 """The own combination of a session `s` as `sc` (module docstring): read before the task's pin."""
 
