@@ -22,10 +22,10 @@
 -- taken as an end, and while `read_error` is set a stored `merged` or `closed` does not count either (it may be
 -- outdated; a stored `open` still counts, it only opens a settled link again). A read a hold of the budget kept from
 -- GitHub records `rate_limited` with the time the budget reads again (`read_reset_at`). A pass's claim leaves its own
--- mark on the rows it reads (`claim_id`); every stored answer, a read's or a delivery's, removes the mark, and a failure
--- or a hold writes `read_error` only where its own claim's mark is still on the row - no clock decides that, so a
--- failure never hides an answer that arrived after its claim, and a later claim's mark makes an earlier claim's slow
--- failure write nothing.
+-- mark on the rows it reads (`claim_id`); every accepted answer, a read's or a delivery's, removes the mark and the
+-- cause in the same statement (a rejected older answer changes nothing), and a failure or a hold writes `read_error`
+-- only where its own claim's mark is still on the row - no clock of the hub decides that, so a failure never hides an
+-- answer that arrived after its claim, and a later claim's mark makes an earlier claim's slow failure write nothing.
 -- The open list shows the cause with the link (`agent_hub.contexts.watch.untold`, reason `reader`). The pull request of a repository the hub keeps itself (`hub.core_repo`) is never read here: its state
 -- is the reader's (`hub.core_pull`).
 --
@@ -78,8 +78,8 @@ GRANT SELECT, INSERT, UPDATE ON hub.pr_link_pull TO {writer};
 -- `hub.installation_reach`: the repositories an organization's installation reaches as GitHub last answered
 -- (`GET /installation/repositories`), kept by the hub's synchronizer (the job `pulls.linked`, KONZEPT E-93) so that
 -- `GET /v1/device/core-repos` answers from this database: `repos` (`owner/name` in lower case, sorted), the hub's
--- time of that answer (`read_at`, null before the first) and of the newest failed ask (`failed_at`, null after an
--- answer). A failed ask keeps the last answer; the route names these repositories only while `read_at` is fresh
+-- time of that answer (`read_at`, null before the first) and of the newest failed ask (`failed_at`, null before the
+-- first). A failed ask keeps the last answer, and an older answer never replaces a newer one; the route names these repositories only while `read_at` is fresh
 -- (`agent_hub.pulls.tasks.INSTALLED_FRESH_S`). One row per organization, overwritten, never deleted (E-66): the row
 -- history keeps an earlier list, but not a change of the two times alone (bump columns).
 CREATE TABLE hub.installation_reach (

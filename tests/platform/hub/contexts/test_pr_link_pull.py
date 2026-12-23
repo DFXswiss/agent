@@ -688,16 +688,82 @@ def test_the_job_builds_its_client_once_with_the_installation_s_scope(
     assert len(made) == 3
 
 
-def test_nothing_is_read_before_github_named_the_installation_s_repositories(ops: Ops, core_org: CoreOrg) -> None:
+def test_before_github_named_the_installation_s_repositories_the_cause_is_shown(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of 71576f03, defect 1: before GitHub has named the installation's repositories once, nothing is read,
+    but every due row of the job's own organization shows the cause (`failed`: no answer yet), a hold of the budget
+    `rate_limited`; a stored end never settles meanwhile, and a good read after the first answer clears the cause."""
     close(ops, scene(ops, core_org))
-    github = GitHub()
-    assert job(ops, github, github_access.Scope(ops.scene.org)) == 0
+    earlier = at(ops, -60)
+    ops.desk.execute(
+        "UPDATE hub.pr_link_pull SET state = 'closed', github_at = %s, read_at = %s WHERE number = 614",
+        earlier,
+        earlier,
+    )
+    github, unknown = GitHub(), github_access.Scope(ops.scene.org)
+    assert job(ops, github, unknown) == 0
     assert github.asked == []
-    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull WHERE tried_at IS NOT NULL") == [(0,)]
-    # a hold of the budget then records nothing either: no repository is known to be out of reach yet
-    github.guard.hold(at(ops, 600).timestamp())
-    assert job(ops, github, github_access.Scope(ops.scene.org)) == 0
-    assert ops.desk.rows("SELECT count(*) FROM hub.pr_link_pull WHERE tried_at IS NOT NULL") == [(0,)]
+    assert named(ops) == [(544, "device", None, "failed"), (614, "device", "closed", "failed")]
+    assert open_list(ops)[0] == [544, 614]
+    # a hold of the budget records its own cause on the claimed rows
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github.guard.hold(at(ops, 60).timestamp())
+    assert job(ops, github, unknown) == 0
+    assert [row[3] for row in named(ops)] == ["rate_limited", "rate_limited"]
+    assert open_list(ops)[0] == [544, 614]
+    # GitHub names the repositories: the next read answers and the cause goes
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github.answers = {544: ("OPEN", at(ops)), 614: ("MERGED", at(ops))}
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
+    assert named(ops) == [(544, "device", "open", None), (614, "device", "merged", None)]
+    assert open_list(ops)[0] == [544]
+
+
+def test_an_unconfigured_job_shows_not_installed(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of 71576f03, defect 1: without an App and without an installation scope the job reads nothing, but
+    every due row shows `not_installed` (every organization's without a scope, the scope's own without an App); a
+    stored end never settles meanwhile, and a delivery's answer clears the cause and settles."""
+    close(ops, scene(ops, core_org))
+    earlier = at(ops, -60)
+    ops.desk.execute(
+        "UPDATE hub.pr_link_pull SET state = 'closed', github_at = %s, read_at = %s WHERE number = 614",
+        earlier,
+        earlier,
+    )
+    assert job(ops, None, None) == 0
+    assert named(ops) == [(544, "device", None, "not_installed"), (614, "device", "closed", "not_installed")]
+    assert open_list(ops)[0] == [544, 614]
+    ops.desk.execute("UPDATE hub.pr_link_pull SET read_error = NULL, tried_at = NULL")
+    assert job(ops, None, scope_of(ops.scene.org, NAME)) == 0
+    assert [row[3] for row in named(ops)] == ["not_installed", "not_installed"]
+    assert open_list(ops)[0] == [544, 614]
+    assert delivered(ops, 614, "closed", at(ops), at(ops)) == 1
+    assert named(ops)[1] == (614, "device", "closed", None)
+    assert job(ops, None, None) == 1
+    assert open_list(ops)[0] == [544]
+
+
+def test_a_fresh_link_of_another_organization_shows_not_installed_without_a_request(
+    ops: Ops, core_org: CoreOrg, published: publish.MemoryPublisher
+) -> None:
+    """Review 2 of 71576f03, defect 1: a pull request another organization's member named is never read with this
+    organization's installation; the pass records `not_installed` on it without a request to GitHub and frames it like
+    its own causes, it never settles, and the organization's own pull request is read and settled as before."""
+    close(ops, scene(ops, core_org))
+    ops.desk.execute("UPDATE hub.pr_link SET created_at = %s", at(ops, -watch.BOUND_S - 60))
+    ops.desk.execute("UPDATE hub.pr_link_pull SET org_id = %s WHERE number = 614", new_id())
+    github = GitHub()
+    github.answers = {544: ("MERGED", at(ops)), 614: ("MERGED", at(ops))}
+    published.clear()
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
+    assert github.asked == [(NAME, [544])]
+    assert named(ops) == [(544, "device", "merged", None), (614, "device", None, "not_installed")]
+    assert open_list(ops)[0] == [614]
+    shown = {
+        item.data["tag"]: (item.data["untold"] or {}).get("read", {}).get("code")
+        for item in published.items()
+        if item.frame == watch.FRAME
+    }
+    assert shown == {TAG: None, OTHER: "not_installed"}  # the settled link's frame and the new cause's
 
 
 def test_a_settled_link_drops_the_devices_earlier_reason(ops: Ops, core_org: CoreOrg) -> None:
@@ -1058,8 +1124,9 @@ def test_a_slow_failure_never_hides_the_answer_of_a_later_claim(ops: Ops, core_o
         assert linked.claim(connection, ops.scene.org, at(ops, interval), mark=first) == [(NAME, [544, 614])]
     with transaction(ops.hub.pool) as connection:
         assert linked.claim(connection, ops.scene.org, at(ops, 2 * interval), mark=second) == [(NAME, [544, 614])]
-        # the later claim's answer repeats the stored state; then the first claim's failure and hold arrive
-        assert linked.store_reads(connection, ops.scene.org, NAME, reads, at(ops, 2 * interval), mark=second) == 0
+        # the later claim's answer repeats the stored state (exactly as old: it confirms it for its own claim and
+        # removes that claim's mark); then the first claim's failure and hold arrive
+        assert linked.store_reads(connection, ops.scene.org, NAME, reads, at(ops, 2 * interval), mark=second) == 2
         linked.store_reads(connection, ops.scene.org, NAME, failed, at(ops, 2 * interval), mark=first)
         held, app = [(NAME, [544, 614])], cast(GitHubApp, GitHub())
         linked.hold_reads(connection, ops.scene.org, held, app, at(ops, 2 * interval), mark=first)
@@ -1189,6 +1256,115 @@ def test_every_changed_cause_past_the_bound_is_framed(
     github.refusal, github.answers = None, {544: ("OPEN", at(ops)), 614: ("OPEN", at(ops))}
     assert job(ops, github, scope) == 0
     assert codes() == [None] * many  # the cause goes: every one of them again
+
+
+def test_a_rejected_older_answer_leaves_a_later_claim_s_mark(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of 71576f03, defect 2: an answer clears the mark and the cause only together with being accepted. With
+    two claims of one row, the first claim's answer older than the stored state is rejected and leaves the second
+    claim's mark, so the second claim's failure records its cause and the stored `closed` does not settle; an answer
+    exactly as old as the stored state confirms it only for its own claim: the first claim's changes nothing, the
+    second claim's clears its cause."""
+    close(ops, scene(ops, core_org))
+    start, interval = at(ops), linked.RECHECK_CLOSED_S + 1
+    stored = [linked.Read(544, "closed", start), linked.Read(614, "closed", start)]
+    first, second = uuid4(), uuid4()
+    with transaction(ops.hub.pool) as connection:
+        mark = uuid4()
+        linked.claim(connection, ops.scene.org, start, mark=mark)
+        assert linked.store_reads(connection, ops.scene.org, NAME, stored, start, mark=mark) == 2
+        assert linked.claim(connection, ops.scene.org, at(ops, interval), mark=first) == [(NAME, [544, 614])]
+    with transaction(ops.hub.pool) as connection:
+        assert linked.claim(connection, ops.scene.org, at(ops, 2 * interval), mark=second) == [(NAME, [544, 614])]
+        older = [linked.Read(614, "open", start - timedelta(seconds=1))]
+        assert linked.store_reads(connection, ops.scene.org, NAME, older, at(ops, 2 * interval), mark=first) == 0
+        failed = [linked.Read(544, error="failed"), linked.Read(614, error="failed")]
+        linked.store_reads(connection, ops.scene.org, NAME, failed, at(ops, 2 * interval), mark=second)
+    assert named(ops) == [(544, "device", "closed", "failed"), (614, "device", "closed", "failed")]
+    with transaction(ops.hub.pool) as connection:
+        assert linked.settle(connection, at(ops, 2 * interval)) == []
+        # exactly as old: the first claim's confirmation changes nothing, the second claim's clears its cause
+        assert linked.store_reads(connection, ops.scene.org, NAME, stored, at(ops, 2 * interval), mark=first) == 0
+    assert [row[3] for row in named(ops)] == ["failed", "failed"]
+    with transaction(ops.hub.pool) as connection:
+        assert linked.store_reads(connection, ops.scene.org, NAME, stored, at(ops, 2 * interval), mark=second) == 2
+    assert named(ops) == [(544, "device", "closed", None), (614, "device", "closed", None)]
+    assert open_list(ops)[0] == [544, 614]
+    assert job(ops, None, None) == 2
+    assert open_list(ops)[0] == []
+
+
+def test_a_rename_that_clears_a_cause_sends_the_frame(
+    ops: Ops, core_org: CoreOrg, published: publish.MemoryPublisher
+) -> None:
+    """A member's other number clears the old pull request's cause and sets the link `checking` again: an open page
+    gets the link's `pr_watch` frame without the cause at once, not only on its next load."""
+    close(ops, scene(ops, core_org, unnamed=(614,)))
+    ops.desk.execute("UPDATE hub.pr_link SET created_at = %s", at(ops, -watch.BOUND_S - 60))
+    path = f"/v1/workgroups/{ops.scene.wg}/pr-links/pulls"
+
+    def name(number: int) -> None:
+        body = {"items": [{"epoch": 1, "tag": OTHER, "repo": REPO, "number": number}]}
+        assert error(ops.scene.writer.browser.post(path, json=body))[1]["named"] == 1
+
+    name(614)
+    ops.desk.execute("UPDATE hub.pr_link_pull SET read_error = 'not_found', tried_at = now() WHERE number = 614")
+    published.clear()
+    name(615)
+    frames = [item.data for item in published.items() if item.frame == watch.FRAME]
+    assert [(data["tag"], data["untold"]) for data in frames] == [(OTHER, None)]
+    contracts_registry().validate("ws/sse/pr_watch.json", frames[0])
+
+
+def test_a_delivery_that_clears_a_cause_sends_the_frame(ops: Ops, core_org: CoreOrg) -> None:
+    """A `pull_request` delivery that clears a recorded cause without ending the pull request queues the link's
+    `pr_watch` frame without the cause, sent after the relay's commit."""
+    close(ops, scene(ops, core_org))
+    ops.desk.execute("UPDATE hub.pr_link SET created_at = %s", at(ops, -watch.BOUND_S - 60))
+    ops.desk.execute("UPDATE hub.pr_link_pull SET read_error = 'failed', tried_at = now()")
+    ops.desk.execute(
+        "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
+        ops.scene.org,
+        [NAME],
+        at(ops),
+    )
+    stamp = at(ops).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    payload = {
+        "repository": {"full_name": REPO},
+        "pull_request": {"number": 614, "state": "open", "merged": False, "updated_at": stamp},
+    }
+    effects = Effects()
+    with transaction(ops.hub.pool) as connection:
+        handoff.hand_off_safely(connection, "pull_request", payload, 1, at(ops), effects=effects)
+    assert [(frame[1], frame[2]["tag"], frame[2]["untold"]) for frame in effects.frames] == [("pr_watch", OTHER, None)]
+    assert named(ops) == [(544, "device", None, "failed"), (614, "device", "open", None)]
+
+
+def test_an_older_installation_list_never_replaces_a_newer_one(ops: Ops, core_org: CoreOrg) -> None:
+    """`keep_installed`: another process that keeps an older answer (or an older failed ask) later never stores it over
+    the newer one."""
+    core_org(ops.scene.org)
+    kept = "SELECT repos, read_at, failed_at FROM hub.installation_reach WHERE org_id = %s"
+
+    def keep(answers: int, repos: set[str], answered: datetime | None, failed: datetime | None) -> None:
+        scope = SimpleNamespace(
+            org_id=ops.scene.org,
+            answers=answers,
+            installed=frozenset(repos),
+            answered_on=None if answered is None else answered.timestamp(),
+            failed_on=None if failed is None else failed.timestamp(),
+        )
+        linked.STATE.kept = (0, 0)
+        with transaction(ops.hub.pool) as connection:
+            linked.keep_installed(connection, scope)  # type: ignore[arg-type]
+
+    newer = at(ops).replace(microsecond=0)
+    older = newer - timedelta(seconds=60)
+    keep(1, {NAME, "example-org/more"}, newer, None)
+    keep(1, {NAME}, older, None)
+    assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "example-org/more"]), newer, None)]
+    keep(0, set(), None, newer)
+    keep(0, set(), None, older)
+    assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "example-org/more"]), newer, newer)]
 
 
 STEPS = (
@@ -1321,3 +1497,175 @@ def test_every_short_sequence_ends_as_github_says(ops: Ops, core_org: CoreOrg) -
                 wrong.append((sequence, found))
     assert wrong == []
     assert named(ops)[1] == (614, "device", None, None)  # every sequence was rolled back
+
+
+OVERLAPS = (
+    "claim 1",
+    "claim 2",
+    "answer 1 older",
+    "answer 1 equal",
+    "answer 1 newer",
+    "answer 2 older",
+    "answer 2 equal",
+    "answer 2 newer",
+    "fail 1",
+    "fail 2",
+    "hold 2",
+    "delivery equal",
+    "delivery newer",
+    "settle",
+)
+"""The steps of `test_every_overlap_of_two_claims_keeps_the_newest_answer`: two claims of one row, each giving one
+result (an answer older than, as old as or newer than the stored state, a failure, a hold), deliveries as old as or
+newer than the stored state, and settlings (Review 2 of 71576f03)."""
+OVERLAP_MAX = 4
+"""The longest sequence of `OVERLAPS`: 1,579 valid sequences of up to four steps."""
+
+
+def valid(sequence: tuple[str, ...]) -> bool:
+    """Each claim at most once, each claim's one result only after it."""
+    claimed: set[str] = set()
+    results: set[str] = set()
+    for step in sequence:
+        kind, *rest = step.split(" ")
+        if kind == "claim":
+            if rest[0] in claimed:
+                return False
+            claimed.add(rest[0])
+        elif kind in ("answer", "fail", "hold"):
+            if rest[0] not in claimed or rest[0] in results:
+                return False
+            results.add(rest[0])
+    return True
+
+
+def overlap(connection: psycopg.Connection[Any], org: str, sequence: tuple[str, ...], start: datetime) -> str | None:
+    """Play `sequence` on the pull request 614 (stored `closed`) with the real functions; what went wrong, or None. The
+    rule the steps check, independent of the code: an older answer is rejected; a newer one is accepted and removes the
+    cause and the mark; one exactly as old is accepted only for the claim whose mark is on the row (the newest claim,
+    while no answer was accepted since it), a delivery as old as the state where it changes or clears something; a
+    failure or a hold writes only for the claim whose mark is on the row."""
+    play = Overlap(connection, org, start)
+    for step in sequence:
+        found = play.step(step)
+        if found is not None:
+            return found
+        row = play.row()
+        if (row[0] is not None, row[1]) != (play.error, play.known[0]):
+            return f"after {step}: cause {row[0]}, state {row[1]}; expected cause {play.error}, state {play.known[0]}"
+    # one good read of the newest state and a settling
+    play.now += timedelta(seconds=linked.RECHECK_CLOSED_S + 1)
+    mark = uuid4()
+    linked.claim(connection, org, play.now, mark=mark)
+    newest = [linked.Read(614, play.known[0], play.known[1])]
+    linked.store_reads(connection, org, NAME, newest, play.now, mark=mark)
+    linked.settle(connection, play.now)
+    if (play.row()[2] == "closed") != (play.known[0] == "closed"):
+        return f"the link is {play.row()[2]} after a good read of {play.known[0]}"
+    return None
+
+
+class Overlap:
+    """The pull request 614 of one sequence of `overlap`, stored `closed`, and what the rule expects of it."""
+
+    def __init__(self, connection: psycopg.Connection[Any], org: str, start: datetime) -> None:
+        self.connection, self.org, self.now = connection, org, start
+        self.known = ("closed", start - timedelta(hours=1))
+        connection.execute(
+            "UPDATE hub.pr_link_pull SET state = %s, github_at = %s, read_at = %s, claim_id = NULL, read_error = NULL,"
+            " tried_at = NULL WHERE number = 614",
+            (self.known[0], self.known[1], self.known[1]),
+        )
+        self.marks: dict[str, UUID] = {}
+        self.newest: str | None = None
+        """The claim whose mark the rule expects on the row while `marked`."""
+        self.marked = self.error = False
+
+    def row(self) -> tuple[Any, ...]:
+        """The row's cause, state and watch state."""
+        found = self.connection.execute(
+            "SELECT p.read_error, p.state, w.state FROM hub.pr_link_pull p LEFT JOIN hub.pr_link_watch w"
+            " ON w.wg_id = p.wg_id AND w.epoch = p.epoch AND w.tag = p.tag WHERE p.number = 614"
+        ).fetchone()
+        return tuple(found or ())
+
+    def step(self, step: str) -> str | None:
+        """Play one step; what went wrong, or None."""
+        self.now += timedelta(seconds=1)
+        kind, *rest = step.split(" ")
+        if kind == "claim":
+            return self.claim(rest[0])
+        if kind in ("answer", "delivery"):
+            self.answer(rest[0] if kind == "answer" else None, rest[-1])
+            return None
+        if kind in ("fail", "hold"):
+            self.fail(rest[0], kind)
+            return None
+        return self.settle()
+
+    def claim(self, which: str) -> str | None:
+        self.now += timedelta(seconds=linked.RECHECK_CLOSED_S)
+        self.marks[which] = uuid4()
+        claimed = linked.claim(self.connection, self.org, self.now, mark=self.marks[which])
+        if not any(614 in numbers for _repo, numbers in claimed):
+            return "a claim found the row not due"
+        self.newest, self.marked = which, True
+        return None
+
+    def answer(self, which: str | None, age: str) -> None:
+        """An answer of the claim `which`, or a delivery (`which` None), `age` against the stored state."""
+        stamp = {"older": self.known[1] - timedelta(seconds=1), "equal": self.known[1], "newer": self.now}[age]
+        state = self.known[0] if age == "equal" else ("open" if self.known[0] == "closed" else "closed")
+        if which is not None:
+            linked.store_reads(
+                self.connection, self.org, NAME, [linked.Read(614, state, stamp)], self.now, mark=self.marks[which]
+            )
+            accepted = age == "newer" or (age == "equal" and self.newest == which and self.marked)
+        else:
+            pull = {"number": 614, "state": state, "merged": False, "updated_at": stamp.isoformat()}
+            linked.from_delivery(self.connection, [self.org], REPO, {"pull_request": pull}, self.now)
+            accepted = age == "newer" or self.error or self.marked
+        if accepted:
+            self.known, self.error, self.marked = (state, stamp), False, False
+
+    def fail(self, which: str, kind: str) -> None:
+        if kind == "fail":
+            failed = [linked.Read(614, error="failed")]
+            linked.store_reads(self.connection, self.org, NAME, failed, self.now, mark=self.marks[which])
+        else:
+            app = cast(GitHubApp, GitHub())
+            linked.hold_reads(self.connection, self.org, [(NAME, [614])], app, self.now, mark=self.marks[which])
+        self.error = self.error or (self.newest == which and self.marked)
+
+    def settle(self) -> str | None:
+        linked.settle(self.connection, self.now)
+        watched = self.row()[2]
+        if self.known[0] == "open" and watched == "closed":
+            return "settled closed while the newest known state is open"
+        if not self.error and self.known[0] == "closed" and watched != "closed":
+            return f"not settled closed by a counting closed: {watched}"
+        return None
+
+
+def test_every_overlap_of_two_claims_keeps_the_newest_answer(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of 71576f03: every valid sequence of up to `OVERLAP_MAX` steps of `OVERLAPS` - two overlapping claims of
+    one row, each result belonging to the first or the second, answers older than, as old as and newer than the stored
+    state - played with the real functions on the database (each in a transaction rolled back after it): after every
+    step the stored state and cause are exactly what the rule of `overlap` says, no settling ends the link while the
+    newest state is open or leaves a counting `closed` open, and a good read of the newest state settles it as GitHub
+    says."""
+    close(ops, scene(ops, core_org))
+    sequences = [
+        sequence
+        for size in range(1, OVERLAP_MAX + 1)
+        for sequence in itertools.product(OVERLAPS, repeat=size)
+        if valid(sequence)
+    ]
+    wrong: list[tuple[tuple[str, ...], str]] = []
+    with ops.hub.pool.connection() as connection:
+        for sequence in sequences:
+            with connection.transaction(force_rollback=True):
+                found = overlap(connection, ops.scene.org, sequence, at(ops))
+            if found is not None:
+                wrong.append((sequence, found))
+    assert wrong == []

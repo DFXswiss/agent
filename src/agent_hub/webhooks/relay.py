@@ -8,7 +8,8 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   as ADR-798 A1.3a says, `received_at` the delivery's own time of arrival) and, when it is new there, to the hub's
   pull reader (`agent_hub.pulls.handoff.hand_off_safely`, with the feed's `seq` as before);
 - every other event is stored and handed to no reader of today (ADR-1937 section 4.2; using it is step 2);
-- after the commit the reads the hand-off asked for go into the reader's dirty queue (`handoff.enqueue`), and every
+- after the commit the reads the hand-off asked for go into the reader's dirty queue (`handoff.enqueue`), its live
+  frames are sent (a linked pull request whose cause of a failed read the delivery cleared, ADR-1316 D-2), and every
   active platform device gets the content-free hint `github_events` once per `HINT_EVERY` relayed feed rows and at the
   end of a pass.
 
@@ -39,6 +40,7 @@ from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import handoff
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import hint
 from agent_hub.webhooks import deliveries, store
 
@@ -58,6 +60,8 @@ class Step:
     seq: int
     fed: bool
     reads: list[handoff.Read] = field(default_factory=list)
+    frames: Effects = field(default_factory=Effects)
+    """The live frames the hand-off queued (a linked pull request's cleared cause), sent after the commit."""
 
 
 def _payload(body: bytes) -> dict[str, Any] | None:
@@ -68,8 +72,11 @@ def _payload(body: bytes) -> dict[str, Any] | None:
     return found if isinstance(found, dict) else None
 
 
-def _hand_on(connection: Any, stored: store.Stored, now: datetime) -> tuple[bool, list[handoff.Read]]:
-    """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint."""
+def _hand_on(
+    connection: Any, stored: store.Stored, now: datetime, frames: Effects | None = None
+) -> tuple[bool, list[handoff.Read]]:
+    """Feed and hand-off of one stored delivery (module docstring), in the caller's savepoint; `frames` takes the
+    hand-off's live frames."""
     if stored.event not in deliveries.EVENTS:
         return False, []
     payload = _payload(stored.body)
@@ -79,7 +86,7 @@ def _hand_on(connection: Any, stored: store.Stored, now: datetime) -> tuple[bool
     seq = store.record(connection, stored.delivery_id, stored.hook_id, found, stored.received_at)
     if seq is None:  # its delivery ID is in the feed already (stored there before this table existed)
         return False, []
-    return True, handoff.hand_off_safely(connection, stored.event, payload, seq, now)
+    return True, handoff.hand_off_safely(connection, stored.event, payload, seq, now, effects=frames)
 
 
 def relay_one(connection: Any, now: datetime) -> Step | None:
@@ -89,13 +96,14 @@ def relay_one(connection: Any, now: datetime) -> Step | None:
     stored = store.next_raw(connection)
     if stored is None:
         return None
+    frames = Effects()
     try:
-        fed, reads = _hand_on(connection, stored, now)
+        fed, reads = _hand_on(connection, stored, now, frames)
         store.advance(connection, stored.seq, now)
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
-    return Step(stored.seq, fed, reads)
+    return Step(stored.seq, fed, reads, frames)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -121,6 +129,7 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
             break
         relayed += 1
         handoff.enqueue(step.reads)
+        step.frames.flush()
         unhinted += step.fed
         if unhinted >= HINT_EVERY:
             _hint(context)

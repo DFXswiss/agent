@@ -697,20 +697,21 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `pr_link_pull` **(new, ADR-1316 D-2)**
   - Columns: (`wg_id`,`epoch`,`tag`) PK (no FK: a tag may be named before a link has it), `org_id`, `repo` text (`owner/name` in lower case), `number` int (> 0), `source` text (`device`, `member`), `named_by` uuid NULL (the session, or the user), `named_at`,
     `state` text NULL (`open`, `merged`, `closed`), `github_at` NULL (GitHub's `updated_at` of that state), `read_at` NULL (the hub's time of the read or delivery; the three all or none),
-    `read_error` text NULL (`not_installed`, `not_found`, `forbidden`, `failed`, `rate_limited` for a hold of the budget; while set, the stored state does not count), `tried_at` NULL, `read_reset_at` NULL (the time a held budget reads again, only with `rate_limited`);
-    index `pr_link_pull_number` (`repo`, `number`); writer grants SELECT, INSERT, UPDATE; history trigger `pr_link_pull_history` (bump columns `read_at`, `tried_at`: a read that moves only them keeps nothing)
+    `read_error` text NULL (`not_installed`, `not_found`, `forbidden`, `failed`, `rate_limited` for a hold of the budget; while set, a stored `merged` or `closed` does not count, a stored `open` still does), `tried_at` NULL, `read_reset_at` NULL (the time a held budget reads again, only with `rate_limited`),
+    `claim_id` uuid NULL (the mark of the claim that reads the row: an accepted answer removes it, a failure or hold of that claim writes only while it is there);
+    index `pr_link_pull_number` (`repo`, `number`); writer grants SELECT, INSERT, UPDATE; history trigger `pr_link_pull_history` (bump columns `read_at`, `tried_at`, `claim_id`: an update that moves only them keeps nothing)
   - Notes: the pull request of a tag in the clear (hub migration `20261222193000_pr_link_pull`, contracts/changes/PR-LINK-PULLS.md, `agent_hub.pulls.linked`):
     named by a device's involvement row with `pull` (the first name stays) or by a member (`POST /v1/workgroups/{wg}/pr-links/pulls`, replaces only a member's);
-    the hub's own state of it comes from its installation's read or a `pull_request` delivery (the newer `updated_at` wins), and a failed read keeps the state.
+    the hub's own state of it comes from its installation's read or a `pull_request` delivery (the newer `updated_at` wins; an equally old read only for its own claim), and a failed read keeps the state.
     A read or delivery writes only the rows of the organization it belongs to (the read's installation; for a delivery the organizations whose installation reaches the repository in `installation_reach`).
     The migration names the tags a device's involvement row named for a core repository before (`core_pull_task`).
     The hub deletes no row (E-66)
 - Table: `installation_reach` **(new, ADR-1316 D-2)**
-  - Columns: `org_id` uuid PK, `repos` text[] (`owner/name` in lower case, sorted), `read_at` NULL (the hub's time of GitHub's last answer), `failed_at` NULL (the newest failed ask, NULL after an answer);
+  - Columns: `org_id` uuid PK, `repos` text[] (`owner/name` in lower case, sorted), `read_at` NULL (the hub's time of GitHub's last answer), `failed_at` NULL (the newest failed ask);
     writer grants SELECT, INSERT, UPDATE; history trigger `installation_reach_history` (bump columns `read_at`, `failed_at`: only a changed list is kept)
   - Notes: the repositories an organization's installation reaches as GitHub last answered (`GET /installation/repositories`), kept by the hub's synchronizer (the job `pulls.linked`, `agent_hub.pulls.linked.keep_installed`, hub migration `20261222193000_pr_link_pull`);
     `GET /v1/device/core-repos` answers from it (KONZEPT E-93) while `read_at` is younger than an hour (`agent_hub.pulls.tasks.INSTALLED_FRESH_S`), else with the core repositories alone, and a delivery's state is written for the organizations whose list names its repository.
-    A failed ask keeps the last answer; the hub deletes no row (E-66)
+    A failed ask keeps the last answer, and an older answer never replaces a newer one; the hub deletes no row (E-66)
 - Table: `pr_link_notice`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` → `task` on delete cascade, `conflict_key` text, `sealed` text (b64u, at most 24000), `created_at`; index `pr_link_notice_task` (`task_id`)
   - Notes: the conflict notice that waits for a session of the task (ADR-608): sealed by the device under the workgroup key (`04-crypto.md` §4.11b, with the person its turn acts for), handed to the device of the task's next live main session and gone once a session took it, the conflict ended or a newer one replaced it

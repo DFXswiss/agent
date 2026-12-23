@@ -83,6 +83,7 @@ from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, tasks
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
+from agent_hub.sessions.effects import Effects
 from agent_hub.webhooks import store
 from agent_hub.webhooks.deliveries import repo_of
 
@@ -687,10 +688,20 @@ HANDLERS: dict[str, Handler] = {
 """The events handed to the reader (module docstring); `workflow_run` and `ping` are not."""
 
 
-def hand_off(connection: Any, event: str, payload: Mapping[str, Any], seq: int, now: datetime) -> list[Read]:
+def hand_off(
+    connection: Any,
+    event: str,
+    payload: Mapping[str, Any],
+    seq: int,
+    now: datetime,
+    *,
+    effects: Effects | None = None,
+) -> list[Read]:
     """Write what the delivery `seq` of `event` carries for every listed core repository it names, and for a
     `pull_request` the state of the linked pull request of any repository (`linked.from_delivery`), in the caller's
-    transaction; the reads to queue after the commit (module docstring)."""
+    transaction; the reads to queue after the commit (module docstring). `effects` takes the `pr_watch` frame of every
+    linked pull request's link whose cause of a failed read the delivery cleared (`linked.cause_frames`), sent after
+    the commit."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
@@ -702,15 +713,32 @@ def hand_off(connection: Any, event: str, payload: Mapping[str, Any], seq: int, 
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,
         # so the naming rows come after its claim lock, as in an involvement report (`linked`, "Locks")
-        linked.from_delivery(connection, linked.delivery_orgs(connection, full_name), full_name, payload, now)
+        cleared: list[linked.Link] = []
+        orgs = linked.delivery_orgs(connection, full_name)
+        linked.from_delivery(connection, orgs, full_name, payload, now, causes=cleared)
+        if effects is not None and cleared:
+            linked.cause_frames(connection, effects, cleared, now)
     return reads
 
 
-def hand_off_safely(connection: Any, event: str, payload: Mapping[str, Any], seq: int, now: datetime) -> list[Read]:
-    """`hand_off` in a savepoint: any error rolls back the hand-off only, is logged and counted (module docstring)."""
+def hand_off_safely(
+    connection: Any,
+    event: str,
+    payload: Mapping[str, Any],
+    seq: int,
+    now: datetime,
+    *,
+    effects: Effects | None = None,
+) -> list[Read]:
+    """`hand_off` in a savepoint: any error rolls back the hand-off only, is logged and counted (module docstring); the
+    frames of a rolled back hand-off never reach `effects`."""
     try:
         with connection.transaction():
-            return hand_off(connection, event, payload, seq, now)
+            frames = Effects()
+            reads = hand_off(connection, event, payload, seq, now, effects=frames)
+        if effects is not None:
+            effects.extend(frames)
+        return reads
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
