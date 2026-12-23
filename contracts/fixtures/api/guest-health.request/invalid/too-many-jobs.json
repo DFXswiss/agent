@@ -1,0 +1,10 @@
+{
+  "schema": "guest-health/v1",
+  "link": "01930028-0000-7000-8000-0000000000e1",
+  "seq": 1,
+  "sent_at": "2026-12-23T12:00:00.000Z",
+  "uptime_s": 120,
+  "helper_ok": true,
+  "jobs_running": 51,
+  "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+}
