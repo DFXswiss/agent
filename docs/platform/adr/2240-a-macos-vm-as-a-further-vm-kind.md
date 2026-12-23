@@ -65,7 +65,7 @@ Meaning for this concept:
    Nothing else is added to the macOS of the host: no Xcode, no keychain, no account, no certificate, no cache.
 4. **The VM builds, signs, uploads to TestFlight and is deleted.**
    The central executor fetches the tag's commit as an archive (ADR-538 section 4c) and hands it to the VM; the VM builds the app with Xcode, signs it with Apple's own tools, uploads it to TestFlight and is deleted with everything in it.
-   The VM receives the signing secrets for this one order only, from the place D-2240-2 decides, after its build step and readable by no one but the VM; the steps are MV-05.
+   The VM receives the signing secrets for this one order only, from the place D-2240-2 decides, after its build step and encrypted end to end to the VM (MV-05).
    Private key material and other confidential credentials (the signing private key, the App Store Connect API private key, keychain passwords) never touch a disk of the VM or the device and go with the VM.
    The provisioning profile and the certificates are public signing material: the signed app carries its profile as `embedded.mobileprovision`, which holds the certificates of the developers who may sign under it (`DeveloperCertificates`; Apple, TN3125, read 2026-12-23).
    This delivery puts a private key into a VM on a runner device, which [E-78](../KONZEPT.md#e-78) point 5 forbids and [ADR-538](538-a-runner-is-only-hardware.md) section 4c excludes for a build VM the hub orders.
@@ -357,7 +357,7 @@ No legal advice.
 
 ## Open questions
 
-Each with the check that settles it and the work package whose acceptance requires its answer.
+Each with the check that settles it and, where a work package needs its answer, the package whose acceptance requires it.
 
 1. Does a Lima macOS guest with `video.display: headless` start, run and stop from a LaunchDaemon without any login session, also while the directory service stalls (ADR-2020 L10)?
    Check: MV-01 on a test device with the Lima release that ships the headless mode.
