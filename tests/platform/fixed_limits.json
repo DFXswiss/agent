@@ -2677,6 +2677,9 @@
   "src/agent_hub/tasks/kept.py": {
    "READ_PENDING_MAX": "answer",
    "WORKGROUPS_MAX": "answer"
+  },
+  "src/agent_hub/subscriptions/shared.py": {
+   "ADMIN_PRIVATE_LIMIT": "rate"
   }
  },
  "slices": {

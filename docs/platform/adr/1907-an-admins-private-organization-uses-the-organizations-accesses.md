@@ -181,13 +181,34 @@ They read the session's own organization; for a session of P they also read the 
   Right after a restart before the signature job, a Review 1 run on fd3df5b took `POST /v1/tasks` 77.7, 119.9 and 101.0 ms by the hub's measure (2 of 3 at 100 ms or more; the next run 83.2, 86.9 and 79.1 ms), recorded in V7 as a violation of that state until a CI run measures it within the bound, never held.
   A Review 1 run on ac0e68a took that series at 98.5, 101.0 and 99.2 ms (1 of 3 at 100 ms or more, V7), and a follow-up prompt at 101.3 ms (the client's 104.7 ms, 1 of 20, V6); both are violations until a CI run measures them within the bound, never held.
   The run on the merge 3e0f96b took that series at 76.5, 125.9 and 74.8 ms (1 of 3 at 100 ms or more, V7), a violation until a CI run measures it within the bound, never held.
-  V6, V7 and V33 remain violations; 180 candidates is the only volume measured for them, with these recorded overruns, until the CI timing job (`platform timing N/M` of `platform-runner.yml` on GitHub's runners) measures it, and so the threshold of the Consequences.
+  V6, V7 and V33 remain violations; 180 candidates is the only volume measured for them, with these recorded overruns, until the CI timing job (`platform timing N/M` of `platform-runner.yml` on GitHub's runners) measures it, and so the volume bound below.
   At 1,000 candidates V7 does not hold (above); between them nothing is measured.
 - This overrun at 1,000 candidates is this feature's own: one private organization adds up the releases of several organizations, so it reaches a volume none of them has alone.
   It is neither held nor granted.
   It is recorded in the hub call inventory under the calls that run the decision ([V6](../hub-call-inventory/V6.md), [V7](../hub-call-inventory/V7.md), [V33](../hub-call-inventory/V33.md)) with its figures and its cause, the decision's cost per candidate (the verdict of each record).
   Its repair is option C, the precomputed candidate lists of a pull request of its own (#1963).
-  Until that repair is merged, the switch must not be on in an environment where a private organization reaches that volume (Consequences).
+
+### 7a. The volume bound
+
+- The hub enforces the measured volume itself: a private organization P whose candidates exceed `shared.ADMIN_PRIVATE_LIMIT` (180, the only volume measured, listed with its reason in `tests/platform/fixed_limits.json`) is withheld, and then gets only its own accesses, as while the switch is off.
+- Its candidates are those of the counting statement of the Consequences, for P alone (`shared.CANDIDATES`), each record once.
+  They are the further subscriptions the rule of `shared.released_in` releases for P and the organizations of its pairs by the rule alone (`shared.PAIRS`, no device condition), every record whose use releases the operator's pool, and the served organizations' own records of the second program.
+  It counts at least as many as any decision of P sees.
+- One verdict decides it (`shared.withheld`), and every reading of the rule that serves applies it.
+  `admin_orgs` with a device: the decision (`access.admin_served`), also the second program's walk over `admin_program_steps`.
+  `admin_orgs` without one: the model picker, the quotas, the default access kind and the explanation through `serving`, and the Review 2 reviewer's access.
+  `admin_orgs_of`: the figure, the job `urgency.sweep` and the occasions; `admin_private_of`: the occasions.
+  So no path serves P more than was measured.
+- The count is one statement for the asked private organizations, read at every call like the membership and never kept across calls; in a pass of `decide_again` it is read once per private organization (`Pass.shared`).
+  It is made only while the switch is on and the rule names an organization for P, and it stops one candidate past the bound (`LIMIT`); the named releases are found by the index `subscription_use_orgs`, the records of the second program by `credential_owner_primary`.
+  With the switch off every reader runs the former statements, the count included in none.
+- The accounting of a use the hub already ordered (`admin_orgs` without `devices`, section 5) applies no verdict: it keeps the use a runner admitted, whatever the volume is now.
+- The runner and the central relay read no count: they admit only what the hub orders, and the hub orders nothing of a withheld P's admin organizations; their admission check (section 4) is unchanged.
+- P's owner sees the verdict in `GET /v1/orgs/{org}/quotas` (`admin_private {state, bound}`, `served` or `withheld`), named only while the switch is on and the rule names organizations for P.
+  A change of P's verdict is logged once per hub process (`admin_private_withheld`, `admin_private_served_again`, with P's ID and the count up to the bound), never once per request.
+- With the bound enforced, the overrun at 1,000 candidates cannot be reached while the switch is on: a P above 180 candidates gets only its own accesses.
+  What is measured is a P at 180 candidates (the timing file's estate), at 179 and at 181 (`test_a_new_task_just_below_and_just_above_the_volume_bound_is_measured`), and the count itself at those volumes; every request within 100 ms by the hub's measure apart from the single overruns recorded in V6, V7 and V33.
+  The bound protects the time of one request; it limits nothing a person creates, and every release keeps serving the organization it names.
 
 ### 8. The private organization's own views and the hold by urgency
 
@@ -208,14 +229,12 @@ They read the session's own organization; for a session of P they also read the 
 - The hosted orchestrator's use of an organization's subscription is now kept in `hub.subscription_usage` where its owner is an active admin of that organization; where the owner is only a member it is still dropped (an existing gap of ADR-320 that this decision does not close).
 - Roll-out: hub first; an older runner does not announce `model.admin_private`, so its device gets no such order and nothing changes for the sessions on it, also with the switch on (section 4); a device serves the private organization's sessions on X's subscriptions from its runner's update on.
   Where the switch `admin_private_accesses` is on is decided in `src/agent_hub/features.json` alone (CONTRIBUTING.md, "Switching a feature on or off is a one-line change").
-- When the switch may be on: it applies to a whole environment, so it is switched on in an environment only while no private organization there has more than 180 candidates - further subscriptions released for it and its admin organizations together, the only volume measured for the calls that run the decision, with recorded overruns until the CI timing job measures it (section 7).
-  Until option C (#1963) is merged, no other figure lets it be on.
-  The figure of an environment is the first row of the read-only statement below, run against that environment's database: per private organization of the rule (`shared.PAIRS`), the further subscriptions the rule of `shared.released_in` releases for it and its admin organizations.
+- The volume a private organization may reach is bounded in code (section 7a): above 180 candidates - further subscriptions released for it and its admin organizations together, and their records of the second program, the only volume measured for the calls that run the decision - it is withheld and gets only its own accesses, so the switch needs no condition of an environment to be on.
+  Switching it on in an environment is a one-line change of its own in `src/agent_hub/features.json`.
+  The read-only statement below shows an environment's largest private organizations by the same definition as `shared.CANDIDATES`, run against that environment's database: per private organization of the rule (`shared.PAIRS`), the further subscriptions the rule of `shared.released_in` releases for it and its admin organizations.
   It leaves out the device conditions of the decision (`ON_DEVICE`) and counts every record whose use releases the operator's pool, so it counts at least as many as any decision sees.
   It also counts the organizations' own records of the second program a private organization can reach - its own and each admin organization's, at most one each (`access.ORG_RECORDS`) - as candidates of their own; a session pinned to that program reads those and no further subscription, so the sum is an upper bound for either kind of session.
-  Switching it on in an environment is a one-line change of its own in `src/agent_hub/features.json`, made only after the owner or an operator with read access to that environment's hub database has run the statement below there.
-  The condition is checked at that change only, and releases grow without bound: a private organization that later passes 180 candidates falls under this feature's recorded overrun (section 7; V6, V7 and V33 of the inventory) until option C (#1963) is merged.
-  Until then, whoever switched an environment on runs the statement there again before each release of that environment (`staging` to `main`), as part of the release review.
+  A row above 180 names a private organization the bound withholds; option C (#1963) is the repair that lets such a volume be served.
 
 ```sql
 WITH pairs AS (

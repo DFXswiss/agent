@@ -121,13 +121,13 @@ def estate(keys: Keys, migrated_db: HubDatabase, bound: None) -> tuple[str, list
     return found
 
 
-def _warmed(keys: Keys) -> None:
+def _warmed(keys: Keys, records: int = ADMIN_ORGS * RELEASED) -> None:
     """The signature checks of every stored record made before the first timed call, as production has them made by
     the write path and the job `subscriptions.warm_signatures` (module docstring, "Warm as production is warm"): the
     job's own work, `verdict.warm`, outside the fixture's setup, so the statement budget judges its statements as a
-    job's."""
+    job's; at least `records` are judged."""
     judged = verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key)
-    assert judged >= ADMIN_ORGS * RELEASED, judged
+    assert judged >= records, judged
 
 
 def _admin_org(keys: Keys, owner: str) -> str:
@@ -544,6 +544,96 @@ def test_a_follow_up_and_a_subagent_of_the_private_organization_answer_within_10
     assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
+VOLUME = ((shared.ADMIN_PRIVATE_LIMIT - 1, "just-below"), (shared.ADMIN_PRIVATE_LIMIT + 1, "just-above"))
+"""The private organization's candidates around the volume bound (`shared.ADMIN_PRIVATE_LIMIT`); `_private_scene` holds
+exactly the bound."""
+
+
+@pytest.fixture(params=VOLUME, ids=lambda param: param[1])
+def volume_scene(request: pytest.FixtureRequest, keys: Keys, private_estate: str) -> int:
+    """`private_estate` with one release of an admin organization withdrawn (just below the bound) or one more (just
+    above it, the record's signature check made as the job makes it); the private organization's candidates."""
+    candidates = int(request.param[0])
+    writer = keys.bill.scene.writer.id
+    [(org,)] = keys.rows(
+        "SELECT org_id::text FROM hub.org_member WHERE principal_id = %s AND role = 'admin' AND org_id <> %s"
+        " ORDER BY org_id LIMIT 1",
+        writer,
+        keys.org,
+    )
+    with statement_budget.fixture_setup("volume_scene"):
+        if candidates < shared.ADMIN_PRIVATE_LIMIT:
+            keys.execute(
+                "DELETE FROM hub.credential WHERE id = (SELECT credential_id FROM hub.subscription_use"
+                " WHERE orgs ? %s ORDER BY credential_id LIMIT 1)",
+                org,
+            )
+        else:
+            _further(keys, writer, 50.0, orgs=[org])
+    _warmed(keys, candidates)
+    return candidates
+
+
+def _decided(keys: Keys, shared_now: bool) -> Callable[[], object]:
+    """An `after` of `_hub_each`: the request just measured made exactly one decision of a new main session, with the
+    source `shared` (`shared_now`, the admin organizations' subscriptions serve it) or another one (withheld)."""
+    if shared_now:
+        return _each_decided_shared(keys)
+    seen = [sum(_shared_starts(keys).values())]
+
+    def check() -> None:
+        now = _shared_starts(keys)
+        assert sum(now.values()) == seen[0] + 1, now
+        assert now.get(access.SHARED, 0) == 0, now
+        seen[0] = sum(now.values())
+
+    return check
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_new_task_just_below_and_just_above_the_volume_bound_is_measured(
+    keys: Keys, volume_scene: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The volume bound (ADR-1907 section 7) around its threshold: just below it (179 candidates) `POST /v1/tasks` of
+    the private organization walks the admin organizations' subscriptions; just above it (181) the private organization
+    is withheld and its new session gets none of them. The count itself (`shared.candidates_of`, one statement, `TRIES`
+    calls), `POST /v1/tasks` and the private organization's quotas, which name the state, each within 100 ms by the
+    hub's own measure of every single request; the client's is printed beside it."""
+    candidates = volume_scene
+    below = candidates < shared.ADMIN_PRIVATE_LIMIT
+    writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
+    with keys.hub.pool.connection() as connection:
+        assert shared.candidates_of(connection, [keys.org]) == {keys.org: candidates}
+        count = _slowest(lambda: shared.candidates_of(connection, [keys.org]))
+    states: list[str] = []
+
+    def quotas() -> None:
+        response = writer.browser.get(f"/v1/orgs/{keys.org}/quotas")
+        _ok(response)
+        states.append(response.json()["admin_private"]["state"])
+
+    _only_scene_device(keys)
+    measured = {
+        "POST /v1/tasks": _hub_each(lambda: _ok(desk.create(writer)), caplog, after=_decided(keys, below)),
+        "GET /v1/orgs/{org}/quotas": _hub_each(quotas, caplog, line=ANY_LINE),
+    }
+    label = f"private organization, {candidates} candidates"
+    print(f"\nE-87 CANDIDATES (the count of the volume bound, {label}): {count * 1000:.1f} ms (slowest of {TRIES})")
+    print(
+        "".join(
+            f"\nE-87 {name} ({label}): hub {max(hub for hub, _client in found) * 1000:.1f} ms (slowest); every request"
+            f" hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
+            for name, found in measured.items()
+        )
+    )
+    assert set(states) == {"served" if below else "withheld"}
+    assert count < BOUND, f"the count: slowest {count * 1000:.1f} ms"
+    assert all(hub < BOUND for found in measured.values() for hub, _client in found), {
+        name: _ms(found, 0) for name, found in measured.items()
+    }
+
+
 def _key_holder(keys: Keys, orgs: list[str]) -> None:
     """The release of the second program's records (ADR-1882 amendment of 2026-12-23, the one rule
     `access.released_owners`): the scene's device, assigned to a workgroup of each organization of `orgs`, holds the
@@ -574,7 +664,17 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     each."""
     private, orgs, session, theirs = estate
     _key_holder(keys, orgs)
+    # the private organization stays at the volume bound (`shared.ADMIN_PRIVATE_LIMIT`): one release of each
+    # organization gives way to its record of the second program, a candidate of its own
+    keys.execute(
+        "DELETE FROM hub.credential WHERE id IN (SELECT DISTINCT ON (o.value) u.credential_id FROM hub.subscription_use"
+        " u, jsonb_array_elements_text(u.orgs) o(value) WHERE o.value = ANY(%s::text[]) ORDER BY o.value,"
+        " u.credential_id)",
+        orgs,
+    )
     records = {org: _program_record(keys, org) for org in orgs}
+    with keys.hub.pool.connection() as connection:
+        assert shared.candidates_of(connection, [private]) == {private: shared.ADMIN_PRIVATE_LIMIT}
     for pinned in (session, theirs):
         _pin(keys, pinned)
     # every timed decision of the private organization's session reads the release of the organizations served for

@@ -488,6 +488,7 @@ def test_with_the_switch_off_the_routes_and_the_device_state_answer_as_before(ke
     assert not _offered(keys, private)
     assert not _granted(keys, private)
     assert _granted(keys, keys.org)
+    assert _quotas_state(keys, private) is None  # no `admin_private` in the answer: the former one
 
 
 @without_the_switch
@@ -1668,3 +1669,201 @@ def test_a_central_executor_or_an_inactive_device_promises_nothing_to_the_views(
     )
     assert views() == []
     assert not _offered(keys, private)
+
+
+# --- the volume bound (ADR-1907 section 7, `shared.ADMIN_PRIVATE_LIMIT`) ---
+
+LIMIT = shared.ADMIN_PRIVATE_LIMIT
+
+
+def _fillers(keys: Keys, count: int, org: str | None = None) -> list[str]:
+    """`count` further subscriptions of the reader released for `org` (the scene's organization by default): copies of
+    one sealed record under new IDs. A record's signature names its own ID, so none of them verifies and no decision
+    takes one (as a forged record, `agent_hub.subscriptions.verdict`); the count of the volume bound finds every one,
+    as it finds every release. Their IDs."""
+    model = _further(keys, keys.bill.scene.reader.id, orgs=[org or keys.org])
+    found = [new_id() for _ in range(count)]
+    keys.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) SELECT x, c.owner_id, c.kind, c.version, c.epoch, c.header_text, c.ct, c.sig,"
+        " c.updated_at, c.owner_kind, c.created_at, c.is_primary FROM hub.credential c, unnest(%s::uuid[]) x"
+        " WHERE c.id = %s",
+        found,
+        model,
+    )
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) SELECT x, u.owner_id, u.pool,"
+        " u.orgs, u.set_at FROM hub.subscription_use u, unnest(%s::uuid[]) x WHERE u.credential_id = %s",
+        found,
+        model,
+    )
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", model)
+    return found
+
+
+def _counted(keys: Keys, private: str) -> int:
+    """The candidates the volume bound counts for the private organization (`shared.candidates_of`)."""
+    with keys.hub.pool.connection() as connection:
+        return shared.candidates_of(connection, [private])[private]
+
+
+def _quotas_state(keys: Keys, org: str) -> str | None:
+    """`admin_private.state` of the writer's `GET /v1/orgs/{org}/quotas`, None when the answer names none."""
+    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{org}/quotas")
+    assert response.status_code == 200, response.text
+    found = response.json().get("admin_private")
+    if found is None:
+        return None
+    assert found["bound"] == LIMIT
+    return str(found["state"])
+
+
+def _logged(caplog: pytest.LogCaptureFixture, name: str) -> int:
+    return sum(1 for entry in caplog.records if entry.getMessage().startswith(name))
+
+
+def test_at_the_volume_bound_the_admins_organizations_serve_and_one_candidate_more_withholds_them(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """At 180 candidates (`ADMIN_PRIVATE_LIMIT`) the private organization is served as before; at 181 the bound
+    withholds it: its session gets none of the admin organization's subscriptions, only its own accesses, its quotas
+    say `withheld`, and the change is logged once - not once per decision. One candidate fewer serves it again, logged
+    once as well. The count stops one past the bound."""
+    monkeypatch.setattr(shared, "_NOTED", {})
+    caplog.set_level("INFO", logger="agent_hub.subscriptions")
+    private, record, session = _scene(keys)
+    fillers = _fillers(keys, LIMIT - 1)
+    assert _counted(keys, private) == LIMIT
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    assert _quotas_state(keys, private) == "served"
+    assert _logged(caplog, "admin_private_") == 0
+    extra = _fillers(keys, 1)
+    assert _counted(keys, private) == LIMIT + 1
+    for step in range(2):
+        order = _decide(keys, session, T0 + timedelta(seconds=1 + step))
+        assert not (order is not None and order.source == SHARED), order
+    assert _quotas_state(keys, private) == "withheld"
+    assert _logged(caplog, "admin_private_withheld") == 1
+    _fillers(keys, 5)
+    assert _counted(keys, private) == LIMIT + 1  # counted up to one past the bound, no further
+    keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [*extra, *fillers[:5]])
+    assert _counted(keys, private) == LIMIT
+    for step in range(2):
+        assert _decide(keys, session, T0 + timedelta(seconds=5 + step)) == Order("subscription", SHARED, record)
+    assert _quotas_state(keys, private) == "served"
+    assert _logged(caplog, "admin_private_withheld") == 1
+    assert _logged(caplog, "admin_private_served_again") == 1
+    # the organization's own sessions keep the record, whatever its admins' private organization counts
+    assert _decide(keys, _session(keys), T0 + timedelta(seconds=9)) == Order("subscription", SHARED, record)
+
+
+def test_the_second_programs_records_count_toward_the_volume_bound(keys: Keys, bound: None) -> None:
+    """The organizations' own records of the second program are candidates of their own (the counting statement of
+    ADR-1907): the scene's organization's record makes the 180th, so the private organization's pinned session is
+    ordered it; one more candidate withholds it, and without that record the count is one lower."""
+    private, record, session = _program_scene(keys)  # the reader's release and the record of the second program
+    _fillers(keys, LIMIT - 2)
+    assert _counted(keys, private) == LIMIT
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    extra = _fillers(keys, 1)
+    assert _counted(keys, private) == LIMIT + 1
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", record)
+    assert _counted(keys, private) == LIMIT
+    keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", extra)
+    assert _counted(keys, private) == LIMIT - 1
+
+
+def test_above_the_volume_bound_every_reader_withholds_the_admins_organizations(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One verdict for every reader (`shared.withheld`): the decision's reading with the device, the views' reading
+    (the picker, the quotas, the default access kind and the explanation through `serving`, the reviewer), the
+    readings of several organizations at once (the figure and the job `urgency.sweep`, `admin_orgs_of`; the occasions,
+    `admin_orgs_of` and `admin_private_of`) - all name the admin organization at 180 candidates and none at 181. The
+    accounting of a use already ordered keeps the rule alone."""
+    _accepted(monkeypatch, accepted=True)
+    private, _record, session = _program_scene(keys)
+    writer = keys.bill.scene.writer.id
+    config = keys.hub.config
+
+    def readings() -> dict[str, Any]:
+        with keys.hub.pool.connection() as connection:
+            return {
+                "decision": shared.admin_orgs(connection, private, writer, on=True, device=keys.device.id),
+                "views": shared.admin_orgs(connection, private, writer, on=True),
+                "serving": shared.serving(connection, private, writer, on=True),
+                "figure": shared.admin_orgs_of(connection, [private], on=True),
+                "occasions": occasions._asked(connection, [private], config),
+                "private_of": shared.admin_private_of(connection, [keys.org], on=True),
+                "woken": occasions._with_private(connection, [keys.org], config),
+                "accounting": shared.admin_orgs(connection, private, writer, on=True, devices=False),
+            }
+
+    _fillers(keys, LIMIT - 2)
+    assert readings() == {
+        "decision": [keys.org],
+        "views": [keys.org],
+        "serving": [private, keys.org],
+        "figure": [keys.org],
+        "occasions": sorted([private, keys.org]),
+        "private_of": [private],
+        "woken": sorted([private, keys.org]),
+        "accounting": [keys.org],
+    }
+    assert _reviewer_admin_orgs(keys, private) == [keys.org]
+    assert _program_offered(keys, private)
+    held = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
+    assert _reviewer_decision(keys, private, session, ON) == held
+    _fillers(keys, 1)
+    assert readings() == {
+        "decision": [],
+        "views": [],
+        "serving": [private],
+        "figure": [],
+        "occasions": [private],
+        "private_of": [],
+        "woken": [keys.org],
+        "accounting": [keys.org],
+    }
+    assert _reviewer_admin_orgs(keys, private) == []
+    assert not _program_offered(keys, private)
+    found = _reviewer_decision(keys, private, session, ON)
+    assert isinstance(found, review2_fallback.Fallback), found
+
+
+def test_the_volume_bound_reads_nothing_while_the_switch_is_off_or_for_any_other_organization(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The count is made only while the switch is on and the rule names an organization: with the switch off, and for
+    a session of any organization that is no admin's private organization, its statement would fail and is never run."""
+    private, record, session = _scene(keys)
+    monkeypatch.setattr(shared, "CANDIDATES", "SELECT 1 / 0")
+    assert _decide(keys, _session(keys), T0) == Order("subscription", SHARED, record)
+    with keys.hub.pool.connection() as connection:
+        assert shared.admin_orgs_of(connection, [keys.org], on=True) == []
+        assert shared.admin_private_of(connection, [private], on=True) == []
+        assert shared.admin_orgs(connection, private, keys.bill.scene.writer.id, on=False) == []
+    settings.bind(replace(keys.hub.config, features=WITHOUT))
+    assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
+
+
+def test_a_pass_counts_the_volume_of_a_private_organization_once(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two sessions of the private organization in one pass of `decide_again`: its candidates are counted once for the
+    pass (`Pass.shared`), the second decision reads the kept count."""
+    private, record, first = _program_scene(keys)
+    second = _pinned_session(keys, org_id=private)
+    asked: list[bool] = []
+    counted = shared.candidates_of
+
+    def spy(connection: Any, orgs: Any, kept: Any = None) -> Any:
+        asked.append(kept is not None and all(("admin_candidates", org) in kept for org in orgs))
+        return counted(connection, orgs, kept)
+
+    monkeypatch.setattr(shared, "candidates_of", spy)
+    _pass(keys, [first, second])
+    assert asked == [False, True]
+    for session in (first, second):
+        assert _current(keys, session)[1:4] == ("subscription", SHARED, record)

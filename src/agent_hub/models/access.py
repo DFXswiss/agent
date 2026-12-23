@@ -1806,8 +1806,14 @@ def admin_served(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
     with an assigned workgroup while its runner, and for a device of the central relay every executor of it, announced
     that it admits such an order (`shared.ON_DEVICE`, `ASSIGNED`, `RELAY_ADMITS`, ADR-1907 sections 2 and 4). Empty
     for every other session (one statement, none while the switch is off). The session's own organization stays the
-    one whose decision it is (`access_decision.org_id`), whose DFX access (`platform_step`) and credit hold."""
-    found = shared_rule.admin_orgs(connection, facts.org, facts.owner, on=facts.admin_on, device=facts.device)
+    one whose decision it is (`access_decision.org_id`), whose DFX access (`platform_step`) and credit hold. Empty as
+    well while the volume bound withholds the private organization (`shared.withheld`, one statement more only when the
+    rule names an organization; in a pass of `decide_again` once per private organization, `Pass.shared`).
+    The sessions of a withheld organization get only its own accesses, as while the switch is off."""
+    kept = None if facts.verified is None else facts.verified.shared
+    found = shared_rule.admin_orgs(
+        connection, facts.org, facts.owner, on=facts.admin_on, device=facts.device, kept=kept
+    )
     return tuple(UUID(org) for org in found)
 
 
