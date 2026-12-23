@@ -39,7 +39,13 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   answer-only only when it is that as a whole: no clause of it asks for work (`_WORK_CLAUSE`), whatever else it says,
   and it is one of six classes - (1) a question sentence that is no request for work, (2) a request whose verb asks for
   an answer, (3) a stop that ends its clause, (4) only/just with answer, explain, plan, review or read, (5) a plan
-  request, (6) a ban of all change or work; everything else is work.
+  request, (6) a ban of all change or work; everything else is work. A question sentence counts as a request for
+  work only in the listed request forms: "can/could/would/will you", "would you mind / do you mind / would you be able
+  to", a German verb in the second person with "du" or "ihr" that is no auxiliary or modal, "kannst/könntest/würdest/
+  magst du", a tag question after an imperative, and a work clause after "then/dann/danach/anschliessend". A request
+  for work worded as another kind of question (for example in the third person or the passive: "Is someone going to
+  fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued -
+  this is the one place where the rule leans to answer-only, because every question would otherwise count as work.
 - The three causes keep their precision and do not chase every phrasing: a cause is named only for the classes of
   phrases listed with `question`, `announced` and `open`, a finished statement of the same words is taken out first
   (`negated`), and any other wording is no early stop. A missed early stop leaves the session as before the rule; a
@@ -173,16 +179,28 @@ _ANSWER = (
 )
 """A verb that asks for an answer in English (casefolded, any form: "explain", "explaining", "summarize",
 "recommend")."""
-_DE_ANSWER = r"(?:erklär|beschreib|sag|zeig|nenn|fass|empfehl|empfiehl|vorschlag|denk|bevorzug)\w*"
+_DE_ANSWER = (
+    r"(?:(?:erklär|beschreib|sag|zeig|nenn|fass|empfehl|empfiehl|vorschlag|denk|bevorzug)\w*"
+    r"|(?:prüf|schau)\w*[^.;!?]{0,40}?\bob)"
+)
 """A verb that asks for an answer in German ("erklären", "beschreibe", "sag", "zeig", "nenne", "fasse ... zusammen",
-"empfehlen")."""
-_NO_QUESTION = r"(?![^.;!?]{0,4000}\?)"
-"""After the start of a clause: its sentence does not end with a question mark. A question sentence asks for no work
-whatever opens it and whatever conjunctions or commas it holds; only a request in it (`_WORK_CLAUSE`) or a clause after
-"then" / "dann" / "danach" / "anschliessend" in it asks for work."""
+"empfehlen", "prüfen, ob ...", "schau, ob ...")."""
+_TAG = r",\s(?:ok|okay|alright|right|please|bitte|ja|oder)\?"
+"""A tag that closes a sentence with a question mark without making it a question ("fix the login bug, ok?")."""
+_NO_QUESTION = rf"(?:(?![^.;!?]{{0,4000}}\?)|(?=[^.;!?]{{0,4000}}?{_TAG}))"
+"""After the start of a clause: its sentence does not end with a question mark, or its question mark only closes a tag
+(`_TAG`). A question sentence asks for no work whatever opens it and whatever conjunctions or commas it holds; only a
+request in it (`_WORK_CLAUSE`) or a clause after "then" / "dann" / "danach" / "anschliessend" in it asks for work."""
+_DE_AUXILIARY = (
+    r"(?:hast|bist|wirst|musst|weisst|willst|sollst|darfst|kannst|könntest|würdest|magst|möchtest|brauchst|siehst"
+    r"|meinst|findest|glaubst|denkst|verstehst|kennst|habt|seid|werdet|wollt|müsst|könnt|sollt|dürft|wisst|kennt"
+    r"|meint|findet|glaubt|denkt|seht)\s"
+)
+"""German verbs in the second person that ask nothing to be done: auxiliaries, modals and verbs of an opinion
+("hast du ...?", "weisst du ...?" - casefolded "weißt" -, "meinst du ...?")."""
 _FILLER = (
-    r"(?:(?:please|just|also|now|then|first|maybe|mind|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst|erst|mal|kurz"
-    r"|und|aber|sowie|danach)\s){0,3}"
+    r"(?:(?:please|just|also|now|then|first|maybe|mind|be\sable\sto|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst"
+    r"|erst|mal|kurz|und|aber|sowie|danach)\s){0,3}"
 )
 """The words a clause may open with before its verb ("please", "just", "then", "but", "bitte", "nur", "aber", "would you
 mind ...")."""
@@ -197,7 +215,7 @@ _NOT_WORK = (
     r"|du|ihr|sie|er|mein\w*|unser\w*|dein\w*|kein\w*|nicht|nichts|nie|danke|ja|nein|weil|da|wenn|falls|mit|ohne"
     r"|für|bei|im|am|an|auf|aus|nach|vor|bis|ausser|stopp|hör|brich|warte|prüf\w*|überprüf\w*|lies|analysier\w*"
     r"|has|have|had|hasn't|haven't|hadn't|that's|enough|hast|habt|wird|wirst|werden|woran|worum|wofür|womit|wozu"
-    r"|woher|wohin|wieviel)\b"
+    r"|woher|wohin|wieviel|alright|right|oder)\b|(?:please|bitte)\?"
     f"|{_ANSWER}|{_DE_ANSWER}\\b"
     f"|(?:make|write|create|draft|erstell\\w*|mach\\w*|schreib\\w*|entwirf\\w*)\\b(?={_PLAN})"
     f"|\\w+\\snichts\\b|\\w+{_NOT_YET}"
@@ -210,10 +228,12 @@ _WORK_CLAUSE = (
     f"{_NO_QUESTION}(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
     r"|\b(?:then|dann|danach|anschliessend)\s"
     f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
-    r"|\b(?:can|could|would|will)\syou\s"
+    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)(?:\s|\?)"
     f"(?!{_FILLER}{_ANSWER})"
     r"|\b(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\b"
     f"(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER})"
+    r"|(?:^|[.;:!?,]\s)(?:bitte\s)?"
+    f"(?!{_DE_AUXILIARY})\\w+(?:st\\sdu|t\\sihr)\\b(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER})"
     r")"
 )
 """A clause of the instruction that asks for work, decided the strict way:
@@ -223,11 +243,16 @@ _WORK_CLAUSE = (
   and the like) is none of `_NOT_WORK`;
 - a clause after "then" / "dann" / "danach" / "anschliessend", also inside a question ("can you explain the bug and
   then fix it?"), whose opening word is none of `_NOT_WORK`;
-- a request "can / could / would / will you ..." whose verb does not ask for an answer (`_ANSWER`: "could you explain
-  ...?" is none, "could you look into ...?" is one), or "kannst / könntest / würdest / magst du ...", "könnt ihr ..."
-  without a verb that asks for an answer in its sentence (`_DE_ANSWER`).
+- a request "can / could / would / will you ..." or "do you mind ..." whose verb does not ask for an answer
+  (`_ANSWER`: "could you explain ...?" is none, "could you look into ...?", "would you be able to fix ...?" and the tag
+  "..., would you?" are one), or "kannst / könntest / würdest / magst du ...", "könnt ihr ..." without a verb that
+  asks for an answer in its sentence (`_DE_ANSWER`);
+- a German question that opens with a verb in the second person with "du" or "ihr" ("behebst du ...?", "übernimmst du
+  das?") that is no auxiliary, modal or verb of an opinion (`_DE_AUXILIARY`), without a verb that asks for an answer.
 
-Any other question sentence asks for no work ("has the deploy finished?", "which is better, postgres or sqlite?")."""
+A sentence whose question mark only closes a tag (`_TAG`: "fix the login bug, ok?") is no question: its clauses count
+as usual. Any other question sentence asks for no work ("has the deploy finished?", "which is better, postgres or
+sqlite?")."""
 _ONLY = re.compile(
     r"^(?!.*?"
     f"{_WORK_CLAUSE}"
