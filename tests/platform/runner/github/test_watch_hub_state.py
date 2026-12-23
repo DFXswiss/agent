@@ -2,8 +2,9 @@
 a link whose core pull request the hub serves takes the hub's state of it as it is and reads none of it at GitHub; the
 device reads GitHub only where the hub asks for it (the title and text while `text_due`, from the round's GraphQL batch
 where it holds what the judgement reads, ADR-2032; a conflict is told with no read since ADR-1316 P9a); the report
-names the pull request of a core link in the clear, with the hub's mark of a judgement it asked for; a link the hub does not cover (another organization) is read at GitHub as before, a covered
-one without the hub's state (also one whose name the hub's records do not tie to the task) nowhere.
+names the pull request of a core link in the clear, with the hub's mark of a judgement it asked for; a link the hub
+does not cover (another organization) is read at GitHub as before, a covered one without the hub's state (also one
+whose name the hub's records do not tie to the task) nowhere.
 
 Red on the old state: every round read every linked pull request at GitHub (`GET /pulls/{n}` and the base tip) with
 the task's identity, the device decided the state of a covered link from the hub's row itself, and it decided itself
