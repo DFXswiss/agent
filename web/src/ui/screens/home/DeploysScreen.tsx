@@ -5,6 +5,7 @@
 // order). A row is the row of the overview: it leads to the request's approval page. Loading and a failed read are the
 // shared calm read state (`ui/calm/ReadState.tsx`: the reason in words and "Reload"); a failed read again stands above
 // the rows of the last good read (`StaleFailure`); the empty sentence stands only for an answer without a request.
+import '../../../core/i18n/lazy/home';
 import { useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { FullListPage } from '../../calm/FullListPage';

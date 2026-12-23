@@ -169,6 +169,20 @@
 # counted in the hub process; ADR-2032 S0, W4 of ADR-1937 section 4.8): the hub
 # deletes no delivery, so the operator sizes the disk before it fills.
 #
+# agent-hub-github-hook-unhealthy (warning, 5m). A GitHub webhook whose list
+# of deliveries the hub compares is not healthy for the reason in the labels
+# (agent_hub_github_hook_unhealthy of the ledger, ADR-2032 S1): not compared
+# within 90 seconds, a failed list request, open gaps of deliveries GitHub could
+# not deliver, deliveries refused for their signature (a wrong secret), deliveries
+# GitHub lists as answered that the hub does not hold, an import a walk asked
+# for within the last 10 minutes (it clears by itself), or no reading of the
+# App's budget in the last pass (budget_unknown: one page a pass).
+#
+# agent-hub-github-deliveries-lost (warning, 0m). The ledger closed a gap as
+# expired or import within the last hour (agent_hub_github_delivery_gaps_closed_total):
+# a delivery that did not arrive within GitHub's three days, or an import the
+# owner's state needs.
+#
 # agent-runner-store-pool-timeouts (warning, 0m). A request of the runner got
 # no connection of its own store within the pool's waiting time (PoolTimeout):
 # agent_runner_store_connection_timeouts_total rose within 10 minutes (HOT-42).
@@ -1149,6 +1163,121 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: lt, params: [30] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-hook-unhealthy
+        title: Agent hub GitHub webhook not healthy
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A GitHub webhook's list of deliveries shows a gap or is not compared ({{ $labels.reason }})
+          description: >-
+            The ledger of GitHub's deliveries (ADR-2032 S1) finds the webhook
+            not healthy for the reason in the labels: not_compared (its list was
+            not compared within 90 seconds), list_failed (GitHub refused the
+            list), missing (deliveries GitHub could not deliver are open),
+            signature (the route refused deliveries for their signature: the
+            hook's secret is wrong), unstored (GitHub lists an answer 2XX for a
+            delivery the hub does not hold), import (a walk asked for an import within
+            the last 10 minutes; it clears by itself) or budget_unknown (GitHub's
+            answers named no remaining budget of the App; the ledger reads one
+            page a pass). GET /v1/platform/github-mirror names the
+            hook and its gaps (runbook hub-operation.md).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: max by (server, hook, reason) (agent_hub_github_hook_unhealthy)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-deliveries-lost
+        title: Agent hub lost GitHub deliveries
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: GitHub deliveries could not be had again ({{ $labels.closed_by }})
+          description: >-
+            Within the last hour the ledger of GitHub's deliveries (ADR-2032 S1)
+            closed a gap as expired (the delivery did not arrive within GitHub's
+            three days) or import (more than 2 000 deliveries were missing in
+            one walk, or the hub compared nothing for longer than GitHub's three
+            days): the owner's state is to be read again
+            (runbook hub-operation.md).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, hook, closed_by)
+                (increase(agent_hub_github_delivery_gaps_closed_total{closed_by=~"expired|import"}[1h]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

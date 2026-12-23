@@ -455,6 +455,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)
+    TableRule("moved_target_event", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("merge_freeze", "org_id = %(org)s"),
     # the merge managers of the organization (ADR-1660, owner decision of 2026-12-18)
     TableRule("merge_manager", "org_id = %(org)s"),
@@ -727,6 +729,14 @@ EXCLUDED: Mapping[str, str] = {
     "github_delivery_relay": (
         "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
         " starts at 0 against an empty table"
+    ),
+    "gh_hook_health": (
+        "how far the hub compared the list of deliveries of each GitHub webhook (ADR-2032 S1): no org's data; a"
+        " restored hub's first walk of each hook starts at its newest stored delivery, or the pass, less 600 s"
+    ),
+    "gh_delivery_gap": (
+        "the listed GitHub deliveries the hub did not hold, of every hooked owner (ADR-2032 S1): no org's data, like"
+        " github_delivery_raw, which no export carries either"
     ),
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"

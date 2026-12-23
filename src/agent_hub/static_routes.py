@@ -65,6 +65,10 @@ SPA_ROUTES = (
     "/o/{org}/topics",
     "/o/{org}/topics/all",
     "/o/{org}/topics/{topic}",
+    # a topic's view "Timeline" and its full list (ADR-906 sections 5 and 10, WM-22); the view is a child route of the
+    # topic shell (`web/src/ui/screens/timeline/topic-views.ts`), the full list a route of its own
+    "/o/{org}/topics/{topic}/timeline",
+    "/o/{org}/topics/{topic}/timeline/all",
     # the organization's configuration of work management (ADR-906 section 10, WM-19a): issue types and resolutions
     "/o/{org}/settings/issue-types",
     "/o/{org}/settings/issue-types/all",

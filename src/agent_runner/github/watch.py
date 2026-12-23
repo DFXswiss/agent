@@ -7,7 +7,7 @@ suspended sessions and merged a moved base into their branches, left the runner 
 (decision D-4: the hub only detects and instructs, the session makes every commit itself, ADR-1088): this watch tells
 every watching session in every live state itself, and computes nothing of a conflict at GitHub.
 
-**One round** (`run_once`, in the tick of the daemon task `github_pr_watch`, before the moved-target check):
+**One round** (`run_once`, in the tick of the daemon task `github_pr_watch`):
 
 1. **Assignment**: `GET /v1/device/pr-watch` names every link of an open task whose newest main session is on this
    device (and, ADR-695 section 10 point 2, a link with an open auto-merge attempt also after its task closed) -

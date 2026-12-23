@@ -6,6 +6,7 @@
 // counts them in "Waiting for me" (rule E-58); nothing is shown here while there is none or no read answered yet. A new
 // `deploy.attention` notification reads them again; a failed read keeps the rows of the last good one, and the full
 // list says that it failed, with a way to read again.
+import '../../../core/i18n/lazy/home';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type DeployApproval, loadDeployApprovals } from '../../../core/deploy/attention';
