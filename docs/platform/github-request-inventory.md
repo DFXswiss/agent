@@ -319,6 +319,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - The echo in detail: a comment must return as `issue_comment`, a label or a text change as `pull_request`, a ref update as `push`, a status as `status`, a check run as `check_run`, a dispatch as `workflow_run`, a merge as `pull_request` `closed`.
   A write of a Git object, a write in a fork outside the hooked owner and a write that changes nothing expect no echo.
   That is about 650 write methods an hour in the measured hour, each family tested many times a minute at no cost.
+  Amended on 2026-12-23: S1b (#2177) measures signal 4 for the hub's own writes, in comparison only (section 8, S1); a session's write is not measured, since the hub cannot know its object.
 - An owner on which the platform writes nothing has no echo, and a hook kind whose list the hub may not read has no signal 1 (open decision O-3); the anchor at 60 seconds is the bound for both.
 - A fact is current when its owner is healthy, its table is complete for its repository, its repository is in the anchor's scope (section 5.4) and the row has no open reason in `gh_sync_reason`.
 - A fact that is not current only because its repository is outside the anchor's scope carries that as a standing reason and starts no read of the synchronizer; its consumers, the sessions and the device's rounds, keep the reads of today.
@@ -624,6 +625,17 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: deliveries found missing per day, the time from GitHub's listing to the stored redelivery, and the list's requests per hour per hook.
 - Removes: nothing yet; it is the ground of every removal.
 - Switch: `github_delivery_ledger`.
+- Built on 2026-12-23 by #2177: S1b, the echo of own writes (signal 4 of section 5.1), in comparison only, behind a switch of its own, `github_write_echo`; it switches no read off and feeds no health, gate or decision.
+  The writes are every write the hub itself sends, taken where every request of the hub leaves, at the clients of S0's exits (`agent_hub.github_calls.counted`), with the repository and object their method, path and body name (`agent_hub.github_echo.classify`).
+  A session's write runs on a device, and its parameters and result travel sealed, so the hub cannot know its object: those writes are not measured, and the cases of section 5.2 they would show stay bounded by the reader's reconciliation of ADR-1137 as before.
+  The deliveries are those the job `webhooks.relay` hands on after its commit, outside every request, by the time the webhook route stored them, so the relay's lag is not measured.
+  A delivery settles the oldest open write of the same family and object sent before the delivery was stored, in the families of section 5.1: a comment, a label, a text change, Ready and draft (by the pull request's node), a merge, a ref, a status, a check run, a dispatch (by its workflow) and a re-run or cancel (by its run).
+  Each write counts once: `echoed` within 60 seconds, `late` within 300, `missing` after them, `unhooked` when its owner sent no delivery in a day, and `none` for a Git object, the merge queue's mutations and every other write, which expect no echo.
+  The 300 seconds are decided on the relay's frontier (its newest arrival, or a pass that found nothing more to hand on), so a relay that falls behind makes no write `missing`, while a hook that sends nothing does.
+  Everything is held in the hub process (no table, no statement, no route), at most 10 000 open writes; the job `storage.textfile` writes `agent_hub_github_echo_writes_total{exit,family,outcome}`, the histogram `agent_hub_github_echo_seconds{family}` and the overdue writes per family, `agent_hub_github_echo_overdue{family}`.
+  The queries of the measurement: echoes missing per day `sum by (family) (increase(agent_hub_github_echo_writes_total{outcome="missing"}[1d]))`, and the time of an echo `histogram_quantile(0.99, sum by (family, le) (rate(agent_hub_github_echo_seconds_bucket[1d])))`.
+  What it does not tell apart: a write that changes nothing (a label held already, a pull request ready already) expects an echo all the same and counts `missing`; a restart of the hub drops the open writes uncounted.
+  No alarm comes with it: a later package that takes a state from the echo instead of a read raises its alarm from these figures.
 
 ### S2: hook kinds and every event
 

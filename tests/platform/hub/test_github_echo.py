@@ -238,6 +238,13 @@ def test_an_echo_within_the_bound_is_echoed_and_after_it_late() -> None:
     assert f'{SECONDS_NAME}_bucket{{family="comment",le="+Inf"}} 2' in lines
     assert f'{SECONDS_NAME}_sum{{family="comment"}} 92.0' in lines
     assert f'{SECONDS_NAME}_count{{family="comment"}} 2' in lines
+    # the bound itself is still on time, a moment after it is late
+    edge = echo()
+    edge.record("dfx_app", COMMENT_5, T0)
+    edge.record("dfx_app", COMMENT_5, T0)
+    heard(edge, github_echo.MISSING_SECONDS, KEY_5)
+    heard(edge, github_echo.MISSING_SECONDS + 0.001, KEY_5)
+    assert edge.writes() == {("dfx_app", COMMENT, ECHOED): 1, ("dfx_app", COMMENT, LATE): 1}
 
 
 def test_a_delivery_stored_before_the_write_was_sent_echoes_nothing() -> None:

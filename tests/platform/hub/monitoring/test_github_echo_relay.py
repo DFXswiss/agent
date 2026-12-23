@@ -127,6 +127,11 @@ def test_off_the_relay_hands_nothing_to_the_echo(watch: Watch, monkeypatch: pyte
     with client() as writer:
         writer.post("/repos/DFX-Org/Agent/issues/12/comments", json={"body": "x"})
     monkeypatch.setattr(relay, "GITHUB_WRITE_ECHO", "no_such_feature")  # an unknown feature is off
+
+    def unread(*_args: Any) -> github_echo.Arrival:
+        raise AssertionError("the relay reads no delivery for the echo while it is off")
+
+    monkeypatch.setattr(github_echo, "arrival_of", unread)
     comment = gh.deliver("issue_comment", gh.issue_comment(repo(), 12, "created", 0), secret_of(hook))
     assert send(watch, comment).status_code == 200
     assert (github_echo.ECHO.on, github_echo.ECHO.open_count(), github_echo.ECHO.writes()) == (False, 0, {})
