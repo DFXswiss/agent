@@ -163,8 +163,10 @@ def test_another_relay_s_deliveries_make_the_writes_before_them_unseen(watch: Wa
     assert github_echo.ECHO.writes() == {("dfx_app", "comment", "unseen"): 1}
 
 
-def failing(stage: str) -> Any:
+def failing(stage: str, done: list[str] | None = None) -> Any:
     def call(*_args: Any) -> Any:
+        if done is not None:
+            done.append(stage)
         raise RuntimeError(stage)
 
     return call
@@ -181,11 +183,19 @@ def test_a_failure_of_the_echo_never_holds_the_relay(watch: Watch, monkeypatch: 
         enqueue(reads)
 
     monkeypatch.setattr(handoff, "enqueue", enqueued)
-    monkeypatch.setattr(github_echo.ECHO, stage, failing(stage))
+    monkeypatch.setattr(github_echo.ECHO, stage, failing(stage, done))
     comment = gh.deliver("issue_comment", gh.issue_comment(repo(), 12, "created", 0), secret_of(hook))
     assert send(watch, comment).status_code == 200  # relayed, the position moved and the reads went to the queue
-    assert done == ["enqueue"]
     assert relayed(watch) == 0
+    # the reads go to the queue before the echo takes the step; the pass's switch and end come before and after
+    assert (
+        done
+        == {
+            "switch": ["switch", "enqueue", "switch"],
+            "arrived": ["enqueue", "arrived"],
+            "judge": ["enqueue", "judge", "judge"],
+        }[stage]
+    )
     assert watch.desk.rows("SELECT seq FROM hub.github_delivery_relay") == [(1,)]
     # each pass failed once at its switch and its end, the one delivery once at its hand-over
     failures = {"switch": 2, "arrived": 1, "judge": 2}[stage]
@@ -209,12 +219,11 @@ def test_off_the_relay_hands_nothing_to_the_echo(watch: Watch, monkeypatch: pyte
         writer.post("/repos/DFX-Org/Agent/issues/12/comments", json={"body": "x"})
     monkeypatch.setattr(relay, "GITHUB_WRITE_ECHO", "no_such_feature")  # an unknown feature is off
 
-    def unread(*_args: Any) -> github_echo.Arrival:
-        raise AssertionError("the relay reads no delivery for the echo while it is off")
-
-    monkeypatch.setattr(github_echo, "arrival_of", unread)
+    built: list[str] = []
+    monkeypatch.setattr(github_echo, "arrival_of", failing("arrival", built))
     comment = gh.deliver("issue_comment", gh.issue_comment(repo(), 12, "created", 0), secret_of(hook))
     assert send(watch, comment).status_code == 200
+    assert built == []  # the relay builds no arrival for the echo while it is off
     assert (github_echo.ECHO.on, github_echo.ECHO.open_count(), github_echo.ECHO.writes()) == (False, 0, {})
     with client() as writer:  # nothing is recorded while it is off
         writer.post("/repos/DFX-Org/Agent/issues/12/comments", json={"body": "x"})

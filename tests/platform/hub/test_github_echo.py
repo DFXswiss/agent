@@ -502,6 +502,12 @@ def test_a_delivery_settles_the_write_sent_first_whatever_order_their_answers_ca
     assert found.writes() == {("merge_writer", COMMENT, ECHOED): 1}
     heard(found, 12, *later.matches)
     assert found.writes() == {("merge_writer", COMMENT, ECHOED): 1, ("dfx_app", COMMENT, ECHOED): 1}
+    # both sent before the delivery: the one sent first is settled, though its answer came second
+    both = echo()
+    both.record("dfx_app", later, at(10))
+    both.record("merge_writer", later, at(5))
+    heard(both, 12, *later.matches)
+    assert both.writes() == {("merge_writer", COMMENT, ECHOED): 1}
 
 
 def test_a_decided_write_leaves_by_its_identity() -> None:
@@ -605,10 +611,11 @@ def test_deliveries_another_hub_process_relayed_make_the_writes_before_them_unse
     found.record("dfx_app", COMMENT_5, at(1))
     found.record("dfx_app", Write(COMMENT, R, ("id:6",)), at(2))
     found.record("dfx_app", Write(COMMENT, R, ("id:7",)), at(20))
+    found.record("dfx_app", Write(COMMENT, R, ("id:8",)), at(10))  # sent at the very time of the next delivery
     heard(found, 5, seq=2)  # the next seq: nothing missed
-    assert found.open_count() == 3
+    assert found.open_count() == 4
     heard(found, 10, KEY_5, seq=9)  # 3 to 8 went to another process; this one still settles its own write
-    assert found.writes() == {("dfx_app", COMMENT, ECHOED): 1, ("dfx_app", COMMENT, UNSEEN): 1}
+    assert found.writes() == {("dfx_app", COMMENT, ECHOED): 1, ("dfx_app", COMMENT, UNSEEN): 2}
     assert found.open_count() == 1  # sent after that delivery: still open
     found.arrived(20, None, None)  # a gap without a time decides nothing
     assert found.open_count() == 1
