@@ -3,6 +3,10 @@
 // `topic.key` as the reader sees it, a prefix taken by another topic, the body of a new prefix, and the changes of the
 // list of types (offer, hide, move, add) with their bounds.
 import { describe, expect, it } from 'vitest';
+import { openEvent } from '../../../src/core/crypto/event';
+import { b64uDecode } from '../../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../../src/core/encoding/bytes';
+import { epochKey, ORG } from '../../../src/core/log/state';
 import { TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND } from '../../../src/core/work/names';
 import {
   addable,
@@ -28,7 +32,7 @@ import {
   withMoved,
   writeTopicKey,
 } from '../../../src/core/work/topic-settings';
-import { taskWorld } from '../tasks/world';
+import { type TaskWorld, taskWorld } from '../tasks/world';
 import { putSealed, sealed } from './fixtures';
 import workFixture from '../../../../contracts/fixtures/api/org-topic-work.response/valid/basic.json';
 import typesFixture from '../../../../contracts/fixtures/api/org-topic-types.response/valid/basic.json';
@@ -41,6 +45,13 @@ const A = '0190f000-0000-7000-8000-0000000a0001';
 const B = '0190f000-0000-7000-8000-0000000a0002';
 const USER = '0190f000-0000-7000-8000-0000000000aa';
 const AT = '2026-12-23T08:00:00.000Z';
+
+/** The body of the `index`th event the page sent, opened with the organization's key. */
+async function opened(t: TaskWorld, index: number): Promise<unknown> {
+  const event = (t.client.of('POST /v1/events')[index]!.body as { events: { event: unknown }[] }).events[0]!.event;
+  const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+  return JSON.parse(fromUtf8(await openEvent(key, event, b64uDecode(t.me.identity.public().sig))));
+}
 
 const work = (extra: Record<string, unknown> = {}) => ({ topic: { topic_id: TOPIC, workflow_id: FLOW, ...extra } });
 const entry = (issueType: string, typeId: string | null = null, hidden = false): TopicTypeEntry => ({
@@ -259,12 +270,9 @@ describe('the key of a topic', () => {
     expect(prefixHolders(scope, OTHER, 'PAY')).toEqual([TOPIC]);
     expect(prefixHolders(scope, OTHER, 'OLD')).toEqual([TOPIC]);
     expect(prefixHolders(scope, TOPIC, 'DUP')).toEqual([]);
+    // the next key keeps the prefix and the former ones, as the agent tool writes it
     await writeTopicKey(t.context, t.org, TOPIC, 'NEW');
-    expect(topicKey(t.store.getState().events[t.org], TOPIC)).toEqual({
-      kind: 'set',
-      key: 'NEW',
-      former: ['PAY', 'OLD'],
-    });
+    expect(await opened(t, 0)).toEqual({ key: 'NEW', former_keys: ['PAY', 'OLD'] });
     await expect(writeTopicKey(t.context, t.org, THIRD, 'OPS')).rejects.toMatchObject({ code: 'locked' });
     expect(t.client.of('POST /v1/events')).toHaveLength(1);
   });
