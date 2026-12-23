@@ -6,6 +6,9 @@ another status, a plain status write and the follow job's rows (`cause`) keep th
 
 from __future__ import annotations
 
+from uuid import UUID
+
+from agent_hub.tasks import fields as task_fields
 from tests.platform.hub.automation.support import fields, new_id, ok, rule, run, runs, spec
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workflows.support import Flow, assign, audited, capture, move, status, topic
@@ -69,6 +72,20 @@ def test_a_move_whose_workflow_sets_another_status_fires_the_status_rules_once(d
     run(desk)
     expected = [(on_status, "done", 0), (on_status_id, "done", 0), (on_topic, "done", 0)]
     assert sorted(runs(desk, task)) == sorted(expected)
+
+
+def test_the_row_names_status_kept_only_for_the_status_the_task_had_before(desk: Desk) -> None:
+    """The marker compares the status after the move with the stored one before it: an own status the move set (no route
+    of this release does: a move keeps the status or the trigger clears it) is named as a change, without the marker."""
+    before, after, target = UUID(new_id()), UUID(new_id()), new_id()
+    moved = {task_fields.TOPIC: target}
+    assert task_fields._kept_status(moved, {"status_id": before}, {"status_id": before}) == {
+        "status_id": str(before),
+        "status_kept": True,
+    }
+    assert task_fields._kept_status(moved, {"status_id": before}, {"status_id": after}) == {"status_id": str(after)}
+    assert task_fields._kept_status(moved, {"status_id": before}, {"status_id": None}) == {}
+    assert task_fields._kept_status({}, {"status_id": before}, {"status_id": before}) == {}
 
 
 def test_a_plain_status_write_fires_the_status_rules_once(desk: Desk) -> None:
