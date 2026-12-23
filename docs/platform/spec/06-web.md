@@ -2455,7 +2455,7 @@ the look of Claude Code started locally.
   It follows a new main session after a resume or failover and
   grows live with the events of the stream.
 - **Drawn as Claude Code draws a conversation** (ADR-105 addendum of 2026-12-02; reference: Claude Code 2.1.330, the
-  version of `images/versions.json`): the colours of its dark theme, its symbols and a terminal font
+  version of `images/versions.json` when the look was taken; not compared again with a later pin): the colours of its dark theme, its symbols and a terminal font
   (`ui/task-tabs/terminal/theme.ts`), columns in `ch`, one blank line between items; no bubbles, boxes, badges or panels.
   The timeline's items have renderers of their own (`ui/claude-items/<kind>.tsx`, registry `claudeItems`,
   `Timeline look="claude"`):
