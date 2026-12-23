@@ -160,7 +160,8 @@ The job holds the names lock only for one short statement group (a claim, one re
 their own few rows, a member's request for a few set-wide statements (`named_by_member`). Every writer that waits for
 the lock behind its longest holder stays within 100 ms at the volume of
 `tests/platform/hub/contexts/test_pr_link_pull_timing.py` (ADR-1191 section 2); the cases of `spread` there (its
-statements, and the writers behind its insert) have no figures yet (M-PR2102).
+statements, and the writers behind its insert) are not measured at head b7d0f020, a follow-up next to V-PR2102
+(M-PR2102).
 """
 
 from __future__ import annotations
