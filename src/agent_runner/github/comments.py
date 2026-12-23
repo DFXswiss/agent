@@ -25,7 +25,12 @@ comment, but GitHub refused their account the label, so no Review 1 of theirs wa
 #1952, #2010). Without such an App on the device the operation fails visibly and posts nothing (`labeller.NO_APP`).
 A refused label
 fails `upstream_error` with `Label ci refused by <who>: <call> answered HTTP <status> (<kind>): <GitHub's message>`
-(`labeller.refused`); the log lines name the writer (`label=ci by=<who>`, `label_back=<outcome> by=<who>`)."""
+(`labeller.refused`); the log lines name the writer (`label=ci by=<who>`, `label_back=<outcome> by=<who>`).
+
+A comment with `release_record` (pull request records, kind `release`): the hub's answer kept with the checks decides
+(`operations.release_record.posts`). While the hub stored the record with `records_decide` on, nothing is posted and
+the result is `{release_record: {accepted: true, posted: false}}` alone; otherwise the comment is posted as above and
+the result names the hub's answer beside it (`release_record.result`)."""
 
 from __future__ import annotations
 
@@ -35,7 +40,7 @@ from typing import Any
 from agent_runner.github import a38, a38_models, a38_report, labeller, ops, review_once, text_rules, vendor_names
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.label_names import has_ci
-from agent_runner.operations import local_ci_record
+from agent_runner.operations import local_ci_record, release_record
 from agent_runner.operations.extensions import OperationContext
 
 CI = "ci"
@@ -94,9 +99,12 @@ async def _post(
 
 
 async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
+    kept = getattr(ctx.operation, "checked", None)  # what the pipeline kept of the hub's answer (`pipeline._answered`)
+    if not release_record.posts(kept):
+        # the hub stored the release record while `records_decide` is on: the record alone counts, nothing is posted
+        return release_record.result(kept, posted=False)
     repo, number, body = str(ctx.params["repo"]), int(ctx.params["number"]), str(ctx.params["body"])
     found = text_rules.kind(body, a38_review=ctx.params.get("a38_review") is True)
-    kept = getattr(ctx.operation, "checked", None)
     if local_ci_record.alone(kept):
         # pull request records, switch `records_decide`: the hub stored the local CI record, which alone counts
         ctx.context.log.write(f"runner.github a38_report operation_id={ctx.operation.id} posted=false record=alone\n")
@@ -128,7 +136,7 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
     if found == text_rules.REPORT:
         # pull request records: whether the hub stored the local CI record of the report (check H3g)
         result.update(local_ci_record.result(kept))
-    return result
+    return result | release_record.result(kept, posted=True)
 
 
 execute = ops.executor(comment)

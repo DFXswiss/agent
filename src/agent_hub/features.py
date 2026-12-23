@@ -453,6 +453,33 @@ history), and no Review 2 is waived for a merge (ADR-1153). The claim of the one
 registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no
 record is written, while the reader already stops parsing review comments and the claim stops, so no review would
 count. Off, every path is as before: the comments decide."""
+PULL_RECORDS_CLOSING = "pull_records_closing"
+"""The start of the kind `closing` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the coordinator's step that orders the closing job
+stores the hub's closing record, and with `records_decide` on too nobody posts the closing comment (the job names
+`agent_hub.coordinator.texts.RECORDED_CLOSING`). Off, no closing record is stored and the closing comment is as
+before, whatever the other switches say."""
+PULL_RECORDS_NOTICE = "pull_records_notice"
+"""The start of the kind `notice` (docs/platform/pull-request-records.md, "Closing and notice records";
+`agent_hub.records.hub_records`): with `pull_records` on as well, the guard of open pull requests stores a notice
+record with each order and person-wait count, and check H3h takes a session's `notice_record`
+(`agent_hub.operations.notice_records`); with `records_decide` on too the guard's notice asks for the parameter `notice`
+instead of a comment (`agent_hub.notices.pull`). Off, no notice record is stored, H3h ignores the field, and every
+notice is as before, whatever the other switches say."""
+PULL_RECORDS_RELEASE = "pull_records_release"
+"""The release record of a pull request (docs/platform/pull-request-records.md, "How a release is recorded"), the switch
+of its kind beside `pull_records`: while both are on, check H3f (release) of the registration of a `github.comment`
+takes `release_record` (`agent_hub.operations.release_records`) and the device state names `limits.release_record`
+true; while `records_decide` is on as well, the record alone counts and the comment is not posted. Either off, the field
+is ignored and the comment is posted exactly as before."""
+PULL_RECORDS_VISUAL_REVIEW = "pull_records_visual_review"
+"""The kind of record `visual_review` (docs/platform/pull-request-records.md, "The visual review as a record"), the
+visual review of screenshot baselines of ADR-1525: while it and `pull_records` are on, check H3f stores the record
+of a `review.verdict` with `visual_record` (`agent_hub.operations.review_records`); while it and `records_decide` are
+on, the record alone counts - the answer says `decides`, a visual review comment of a listed coordinated core
+repository is refused (`visual_recorded`), and the facts build adds the carry of the records (`visual_carry.on`). With
+it off, or with the other switch off, that part is exactly as before: the facts are ignored, the comment is posted and
+the carry reads the comments."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -550,6 +577,10 @@ FEATURES = (
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,
+    PULL_RECORDS_CLOSING,
+    PULL_RECORDS_NOTICE,
+    PULL_RECORDS_RELEASE,
+    PULL_RECORDS_VISUAL_REVIEW,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
     CI_START_ACTION,

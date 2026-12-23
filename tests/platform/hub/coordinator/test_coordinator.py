@@ -5,10 +5,12 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import re
 import threading
 import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -162,7 +164,15 @@ def _checks(
 
 
 def _review(
-    ops: Ops, repo: str, run: int, result: str, *, comment: int, at: datetime, head: str = HEAD, number: int = NUMBER
+    ops: Ops,
+    repo: str,
+    run: int,
+    result: str,
+    *,
+    comment: int | None,
+    at: datetime,
+    head: str = HEAD,
+    number: int = NUMBER,
 ) -> None:
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
     ops.desk.execute(
@@ -387,7 +397,10 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert _sweep(ops, now + timedelta(minutes=5)) == 1
     review2 = _state(ops, task).order
     assert review2 is not None
-    assert (review2.kind, review2.comments, review2.labels, review2.report) == ("review_2", (501,), ("ci",), False)
+    records = ops.hub.app.state.hub.config.features.enabled(features.RECORDS_DECIDE)
+    labels = None if records else ("ci",)  # while the record decides no job names the label `ci`, which starts nothing
+    found = (review2.kind, review2.comments, review2.labels, review2.report, review2.records)
+    assert found == ("review_2", (501,), labels, False, records)
     _post(ops, str(review2.id), session)
     _turn(ops, session)
     _review(ops, repo, 2, "no_defect", comment=502, at=now)
@@ -422,6 +435,93 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     hub = [step for actor, step in steps if actor == "hub"]
     assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
     assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
+
+
+@pytest.fixture
+def comments_decide(ops: Ops) -> Iterator[None]:
+    """The hub of the test with the switch `records_decide` off: the review comments decide, as before the one
+    activation (docs/platform/pull-request-records.md); the test hub's own state is on."""
+    state = ops.hub.app.state
+    original = state.hub
+    every = original.config.features
+    switches = features.Switches(every.environment, every.on - {features.RECORDS_DECIDE})
+    state.hub = dataclasses.replace(original, config=dataclasses.replace(original.config, features=switches))
+    yield
+    state.hub = original
+
+
+def _first_job(ops: Ops) -> tuple[str, str, str, datetime, dict[str, Any]]:
+    """A task in the mode whose head got its first job, `review_1`: task, session, repository, time and the job."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "working")
+    assert _sweep(ops, now) == 0
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    [job] = _jobs(ops)
+    return task, session, repo, now, job
+
+
+@pytest.mark.usefixtures("comments_decide")
+def test_with_records_off_the_jobs_ask_for_review_comments_as_before(ops: Ops) -> None:
+    """`records_decide` off: the review job asks for the A38 review comment, Review 2 names the label `ci`, and the head
+    closes as before."""
+    task, session, repo, now, job = _first_job(ops)
+    order = cast(machine.Order, _state(ops, task).order)
+    assert (order.kind, order.records) == ("review_1", False)
+    assert '"a38_review": true' in job["text"]
+    assert texts.RECORD_LOOP[-1] not in job["text"]
+    assert "review.verdict rejected" not in job["text"]
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _reviewed_and_closed(ops, task, session, repo, now)
+
+
+def test_with_records_on_the_jobs_ask_for_the_review_record(ops: Ops) -> None:
+    """`records_decide` on (the test hub's state, docs/platform/pull-request-records.md, "When the comments end"): the
+    review job asks for the record of `review.verdict` and for no comment, Review 2 names no label, and the head closes
+    on its reviews and checks as before."""
+    task, session, repo, now, job = _first_job(ops)
+    order = cast(machine.Order, _state(ops, task).order)
+    assert (order.kind, order.records) == ("review_1", True)
+    assert texts.RECORD_PART.format(run=1) in job["text"]
+    assert texts.RECORD_LOOP[-1] in job["text"]
+    assert '"a38_review": true' not in job["text"]
+    assert "github.comment" not in job["text"]
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _reviewed_and_closed(ops, task, session, repo, now)
+
+
+def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records(ops: Ops) -> None:
+    """`records_decide` and `pull_records_closing` on (the test hub's state): the review rows of the head come from
+    review records and name no comment (`comment_id` NULL); the closing job names no closing comment and no comment
+    `None`, the hub records no closing comment, and it stores its closing record of the head."""
+    task, session, repo, now, job = _first_job(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now)
+    assert _sweep(ops, now + timedelta(minutes=5)) == 1
+    review2 = cast(machine.Order, _state(ops, task).order)
+    assert (review2.kind, review2.comments, review2.records) == ("review_2", (None,), True)
+    assert "None" not in texts.text(review2, REPO, NUMBER)
+    _post(ops, str(review2.id), session)
+    _turn(ops, session)
+    _review(ops, repo, 2, "no_defect", comment=None, at=now)
+    _set(ops, repo, ci="success", labels=["ci"])
+    _checks(ops, repo, "success", built=now + timedelta(minutes=15))
+    assert _sweep(ops, now + timedelta(minutes=15)) == 1
+    state = _state(ops, task)
+    closing = cast(machine.Order, state.order)
+    assert (closing.kind, closing.recorded, closing.hub, closing.comments) == ("closing", True, False, (None, None))
+    assert state.write_of(machine.CLOSING_COMMENT) is None
+    text = texts.text(closing, REPO, NUMBER)
+    assert texts.RECORDED_CLOSING in text
+    assert "Finished at head" not in text
+    assert "None" not in text
+    found = ops.desk.rows("SELECT head_sha, codes FROM hub.pull_record WHERE kind = 'closing'")
+    assert found == [(HEAD, ["finished"])]
 
 
 def _ended(ops: Ops, session: str, state: str, at: datetime) -> None:

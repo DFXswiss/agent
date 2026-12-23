@@ -50,7 +50,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # registration of `github.update_pull_request`, decided and written by the hub (9); the
         # `task_todo` of `task.complete` (10); PR-2279: `pull_page` in a registration of a pull request write (11);
         # pull request records: `review_record` in a registration of `review.verdict` (12); `local_ci_record` in a
-        # registration of a local CI report (13)
+        # registration of a local CI report, `notice_record` in a registration of `github.update_issue` and
+        # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13)
         "api": 13,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
@@ -62,6 +63,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
         "local_ci_record": True,  # pull request records: the flags of the kind (`agent_hub.records.kinds`)
         "local_ci_decides": True,
+        "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -138,7 +140,7 @@ PLATFORM_DECISIONS: dict[str, Any] = {
     "log_max_mib": 256,
     "browser": {"live_max_kbps": 3000, "search_url": ""},
     "guest_operator_root": True,
-    "default_models": {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-5"},
+    "default_models": {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"},
     "model_guest_changes": {
         "claude-opus-5-6": "CLI-355-default-models",
         "claude-sonnet-5-6": "CLI-355-default-models",
@@ -172,6 +174,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
         "local_ci_record": True,
         "local_ci_decides": True,
+        "release_record": True,  # the release record of a `github.comment`: `pull_records` of the tests' hub
     }
 
 

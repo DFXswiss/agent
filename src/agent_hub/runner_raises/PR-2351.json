@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner refuses the parameter release_record of github.comment, does not read limits.release_record, names no release record in its registration and posts the comment although the hub answered that the record alone counts"}

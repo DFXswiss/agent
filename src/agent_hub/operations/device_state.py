@@ -10,9 +10,10 @@ extension point `<area>/device_state.py:SECTION`).
   (`agent_runner.github.pull_page.publish`); `finding_classes` (ADR-2294) is the hub's switch of that name, with
   which the guard's code on the device reads the review comments (`agent_runner.github.review_once.take`).
   `<kind>_record` and `<kind>_decides` per kind of record built behind a switch of its own (`agent_hub.records.kinds`,
-  today `local_ci`): the hub stores records of the kind, and the record alone counts; the runner sends the kind's facts
-  and reads its records only while they are true (`agent_runner.operations.record_kinds`). A runner that gets no
-  section (an older hub) does no local pre-check and shows the limits as unknown.
+  today `local_ci_record`, `local_ci_decides` and `release_record`): the hub stores records of the kind, and the record
+  alone counts; the runner sends the kind's facts and reads its records only while they are true
+  (`agent_runner.operations.record_kinds`), so with a switch off a device sends what it sent before. A runner that gets
+  no section (an older hub) does no local pre-check and shows the limits as unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
@@ -61,9 +62,15 @@ request's page without its number while its switch `pull_page_link` is on (PR-22
 stores the review record or refuses it with its reason (docs/platform/pull-request-records.md,
 `agent_hub.operations.review_records`); 13: the hub takes `local_ci_record` in a registration of `github.comment` of a
 local CI report and, while `limits.local_ci_record` is true, stores the local CI record or names why it stored none
-(check H3g, `agent_hub.operations.local_ci_records`); the runner sends the field only while that flag is true and
-reads the records of `GET /v1/device/core-local-ci` only while `limits.local_ci_decides` is true
-(`agent_hub.records.kinds`)."""
+(check H3g, `agent_hub.operations.local_ci_records`); the runner sends the field only while that flag is true and reads
+the records of `GET /v1/device/core-local-ci` only while `limits.local_ci_decides` is true (`agent_hub.records.kinds`);
+it also takes `notice_record` in a registration of `github.update_issue` and `github.update_pull_request` and, while its
+switches `pull_records` and `pull_records_notice` are on, stores the session's notice record or refuses it with its
+reason (`agent_hub.operations.notice_records`); it takes `visual_record` in a registration of `review.verdict` and
+`visual_comment` in one of `github.comment` that carries a visual review record, stores the visual review record while
+`pull_records` and `pull_records_visual_review` are on and, while `records_decide` and `pull_records_visual_review` are
+on, answers `decides` and refuses the visual review comment (docs/platform/pull-request-records.md, the kind
+`visual_review`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

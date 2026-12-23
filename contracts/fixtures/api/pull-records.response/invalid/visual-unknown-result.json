@@ -1,0 +1,22 @@
+{
+  "records": [
+    {
+      "id": "01a2a390-0000-7000-8000-000000000003",
+      "number": 2353,
+      "kind": "visual_review",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "session_id": "01a2a47d-a353-76c0-b9b4-7d44ee9e89d9",
+      "task_id": "01a2a474-8e4b-75cd-8e6e-c27e8925b14e",
+      "at": "2026-12-23T21:00:00.000Z",
+      "review": null,
+      "visual": {
+        "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "result": "passed",
+        "defects": 0,
+        "files": 2,
+        "digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    }
+  ],
+  "next": null
+}

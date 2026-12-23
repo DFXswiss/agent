@@ -23,12 +23,14 @@ import pytest
 import agent_hub
 from agent_hub.errors import HubError
 from agent_hub.records import lists, store
-from agent_hub.records.store import Finding, NewRecord
+from agent_hub.records.store import Finding, NewRecord, Visual
 from tests.platform.hub.conftest import HubDatabase, uuid7
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 HEAD, OTHER, DONE = "a" * 40, "b" * 40, "c" * 64
 NUMBER = 7
+VISUAL = Visual(base=OTHER, result="approved", defects=0, files=2, digest="e" * 64)
+"""The clear facts of a visual review record at `HEAD` against `OTHER` (`store.insert_visual`)."""
 
 
 @dataclass(frozen=True)
@@ -140,6 +142,7 @@ def rows(writer: psycopg.Connection[Any], table: str) -> int:
     ("constraint", "values"),
     [
         ("pull_record_kind_check", lists.RECORD_KINDS),
+        ("pull_record_code_list", lists.RECORD_CODES),
         ("pull_finding_class_check", lists.FINDING_CLASSES),
         ("pull_finding_harm_check", lists.HARMS),
         ("task_todo_item_origin_check", lists.TODO_ORIGINS),
@@ -294,7 +297,7 @@ def test_the_review_facts_belong_to_a_review_and_a_hub_record_has_no_session(
     for new, reason in (
         (NewRecord(**{**other(scene, "notice", NOW).__dict__, "findings": (Finding("hint"),)}), "review_facts"),
         (NewRecord(**{**other(scene, "local_ci", NOW).__dict__, "run": 1}), "review_facts"),
-        (NewRecord(**{**other(scene, "notice", NOW).__dict__, "session": scene.session}), "giver"),
+        (NewRecord(**{**other(scene, "closing", NOW).__dict__, "session": scene.session}), "giver"),
         (NewRecord(**{**review(scene).__dict__, "session": None}), "giver"),
         (NewRecord(**{**review(scene).__dict__, "passes": 6}), "review_facts"),
         (NewRecord(**{**review(scene).__dict__, "models": ()}), "review_facts"),
@@ -344,14 +347,21 @@ def test_a_record_of_any_kind_needs_the_pull_request_of_its_organization(
     writer: psycopg.Connection[Any], scene: Scene, kind: str
 ) -> None:
     """Every kind of record names a pull request the hub keeps for the record's organization: a missing pull request
-    and a repository of another organization are `not_found`, and nothing is stored."""
+    and a repository of another organization are `not_found`, and nothing is stored. A visual review record is stored
+    by `insert_visual` with its clear facts (`VISUAL`)."""
     foreign = make_scene(writer)
     new = review(scene) if kind == "review" else other(scene, kind, NOW)
+
+    def insert(record: NewRecord) -> str:
+        if kind == "visual_review":
+            return store.insert_visual(writer, record, VISUAL).kind
+        return store.insert_record(writer, record).record.kind
+
     for changed in ({"number": NUMBER + 1}, {"repo": foreign.repo}):
         with raises("not_found"):
-            store.insert_record(writer, NewRecord(**{**new.__dict__, **changed}))
+            insert(NewRecord(**{**new.__dict__, **changed}))
     assert rows(writer, "pull_record") == 0
-    assert store.insert_record(writer, new).record.kind == kind
+    assert insert(new) == kind
 
 
 def test_two_review_records_of_one_head_at_once_count_both(
@@ -1022,7 +1032,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     `bind`; `tests/platform/hub/operations/test_task_todos.py`); the routes, operations and jobs of the other switches
     come with their parts, each behind its switch. The merge assessment of the executor and the stored decision read
     `core_pull.open_blockers` and ask it only while the switch `finding_classes` is on (ADR-2294,
-    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`)."""
+    `tests/platform/hub/mergepolicy/test_engine.py`, `tests/platform/hub/evaluation/test_decide.py`). The hub's closing
+    and notice records (`records/hub_records.py`) write only while `pull_records` and the switch of their kind are on
+    (`tests/platform/hub/records/test_hub_records.py`)."""
     root = Path(agent_hub.__file__).parent
     names = re.compile(
         r"(FROM|INTO|UPDATE|JOIN)\s+hub\.(pull_record|pull_finding|task_todo_item)\b"
@@ -1037,6 +1049,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "evaluation/decide.py",
         "mergepolicy/assess.py",
         "mergepolicy/engine.py",
+        "records/hub_records.py",
         "records/operations.py",
         "records/routes.py",
         "records/store.py",

@@ -1,15 +1,16 @@
 """U-HUB-operations (docs/platform/pull-request-records.md, "How a review is recorded"): check H3f of
 `POST /v1/device/operations` - the review record of a `review.verdict`, named in clear by the runner beside the sealed
 parameters (`review_record`), checked and stored by the hub in the accepting transaction, behind the switch
-`pull_records`; the record and the review comment are compared. While `records_decide` is on the record decides in the
-same transaction (`agent_hub.records.store.decide_review`): its row of `hub.core_review` and the review columns of
+`pull_records`; nothing compares the record with a review comment. While `records_decide` is on the record decides in
+the same transaction (`agent_hub.records.store.decide_review`): its row of `hub.core_review` and the review columns of
 `hub.core_pull`; off, the comment decides.
 
 The review claim and records (ADR-1145, docs/platform/pull-request-records.md, "What follows a record instead of a
 comment"; `agent_hub.operations.reviews.claim` with `records`): while the switch `records_decide` is on, a review
 comment of a pull request of a listed coordinated core repository claims nothing - the uniqueness of its review record
 (`hub.pull_record`, `agent_hub.records.store.insert_record`) takes the claim's place; a comment of any other pull
-request, and every comment while the switch is off, claims as before."""
+request, and every comment while the switch is off, claims as before. The registration refuses such a comment while the
+switch is on (`agent_hub.operations.reviews.ended`, "When the comments end"): the record replaces it."""
 
 from __future__ import annotations
 
@@ -33,9 +34,10 @@ from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.a38_reviews import Review
 from agent_hub.pulls.graphql import Comment, Pull
 from agent_hub.records import store
-from agent_runner.operations import checks
+from agent_runner.operations import checks, failures
 from agent_runner.operations import review_record as runner_record
 from agent_runner.operations.register import parse_decision
+from agent_runner.subagents.guest_features import REVIEW_CODES
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops, tag
 from tests.platform.hub.orgs.support import new_id
@@ -184,6 +186,7 @@ def record_reviews(ops: Ops) -> list[tuple[Any, ...]]:
 
 
 def pull_counts(ops: Ops) -> tuple[Any, ...]:
+    """The retired counters of the former comparison (never written any more) and the merge blockers."""
     return tuple(ops.desk.rows("SELECT record_agreed, record_differed, open_blockers FROM hub.core_pull")[0])
 
 
@@ -218,7 +221,7 @@ def test_a_review_record_is_stored_beside_the_comment(ops: Ops) -> None:
         (3, "hint", None, None),
     ]
     assert record_reviews(ops) == []
-    assert pull_counts(ops) == (0, 0, 1)  # no comment of the head yet: nothing compared; the merge blocker counts
+    assert pull_counts(ops) == (0, 0, 1)  # nothing compared; the merge blocker counts
     assert told(ops.register(body).json()) == (*ACCEPTED[:3], True)
     assert len(records(ops)) == 1
     # the decision keeps what H3f decided, which the repetition answered
@@ -244,59 +247,19 @@ def test_the_same_verdict_under_a_new_operation_id_is_a_duplicate(ops: Ops) -> N
 
 
 @in_addition
-@pytest.mark.parametrize(
-    ("result", "defects", "agreement"),
-    [
-        ("defects", 2, (1, 0)),  # a merge blocker and a to-do are two defects; a hint is none
-        ("defects", 3, (0, 1)),
-        ("no_defect", 0, (0, 1)),
-        ("invalid", None, (0, 1)),
-    ],
-)
-def test_the_record_is_compared_with_the_comment_the_reader_keeps(
-    ops: Ops, result: str, defects: int | None, agreement: tuple[int, int]
-) -> None:
+@pytest.mark.parametrize(("result", "defects"), [("defects", 2), ("defects", 3), ("no_defect", 0), ("invalid", None)])
+def test_nothing_compares_the_record_with_the_comment(ops: Ops, result: str, defects: int | None) -> None:
+    """One hard switch, no comparison phase (contract change `PULL-RECORDS-NO-COMPARISON`): a record beside a review
+    comment of its run and head compares nothing, and the retired counters keep the values they hold."""
     task, session = ops.session()
     repo = seed(ops, task)
+    ops.desk.execute("UPDATE hub.core_pull SET record_agreed = 3, record_differed = 2 WHERE repo_id = %s", repo)
     comment(ops, repo, result=result, defects=defects)
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
-    assert pull_counts(ops)[:2] == agreement
-
-
-@in_addition
-def test_a_comment_read_after_the_record_is_compared_by_the_reader(ops: Ops) -> None:
-    """The reader's side (`store.compare_with_record`, called for a comment new to the hub): a Review 2 comment names
-    its model, which must be the model of every lane of the record; one whose model was not read agrees with none."""
-    task, session = ops.session()
-    repo = seed(ops, task)
-    one_model: dict[str, Any] = {"run": 2, "models": ["model-a", "model-a"], "findings": [{"class": "hint"}]}
-    assert told(ops.register(verdict(ops, session, **one_model)).json()) == ACCEPTED
-    with ops.hub.pool.connection() as connection:
-        assert store.compare_with_record(connection, repo, 7, HEAD, run=2, comment=("no_defect", 0, "model-a")) is True
-        assert store.compare_with_record(connection, repo, 7, HEAD, run=2, comment=("no_defect", 0, "model-b")) is False
-        assert store.compare_with_record(connection, repo, 7, HEAD, run=2, comment=("no_defect", 0, None)) is False
-        # no record of Review 1
-        assert store.compare_with_record(connection, repo, 7, HEAD, run=1, comment=("no_defect", 0, None)) is None
-    assert pull_counts(ops)[:2] == (1, 2)
-
-
-@pytest.mark.parametrize(
-    ("comment", "run", "agreed"),
-    [
-        (("defects", 2, None), 1, True),  # Review 1 names no model: the counts decide
-        (("defects", 2, "model-a"), 2, True),
-        (("defects", 2, None), 2, False),  # a Review 2 comment without a model agrees with no record
-        (("defects", 2, "model-b"), 2, False),
-        (("defects", 3, "model-a"), 2, False),
-        (("invalid", 2, "model-a"), 2, False),
-        (("defects", None, "model-a"), 2, False),
-    ],
-)
-def test_the_comparison_of_a_comment_and_a_record(comment: store.CommentFacts, run: int, agreed: bool) -> None:
-    """`store.agrees`: the defects are the record's merge blockers and to-dos, and a Review 2 comment must name the
-    model of every lane - a comment whose model is null never agrees."""
-    assert store.agrees(comment, (1, 1, ("model-a", "model-a")), run) is agreed
-    assert store.agrees(("defects", 2, "model-a"), (1, 1, ("model-a", "model-b")), 2) is False
+    assert pull_counts(ops) == (3, 2, 1)
+    assert not hasattr(store, "compare_with_comment")
+    assert not hasattr(store, "compare_with_record")
+    assert not hasattr(store, "count_agreement")
 
 
 @in_addition
@@ -424,31 +387,23 @@ def test_a_refusal_of_an_earlier_check_names_no_reason_of_the_record(ops: Ops, m
 
 
 @in_addition
-def test_the_reader_compares_each_new_comment_once(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The reader's write of the pull request (`agent_hub.pulls.store.write_pull` with `records`) compares a review
-    comment new to the hub with the record of its run and head, once: a second read of the same comment counts
-    nothing; a reader without the switch compares nothing."""
+def test_the_reader_compares_no_comment_with_a_record(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reader's write of the pull request (`agent_hub.pulls.store.write_pull`) keeps a review comment new to the
+    hub as before and compares it with nothing: the record of its run and head and the retired counters stay as
+    they are."""
     task, session = ops.session()
     repo = seed(ops, task)
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
-    parsed = {
-        "agrees": Review(1, HEAD, "defects", 2),
-        "differs": Review(1, HEAD, "no_defect", 0),
-    }
+    parsed = {"agrees": Review(1, HEAD, "defects", 2), "differs": Review(1, HEAD, "no_defect", 0)}
     monkeypatch.setattr(a38_reviews, "read_comment_once", parsed.get)
-    read_pull(ops, repo, "agrees", records=True)
-    assert pull_counts(ops)[:2] == (1, 0)
-    read_pull(ops, repo, "agrees", records=True)  # the same comment again: compared once
-    assert pull_counts(ops)[:2] == (1, 0)
-    read_pull(ops, repo, "agrees", "differs", records=True)  # a new comment of the same run and head
-    assert pull_counts(ops)[:2] == (1, 1)
-    read_pull(ops, repo, "agrees", "differs", "agrees")  # without the switch nothing is compared
-    assert pull_counts(ops)[:2] == (1, 1)
+    read_pull(ops, repo, "agrees", "differs")
+    assert pull_counts(ops) == (0, 0, 1)
+    assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(2,)]
 
 
-def read_pull(ops: Ops, repo: UUID, *bodies: str, records: bool = False, records_decide: bool = False) -> None:
+def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False) -> None:
     """The reader's write of #7 at `HEAD` (`agent_hub.pulls.store.write_pull`) with one review comment per body, under
-    the switches the reader passes (`pull_records` as `records`, `records_decide` for a coordinated repository)."""
+    the switch the reader passes (`records_decide` for a coordinated repository)."""
     now = ops.hub.clock()
     kept = pull_store.Repo(repo, UUID(str(ops.desk.org)), REPO, None, "develop", None, "ok", 60, None, ())
     comments = tuple(Comment(comment_id=500 + n, author="reviewer", at=now, body=body) for n, body in enumerate(bodies))
@@ -477,16 +432,15 @@ def read_pull(ops: Ops, repo: UUID, *bodies: str, records: bool = False, records
         checks=(),
         checks_cursor=None,
     )
-    context = pull_store.Context(frozenset(), (), records=records, records_decide=records_decide)
+    context = pull_store.Context(frozenset(), (), records_decide=records_decide)
     with ops.hub.pool.connection() as connection, connection.transaction():
         pull_store.write_pull(connection, kept, pull, context, cause="read", now=now)
 
 
 @in_addition
 def test_while_the_comment_decides_the_record_writes_no_review_row_and_no_review_column(ops: Ops) -> None:
-    """`records_decide` off: an accepted record writes the record, its findings, the counts and the agreement counter
-    only - no row of `hub.core_review` and no review column of `hub.core_pull`, which the review comment alone keeps
-    writing."""
+    """`records_decide` off: an accepted record writes the record, its findings and the counts only - no row of
+    `hub.core_review` and no review column of `hub.core_pull`, which the review comment alone keeps writing."""
     task, session = ops.session()
     repo = seed(ops, task)
     comment(ops, repo, result="defects", defects=2)
@@ -494,7 +448,7 @@ def test_while_the_comment_decides_the_record_writes_no_review_row_and_no_review
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     assert told(ops.register(verdict(ops, session, **CLEAN_REVIEW2)).json()) == ACCEPTED
     assert sorted(row[1] for row in records(ops)) == [1, 2]
-    assert pull_counts(ops) == (1, 0, 1)  # Review 1 compared with its comment and agreed; the merge blocker counts
+    assert pull_counts(ops) == (0, 0, 1)  # nothing compared with the comment; the merge blocker counts
     assert record_reviews(ops) == []
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review") == [(1,)]  # the comment's row alone
     assert ops.desk.rows(REVIEW_COLUMNS) == before
@@ -505,7 +459,7 @@ def test_with_records_decide_the_record_writes_its_review_row_and_the_review_col
 ) -> None:
     """`records_decide` on (the test hub's own state, every feature on): in the registration's transaction the record
     decides (`store.decide_review`) - its row of `hub.core_review` without a comment ID and the review columns of
-    `hub.core_pull` from the records of the head; the comparison with the comment and the counts stay, and the
+    `hub.core_pull` from the records of the head; the counts stay, nothing is compared with the comment, and the
     comment's row stays as history."""
     monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)  # the policy names no model here
     task, session = ops.session()
@@ -514,7 +468,7 @@ def test_with_records_decide_the_record_writes_its_review_row_and_the_review_col
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     assert ops.desk.rows(REVIEW_COLUMNS) == [(1, "defects", HEAD, 0, None, None)]
     assert told(ops.register(verdict(ops, session, **CLEAN_REVIEW2)).json()) == ACCEPTED
-    assert pull_counts(ops) == (1, 0, 1)  # Review 1 compared with its comment and agreed; the merge blocker counts
+    assert pull_counts(ops) == (0, 0, 1)  # nothing compared with the comment; the merge blocker counts
     assert record_reviews(ops) == [
         (1, HEAD, "defects", 1, None, None),
         (2, HEAD, "no_defect", 0, "model-a", False),
@@ -537,7 +491,7 @@ def test_a_reader_refresh_without_a_matching_comment_keeps_the_columns_of_the_re
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     written = [(1, "defects", HEAD, 0, None, None) if decided else (0, None, None, 0, None, None)]
     assert ops.desk.rows(REVIEW_COLUMNS) == written
-    read_pull(ops, repo, records=True, records_decide=decided)
+    read_pull(ops, repo, records_decide=decided)
     assert ops.desk.rows(REVIEW_COLUMNS) == written
     assert len(record_reviews(ops)) == int(decided)
 
@@ -681,7 +635,7 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
     unrecorded = parse_decision(ops.register(body).json())
     assert (unrecorded.state, unrecorded.review_record, unrecorded.record_refused) == ("accepted", False, "not_kept")
     assert set(runner_record.REFUSED_SENTENCES) == set(review_records.REASONS)
-    assert runner_record.HUB_API <= API  # 12 takes `review_record`; a later API takes it as well
+    assert runner_record.HUB_API <= runner_record.HUB_VISUAL == API
 
 
 @pytest.mark.parametrize(
@@ -723,7 +677,7 @@ def test_the_reasons_are_those_of_the_contract() -> None:
     audit = CONTRACT.parents[1] / "audit"
     accepted = json.loads((audit / "operation.accepted.json").read_text())["properties"]["review_record"]["enum"]
     rejected = json.loads((audit / "operation.rejected.json").read_text())["properties"]["review_record"]["enum"]
-    assert tuple(accepted) == (review_records.ACCEPTED, *review_records.ACCEPTING)
+    assert tuple(accepted) == (review_records.ACCEPTED, review_records.DECIDES, *review_records.ACCEPTING)
     assert tuple(rejected) == review_records.REFUSING
 
 
@@ -853,3 +807,92 @@ def test_the_recorded_pull_statement_reads_by_keys(
     assert "Sort" not in plan, plan
     assert "pr_link_watch_pkey" in plan, plan
     assert "core_repo_pkey" in plan, plan
+
+
+# --------------------------------------------------------------------------------- the end of the review comments
+
+
+def test_with_records_a_review_comment_of_a_core_pull_request_is_ended(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """`reviews.ended` (docs/platform/pull-request-records.md, "When the comments end"): with `records_decide` a review
+    comment of a pull request whose review the record decides; off, of another pull request, not a review, without
+    facts or of another type, never."""
+    scene = make_scene(writer)
+    watch(owner, scene, KEPT, scene.repo)
+    watch(owner, scene, UNWATCHED, None)
+    found = claim_facts(KEPT)
+    with writer.transaction():
+        assert reviews.ended(writer, "github.comment", found, wg_id=scene.wg, records=True)
+        assert not reviews.ended(writer, "github.comment", found, wg_id=scene.wg, records=False)
+        unknown, plain = claim_facts(tag("dfxswiss/agent#9")), found.model_copy(update={"review": False})
+        for other in (claim_facts(UNWATCHED), unknown, plain):
+            assert not reviews.ended(writer, "github.comment", other, wg_id=scene.wg, records=True)
+        assert not reviews.ended(writer, "github.comment", None, wg_id=scene.wg, records=True)
+        assert not reviews.ended(writer, "task.set_title", found, wg_id=scene.wg, records=True)
+    assert reviews.ENDED_CODE == "params_invalid"
+    assert reviews.ENDED_CODE in REVIEW_CODES.values()  # a code every guest knows
+
+
+ENDED = tag(f"{REPO}#7")
+"""The link tag of #7 of the coordinated core repository `seed` writes."""
+
+
+def linked(ops: Ops, task: str, session: str, repo: UUID, link: str) -> None:
+    """The workgroup's link of `link` and its watch, naming #7 of the core repository `repo` (`reviews.recorded`)."""
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        ops.desk.wg,
+        link,
+        task,
+        session,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, 1, %s, 'clean', now(), now(), %s, 7)",
+        ops.desk.wg,
+        link,
+        repo,
+    )
+
+
+def comment_facts(link: str) -> dict[str, Any]:
+    """`review_once` of a clean Review 1 comment of `link` at `HEAD` whose head holds no review yet."""
+    pull = {"epoch": 1, "tag": link}
+    found: dict[str, Any] = {"review": True, "run": "first", "head": HEAD, "defects": 0, "blocks_merge": None}
+    return {**found, "posted": [], "pull": pull}
+
+
+def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces_it(ops: Ops) -> None:
+    """The test hub's state, `records_decide` on: H3b refuses a review comment of a pull request whose review the record
+    decides with `params_invalid`, recorded like every refusal, and claims nothing; the runner names `review.verdict`
+    in its sentence. A review comment of a pull request the record does not decide passes as before."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    linked(ops, task, session, repo, ENDED)
+    body = ops.request(session, "github.comment", review_once=comment_facts(ENDED))
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"state": "rejected", "error_code": reviews.ENDED_CODE}
+    assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", reviews.ENDED_CODE)
+    assert ops.desk.rows("SELECT count(*) FROM hub.review_claim WHERE wg_id = %s", ops.desk.wg) == [(0,)]
+    other = ops.request(session, "github.comment", review_once=comment_facts(tag(f"{REPO}#8")))
+    assert ops.register(other).json() == {"state": "accepted"}
+    sentence = failures.REVIEW_ENDED
+    assert failures.ended_review("github.comment", reviews.ENDED_CODE, comment_facts(ENDED), sent=True)
+    assert "review.verdict" in sentence
+    assert not failures.ended_review("github.comment", reviews.ENDED_CODE, None, sent=True)  # the missing facts
+    assert not failures.ended_review("github.comment", reviews.ENDED_CODE, comment_facts(ENDED), sent=False)
+    assert not failures.ended_review("web.request", reviews.ENDED_CODE, comment_facts(ENDED), sent=True)
+
+
+@in_addition
+def test_with_records_off_the_review_comment_is_accepted_and_claimed_as_before(ops: Ops) -> None:
+    """`records_decide` off: the same review comment is accepted and claims its row (ADR-1145), as before."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    linked(ops, task, session, repo, ENDED)
+    body = ops.request(session, "github.comment", review_once=comment_facts(ENDED))
+    assert ops.register(body).json() == {"state": "accepted"}
+    assert ops.desk.rows("SELECT count(*) FROM hub.review_claim WHERE wg_id = %s", ops.desk.wg) == [(1,)]

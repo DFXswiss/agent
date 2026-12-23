@@ -1,0 +1,11 @@
+{
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "body": "Release review of the head: no findings.",
+  "release_record": {
+    "head_sha": "dddddddddddddddddddddddddddddddddddddddd",
+    "type": "release_review",
+    "outcome": "pass",
+    "findings": 0
+  }
+}

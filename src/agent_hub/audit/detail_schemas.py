@@ -1934,7 +1934,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
-            "review_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
+            "review_record": [{"type": "string", "enum": ["accepted", "decides", "not_core", "not_kept"]}],
+            "notice_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
+            "release_record": [{"type": "string", "enum": ["accepted", "alone", "not_core", "not_kept"]}],
             "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
             "task_todo_refused": [{"type": "boolean"}],
             "local_ci_record": [
@@ -2464,10 +2466,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "findings_limit",
                         "harm_missing",
                         "finding",
+                        "visual_facts",
                         "stale_head",
                         "not_reviewer",
                         "review_recorded",
                         "open_todos_limit",
+                        "visual_recorded",
                     ],
                 }
             ],
@@ -2475,6 +2479,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "enum": ["ci_facts", "not_kept", "stale_head", "not_linked", "local_ci_recorded"],
+                }
+            ],
+            "notice_record": [{"type": "string", "enum": ["notice_facts", "not_worker"]}],
+            "release_record": [
+                {
+                    "type": "string",
+                    "enum": ["release_facts", "not_release", "stale_head", "not_preparer", "release_recorded"],
                 }
             ],
         },

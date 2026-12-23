@@ -96,9 +96,7 @@ class RecordReasonsTests(unittest.TestCase):
         slow = (Job("lint", "pass", 0, 61_000, 60_000), Job("unit", "pass", 0, 1, 600_000))
         self.assertEqual(reasons(record(jobs=slow)), ["lint: duration_s exceeds policy timeout"])
         self.assertEqual(reasons(record(base_sha="c" * 40)), [local_ci_gate.MISMATCH])
-        self.assertEqual(
-            reasons(record(omitted="markdown")), ["report states an omission without not_applicable"]
-        )
+        self.assertEqual(reasons(record(omitted="markdown")), ["report states an omission without not_applicable"])
 
     def test_an_omission_needs_its_change_set(self) -> None:
         markdown = (Job("lint", "not_applicable", 0, 0, 60_000), Job("unit", "not_applicable", 0, 0, 600_000))
@@ -152,9 +150,7 @@ class GuardRecordTests(unittest.TestCase):
         found = record(ran_at=datetime(2026, 12, 23, 19, 50, tzinfo=UTC))
         self.assertEqual(a38_guard.record_review_order_reason(found, ""), a38_guard.REVIEW1_MISSING)
         self.assertIsNone(a38_guard.record_review_order_reason(found, "2026-12-23T19:48:00Z"))
-        self.assertEqual(
-            a38_guard.record_review_order_reason(found, "2026-12-23T19:49:00Z"), a38_guard.REVIEW1_LATER
-        )
+        self.assertEqual(a38_guard.record_review_order_reason(found, "2026-12-23T19:49:00Z"), a38_guard.REVIEW1_LATER)
 
     def test_the_record_gate(self) -> None:
         snap = snapshot()

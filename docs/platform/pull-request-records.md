@@ -124,6 +124,7 @@ A record has two halves.
 
 - The clear half is a row of the hub: organization, workgroup, repository, number, kind, head, the session and task that gave it, the time, and the facts of its kind.
   For a review these are the run (1 or 2), the count of complete passes, the model of each lane, the counts of findings per class, and the auto-merge class it confirms.
+  For a release record they are the type, the outcome, the count of findings and the base branch (section "How a release is recorded").
 - The sealed half is an event of the workgroup with the text: the summary, each finding with its file and line, the prompt, the evidence.
   The row's ID is the reference of that event, as a milestone's checklist item is kept today ([milestones](adr/1049-milestones.md)).
 - Only a record a session gives has a sealed half, because the session authors the event.
@@ -226,6 +227,62 @@ How it decides the details the order left open:
 - The page shows the record among the other records of the head, with passed or failed and the count of jobs per result, for members only, as every record.
 - While both switches are off the hub ignores the field, answers every registration as before and stores nothing.
 
+### Closing and notice records
+
+The kinds `closing` and `notice` (DFXswiss/agent#2350, `agent_hub.records.hub_records`, migration `20261223201000_pull_record_codes`) follow the owner's decision of 2026-12-23: no comparison phase, and the comments end hard with `records_decide`.
+Each kind has its own switch, `pull_records_closing` and `pull_records_notice` (section "Order of the work"), and the one activation turns both on with the others.
+
+- With `pull_records` or the switch of the kind off everything of that kind stays as before: its comments are posted, and no record is stored.
+- With `pull_records` and the switch of the kind on the hub stores each record of the kind, and every comment is still posted.
+- With `records_decide` on as well, the record alone counts: nobody posts the closing comment, and the guard's notice asks the session for its notice record instead of a comment.
+- Nothing compares a closing or notice record with a comment, because no reader decides on either; both are for the people of the workgroup and their agents.
+
+Who writes which record, each in the transaction that writes what it records, in one statement:
+
+- `closing`, the hub: the coordinator's step that orders the closing job of a head whose reviews are clean and whose checks passed (`agent_hub.coordinator.store.step`).
+  Its codes are `finished` and, for a review carried over from an older head, `review1_carried` or `review2_carried`.
+  It is kept once per pull request and head (`pull_record_closing_once`); a second closing job of the same head writes nothing.
+  Only a task in the working mode `coordinator` has a closing job, so only such a task gets a closing record.
+- `notice`, the hub: every order of the guard of open pull requests (`agent_hub.openpulls.store`), with the code `told` for a notice to the session, `started` for a new main session, `gave_up` for a started session that ended without a new head, and `review2_model` beside it when the order asks for a new Review 2.
+  The guard's count of a person-wait is a notice with the code `waits_for_person` and the login of the label, when it has a login's form.
+  The guard's own once-rules (`core_pull_order_once`) are the records' duplicate rule: one record per order or count.
+  A pull request without a responsible task gets no record, because a record belongs to a workgroup.
+- `notice`, a session: `github.update_issue` with `state` closed, or `github.update_pull_request` with a label `waits-for:<login>`, with the new optional parameter `notice` (`{text}`, sealed).
+  Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes, the login), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps, the codes `closed` and/or `waits_for` and the login.
+  `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session that posted no comment says it in one instead.
+  `notice_facts` (neither a close nor a login) and `not_worker` (the session's task has no link of the pull request) refuse the update with `params_invalid`.
+  A second update under a new operation is a second notice, as a second comment was.
+- The label `waits-for:<login>` stays the person-wait's mark on GitHub and rule 1 of the guard still reads it.
+
+The facts are codes of one closed list (`agent_hub.records.lists.RECORD_CODES`, the CHECK `pull_record_code_list`), at most three per record, and a GitHub login only beside a person-wait.
+The page words each code from its catalog (`records.code.<code>`) in the facts of the record's row, members only, as every record.
+The hub's notices for cancelled and hand-started runs of the guard's workflow are not built: the workflow runs in no repository (section "Repositories that run a guard workflow").
+
+### How a release is recorded
+
+The kind `release` keeps what the platform's session prepared for a release pull request (`agent_hub.operations.release_records`, check H3f (release) of the registration).
+
+- The session posts its release review or its security review of a release head as a comment today; that `github.comment` is extended by the clear half, and no second operation appears.
+  The session names the facts in the optional parameter `release_record` of the comment, and its runner names them in clear as `release_record` beside the sealed parameters, only toward a hub that publishes `limits.release_record` true.
+- The sealed half is the comment's text, the sealed parameters of the operation; the hub never reads it.
+- The clear facts are the head, the type, the outcome and the count of findings the review reports against the head.
+  The type is `release_review` or `security_review`, the outcome `pass` or `fail`, the count at most 1000, and a `pass` names no findings.
+  The base is the base branch the hub keeps for the pull request, never one the session names.
+- The suites are no type: people start them, and a repository's release gate reads their runs on GitHub.
+- An A38 review comment (`a38_review`) carries no release record; its runner names none for it, and it is posted as before.
+- "The session prepared the release" means: the session's task has a link of the pull request in `hub.core_pull_task`, in any role (`not_preparer` otherwise).
+- The pull request must be a release pull request, whose head branch is a release branch (`hub.core_pull.release`; `not_release` otherwise), of a listed, coordinated core repository of the task's organization.
+- The head must be the head the hub keeps (`stale_head`), and one release record of each type exists per head (`release_recorded`, the unique index `pull_record_release`).
+- Facts out of the closed lists or limits are refused with `release_facts`.
+- Where the hub keeps no row (`not_core`, `not_kept`), the comment is accepted and posted as without the facts, and the answer names the reason.
+- The same comment given again under a new operation ID is the `duplicate` of the first, because the hub decides the record after the dedupe slot.
+- The decision keeps what the check decided (the detail `release_record` of the decision's audit row), and a repetition answers exactly that.
+- The kind has its own switch, `pull_records_release`, beside `pull_records`, and no phase of comparison (decided by the owner on 2026-12-23).
+  With either of the two off nothing changes: the hub publishes `limits.release_record` false, the device names nothing, and the comment is posted exactly as before.
+  With both on the hub stores the record and answers `post` true: the comment is still posted.
+  With `records_decide` on as well the record alone counts: the hub answers `post` false, the device posts no comment, and the operation's result says `posted` false.
+- The records people write by hand and a repository's own release gate stay untouched (section "What stays on GitHub").
+
 ### What follows a record instead of a comment
 
 - The review facts come from the records: the record of a review writes its row of `hub.core_review` (no comment, the pull request's author) and the review columns of `hub.core_pull` with their change rows, in the transaction of the registration that stores it (`agent_hub.records.store.decide_review`, called by check H3f); the reader parses no review comment into them any more.
@@ -238,7 +295,8 @@ How it decides the details the order left open:
   The rule itself does not change: no check with a runner before Review 1 of the current head.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
   Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor, the hub's flow and auto-merge's decision of a task link, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
-  The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown and the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)) do not apply to a head the record decides: it waits for its own reviews.
+  The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
+  The one carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
   Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader builds them again; until then the decision names the missing facts.
 - The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
@@ -256,6 +314,34 @@ How it decides the details the order left open:
 - A pull request that is open at the activation and has only review comments needs its reviews as records at its current head.
   Nothing is imported from its comments, and no comment counts afterwards.
   Its page says so in one sentence: "This pull request was reviewed by comments before the switch to records; its reviews count again once they are given as records at its current head."
+
+### The visual review as a record
+
+The visual review of screenshot baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)) is the second kind that leaves GitHub (`agent_hub.operations.review_records`, check H3f, and `agent_hub.automerge.visual_carry`).
+It is built behind its own switch `pull_records_visual_review` and has no phase of comparison.
+The record is stored only while `pull_records` and `pull_records_visual_review` are on; the comment is still posted then.
+The record alone counts, no visual review comment is posted and every reader of the carry reads the record only while `records_decide` and `pull_records_visual_review` are on.
+With either switch of a pair off, that part is exactly as today.
+With `records_decide` and `pull_records_visual_review` on but `pull_records` off, the visual review comment is refused and nothing is stored, so no visual review counts; the switches therefore turn on together in the one activation.
+
+- Who gives it: the reviewing session, with the rights profile `review`, through the existing operation `review.verdict` and its new optional parameter `visual` (the reviewed head, the defects and the changed baselines as `agent a38 visual-record` lists them).
+  The verdict's outcome is its result: `passed` is an approval without a defect, `rejected` names at least one.
+  A verdict names `record` or `visual`, never both.
+- The clear half: the head, the reviewed head whose code reviews it carries, `approved` or `rejected`, the number of defects, the number of changed baselines and their SHA-256 digest (`agent_cli.a38_visual.files_digest`), in five columns of `hub.pull_record`.
+  The paths and the blob SHAs stay in the sealed half, the verdict's sealed parameters; the runner computes the digest from them, so the hub compares exactly the changed baselines without seeing a path.
+  No file content and no image is kept anywhere ([E-67](KONZEPT.md#e-67)).
+- The duplicate rule: no uniqueness per head.
+  A later rejection must withdraw an earlier approval, as the newest visual review comment of a reviewed head decides today, so any number of visual records stand at a head and the newest of a head and reviewed head decides (by time, then ID).
+  The same verdict of the same session and head under a new operation ID is the dedupe slot's `duplicate`, as for every verdict.
+- The hub checks: a listed coordinated core repository (else `not_core`, accepted without a record), a kept pull request (`not_kept`), exactly its head (`stale_head`), a link of the session's task (`not_reviewer`), and the facts (`visual_facts`: another head as the reviewed head, an approval exactly without a defect, at most 50 defects, 1 to 100 baselines).
+  An accepted record moves `hub.core_pull.changed_at`, so the kept facts of the head are built again.
+- While `records_decide` and `pull_records_visual_review` are on, the answer is `{accepted: true, decides: true}` and the session posts no visual review comment.
+  Then a `github.comment` whose text is a visual review record names `visual_comment` and is refused with `visual_recorded` on a listed coordinated core repository.
+- The carry while `records_decide` and `pull_records_visual_review` are on: the facts build of a head that has visual records adds the fact `visual_carried`, each reviewed head the carry keeps with the ID of its deciding record.
+  It judges them as ADR-1525 judges the comments: descendants, only baselines changed, the newest record approved for exactly those baselines, every baseline a regular file and a whole PNG at both ends.
+  The review columns count a run without defects of such a reviewed head for the head while that record is still the newest of the two heads, so a later rejection withdraws the carry at once, before the next build.
+- The page shows a visual record among the records of its head with its result, its number of baselines and defects and the reviewed head, for members only like every record.
+- The devices that read Review 1 from the hub ([DFXswiss/agent#2345](https://github.com/DFXswiss/agent/pull/2345)) read the review records of exactly the head; they see no carried review yet, so a carried head waits there for its own Review 1 until they read the review columns.
 
 ### What stays on GitHub
 
@@ -467,6 +553,7 @@ Clear columns only; every text is a sealed event.
   It is unique on repository, number, head, session and `ran_at` where the kind is `local_ci`, so a session records each of its runs once.
   The facts of a local CI record are nullable columns of the same row, set exactly for that kind: the base, `ran_at`, the runner version, whether the repository is private, the reason of an omission, and per job in order its ID, result, exit code, duration and time limit as five arrays of equal length, at most 32.
   It has an index on repository, number, head, kind and time, and an index on repository, number and time.
+  A `closing` or `notice` record names its facts in `codes` (`text[]`, NULL for a record written before) and a person-wait's GitHub login in `login` (`text`, NULL); a partial unique index keeps one closing record with codes per repository, number and head (section "Closing and notice records").
 - `hub.task_todo_item` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
   The table is not named `hub.task_todo`, because an index of that name on `hub.task` exists already.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
@@ -553,7 +640,7 @@ What the web client decides for the page and for the list of a task (behind `pul
 
 ## Shapes
 
-The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record, the local CI record and their reads of the first step use them behind `pull_records`, and no other route or operation does yet.
+The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record, the local CI record and their reads of the first step use them behind `pull_records`, the release record of a `github.comment` behind `pull_records` and `pull_records_release`, and no other route or operation does yet.
 These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
 The built tables name a repository by its row of `hub.core_repo`, so they hold the core repositories only; the last step of the work changes that, and no index of them takes the name `hub.pull_record_pull`, which that step's table needs.
 
@@ -564,6 +651,8 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
   It also has `local_ci` (null for every other kind) with `base_sha`, `ran_at`, `runner_version`, `private`, `omitted`, `passed`, `counts` by result and the `jobs` in order.
   `passed` is the hub's reading of the report's own check (`agent_cli.local_ci.evaluate`): every job passed with exit code 0 within its limit, or did not apply to an omitted change set.
   A report that says the repository is not private passes as not applicable, and one without jobs passes only when it omitted them.
+  A release record adds `release` (null for every other kind) with `type`, `outcome`, `findings` and `base`; the head's records of a pull request are then at most eight.
+  A visual review record also names `visual` (null for every other kind, absent from an older hub) with `base_sha`, `result`, `defects`, `files` (the number of baselines) and `digest`.
 - The counts of a pull request in an answer (`counts`) carry no field of agreement between a comment and a record; the field `counts.agreement` the first step served ends with the comparison (section "How a review is recorded").
 - A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
 - A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
@@ -604,6 +693,7 @@ Every switch stays off until the one activation turns them on together; no step 
   It reads the current text right before it writes and writes exactly that text with the line first (`put_first`) once; a request without a decision is tried again with a fresh read, a bounded number of times.
   Its one gap is accepted: an edit of a person between the read and the write is overwritten, and GitHub keeps the earlier text in the edit history of the description.
 - The other kinds of record follow the review, one kind at a time, each behind its own switch and all of them built before the activation.
+  The kinds `closing` and `notice` are built behind `pull_records_closing` and `pull_records_notice` and end their comments with `records_decide`, without a comparison (section "Closing and notice records").
 - All other repositories, after the activation: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
   That row holds its head and its task as the device names them in clear when a session of that task creates the pull request or pushes to it (the registrations of `github.create_pull_request` and `github.push`), never as a review names them, and the counts of open merge blockers and to-dos left.
@@ -613,7 +703,7 @@ Every switch stays off until the one activation turns them on together; no step 
   This step switches hard as well, with its one switch `pull_records_all_repositories`, and nothing compares a comment with a record.
   It ends the comments only of a repository whose workflows read no review comment; a repository whose workflows still read one stays wholly on comments, with no record stored, until the hub decides CI there.
 
-Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), `pull_page_link`, one per kind of record other than `review`, and `pull_records_all_repositories`.
+Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), `pull_page_link`, one per kind of record other than `review` (`pull_records_visual_review` for the kind `visual_review`, section "The visual review as a record"), and `pull_records_all_repositories`.
 No switch ends the comments of one repository.
 
 ### The one activation
@@ -630,7 +720,7 @@ The switches it turns on, each one line of `src/agent_hub/features.json`, in eve
 - `e93_agent_db_authority`, where it is still off, and `pull_decision_read`, because the page shows the stored decision first.
 - `ci_start_action`, because the comment command `/agent-ci run` ends with the comments.
 - `pull_page_link`, because the page is the one place of the records.
-- The switch of each other kind of record: `local_ci`, `visual_review`, `release`, `closing` and `notice`, each under the name its pull request gives it.
+- The switch of each other kind of record: `local_ci` (`pull_records_local_ci`), `visual_review` (`pull_records_visual_review`), `release` (`pull_records_release`), `closing` (`pull_records_closing`) and `notice` (`pull_records_notice`).
 
 `pull_records_all_repositories` is not part of it: it concerns repositories without a decision of the hub, and it switches later, hard as well (section "Order of the work").
 
@@ -834,7 +924,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
 - The coordinator's closing comment ([coordinator mode](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md)) is posted by the session or by the hub.
   At `src/agent_hub/coordinator/texts.py:272`, `src/agent_hub/coordinator/texts.py:515`, `src/agent_hub/coordinator/texts.py:279`, `src/agent_hub/coordinator/texts.py:547`, `src/agent_hub/coordinator/machine.py:1139` and `src/agent_hub/coordinator/writes.py:180`.
   Replaced by: the `closing` record of the hub.
-  Precondition: the start of the kind `closing`.
+  Precondition: the start of the kind `closing`, the switch `pull_records_closing`, with `records_decide` (section "Closing and notice records"); there the job names `RECORDED_CLOSING` of `src/agent_hub/coordinator/texts.py` and nobody posts the comment.
 - `src/agent_hub/dfx_app/provider.py:141` and `src/agent_hub/modes/catalog.py:113`: the hub's write path `pull.comment` and the description of the coordinator mode.
   Replaced by: nothing; the path ends once the review comment, the label `ci` and the closing comment of the hub have ended.
   Precondition: the start of the kind `closing` and the switch `records_decide`, both in the one activation.
@@ -847,10 +937,10 @@ Each kind is built behind its own switch, and every kind starts in the one activ
 - `src/agent_cli/a38_visual.py:452`, `src/agent_cli/a38_visual.py:519` and `src/agent_hub/automerge/rules/visual_copy.py:393`: the visual review of screenshot baselines is written as a comment and read by the guard and by auto-merge.
   Replaced by: the `visual_review` record.
   Precondition: the start of the kind `visual_review`.
-- `src/agent_hub/notices/pull.py:89` and `src/agent_hub/notices/pull.py:116`, with `src/agent_hub/openpulls/store.py:225`: a notice asks the session to close a pull request with a comment that says why, or to comment what it waits for beside the label `waits-for:<login>`.
+- `src/agent_hub/notices/pull.py:82` and `src/agent_hub/notices/pull.py:89`, with `src/agent_hub/openpulls/store.py:263`: a notice asks the session to close a pull request with a comment that says why, or to comment what it waits for beside the label `waits-for:<login>`.
   The guard of open pull requests leaves such a pull request alone; the label is a hold and stays.
-  Replaced by: a `notice` the session gives, with the reason in its sealed half.
-  Precondition: the start of the kind `notice`.
+  Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue` and `github.update_pull_request`).
+  Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` and `WAIT_RECORDED` instead.
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the ruleset of `main` requires.
   At `.github/workflows/platform-release-gate.yml:162`, `.github/workflows/platform-release-gate.yml:190`, `.github/workflows/platform-release-gate.yml:245` and `.github/workflows/platform-release-gate.yml:388`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
