@@ -253,7 +253,7 @@ Checked on 2026-12-22 against GitHub's page "Webhook events and payloads" (78 ev
 - Only an organization or repository webhook gets `package`, `projects_v2`, `projects_v2_item`, `projects_v2_status_update`, `repository_import` and `repository_vulnerability_alert`; the page also names an organization permission "Projects" for the three `projects_v2` events, which no App receives.
 - `marketplace_purchase` and `sponsorship` belong to a Marketplace listing and a sponsored account, which the platform has neither of.
 - Each permission above at read level, and Checks at write, which the App already holds (ADR-1759), is what plan section 7 of [github-request-inventory.md](../github-request-inventory.md) names; the organization permission "Webhooks" is part of open decision O-3 below and not of these steps.
-- Amended on 2026-12-23: decision O-3 is yes, so the organization permissions Members and Administration at read and Webhooks at write are part of step 3 (step 6).
+- Amended on 2026-12-23: decision O-3 is yes, so the organization permissions Members and Administration at read are part of step 3 (step 6); Webhooks at write follows only once KONZEPT E-62 names the exception from E-62 and KM-36 (step 8 of the order below).
 
 **The owner's steps, each with its check.**
 Take them in this order: an owner whose deliveries so far come only through the App keeps a live `owner` hook through the change, so the devices keep reading it as hooked (the feed names the owners of `owner` hooks only).
@@ -284,7 +284,7 @@ Amended on 2026-12-23: for the production hub as it stood on 2026-12-23, the ord
    An acceptance made while the App's webhook is still signed with an `owner` hook is refused with the reason `owner` and never stored, so its only check is at GitHub (step 8 of the order below).
 6. Decision O-3 of the plan (the organization permission "Webhooks", and who sends a redelivery): yes; the hub's own executor sends the redelivery.
    It is part of step 3, and its check is the comparison of the organization webhook's deliveries of package S1.
-   Amended on 2026-12-23: its organization permissions are Members and Administration at read and Webhooks at write; each organization's owner accepts them in step 5.
+   Amended on 2026-12-23: its organization permissions are Members and Administration at read, which each organization's owner accepts in step 5; Webhooks at write is set only once KONZEPT E-62 names the exception from E-62 and KM-36.
    The comparison of the organization webhook's deliveries needs the exception from E-62 and KM-36 for that access, which stays open until KONZEPT E-62 names it; until then it is not built, and after it comes with S1c, behind its switch.
 7. Open decision O-5 of the plan (the webhook of the reader App of ADR-1137): the owner's to decide; nothing of the platform presumes it.
    If decided yes, deactivate that webhook in the reader App's settings once steps 1 to 5 are done; check: no delivery of that hook's target arrives for an hour (the `X-GitHub-Hook-Installation-Target-ID` header of the stored deliveries).
@@ -373,11 +373,12 @@ It keeps the App's webhook on an `owner` hook; its only deadline is the one betw
   A pause of a week after the webhook is added: harmless.
   A pause between the CLI and GitHub: no delivery is lost (nothing is signed with the new secret yet), but the alarm above stays raised and the hook holds one of the 20 active places; retire it if the webhook is not added the same day.
 - **Step 7:** An account of a person has no organization webhook: nothing is done for it now, and its deliveries stay refused as today.
-- **Step 8:** The permissions of the plan's section 7 with decision O-3 (the App's owner, in the App's settings, after step 3a): the repository permissions Metadata, Pull requests, Issues, Contents, Commit statuses, Actions, Deployments and Administration at read, Checks at write as held, and the organization permissions Members and Administration at read and Webhooks at write.
+- **Step 8:** The permissions of the plan's section 7 with decision O-3 (the App's owner, in the App's settings, after step 3a): the repository permissions Metadata, Pull requests, Issues, Contents, Commit statuses, Actions, Deployments and Administration at read, Checks at write as held, and the organization permissions Members and Administration at read.
   Each organization's owner accepts them (Settings → GitHub Apps → the App → review the request); until an organization accepts, its installation keeps the permissions it has, and the App's webhook delivers for it what those cover.
   Check, at GitHub only: the App's page in each organization's settings no longer offers a request to review.
   The hub cannot check it: GitHub sends `installation` `new_permissions_accepted` once, when the organization accepts, and while the App's webhook is signed with an `owner` hook that delivery names no repository and no organization, so it speaks for its sender and is refused with the reason `owner`, counted and never stored (`deliveries.owner_of`, `routes._check`).
-  Webhooks at write is used by nothing while the exception from E-62 and KM-36 for the access to the organization webhook stays open, until KONZEPT E-62 names it; after it only S1c uses it, behind its own switch.
+  Webhooks at write is the credential of the exception from E-62 and KM-36 (ADR-1937 section 7, the E-94 row of key-model.md); it is set only after KONZEPT E-62 names that exception, in a step of its own with the same acceptance by each organization's owner.
+  Until then the App holds Members and Administration at read only, and nothing uses an organization webhook.
   Way back: lower the permissions in the App's settings again.
   A pause of a week, also with some organizations not yet accepting: harmless.
 - **Step 9:** The App's events (the App's owner, in the App's settings, at any time after step 3a).

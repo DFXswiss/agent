@@ -611,6 +611,7 @@ Permissions the App "DFX Agent" needs for the events, read level unless named:
 - Repository, at write: Checks, which the App already holds (ADR-1759), because `check_suite` `requested` and `rerequested` reach only an App with write access to Checks.
 - Organization: Members (for `member`, `organization`, `team`, `membership`), Administration (for organization rulesets), and Webhooks at write for the list and the redelivery of an organization webhook (decision O-3).
   Amended on 2026-12-23: decision O-3 is yes; the organization permissions are Members and Administration at read and Webhooks at write.
+  "Webhooks" at write is the credential of the exception from E-62 and KM-36, which stays open until KONZEPT E-62 names it; it is not set before then.
 - `installation` and `installation_repositories` need no permission and no subscription: they reach the App's webhook by themselves.
 - The exact permission per event is the one GitHub's page "Webhook events and payloads" names for it; the runbook of S2 lists them event by event and is checked against that page when it is written.
 - The list and the redelivery of the App's own webhook need no permission: they use the App's JWT, a use the operation catalogue of ADR-1759 gains with S1.
@@ -625,7 +626,7 @@ The steps only the owner can take at GitHub, each with its check:
 3. In every organization, create the webhook with all events, the hub's endpoint and the secret of `agent-platform github webhook create --owner <login>`.
    Check: a `ping` of that hook is stored, and the owner shows two healthy hooks.
 4. O-3 is decided yes, so it is part of step 1.
-   Its organization permissions are Members and Administration at read and Webhooks at write; the App's owner sets them in the App's settings (step 1), each organization's owner accepts them (step 2), and they are verified afterwards.
+   Its organization permissions are Members and Administration at read, which the App's owner sets in the App's settings (step 1) and each organization's owner accepts (step 2); Webhooks at write is the credential of the exception from E-62 and KM-36 and is set the same way only once KONZEPT E-62 names that exception.
    Check: the list of the organization hook's deliveries is compared, shown as `compared_through` of that hook.
 5. Decide O-5; if yes, deactivate the webhook of the reader App.
    Check: no delivery with that hook's target arrives for an hour.
@@ -753,6 +754,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement amended on 2026-12-22 (#2092): an `app` hook's delivery without a bound installation (or without one at all, like `github_app_authorization`) is counted with a reason of its own, `installation`, and the App webhook's `ping` is accepted by its `hook.app_id`.
   So `hub.github_delivery_count` can reach no refusal with the reason `owner` for an installed and bound owner, and `installation` counts what no public organization bound.
 - Amended on 2026-12-23: decision O-3 is yes (section 10), so the steps of section 7 include the organization permissions Members and Administration at read and Webhooks at write.
+  "Webhooks" at write is the credential of the exception from E-62 and KM-36, which stays open until KONZEPT E-62 names it; it is not set before then.
   Amended on 2026-12-23: the activation pull request #2185 is merged; the switch is `github_hook_kinds` in `src/agent_hub/features.json`, a running hub reports its value in `features` of `GET /v1/config`, and runbook section 2.4 says what waits for it.
 
 ### S3: the projector and the pull request part of the mirror
@@ -940,7 +942,7 @@ The other decisions stay open and keep their state "until decided".
   Reason: without it only the App's own webhook is proven complete, and the six organization-only events have no proof.
   The other choice: the organization webhook stays a second path without a proof, and its six events are never current.
   Decided: yes, as recommended; the App "DFX Agent" gets the permissions of section 7, among them the organization permissions Members and Administration at read and Webhooks at write, and the hub's own executor sends the redelivery.
-  O-3 is decided for the permissions of the App; the exception from E-62 and KM-36 for the access to the organization webhook is not granted by that and stays open until KONZEPT E-62 names it, and until then nothing that needs it is built.
+  O-3 is decided for the permissions of the App; the exception from E-62 and KM-36 which the permission "Webhooks" at write is (ADR-1937 section 7) is not granted by that and stays open until KONZEPT E-62 names it, and until then nothing that needs it is built; the App gets that permission only once KONZEPT E-62 names it.
   ADR-1759, ADR-1937 and `key-model.md` carry dated lines of it; the App's owner sets the permissions in the App's settings, each organization's owner accepts them, and they are verified afterwards (section 7, step 4).
 - **O-4, the direct read of a session as the fallback.**
   Recommended: keep it until the comparison of S9 passed, then end it, as E-93 point 3 asks.
