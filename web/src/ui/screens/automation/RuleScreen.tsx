@@ -4,7 +4,7 @@
 // it acts with - and the first ten of its runs on the tasks of one workgroup the reader reads, with the full list of
 // those runs `/o/:org/settings/automation/rules/:rule/runs?workgroup=<wg>` (calm pages C3 and C4). A member reads. An
 // admin of the organization renames the rule or changes its description, switches it off or on and archives it; an
-// archived rule is read only. Changing what a rule does is left to the agent tool until the editor of WM-15b.
+// archived rule is read only. Changing what a rule does is left to the agent tool until the editor of WM-15c.
 //
 // Every read of the page is the hub's at this visit (`GET /v1/orgs/{org}/rules/{rule}`, the runs) and the names to the
 // start. A write is followed by a read of the page, and the actions - the name too - wait for that read (`held`); an

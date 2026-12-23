@@ -5606,6 +5606,8 @@ a condition `web/src/core/work/rule-text.ts`.
   The organization's page shows how many rules are switched on and off and the first ten that are not archived, the
   switched-on ones first, each newest first as the hub sends them; a topic's view shows the rules of the topic and those
   of the whole organization, which act on its tasks too.
+  The figures and whether the live rules reached their bound are the hub's answer for the list's scope (`figures`,
+  `full`, #2323); where the hub names none, no figure and no bound is shown, and the page counts nothing itself.
   A row is the rule's sealed name (`rule.profile`), "Rule without a name" or "Name not readable here", as the link to the
   rule's page, with what it applies to and its state.
   "Show all {n}" leads to the full list, which also lists the archived rules, page by page ("Load more"), with a search
@@ -5614,7 +5616,8 @@ a condition `web/src/core/work/rule-text.ts`.
   The rule's name and description; what it applies to (the whole organization or a topic by its name), its state, its
   trigger, its condition and its actions, each in whole sentences (`words.ts`): a person by the name the directory gives,
   a topic, a status or a resolution by its sealed name, and a name not known here in words of its own, never an ID; a
-  number and a day an action sets as the reader's language writes them (`Intl`, the day as the UTC day it is).
+  number and a day an action sets as the reader's language writes them (`Intl`, the day as the UTC day it is), and an
+  estimate in its hours, minutes and seconds that are not zero ("1 h 1 min 1 s", "0 min" for none).
   The condition is the actor ("only when a person caused the change", "no person", or one person) and the query the task
   must match, written as text of the query language (`conditionText`), an ID by its name or "(not known here)"; the text
   is shown, never sent.
@@ -5632,7 +5635,9 @@ a condition `web/src/core/work/rule-text.ts`.
   sealed `rule.profile`, `{name, description?}`); a rule stored whose name failed stays stored, the dialog says so and
   "Save rule" sends the name again, and closing it reads the page again.
   A name has 1 to 100 code points on one line and a description at most 2,000, as the contract counts them.
-  On the rule's page: "Name and description" changes the sealed profile (a newest event this browser cannot open is
+  On the rule's page the actions are the shared action group (C13): the switch beside its menu "More actions of the
+  rule", "Name and description" in the menu and "Archive" in its destructive group.
+  "Name and description" changes the sealed profile (a newest event this browser cannot open is
   refused in words, never replaced); "Switch off" and "Switch on" read the rule right before the write and send it whole
   with only the switch changed, and say in words when it was archived meanwhile or already is as asked; "Archive" asks
   first and archives (`POST …/archive`); an archived rule is read only.
@@ -5644,7 +5649,7 @@ a condition `web/src/core/work/rule-text.ts`.
   The hub checks every person a rule names as an active member on every save, the switch's too: a rule that names a
   person who left the organization cannot be switched here, and the page says so in words with what an admin can do
   (archive the rule, or change it with the agent tool).
-  What a rule does is not changed here yet: the editor of a trigger, a condition and actions follows in WM-15b, and until
+  What a rule does is not changed here yet: the editor of a trigger, a condition and actions follows in WM-15c, and until
   then the agent tool changes it.
   A member reads every page and is told that only an admin adds, changes and archives rules.
 - **The reads.**
@@ -5654,11 +5659,11 @@ a condition `web/src/core/work/rule-text.ts`.
   read to the start, at every visit and after every write; a failed read is said by the calm read state with "Reload",
   a failed re-read above what the earlier read showed.
   Every read is checked against the request it answers: a later page of rules or runs that answers after the list was
-  read again, or after another workgroup was chosen, is dropped.
+  read again, or after another workgroup was chosen, is dropped, and coming back to a workgroup reads its runs afresh.
 - **Focus and announcements.**
   As on the pages of §12.1c: what an action did is said in a line above the facts, which takes the focus only where the
-  focus fell to the page's body until the read after the action answered; the switch and the archive wait from their
-  write until that read.
+  focus fell to the page's body until the read after the action answered; every action of the rule, its name too, waits
+  from a write until that read, and an open dialog closes when the rule is held or no longer editable.
 - **The switch** (invariants 10 and 11).
   Off, and on a hub from before it, no page or view is offered, their addresses are the not-found page and nothing of
   them is read; a reader whose verified log gives no right on the organization's scope is told that the configuration

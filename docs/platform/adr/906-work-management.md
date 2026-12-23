@@ -3284,10 +3284,10 @@ of work management").
   reader reads.
   The parts are `web/src/ui/screens/automation/`, `web/src/core/work/automation.ts` and `web/src/core/work/rule-text.ts`.
   No hub route, table, migration, event kind, command or statement is added or changed here (the runs of a rule need
-  #2285, point 6), and the browser newly calls the routes of WM-14 `GET /v1/orgs/{org}/rules`, `GET`, `PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`,
+  #2285, point 6, and the figures of a list #2323, point 7), and the browser newly calls the routes of WM-14 `GET /v1/orgs/{org}/rules`, `GET`, `PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`,
   `GET /v1/orgs/{org}/rule-catalog` and `GET …/rules/{rule}/runs`, and writes the sealed `rule.profile` through
   `POST /v1/events` (agent-parity.md, row `automation-rules`; the row `automation-task` stays WM-15b's).
-- *What WM-15 still holds* (from the same package row, WM-15b, behind the switch):
+- *What WM-15 still holds* (from the same package row, WM-15b and WM-15c, behind the switch):
   the editor of a rule's trigger, condition (as a query of section 6, edited with the query field of WM-11) and actions,
   with the people, statuses, topics and fields they name; the runs of the rules and the offer to start an agent on the
   task page, with "Start an agent" and "Dismiss"; and the sentences and the preference entries of the notification kinds
@@ -3317,13 +3317,13 @@ of work management").
   2. **A new rule is one of the ready rules.**
      The dialog offers the catalog's templates (section 8: all sub-tasks done moves the parent to done, a merged pull
      request moves its task to done, a task in progress without an agent gets the offer), for the whole organization on
-     its page and for the topic on a topic's view; a rule of another shape is the editor's of WM-15b.
+     its page and for the topic on a topic's view; a rule of another shape is the editor's of WM-15c.
      The rule is stored under an ID the client chose once and its name after it, as the agent tool writes them, so a
      repeated save after a lost answer is the same rule, and a rule whose name failed stays and is named again.
   3. **A condition is shown as text of the query language** (`conditionText`): the hub's `query_node` with its fields, the
      operators in capitals and the values as bare words or quoted, an ID by the name the reader knows (a topic, a person,
      a workflow status, a resolution, an own type) or "(not known here)", never an ID (rule E-19).
-     The text is shown only; the editor of WM-15b parses what a person types.
+     The text is shown only; the editor of WM-15c parses what a person types.
   4. **The runs of one workgroup at a time.**
      The hub lists a rule's runs per workgroup the caller reads (invariant 2); the page reads the reader's first
      workgroup, offers the others as a choice kept in the address, and its full list reads page by page.
@@ -3339,6 +3339,15 @@ of work management").
      one-element array and orders by the columns of `automation_run_rule`, the same rows in the same order.
      #2285 is merged first; without it the runs request of the rule page takes about 200 ms for a workgroup whose runs
      are old.
+  7. **The figures of a list are the hub's** (invariant 7).
+     The list of rules shows how many rules of its scope are switched on, off and archived, and says the bound of live
+     rules, only as the hub answers them (`figures` and `full` of `GET /v1/orgs/{org}/rules`); where the hub names no
+     figure, none is shown.
+     The hub's answer is a pull request of its own (#2323, hub-call inventory `M-PR2323`), merged first; until then the
+     page shows no figure and no bound.
+  8. **A rule's actions are the shared action group** (C13): the switch beside its menu, the name and description in
+     the menu, the archive in its destructive group, with its confirmation; every action, the name too, waits for a
+     write and its re-read, and an open dialog closes when the rule is held or no longer editable.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
   nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
