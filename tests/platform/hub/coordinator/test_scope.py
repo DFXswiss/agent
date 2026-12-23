@@ -18,6 +18,7 @@ from agent_hub.coordinator import carry, machine, scope, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, Switches
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.records import store as records_store
 from tests.platform.hub.coordinator.test_carry import (
     BASE,
     CUT,
@@ -33,7 +34,7 @@ from tests.platform.hub.coordinator.test_carry import (
     key,
     ok,
 )
-from tests.platform.hub.coordinator.test_coordinator import HEAD, REPO, _session, _state, _sweep
+from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, REPO, _session, _state, _sweep
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.test_github_app import NOW, GitHub
 
@@ -184,6 +185,45 @@ def test_a_later_head_is_due_with_its_reviewed_head_and_findings(ops: Ops) -> No
     _reviewed(ops, repo, 1, "no_defect", comment=305, head=HEAD, at=now, author="dev-four")
     with ops.hub.pool.connection() as connection:
         assert scope.due(connection) == ([], store.FIRST)  # a Review 1 comment of the head
+
+
+def test_the_findings_are_review_comments_only(ops: Ops) -> None:
+    """A review row whose source is a review record (pull request records: `record_id`, no comment ID) is no finding of
+    the scope: the findings name comment IDs only, so such a row is left out instead of breaking the read."""
+    _task, _session_id, repo, now = _observed(ops)
+    earlier = now - timedelta(hours=1)
+    _reviewed(ops, repo, 2, "defects", comment=303, head="d" * 40, at=earlier + timedelta(minutes=5), author="dev-x")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        record = records_store.insert_record(
+            connection,
+            records_store.NewRecord(
+                org=UUID(str(ops.desk.org)),
+                wg=UUID(str(ops.desk.wg)),
+                repo=UUID(repo),
+                number=NUMBER,
+                kind="notice",
+                head="f" * 40,
+                session=None,
+                task=None,
+                at=now,
+            ),
+        ).record
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, record_id, run, head_sha, result,"
+        " defects, author, at, read_at) VALUES (%s, %s, %s, %s, NULL, %s, 2, %s, 'defects', 1, 'record', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        record.id,
+        "f" * 40,
+        now,
+        now,
+    )
+    with ops.hub.pool.connection() as connection:
+        assert scope.findings(connection, UUID(repo), NUMBER, HEAD, earlier) == (303,)
+        [item], _after = scope.due(connection)
+    assert item.findings == (303,)
 
 
 def test_a_first_head_is_not_due(ops: Ops) -> None:

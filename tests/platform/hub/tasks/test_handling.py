@@ -23,7 +23,12 @@ from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.sessions.test_device_state import org_desk, state
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 
-FABLE, OPUS = "claude-fable-5-2", "claude-opus-5-5"
+FABLE, OPUS = "claude-fable-5-2", "claude-opus-5-6"
+"""DFX's orchestrator model and its executor and single-session model (`handling.settings.DEFAULTS`; the 5.6 Opus model
+by the amendment to decisions/CLI-355.md decision 9)."""
+FORMER_OPUS = "claude-opus-5-5"
+"""The executor and single-session model of DFX's setting before that amendment: a row that names it is an
+organization's own choice and stays."""
 DEFAULTS = {"orchestrator_model": FABLE, "executor_model": OPUS, "session_model": OPUS, "default_handling": "session"}
 NO_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
 ANALYSIS = '{"scope": "wg", "since": "2026-11-14T12:00:00.123Z", "until": "2026-11-21T12:00:00.123Z"}'
@@ -388,6 +393,20 @@ def test_a_change_of_the_role_brings_its_model_unless_a_person_chose_one(desk: D
     desk.execute("UPDATE hub.device SET features = '{}'")
     assert _put(writer, body["task_id"], "session").status_code == 200
     assert _stored(desk, body["task_id"]) == ("session", OPUS)
+
+
+def test_an_organization_that_stored_the_former_default_keeps_it(desk: Desk) -> None:
+    """The amendment to CLI-355 decision 9: the 5.6 Opus model is the role model only where DFX's setting applies (no
+    row); an organization whose row names the 5.5 model chose it, so its new tasks keep it, and a task stored with a
+    role model keeps that one when the default changes."""
+    _announce(desk)
+    _response, before = _create(desk)
+    assert _stored(desk, before["task_id"]) == ("session", OPUS)  # no row: DFX's setting
+    former = {**DEFAULTS, "executor_model": FORMER_OPUS, "session_model": FORMER_OPUS}
+    assert _setting(desk, desk.scene.admin, former).json()["settings"] == former
+    _response, body = _create(desk)
+    assert _stored(desk, body["task_id"]) == ("session", FORMER_OPUS)
+    assert _stored(desk, before["task_id"]) == ("session", OPUS)
 
 
 def test_a_task_that_had_an_agent_never_becomes_a_to_do_again(desk: Desk) -> None:

@@ -154,6 +154,25 @@ A record has two halves.
   The reviewing subagent records its own result, and the step in which its parent copies the text into a comment ends.
 - The question "is there a Review 1 at the newest commit" is the read of one row of `hub.core_pull` by its key: `review1_on_head`.
 
+How the first step decides the details (`agent_hub.operations.review_records`, check H3f of the registration):
+
+- The session names its review's facts in the optional parameter `record` of `review.verdict`; its runner names them in clear as `review_record` beside the sealed parameters, only toward a hub that takes them, and a hub before it gets the registration it always got.
+- "The session may review this pull request" means: the session's task has a link of it in `hub.core_pull_task`, in any role, as the hub ties every task that worked on, read or reviewed it.
+  The repository must be a listed, coordinated core repository of the task's organization; otherwise the review stays a comment (`not_core`).
+- Where the hub keeps no row of the pull request - a repository that is no listed core repository (`not_core`) or a pull request it has not read yet (`not_kept`) - it has nowhere to store a record, as before this step: the verdict is accepted as without the facts, no record is stored, and the answer and the verdict's result name the reason, so the session knows that its review stays a comment.
+- A refusal is about the facts the session named: `rejected` with `params_invalid` and its reason, besides the reasons of the section "Shapes", `review_facts`, `finding`, `stale_head` and `not_reviewer`, so the session corrects them.
+  The form allows 100 findings, so the hub refuses more than 50 with its own reason instead of a malformed registration.
+- The same verdict given again under a new operation ID (the runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first: the hub decides the record after the dedupe slot, so it never answers `review_recorded` for it.
+- The decision keeps what the record check decided (the detail `review_record` of the decision's audit row), and a repetition of the registration answers exactly that: a reason only where the record check decided it, never one derived anew from later facts.
+- The record writes no row of `hub.core_review` and no review column of `hub.core_pull`, whatever the switch `records_decide` says: the review comment alone keeps writing them, and a row from the record beside the comment's would count the review twice.
+  An accepted record writes only `hub.pull_record`, `hub.pull_finding`, the counts and the agreement counters.
+  Every read that names review comments reads only rows with a comment ID (`reviews` of the pull request's answer, the findings of the coordinator's Review 1 scope), so a row with a record as its source is never taken for a comment.
+  The step in which the record decides is a change of its own (DFXswiss/agent#2296); `agent_hub.operations.review_records.record` names the place where it is called.
+- The parsed comment and the record of the same head and run are compared where the second of the two arrives: in the registration when the reader already keeps the comment, in the reader when the comment is new to the hub.
+  The comment agrees when it is valid, its defects are the record's merge blockers and to-dos (a hint is no defect), and a Review 2 comment names a model that is the model of every lane; a Review 2 comment whose model the reader could not read agrees with no record.
+  The two counters `record_agreed` and `record_differed` of `hub.core_pull` hold the result; the Agent API serves them as `counts.agreement`.
+- The to-do a finding finds not done (`reopens`) is carried in the registration but not stored by this step: opening and reopening to-dos from findings is the step of the switch `task_todos`, which passes them to `agent_hub.records.store.insert_record` at the place `agent_hub.operations.review_records.record` names.
+
 ### What follows a record instead of a comment
 
 - The review facts come from the records: the record of a review writes its row of `hub.core_review` (no comment, the pull request's author) and the review columns of `hub.core_pull` with their change rows, in the transaction that stores it; the reader parses no review comment into them any more.
@@ -314,6 +333,14 @@ The details this concept left open, decided in its sense when the list was built
 - Each of these reads the kept count of the task row, never the rows of the list.
 - No migration: the tables, the kept count and their checks exist.
 - The to-dos a pull request left are listed in the agent tool without their texts, since they belong to tasks of several workgroups; the list of a task opens them.
+- A to-do is done only by a pull request of its own task at the head the hub knows: the row of `hub.core_pull` names the task as its responsible task (kept from `hub.core_pull_task`), and the head is that row's `head_sha`.
+  Another pull request is not found (`pull`); another head is refused (`head`: a conflict for a person, `params_invalid` for a session), also a newer head the hub has not read yet, until it has read the push.
+- A person's add, done and drop take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
+- A repetition reads the list only while the switch is on, refuses a clear field its type cannot have (`params_invalid`, `/task_todo`), and carries the first registration's field unchanged.
+  Its digest is kept in the detail of the operation's audit row `operation.accepted` (`task_todo`), the place where the hub already keeps what a repetition is checked against, so no table is added; another field is `id_conflict`.
+  The work runs before that audit row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
+  The same field answers the to-do as it stands now when its work was done (also when the to-do was opened again since), else the refusal the facts give now; when they hold now, the work was refused for facts that changed since, and the answer is `params_invalid` with `first_refused`: the to-do stays open, and a new operation does it.
+- The list of a task and its writes are for members of the organization: support under a workgroup release finds no list (not found), and the read leaves no first access.
 
 ### What a review does with the list
 
@@ -395,7 +422,7 @@ Clear columns only; every text is a sealed event.
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | also: the stored decision, the counts, the review record of each run at the head, the newest record of each other kind | two rows by key, then at most seven rows, each the first of an index range named above |
 | `GET …/pulls/{owner}/{name}/{number}/records` | the records, newest first, 50 per page; outside the core repositories also its row of `hub.pull_record_pull` | the repository's organization by key, then one index range, and one row by key |
 | `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | the repository's organization by key, then one index range |
-| `GET …/records/{record}/findings` | the findings of one record, at most 50 | the record's organization by key, then one index range |
+| `GET /v1/orgs/{org}/records/{record}/findings` | the record and its findings, at most 50 | one row by key, the record's organization by key, then one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | the task's organization by key, then one index range |
 
 - The indexes of these ranges do not name the organization, so each read first compares the organization of the row that owns the range, read by key, and reads no range of another organization: that read answers nothing after one row by key.
@@ -406,6 +433,9 @@ Clear columns only; every text is a sealed event.
 - The route of the first row serves listed core repositories only (`contracts/api/pull.request.json`).
   From the last step on, the page of a pull request outside them reads its head and counts from its row of `hub.pull_record_pull` by key, returned with the first page of `…/records`, and its records, findings and to-dos through the other calls of this table: each call is one row by key and at most one index range; such a pull request has no stored decision.
 - The texts come through the events of the workgroup, which the browser already reads and opens.
+- The first step (records in addition, switch `pull_records`) serves the counts and the records at the head in the first row's answer (`counts`, `head_records`), the records of a pull request (`before` is the exact time, with microseconds, and the ID of the last record of the page before) and the findings of a record; the stored decision stays unserved until ADR-1869's change.
+  The records and merge blockers it serves are those of the head the same answer names, the head the route's own read returned, so a count of an older head is never shown and a push between the two reads never mixes two heads.
+  Every route is for members only, also for a public repository, and answers as an unknown route while the switch is off.
 
 ### Why every call stays within 100 ms
 
@@ -430,9 +460,32 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Then the earlier heads, folded, newest first, a page at a time.
 - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
 
+What the web client decides for the page and for the list of a task (behind `pull_records` and `task_todos`, [web specification](spec/06-web.md) sections 5.2b and 5.6b); the shapes of the answers are those of the routes' contracts:
+
+- The summary of a review record is opened from the sealed parameters of the `review.verdict` that gave it: the browser reads the `operation.params` events of the reviewing session from the workgroup's events and takes the one whose body names the record's repository, number, head and run.
+  The record names no operation, so an accepted verdict cannot be told from a refused one of the same session, head and run.
+  So the page reads the session's events to their start, whatever the store already holds, and opens the text only when they hold exactly one candidate; a walk that hit its bound or failed opens none.
+  An `operation_id` of the verdict in the record's answer would close this; the contract of the records does not carry it yet.
+- A finding is shown by its position, class, harm and to-do, because the sealed parameters hold no words of a finding.
+- The text of a to-do is read as "How the to-do list is built" names it: a person's to-do the event `task.todo` of the task's workgroup whose `ref` is the to-do, a session's the `operation.params` of its `task.todo_add`.
+  Only the writer that created the to-do counts: the author of the `task.todo` is the to-do's `created_by`, the `task.todo_add` is one of the to-do's session; of that writer's events the earliest counts, and when they carry different words the to-do has no text.
+  A session's to-do is named by the operation ID of its `task.todo_add`, so the event found is its text; a person's to-do names no event, so its text opens only after the walk read the task's events to their start.
+- A person who adds one in the web client seals the text, stores it through the event routes and then adds the to-do under the same ID.
+- The list shows the hub's count of open to-dos of the task, never a count of the rows it loaded.
+- The task's list is the canonical view: its card shows the first ten, and its full list is the sub-page `/o/:org/t/:task/todos`; the page of a pull request shows the same compact list of each linked task with the to-dos that pull request left marked.
+- A page read that a write ended during is read again before it is applied, so neither the count nor an added to-do is lost.
+- The stored decision is offered anew when its verdict, blockers or time of assessment change, also without a new head or record.
+- A text read walks back at most three pages of the workgroup's events and stops early only once every wanted text has an authoritative reference and is held; a text not found says that it cannot be opened here, and a record's text not found is not looked for again during the sign-in.
+  The browser's event store is bounded and evicts its oldest events first, so the walk keeps every event of its pages as it was read and decides from those; an event evicted before the walk took it leaves the walk incomplete, and nothing is opened that needs it.
+  An event the browser could not open (its key not held yet, or not verifiable) whose clear header matches a candidate - for a review record an `operation.params` of its session and task, for a person's to-do a `task.todo` of its task, to-do and creator - makes that text uncertain: it stays unopened and is looked for again, because the event may open later.
+  A session's to-do keeps its operation reference and opens with the event that operation names.
+- The stored decision is shown only while its `on_head` is true.
+- The page marks the to-dos a pull request left by their pull request of origin, so it needs no read of `…/pulls/{owner}/{name}/{number}/todos`.
+- The earlier heads show the records by their clear facts and hold at most 200 records; older ones stay at the hub.
+
 ## Shapes
 
-The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); no route and no operation uses them yet.
+The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record and its reads of the first step use them behind `pull_records`, and no other route or operation does yet.
 These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
 The built tables name a repository by its row of `hub.core_repo`, so they hold the core repositories only; the last step of the work changes that, and no index of them takes the name `hub.pull_record_pull`, which that step's table needs.
 

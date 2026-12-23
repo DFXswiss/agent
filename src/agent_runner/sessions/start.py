@@ -69,7 +69,13 @@ from psycopg_pool import PoolTimeout
 from agent_runner import decisions
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
-from agent_runner.guestlink.errors import GuestError, GuestProtocolError, GuestRefused, GuestUnreachable
+from agent_runner.guestlink.errors import (
+    GuestError,
+    GuestProtocolError,
+    GuestRefused,
+    GuestUnreachable,
+    credential_not_taken,
+)
 from agent_runner.model import access, ordered, provision, relay, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
@@ -156,32 +162,98 @@ DEFAULT_MODEL_VARIABLES = (
 """The hub's decision and the first program's variable it fills: a naming of the program's interface, no choice."""
 
 
+MODEL_GUEST_CHANGES = "model_guest_changes"
+"""The hub's decision that names, per model, the guest change a VM's golden must hold for the first program to know
+the model (`agent_hub.models.decisions`, decisions/CLI-355.md decision 9, amendment of 2026-12-23)."""
+
+
+def _first_on_credential(desired: Desired, choice: selection.Choice) -> bool:
+    """A session of the first program on `subscription` or `api_key` access: the sessions that take the hub's default
+    models and its rule of `MODEL_GUEST_CHANGES`."""
+    first = desired.program is None and provision.family_of(desired.agent_program) == provision.CLAUDE
+    return first and choice.access in DEFAULT_MODEL_ACCESS
+
+
+def _hub_value(name: str, what: str) -> Any:
+    """The hub's decision `name`; without it the start fails `agent_start_failed` with `decision_missing` in its
+    details, never with a value of the device's own (ADR-820 section 4), at the step `model`, which never counts
+    against a restored checkpoint (`failure.model_step`)."""
+    try:
+        return decisions.require(name)
+    except decisions.DecisionMissing as missing:
+        cause = f"The hub named no {what} (decision_missing {missing.field})."
+        details = {"step": failure.MODEL_STEP, "decision_missing": missing.field, "cause": cause}
+        raise StartFailed(UNEXPECTED, details) from None
+
+
+def _unknown_model(model: str, change: str) -> StartFailed:
+    """The visible failure of a start whose model the agent program of the VM's golden does not know, with the
+    details of `failure.model_details` (each text within the contract's bound)."""
+    return StartFailed(UNEXPECTED, failure.model_details(model, change))
+
+
+def unknown_model(exc: StartFailed) -> bool:
+    """`exc` is the failure of `known_model` for a required model the VM's golden does not know: a start set up again
+    on another VM of the same golden cannot help it, so `Starter.restart` raises it like `FINAL_REASONS` and the
+    session ends with it and its details, never as a retry (decisions/CLI-355.md decision 9, amendment)."""
+    return exc.details is not None and failure.MODEL_GUEST_CHANGE in exc.details
+
+
+async def known_model(env: Any, desired: Desired, choice: selection.Choice, vm_id: str | None) -> selection.Choice:
+    """`choice` as the guest of `vm_id` may run it (decisions/CLI-355.md decision 9, amendment of 2026-12-23): for a
+    session of the first program on `subscription` or `api_key` access, the hub names per model the guest change the
+    VM's golden must hold for the program to know the model (`MODEL_GUEST_CHANGES`); the runner applies that rule to
+    the VM it starts or resumes on, which only the runner knows. A model the guest knows, and every model the rule
+    names no change for, stays as it is. A model the guest does not know is never passed to it by ID: a required model
+    (`Desired.model_required` - a person's choice, a `subagent.request` model, a binding, ADR-641 section 2, ADR-791)
+    fails the start visibly (`agent_start_failed`, details `model_guest_change`), never replaced. A role model or the
+    executor model (ADR-1012 section 4) is such a binding here: the hub binds a session with its first order that names
+    an access for a runner that announces `model.access_order`, as this one does. Only a model that still arrives as an
+    unbound preference is left out - the session starts without `--model`, as `selection.choose_model` leaves out a
+    preferred model the catalog lacks - logged `model_guest_unsupported`; a hub of this change sends this runner none,
+    so the branch is a guard. Without the hub's rule such a start fails (`decision_missing model_guest_changes`).
+    Called after the access is resolved and before the session record names its model, by every start, start set up
+    again and resume."""
+    if not _first_on_credential(desired, choice):
+        return choice
+    needed: Mapping[str, str] = _hub_value(MODEL_GUEST_CHANGES, "guest changes of the models")
+    model = choice.model_id
+    change = None if model is None else needed.get(model)
+    if model is None or change is None or await guest_features.holds_change(env.db, vm_id, change):
+        return choice
+    if desired.model_required:
+        raise _unknown_model(model, change)
+    env.line(f"model_guest_unsupported session_id={desired.session_id} vm_id={vm_id} model_id={model} change={change}")
+    return replace(choice, model_id=None)
+
+
 async def model_body(env: Any, desired: Desired, choice: selection.Choice, vm_id: str | None) -> dict[str, Any]:
     """`model` of the guest start or resume of `desired` on the VM `vm_id`: the access, model and model environment of
-    `choice`, and for a session of the first program on `subscription` or `api_key` access the models the hub decided
-    for the program's own Opus and Sonnet choice (`decisions.default_models`, decisions/CLI-355.md decision 9), passed
-    unchanged - for every such session, a chosen model by ID or none. The device holds no model of its own for them:
-    without the hub's values the start fails `agent_start_failed` with `decision_missing` in its details, never with a
-    default, whatever the guest of the VM - the decision is required first. Only then a guest without the change
-    `CLI-355-default-models` (`DEFAULT_MODELS`, a VM of an older golden) gets none and is logged
-    `default_models_unsupported`: its contract refuses them, and its program is the older pin."""
+    `choice` (`known_model` applied first), and for a session of the first program on `subscription` or `api_key`
+    access the models the hub decided for the program's own Opus and Sonnet choice (`decisions.default_models`,
+    decisions/CLI-355.md decision 9), passed unchanged - for every such session, a chosen model by ID or none. The
+    device holds no model of its own for them: without the hub's values, or without its rule of `MODEL_GUEST_CHANGES`,
+    the start fails `agent_start_failed` with `decision_missing` in its details, never with a default, whatever the
+    guest of the VM - the decisions are required first. Only then a guest without the change `CLI-355-default-models`
+    (`DEFAULT_MODELS`, a VM of an older golden) gets none and is logged `default_models_unsupported`: its contract
+    refuses them, and its program is the older pin, which picks its own default. A guest that takes them gets them only
+    when it knows both models by the hub's rule; a default model it does not know fails the start visibly (the two
+    variables count only together, decision 9)."""
     body: dict[str, Any] = {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)}
-    first = desired.program is None and provision.family_of(desired.agent_program) == provision.CLAUDE
-    if not first or choice.access not in DEFAULT_MODEL_ACCESS:
+    if not _first_on_credential(desired, choice):
         return body
-    # the hub's decision first, for every guest: without it the start fails visibly, also on a VM of an older golden
+    # the hub's decisions first, for every guest: without them the start fails visibly, also on a VM of an older golden
     values: dict[str, Any] = {}
     for name, variable in DEFAULT_MODEL_VARIABLES:
-        try:
-            values[variable] = decisions.require(name)
-        except decisions.DecisionMissing as missing:
-            cause = f"The hub named no default models of the agent program (decision_missing {missing.field})."
-            raise StartFailed(
-                UNEXPECTED, {"step": "model", "decision_missing": missing.field, "cause": cause}
-            ) from None
+        values[variable] = _hub_value(name, "default models of the agent program")
+    needed: Mapping[str, str] = _hub_value(MODEL_GUEST_CHANGES, "guest changes of the models")
     if not await guest_features.current_guest(env.db, vm_id, DEFAULT_MODELS):
         env.line(f"default_models_unsupported session_id={desired.session_id} vm_id={vm_id}")
         return body
+    for model in values.values():
+        change = needed.get(model)
+        if change is not None and not await guest_features.holds_change(env.db, vm_id, change):
+            raise _unknown_model(model, change)
     body["env"].update(values)
     return body
 
@@ -408,6 +480,8 @@ class Starter:
             self.observe(sid, "vm_ready")
             env.watch(row)
             choice, credential = await self._model(desired)
+            # the model as the guest of this VM may run it (the hub's rule, decisions/CLI-355.md decision 9)
+            choice = await known_model(env, desired, choice, row.id)
             await self._set(sid, model_access=choice.access, model_id=choice.model_id)
             self.observe(sid, "model")
             request = await self._request(desired, choice)
@@ -431,9 +505,9 @@ class Starter:
         another VM than its parent (ADR-364 addendum 1; its request is completed by the subagent area as at its start).
         False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
         task's own), no other VM, or a failed step. A step that fails for a reason a new attempt cannot help
-        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5) raises its `StartFailed`, so the caller
-        ends the session with that reason instead of a retry; so does a claim of an access outside the permitted
-        provider families the hub did
+        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5; and a required model the new VM's golden
+        does not know, `unknown_model`) raises its `StartFailed`, so the caller ends the session with that reason and
+        its details instead of a retry; so does a claim of an access outside the permitted provider families the hub did
         not answer (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable` (`_final`)."""
         env = self.env
         sid, old = session.id, session.vm_id
@@ -461,6 +535,7 @@ class Starter:
                 await self._check_guest(guest, desired)
                 env.watch(row)
                 choice, credential = await self._model(desired)
+                choice = await known_model(env, desired, choice, row.id)  # for the guest of the new VM
                 # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists,
                 # as a first start does, so the next transition names the access the session runs on
                 await self._set(sid, model_access=choice.access, model_id=choice.model_id)
@@ -470,7 +545,7 @@ class Starter:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason == access.CLAIM_UNANSWERED:
                 raise _final(exc) from exc
-            if exc.reason in FINAL_REASONS:
+            if exc.reason in FINAL_REASONS or unknown_model(exc):
                 raise
             return False
         except RunnerError as exc:
@@ -705,15 +780,29 @@ class Starter:
                 credential = await relay.ready(self.env, session_id, credential, reported)
             except relay.NoGrant:
                 raise StartFailed(access.UNAVAILABLE) from None
+        # the stamp `model.ordered._resolved` stored: only a withdrawal drops it (`model.gateways._withdraw`), which
+        # never reaches a start (`on_purge` skips the sessions whose start runs), and a resume delivers only under the
+        # session's lock while its session was not withdrawn (`prompts.resume.Resumer._withdrawn`)
+        stamp = access.provisions(self.env.context).stamps.get(session_id)
+        holder = None if stamp is None else access.holder_of(stamp)
+        # the write-ahead of every delivery (`access.before_delivery`, as `model.gateways._deliver`): the holder the
+        # session's row keeps is true whatever the outcome - also when the guest takes it and the daemon stops before
+        # its record, or the record fails; a renewal whose stamp a restart lost compares with it
+        # (`model.gateways._same_holder_kept`)
+        before = None if holder is None else await access.before_delivery(self.env, session_id, holder)
         try:
             answer = await guest.put_credential(session_id, credential)
         except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
         except GuestError as error:
+            if holder is not None and credential_not_taken(error):
+                await access.after_refusal(self.env, session_id, before, holder)
             raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
         if "relay" in credential and not await relay.answered(self.env, session_id, answer):
             # the guest's control process started again between the answer and the provisioning: a new key, a new grant
             raise StartFailed(access.UNAVAILABLE)
+        assert holder is not None
+        await access.keep_held(self.env, session_id, holder)
 
     async def _stop_guest(self, session_id: str) -> None:
         with contextlib.suppress(Exception):
