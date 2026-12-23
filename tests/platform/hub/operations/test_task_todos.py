@@ -49,7 +49,8 @@ def _open(ops: Ops, task: str) -> int:
 
 
 def _repo(ops: Ops) -> str:
-    """A listed core repository of the scene's organization with an open pull request `NUMBER` at `HEAD`."""
+    """A listed and coordinated core repository of the scene's organization with an open pull request `NUMBER` at
+    `HEAD`."""
     repo = new_id()
     now = ops.hub.clock()
     ops.desk.execute(
@@ -74,6 +75,11 @@ def _repo(ops: Ops) -> str:
         now,
     )
     return repo
+
+
+def _overview_only(ops: Ops, repo: str) -> None:
+    """The listed repository `repo` read only for the overview: what an unlisted one is (ADR-1516 section 2)."""
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo)
 
 
 def _done(ops: Ops, session: str, todo: str, **changed: Any) -> Json:
@@ -155,6 +161,15 @@ def test_a_refused_work_writes_nothing_and_names_its_reason(ops: Ops) -> None:
     _body, full = _register(ops, session, "task.todo_add", task_todo={})
     assert full["todo"] == {"error": "limit_exceeded", "reason": "open_todos_limit"}
     assert len(ops.desk.rows("SELECT id FROM hub.task_todo_item WHERE task_id = %s", task)) == 1
+
+
+def test_a_session_marks_no_todo_done_by_a_repository_read_only_for_the_overview(ops: Ops) -> None:
+    task, session = ops.session()
+    _overview_only(ops, _repo(ops))
+    todo = _added(ops, session)
+    assert _done(ops, session, todo["id"]) == {"error": "not_found", "reason": "repo"}
+    assert _open(ops, task) == 1
+    assert [action for action, _actor, _detail in _audits(ops, task)] == ["task.todo_add"]
 
 
 def test_a_session_never_drops_a_todo(ops: Ops) -> None:
@@ -240,6 +255,19 @@ def test_a_person_adds_marks_done_and_drops(ops: Ops) -> None:
     ]
 
 
+def test_a_person_marks_no_todo_done_by_a_repository_read_only_for_the_overview(ops: Ops) -> None:
+    task, _session = ops.session()
+    _overview_only(ops, _repo(ops))
+    writer = ops.scene.writer
+    todo = writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()}).json()["todo"]
+    done = writer.browser.post(
+        f"/v1/tasks/{task}/todos/{todo['id']}/done", json={"repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    )
+    assert (done.status_code, done.json()) == (404, {"error": "not_found", "detail": {"reason": "repo"}})
+    assert _open(ops, task) == 1
+    assert [action for action, _actor, _detail in _audits(ops, task)] == ["task.todo_add"]
+
+
 def test_a_reader_lists_and_may_not_write_and_a_stranger_sees_nothing(ops: Ops) -> None:
     task, session = ops.session()
     todo = _added(ops, session)
@@ -305,6 +333,15 @@ def test_the_todos_a_pull_request_left_for_members_only(ops: Ops) -> None:
         "next_before": None,
     }
     assert ops.scene.reader.browser.get(f"/v1/orgs/{ops.desk.org}/pulls/example-org/other/1/todos").status_code == 404
+
+
+def test_the_todos_of_a_pull_request_of_a_repository_read_only_for_the_overview_are_not_found(ops: Ops) -> None:
+    repo = _repo(ops)
+    path = f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/{NUMBER}/todos"
+    assert ops.scene.reader.browser.get(path).status_code == 200
+    _overview_only(ops, repo)
+    response = ops.scene.reader.browser.get(path)
+    assert (response.status_code, response.json()) == (404, {"error": "not_found", "detail": {"reason": "repo"}})
 
 
 # ------------------------------------------------------------------------------------------ the finished condition

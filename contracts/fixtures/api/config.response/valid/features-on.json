@@ -41,6 +41,7 @@
     "work_management": true,
     "device_retirement": true,
     "milestones": true,
-    "auto_fix_conflicts": true
+    "auto_fix_conflicts": true,
+    "task_todos": true
   }
 }
