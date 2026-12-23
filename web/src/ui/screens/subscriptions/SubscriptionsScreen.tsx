@@ -14,14 +14,15 @@
 //   the card table "Subscriptions" (`useOverviewColumns`): every subscription once, the least free first (the hub's
 //   order) until a head orders the rows the page holds, the first ten and "Show all {n}"; a subscription that asks its
 //   owner for a login or a check says so in its row as a ring with its word, with its action in the row's menu, and the
-//   card's head holds the search over the names (`?subq=`), the way to the full list of exactly the waiting ones
+//   card's head holds the search over the names (in the card's state only, never in the address: the names are
+//   e-mail addresses), the way to the full list of exactly the waiting ones
 //   (`/subscriptions/all?waiting=1`, the hub's number of them) and "Add subscription". `?charts=1` and `?list=` of
 //   older links are ignored. Below the heading, while the hub has
 //   the pause by urgency on, one line with how many tasks it holds now per organization and its thresholds
 //   (`UrgencyHoldsLine`, ADR-1148 section 7.3).
 // - `/subscriptions/all` (`SubscriptionsAllScreen`), the full list in the shell of every full list (`FullListPage`
-//   with a body of its own: way back, heading, search over the names of the subscriptions and "Sort by" in the
-//   address): every subscription once (06-web.md section 12.3b, 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
+//   with a body of its own: way back, heading, search over the names of the subscriptions in the page's state only
+//   (`localSearch`) and "Sort by" in the address): every subscription once (06-web.md section 12.3b, 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
 //   "measure only"), each with its own total, in three levels (`SectionList`: the total of the category, a click its
 //   subscriptions, a click on one its windows, its facts – status, note, use, listed, plan, changed – and the way to
 //   the settings). "Sort by" (2026-12-04: "Wir brauchen einen Filter, also sortiert nach … am wenigsten frei, wieder
@@ -359,9 +360,6 @@ function Availability({
   );
 }
 
-/** The keys of the address of the card "Subscriptions": its search over the names of the rows the page holds. */
-const LIST_SEARCH = 'subq';
-
 /** The card "Subscriptions" of the landing page as the prototype's card table (`subTable`): every subscription once, in
  *  the hub's order (least free first) until a column head orders the rows the page holds, the first ten with "Show
  *  all {n}" to the full list (C3). The ones that wait for their owner's login or check are no list of their own: each
@@ -381,7 +379,8 @@ function Rows({
 }) {
   const { t, locale, fullName } = useTexts();
   const { now, onLogin, fable } = state;
-  const [query, setQuery] = useQueryParam(LIST_SEARCH);
+  // the search text stays in the state of the card only, never in the address (module comment)
+  const [query, setQuery] = useState('');
   // the search: by the address a row is titled with and its second line (`fullName`), which change with the addresses
   // read and the locale
   const items = useMemo(() => {
@@ -411,7 +410,7 @@ function Rows({
               placeholder={t('subscriptions.all.search')}
               value={query}
               autoComplete="off"
-              onChange={(event) => setQuery(event.target.value === '' ? null : event.target.value)}
+              onChange={(event) => setQuery(event.target.value)}
               data-testid="subscriptions.search"
             />
             {waitingCount > 0 && (
@@ -764,6 +763,7 @@ export function SubscriptionsAllScreen() {
       back={{ to: `/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`, label: t('subscriptions.title') }}
       search={listed}
       searchLabel={t('subscriptions.all.search')}
+      localSearch
       {...(listed && { sorts, filters, intro: <FableSwitch state={state} /> })}
       body={(view) => (only ? <WaitingBody state={state} view={view} /> : <AllBody state={state} view={view} />)}
       testId="subscriptions.all"

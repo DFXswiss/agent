@@ -3,17 +3,16 @@
 `head_checks(connection, repository_id, owner, head_sha, now, enabled=...)` answers one `HeadChecks` in six statements,
 each by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file
 of each run's check suite (`RUNS`), its statuses (`STATUSES`), whether a reason that holds names the commit
-(`UNHELD`), its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`), and the rebuild state once more
-(`AGAIN`); each list newest first.
+(`UNHELD`), its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`), and the rebuild state and the projector's
+position once more (`AGAIN`); each list newest first.
 
 Every read of the rows and reasons is the GitHub owner's `owner` (the binding of `agent_hub.ghmirror.store`, ADR-2032
 S3b): the rows of that owner, the workflow runs of that owner beside its check runs, and the reasons of that owner, so
 another owner's hook that sends facts or ties about the same IDs or the same commit changes nothing of the answer. A
 reason without an owner (of a delivery that names none) still keeps the commit it names `unknown` for every owner
-(`UNHELD`). The
-rows are what the hub's readers read of a head today: the check runs with their name, App, suite, status and
-conclusion, the statuses with their context, state and the account that posted them, the workflow runs with their file,
-check suite, status, conclusion and the pull requests they name.
+(`UNHELD`). The rows are what the hub's readers read of a head today: the check runs with their name, App, suite,
+status and conclusion, the statuses with their context, state and the account that posted them, the workflow runs
+with their file, check suite, status, conclusion and the pull requests they name.
 
 **The state** (`state`) is the pull reader's own rollup (`agent_hub.pulls.derive.counted_results` and `rollup`): every
 status context once at its newest status, and every check run but one a newer run of the same name
@@ -37,6 +36,8 @@ before it completed, a status's its state and none while `pending`. The state is
   the switch on emptied S4's tables;
 - `rebuilding`: a rebuild of the mirror is requested, clears or replays (`agent_hub.ghmirror.rebuild`), before or
   after the rows are read, or one started while they were read (`AGAIN`);
+- `moved`: the projector's position changed visibly between its two reads, so the rows may mix two states (`AGAIN`);
+  a consumer reads again;
 - `projector_behind`: a stored delivery waits for the projector longer than `LAG_SECONDS`;
 - `not_held`: no check run and no status of that commit was delivered through the owner's hooks;
 - `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
@@ -86,16 +87,37 @@ POSITION = (
     " CASE WHEN p.seq = 0 AND p.checks_cleared AND p.checks_since IS NULL THEN 0"
     " WHEN p.checks_through = p.seq THEN p.checks_since END,"
     " (SELECT r.received_at FROM hub.github_delivery_raw r WHERE r.seq > p.seq ORDER BY r.seq LIMIT 1),"
-    " p.checks_rebuilds FROM hub.gh_position p WHERE p.name = 'projector'"
+    " p.checks_rebuilds, p.seq FROM hub.gh_position p WHERE p.name = 'projector'"
 )
 AGAIN = (
-    "SELECT replay_until IS NOT NULL OR clearing OR rebuild_requested_at IS NOT NULL, checks_rebuilds"
+    "SELECT replay_until IS NOT NULL OR clearing OR rebuild_requested_at IS NOT NULL, checks_rebuilds, seq"
     " FROM hub.gh_position WHERE name = 'projector'"
 )
-"""The rebuild state read once more after the rows: each statement of `head_checks` reads its own snapshot, so a
-rebuild that started between `POSITION` and the rows - and cleared or replayed some of them - shows as a rebuild
-requested, clearing or replaying, or, when it ended meanwhile, as one more started rebuild (`checks_rebuilds`, counted
-by `rebuild.START`); the answer is then `unknown` with the reason `rebuilding`."""
+"""The rebuild state and the projector's position read once more after the rows. Under READ COMMITTED each statement
+of `head_checks` reads a snapshot of its own, so the rows could mix the states before and after a projector step and
+give a state no step ever had. A rebuild that started between `POSITION` and the rows - and cleared or replayed some of
+them - shows as a rebuild requested, clearing or replaying, or, when it ended meanwhile, as one more started rebuild
+(`checks_rebuilds`, counted by `rebuild.START`): the answer is then `unknown` with the reason `rebuilding`.
+A change of the position (`seq`) visible between the two reads of it means a step of the projector committed in
+between, which the last read sees under READ COMMITTED: the answer is then `unknown` with the reason `moved`.
+A caller already in a REPEATABLE READ transaction reads all six statements in one snapshot: a step committed meanwhile
+is invisible, `seq` reads the same and the answer is of that one state, without detecting the later commit.
+Only the projector's steps write the mirror's tables of S4 (`agent_hub.ghmirror.projector`, `.checkstore`,
+`.rebuild`); on the projector's row of `gh_position` the operator's request of a rebuild (`rebuild.REQUEST`) only sets
+the marker that `POSITION` and `AGAIN` read as `rebuilding`. The projector's steps alone also write
+`gh_sync_reason`, which `RUNS`, `STATUSES` and `UNHELD` read: every statement that writes it is in
+`agent_hub.ghmirror.store` (`OPEN`, `CLOSE`, `REPAIR`, `REPLAY_CLOSE`, `SUPERSEDE`, `RECORD`), called through
+`store.apply`, `note_reason` and `record_reason` by a delivery's step of `agent_hub.ghmirror.projector` and
+`.checkstore`, in the transaction that moves `seq`; a rebuild's start and clearing do not write it. Every step outside
+a rebuild moves `seq` in the transaction that writes its rows. The start of a rebuild is `rebuild.START`, which sets
+the rebuild state and raises `checks_rebuilds` in its own transaction; the clearing batches that follow it write
+without moving `seq`, and `POSITION` or `AGAIN` shows them as `rebuilding`; the end of the clearing
+(`rebuild.CLEARED`) moves `seq` back to 0, within the rebuild. So, under READ COMMITTED, the same `seq`, no rebuild
+and the same rebuild count at both reads mean that no step of the projector committed between them and every read saw
+the rows of one state.
+`head_checks` opens no transaction of its own: it reads on the caller's connection, with the snapshot semantics of the
+transaction the caller supplies, since a reader cannot in general change the isolation of a caller's established
+transaction."""
 RUNS = (
     "SELECT r.id, r.app_id, r.app_slug, r.name, r.suite_id, r.status, r.conclusion, r.as_of, "
     + _OPEN.format(kind="check_run", alias="r")
@@ -227,13 +249,18 @@ def head_checks(
     """The checks of the commit `head_sha` of GitHub's repository `repository_id` at `now` as the rows and reasons of
     the GitHub owner `owner` hold them (module docstring)."""
     sha, login, limit = head_sha.lower(), owner.lower(), MAX_ROWS + 1
-    rebuilding, since, waiting, rebuilds = connection.execute(POSITION).fetchone()  # the projector's row is seeded
+    position = connection.execute(POSITION).fetchone()
+    assert position is not None  # the projector's row is seeded by the migration
+    rebuilding, since, waiting, rebuilds, seq = position
     runs = connection.execute(RUNS, (repository_id, sha, login, limit)).fetchall()
     statuses = connection.execute(STATUSES, (repository_id, sha, login, limit)).fetchall()
     unheld = connection.execute(UNHELD, (repository_id, sha, login)).fetchone()[0]
     flows = connection.execute(WORKFLOW_RUNS, (repository_id, sha, login, limit)).fetchall()
-    still_rebuilding, rebuilds_after = connection.execute(AGAIN).fetchone()
+    again = connection.execute(AGAIN).fetchone()
+    assert again is not None
+    still_rebuilding, rebuilds_after, seq_after = again
     rebuilding = bool(rebuilding or still_rebuilding or rebuilds_after != rebuilds)  # `AGAIN`
+    moved = seq_after != seq  # the position changed visibly between the reads (`AGAIN`)
     newest_statuses: dict[str, Any] = {}
     for row in statuses:  # newest first: the first status of a context is its newest (the highest ID)
         newest_statuses.setdefault(row[1], row)
@@ -246,6 +273,7 @@ def head_checks(
             ("switch_off", not enabled),
             ("not_projected", since != 0),
             ("rebuilding", bool(rebuilding)),
+            ("moved", moved),
             ("projector_behind", waiting is not None and now - waiting > timedelta(seconds=LAG_SECONDS)),
             ("not_held", not runs and not statuses),
             ("unsettled", bool(unsettled)),

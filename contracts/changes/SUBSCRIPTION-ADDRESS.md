@@ -31,6 +31,8 @@ subscription is titled with its e-mail address; "Name noch nicht bekannt" is not
 - A pool row in an organization the operator is no member of cannot get an address: an organization's scope has no
   public key a non-member could seal to, and the hub takes events only from members.
   The row names the step that works (an admin invites the operator).
+  While the writes of the kind are stopped (ADR-1892 section 6b), it says that the operator is no member of the
+  organization, so the address cannot be stored there.
 
 ## Endpoint (`api/org-subscriptions.*`)
 
@@ -39,6 +41,8 @@ subscription is titled with its e-mail address; "Name noch nicht bekannt" is not
   sealed as stored, `{id, record}` by ID, at most 200 (one statement, `orgowned.SEALED`).
   An admin's client opens them with one request to seal their addresses for the members, instead of one
   `GET /v1/subscriptions/{id}` per record.
+  While the writes of the kind are stopped (ADR-1892 section 6b), no client asks `records=sealed` and none seals the
+  addresses.
   Without the query the answer is unchanged.
 - Fixtures `api/org-subscriptions.request/{valid/records-sealed,invalid/records-other}.json`,
   `api/org-subscriptions.response/{valid/with-records,invalid/records-without-id}.json`.
@@ -47,11 +51,14 @@ subscription is titled with its e-mail address; "Name noch nicht bekannt" is not
 
 - An older hub refuses the kind (`kind_not_allowed`): the web then shows that the address is missing, with the step
   that repairs it, and writes it again on the next sign-in after the hub's release.
+  While the writes of the kind are stopped (ADR-1892 section 6b), no client sends it, and the row names no step.
 - An older web client and agent tool do not know the kind and do not read it; a resync of an older web client names
   the kinds it knows.
 - No audit action or migration changes; `POST /v1/events` and `GET /v1/scopes/{scope}/events` take one more kind.
   An older hub answers `records=sealed` with `400 request_invalid`: the admin's client then writes no address of the
   organization's records, which their rows say with the repair.
+  While the writes of the kind are stopped (ADR-1892 section 6b), no client asks `records=sealed`, and the rows name
+  no step.
 - The agent tool names every subscription by the same rule (`title`, `email`, `address_missing` in `subscriptions
   list`, `summary`, `usage`, `session show`, `task usage`; `agent_platform/subaddresses.py`); the shared entries of
   `subscriptions list` no longer carry `owner`, the owner's member name.
