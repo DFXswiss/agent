@@ -35,15 +35,14 @@ recommendation). Nothing is deleted: a workflow, a status, a transition and a re
   transition, within the event size limit (invariant 9).
 - **Locks.** A write of a workflow holds its row `FOR UPDATE` from its first statement, a change of a topic's
   workflow the rows of both workflows; a status change of a task holds the workflow's row `FOR SHARE`
-  (`agent_hub.workflows.status`), so a task never enters a status that is being archived. A change waits for such a
-  row at most `CONFIG_ROW_WAIT_MS` under the organization's lock and else answers `409 conflict`, `moving`
-  (`_briefly`): a step of the job holds them until its commit, and the commit may wait for the disk.
+  (`agent_hub.workflows.status`), so a task never enters a status that is being archived. A step of the job
+  `workflows.moves` holds its topic's row and its workflow's row `FOR SHARE` until its commit: a change of that topic
+  or workflow waits for the step's commit under the organization's lock (inventory M-PR2190).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -77,11 +76,11 @@ TOPICS_DEFAULT, TOPICS_MAX = 50, 200
 CONFIG_LOCK = 742180906
 """The advisory lock per organization under which its workflows and resolutions are counted against their bounds. A
 step of the job `workflows.moves` does not take it: it holds its topic's configuration rows `FOR SHARE`
-(`agent_hub.workflows.moves`). A change takes those rows under this lock with a short wait (`_briefly`), so it never
-queues for a step with the lock held. Every change writes an audit row, which waits for the global audit lock like
-every audited write (`agent_hub.audit.chain`)."""
-CONFIG_ROW_WAIT_MS = 50
-"""The longest a change of configuration waits for one of its rows under the organization's lock (`_briefly`)."""
+(`agent_hub.workflows.moves`), and a change of that topic or workflow, which takes this lock first and those rows
+after it, waits for the step's commit with this lock held. The lock is taken first as before: taken after the rows,
+`put_workflow` (the workflow's row, then its topics' rows) and `put_topic_workflow` (the topic's row, then the
+workflows' rows) would wait for each other. Every change writes an audit row, which waits for the global audit lock
+like every audited write (`agent_hub.audit.chain`)."""
 STATUS_ARCHIVED, WORKFLOW_CHANGE = topic_moves.STATUS_ARCHIVED, topic_moves.WORKFLOW_CHANGE
 """`cause` of the audit row of a task the hub moved as the consequence of a change of configuration."""
 
@@ -152,25 +151,6 @@ def _audit(
 
 def _lock_org(connection: Connection, org: UUID) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (CONFIG_LOCK, str(org)))
-
-
-@contextmanager
-def _briefly(connection: Connection) -> Iterator[None]:
-    """The configuration rows of a change, taken under the organization's lock with a wait of at most
-    `CONFIG_ROW_WAIT_MS` each (`lock_timeout`, in a savepoint; the request's own setting again afterwards). A row
-    another transaction holds longer - a step of the job `workflows.moves` of a topic the change concerns, or a task
-    that enters a status of the workflow and has not committed - answers `409 conflict`, `moving`, the refusal of a
-    change while tasks wait: so the change never queues with the organization's lock held, and no other configuration
-    change of the organization queues behind it (ADR-1191 section 3)."""
-    try:
-        with connection.transaction():
-            found = connection.execute("SELECT pg_catalog.current_setting('lock_timeout')").fetchone()
-            before = "0" if found is None else str(found[0])
-            connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{CONFIG_ROW_WAIT_MS}ms",))
-            yield
-            connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (before,))
-    except psycopg.errors.LockNotAvailable:
-        raise HubError("conflict", detail={"reason": "moving"}) from None
 
 
 def _count(connection: Connection, statement: str, params: Sequence[Any]) -> int:
@@ -434,19 +414,18 @@ def put_workflow(
     if not is_uuid7(str(workflow)):
         raise HubError("not_found")
     _lock_org(connection, org)
-    with _briefly(connection):
-        held = _lock_workflow(connection, workflow)
-        if held is not None and held[0] != org:
-            raise HubError("id_conflict")
-        version = 0 if held is None else held[1]
-        if expected_version != version:
-            raise HubError("version_conflict", detail={"expected": version})
-        if held is not None and held[2] is not None:
-            # an archived workflow is restored first
-            raise HubError("conflict", detail={"reason": "archived"})
-        stored_statuses = {row[0]: row for row in _statuses(connection, workflow, " FOR UPDATE")}
-        stored_transitions = {row[0]: row for row in _transitions(connection, workflow, " FOR UPDATE")}
+    held = _lock_workflow(connection, workflow)
+    if held is not None and held[0] != org:
+        raise HubError("id_conflict")
+    version = 0 if held is None else held[1]
+    if expected_version != version:
+        raise HubError("version_conflict", detail={"expected": version})
+    if held is not None and held[2] is not None:
+        # an archived workflow is restored first
+        raise HubError("conflict", detail={"reason": "archived"})
     created = held is None
+    stored_statuses = {row[0]: row for row in _statuses(connection, workflow, " FOR UPDATE")}
+    stored_transitions = {row[0]: row for row in _transitions(connection, workflow, " FOR UPDATE")}
     moves: dict[UUID, UUID | None] = dict(
         connection.execute(
             "SELECT id, move_to FROM hub.workflow_status WHERE workflow_id = %s AND archived_at IS NOT NULL",
@@ -554,12 +533,11 @@ def _repoint(connection: Connection, workflow: UUID, going: Mapping[UUID, UUID |
     if not going:
         return
     names = {str(status): None if target is None else str(target) for status, target in going.items()}
-    with _briefly(connection):
-        found = connection.execute(
-            "SELECT org_id, topic_id, mapping FROM hub.topic_workflow WHERE workflow_id = %s"
-            " AND EXISTS (SELECT 1 FROM jsonb_each_text(mapping) e WHERE e.value = ANY(%s)) FOR UPDATE",
-            (workflow, list(names)),
-        ).fetchall()
+    found = connection.execute(
+        "SELECT org_id, topic_id, mapping FROM hub.topic_workflow WHERE workflow_id = %s"
+        " AND EXISTS (SELECT 1 FROM jsonb_each_text(mapping) e WHERE e.value = ANY(%s)) FOR UPDATE",
+        (workflow, list(names)),
+    ).fetchall()
     for org, topic, mapping in found:
         renamed = {key: names.get(value, value) if value is not None else None for key, value in mapping.items()}
         connection.execute(
@@ -655,8 +633,7 @@ def archive_workflow(
     archive back needs room among the live workflows. A repetition changes nothing."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     _lock_org(connection, org)
-    with _briefly(connection):
-        held = _lock_workflow(connection, workflow)
+    held = _lock_workflow(connection, workflow)
     if held is None or held[0] != org:
         raise HubError("not_found")
     if (held[2] is not None) == archived:
@@ -875,12 +852,11 @@ def put_topic_workflow(
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
     _lock_org(connection, org)
-    with _briefly(connection):
-        before = topic_workflow(connection, org, topic, " FOR UPDATE")
-        for held in sorted(found for found in {before, workflow} if found is not None):
-            locked = _lock_workflow(connection, held)
-            if held == workflow and (locked is None or locked[0] != org or locked[2] is not None):
-                raise _invalid("/workflow_id")
+    before = topic_workflow(connection, org, topic, " FOR UPDATE")
+    for held in sorted(found for found in {before, workflow} if found is not None):
+        locked = _lock_workflow(connection, held)
+        if held == workflow and (locked is None or locked[0] != org or locked[2] is not None):
+            raise _invalid("/workflow_id")
     if before == workflow:
         unchanged()
         return {"topic": _topic_json(topic, workflow)}

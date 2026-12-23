@@ -679,8 +679,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "moves_pending"): (
         "Tasks still wait to be moved by an earlier change of this workflow or of the topic's workflow, and this "
-        "change would leave them where they no longer belong; nothing was changed. The hub moves them within seconds "
-        "(up to a minute for many thousands): run the command again shortly."
+        "change would leave them where they no longer belong; nothing was changed. The hub moves them in steps of 5 "
+        "tasks: measured on one core, 5,000 tasks took 26 to 47 seconds and 100,000 took 9 to 18 minutes. "
+        "`agent-platform topic move --org <org_id> --topic <topic_id> --wait 600` shows when the move is done; then "
+        "run the command again."
     ),
     ("hub_refused", "workflow_in_use"): (
         "A topic still uses the workflow, so it is not archived; nothing was changed. Give each topic another "
