@@ -87,7 +87,8 @@ import { AgeFilter, useAgeChoice } from './age';
 
 const H2 = 'min-w-0 text-lg font-bold text-gray-900 [overflow-wrap:anywhere]';
 const CHIP =
-  'inline-flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 rounded-full border border-gray-300 bg-white px-3 ' +
+  // a 44 px target also for a short word ("All") below `md`
+  'inline-flex min-h-11 min-w-11 flex-wrap items-center justify-center gap-x-2 rounded-full border border-gray-300 bg-white px-3 ' +
   'text-sm text-gray-900 hover:border-gray-400 focus-visible:outline focus-visible:outline-2 ' +
   'focus-visible:outline-blue-700 aria-[current=true]:border-blue-700 aria-[current=true]:bg-blue-50 md:min-h-8';
 const SECTION = 'flex min-w-0 scroll-mt-4 flex-col gap-4';

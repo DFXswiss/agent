@@ -246,6 +246,13 @@ describe('Pull requests screen', () => {
     expect(first).toHaveAttribute('data-state', 'open');
     expect(first).toHaveAttribute('data-conflict', 'conflict');
     expect(within(first).getByTestId('pulls.title')).toHaveTextContent('Title of 7');
+    // the title it shows starts the name of the row's target (WCAG 2.5.3), then what it opens
+    expect(within(first).getByTestId('pulls.details.toggle').getAttribute('aria-label')).toMatch(
+      /^Title of 7 – Details of /,
+    );
+    // a 24 px target from `md` (WCAG 2.5.8), and the time a control above the row's hit area (C7)
+    expect(within(first).getByTestId('pulls.details.toggle').className).toContain('md:min-h-6');
+    expect(within(first).getByTestId('pulls.age.time.toggle').closest('.z-\\[1\\]')).not.toBeNull();
     // which GitHub account opened it (ADR-113), in the row's details; a device of before names none
     expect(within(first).queryByTestId('pulls.opened-by')).toBeNull();
     details(first);

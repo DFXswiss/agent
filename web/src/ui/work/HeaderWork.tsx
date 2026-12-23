@@ -343,11 +343,13 @@ function CreateButton({ org }: { readonly org: string }) {
     <>
       <button
         type="button"
-        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded bg-blue-700 px-2 text-sm font-semibold text-white hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-theme-focus sm:px-4"
+        className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded bg-blue-700 px-2 text-sm font-semibold text-white hover:bg-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-theme-focus sm:px-4"
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
         data-testid="work.create"
       >
+        {/* hovered darker, never lighter: the white label keeps at least 4.5:1 (blue-700 has 4.55:1, an opacity of 90 %
+            fell below it while the pointer stayed on the button) */}
         <ShellIcon id="plus" className="h-4 w-4" />
         {/* the name of the button at every width; visible from `sm`, below it the icon alone */}
         <span className="max-sm:sr-only">{t('worknav.create')}</span>

@@ -754,6 +754,10 @@ export function PendingMark({ testId = 'work.dnd.pending' }: { readonly testId?:
 const BOTTOM_NAV = '[data-testid="shell.bottom"]';
 /** Room kept between a refusal brought into view and the bottom navigation (CSS pixels). */
 const BOTTOM_GAP = 8;
+/** How long at most a refusal that appeared follows the changes of the page's size to stay in view (ms). */
+export const SETTLE_MS = 10_000;
+/** The person's own scrolling, which ends that following at once. */
+const PERSON_SCROLLS = ['wheel', 'touchmove', 'keydown'] as const;
 
 /**
  * Brings a refusal into view where it is not: the nearest scroll that shows it whole above the bottom navigation of a
@@ -774,7 +778,25 @@ export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: 
   const box = useRef<HTMLDivElement>(null);
   const shown = drag.state.phase === 'refused' ? `${drag.state.item} ${drag.state.to} ${drag.state.reason}` : '';
   useEffect(() => {
-    if (shown !== '') showAboveBottomNav(box.current);
+    if (shown === '') return;
+    const element = box.current;
+    showAboveBottomNav(element);
+    // the place may still change above it once it is shown again (the status groups render their rows after the kept
+    // refusal): every change of the page's size brings the refusal into view again - until the person scrolls or uses
+    // the keyboard (their view is theirs then), at the latest after `SETTLE_MS`
+    if (element === null || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => showAboveBottomNav(element));
+    observer.observe(document.body);
+    const stop = () => {
+      observer.disconnect();
+      for (const kind of PERSON_SCROLLS) window.removeEventListener(kind, stop, true);
+    };
+    for (const kind of PERSON_SCROLLS) window.addEventListener(kind, stop, true);
+    const settled = setTimeout(stop, SETTLE_MS);
+    return () => {
+      clearTimeout(settled);
+      stop();
+    };
   }, [shown]);
   if (drag.state.phase !== 'refused') return null;
   const { item, to, reason, conditions } = drag.state;
