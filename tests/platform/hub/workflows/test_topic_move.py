@@ -29,6 +29,7 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automation import engine
 from agent_hub.db.pool import transaction
 from agent_hub.workflows import moves, store
@@ -380,6 +381,58 @@ def test_a_step_whose_skipped_tasks_are_all_still_held_gives_the_move_back_witho
     _drain(desk)
     assert _held(desk, tasks) == [own[0]]
     assert _row(desk, subject)[:2] == ("done", 0)
+
+
+def test_a_step_reads_the_pages_of_its_next_tasks_before_it_takes_a_lock(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pages a step's update and audit append touch - the next tasks' rows and the places of their audit rows in
+    the audit's indexes by task - are read before the step takes the organization's lock of the configuration and the
+    audit lock (`warm`), in a read of their own that waits for no lock: an append under the locks that read 4 pages
+    from the disk held them 108 ms (inventory V-PR2190). The step itself reads everything again under its locks."""
+    monkeypatch.setattr(moves, "BATCH", 2)
+    _subject, tasks, _new, own = _changed(desk, count=3)
+    ordered = sorted(UUID(task) for task in tasks)
+    with desk.hub.pool.connection() as connection:
+        found = moves.due(connection, desk.hub.clock())
+    assert found is not None
+    taken: list[list[UUID]] = []
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(
+            "SELECT pg_advisory_xact_lock(%s, hashtext(%s)), pg_advisory_xact_lock(%s)",
+            (store.CONFIG_LOCK, str(desk.org), AUDIT_LOCK),
+        )
+        holder.execute("SELECT 1 FROM hub.task WHERE id = ANY(%s::uuid[]) FOR UPDATE", (ordered,))
+
+        def read() -> None:
+            with desk.hub.pool.connection() as connection:
+                taken.append(moves.warm(connection, found))
+
+        worker = threading.Thread(target=read)
+        worker.start()
+        worker.join(timeout=5.0)
+        finished = not worker.is_alive()
+    worker.join(timeout=30.0)
+    assert finished, "the read of the pages waited for a lock"
+    assert taken == [ordered[:2]]
+    order: list[str] = []
+    real_warm, real_step = moves.warm, moves.step
+
+    def warm(connection: Any, move: moves.Move) -> list[UUID]:
+        order.append("warm")
+        return real_warm(connection, move)
+
+    def step(*args: Any, **kwargs: Any) -> int | None:
+        order.append("step")
+        return real_step(*args, **kwargs)
+
+    monkeypatch.setattr(moves, "warm", warm)
+    monkeypatch.setattr(moves, "step", step)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    assert moves.run(_context(desk)) == 2
+    assert order == ["warm", "step"]
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 3
 
 
 def test_a_step_with_its_skipped_list_full_waits_for_no_task(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
