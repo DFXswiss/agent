@@ -2204,14 +2204,15 @@ name is taken over by the default status of its category.
 …/topics/{topic}/workflow/move` answers; the hub job `workflows.moves` (every second, steps of at most 5 tasks,
 each its own transaction with a pause after it, the tasks' frames read after its commit) moves the tasks from what the
 rows store, also after a restart and whatever the feature switch says.
-A change the previous hub code makes during a rolling deploy is recorded by the database (the triggers
-`topic_workflow_move` and `workflow_status_move`), so the job finishes it as well, and a status it makes live again
-leaves the topic's move with its cursor (`topic_workflow_live_again`, `workflow_status_live_again`).
+The job also goes round every topic for good, 20 per pass, and records the move of every status a topic's tasks hold
+that is no live status of its workflow and that no move names - a change the previous hub code makes during a rolling
+deploy, which records no move -, so the job finishes that as well.
 A change while the topic's move runs adds its statuses to it.
 A step that fails five times in a row ends the move `failed`; a new change or the retry takes it up again.
 Until its step a task still names the status that went - an archived status, or a status of the
-topic's former workflow -, which takes no new task; that happens only while a move of its topic that names the status
-runs or failed, and the topic's read says so (`move_state`).
+topic's former workflow -, which takes no new task; that happens while a move of its topic that names the status
+runs or failed, and the topic's read says so (`move_state`), or after a change of the previous hub code until the
+job's round records its move.
 **Where a waiting task goes is fixed by the stored configuration
 alone** and is where a move of every change in one go had taken it, also when further changes come before the job
 (ADR-906 §1, "The invariant of a move that waits"): a status that goes takes over every stored successor and every

@@ -58,11 +58,19 @@ appends, and the pages it reads are read before the locks (`warm`).
 **Readers while a move runs.** A task of a topic whose move runs may still hold a status that went: an archived one,
 which the workflow's read answers with `archived_at`, or one of the topic's earlier workflow. Its category never changes
 (the row is valid at every moment), a status change and the moves a task may take start from its final status
-(`agent_hub.workflows.status`), and a board shows it in the column of its final status (`hub.board_status_key`). The
-only way a task holds a status its topic's workflow does not have as a live one is a move of its topic that runs or
-failed and names that status (`record` writes it in the transaction of the change, the trigger `task_workflow_status`
-keeps every other write valid): the topic's read (`GET /v1/orgs/{org}/topics/{topic}/work`, `move_state`) and the move's
-own read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `read`) say so.
+(`agent_hub.workflows.status`), and a board shows it in the column of its final status (`hub.board_status_key`). A
+change of this code records its move in the transaction of the change (`record`), and the trigger `task_workflow_status`
+keeps every other write of a task to a live status; the topic's read (`GET /v1/orgs/{org}/topics/{topic}/work`,
+`move_state`) and the move's own read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `read`) say so.
+
+**Statuses no move names** (`reconcile`). A task may still hold a status that is no live one of its topic's workflow
+and that no move names: a change of the previous hub code during a rolling deploy, which knows no `hub.topic_move`, or
+a task it wrote that committed after the migration recorded the moves. The job finds them: it goes round every topic of
+every organization for good, `SCAN_TOPICS` per pass, each in a transaction of its own, and records the move of every
+such status as a change does (`RECONCILE_SQL`); its place is kept in `hub.topic_move_scan`, so a restart or a failed
+pass loses no topic. A change of a topic's workflow does not wait for it: it probes the statuses the topic's tasks hold
+(`held`), so such a status gets its successor in the change's mapping, and a change back to the workflow such a status
+belongs to is refused as for a status a move names.
 
 **Two changes.** A change while the topic's move runs is taken: it adds its statuses to the move (one row per topic, a
 new `generation`), and the job moves every task to its final status by the configuration as it is at each step, which is
@@ -196,14 +204,6 @@ status."""
 # --- the request ---
 
 
-def recorded_here(connection: Connection) -> None:
-    """Say for the transaction that this code records its moves itself (`record`, `record_archive`): the triggers
-    `topic_workflow_move` and `workflow_status_move` then record nothing for its writes. They record the moves of the
-    previous hub code, which writes the same rows while both run during a rollout (migration
-    `20261223205700_topic_move`)."""
-    connection.execute("SELECT pg_catalog.set_config('agent_hub.moves_recorded', 'on', true)")
-
-
 def record(
     connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID], *, user: UUID, now: datetime
 ) -> None:
@@ -242,36 +242,32 @@ def record_archive(
     )
 
 
-HOLDING_SQL = (
-    "SELECT c FROM unnest(%(statuses)s::uuid[]) c WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = %(topic)s"
-    " AND t.status_id = c AND t.org_id = %(org)s AND t.id > coalesce((SELECT m.cursor FROM hub.topic_move m"
-    " WHERE m.topic_id = %(topic)s AND m.org_id = %(org)s AND m.state <> 'done' AND m.cursor_status = c),"
-    " %(first)s::uuid))"
-    " OR EXISTS (SELECT 1 FROM hub.topic_move m JOIN hub.task t ON t.id = ANY(m.skipped) WHERE m.topic_id = %(topic)s"
-    " AND m.org_id = %(org)s AND m.state <> 'done' AND m.cursor_status = c AND t.topic_id = %(topic)s"
-    " AND t.org_id = %(org)s AND t.status_id = c) ORDER BY c"
+_HELD = (
+    "WITH RECURSIVE held(id) AS ("
+    " SELECT (SELECT t.status_id FROM hub.task t WHERE t.topic_id = {topic} AND t.status_id IS NOT NULL"
+    " ORDER BY t.status_id LIMIT 1)"
+    " UNION ALL SELECT (SELECT t.status_id FROM hub.task t WHERE t.topic_id = {topic} AND t.status_id > held.id"
+    " ORDER BY t.status_id LIMIT 1) FROM held WHERE held.id IS NOT NULL)"
+    " SELECT s.id FROM held JOIN hub.workflow_status s ON s.id = held.id AND s.org_id = {org}"
 )
+"""The statuses of an organization the tasks of a topic hold: the distinct statuses of the topic's tasks, read by
+skipping through the index `task_topic_status` (one probe per status and one more), those of the organization alone -
+a status belongs to one organization's workflow, and a task holds only a status of its own organization's (the trigger
+`task_workflow_status`). The index entries of the tasks a step moved away are read once before the next step (`warm`),
+which marks them dead, so a probe steps over them without reading their rows."""
+HELD_SQL = _HELD.format(topic="%(topic)s", org="%(org)s") + " ORDER BY s.id"
 
 
-def holding(connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]) -> list[UUID]:
-    """The statuses of `statuses` a task of `org` in `topic` holds: one probe of the index `task_topic_status` each,
-    whatever the number of tasks; for the status the topic's move works on, above its cursor (`step`) and the tasks a
-    step passed over below it (`skipped`, by their keys), so the probe skips the index entries of the tasks the move
-    took away, which stay until the table is vacuumed. Every probe is bound to the organization: a topic is the `ref`
-    of an organization's event, which another organization may name as well."""
-    if not statuses:
-        return []
-    found = connection.execute(
-        HOLDING_SQL, {"statuses": sorted(set(statuses)), "topic": topic, "org": org, "first": FIRST_ID}
-    ).fetchall()
+def held(connection: Connection, org: UUID, topic: UUID) -> list[UUID]:
+    """Every status of `org` a task of `topic` holds (`_HELD`), live or not, named by a move or not: what a change of
+    the topic's workflow carries forward (`store.put_topic_workflow`)."""
+    found = connection.execute(HELD_SQL, {"topic": topic, "org": org}).fetchall()
     return [row[0] for row in found]
 
 
 def waiting(connection: Connection, org: UUID, topic: UUID) -> list[UUID]:
-    """The statuses a task of `topic` may hold that are no live status of its workflow: those of its move while it runs
-    or failed, none once it is done (module docstring, "Readers": the request writes the move in the transaction of the
-    change and the trigger `task_workflow_status` keeps every other write to a live status). So no request probes the
-    statuses of an earlier workflow, whose index entries a finished move left behind. Only a move of `org`."""
+    """The statuses of the topic's move of `org` while it runs or failed, none once it is done: the statuses whose
+    tasks it still moves."""
     found = connection.execute(
         "SELECT statuses FROM hub.topic_move WHERE topic_id = %s AND org_id = %s AND state <> 'done'", (topic, org)
     ).fetchone()
@@ -283,6 +279,7 @@ _LIVE_AGAIN = (
     " WHERE u.s <> ALL(%(live)s::uuid[]) ORDER BY u.n),"
     " cursor_status = CASE WHEN m.cursor_status = ANY(%(live)s::uuid[]) THEN NULL ELSE m.cursor_status END,"
     " cursor = CASE WHEN m.cursor_status = ANY(%(live)s::uuid[]) THEN NULL ELSE m.cursor END,"
+    " swept = CASE WHEN m.cursor_status = ANY(%(live)s::uuid[]) THEN NULL ELSE m.swept END,"
     " skipped = CASE WHEN m.cursor_status = ANY(%(live)s::uuid[]) THEN '{}' ELSE m.skipped END"
 )
 _NAMING = "(m.statuses && %(live)s::uuid[] OR m.cursor_status = ANY(%(live)s::uuid[]))"
@@ -531,10 +528,16 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
     while it holds the configuration rows, the task rows and the audit lock, which a request waits for: an append that
     read 4 hash leaves from the disk took 168.8 ms at 100,000 tasks (inventory M-PR2190). A plain read in a transaction
     of its own, which waits for no lock and decides nothing - the step reads everything again under its locks. The
-    tasks it read (none when the move has none left above its cursor)."""
+    tasks it read (none when the move has none left above its cursor).
+
+    First it reads the index entries of the tasks the last step moved away (from `swept`, the cursor before that step,
+    to the cursor): their rows are dead once the step committed, and an index scan that finds a row dead to every
+    transaction marks its entry dead. So no later probe of the topic's statuses (`held`, `reconcile`) reads the rows of
+    the tasks a move took away: a probe that had to read 100,000 of them first took 402.0 to 420.3 ms with a cold
+    cache, 60.0 ms when every step's tasks were read so (inventory M-PR2190)."""
     found = connection.execute(
-        "SELECT statuses[1], cursor_status, cursor, skipped FROM hub.topic_move WHERE topic_id = %s AND org_id = %s"
-        " AND state = 'running'",
+        "SELECT statuses[1], cursor_status, cursor, skipped, swept FROM hub.topic_move WHERE topic_id = %s"
+        " AND org_id = %s AND state = 'running'",
         (move.topic_id, move.org_id),
     ).fetchone()
     if found is None or found[0] is None:
@@ -542,6 +545,13 @@ def warm(connection: Connection, move: Move, now: datetime | None = None) -> lis
     first = cast(UUID, found[0])
     own = found[1] == first
     after = cast(UUID, found[2]) if own else FIRST_ID
+    if own and found[4] is not None:
+        # at most the last step's BATCH tasks and the SKIPPED_MAX it passed over
+        connection.execute(
+            "SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s AND id > %s AND id <= %s AND org_id = %s"
+            " ORDER BY id",
+            (move.topic_id, first, found[4], after, move.org_id),
+        ).fetchall()
     tasks = [
         cast(UUID, row[0])
         for row in connection.execute(
@@ -621,7 +631,7 @@ def step(
     # row at all: it holds its topic's configuration rows, which a change of that topic or its workflow waits for
     connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
     held = connection.execute(
-        "SELECT statuses, cursor_status, cursor, skipped, generation FROM hub.topic_move WHERE topic_id = %s"
+        "SELECT statuses, cursor_status, cursor, skipped, generation, swept FROM hub.topic_move WHERE topic_id = %s"
         " AND org_id = %s AND state = 'running' AND next_at <= %s FOR UPDATE",
         (move.topic_id, move.org_id, now),
     ).fetchone()
@@ -647,14 +657,17 @@ def step(
             # the move goes behind every move due before this step (`run`: fair to the other moves); a status with
             # nothing left but held tasks comes back after BUSY_SECONDS
             later = not (moving.count or moving.advanced)
+            # the cursor before this step, whose tasks' index entries the next step's read ahead reads (`warm`)
+            swept = (cursor if moving.advanced else held[5]) if own else None
             connection.execute(
-                "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = %s, cursor = %s,"
+                "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = %s, cursor = %s, swept = %s,"
                 " skipped = %s::uuid[], moved = moved + %s, attempts = 0, next_at = %s WHERE org_id = %s"
                 " AND topic_id = %s",
                 (
                     statuses,
                     statuses[0],
                     moving.cursor,
+                    swept,
                     moving.skipped,
                     moving.count,
                     now + timedelta(seconds=BUSY_SECONDS) if later else now,
@@ -669,13 +682,13 @@ def step(
         probes += 1
     if statuses:
         connection.execute(
-            "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = NULL, cursor = NULL, skipped = '{}'"
-            " WHERE org_id = %s AND topic_id = %s",
+            "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = NULL, cursor = NULL, swept = NULL,"
+            " skipped = '{}' WHERE org_id = %s AND topic_id = %s",
             (statuses, move.org_id, move.topic_id),
         )
         return 0
     connection.execute(
-        "UPDATE hub.topic_move SET statuses = '{}', cursor_status = NULL, cursor = NULL, skipped = '{}',"
+        "UPDATE hub.topic_move SET statuses = '{}', cursor_status = NULL, cursor = NULL, swept = NULL, skipped = '{}',"
         " state = 'done', attempts = 0, finished_at = %s WHERE org_id = %s AND topic_id = %s",
         (now, move.org_id, move.topic_id),
     )
@@ -774,100 +787,97 @@ def _one_step(context: Any, move: Move) -> int:
     return count or 0
 
 
-HANDOVER_VERSION = 20261223205701
-"""The migration whose recorded version says that no writer of the previous trigger is left (`handover`)."""
-HANDOVER_DAYS = 7
-"""How long after that migration the job looks for tasks the previous trigger's writers left behind (`handover`)."""
-HANDOVER_TOPICS = 20
-"""The topics `handover` looks at in one pass, each in a transaction of its own."""
-HANDOVER_SQL = (
+SCAN_TOPICS = 20
+"""The topics one pass of the reconciliation looks at (`reconcile`), each in a transaction of its own: a full round of a
+hub of `n` topics takes `n / SCAN_TOPICS` passes, one per `INTERVAL_SECONDS`."""
+RECONCILE_SQL = (
     "INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at,"
     " moved, generation) SELECT w.topic_id, w.org_id, g.statuses, w.updated_by, %(now)s, 'running', 0, %(now)s, 0, 1"
     " FROM hub.topic_workflow w CROSS JOIN LATERAL (SELECT ARRAY("
-    " WITH RECURSIVE held(id) AS ("
-    " SELECT (SELECT t.status_id FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id IS NOT NULL"
-    " ORDER BY t.status_id LIMIT 1)"
-    " UNION ALL SELECT (SELECT t.status_id FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id > held.id"
-    " ORDER BY t.status_id LIMIT 1) FROM held WHERE held.id IS NOT NULL)"
-    " SELECT held.id FROM held JOIN hub.workflow_status s ON s.id = held.id"
-    " WHERE (s.workflow_id IS DISTINCT FROM w.workflow_id OR s.archived_at IS NOT NULL)"
-    " AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id = held.id"
-    " AND t.org_id = w.org_id)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.topic_move m WHERE m.topic_id = w.topic_id AND m.org_id = w.org_id"
-    " AND m.state <> 'done' AND (held.id = ANY(m.statuses) OR m.cursor_status = held.id))"
-    " ORDER BY held.id) AS statuses) g"
-    " WHERE w.topic_id = %(topic)s AND cardinality(g.statuses) > 0" + _UPSERT
+    + _HELD.format(topic="w.topic_id", org="w.org_id")
+    + " WHERE (s.workflow_id IS DISTINCT FROM w.workflow_id OR s.archived_at IS NOT NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.topic_move m WHERE m.org_id = w.org_id AND m.topic_id = w.topic_id"
+    " AND m.state <> 'done' AND (s.id = ANY(m.statuses) OR m.cursor_status = s.id))"
+    " ORDER BY s.id) AS statuses) g"
+    " WHERE w.org_id = %(org)s AND w.topic_id = %(topic)s AND cardinality(g.statuses) > 0" + _UPSERT
 )
-"""The move of one topic's statuses that its organization's tasks hold, that are no live status of the topic's
-workflow and that no running or failed move of the topic names: the distinct statuses of the topic's tasks read by
-skipping through the index `task_topic_status` (one probe per status), joined into the topic's move as a change does.
-No row when nothing was left behind."""
-_HANDOVER: dict[int, tuple[Any, UUID | None]] = {}
-"""Per pool of this process: the last topic `handover` looked at, None once it looked at every topic."""
+"""The move of one topic's statuses that its organization's tasks hold (`_HELD`), that are no live status of the
+topic's workflow and that no running or failed move of the topic names, joined into the topic's move as a change does
+(`_UPSERT`), under the person who last changed the topic's workflow. No row when there is none."""
+_SCAN_PLACE = (
+    "INSERT INTO hub.topic_move_scan (id, org_id, topic_id, at) VALUES (1, %s, %s, %s)"
+    " ON CONFLICT (id) DO UPDATE SET org_id = EXCLUDED.org_id, topic_id = EXCLUDED.topic_id, at = EXCLUDED.at"
+)
 
 
-def handover(context: Any) -> int:
-    """The handover from the previous trigger (ADR-906 section 12, invariant 6; migration
-    `20261223205701_task_topic_status`): a transaction that wrote a task under the trigger before
-    `20261223205700_topic_move`, which took no lock of the workflow's row, and committed after that migration recorded
-    the moves, may have left its task in a status that went and that no move names. Once `HANDOVER_VERSION` is
-    recorded no such transaction is left (its concurrent index build waited for each), so the job then looks at every
-    topic once more - `HANDOVER_TOPICS` per pass, in the order of their IDs, each in a transaction of its own that waits
-    for no lock longer than `ROW_LOCK_WAIT_MS` - and records what it finds (`HANDOVER_SQL`). It does so once per process
-    of the hub for `HANDOVER_DAYS` after the migration, so a restart in the middle starts it again; afterwards it reads
-    one row per pass and does nothing. The topics it recorded a move for."""
-    pool = context.pool
-    kept = _HANDOVER.get(id(pool))
-    after = FIRST_ID if kept is None or kept[0] is not pool else kept[1]
-    if after is None:
-        return 0
+def _next_topics(connection: Connection) -> list[tuple[UUID, UUID]]:
+    """The next `SCAN_TOPICS` topics of the round after its place (`hub.topic_move_scan`), in the order of the key of
+    `hub.topic_workflow`; from the first topic when it has none."""
+    place = connection.execute("SELECT org_id, topic_id FROM hub.topic_move_scan WHERE id = 1").fetchone()
+    if place is None or place[1] is None:
+        found = connection.execute(
+            "SELECT org_id, topic_id FROM hub.topic_workflow ORDER BY org_id, topic_id LIMIT %s", (SCAN_TOPICS,)
+        )
+    else:
+        found = connection.execute(
+            "SELECT org_id, topic_id FROM hub.topic_workflow WHERE (org_id, topic_id) > (%s, %s)"
+            " ORDER BY org_id, topic_id LIMIT %s",
+            (place[0], place[1], SCAN_TOPICS),
+        )
+    return [(cast(UUID, row[0]), cast(UUID, row[1])) for row in found.fetchall()]
+
+
+def reconcile(context: Any) -> int:
+    """One pass of the round over every topic (module docstring, "Statuses no move names"): the next `SCAN_TOPICS`
+    topics after its place, each in a transaction of its own that waits for no lock longer than `ROW_LOCK_WAIT_MS`
+    (`RECONCILE_SQL`), and then the place of the last topic it looked at - none once it reached the last topic, so the
+    next pass starts again at the first. A topic whose transaction failed ends the pass before it: the place stays at
+    the topic before, and the next pass looks at it again, so no topic is lost; a pass a crash ended looks at its
+    topics again, which records nothing twice. The round never ends: a status no move names may come up at any time
+    while the previous code runs. The moves it recorded."""
     with context.pool.connection() as connection:
-        due_now = connection.execute(
-            "SELECT 1 FROM hub.schema_version WHERE version = %s"
-            " AND applied_at > pg_catalog.now() - make_interval(days => %s)",
-            (HANDOVER_VERSION, HANDOVER_DAYS),
-        ).fetchone()
-        if due_now is None:
-            recorded = connection.execute(
-                "SELECT 1 FROM hub.schema_version WHERE version = %s", (HANDOVER_VERSION,)
-            ).fetchone()
-            if recorded is not None:
-                _HANDOVER[id(pool)] = (pool, None)
-            return 0
-        topics = [
-            row[0]
-            for row in connection.execute(
-                "SELECT topic_id FROM hub.topic_workflow WHERE topic_id > %s ORDER BY topic_id LIMIT %s",
-                (after, HANDOVER_TOPICS),
-            ).fetchall()
-        ]
-    recorded_moves = 0
-    for topic in topics:
+        topics = _next_topics(connection)
+    recorded = 0
+    reached: tuple[UUID | None, UUID | None] | None = None
+    for org, topic in topics:
         try:
             with transaction(context.pool) as connection:
                 connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
-                found = connection.execute(HANDOVER_SQL + " RETURNING 1", {"topic": topic, "now": context.clock()})
-                recorded_moves += len(found.fetchall())
+                found = connection.execute(
+                    RECONCILE_SQL + " RETURNING 1", {"org": org, "topic": topic, "now": context.clock()}
+                )
+                recorded += len(found.fetchall())
+        except Exception as error:
+            if not isinstance(error, _TRANSIENT):
+                LOG.error("workflows.moves: the reconciliation of a topic failed with %s", type(error).__name__)
+            else:
+                LOG.warning("workflows.moves: the reconciliation of a topic waited too long: %s", type(error).__name__)
+            break
+        reached = (org, topic)
+    else:
+        if len(topics) < SCAN_TOPICS:
+            reached = (None, None)
+    if reached is not None:
+        try:
+            with transaction(context.pool) as connection:
+                connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
+                connection.execute(_SCAN_PLACE, (*reached, context.clock()))
         except _TRANSIENT as error:
-            # the topic is looked at again in the next pass
-            LOG.warning("workflows.moves: the handover of a topic failed with %s", type(error).__name__)
-            return recorded_moves
-        _HANDOVER[id(pool)] = (pool, topic)
-    if len(topics) < HANDOVER_TOPICS:
-        _HANDOVER[id(pool)] = (pool, None)
-    if recorded_moves:
-        LOG.warning("workflows.moves: the handover recorded the moves of %d topics", recorded_moves)
-    return recorded_moves
+            # the next pass looks at these topics again
+            LOG.warning("workflows.moves: the place of the reconciliation was not kept: %s", type(error).__name__)
+    if recorded:
+        LOG.warning("workflows.moves: the reconciliation recorded the moves of %d topics", recorded)
+    return recorded
 
 
 def run(context: Any) -> int:
     """One pass of the job `workflows.moves` (module docstring): the number of tasks it moved (logged when there were
-    some). First the handover from the previous trigger (`handover`). Fair to every move: a pass goes in rounds, each
-    round one step of every due move in turn (`due_moves`, oldest `next_at` first), at most `PASS_STEPS` steps in all;
-    and a step that moved tasks puts its move behind the others (`next_at`), so the next round or pass starts with the
-    moves that waited. A small move of another organization ends within its first round, whatever a large one
-    recorded before it holds."""
-    handover(context)
+    some). First one pass of the reconciliation (`reconcile`). Fair to every move: a pass goes in rounds, each round one
+    step of every due move in turn (`due_moves`, oldest `next_at` first), at most `PASS_STEPS` steps in all; and a step
+    that moved tasks puts its move behind the others (`next_at`), so the next round or pass starts with the moves that
+    waited. A small move of another organization ends within its first round, whatever a large one recorded before it
+    holds."""
+    reconcile(context)
     total = steps = 0
     while steps < PASS_STEPS:
         with context.pool.connection() as connection:

@@ -14,8 +14,10 @@
     ["generation", "bigint"],
     ["cursor_status", "uuid"],
     ["cursor", "uuid"],
-    ["skipped", "ARRAY"]
+    ["skipped", "ARRAY"],
+    ["swept", "uuid"]
   ],
+  "primary_key": ["org_id", "topic_id"],
   "indexes": [
     "(next_at, topic_id) WHERE (state = 'running'::text)"
   ],

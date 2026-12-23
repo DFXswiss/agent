@@ -836,6 +836,11 @@ EXCLUDED: Mapping[str, str] = {
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
     ),
+    "topic_move_scan": (
+        "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"
+        " position of the hub's job: no org's data; no row starts the round at the first topic, so a restored hub"
+        " goes round every topic again"
+    ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"

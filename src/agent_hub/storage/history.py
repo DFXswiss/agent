@@ -1097,6 +1097,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
             " moved by its steps; derived from hub.audit; not exported, so a restored hub verifies its chain again",
         ),
+        "topic_move_scan": (
+            "cursor",
+            "one row, the place of the round of the job workflows.moves over every topic (V-PR2190-b), written by its"
+            " first pass and moved by its passes; no row: the round starts at the first topic; not exported, so a"
+            " restored hub starts the round again",
+        ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),
         "scope_head": ("cursor", "the newest seq of a scope"),

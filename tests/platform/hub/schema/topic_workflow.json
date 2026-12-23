@@ -9,19 +9,10 @@
   ],
   "primary_key": ["org_id", "topic_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
-  "triggers": [
-    ["topic_workflow_live_again", "O", ["row", "update"], "topic_move_live_again"],
-    ["topic_workflow_move", "O", ["row", "update"], "topic_move_record"]
-  ],
   "notes": {
     "primary_key": [
       "the workflow a topic uses: a topic ref is unique only within its organization (ADR-906 section 1,",
       "migration 20261223193552_topic_per_org)"
-    ],
-    "triggers": [
-      "the move of a topic given another workflow by the previous hub code during a rolling deploy recorded in",
-      "topic_move after the update of workflow_id, and the statuses of the workflow it gives taken out of the move",
-      "with its cursor first (inventory V-PR2190-b, migration 20261223205700_topic_move)"
     ]
   }
 }

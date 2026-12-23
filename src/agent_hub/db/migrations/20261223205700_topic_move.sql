@@ -18,27 +18,27 @@
 -- the job works on and the highest task ID it moved of it: its next step and the read of the tasks still to move start
 -- above it, never on the index entries of the tasks moved before, which stay until the table is vacuumed. `skipped`
 -- are the tasks of `cursor_status` below the cursor a step passed over because another transaction held their rows
--- (`SKIP LOCKED`, at most 100): the job takes them by their keys later, and the reads count them.
--- A new change adds its statuses to the row
+-- (`SKIP LOCKED`, at most 100): the job takes them by their keys later, and the reads count them. `swept` is the
+-- cursor before the job's last step: the job's read ahead of its next step reads the index entries of the tasks
+-- between the two, which that step moved away, so the index marks them dead and no later probe of the topic's statuses
+-- reads their rows again. A new change adds its statuses to the row
 -- (one running move per topic); every overwritten value is kept in `hub.row_history` (`topic_move_history`), and
 -- nothing is deleted (rule E-66). IDs, codes, numbers and times only.
 --
--- The rollout (ADR-906 section 12, invariant 6): the previous hub code moves its share in the request and leaves the
--- rest to its own job, which reads every task; it knows no `hub.topic_move`. So:
+-- A task may still hold a status that is no live status of its topic's workflow and that no move names: a change of
+-- the previous hub code (below), a task it wrote that committed after this file's backfill. The job finds every such
+-- status: it goes round every topic of every organization for good, a few topics per pass, and records their move
+-- (`agent_hub.workflows.moves.reconcile`). `hub.topic_move_scan` holds its place, one row: the organization and the
+-- topic it looked at last (none: it starts at the first topic again) and the time of that pass. The row is the job's
+-- own state, replaced by its passes only (class `cursor`) and not exported: a restored hub starts the round again.
 --
--- - every move its earlier requests left is recorded here at the migration: a topic whose tasks hold a status that is
---   no live status of the topic's workflow gets a running move of those statuses;
--- - every change it makes while it still runs beside the new code is recorded by the database itself: the trigger
---   `topic_workflow_move` records the move of a topic given another workflow (the statuses of the old workflow its
---   tasks hold), and `workflow_status_move` the move of every topic that uses a workflow and holds a task in a status
---   archived now. The new code records its moves in the request (`agent_hub.workflows.moves.record`) and says so for
---   its transaction (the setting `agent_hub.moves_recorded`), so the triggers record nothing for it, and nothing during
---   a restore (`agent_hub.restoring`). Both write the row the new code writes (one running move per topic, its statuses
---   joined, the next generation), with the time and the person the changed row names. A status the previous code
---   makes live again (a topic given its workflow back, an archive taken back) leaves the move with its cursor
---   (`topic_workflow_live_again`, `workflow_status_live_again`), as in the new code's request. While both codes run, both jobs
---   move the tasks; each takes a task's row lock and moves only a task that still holds a status that went, so no task
---   is moved twice. When the previous code is gone, the new job finishes every move without a manual step.
+-- The rollout (ADR-906 section 12, invariant 6): the previous hub code moves its share in the request and leaves the
+-- rest to its own job, which reads every task; it knows no `hub.topic_move`. Every move its earlier requests left is
+-- recorded here at the migration (a topic whose tasks hold a status that is no live status of the topic's workflow
+-- gets a running move of those statuses), and every change it makes while it still runs beside the new code is found
+-- by the reconciliation. While both codes run, both jobs move the tasks; each takes a task's row lock and moves only a
+-- task that still holds a status that went, so no task is moved twice. When the previous code is gone, the new job
+-- finishes every move without a manual step.
 
 CREATE TABLE hub.topic_move (
   topic_id     uuid        NOT NULL,
@@ -56,7 +56,9 @@ CREATE TABLE hub.topic_move (
   cursor_status uuid       NULL,
   cursor       uuid        NULL,
   skipped      uuid[]      NOT NULL DEFAULT '{}' CHECK (cardinality(skipped) <= 100),
+  swept        uuid        NULL,
   CONSTRAINT topic_move_cursor CHECK ((cursor_status IS NULL) = (cursor IS NULL)),
+  CONSTRAINT topic_move_swept CHECK (cursor IS NOT NULL OR swept IS NULL),
   CONSTRAINT topic_move_skipped CHECK (cursor IS NOT NULL OR cardinality(skipped) = 0),
   CONSTRAINT topic_move_end CHECK ((state = 'running') = (finished_at IS NULL)),
   CONSTRAINT topic_move_reason CHECK ((state = 'failed') = (reason IS NOT NULL)),
@@ -74,107 +76,24 @@ GRANT SELECT, INSERT, UPDATE ON hub.topic_move TO {writer};
 CREATE TRIGGER topic_move_history AFTER UPDATE OR DELETE ON hub.topic_move
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'topic_id', '', '', '');
 
--- the move a change of the previous hub code leaves (the header): the topic's statuses joined, the next generation
-CREATE FUNCTION hub.topic_move_record() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF current_setting('agent_hub.moves_recorded', true) IS NOT DISTINCT FROM 'on'
-     OR current_setting('agent_hub.restoring', true) IS NOT DISTINCT FROM 'on' THEN
-    RETURN NULL;
-  END IF;
-  IF TG_TABLE_NAME = 'topic_workflow' THEN
-    INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at)
-    SELECT NEW.topic_id, NEW.org_id, g.statuses, NEW.updated_by, NEW.updated_at, 'running', 0, NEW.updated_at
-      FROM (SELECT ARRAY(
-              SELECT s.id FROM hub.workflow_status s WHERE s.workflow_id = OLD.workflow_id
-                 AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = NEW.topic_id AND t.status_id = s.id
-                               AND t.org_id = NEW.org_id)
-               ORDER BY s.id) AS statuses) g
-     WHERE cardinality(g.statuses) > 0
-    ON CONFLICT (org_id, topic_id) DO UPDATE SET
-      statuses = ARRAY(SELECT DISTINCT s FROM unnest(hub.topic_move.statuses || EXCLUDED.statuses) s ORDER BY s),
-      requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0,
-      next_at = EXCLUDED.next_at, finished_at = NULL, reason = NULL,
-      moved = CASE WHEN hub.topic_move.state = 'running' THEN hub.topic_move.moved ELSE 0 END,
-      generation = hub.topic_move.generation + 1;
-  ELSE
-    INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at)
-    SELECT w.topic_id, w.org_id, ARRAY[NEW.id], coalesce(NEW.archived_by, w.updated_by), NEW.archived_at, 'running', 0,
-           NEW.archived_at
-      FROM hub.topic_workflow w
-     WHERE w.workflow_id = NEW.workflow_id AND w.org_id = NEW.org_id
-       AND EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = w.topic_id AND t.status_id = NEW.id
-                     AND t.org_id = w.org_id)
-    ON CONFLICT (org_id, topic_id) DO UPDATE SET
-      statuses = ARRAY(SELECT DISTINCT s FROM unnest(hub.topic_move.statuses || EXCLUDED.statuses) s ORDER BY s),
-      requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0,
-      next_at = EXCLUDED.next_at, finished_at = NULL, reason = NULL,
-      moved = CASE WHEN hub.topic_move.state = 'running' THEN hub.topic_move.moved ELSE 0 END,
-      generation = hub.topic_move.generation + 1;
-  END IF;
-  RETURN NULL;
-END
-$$;
-REVOKE ALL ON FUNCTION hub.topic_move_record() FROM PUBLIC;
-CREATE TRIGGER topic_workflow_move AFTER UPDATE OF workflow_id ON hub.topic_workflow
-  FOR EACH ROW WHEN (OLD.workflow_id IS NOT NULL AND OLD.workflow_id IS DISTINCT FROM NEW.workflow_id)
-  EXECUTE FUNCTION hub.topic_move_record();
-CREATE TRIGGER workflow_status_move AFTER UPDATE OF archived_at ON hub.workflow_status
-  FOR EACH ROW WHEN (OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL)
-  EXECUTE FUNCTION hub.topic_move_record();
+CREATE TABLE hub.topic_move_scan (
+  id       smallint    PRIMARY KEY CONSTRAINT topic_move_scan_one CHECK (id = 1),
+  org_id   uuid        NULL,
+  topic_id uuid        NULL,
+  at       timestamptz NOT NULL,
+  CONSTRAINT topic_move_scan_place CHECK ((org_id IS NULL) = (topic_id IS NULL))
+);
 
--- a status the previous hub code makes live again for a topic - the topic given a workflow (back), an archive taken
--- back - leaves the topic's move with a cursor on it and its skipped tasks, as the new code does in its request
--- (`agent_hub.workflows.moves.forget_live`): a live status holds no task to move, and a task the previous code gives it
--- now - also below the cursor - is found from the status's start when the topic leaves it again. The trigger of the
--- topic fires before `topic_workflow_move` (triggers of one event fire in the order of their names), so the statuses
--- the change leaves are recorded after
-CREATE FUNCTION hub.topic_move_live_again() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-  live uuid[];
-BEGIN
-  IF current_setting('agent_hub.moves_recorded', true) IS NOT DISTINCT FROM 'on'
-     OR current_setting('agent_hub.restoring', true) IS NOT DISTINCT FROM 'on' THEN
-    RETURN NULL;
-  END IF;
-  IF TG_TABLE_NAME = 'topic_workflow' THEN
-    live := ARRAY(SELECT s.id FROM hub.workflow_status s WHERE s.workflow_id = NEW.workflow_id AND s.archived_at IS NULL);
-    UPDATE hub.topic_move m
-       SET statuses = ARRAY(SELECT u.s FROM unnest(m.statuses) WITH ORDINALITY AS u(s, n) WHERE u.s <> ALL(live)
-                             ORDER BY u.n),
-           cursor_status = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor_status END,
-           cursor = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor END,
-           skipped = CASE WHEN m.cursor_status = ANY(live) THEN '{}' ELSE m.skipped END
-     WHERE m.org_id = NEW.org_id AND m.topic_id = NEW.topic_id AND (m.statuses && live OR m.cursor_status = ANY(live));
-  ELSE
-    live := ARRAY[NEW.id];
-    UPDATE hub.topic_move m
-       SET statuses = ARRAY(SELECT u.s FROM unnest(m.statuses) WITH ORDINALITY AS u(s, n) WHERE u.s <> ALL(live)
-                             ORDER BY u.n),
-           cursor_status = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor_status END,
-           cursor = CASE WHEN m.cursor_status = ANY(live) THEN NULL ELSE m.cursor END,
-           skipped = CASE WHEN m.cursor_status = ANY(live) THEN '{}' ELSE m.skipped END
-      FROM hub.topic_workflow w
-     WHERE w.org_id = m.org_id AND w.topic_id = m.topic_id AND w.workflow_id = NEW.workflow_id
-       AND w.org_id = NEW.org_id AND (m.statuses && live OR m.cursor_status = ANY(live));
-  END IF;
-  RETURN NULL;
-END
-$$;
-REVOKE ALL ON FUNCTION hub.topic_move_live_again() FROM PUBLIC;
-CREATE TRIGGER topic_workflow_live_again AFTER UPDATE OF workflow_id ON hub.topic_workflow
-  FOR EACH ROW WHEN (NEW.workflow_id IS NOT NULL AND OLD.workflow_id IS DISTINCT FROM NEW.workflow_id)
-  EXECUTE FUNCTION hub.topic_move_live_again();
-CREATE TRIGGER workflow_status_live_again AFTER UPDATE OF archived_at ON hub.workflow_status
-  FOR EACH ROW WHEN (OLD.archived_at IS NOT NULL AND NEW.archived_at IS NULL)
-  EXECUTE FUNCTION hub.topic_move_live_again();
+REVOKE ALL ON hub.topic_move_scan FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.topic_move_scan TO {writer};
 
 -- A task that comes into a topic with its own status, or comes to hold one (an insert, another topic, another status),
 -- holds the row of that status's workflow `FOR SHARE` until its commit - as a status change of a task holds it
 -- (`agent_hub.workflows.status`), and for every writer: the follow job of a parent's sub-tasks, a change of the task's
 -- fields, an import, the previous hub code. Every change of where a topic's tasks go holds that row `FOR UPDATE` (the
 -- topic's workflow, both workflows of a change of it, an archive), and records the move of the statuses the topic's
--- tasks hold by what it can see: without the row, a task that came in uncommitted kept a status no move named, and the
--- job never found it. So the change waits for the task's commit and sees it, or the task's write waits for the
+-- tasks hold by what it can see: without the row, a task that came in uncommitted kept a status no move named until
+-- the job's round came to its topic (`reconcile`). So the change waits for the task's commit and sees it, or the task's write waits for the
 -- change's commit and finds its status no live one any more (NULL: the default status of its category). A write that
 -- keeps a task's topic and status takes no lock: the probes see the task as it was. Not during a restore
 -- (`agent_hub.restoring`), which runs alone. Otherwise the function is the one of 20261223193552_topic_per_org.

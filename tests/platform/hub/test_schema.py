@@ -268,10 +268,6 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
-            # the moves of a change of the previous hub code during a rolling deploy (inventory V-PR2190-b, migration
-            # 20261223205700_topic_move)
-            ("topic_move_live_again",),
-            ("topic_move_record",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
@@ -518,7 +514,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # - the relay's position in the stored GitHub deliveries is only moved forward, never deleted
     # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw) - and the totals of an
     # organization's accounts and access are replaced by the job's steps, never deleted (ADR-1811, migration
-    # 20261219165512_org_access_totals)
+    # 20261219165512_org_access_totals), as is the place of the round of the job workflows.moves over every topic
+    # (inventory V-PR2190-b, migration 20261223205700_topic_move)
     # the migrations' own record carries no flag: the writer reads it, nothing else
     assert WRITER["schema_version"] == {"SELECT"}
     for table in EXPECTED:
