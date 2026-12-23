@@ -161,6 +161,8 @@ def _note(stored: store.Stored, payload: dict[str, Any], now: datetime) -> None:
     in memory, while its switch is on), noted at the step's `now` with the delivery's arrival; guarded: a failure is
     logged and never reaches the step. A step rolled back and relayed again notes the same `seq` again, which changes
     nothing."""
+    if stored.kind not in page_link.noted_kinds():  # the one definition of what the job notes (`page_link.NOTED_ROWS`)
+        return
     try:
         page_link.PENDING.note(stored.event, payload, stored.seq, now, received=stored.received_at)
     except Exception as error:

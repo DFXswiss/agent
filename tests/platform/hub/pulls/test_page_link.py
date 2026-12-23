@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -87,9 +87,15 @@ def payload(
 
 
 def stored(
-    writer: Connection, seq: int, found: dict[str, Any], received: datetime, event: str = "pull_request"
+    writer: Connection,
+    seq: int,
+    found: dict[str, Any],
+    received: datetime,
+    *,
+    event: str = "pull_request",
+    hook: UUID | None = None,
 ) -> None:
-    """A stored delivery (`hub.github_delivery_raw`) of an `owner` hook."""
+    """A stored delivery (`hub.github_delivery_raw`), of an `owner` hook unless `hook` names another."""
     body = json.dumps(found).encode()
     writer.execute(
         "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers,"
@@ -98,7 +104,7 @@ def stored(
         (
             seq,
             f"d-{seq}",
-            uuid4(),
+            hook or uuid4(),
             event,
             found.get("action"),
             body,
@@ -107,6 +113,18 @@ def stored(
             received,
         ),
     )
+
+
+def app_hook(owner: Connection) -> UUID:
+    """A hook of the kind `app` (`hub.github_hook`, ADR-1937 W2): its deliveries are stored, never noted while
+    `webhooks.relay.APP_HOOK_HANDOFF` is off."""
+    hook = uuid4()
+    owner.execute(
+        "INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, kind, app_id)"
+        " VALUES (%s, 'dfxswiss', %s, %s, %s, 'app', 6080269)",
+        (hook, b"s" * 32, NOW - timedelta(days=1), uuid4()),
+    )
+    return hook
 
 
 class Writer:
@@ -219,15 +237,20 @@ def test_the_jobs_own_echo_is_not_noted_and_a_crossing_edit_of_a_person_is_broug
 ) -> None:
     """Review 1 of #2279: the job writes the line into the opened text; a person edits at the same moment; the
     delivery of the person's edit (seq 7) arrives before the echo of the job's write (seq 8). The echo is left out, so
-    the person's delivery stays noted, and the next pass puts the line first in the person's text."""
+    the person's delivery stays noted, and the next pass puts the line first in the person's text. Both are stored, as
+    the hub stores every delivery: the echo, newer than the person's, is no newer delivery for the check before the
+    write either (`newer`, `Pending.is_echo`, Review 1 of fc5147b)."""
     repo(writer)
     pending, double = fresh(), Writer()
+    stored(writer, 5, payload(), NOW)
     pending.note("pull_request", payload(), 5, NOW)
     assert run(pool, pending, double) == {page_link.WRITTEN: 1}
     written = double.texts[0][1]
-    assert pending.note("pull_request", payload("edited", "EN:\nThe person's text."), 7, LATER)
+    person = payload("edited", "EN:\nThe person's text.")
     echo = payload("edited", written, sender=page_link.own_login())
-    assert not pending.note("pull_request", echo, 8, LATER)
+    stored(writer, 7, person, LATER)
+    stored(writer, 8, echo, LATER)
+    assert pending.note("pull_request", person, 7, LATER)
     assert pending.echoes == 1
     assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.WRITTEN: 1}
     assert double.texts[1][1] == f"{LINE}\n\nEN:\nThe person's text."
@@ -411,10 +434,13 @@ def test_the_job_is_registered_and_reads_the_switch_and_the_public_address(pool:
 
 
 def test_the_relay_notes_a_delivery_only_while_the_switch_is_on() -> None:
-    delivery = SimpleNamespace(event="pull_request", seq=9, received_at=NOW - timedelta(minutes=1))
+    delivery = SimpleNamespace(event="pull_request", seq=9, received_at=NOW - timedelta(minutes=1), kind="owner")
     on = SimpleNamespace(config=SimpleNamespace(features=Switches("local", frozenset({PULL_PAGE_LINK}))))
     relay._page_switch(on)
     relay._note(delivery, payload(), NOW)  # type: ignore[arg-type]
+    assert len(page_link.PENDING) == 1
+    app = SimpleNamespace(event="pull_request", seq=10, received_at=NOW, kind="app")
+    relay._note(app, payload(number=13), NOW)  # type: ignore[arg-type]  # an `app` hook's copy: never noted
     assert len(page_link.PENDING) == 1
     relay._page_switch(SimpleNamespace())  # a context without switches: off
     assert len(page_link.PENDING) == 0
@@ -604,6 +630,62 @@ def test_a_live_note_older_than_a_stored_delivery_the_relay_has_not_handed_on_ye
 
 def test_the_newer_statement_reads_by_the_primary_key(writer: Connection) -> None:
     writer.execute("SET enable_seqscan = off")
-    params = {"seq": 1, "repo": REPO, "limit": page_link.NEWER_LIMIT}
+    params = {"seq": 1, "repo": REPO, "kinds": page_link.noted_kinds(), "limit": page_link.NEWER_LIMIT}
     plan = json.dumps(writer.execute("EXPLAIN (FORMAT JSON) " + page_link.NEWER, params).fetchone())
     assert "github_delivery_raw_pkey" in plan
+
+
+# ------------------------------------------------------------------------------------------------- Review 1 of fc5147b
+
+
+def test_a_newer_copy_of_an_app_hook_is_no_newer_delivery_and_the_noted_one_is_written(
+    writer: Connection, owner: Connection, pool: Pool
+) -> None:
+    """The one definition: an `app` hook's copy of a delivery is stored but never noted (the relay hands it to no
+    reader), so the check before the write does not count it either - the noted owner copy is written."""
+    repo(writer)
+    stored(writer, 100, payload(), NOW)
+    stored(writer, 101, payload(), NOW, hook=app_hook(owner))  # the App's own copy, stored after the owner's
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 100, NOW)
+    assert run(pool, pending, double) == {page_link.WRITTEN: 1}
+    assert double.texts[0][1] == f"{LINE}\n\nEN:\nOne."
+
+
+def test_rows_the_job_never_notes_are_no_newer_delivery(writer: Connection, pool: Pool) -> None:
+    """Out of form, another action, another event, another pull request: no row of these is noted, and none counts as
+    newer."""
+    repo(writer)
+    stored(writer, 110, payload(), NOW)
+    stored(writer, 111, payload("synchronize"), NOW)
+    stored(writer, 112, payload(), NOW, event="issues")
+    stored(writer, 113, payload(number=99), NOW)
+    stored(writer, 114, {"action": "edited", "pull_request": {"number": 12, "body": 5}, "repository": {}}, NOW)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 110, NOW)
+    assert run(pool, pending, double) == {page_link.WRITTEN: 1}
+
+
+def test_an_unchecked_note_is_checked_on_from_where_it_stopped_until_it_is_settled(
+    writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(page_link, "NEWER_LIMIT", 2)
+    repo(writer)
+    stored(writer, 120, payload(), NOW)
+    for seq, number in ((121, 21), (122, 22), (123, 23)):
+        stored(writer, seq, payload(number=number), NOW)
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(), 120, NOW)
+    assert run(pool, pending, double) == {page_link.UNCHECKED: 1}
+    assert len(pending) == 1  # kept, checked up to the last row read
+    assert run(pool, pending, double, LATER + timedelta(seconds=1)) == {page_link.WRITTEN: 1}
+    assert double.texts == [(Target(repo=REPO, number=12, org=ORG), f"{LINE}\n\nEN:\nOne.")]
+    # and a newer delivery beyond the first rows still supersedes it
+    stored(writer, 130, payload(number=13), NOW)
+    for seq, number in ((131, 31), (132, 32)):
+        stored(writer, seq, payload(number=number), NOW)
+    stored(writer, 133, payload("edited", "EN:\nNewer.", number=13), NOW)
+    pending.note("pull_request", payload(number=13), 130, NOW)
+    assert run(pool, pending, double, LATER + timedelta(seconds=2)) == {page_link.UNCHECKED: 1}
+    assert run(pool, pending, double, LATER + timedelta(seconds=3)) == {page_link.SUPERSEDED: 1}
+    assert len(double.texts) == 1

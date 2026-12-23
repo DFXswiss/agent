@@ -44,8 +44,15 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   one, it writes nothing (`superseded`), and that newer delivery - noted by the relay, by a sweep or by the sweep of a
   note left out - is judged on its own. So neither a sweep that reads its window oldest first, nor a relay that lags,
   nor a note left out for the bound ever lets the job write a text older than a delivery the hub already stored for
-  that pull request. When `NEWER_LIMIT` newer deliveries of the repository do not tell, it writes nothing either
-  (`unchecked`).
+  that pull request. When `NEWER_LIMIT` newer rows of the repository do not tell, it writes nothing yet (`unchecked`):
+  the note stays with the `seq` of the last row read, and the next pass goes on from there until the check is settled
+  (`Pending.recheck`, `Noted.checked`).
+- **One definition.** The rows the job notes are one set: a `pull_request` delivery of the actions `opened` or
+  `edited`, from a hook whose deliveries the relay hands to the pull reader (`noted_kinds`; an `app` hook's copy is not
+  while `webhooks.relay.APP_HOOK_HANDOFF` is off), in the form `noted_of` reads, and not the job's own echo
+  (`Pending.is_echo`). The relay's note (`webhooks.relay._note`), the sweep (`SWEEP`) and the check of a newer delivery
+  (`NEWER`) all take it from here (`NOTED_FROM`, `NOTED_ROWS`, `noted_kinds`, `noted_of`, `Pending.is_echo`), so no
+  row counts as newer that the job will never note and judge itself.
 - **The write path of the hub's coordination.** The writer is the coordination executor's (`agent_hub.coordinator.writes
   .Coordination`): DFX Agent's App over the hub's shared credential provider (`agent_hub.dfx_app.shared`, ADR-1759),
   its role `coordinator` and the operation `pull.text` of `dfx_app.json` (`metadata` read, `pull_requests` write; the
@@ -74,7 +81,7 @@ import logging
 import re
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -114,11 +121,18 @@ COORDINATED = (
 """The listed, coordinated repositories of that name in the organizations the writer acts for, with the name the hub
 keeps: one probe per organization of the unique index `core_repo_listed_name` (organization and name; the hub keeps
 every name in lower case, and GitHub's names ignore case; F-PR2279 of the hub call inventory)."""
+NOTED_FROM = "FROM hub.github_delivery_raw r LEFT JOIN hub.github_hook h ON h.id = r.hook_id"
+NOTED_ROWS = (
+    "r.event = 'pull_request' AND r.action IN ('opened', 'edited') AND COALESCE(h.kind, 'owner') = ANY(%(kinds)s)"
+)
+"""The one definition of the stored deliveries the job notes, in SQL (module docstring, "One definition"): a
+`pull_request` delivery of the actions `ACTIONS` from a hook whose deliveries the relay hands to the pull reader
+(`noted_kinds`); `SWEEP` and `NEWER` read exactly these rows, and `noted_of`, `Pending.is_echo` and `noted_kinds` are
+the same definition in Python."""
 SWEEP = (
-    "SELECT r.seq, r.body, r.received_at FROM hub.github_delivery_raw r LEFT JOIN hub.github_hook h ON h.id = r.hook_id"
+    f"SELECT r.seq, r.body, r.received_at {NOTED_FROM}"
     " WHERE r.received_at >= %(start)s AND r.received_at <= %(until)s AND (r.received_at, r.seq) > (%(at)s, %(seq)s)"
-    " AND r.event = 'pull_request' AND r.action IN ('opened', 'edited') AND COALESCE(h.kind, 'owner') = ANY(%(kinds)s)"
-    " ORDER BY r.received_at, r.seq LIMIT %(limit)s"
+    f" AND {NOTED_ROWS} ORDER BY r.received_at, r.seq LIMIT %(limit)s"
 )
 """One page of the stored `opened` and `edited` deliveries after a position (arrival, `seq`), in a window of arrival:
 a range of the index `github_delivery_raw_received` and the hook's primary key; the hooks whose deliveries the relay
@@ -128,15 +142,15 @@ SUPERSEDED, UNCHECKED = "superseded", "unchecked"
 """The outcomes of a note the job does not write because the hub stored a newer delivery of its pull request
 (`SUPERSEDED`), or could not tell within `NEWER_LIMIT` rows (`UNCHECKED`) (module docstring, "Never an older text")."""
 NEWER = (
-    "SELECT r.body FROM hub.github_delivery_raw r WHERE r.seq > %(seq)s AND r.event = 'pull_request'"
-    " AND r.action IN ('opened', 'edited') AND r.repository = %(repo)s ORDER BY r.seq LIMIT %(limit)s"
+    f"SELECT r.seq, r.body {NOTED_FROM} WHERE r.seq > %(seq)s AND r.repository = %(repo)s AND {NOTED_ROWS}"
+    " ORDER BY r.seq LIMIT %(limit)s"
 )
-"""The stored `opened` and `edited` deliveries of the repository newer than a note (`seq`): a range of the primary key
-`github_delivery_raw_pkey` from the note on, filtered by event, action and repository; only the rows that match carry
-their body (`newer`)."""
+"""The stored deliveries the job notes (`NOTED_ROWS`) of the repository newer than a note, or than the last row an
+earlier check read (`seq`): a range of the primary key `github_delivery_raw_pkey`, the hook's primary key, filtered by
+repository; only the rows that match carry their body (`newer`)."""
 NEWER_LIMIT = 500
-"""The stored deliveries of the repository newer than a note `newer` reads at most; more of them, the note is
-`UNCHECKED` and nothing is written."""
+"""The rows `NEWER` reads in one check; when they do not tell, the note is kept `UNCHECKED` with the `seq` of the last
+row read, and the next pass goes on from there (`Pending.recheck`)."""
 NOTED, OFF, NOT_WANTED, LEFT_OUT = "noted", "off", "not_wanted", "left_out"
 """Why a delivery was or was not noted (`Pending.noting`): a sweep goes past a row only when it was noted or is not
 wanted, and stops before a row it could not note for the switch or the bound."""
@@ -168,6 +182,8 @@ class Noted:
     at: datetime
     sender: str | None = None
     action: str = "opened"
+    checked: int | None = None
+    """The `seq` up to which an earlier check found no newer delivery of the pull request (`newer`, `UNCHECKED`)."""
 
     @property
     def key(self) -> tuple[str, int]:
@@ -263,13 +279,24 @@ class Pending:
         return NOTED
 
     def _echo(self, found: Noted) -> bool:
-        """The delivery is the echo of the job's own write (module docstring); its kept text is given up then."""
+        """The delivery is the echo of the job's own write (module docstring): an `edited` delivery of DFX Agent's App
+        with exactly the text the job wrote for that pull request. The kept text stays (at most `WRITTEN_MAX`), so the
+        check of a newer delivery leaves the same echo out (`newer`). The caller holds the lock."""
         if found.action != "edited" or found.sender is None or found.sender.lower() != own_login().lower():
             return False
-        if self._written.get(found.key) != found.body:
-            return False
-        del self._written[found.key]
-        return True
+        return self._written.get(found.key) == found.body
+
+    def is_echo(self, found: Noted) -> bool:
+        """`_echo` for a caller without the lock (`newer`)."""
+        with self._lock:
+            return self._echo(found)
+
+    def recheck(self, noted: Noted, checked: int) -> None:
+        """Keep a note `UNCHECKED` up to the row `checked` for the next pass (`newer`), unless a newer delivery of its
+        pull request was noted meanwhile, which is judged instead."""
+        with self._lock:
+            if noted.key not in self._noted:
+                self._noted[noted.key] = replace(noted, checked=checked)
 
     def wrote(self, noted: Noted, text: str) -> None:
         """Keep the text the job writes for the pull request of `noted`, right before the write (`Pending._echo`)."""
@@ -312,8 +339,9 @@ PENDING = Pending()
 """The noted deliveries of this hub process (module docstring)."""
 
 
-def _kinds() -> list[str]:
-    """The kinds of the hooks whose deliveries the relay hands to the pull reader (`webhooks.relay._hand_on`)."""
+def noted_kinds() -> list[str]:
+    """The kinds of the hooks whose deliveries the relay hands to the pull reader (`webhooks.relay._hand_on`) and the
+    job notes: the relay's `_note`, `SWEEP` and `NEWER` take them from here (`NOTED_ROWS`)."""
     from agent_hub.webhooks import relay, store  # noqa: PLC0415 - the relay imports this module
 
     return [store.OWNER, store.APP] if relay.APP_HOOK_HANDOFF else [store.OWNER]
@@ -355,7 +383,7 @@ def sweep(pool: Any, now: datetime, pending: Pending) -> int:
             "until": until,
             "at": position[0],
             "seq": position[1],
-            "kinds": _kinds(),
+            "kinds": noted_kinds(),
             "limit": limit,
         }
         with transaction(pool) as connection:
@@ -451,19 +479,24 @@ def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
     return Target(repo=name, number=noted.number, org=org)
 
 
-def newer(pool: Any, noted: Noted) -> str | None:
-    """`SUPERSEDED` when the hub stored an `opened` or `edited` delivery of the noted pull request newer than the note
-    (`NEWER`; any hook, the job's own echo too), `UNCHECKED` when `NEWER_LIMIT` newer deliveries of the repository do
-    not tell, None when there is none: only then is the note's text the newest the hub knows."""
-    params = {"seq": noted.seq, "repo": noted.repo.lower(), "limit": NEWER_LIMIT}
+def newer(pool: Any, noted: Noted, pending: Pending | None = None) -> tuple[str | None, int]:
+    """`SUPERSEDED` when the hub stored a delivery the job notes (`NOTED_ROWS`, `noted_of`) of the noted pull request
+    newer than the note, which is not the echo of the job's own write (`Pending.is_echo`); `UNCHECKED` when
+    `NEWER_LIMIT` newer rows of the repository do not tell; None when there is none - only then is the note's text the
+    newest the job will ever judge. With the `seq` of the last row read, from which the next check goes on
+    (`Noted.checked`)."""
+    keeper = PENDING if pending is None else pending
+    after = noted.seq if noted.checked is None else noted.checked
+    params = {"seq": after, "repo": noted.repo.lower(), "kinds": noted_kinds(), "limit": NEWER_LIMIT}
     with transaction(pool) as connection:
         rows = connection.execute(NEWER, params).fetchall()
-    for (body,) in rows:
+    for seq, body in rows:
         found = _payload(bytes(body))
-        pull = found.get("pull_request") if found is not None else None
-        if isinstance(pull, Mapping) and pull.get("number") == noted.number:
-            return SUPERSEDED
-    return UNCHECKED if len(rows) >= NEWER_LIMIT else None
+        later = None if found is None else noted_of("pull_request", found, int(seq), noted.at)
+        if later is not None and later.key == noted.key and not keeper.is_echo(later):
+            return SUPERSEDED, int(seq)
+        after = int(seq)
+    return (UNCHECKED if len(rows) >= NEWER_LIMIT else None), after
 
 
 def judge(pool: Any, noted: Noted, writer: Any, origin: str, pending: Pending | None = None) -> str:
@@ -476,11 +509,13 @@ def judge(pool: Any, noted: Noted, writer: Any, origin: str, pending: Pending | 
     line = prefix(origin, target.repo) + str(noted.number)
     if first(noted.body, line):
         return PRESENT
-    later = newer(pool, noted)
-    if later is not None:
-        return later  # the newer delivery is noted by the relay or a sweep and judged on its own
-    text = put_first(noted.body, line)
     keeper = PENDING if pending is None else pending
+    later, checked = newer(pool, noted, keeper)
+    if later == UNCHECKED:
+        keeper.recheck(noted, checked)  # the next pass goes on from the last row read
+    if later is not None:
+        return later  # a newer delivery is noted by the relay or a sweep and judged on its own
+    text = put_first(noted.body, line)
     keeper.wrote(noted, text)
     outcome = str(writer.text(target, text))
     if outcome != machine.DONE_WRITE and not outcome.startswith("unclear:"):

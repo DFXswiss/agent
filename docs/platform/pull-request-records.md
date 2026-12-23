@@ -81,6 +81,8 @@ How the line is built (pull request #2279, behind the switch `pull_page_link`):
 - The job (`pulls.page_link`) takes the text from the delivery, never from a read, waits a few seconds after noting it so that a newer delivery of the same pull request replaces the older one, and writes through the hub's coordination writer with the operation `pull.text`, which sends nothing but the text.
 - The echo of the job's own write is never noted, so a person's edit that crossed the write is judged and gets the line first in the person's text.
 - The job never writes a text older than a delivery the hub stored for that pull request: right before a write it looks for a newer stored delivery of it, and with one it writes nothing and judges the newer one when it is noted.
+- Only a delivery the job notes counts as newer: the noting, the search after a start and the look before a write take the rows from one definition, so a copy of the App's own hook, the echo of the job's own write and a delivery out of form never hold a write back.
+- When the look before a write reaches its bound without an answer, the note stays and the next pass looks on from the last row read, until the job knows.
 - The job keeps nothing of its own: after a start of the hub, and after a note left out for its bound, it notes again the stored `opened` and `edited` deliveries of the last hour, which the hub keeps anyway.
   A pull request opened while the hub was stopped for longer gets the line with its next delivery.
 
