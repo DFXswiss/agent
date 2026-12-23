@@ -39,6 +39,9 @@
   a preferred one (`agent_hub.sessions.review2`), which the device's gates take instead of deciding it.
 - `review2_fallbacks` (ADR-1882 amendment of 2026-12-23): per task of the device's sessions whose Review 2 fell back to
   the base's model, the newest reason and the models (`agent_hub.agents.review2_fallback.of_tasks`).
+- `review2_task_models` (ADR-1882 second amendment of 2026-12-23): per task of the device's sessions none of whose
+  accesses can start a preferred Review 2 model in effect, `{preferred: model}` - the base's model the hub decided for
+  the task's pull requests (`agent_hub.agents.review2_fallback.task_models`), which `github.get_pull_request` names.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
@@ -488,6 +491,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         # ADR-1882 amendment of 2026-12-23: the tasks of the device whose Review 2 fell back to the base's model, with
         # the reason - one statement, only while the device has a session of the hub
         review2.FALLBACKS: review2.fallbacks(request.connection, [row[1] for row in listed]) if listed else {},
+        # ADR-1882 second amendment of 2026-12-23: the tasks of the device that cannot start the preferred model at all,
+        # with the base's model the hub decided for them - one statement per preferred model in effect, only while the
+        # device has a session of the hub
+        review2.TASK_MODELS: review2.task_models(request.connection, [row[1] for row in listed]) if listed else {},
         "sessions": sessions,
         "pending_prompts": pending,
         "delivered_prompt_event_ids": delivered,
@@ -513,6 +520,7 @@ SECTION = Section(
         "run_vm_lifetime",
         review2.FIELD,
         review2.FALLBACKS,
+        review2.TASK_MODELS,
         "sessions",
         "pending_prompts",
         "delivered_prompt_event_ids",

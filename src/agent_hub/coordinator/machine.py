@@ -380,6 +380,10 @@ class Facts:
     review2_unread: bool = False
     """The head has no Review 2 of the policy's model, but a valid Review 2 row whose model the reader has not read yet
     (`store.review2_unread`): the machine holds the decision of Review 2 until the reader read it."""
+    review2_model: str | None = None
+    """The model the `review_2` job names instead of the base's decision: the base's `review2_model` where one of the
+    pull request's tasks cannot start the preferred model at all (ADR-1882 second amendment of 2026-12-23,
+    `store.unstartable_model`); None: the base's decision (`texts.review2_model`)."""
     wait: tuple[str | None, str | None, ReadFacts] = (None, None, ())
     """Why the checks of the head are not decided yet while `ci` is `pending` (`store.facts`, a `Why`): auto-merge's
     read reason of facts the hub cannot decide on, with its code and failed read, else `light_missing`, `checks_held`
@@ -442,10 +446,14 @@ class Order:
     involved: tuple[tuple[str, str], ...] = ()
     """The task's involvement rows of the pull request a `hand_back` job names, as `(row ID, role)`: the row ID of a
     device's row is the ID of its operation, by which the session finds the pull request the hub cannot name."""
+    review2: str | None = None
+    """The model a `review_2` job names instead of the base's decision (`Facts.review2_model`, ADR-1882 second
+    amendment of 2026-12-23); None: the base's decision."""
 
     def json(self) -> dict[str, Any]:
         return {
             **_overlap_json(self),
+            **({"review2": self.review2} if self.review2 is not None else {}),
             **({"hub": True} if self.hub else {}),
             **({"involved": [list(item) for item in self.involved]} if self.involved else {}),
             **({"outcome": self.outcome} if self.outcome is not None else {}),
@@ -489,6 +497,7 @@ class Order:
             outcome=value.get("outcome"),
             write=None if value.get("write") is None else Write.of(value["write"]),
             involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
+            review2=value.get("review2"),  # none in a job written before ADR-1882's second amendment of 2026-12-23
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -1122,6 +1131,7 @@ def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Re
         "report": facts.private,
         "carried": (review1.carried_from, None),
         "base": facts.base or None,
+        "review2": facts.review2_model,
     }
 
 

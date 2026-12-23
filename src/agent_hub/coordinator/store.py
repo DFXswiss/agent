@@ -262,6 +262,24 @@ def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: U
     return fallback
 
 
+def unstartable_model(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
+    """The model the `review_2` job of the pull request names instead of the base's decision (ADR-1882 second amendment
+    of 2026-12-23): the base's `review2_model` while the preferred model is decided and one of the pull request's tasks
+    cannot start it at all (`agent_hub.agents.review2_fallback.unstartable_pulls`); None otherwise, and the job names
+    the base's decision (`texts.review2_model`)."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(repo, base)
+    except ValueError:
+        return None
+    if fallback is None:
+        return None
+    named = review2_fallback.unstartable_pulls(connection, [(repo_id, number)]).get((repo_id, number))
+    return fallback if named == fallback else None
+
+
 def reviews_of(
     rows: list[tuple[Any, ...]], model: str | None, fallback: str | None = None
 ) -> dict[int, machine.Review]:
@@ -476,6 +494,11 @@ def _facts_of(
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
         review2_unread=unread,
+        # ADR-1882 second amendment of 2026-12-23: the base's model where the pull request's task cannot start the
+        # preferred one, read only once the head has a Review 1 (a `review_2` job comes only after a clean one)
+        review2_model=(
+            unstartable_model(connection, repo, str(pull[23]), repo_id, number) if reviews.get(1) is not None else None
+        ),
         # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
         # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
         # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before

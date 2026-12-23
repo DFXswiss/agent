@@ -55,3 +55,16 @@ def fallbacks(connection: Any, tasks: list[Any]) -> dict[str, dict[str, str]]:
     (`review2_fallback.of_tasks`, one statement). Visible for the device and through it for the platform's views; no
     gate of the device reads it."""
     return review2_fallback.of_tasks(connection, tasks)
+
+
+TASK_MODELS = review2_fallback.TASK_MODELS
+"""`review2_task_models` of the device state (ADR-1882, second amendment of 2026-12-23, `task_models`)."""
+
+
+def task_models(connection: Any, tasks: list[Any]) -> dict[str, dict[str, str]]:
+    """`review2_task_models` of the device state (ADR-1882, second amendment of 2026-12-23): per task of `tasks` none of
+    whose accesses can start a preferred Review 2 model in effect, that model with the base's `review2_model` the hub
+    decided for the task's pull requests instead (`review2_fallback.task_models`). The device names that model in
+    `github.get_pull_request` for a session of the task (`agent_runner.github.review2_decision.for_task`); every gate
+    of the hub counts it (`review2_fallback.models_of_pulls`)."""
+    return review2_fallback.task_models(connection, tasks)

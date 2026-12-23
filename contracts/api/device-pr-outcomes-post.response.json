@@ -88,7 +88,7 @@
             "const": true
           },
           "review2_fallback": {
-            "description": "ADR-1882 amendment of 2026-12-23: only with read_reviews, for a link whose task fell back to the base's Review 2 model because the preferred one could not be used for it - that model, which a Review 2 of the merged head may name beside the model the hub decided for the base; an older runner reads past it",
+            "description": "ADR-1882 amendment of 2026-12-23: only with read_reviews, for a link whose task fell back to the base's Review 2 model because the preferred one could not be used for it, or whose task cannot start the preferred one at all (ADR-1882 second amendment of 2026-12-23) - that model, which a Review 2 of the merged head may name beside the model the hub decided for the base; an older runner reads past it",
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"
           }

@@ -97,6 +97,16 @@ def preferred_of(model: str) -> tuple[str, str] | None:
     program and the base's `review2_model`, the model of a fallback (`agent_hub.agents.review2_fallback`) -, else None.
     The map is read once per shipped policy (a fact of the release, ADR-1191: no request parses the policy again); a
     policy that does not load names none."""
+    return _preferred_map().get(model)
+
+
+def preferred_models() -> dict[str, tuple[str, str]]:
+    """Every preferred Review 2 model of the shipped policy with `(program, fallback)` (`preferred_of`), read once per
+    shipped policy."""
+    return dict(_preferred_map())
+
+
+def _preferred_map() -> dict[str, tuple[str, str]]:
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     key = id(policy.SHIPPED)
@@ -115,7 +125,7 @@ def preferred_of(model: str) -> tuple[str, str] | None:
         }
         _PREFERRED.clear()  # one release has one map: a test's other policy replaces it
         _PREFERRED[key] = found
-    return found.get(model)
+    return found
 
 
 def preferred_program(model: str) -> str | None:
@@ -162,6 +172,18 @@ def decide(
             model=base_model, preferred=model, program=program, reason=reason or review2_fallback.CREDENTIAL
         )
     return found
+
+
+def record_kinds(program: str) -> tuple[str | None, tuple[str, ...]]:
+    """The records whose absence is the reason `credential` of `_access` for a reviewer of `program`: the kind the
+    organization holds of the family's subscription (`access.org_record`), and the kinds of the owner's own records of
+    the family - its subscription and its API key (`access.has_record`). The one source of that reason for the live read
+    of `agent_hub.agents.review2_fallback.NO_ACCESS_OF_TASKS`."""
+    family = FAMILY_OF[program]
+    subscription = combinations.find(program, family, combinations.SUBSCRIPTION)
+    api_key = combinations.find(program, family, combinations.API_KEY)
+    org = None if subscription is None else subscription.credential_kind
+    return org, tuple(item.credential_kind for item in (subscription, api_key) if item is not None)
 
 
 def _access(

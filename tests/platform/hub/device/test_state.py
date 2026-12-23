@@ -226,6 +226,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "review2_models": review2.models(),
         # ADR-1882 amendment of 2026-12-23: no session, no task whose Review 2 fell back
         "review2_fallbacks": {},
+        # ADR-1882 second amendment of 2026-12-23: no session, no task that cannot start the preferred model
+        "review2_task_models": {},
         # ADR-1316 P9b: the version of the hub's moved-target text rule (`agent_hub.movedtarget.rule.RULE`)
         "moved_target_rule_version": moved_rule.VERSION,
         # #2194 (ADR-2194): the version of the hub's early-stop text rule, only while the switch `work_through` is on
