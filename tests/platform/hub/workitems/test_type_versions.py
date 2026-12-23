@@ -11,7 +11,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -136,7 +136,8 @@ def test_a_read_answers_the_list_with_its_own_version(desk: Desk) -> None:
 
     with desk.hub.pool.connection() as connection:
         reading = _Interleaved(connection, hide)
-        found = store.get_topic_types(reading, UUID(desk.scene.reader.id), UUID(desk.org), UUID(subject))["topic"]
+        answer = store.get_topic_types(cast(Any, reading), UUID(desk.scene.reader.id), UUID(desk.org), UUID(subject))
+    found = answer["topic"]
     assert reading.done
     assert (_codes(found), found["version"]) == ([("bug", False), ("story", False)], 1)
     # the caller saves over what it read: the hidden entry it never saw is not overwritten
