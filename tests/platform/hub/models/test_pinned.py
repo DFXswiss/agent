@@ -337,7 +337,7 @@ def test_the_combination_never_changes_and_the_model_stays_inside_it(keys: Keys)
     assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
 
 
-# --- a model the catalog no longer offers (docs/platform/decisions/PR-2215.md) ---
+# --- a model the catalog no longer offers (docs/platform/runbooks/model-removal.md) ---
 
 REMOVED = "claude-retired-0-0"
 """A model a stored value may still name after the catalog dropped it (the removal of #2154)."""
@@ -393,7 +393,8 @@ def test_a_default_whose_model_left_the_catalog_refuses_new_tasks_until_an_admin
     assert reset.json()["agent_default"]["model_id"] is None
     created = desk.create(scene.writer)
     assert created.status_code == 200, created.text
-    assert created.json()["task"]["combination"]["model_id"] != REMOVED
+    # a default without a model leaves the task the role model of its handling, as for the migrated default
+    assert created.json()["task"]["combination"] == ALLOWED[0].as_json(SUBSCRIPTION_MODEL)
 
 
 # --- the access of every session of a pinned task ---
