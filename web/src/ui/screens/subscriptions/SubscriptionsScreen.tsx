@@ -90,7 +90,7 @@ import { NetFreeChart, useSubscriptionsRead } from '../../subscriptions/NetFree'
 import { OrgSubscriptions } from '../../subscriptions/OrgSubscriptions';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
-import { type OnLogin, SectionList, shownEntries, useOwnerNames } from '../../subscriptions/ProviderList';
+import { type OnLogin, SectionList, shownEntries } from '../../subscriptions/ProviderList';
 import {
   overviewAttributes,
   type OverviewEntry,
@@ -98,7 +98,7 @@ import {
   OverviewRow,
   useOverviewColumns,
 } from '../../subscriptions/SubscriptionRows';
-import { OwnerNames, useTexts } from '../../subscriptions/texts';
+import { useTexts } from '../../subscriptions/texts';
 import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
 import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
@@ -206,7 +206,7 @@ function FableSwitch({ state }: { readonly state: PageState }) {
 
 /** The login that runs on the page: of one subscription at a time, opened by its row or by `?login=<id>`. */
 function LoginSection({ state }: { readonly state: PageState }) {
-  const { rowName } = useTexts();
+  const { fullName } = useTexts();
   const { login } = state;
   if (login === null) return null;
   return (
@@ -216,7 +216,7 @@ function LoginSection({ state }: { readonly state: PageState }) {
       data-key={login.key}
       data-mode={login.mailbox ? 'automatic' : 'manual'}
     >
-      <h2 className="font-semibold">{rowName(login)}</h2>
+      <h2 className="font-semibold [overflow-wrap:anywhere]">{fullName(login)}</h2>
       <SubscriptionLogin
         key={`${login.key}:${state.round}`}
         // a subscription with its own mailbox logs in automatically: a check for humans is shown here at once
@@ -379,24 +379,17 @@ function Rows({
   /** The hub's keys of the subscriptions that ask their owner to act (`Summary.asking`). */
   readonly asking: readonly string[] | null;
 }) {
-  const { t, locale, rowName, sharedText } = useTexts();
+  const { t, locale, fullName } = useTexts();
   const { now, onLogin, fable } = state;
-  const owners = useOwnerNames(useMemo(() => [...found.values()].map((entry) => entry.row), [found]));
   const [query, setQuery] = useQueryParam(LIST_SEARCH);
+  // the search: by the address a row is titled with and its second line (`fullName`), which change with the addresses
+  // read and the locale
   const items = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase(locale);
     return leastFreeFirst(found, variant)
       .map((entry): OverviewEntry => ({ entry, now, onLogin }))
-      .filter(
-        ({ entry }) =>
-          needle === '' ||
-          (entry.row.source === 'shared' ? sharedText(entry.row) : rowName(entry.row))
-            .toLocaleLowerCase(locale)
-            .includes(needle),
-      );
-    // `rowName` and `sharedText` are new functions on every render and change only with the locale
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [found, variant, now, onLogin, query, locale]);
+      .filter(({ entry }) => needle === '' || fullName(entry.row).toLocaleLowerCase(locale).includes(needle));
+  }, [found, variant, now, onLogin, query, locale, fullName]);
   const columns = useOverviewColumns();
   const sorted = useTableSort(columns, items, { locale });
   const all = `/subscriptions/all${fable ? `?${FABLE_KEY}=1` : ''}`;
@@ -404,7 +397,7 @@ function Rows({
   // list of exactly them stays in the card's head
   const waitingCount = useMemo(() => waiting(found, variant, asking).length, [found, variant, asking]);
   return (
-    <OwnerNames.Provider value={owners}>
+    <>
       <ResponsiveTable
         card
         title={t('subscriptions.list.title')}
@@ -460,7 +453,7 @@ function Rows({
           {t('calm.overview.show-all', { count: formatNumber(items.length, locale) })}
         </Link>
       )}
-    </OwnerNames.Provider>
+    </>
   );
 }
 
@@ -674,7 +667,7 @@ const WAITING_SORTS: readonly SortOrder[] = ['least-free', 'name', 'usable-again
  *  choice), windowed (`WindowedList`), each with its action. The way to it is "Show all {n}" beside the closed line of
  *  the waiting list of `/subscriptions`, shown when more wait than that line holds. */
 function WaitingBody({ state, view }: { readonly state: PageState; readonly view: ListView }) {
-  const { t, locale, rowTitle } = useTexts();
+  const { t, locale, fullName } = useTexts();
   const { page, now, onLogin } = state;
   const order: SortOrder = isOrder(view.sort) ? view.sort : WAITING_SORTS[0]!;
   // the hub's set; the search only narrows it and the order only orders it
@@ -689,12 +682,11 @@ function WaitingBody({ state, view }: { readonly state: PageState; readonly view
         : shownEntries(
             { entries: page.entries, order, orders: page.variant.orders, query: view.query, asking: page.asking },
             named,
-            rowTitle,
+            fullName,
             locale,
           ).map((entry): OverviewEntry => ({ entry, now, onLogin })),
-    [page, order, view.query, named, rowTitle, locale, now, onLogin],
+    [page, order, view.query, named, fullName, locale, now, onLogin],
   );
-  const owners = useOwnerNames(useMemo(() => items.map((item) => item.entry.row), [items]));
   const orgView = useMemo(() => ({ query: view.query, order }), [view.query, order]);
   const count = (value: number) => formatNumber(value, locale);
   return (
@@ -705,7 +697,7 @@ function WaitingBody({ state, view }: { readonly state: PageState; readonly view
           the search and the order of this page */}
       <OrgSubscriptions now={now} view={orgView} />
       {page !== null && (
-        <OwnerNames.Provider value={owners}>
+        <>
           <p className="text-sm text-gray-600" role="status" data-testid="subscriptions.waiting.count">
             {view.query !== ''
               ? t('calm.list.count.filtered', { shown: count(items.length), total: count(named.length) })
@@ -731,7 +723,7 @@ function WaitingBody({ state, view }: { readonly state: PageState; readonly view
               </p>
             }
           />
-        </OwnerNames.Provider>
+        </>
       )}
     </>
   );
