@@ -13,15 +13,19 @@
 // of the feature: called only while the hub has work management on and only by a reader of the organization's scope.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import type { ScopeEvents } from '../store/slices/events';
-import { changeOrgEvent, newestByRef, readKindToStart, refLocked } from '../tasks/org-events';
+import { memoize } from '../store/selectors';
+import { kindOf, type ScopeEvents } from '../store/slices/events';
+import { changeOrgEvent, readKindToStart, refLocked } from '../tasks/org-events';
 import type { TasksContext } from '../tasks/pull';
+import { SendError } from '../tasks/send';
 import { type BuiltInType, isIssueType } from './codes';
 import type { OwnTypeRow } from './config';
-import { PREFIX_RE, TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND } from './names';
+import { FORMER_MAX, PREFIX_RE, TOPIC_KEY_KIND, topicKeyBody, TYPE_KIND, WORKFLOW_KIND } from './names';
 
-/** The former prefixes a topic's key keeps at most (`body_topic_key`, `agent_platform.taskkeys.FORMER_MAX`). */
-export const FORMER_MAX = 10;
+export { FORMER_MAX, topicKeyBody };
+
+/** The code a key this browser cannot open is refused with (`changeOrgEvent`'s `locked`). */
+const NAME_LOCKED_CODE = 'locked';
 
 /** The most entries a topic's list of types holds (`topic_types.types`, the hub's bound). */
 export const TOPIC_TYPES_MAX = 105;
@@ -173,23 +177,36 @@ export type TopicKey =
   | { readonly kind: 'locked' }
   | { readonly kind: 'none' };
 
-/** The body of a `topic.key` event in its contract (`body_topic_key`); else null - a member wrote it, the hub cannot
- *  check a sealed body. */
-export function topicKeyBody(body: unknown): { key: string; former: string[] } | null {
-  if (!isRecord(body) || Object.keys(body).length !== 2 || typeof body.key !== 'string') return null;
-  if (!PREFIX_RE.test(body.key) || !Array.isArray(body.former_keys) || body.former_keys.length > FORMER_MAX)
-    return null;
-  const former = body.former_keys;
-  if (!former.every((item) => typeof item === 'string' && PREFIX_RE.test(item) && item !== body.key)) return null;
-  return { key: body.key, former: former as string[] };
-}
+/** The one reader of the topics' keys of this page, as the agent tool reads them (`agent_platform.taskkeys.topic_keys`)
+ *  and the sidebar names them (`selectWorkNames`): the events of the kind in their order, where a body in form
+ *  (`topicKeyBody`) sets a topic's key, one this browser cannot open locks it, and a body out of form is passed over, so
+ *  the newest one in form wins. */
+const keysOf = memoize((scope: ScopeEvents): ReadonlyMap<string, TopicKey> => {
+  const found = new Map<string, TopicKey>();
+  // an event this browser cannot open has no checked header: its kind and `ref` are read from the raw one, as
+  // `refLocked` reads them
+  const entries = [...scope.entries.values()]
+    .filter((entry) => entry.status !== 'pending' && kindOf(entry) === TOPIC_KEY_KIND)
+    .sort((a, b) => a.scopeSeq - b.scopeSeq);
+  for (const entry of entries) {
+    const raw = isRecord(entry.event) && isRecord(entry.event.header) ? entry.event.header : {};
+    const ref = entry.header?.ref ?? raw.ref;
+    if (typeof ref !== 'string') continue;
+    if (entry.status !== 'verified') found.set(ref, { kind: 'locked' });
+    else {
+      const body = topicKeyBody(entry.body);
+      if (body !== null) found.set(ref, { kind: 'set', key: body.key, former: body.former });
+    }
+  }
+  return found;
+});
 
-/** The key of `topic` in the organization's events (`TopicKey`). */
+/** The key of `topic` in the organization's events (`TopicKey`, `keysOf`); `locked` too while its newest event cannot
+ *  be told (`refLocked`). */
 export function topicKey(scope: ScopeEvents | undefined, topic: string): TopicKey {
   if (scope === undefined) return { kind: 'none' };
   if (refLocked(scope, TOPIC_KEY_KIND, topic)) return { kind: 'locked' };
-  const found = topicKeyBody(newestByRef(scope, TOPIC_KEY_KIND).get(topic)?.body);
-  return found === null ? { kind: 'none' } : { kind: 'set', key: found.key, former: found.former };
+  return keysOf(scope).get(topic) ?? { kind: 'none' };
 }
 
 /** The topics other than `topic` whose prefix - current or former - is `prefix` (a key resolves through them, so the
@@ -197,9 +214,8 @@ export function topicKey(scope: ScopeEvents | undefined, topic: string): TopicKe
 export function prefixHolders(scope: ScopeEvents | undefined, topic: string, prefix: string): string[] {
   if (scope === undefined) return [];
   const found: string[] = [];
-  for (const [ref, entry] of newestByRef(scope, TOPIC_KEY_KIND)) {
-    const body = topicKeyBody(entry.body);
-    if (ref !== topic && body !== null && (body.key === prefix || body.former.includes(prefix))) found.push(ref);
+  for (const [ref, key] of keysOf(scope)) {
+    if (ref !== topic && key.kind === 'set' && (key.key === prefix || key.former.includes(prefix))) found.push(ref);
   }
   return found.sort();
 }
@@ -226,12 +242,13 @@ export function nextKeyBody(
 }
 
 /** Seals `prefix` as the newest key of `topic` (`changeOrgEvent`: the topic's newest key read first, refused while it
- *  is locked); the body follows the key the store holds after that read (`nextKeyBody`). */
+ *  is locked); the body follows the key the store holds after that read as `topicKey` reads it (`nextKeyBody`), so a
+ *  newer body out of form never drops the prefix and the former ones. */
 export async function writeTopicKey(context: TasksContext, org: string, topic: string, prefix: string): Promise<void> {
   await changeOrgEvent(context, org, TOPIC_KEY_KIND, topic, (state) => {
-    const scope = state.events[org];
-    const held = scope === undefined ? undefined : newestByRef(scope, TOPIC_KEY_KIND).get(topic);
-    return nextKeyBody(topicKeyBody(held?.body), prefix);
+    const held = topicKey(state.events[org], topic);
+    if (held.kind === 'locked') throw new SendError(NAME_LOCKED_CODE);
+    return nextKeyBody(held.kind === 'set' ? held : null, prefix);
   });
 }
 
