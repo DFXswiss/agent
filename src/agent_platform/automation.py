@@ -11,9 +11,9 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
 - **`automation list`** the rules of the organization with their names (`names_locked`: the newest profile cannot be
   opened here), `--topic` those of one topic and of the whole organization, `--archived` the archived ones; with the
   hub's figures of that scope (`figures`: switched on, switched off, archived, and `live`, the number not archived -
-  null from a hub of before it) and `full` (the organization holds as
-  many rules as it may, so a new one is refused) with `full_reason` (`live`: 200 not archived, archiving one frees a
-  place; `stored`: 2000 in all, which archiving cannot free); null from a hub of before them.
+  null from a hub of before it; a figure out of form, outside 0 to 2001, is null too) and `full` (the organization
+  holds as many rules as it may, so a new one is refused) with `full_reason` (`live`: 200 not archived, archiving one
+  frees a place; `stored`: 2000 in all, which archiving cannot free); null from a hub of before them.
 - **`automation show`** one rule with its name and description.
 - **`automation save`** creates a rule (an admin of the organization) or replaces it (`--rule`): `--template`, or
   `--trigger` (with `--field` for `field_changed`), `--where` (the hub part of a query as JSON, `query_node`),
@@ -64,6 +64,11 @@ TRIGGERS = (
 """The triggers of a rule (`agent_hub.automation.catalog.TRIGGERS`; a test compares them)."""
 FULL_REASONS = ("live", "stored")
 """The bounds the hub names as `full_reason` of the rules list (`org-rules.response.json`); another value is none."""
+FIGURES = ("enabled", "disabled", "archived", "live")
+"""The figures of the rules list (`org-rules.response.json`, `figures`)."""
+FIGURE_MAX = 2001
+"""The most of each figure: the hub's `STORED_MAX` + 1, the most rows its count reads (`agent_hub.automation.store`,
+the contract's `maximum`; a test compares them)."""
 
 
 def invalid(reason: str, **fields: Any) -> PlatformError:
@@ -129,11 +134,14 @@ def catalog(account: Account, org: str) -> dict[str, Any]:
 
 
 def _figures(figures: dict[str, Any]) -> dict[str, Any]:
-    """The hub's figures as given, with its number of the scope's live rules (`live`) only as the hub names it: null
-    from a hub of before that number or with one out of form, never the sum of the tool's own."""
-    live = figures.get("live")
-    known = isinstance(live, int) and not isinstance(live, bool) and live >= 0
-    return {**figures, "live": live if known else None}
+    """The hub's figures as given, each (`FIGURES`) only as a count from 0 to `FIGURE_MAX`: null when it is out of
+    form, and `live`, the number of the scope's live rules, also null from a hub of before that number - never the sum
+    of the tool's own."""
+
+    def known(value: object) -> bool:
+        return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= FIGURE_MAX
+
+    return {**figures, **{name: figures.get(name) if known(figures.get(name)) else None for name in FIGURES}}
 
 
 def rule_list(account: Account, org: str, *, topic: str | None = None, archived: bool = False) -> dict[str, Any]:
