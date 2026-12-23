@@ -79,7 +79,8 @@ A pass that holds two connections at once is not counted by the bound.
 The bound counts every pass that still runs, also one a stop left on its thread after the grace period, and a job never runs two passes at once: a `start` after such a stop admits a new pass only once the stuck pass of its job ended and a thread of the bound is free, so a restart neither runs a job twice nor more passes at once than `job_workers()`.
 #2267 measured the requests' wait for a connection while every job thread was busy and every pass first held a connection for 1.5 s (F-PR2196, as of 18786f5: all 1,000 requests answered within 30.7 ms, `pool_wait_ms` at most 2.1 while up to 9 of the general pool's 10 connections were unavailable for lending, lent or still being reset).
 A pool of the jobs' own is decided on these figures.
-The admission reserves a pass's slot in the same hold of its lock as the check, and a stopped runner keeps no job thread: a direct `run_once` a stop left waiting still runs, and the last such pass ends the threads made for it.
+The admission reserves a pass's slot in the same hold of its lock as the check, and a stopped runner keeps no job thread: a direct `run_once` a stop left waiting still runs, and the last outstanding direct pass ends the threads made for it.
+Ending the runner's threads never cancels a pass they accepted, since a pass admitted within `job_workers()` may still wait for a thread to take it.
 Before #2267 the same cell left 9 of 9 requests without an answer within 20 s on 1 core, and on 6 cores simulated 62 of 217 requests took over 100 ms, the slowest 13.4 s.
 
 ### 4. Rebuild, never exempt
