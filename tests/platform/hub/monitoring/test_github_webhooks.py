@@ -374,9 +374,11 @@ def test_an_app_hook_stores_a_delivery_for_an_owner_without_an_own_hook(watch: W
         ("refused", "installation"): 4,
         ("handoff_skipped", "app_hook"): 1,
     }
-    # the list names no kind until the repair of its statement (V66, DFXswiss/agent#2114) is on develop
+    # the operator's list names the hook's kind and App beside its kept deliveries
     listed = operator.browser.get("/v1/platform/github-hooks").json()["hooks"]
-    assert [(item["id"], item["deliveries"], "kind" in item) for item in listed] == [(hook["id"], 1, False)]
+    assert [(item["id"], item["kind"], item["app_id"], item["deliveries"]) for item in listed] == [
+        (hook["id"], "app", APP_ID, 1)
+    ]
 
 
 def app_ping(app_id: int) -> dict[str, Any]:
@@ -476,6 +478,9 @@ def test_an_owner_hook_still_speaks_only_for_its_own_owner_beside_an_app_hook(wa
     assert counts(watch) == {("received", "push"): 1, ("refused", "owner"): 1}
     kinds = watch.desk.rows("SELECT kind, app_id FROM hub.github_hook ORDER BY kind")
     assert [tuple(row) for row in kinds] == [("app", APP_ID), ("owner", None)]
+    # the operator's list: an `owner` hook names no App
+    listed = {item["id"]: item for item in operator.browser.get("/v1/platform/github-hooks").json()["hooks"]}
+    assert (listed[owner_hook["id"]]["kind"], "app_id" in listed[owner_hook["id"]]) == ("owner", False)
 
 
 def test_an_app_hook_s_installation_counts_only_while_a_public_organization_binds_it(watch: Watch) -> None:

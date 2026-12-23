@@ -31,7 +31,8 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   migration `20261222181539_github_hook_kind`).
 - `next_raw`, `NEXT_RAW`: the relay reads the kind of a stored delivery's hook in the statement that reads the row.
 - `feed`: the deliveries after a `seq` for the platform devices, and the active hooks with their last delivery.
-- `hooks`: the list for an operator (never the secret), its figures read by key (`LISTED_HOOKS`).
+- `hooks`: the list for an operator (never the secret), its figures read by key (`LISTED_HOOKS`), with each hook's
+  kind and an `app` hook's App.
 - `measure`: what the monitoring textfile shows (`agent_hub.storage.textfile`).
 """
 
@@ -395,28 +396,32 @@ def feed(connection: Any, after: int | None, now: datetime, limit: int = FEED_LI
 
 
 LISTED_HOOKS = (
-    "SELECT h.id, h.owner, h.created_at, h.retired_at, COALESCE(k.deliveries, 0), k.last_received_at"
-    " FROM hub.github_hook h LEFT JOIN hub.github_hook_delivered k ON k.hook_id = h.id"
+    "SELECT h.id, h.owner, h.created_at, h.retired_at, COALESCE(k.deliveries, 0), k.last_received_at, h.kind,"
+    " h.app_id FROM hub.github_hook h LEFT JOIN hub.github_hook_delivered k ON k.hook_id = h.id"
     " ORDER BY h.created_at DESC, h.id DESC LIMIT %s"
 )
 """The operator's list (`hooks`): each hook's deliveries and newest delivery read by its key from the figures the feed's
 write keeps (`RECORD`), so the list no longer grows with the feed (V-PR2114 of `docs/platform/hub-call-inventory.md`;
-until then it counted every feed row of each hook: 126 to 152 ms at 975,000 feed rows)."""
+until then it counted every feed row of each hook: 126 to 152 ms at 975,000 feed rows). Since ADR-2032 S2 (#2092) also
+each hook's kind and an `app` hook's App, two columns of the hook's own row."""
 
 
 def hooks(connection: Any, now: datetime) -> tuple[list[dict[str, Any]], bool]:
-    """The hooks, newest first, at most `MAX_LISTED`, with their deliveries and their last one (never the secret), and
-    whether older ones were left out (`LISTED_HOOKS`)."""
+    """The hooks, newest first, at most `MAX_LISTED`, with their kind (an `app` hook with its App), their deliveries and
+    their last one (never the secret), and whether older ones were left out (`LISTED_HOOKS`)."""
     rows = connection.execute(LISTED_HOOKS, (MAX_LISTED + 1,)).fetchall()
     found = []
-    for hook_id, owner, created, retired, count, last in rows[:MAX_LISTED]:
+    for hook_id, owner, created, retired, count, last, kind, app_id in rows[:MAX_LISTED]:
         item: dict[str, Any] = {
             "id": str(hook_id),
             "owner": str(owner),
+            "kind": str(kind),
             "created_at": format_time(created),
             "active": retired is None or retired > now,
             "deliveries": int(count),
         }
+        if app_id is not None:
+            item["app_id"] = int(app_id)
         if retired is not None:
             item["retired_at"] = format_time(retired)
         if last is not None:

@@ -10,7 +10,7 @@
   platform has bound (an unverified choice until ADR-2032 S5; until then such deliveries are stored and fed, never
   handed to the pull reader) - only while the hub's switch `github_hook_kinds` is on (else `request_invalid`).
 - `list`: the newest 100 hooks with their deliveries and the last one (`GET /v1/platform/github-hooks`; platform
-  admins; `truncated` when older ones were left out), with their kind once the hub names it, never a secret.
+  admins; `truncated` when older ones were left out), with their kind and an `app` hook's App, never a secret.
 - `retire --id <hook_id>`: ends a hook at once (`POST /v1/platform/github-hooks/{id}/retire`); its row and its
   deliveries stay.
 
