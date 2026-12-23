@@ -48,6 +48,7 @@ from tests.platform.hub.workflows.support import (
     stored,
     topic,
 )
+from tests.platform.hub.workitems.support import second_wg
 
 Json = dict[str, Any]
 
@@ -235,6 +236,38 @@ def test_a_probe_starts_above_the_cursor_and_a_status_live_again_forgets_it(
     assert desk.rows("SELECT cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s", subject) == [(None, None)]
     _drain(desk)
     assert _held(desk, tasks) == [a1] * 3
+
+
+NO_FIGURES = {"moved": None, "pending": None, "pending_more": None}
+"""The counts of a move as a caller who does not read every workgroup of the organization gets them (invariant 2)."""
+
+
+def test_a_member_who_reads_no_workgroup_learns_the_state_but_no_figure(desk: Desk) -> None:
+    """Invariant 2 (ADR-906 section 12): no count tells of a task a person cannot read. A member of the organization
+    without access to its workgroup reads the move's state, times, attempts and reason - the configuration is the
+    members' - but not how many tasks it moved or has left, which are tasks of that workgroup."""
+    subject, tasks, _new, _own = _changed(desk, count=3)
+    outsider = desk.scene.world.user()
+    desk.scene.world.join(desk.scene.draft, outsider)
+    assert outsider.browser.get(f"/v1/tasks/{tasks[0]}").status_code == 404
+    read = _read(desk, subject, outsider)["move"]
+    assert {name: read[name] for name in NO_FIGURES} == NO_FIGURES
+    assert (read["state"], read["attempts"], read["reason"]) == ("running", 0, None)
+    # a reader of the workgroup, which holds every task of the topic, gets the figures
+    assert _read(desk, subject)["move"]["pending"] == 3
+
+
+def test_a_reader_of_one_of_two_workgroups_learns_no_figure(desk: Desk) -> None:
+    """A topic's tasks may stand in every workgroup of the organization; a reader of one of two workgroups gets no
+    figure, an admin who reads both gets them (invariant 2)."""
+    subject = _changed(desk, count=2)[0]
+    hidden = second_wg(desk)
+    capture(desk, actor=desk.scene.admin, wg=hidden)
+    read = _read(desk, subject)["move"]
+    assert {name: read[name] for name in NO_FIGURES} == NO_FIGURES
+    assert read["state"] == "running"
+    both = _read(desk, subject, desk.scene.admin)["move"]
+    assert (both["moved"], both["pending"], both["pending_more"]) == (0, 2, False)
 
 
 def test_the_read_answers_404_for_an_unknown_topic(desk: Desk) -> None:
