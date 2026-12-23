@@ -861,6 +861,8 @@ describe('situation view', () => {
     const question = await screen.findByTestId('attention.question');
     expect(question).toHaveAttribute('data-status', 'verified');
     expect(question).toHaveTextContent('Which branch?');
+    // a question of a session before ADR-2194 names no reason: shown as before
+    expect(within(question).queryByTestId('attention.question.reason')).toBeNull();
     const send = screen.getByTestId('attention.answer.send');
     expect(send).toBeDisabled();
     fireEvent.change(screen.getByTestId('attention.answer'), { target: { value: 'main' } });
@@ -873,6 +875,51 @@ describe('situation view', () => {
     // an empty field sends nothing
     fireEvent.submit(send.closest('form')!);
     expect(await sent(t, Q)).toEqual(['main', 'main']);
+  });
+
+  it('shows with the question why only a person can answer it (ADR-2194)', async () => {
+    const t = await world((w) => ({ needs_decision: [item(w, Q, { reason: 'question', ref_id: OP })] }));
+    t.client.on(`GET /v1/operations/${OP}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const asked = (params: Record<string, unknown>) =>
+      verified(
+        t,
+        2,
+        { kind: 'operation.params', ref: OP, author: DEVICE, task: Q },
+        { operation_id: OP, type: 'human.question', params },
+      );
+    putEvents(t.store, t.wg, [asked({ question: 'Which branch?', reason: 'missing_access' })]);
+    putOperations(t.store, [
+      {
+        operation_id: OP,
+        org_id: t.org,
+        wg_id: t.wg,
+        task_id: Q,
+        session_id: 's1',
+        device_id: DEVICE,
+        actor_id: DEVICE,
+        type: 'human.question',
+        state: 'succeeded',
+        error_code: null,
+        retryable: false,
+        duplicate_of: null,
+        attempt: 1,
+        params_event_id: null,
+        result_event_id: null,
+        created_at: '2026-11-21T12:00:00.000Z',
+        decided_at: null,
+        started_at: null,
+        finished_at: null,
+      },
+    ]);
+    mount(t);
+    fireEvent.click(await screen.findByTestId('attention.item.detail.toggle'));
+    const question = await screen.findByTestId('attention.question');
+    expect(question).toHaveTextContent('Which branch?');
+    expect(within(question).getByTestId('attention.question.reason')).toHaveTextContent(
+      'Why a person: a missing right, connection or secret.',
+    );
   });
 
   it('shows a question that is not read yet or cannot be verified', async () => {
