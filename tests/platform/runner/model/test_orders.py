@@ -1210,9 +1210,7 @@ def test_a_change_of_holder_the_guest_took_before_its_record_is_never_named_as_t
     case(store_dsn, tmp_path, body)
 
 
-def test_a_failure_after_the_guests_hand_off_keeps_the_holder_it_may_have_taken(
-    store_dsn: str, tmp_path: Path
-) -> None:
+def test_a_failure_after_the_guests_hand_off_keeps_the_holder_it_may_have_taken(store_dsn: str, tmp_path: Path) -> None:
     """Review 2 of #2311 at 087f9d6f, finding 5: the guest hands the credential over before it answers
     (`agent_guest.control_routes.credential.provision`), so only `404 not_found` and `400 request_invalid` prove it did
     not take it (`guestlink.errors.credential_not_taken`). The guest holds nothing (a withdrawal it took, after a

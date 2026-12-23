@@ -20,6 +20,7 @@ from agent_runner.model import access, ordered, orders, provision, selection
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.desired import Desired, Program
+from agent_runner.vm import records as vm_records
 
 REPO = Path(__file__).resolve().parents[4]
 SCHEMA = "guest/session-credential.request.json"
@@ -926,7 +927,6 @@ def _guest(monkeypatch: pytest.MonkeyPatch, env: Any, outcomes: list[str]) -> li
     """The session's running guest as `gateways.put` reaches it: each `PUT .../credential` takes the next of
     `outcomes` - `ok`, `refused` (the guest's refusal) or `unreachable` (no confirmation); the bodies it was given."""
     from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable  # noqa: PLC0415
-    from agent_runner.model import gateways  # noqa: PLC0415
 
     delivered: list[dict[str, Any]] = []
 
@@ -952,7 +952,7 @@ def _guest(monkeypatch: pytest.MonkeyPatch, env: Any, outcomes: list[str]) -> li
     async def vm(_db: Any, _vm_id: str) -> Any:
         return SimpleNamespace(state="running")
 
-    monkeypatch.setattr(gateways.vm_records, "get", vm)
+    monkeypatch.setattr(vm_records, "get", vm)  # the module `gateways` reads `vm_records.get` from at each call
     env.client = client
     return delivered
 

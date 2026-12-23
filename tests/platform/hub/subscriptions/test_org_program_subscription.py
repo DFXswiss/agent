@@ -1448,7 +1448,8 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
     refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=again)
     assert (refused.status_code, refused.json()["detail"]) == (409, {"reason": "duplicate", "transfer_id": first})
     other, now = UUID(uuid7()), studio.hub.clock()
-    with pytest.raises(psycopg.errors.UniqueViolation):
+
+    def reserve_past_the_hub() -> None:
         with studio.hub.pool.connection() as connection, connection.transaction():
             connection.execute(
                 "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
@@ -1460,6 +1461,9 @@ def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(
                 " updated_at) VALUES (%s, %s, %s, %s, 'pending', %s)",
                 (other, UUID(record_id), UUID(admin.id), UUID(studio.org), now),
             )
+
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        reserve_past_the_hub()
     pending = "SELECT count(*) FROM hub.subscription_transfer_item WHERE credential_id = %s AND state = 'pending'"
     assert studio.rows(pending, record_id) == [(1,)]
     deleted = admin.browser.delete(f"/v1/subscriptions/{record_id}")
