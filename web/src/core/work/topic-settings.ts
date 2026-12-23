@@ -278,15 +278,29 @@ export function baseEntries(types: TopicTypes, own: readonly OwnTypeRow[]): read
 export const sameType = (a: TopicTypeEntry, b: { readonly issueType: string; readonly typeId: string | null }) =>
   a.issueType === b.issueType && a.typeId === b.typeId;
 
-/** The entries with `entry` offered (`hidden` false) or hidden; null when that would hide the last offered one (the hub
- *  refuses a list that offers nothing). */
+/** Whether `entries` offer a type the hub counts (`store.offered`): an entry that is not hidden and is a built-in type
+ *  or a live own type of `own`. A list without one offers like no list - every type -, as `core/work/offer.ts` takes it. */
+function offersCounted(entries: readonly TopicTypeEntry[], own: readonly OwnTypeRow[]): boolean {
+  const live = new Set(own.filter((row) => !row.archived).map((row) => row.id));
+  return entries.some((item) => !item.hidden && (item.typeId === null || live.has(item.typeId)));
+}
+
+/** Whether the topic has a list of its own that offers no type the hub counts (`offersCounted`): its offered entries
+ *  are all own types archived since, so it offers the five built-in types and every live own type. */
+export function offersLikeNoList(types: TopicTypes, own: readonly OwnTypeRow[]): boolean {
+  return types.listed && !offersCounted(types.entries, own);
+}
+
+/** The entries with `entry` offered (`hidden` false) or hidden; null when hiding it leaves no offered entry the hub
+ *  counts (`offersCounted`): the topic would offer every type, or the hub refuses a list that offers nothing. */
 export function withHidden(
   entries: readonly TopicTypeEntry[],
   entry: TopicTypeEntry,
   hidden: boolean,
+  own: readonly OwnTypeRow[],
 ): TopicTypeEntry[] | null {
   const changed = entries.map((item) => (sameType(item, entry) ? { ...item, hidden } : item));
-  return changed.some((item) => !item.hidden) ? changed : null;
+  return !hidden || offersCounted(changed, own) ? changed : null;
 }
 
 /** The entries with `entry` one step up (`by` -1) or down; null when the step leaves the list. */

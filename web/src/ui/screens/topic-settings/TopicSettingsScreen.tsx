@@ -26,6 +26,7 @@ import {
   addable,
   baseEntries,
   checkedPrefix,
+  offersLikeNoList,
   prefixHolders,
   readTopicSettingsNames,
   readTopicTypes,
@@ -208,7 +209,7 @@ function useTopicSettings(org: string, topic: string) {
               label: t('topicconfig.types.offer'),
               disabled: held,
               onSelect: () =>
-                void store(withHidden(entries, entry, false), t('topicconfig.types.offered', { name: label }), false),
+                void store(withHidden(entries, entry, false, own), t('topicconfig.types.offered', { name: label }), false),
               testId: 'topicconfig.type.offer',
             }
           : {
@@ -217,7 +218,7 @@ function useTopicSettings(org: string, topic: string) {
               disabled: held,
               onSelect: () =>
                 void store(
-                  withHidden(entries, entry, true),
+                  withHidden(entries, entry, true, own),
                   t('topicconfig.types.hidden-done', { name: label }),
                   false,
                 ),
@@ -532,7 +533,13 @@ export function TopicSettingsScreen() {
               {t('topicconfig.types.title')}
             </h2>
             <p className="text-sm text-theme-text-body" data-testid="topicconfig.types.intro">
-              {t(value.types.listed ? 'topicconfig.types.listed' : 'topicconfig.types.default')}
+              {t(
+                !value.types.listed
+                  ? 'topicconfig.types.default'
+                  : offersLikeNoList(value.types, own)
+                    ? 'topicconfig.types.fallback'
+                    : 'topicconfig.types.listed',
+              )}
             </p>
             <Overview total={entries.length} allTo={typesPath(org, topic)} testId="topicconfig.types.overview">
               <OverviewList<EntryItem>
