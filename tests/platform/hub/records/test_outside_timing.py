@@ -7,8 +7,8 @@ earlier heads) and `TODOS` to-dos of their records; the measured pull request wi
 
 Measured, `ROUNDS` times each: the involvement row of a push that names the head (`POST /v1/device/pr-involvement`, the
 row moves to the round's head), the review record of the round's head (`POST /v1/device/operations`, H3f outside,
-accepted), the first page of its records with the row and the records of its head and the page after it, the first
-page of its to-dos, and a person's to-do of the task done by it at the round's head
+accepted), the first page of its records with the row and the records of its head and the page after it, the findings
+of the round's record, the first page of its to-dos, and a person's to-do of the task done by it at the round's head
 (`POST /v1/tasks/{task}/todos/{todo}/done`). Every request and every statement of those routes must hold the bound, no
 percentile (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it
 without coverage tracing."""
@@ -66,10 +66,14 @@ WHERE p.org_id = %(org)s AND p.repo = %(repo)s
 """
 """The earlier records of the measured pull request."""
 SEEDED = ("hub.pull_record_pull", "hub.pull_record", "hub.task_todo_item")
+FINDINGS = "GET /v1/orgs/{org}/records/{record}/findings"
+"""The findings of a record outside the core repositories: the record, its row's name (`store.OUTSIDE_NAMES`, primary
+key) and the organization's list (`outside.LISTED`, `core_repo_listed_name`), then its findings."""
 ROUTES = (
     "POST /v1/device/pr-involvement",
     "POST /v1/device/operations",
     "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records",
+    FINDINGS,
     "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos",
     "POST /v1/tasks/{task}/todos/{todo}/done",
 )
@@ -137,6 +141,7 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
         later, ms = _timed(partial(reader.get, base + "/records", params={"before": first.json()["next"]}))
         assert later.status_code == 200, later.text
         took.setdefault("records before", []).append(ms)
+        took.setdefault("findings", []).append(_findings(reader, ops.desk.org, first.json()))
         todos, ms = _timed(partial(reader.get, base + "/todos"))
         assert todos.status_code == 200, todos.text
         took.setdefault("todos", []).append(ms)
@@ -147,7 +152,25 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
         marked, ms = _timed(partial(writer.post, path, json={"repo": REPO, "number": 1, "head_sha": head}))
         assert marked.status_code == 200, marked.text
         took.setdefault("todo done", []).append(ms)
+    _reads_the_list(figures)
     _report(figures, took)
+
+
+def _findings(reader: Any, org: object, first: dict[str, Any]) -> float:
+    """The time of the findings of the round's record (the record of its head on the first page) in ms."""
+    record = first["head_records"][0]["id"]
+    findings, ms = _timed(partial(reader.get, f"/v1/orgs/{org}/records/{record}/findings"))
+    assert findings.status_code == 200, findings.text
+    assert findings.json()["record"]["id"] == record
+    return ms
+
+
+def _reads_the_list(figures: timing.Timings) -> None:
+    """The findings of an outside record read its row's name (`store.OUTSIDE_NAMES`) and the organization's list
+    (`outside.LISTED`), not `store.COORDINATED`: both statements are among those `_report` holds to the bound."""
+    shapes = [kept.shape.text for kept in figures.snapshot().statements if kept.owner == FINDINGS]
+    assert any("pull_record_pull" in text for text in shapes), shapes
+    assert any("core_repo" in text for text in shapes), shapes
 
 
 def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
