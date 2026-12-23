@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["seq", "bigint"],
+    ["sig", "bytea"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["device_id", "seq"],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the central certificates (ADR-538 section 1, migration 20261210111730_central_executor)"
+    ],
+    "primary_key": [
+      "every certificate kept (E-66; 20261210111730_central_executor)"
+    ]
+  }
+}

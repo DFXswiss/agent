@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["session_id", "uuid"],
+    ["routed_at", "timestamp with time zone"],
+    ["accepted_at", "timestamp with time zone"],
+    ["refusal", "text"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "instructions of a child on another device than its parent (ADR-631 section 7, migration 0104_child_prompts)"
+    ]
+  }
+}

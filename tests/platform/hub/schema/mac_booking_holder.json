@@ -1,0 +1,16 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["booking_id", "uuid"],
+    ["seq", "integer"],
+    ["session_id", "uuid"],
+    ["task_id", "uuid"],
+    ["operation_id", "uuid"],
+    ["assigned_by", "uuid"],
+    ["assigned_at", "timestamp with time zone"],
+    ["unassigned_at", "timestamp with time zone"],
+    ["reason", "text"],
+    ["release_operation_id", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

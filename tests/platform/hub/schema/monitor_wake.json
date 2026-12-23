@@ -1,0 +1,31 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["task_id", "uuid"],
+    ["run_id", "uuid"],
+    ["kind", "text"],
+    ["new_hits", "integer"],
+    ["changed_hits", "integer"],
+    ["cleared_hits", "integer"],
+    ["ordered_at", "timestamp with time zone"],
+    ["delivered_at", "timestamp with time zone"],
+    ["delivered_by", "uuid"],
+    ["cancelled_at", "timestamp with time zone"],
+    ["turn_session", "uuid"],
+    ["turn_ended_at", "timestamp with time zone"],
+    ["turn_end_reason", "text"]
+  ],
+  "indexes": [
+    "(task_id, ordered_at DESC, id DESC)",
+    "(task_id, ordered_at) WHERE ((delivered_at IS NULL) AND (cancelled_at IS NULL))"
+  ],
+  "closed": [
+    ["kind", ["hits", "degraded"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "20261212065926_monitor_turn_end"
+    ]
+  }
+}

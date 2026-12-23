@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["seq", "bigint"],
+    ["hash", "text"],
+    ["broken_seq", "bigint"],
+    ["checked_at", "timestamp with time zone"],
+    ["sweep_started_at", "timestamp with time zone"],
+    ["sweep_seq", "bigint"],
+    ["sweep_hash", "text"],
+    ["sweep_broken_seq", "bigint"],
+    ["swept_started_at", "timestamp with time zone"],
+    ["swept_seq", "bigint"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the stored verification of the audit chain the job audit.verify moves (ADR-1191, migration",
+      "20261215151724_audit_verify)"
+    ]
+  }
+}

@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.storage.history import ARCHIVED, HISTORY
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.test_schema import APPEND_ONLY, KEEP_TABLES, OWNER_WRITTEN
+from tests.platform.hub.schema_tables import APPEND_ONLY, KEEP_TABLES, OWNER_WRITTEN
 
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 HASH = "a" * 64
@@ -380,6 +380,16 @@ def _row(table: str) -> dict[str, Any]:
             "digest": b"\x00" * 32,
             "received_at": NOW,
         },
+        # a start of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)
+        "hub_start": {
+            "id": new(),
+            "kind": "start",
+            "at": NOW,
+            "version": "0.1.0",
+            "commit_sha": "unknown",
+            "clean": True,
+            "oom_kill": 0,
+        },
         # the hub's supervision of a task (ADR-1490, migration 20261217164326_task_supervision)
         "task_supervision": {
             "id": new(),
@@ -630,7 +640,16 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("direct_message", "direct_message_no_truncate", "A", 2 | 32, "direct_message_kept"))
     # and a work log that is only voided, once, never changed or deleted, also under replication (ADR-906 section 9,
     # migration 20261214072516_work_logs; 8 = delete, 16 = update)
-    expected.append(("work_log", "work_log_kept", "A", 1 | 2 | 8 | 16, "work_log_kept"))
+    # and the time spent on its task kept on the task's row after the insert of logs and after their void, once per
+    # statement over its transition tables, also under replication (ADR-1191, migration
+    # 20261222131500_task_spent_seconds; no 1 = per statement, 4 = insert, 16 = update)
+    expected.extend(
+        [
+            ("work_log", "work_log_kept", "A", 1 | 2 | 8 | 16, "work_log_kept"),
+            ("work_log", "work_log_spent", "A", 4, "work_log_spent"),
+            ("work_log", "work_log_spent_void", "A", 16, "work_log_spent"),
+        ]
+    )
     # and the claim of a core pull request by its links: before the insert of the pull request, after the insert of a
     # link and after a task is closed or opened again (ADR-1137 section 7, migration 20261214231556_core_pull_claimed;
     # 4 = insert, 16 = update)
@@ -640,14 +659,28 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
     expected.append(("audit_read_wait", "audit_read_wait_kept", "A", 1 | 2 | 8 | 16, "audit_read_wait_kept"))
     expected.append(("audit_read_wait", "audit_read_wait_no_truncate", "A", 2 | 32, "audit_read_wait_kept"))
-    expected.append(("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"))
-    expected.append(("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"))
+    expected.extend(
+        [
+            ("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"),
+            ("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"),
+            # and the stored responsible task of a core pull request: before an update of its title, after the insert
+            # of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of
+            # 2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)
+            ("core_pull", "core_pull_responsible", "O", 1 | 2 | 16, "core_pull_claimed"),
+            ("task", "task_core_pull_titles", "O", 1 | 4, "core_pull_claimed"),
+            ("core_repo", "core_repo_core_pull_titles", "O", 1 | 16, "core_pull_claimed"),
+        ]
+    )
     # and the time of the newest change of a core pull request: set before an insert or update of the pull request, and
     # after an insert or update of one of its check runs or review comments (ADR-1316 P5, migration
     # 20261215213012_core_pull_facts; 4 = insert, 16 = update)
     expected.append(("core_pull", "core_pull_changed", "O", 1 | 2 | 4 | 16, "core_pull_changed"))
     expected.append(("core_check", "core_check_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
     expected.append(("core_review", "core_review_changed", "O", 1 | 4 | 16, "core_pull_changed_by"))
+    # a kept GitHub budget report is inserted, locked and deleted by the fold, never updated: the owner's explicit
+    # exception to E-66 of 2026-12-22 covers only that delete (ADR-1914 gap G6), so every UPDATE is refused, also the
+    # writer's `SET id = DEFAULT` (migration 20261221151506_github_capacity; 16 = update)
+    expected.append(("github_budget_report", "github_budget_report_no_update", "A", 1 | 2 | 16, "refuse_change"))
     # and the order key of a session and the numbers of the open sessions, enabled always (V57, migration
     # 20261222182519_session_active_order): the key before an insert of a session and, deferred to the commit, after
     # each added transition; the delta rows of the numbers after each statement (0 = statement) that inserts, updates

@@ -16,7 +16,7 @@ Additive changes (ADR-027 section 3).
 The hub serves the new fields whatever the switch, computed from the rows its read of the overview already has: no new statement.
 An older hub sends none of them, and the web then shows a dash where it would show them.
 
-The runner measures the used disk of a device as the volume's total less its available space (`agent_runner.metrics.parsers.parse_df`), never df's column `Used`, which on APFS counts the one volume and not the other volumes of the shared container.
+The runner measures the used disk of a device as the volume's total less its available space (`agent_runner.metrics.parsers.parse_df` then, `agent_runner.metrics.device.volume` since #1865), never df's column `Used`, which on APFS counts the one volume and not the other volumes of the shared container.
 This changes no contract: `disk_used_bytes` keeps its name and type, and the free space of a device is now what really limits it.
 Stored samples and their rollups keep df's column `Used`, so the disk chart of a device steps up at the update of its runner.
 A device whose runner is not yet updated reports samples of the old formula, whose `disk_free_bytes` overstates the free space until its runner is updated; with the df answer of `tests/platform/runner/metrics/fixtures/df.txt` about 126.8 GiB instead of about 102.3 GiB.

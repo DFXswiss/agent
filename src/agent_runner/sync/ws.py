@@ -1,8 +1,11 @@
 """Device WebSocket client (03-api.md section 6.2, 05-runner.md section 2.3, ADR-013).
 
 `GET /v1/device/ws` with a signed upgrade request (`agent-request-v1` over an empty body). The socket carries hints
-only; the upgrade response and the frames are not response-signed, so nothing read from it is ever acted upon except
-through a signed HTTP fetch by the hint handlers.
+and the frames `run.*` of placed runs' streams; the upgrade response and the frames are not response-signed, so nothing
+read from it is ever acted upon except through a signed HTTP fetch by the hint handlers, or - for a stream's records -
+after the peer device's own signature and seal opened them (`agent_runner.runplace.stream`, `seal`). A `run.*` frame
+goes to the daemon's channel at once (`channel_for`), never into the hints' buffer; the channel sends on the socket
+while it is open (attached for the session, detached at its end).
 
 - After every (re)connect: the `reconcile` connect hooks, then an outbox push (`Pusher.drain`), then the `pull`
   connect hooks (`sync.extensions`), then hints are dispatched one after the other in arrival order (`sync.hints`) by
@@ -62,6 +65,7 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from agent_runner import config as runner_config
 from agent_runner import hardware
+from agent_runner.runplace.stream import RUN_FRAME, channel_for
 from agent_runner.sync import outbox
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
@@ -115,6 +119,7 @@ device whose running runner is below the version it expects (`agent_hub.device.r
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
+    "run.placed",
     "log.admit",
     "log.org_assign",
     "log.platform_join",
@@ -147,6 +152,7 @@ FEATURES = (
     "capacity.move",
     "review.once",
     "subagent.retry",
+    "ready.hub",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -202,7 +208,10 @@ registration of every type that can write a review comment (ADR-1145), so the hu
 the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
 `subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
 (`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
-lists `retry_of` only for such a device."""
+lists `retry_of` only for such a device; `ready.hub` - it decides no Ready and writes none, and names `ready_target` in
+every registration of `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so
+the hub decides Ready for such a device and refuses its registration without the target, while an older runner's
+passes as before."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -663,6 +672,15 @@ class WsClient:
     async def _read(self, socket: Socket, pending: asyncio.Queue[str | bytes]) -> None:
         """The frames of the socket into `pending` until it ends (`_receive`)."""
         async for message in socket:
+            if isinstance(message, str) and message.startswith(RUN_FRAME):
+                # a frame of a placed run's stream: to its end at once, never behind the hints (ADR-1776)
+                try:
+                    frame = json.loads(message)
+                except ValueError:
+                    continue
+                if isinstance(frame, dict):
+                    channel_for(self.context).deliver(frame)
+                continue
             # the socket is read on while a hook or a handler waits; what waits beyond `HINT_BUFFER` becomes one
             # `reconcile`
             if pending.qsize() >= HINT_BUFFER:
@@ -681,6 +699,8 @@ class WsClient:
 
     async def _session(self, socket: Socket, stopping: asyncio.Event) -> None:
         self.connected = True
+        channel = channel_for(self.context)
+        channel.attach(socket.send)
         tasks = [
             asyncio.ensure_future(self._heartbeats(socket)),
             asyncio.ensure_future(self._receive(socket)),
@@ -690,6 +710,7 @@ class WsClient:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
             self.connected = False
+            channel.detach()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

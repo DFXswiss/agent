@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["account_ref", "text"],
+    ["seen_at", "timestamp with time zone"],
+    ["source", "text"]
+  ],
+  "indexes": [
+    "(account_ref)",
+    "(owner_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the Claude account behind each subscription record (HOT-39, migration 0047, ADR-081 section 8)"
+    ],
+    "indexes": [
+      "HOT-39, migration 0047"
+    ]
+  }
+}

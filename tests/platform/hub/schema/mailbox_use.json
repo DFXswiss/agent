@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["wgs", "jsonb"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "USING gin (wgs)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)"
+    ]
+  }
+}
