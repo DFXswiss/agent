@@ -558,6 +558,27 @@ def test_the_checks_of_a_todo(writer: psycopg.Connection[Any], scene: Scene) -> 
             writer.execute(statement, todo(**values))
 
 
+def test_two_findings_reopen_one_todo_and_a_close_finds_no_open_count(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """Two findings of one record cannot reopen the same to-do, and a done or drop whose task counts no open to-do is
+    refused; nothing changes in either case."""
+    todo = store.add_todo(writer, scene.org, scene.task, origin="order", now=NOW)
+    findings = (Finding("task_todo", reopens=todo.id), Finding("task_todo", reopens=todo.id))
+    with raises("params_invalid", "finding"):
+        store.insert_record(writer, review(scene, *findings), todo_task=scene.task)
+    assert (rows(writer, "pull_record"), rows(writer, "pull_finding")) == (0, 0)
+    writer.execute("UPDATE hub.task SET open_todos = 0 WHERE id = %s", (scene.task,))
+    with raises("conflict", "todo_state"):
+        store.finish_todo(
+            writer, scene.org, scene.task, todo.id, repo=scene.repo, number=NUMBER, head=HEAD, now=NOW, by=uuid7()
+        )
+    with raises("conflict", "todo_state"):
+        store.drop_todo(writer, scene.org, scene.task, todo.id, by=uuid7(), now=NOW)
+    assert [(row.id, row.state) for row in store.todos_of_task(writer, scene.task).rows] == [(todo.id, "open")]
+    assert counts(writer, scene)[0] == 0
+
+
 def test_a_review_finding_opens_a_done_todo_again(writer: psycopg.Connection[Any], scene: Scene) -> None:
     claimed = store.add_todo(writer, scene.org, scene.task, origin="order", now=NOW)
     store.finish_todo(
