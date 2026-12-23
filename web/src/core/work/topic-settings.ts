@@ -18,7 +18,7 @@ import { changeOrgEvent, newestByRef, readKindToStart, refLocked } from '../task
 import type { TasksContext } from '../tasks/pull';
 import { type BuiltInType, isIssueType } from './codes';
 import type { OwnTypeRow } from './config';
-import { PREFIX_RE, TOPIC_KEY_KIND, WORKFLOW_KIND } from './names';
+import { PREFIX_RE, TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND } from './names';
 
 /** The former prefixes a topic's key keeps at most (`body_topic_key`, `agent_platform.taskkeys.FORMER_MAX`). */
 export const FORMER_MAX = 10;
@@ -160,9 +160,10 @@ export async function putTopicTypes(
   return parseTopicTypes(body, topic) ?? out();
 }
 
-/** Reads the names of the workflows and the keys of the topics of `org` to the start (module comment). */
+/** Reads the names of the workflows and of the own types of `org` to the start (module comment); the keys of the topics
+ *  are read by the page's read of its kind (`useConfigPage` with `topic.key`). */
 export async function readTopicSettingsNames(context: TasksContext, org: string): Promise<void> {
-  await Promise.all([readKindToStart(context, org, WORKFLOW_KIND), readKindToStart(context, org, TOPIC_KEY_KIND)]);
+  await Promise.all([readKindToStart(context, org, WORKFLOW_KIND), readKindToStart(context, org, TYPE_KIND)]);
 }
 
 /** A topic's key as the reader sees it: its prefix with the former ones, `locked` when its newest event cannot be

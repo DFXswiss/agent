@@ -250,11 +250,8 @@ function useTopicSettings(org: string, topic: string) {
       ];
       return { entry, label, named, builtIn, own: row, actions: page.admin ? actions : null };
     });
-  const closed = (wrote: boolean) => {
-    setDialog(null);
-    // a dialog that wrote something: the page shows what the hub and the log hold now
-    if (wrote) page.reload();
-  };
+  // the prefix is one write: a dialog closed without "Save" wrote nothing, so the page keeps its read
+  const closed = () => setDialog(null);
   const saved = (text: string) => {
     setDialog(null);
     say('done', text);
@@ -286,7 +283,7 @@ function KeyDialog({
 }: {
   readonly org: string;
   readonly topic: string;
-  readonly onClose: (wrote: boolean) => void;
+  readonly onClose: () => void;
   readonly onSaved: (text: string) => void;
 }) {
   const { app } = useAppEnv();
@@ -325,12 +322,7 @@ function KeyDialog({
     }
   };
   return (
-    <Sheet
-      title={t('topicconfig.key.dialog')}
-      testId="topicconfig.key.dialog"
-      busy={busy}
-      onClose={() => onClose(false)}
-    >
+    <Sheet title={t('topicconfig.key.dialog')} testId="topicconfig.key.dialog" busy={busy} onClose={onClose}>
       <form
         className="flex min-w-0 flex-col gap-6"
         onSubmit={(event) => {
@@ -386,7 +378,7 @@ function KeyDialog({
             type="button"
             className={DIALOG_BUTTON}
             disabled={busy}
-            onClick={() => onClose(false)}
+            onClick={onClose}
             data-testid="topicconfig.key.cancel"
           >
             {t('topicconfig.cancel')}
