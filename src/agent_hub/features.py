@@ -399,6 +399,16 @@ RECORDS_DECIDE = "records_decide"
 """The record decides (docs/platform/pull-request-records.md, "Order of the work"): the hub takes reviews from records
 only and the light checks start on the record. Nothing is behind the switch yet; off, the hub reads reviews from
 comments as before."""
+WORK_THROUGH = "work_through"
+"""Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
+the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
+`human.approval` or `person.request` of a main session whose `reason` is not one of the rule's reasons with
+`question_needs_reason`, and the guest refuses `AskUserQuestion` of a main session with the same text instead of passing
+it on. The continuation of an early stop of a main session (`agent_hub.earlystop`) is behind it as well: the route
+`GET /v1/device/early-stop-rule` (`feature=WORK_THROUGH`), the device-state field `early_stop_rule_version`, the job
+`earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
+`question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
+writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -463,6 +473,7 @@ FEATURES = (
     TASK_TODOS,
     FINDING_CLASSES,
     RECORDS_DECIDE,
+    WORK_THROUGH,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -1464,7 +1464,8 @@ each task of `involved`.
 same text the web client's "Fix conflicts" button sends).
 The task's own session then merges the base branch into
 the pull request's branch with a merge commit, resolves the conflicts and pushes the branch; it never merges, closes
-or force-pushes the pull request, and asks your user (`human.question`) when a resolution needs their decision.
+or force-pushes the pull request, decides a resolution it is unsure of itself and records it in the pull request, and
+asks your user (`human.question`, reason `order_conflict`) only when a resolution would change the core they decided.
 Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:

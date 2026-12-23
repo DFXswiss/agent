@@ -2459,6 +2459,23 @@
       "owner": "ADR-1316"
     },
     {
+      "method": "GET",
+      "path": "/v1/device/early-stop-rule",
+      "name": "device-early-stop-rule",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-early-stop-rule.request.json",
+      "response": "api/device-early-stop-rule.response.json",
+      "read_resource": "device.early_stop_rule",
+      "streaming": false,
+      "owner": "ADR-2194"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/platform-join",
       "name": "device-platform-join-post",

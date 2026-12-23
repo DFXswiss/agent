@@ -13,6 +13,8 @@
   until the hub's watchdog failed it `stalled` (ADR-1495 section 7). It resumes through `Resumer.wake`: a resume that
   must be tried again (`retry`) before its request went to a guest (`unsent`) puts the session back to `suspended`,
   where the next round of its caller resumes it again, instead of leaving it `resuming` until the watchdog.
+- `running_vm(deliverer, session_id)`: the running VM of the session without a resume, for a prompt that answers one
+  turn end and must never wake a paused session (the hub's continuation of an early stop, #2194).
 """
 
 from __future__ import annotations
@@ -36,6 +38,20 @@ async def instruction_waits(deliverer: Any, session_id: str) -> bool:
         if any(row.state == "pending" for row in await queue.open_rows(conn, session_id)):
             return True
         return await queue.unrouted_recent(conn, session.task_id, HOLD_S)
+
+
+PAUSED = frozenset({"suspended", "resuming"})
+"""States in which `running_vm` hands nothing: the session is paused or on its way back, and never resumed for it."""
+
+
+async def running_vm(deliverer: Any, session_id: str) -> Any:
+    """The running VM of the session, never resumed: None when it is paused, resuming, ended or has no running VM (the
+    hand-over of a prompt that answers one turn end, `modes.drivers.deliver` with `still`)."""
+    async with deliverer.env.transaction() as conn:
+        found = await records.get(conn, session_id)
+    if found is None or found.state in records.FINAL or found.state in PAUSED:
+        return None
+    return await vm_running(deliverer.env, found)
 
 
 async def wake_vm(deliverer: Any, session_id: str) -> Any:

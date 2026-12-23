@@ -2110,6 +2110,9 @@ Evaluated in order; first match decides:
    to the person through agent.dfx.swiss.
    End your turn now; the answer arrives as your next prompt." (a subagent:
    rule 2).
+   While the session's start held the hub's question rule (`question_rule`, ADR-2194, the switch `work_through`), the
+   tool carries no reason a person alone can answer: rule 2 denies it with the sentence `question_needs_reason` of
+   `contracts/mcp/hook-deny-reasons.json`, and no operation is requested.
 2. Tool not in {`Read`,`Glob`,`Grep`,`Edit`,`Write`} → deny "Tool <name> is forbidden in agent.dfx.swiss sessions.
    Request actions through the platform tools (mcp__platform__request_operation)."
 3. `Glob.pattern` / `Grep.glob`: deny if it starts with `/` or `~`, contains a `..` segment, or contains a NUL.
@@ -3054,9 +3057,15 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   written only there; every other action must be requested with `mcp__platform__request_operation` (list of
   types with parameter examples from `03-api.md` §9); subagents only via `subagent.request`; platform notices
   arrive as content-free hints – use `get_notifications`; blocked attempts are recorded; when only a person can
-  decide (a question, an approval), a main agent asks with `request_operation` `human.question` or
-  `human.approval` (`{question}`) and then ends its turn – the person answers with the next prompt, an approval
-  starts with `Approved.` or `Declined.`; a subagent reports to its main agent instead (KOR-39, ADR-076 §3, §8).
+  decide for one of the four reasons below (a question, an approval), a main agent first does the work that does not
+  depend on it, then asks with `request_operation` `human.question` or `human.approval` (`{question, reason}`; also
+  `person.request`) and ends its turn – the person answers with the next prompt, an approval starts with `Approved.`
+  or `Declined.`; a subagent reports to its main agent instead (KOR-39, ADR-076 §3, §8, ADR-2194).
+  A session works its task through to the end ([ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md)):
+  it decides an unclear method by the principle "consistent with what exists, and professional" and records it, does
+  everything it can do before it asks, comes to a standstill only when that is done and names each remaining point in
+  its last answer; a person is needed only for `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`,
+  the `reason` of `human.question` where the switch `work_through` is on.
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts

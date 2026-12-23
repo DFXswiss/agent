@@ -51,6 +51,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    registration's answer (`child_access`, ADR-818 section 5). Whether the `session_id` of `subagent.instruct` /
    `subagent.stop` names a running child of the session is the subagent area's pre-check
    (`subagents/target_checks.py`).
+8. `human.question` / `human.approval` / `person.request`: the optional `reason` has the form of a reason name (step
+   1, `agent_guest.questions.REASON_RE`); whether it names what only a person can do is the hub's question rule,
+   applied by the rules area's pre-check (`agent_runner.rules.questions`, ADR-2194): no rule of the device judges it.
 
 The result is the **effective** parameter set: branch names without `refs/heads/`, and `draft` of a pull request
 taken from the settings' `pr_draft_default` when the session left it out. Checks that need GitHub or the workspace
@@ -66,6 +69,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_guest import questions as question_rule
 from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
@@ -682,8 +686,10 @@ TYPES: Mapping[str, TypeRules] = {
         ("purpose",),
     ),
     "mac.release": TypeRules({"scope": _one_of("task", "session")}, ()),
-    "human.question": TypeRules({"question": QUESTION}, ("question",)),
-    "human.approval": TypeRules({"question": QUESTION}, ("question",)),
+    # ADR-2194: `reason` has the form of a reason name here; whether it counts is the hub's question rule, applied by
+    # the rules area's pre-check (`agent_runner.rules.questions`), also for `person.request`
+    "human.question": TypeRules({"question": QUESTION, "reason": _matches(question_rule.REASON_RE)}, ("question",)),
+    "human.approval": TypeRules({"question": QUESTION, "reason": _matches(question_rule.REASON_RE)}, ("question",)),
     # ADR-351: another person of the organization, reached through a task the hub captures for that person
     "person.request": TypeRules(
         {
@@ -691,6 +697,7 @@ TYPES: Mapping[str, TypeRules] = {
             "title": rules.title_valid,
             "text": QUESTION,
             "urgency": _one_of("low", "normal", "high", "urgent"),
+            "reason": _matches(question_rule.REASON_RE),
         },
         ("person", "title", "text"),
     ),
