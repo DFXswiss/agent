@@ -461,12 +461,12 @@ Counts that depend on data are per page or per item, as the code says.
   - Fact reads: R-043, R-046, R-048.
   - Content reads: R-049, R-044, R-045.
 - `github.create_pull_request`
-  - Pre-check: P, the fork route (R-012 to R-016) when the identity may not push, R-035 one to three times, [R-036].
+  - Pre-check: P, the fork route (R-012 to R-016) when the identity may not push, R-035 one to four times (the listing of `.github`, then up to 3 paths), [R-036].
   - Executor: R-033, R-034 (a write), [R-033 again].
   - Fact reads: R-033.
   - Content reads: R-035, R-036.
 - `github.update_pull_request`, text or labels
-  - Pre-check: P, R-037, R-035 one to three times, [R-038], [R-054, R-055, R-056].
+  - Pre-check: P, R-037, R-035 one to four times (the listing of `.github`, then up to 3 paths), [R-038], [R-054, R-055, R-056].
   - Executor: R-062, [R-063], [R-064], R-062, [R-067].
   - Fact reads: R-037, R-038, R-054, R-055, R-062.
   - Content reads: R-035.
