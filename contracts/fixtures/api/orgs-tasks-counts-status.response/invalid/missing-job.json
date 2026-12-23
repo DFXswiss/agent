@@ -1,0 +1,15 @@
+{
+  "workgroups": [
+    {
+      "wg_id": "01a2a244-0000-7000-8000-000000000001",
+      "state": "ready",
+      "generation": 1,
+      "built": 100000,
+      "started_at": "2026-12-23T09:58:00.000Z",
+      "ready_at": "2026-12-23T09:58:40.000Z",
+      "checked_at": null,
+      "drifts": 0,
+      "drift_at": null
+    }
+  ]
+}
