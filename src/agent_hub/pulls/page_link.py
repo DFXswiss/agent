@@ -39,6 +39,13 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   nothing is written (`present`). Otherwise it writes the text with the line first (`put_first`: every leading copy of
   the line and the blank lines after it taken off, then the line, a blank line and the rest) with one
   `PATCH /repos/{owner}/{repo}/pulls/{number} {body}`, outside every transaction (ADR-1191 section 3).
+- **Never an older text.** Right before it writes, the job looks for an `opened` or `edited` delivery of the pull
+  request that the hub stored after the note (`newer`, `NEWER`, from the note's `seq` on, by the primary key); with
+  one, it writes nothing (`superseded`), and that newer delivery - noted by the relay, by a sweep or by the sweep of a
+  note left out - is judged on its own. So neither a sweep that reads its window oldest first, nor a relay that lags,
+  nor a note left out for the bound ever lets the job write a text older than a delivery the hub already stored for
+  that pull request. When `NEWER_LIMIT` newer deliveries of the repository do not tell, it writes nothing either
+  (`unchecked`).
 - **The write path of the hub's coordination.** The writer is the coordination executor's (`agent_hub.coordinator.writes
   .Coordination`): DFX Agent's App over the hub's shared credential provider (`agent_hub.dfx_app.shared`, ADR-1759),
   its role `coordinator` and the operation `pull.text` of `dfx_app.json` (`metadata` read, `pull_requests` write; the
@@ -48,12 +55,12 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   organization, or that scope is not known, nothing is read or written (`no_writer`); a repository that is no listed,
   coordinated one of an organization the writer acts for is `not_coordinated`; outside the scope `refused:not_found`.
   Outside production no provider exists (ADR-1759 section 0), so a development or staging hub writes nothing.
-- **Outcomes.** `present`, `written`, `not_coordinated`, `no_writer`, `refused:<code>` (nothing was sent, or GitHub
-  refused) and `unclear:<code>` (the request was sent without a usable answer); each pull request's outcome is logged
-  (`pulls.page_link repo= pr= outcome=`) and never retried by the job - a later delivery of the pull request notes it
-  again. GitHub's API has no conditional update of a pull request's text, so a person's edit that crosses the job's
-  write is overwritten for the moment; its own delivery, noted after the write, brings it back with the line first in
-  the job's next pass after it settled (`SETTLE_SECONDS` plus at most `INTERVAL_SECONDS`).
+- **Outcomes.** `present`, `written`, `superseded`, `unchecked`, `not_coordinated`, `no_writer`, `refused:<code>`
+  (nothing was sent, or GitHub refused) and `unclear:<code>` (the request was sent without a usable answer); each pull
+  request's outcome is logged (`pulls.page_link repo= pr= outcome=`) and never retried by the job - a later delivery of
+  the pull request notes it again. GitHub's API has no conditional update of a pull request's text, so a person's edit
+  that crosses the job's write is overwritten for the moment; its own delivery, noted after the write, brings it back
+  with the line first in the job's next pass after it settled (`SETTLE_SECONDS` plus at most `INTERVAL_SECONDS`).
 
 No Agent API request waits for any of it; the job stores nothing (no table, E-66 holds trivially), and the text of a
 pull request is held in memory only until it is judged.
@@ -117,6 +124,19 @@ SWEEP = (
 a range of the index `github_delivery_raw_received` and the hook's primary key; the hooks whose deliveries the relay
 hands to the pull reader (`kinds`, as `webhooks.relay._hand_on` decides it)."""
 PRESENT, WRITTEN, NOT_COORDINATED, NO_WRITER = "present", "written", "not_coordinated", "no_writer"
+SUPERSEDED, UNCHECKED = "superseded", "unchecked"
+"""The outcomes of a note the job does not write because the hub stored a newer delivery of its pull request
+(`SUPERSEDED`), or could not tell within `NEWER_LIMIT` rows (`UNCHECKED`) (module docstring, "Never an older text")."""
+NEWER = (
+    "SELECT r.body FROM hub.github_delivery_raw r WHERE r.seq > %(seq)s AND r.event = 'pull_request'"
+    " AND r.action IN ('opened', 'edited') AND r.repository = %(repo)s ORDER BY r.seq LIMIT %(limit)s"
+)
+"""The stored `opened` and `edited` deliveries of the repository newer than a note (`seq`): a range of the primary key
+`github_delivery_raw_pkey` from the note on, filtered by event, action and repository; only the rows that match carry
+their body (`newer`)."""
+NEWER_LIMIT = 500
+"""The stored deliveries of the repository newer than a note `newer` reads at most; more of them, the note is
+`UNCHECKED` and nothing is written."""
 NOTED, OFF, NOT_WANTED, LEFT_OUT = "noted", "off", "not_wanted", "left_out"
 """Why a delivery was or was not noted (`Pending.noting`): a sweep goes past a row only when it was noted or is not
 wanted, and stops before a row it could not note for the switch or the bound."""
@@ -431,15 +451,34 @@ def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
     return Target(repo=name, number=noted.number, org=org)
 
 
+def newer(pool: Any, noted: Noted) -> str | None:
+    """`SUPERSEDED` when the hub stored an `opened` or `edited` delivery of the noted pull request newer than the note
+    (`NEWER`; any hook, the job's own echo too), `UNCHECKED` when `NEWER_LIMIT` newer deliveries of the repository do
+    not tell, None when there is none: only then is the note's text the newest the hub knows."""
+    params = {"seq": noted.seq, "repo": noted.repo.lower(), "limit": NEWER_LIMIT}
+    with transaction(pool) as connection:
+        rows = connection.execute(NEWER, params).fetchall()
+    for (body,) in rows:
+        found = _payload(bytes(body))
+        pull = found.get("pull_request") if found is not None else None
+        if isinstance(pull, Mapping) and pull.get("number") == noted.number:
+            return SUPERSEDED
+    return UNCHECKED if len(rows) >= NEWER_LIMIT else None
+
+
 def judge(pool: Any, noted: Noted, writer: Any, origin: str, pending: Pending | None = None) -> str:
     """The outcome of one noted pull request (module docstring); the text it writes is kept in `pending` right before
-    the write, so its echo is known (`Pending.wrote`)."""
+    the write, so its echo is known (`Pending.wrote`). Right before a write, a newer stored delivery of the pull request
+    makes it `SUPERSEDED` (`newer`): the job never writes a text older than one the hub stored."""
     target = _target(pool, noted, writer)
     if isinstance(target, str):
         return target
     line = prefix(origin, target.repo) + str(noted.number)
     if first(noted.body, line):
         return PRESENT
+    later = newer(pool, noted)
+    if later is not None:
+        return later  # the newer delivery is noted by the relay or a sweep and judged on its own
     text = put_first(noted.body, line)
     keeper = PENDING if pending is None else pending
     keeper.wrote(noted, text)

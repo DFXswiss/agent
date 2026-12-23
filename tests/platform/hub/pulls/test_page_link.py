@@ -553,3 +553,57 @@ def test_a_note_left_out_while_a_paused_sweep_waits_for_room_is_noted_afterwards
     assert sorted(target.number for target, _ in double.texts) == [41, 42]
     assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS + 3)) == {}
     assert pending.sweep_from is None  # read to its end with room: nothing was left out after it began
+
+
+# ------------------------------------------------------------------------------------------------- Review 1 of a5b403e
+
+
+def test_a_swept_older_delivery_is_never_written_over_a_newer_stored_one(
+    writer: Connection, pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The invariant: the job never writes a text older than a delivery the hub already stored for that pull request.
+    One row a pass: the opened delivery of pull request 70 is noted and settles while its newer edit lies several
+    settle intervals of pages further on; it is judged `superseded` and nothing is written for it, and only the newest
+    text gets the line."""
+    monkeypatch.setattr(page_link, "SWEEP_PAGE", 1)
+    monkeypatch.setattr(page_link, "SWEEP_PAGES", 1)
+    repo(writer)
+    stored(writer, 1, payload(number=70, body="EN:\nOld."), NOW - timedelta(minutes=30))
+    for seq, number in ((2, 71), (3, 72), (4, 73)):
+        line = f"{ORIGIN}/github/{REPO}/pull/{number}"
+        stored(writer, seq, payload(number=number, body=f"{line}\n\nx"), NOW - timedelta(minutes=30 - seq))
+    stored(writer, 5, payload("edited", "EN:\nNew.", number=70), NOW - timedelta(minutes=10))
+    pending, double = page_link.Pending(), Writer()
+    outcomes: dict[str, int] = {}
+    for step in range(8):
+        found = run(pool, pending, double, NOW + timedelta(seconds=step * (page_link.SETTLE_SECONDS + 1)))
+        for name, count in found.items():
+            outcomes[name] = outcomes.get(name, 0) + count
+    newest = f"{ORIGIN}/github/{REPO}/pull/70\n\nEN:\nNew."
+    assert double.texts == [(Target(repo=REPO, number=70, org=ORG), newest)]
+    assert outcomes[page_link.SUPERSEDED] == 1
+    assert outcomes[page_link.PRESENT] == 3
+    assert outcomes[page_link.WRITTEN] == 1
+
+
+def test_a_live_note_older_than_a_stored_delivery_the_relay_has_not_handed_on_yet_writes_nothing(
+    writer: Connection, pool: Pool
+) -> None:
+    repo(writer)
+    stored(writer, 80, payload(number=12, body="EN:\nOld."), NOW - timedelta(seconds=30))
+    stored(writer, 81, payload("edited", "EN:\nNew.", number=12), NOW - timedelta(seconds=20))
+    pending, double = fresh(), Writer()
+    pending.note("pull_request", payload(number=12, body="EN:\nOld."), 80, NOW)
+    assert run(pool, pending, double) == {page_link.SUPERSEDED: 1}
+    assert double.texts == []
+    # the newer one, once noted, is written
+    pending.note("pull_request", payload("edited", "EN:\nNew.", number=12), 81, LATER)
+    assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.WRITTEN: 1}
+    assert double.texts[0][1] == f"{LINE}\n\nEN:\nNew."
+
+
+def test_the_newer_statement_reads_by_the_primary_key(writer: Connection) -> None:
+    writer.execute("SET enable_seqscan = off")
+    params = {"seq": 1, "repo": REPO, "limit": page_link.NEWER_LIMIT}
+    plan = json.dumps(writer.execute("EXPLAIN (FORMAT JSON) " + page_link.NEWER, params).fetchone())
+    assert "github_delivery_raw_pkey" in plan
