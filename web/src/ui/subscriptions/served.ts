@@ -2,7 +2,7 @@
 // "Consumption" and the session detail. Each subscription is named by its e-mail address (owner order of 2026-12-23,
 // `titleById` and `fullName` of `texts.ts`) - an own record as "My subscriptions" names it (the records are opened once,
 // only when an own record served a session), one of another owner by the address sealed for the reader's
-// organizations (another person's own one too: its owner seals it where a row of it is visible), never by its owner's
+// organizations (another person's own one too, as its owner sealed it before the writes stopped), never by its owner's
 // name (ADR-703 §6, ADR-754 §9), one without a stored address by that fact, its ID and the repair - with its tokens
 // (and the four counts), requests, its share of the session's tokens and its first and last use; the one in
 // use now is marked; a session on no subscription says so with its access (the names the notifications use); the
