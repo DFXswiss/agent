@@ -318,9 +318,6 @@ def _admit(
         read=read,
         bookings=bookings,
     ):
-        # the release orders another device to act: it is on the disk before the answer leaves (module docstring, "No
-        # wait for the disk")
-        flush.now(db)
         return "moving", MOVING, True  # its target passed the tests of room elsewhere
     if local_disk == disk.NEVER and not _ever_elsewhere(db, caller, candidates, req.cpus, disk_need):
         return judged((IMPOSSIBLE, DISK), eligible)
@@ -1060,7 +1057,7 @@ def dispatch(  # noqa: PLR0911, PLR0912 - closed, refused, run, placed and today
 ) -> dict[str, Any]:
     if (req.kind == "run") != (req.operation_id is not None) or (req.kind != "run" and req.declared is not None):
         raise HubError("request_invalid")
-    flush.later(db)  # module docstring, "No wait for the disk"; a move takes the wait back (`_admit`)
+    flush.later(db)  # module docstring, "No wait for the disk"; a move takes the wait back (`_dispatch_legacy`)
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
     # ML-18 (module docstring, "Room elsewhere"): behind `work_vm_anywhere` a work start of a caller that announced
@@ -1221,6 +1218,10 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
         refused=req.action == "refuse",
         turn=ahead is not None,
     )
+    if result == "moving":
+        # the release `_move` asked orders another device to act: it is on the disk before the answer leaves (module
+        # docstring, "No wait for the disk")
+        flush.now(db)
     return _judged(
         db,
         device,
