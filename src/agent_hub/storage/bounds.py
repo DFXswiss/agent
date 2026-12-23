@@ -809,6 +809,29 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
         ),
+        # the mirror of ADR-2032 S3a: one row per GitHub object, replaced by its newer fact (the facts of every
+        # repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
+        "gh_repo": ("latest", "one row per GitHub repository, replaced by its newer fact (ADR-2032)"),
+        "gh_pull": ("latest", "one row per GitHub pull request, replaced by its newer fact (ADR-2032)"),
+        "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),
+        "gh_comment": ("latest", "one row per GitHub issue comment, replaced by its newer fact (ADR-2032)"),
+        "gh_a38_review": ("latest", "one row per A38 review comment, following its comment (ADR-2032)"),
+        "gh_pull_event": (
+            "record",
+            "one row per action of a pull request GitHub delivered, appended only (ADR-2032; the timeline of the"
+            " import of S3c adds the actions from before the hook)",
+        ),
+        "gh_sync_reason": (
+            "record",
+            "one row per tie, missing field or failed delivery of the projector, closed once and kept (ADR-2032)",
+        ),
+        "gh_count": ("record", "the projector's deliveries and the comparison's differences per UTC day (ADR-2032)"),
+        "gh_position": ("latest", "three rows: the positions of the projector and of the comparison (ADR-2032)"),
+        "gh_compare": ("latest", "one row per row of core_pull and core_review: the comparison's result (ADR-2032)"),
+        "gh_total": (
+            "latest",
+            "the mirror's running totals: at most ghmirror.totals.ROWS_MAX rows, names folded at NAMES_MAX (ADR-2032)",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_hook_delivered": (
             "latest",
