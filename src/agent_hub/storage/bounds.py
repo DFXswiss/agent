@@ -1016,6 +1016,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " by its key for a launcher's report (indexes vm_image_current, vm_image_retired, vm_image_newest, the"
             " primary key)",
         ),
+        "vm_image_executor": (
+            "latest",
+            "one per central executor the job images.loop verified as a keeper of images in its last pass (ML-05,"
+            " 20261223114500_vm_images), at most images.store.EXECUTORS_MAX: each pass replaces the time of every"
+            " executor it verified and deletes the others (derived, exempt from row_history); readers load the newest"
+            " verified within the freshness bound (index vm_image_executor_verified) or one executor by its key",
+        ),
         "launcher_order": (
             "record",
             "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"

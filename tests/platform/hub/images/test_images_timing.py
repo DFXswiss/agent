@@ -16,7 +16,10 @@ take it (`V7`):
   reported its archive channel: every call, report and pass acts with it, so `place_pass` really places;
 - `ENDED` ended builds (published and failed by turns), `PUBLISHED` images of each kind of which all but the two newest
   are retired, a launcher report of the 16 newest retired images on every platform device, `PLACED` builds placed on
-  the measured device with the executor and `WAITING` waiting builds of the estate's task.
+  the measured device with the executor and `WAITING` waiting builds of the estate's task;
+- `CERTIFICATES` stored central certificates of devices that are no executors (the history the job's verification
+  through `agent_hub.central.store.EXECUTORS` reads whole), and the job's record of the bench's executor
+  (`hub.vm_image_executor`), which every request reads instead.
 
 Before every pass the heartbeats of every device are renewed at the hub's clock (`renew`), and the launcher reports
 name the 16 newest retired images again (`HOLDERS`), so no device ages out of the online window and every pass has
@@ -24,11 +27,15 @@ retired images to delete; the builds a pass placed end after it, outside the clo
 bound of `store.DEVICE_BUILDS`.
 
 Calls, each measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2), `CALLS` after `WARM`:
-`GET /v1/device/images` of the device and of the executor, `POST /v1/device/image-builds/{id}/report` (a first
+`GET /v1/device/images` of the device and of the executor - the executor's also with the cache of the verified platform
+log cleared before every call, and so `GET /v1/platform/images` -, `POST /v1/device/image-builds/{id}/report` (a first
 `started`, a repeated one, an unknown build, a first `built`, and the executor's `stored`, which publishes an image and
 retires the one beyond the two newest), `POST /v1/platform/image-builds` (a new order, a repeated one) and
-`GET /v1/platform/images`. Statements, each on a new connection, its first and further executions. The job: `PASSES`
-passes of `store.run_pass` (each with one image to retire and `store.DELETES_PER_PASS` launcher deletes) and of
+`GET /v1/platform/images`. Statements, each on a new connection, its first and further executions, each in a
+transaction that is rolled back (the writes too: the order's insert, the supersede, a build's update, the publication,
+the retirement, the job's record of the executors), each asserted first to take the path it is measured for
+(`PATHS`). The job: `PASSES` passes of `store.run_pass` (each with the verification of the executors over
+`CERTIFICATES`, one image to retire and `store.DELETES_PER_PASS` launcher deletes) and of
 `store.place_pass` (each with `store.PLACE_LIMIT` waiting builds of the estate's workgroup, tried before every other),
 each timed around its transaction and each asserted to have retired one image, queued its delete batch and placed
 `store.PLACE_LIMIT` builds. The occupancy: `occupancy.IMAGE_BUILDS` over every device, and `occupancy.counts` over
@@ -51,11 +58,15 @@ from agent_hub.centralbuilds import store as centralbuilds
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import LOCAL, Switches
 from agent_hub.http import limits
+from agent_hub.central import store as central
 from agent_hub.images import store
-from agent_hub.scheduler import occupancy
+from agent_hub.images.states import LIVE_SQL
+from agent_hub.orgs import logs
+from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.images.support import BUILDS, IMAGES, LISTING, PLATFORM, SIZE, Bench, body, report_path
+from tests.platform.hub.images.occupancy_switch import ENDED
+from tests.platform.hub.images.support import BUILDS, IMAGES, LISTING, PLATFORM, SIZE, ZERO, Bench, body, report_path
 from tests.platform.hub.launcher.timing import lines, over, statement_figures, statement_lines
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
@@ -63,7 +74,10 @@ from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED as ES
 from tests.platform.hub.scheduler.test_runner_version_timing import V7, _estate
 from tests.platform.hub.tasks.support import Desk as TaskDesk
 
-ENDED, PUBLISHED, PLACED, WAITING = 200_000, 20_000, 6, 50
+PUBLISHED, PLACED, WAITING = 20_000, 6, 50
+CERTIFICATES = 100_000
+"""Stored central certificates of 1,000 devices that are no executors, 100 each (the history of their renewals, E-66):
+`agent_hub.central.store.EXECUTORS` reads every one of them, the routes none."""
 CALLS, WARM, PASSES, COUNTED = 200, 20, 30, 20
 UNKNOWN = "01930028-0000-7000-8000-0000000000ff"
 """A build no row names."""
@@ -74,6 +88,8 @@ SEEDED = (
     "hub.launcher_report",
     "hub.launcher_order",
     "hub.central_channel",
+    "hub.central_certificate",
+    "hub.vm_image_executor",
 )
 WORKGROUP = "SELECT device_id FROM hub.wg_device WHERE wg_id = %s"
 RENEW = (
@@ -107,14 +123,20 @@ UPDATE hub.vm_image SET retired_at = NULL WHERE sha256 IN (SELECT sha256 FROM (S
   row_number() OVER (PARTITION BY kind ORDER BY ordinal DESC) AS r FROM hub.vm_image) i
   WHERE i.r <= 2);
 INSERT INTO hub.vm_image_build (id, kind, source_commit, task_id, cpus, timeout_seconds, max_bytes, state, device_id,
-  executor_id, placements, created_at, placed_at, ordinal)
+  executor_id, placements, created_at, placed_at, ordinal, disk_mib)
 SELECT {V7}, (ARRAY['golden', 'work'])[1 + n %% 2], substr(md5('open' || n) || md5('o' || n), 1, 40),
   CASE WHEN n <= %(placed)s THEN %(task)s::uuid ELSE %(estate_task)s::uuid END, 4, 3600, 17179869184,
   CASE WHEN n <= %(placed)s THEN 'placed' ELSE 'waiting' END,
   CASE WHEN n <= %(placed)s THEN %(device)s::uuid END, CASE WHEN n <= %(placed)s THEN %(executor)s::uuid END,
   CASE WHEN n <= %(placed)s THEN 1 ELSE 0 END, %(now)s - interval '1 hour' + n * interval '1 second',
-  CASE WHEN n <= %(placed)s THEN %(now)s END, %(ended)s + n
+  CASE WHEN n <= %(placed)s THEN %(now)s END, %(ended)s + n, CASE WHEN n <= %(placed)s THEN 61440 END
 FROM generate_series(1, %(placed)s + %(waiting)s) n;
+UPDATE hub.device SET updated_at = %(now)s - interval '1 minute' WHERE id = %(device)s;
+INSERT INTO hub.central_certificate (device_id, seq, sig, created_at)
+SELECT md5('certificate' || (n / 100))::uuid, n %% 100 + 1,
+  decode(md5(n::text) || md5((n + 1)::text) || md5((n + 2)::text) || md5((n + 3)::text), 'hex'),
+  %(old)s + n * interval '1 second'
+FROM generate_series(0, %(certificates)s - 1) n;
 INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)
 VALUES (%(device)s, 'test', %(now)s, %(now)s)
 ON CONFLICT (device_id) DO UPDATE SET last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL;
@@ -138,9 +160,77 @@ VALUES (%(sha256)s, 'golden', 4294967296, %(id)s, %(commit)s, %(executor)s,
 """
 END_PLACED = (
     "UPDATE hub.vm_image_build SET state = 'failed', reason = 'exit', ended_at = %(now)s"
-    " WHERE state IN ('placed', 'started', 'built') AND NOT (id = ANY(%(kept)s::uuid[]))"
+    f" WHERE state IN ({LIVE_SQL}) AND NOT (id = ANY(%(kept)s::uuid[]))"
 )
 """The live builds the calls and the passes made end outside the clock: the executor keeps only the seeded ones."""
+
+
+def _some(found: Any) -> bool:
+    """The statement returned or changed at least one row."""
+    return bool(found)
+
+
+def _none(found: Any) -> bool:
+    """The statement returned or changed no row: its path at this volume (a new order, nothing left to retire, no
+    executor to drop)."""
+    return found in ([], 0)
+
+
+def _taken(found: Any) -> bool:
+    """A transaction lock taken when free (`TRY_BUILD_LOCK` answered true)."""
+    return bool(found == [(True,)])
+
+
+PATHS: dict[str, Callable[[Any], bool]] = {
+    "waiting builds tried longest ago": _some,
+    "live builds checked longest ago": _some,
+    "checked": _some,
+    "claim": _some,
+    "one build": _some,
+    "one build of its device or executor": _some,
+    "one build of its device, claimed": _some,
+    "kind lock of the publications": _taken,
+    "kind lock of the orders": _taken,
+    "digest lock of the publications": _taken,
+    "same kind and commit, a repeated order": _some,
+    "same kind and commit, a new order": _none,
+    "task of an order": _some,
+    "insert of an order": _some,
+    "waiting builds of a kind": _some,
+    "waiting builds of a kind, claimed": _some,
+    "supersede": _some,
+    "update of a build": _some,
+    "tasks of builds": _some,
+    "channels of the executors": lambda found: bool(found) and found[0][1] is not None,
+    "serving executors": _some,
+    "one serving executor": _some,
+    "the job's record of the verified executors": _some,
+    "the job's drop of the executors it no longer verifies": _none,
+    "the job's verification: central.EXECUTORS": lambda found: len(found) > CERTIFICATES // 100,
+    "live builds of every device": _some,
+    "live builds of the serving executors": _some,
+    "classes of the candidates": _some,
+    "disk of the live image builds": lambda found: any(int(row[1]) > 0 for row in found),
+    "publish": _some,
+    "retire": _some,
+    "builds on a device": _some,
+    "builds of an executor": _some,
+    "newest builds": _some,
+    "current images of a kind": _some,
+    "images of a device's read": _some,
+    "newest images with their state": _some,
+    "images to retire": _none,
+    "launchers holding retired images": _some,
+}
+"""The path each measured statement is measured for (`Scene.statements`), asserted before it is measured."""
+
+
+def _probe(connect: Callable[[], psycopg.Connection[Any]], statement: str, values: Any) -> Any:
+    """The rows `statement` returns, or else the number of rows it changes, in one execution on a new connection in a
+    transaction that is rolled back (as `statement_figures` runs it)."""
+    with connect() as connection, connection.transaction(force_rollback=True):
+        cursor = connection.execute(statement, values)
+        return cursor.fetchall() if cursor.description is not None else cursor.rowcount
 
 
 def _hex(prefix: str, number: int, width: int) -> str:
@@ -230,6 +320,16 @@ class Scene:
         kept = self.measure(lambda: ok(bench.executor_client.get(IMAGES)))
         assert len(ok(bench.executor_client.get(IMAGES))["stores"]) == PLACED  # the serving executor reads its part
         measured["GET /v1/device/images, the executor"] = kept
+        # the cold cache of the verified platform log before every call: the reads take the executors from the job's
+        # record and never verify the log or a certificate, so the cold cache and the stored certificates
+        # (`CERTIFICATES`) change nothing of them
+        measured["GET /v1/device/images, the executor, a cold platform log"] = self.measure(
+            lambda: ok(bench.executor_client.get(IMAGES)), logs.PLATFORM_LOGS.clear
+        )
+        measured["GET /v1/platform/images, a cold platform log"] = self.measure(
+            lambda: ok(bench.hub.root.get(LISTING)), logs.PLATFORM_LOGS.clear
+        )
+        assert ok(bench.client.get(IMAGES))["images"][0]["address"] is not None  # the executor serves, cold or not
         build = self.seeded[0]
 
         def back() -> None:
@@ -329,12 +429,7 @@ class Scene:
             assert (done.retired, done.deletes, done.lost) == (1, store.DELETES_PER_PASS, 0), index
             started = time.perf_counter()
             with hub.pool.connection() as connection, connection.transaction():
-                count = store.place_pass(
-                    connection,
-                    root_key=config.platform_root_key,
-                    now=hub.clock(),
-                    online_seconds=config.device_online_seconds,
-                )
+                count = store.place_pass(connection, now=hub.clock(), online_seconds=config.device_online_seconds)
             found["job images.loop, place_pass"].append(time.perf_counter() - started)
             assert count == store.PLACE_LIMIT, index
             self.insert(END_PLACED, now=hub.clock(), kept=self.seeded)
@@ -347,9 +442,7 @@ class Scene:
         hub = self.bench.hub
         with hub.pool.connection() as connection:
             devices = [str(row[0]) for row in connection.execute("SELECT id FROM hub.device").fetchall()]
-            live = connection.execute(
-                "SELECT count(*) FROM hub.vm_image_build WHERE state IN ('placed', 'started', 'built')"
-            ).fetchone()
+            live = connection.execute(f"SELECT count(*) FROM hub.vm_image_build WHERE state IN ({LIVE_SQL})").fetchone()
         assert live is not None
         assert int(live[0]) == PLACED
         found: dict[str, list[float]] = {"occupancy.IMAGE_BUILDS": []}
@@ -378,34 +471,87 @@ class Scene:
         return found
 
     def statements(self) -> dict[str, list[float]]:
-        """Every statement of `agent_hub.images.store` with its real parameters (`statement_figures`), and the class
-        read of the sized placement (`agent_hub.centralbuilds.store.CLASSES`)."""
+        """Every statement of `agent_hub.images.store` with its real parameters (`statement_figures`, each execution
+        in a transaction that is rolled back, so the writes leave nothing), the class read of the sized placement
+        (`agent_hub.centralbuilds.store.CLASSES`), the reservation of the live image builds' disk
+        (`diskroom.IMAGE_RESERVED_SQL`) and the job's verification of the executors through the central area
+        (`central.EXECUTORS`, over `CERTIFICATES`). Before it is measured, each is executed once, rolled back as well,
+        and asserted to take the path it is measured for (`PATHS`: the rows it returns or changes), so no figure is
+        the figure of an empty path by mistake; the claim names the seeded build's real state and attempt."""
         bench, writer_url = self.bench, self.writer_url
 
         def connect() -> psycopg.Connection[Any]:
             return psycopg.connect(writer_url)
 
         build = self.seeded[0]
-        ordinal = int(bench.rows("SELECT ordinal FROM hub.vm_image_build WHERE id = %s", build)[0][0])
+        state, placements, ordinal, commit = bench.rows(
+            "SELECT state, placements, ordinal, source_commit FROM hub.vm_image_build WHERE id = %s", build
+        )[0]
+        row = bench.rows(f"SELECT {store.COLUMNS} FROM hub.vm_image_build WHERE id = %s", build)[0]
+        written = store.Build(*row)
         current = [str(row[0]) for row in bench.rows(store._CURRENT, "golden", store.KEPT)]
         device, executor = uuid.UUID(bench.device.id), uuid.UUID(bench.executor.id)
         devices = [str(row[0]) for row in bench.rows("SELECT id FROM hub.device")]
         tasks = sorted({self.estate_task, str(bench.task)})
         now = bench.hub.clock()
+        fresh = now - timedelta(seconds=store.FRESH_S)
+        waiting = [str(row[0]) for row in bench.rows(store._KIND_WAITING, "golden", store.SUPERSEDE_LIMIT)]
+        assert waiting  # the seeded waiting builds of the kind golden (the orders of the calls were of the kind work)
+        update = {
+            "id": build,
+            "state": written.state,
+            "reason": written.reason,
+            "device": written.device_id,
+            "executor": written.executor_id,
+            "placements": written.placements,
+            "sha256": written.sha256,
+            "size": written.size_bytes,
+            "placed_at": written.placed_at,
+            "ended_at": written.ended_at,
+            "disk": written.disk_mib,
+        }
+        insert = {
+            "id": uuid7(),
+            "kind": "golden",
+            "commit": "1" * 40,
+            "task": str(bench.task),
+            "cpus": 4,
+            "limit": 3600,
+            "size": 17179869184,
+            "now": now,
+        }
+        reserved = {"ids": devices, "floor": now - diskroom.WINDOW, "skew": diskroom.SKEW.total_seconds()}
+        lock = centralbuilds.TRY_BUILD_LOCK
         statements: dict[str, tuple[str, Any]] = {
             "waiting builds tried longest ago": (store._WAITING, (store.PLACE_LIMIT,)),
             "live builds checked longest ago": (store._LIVE, (store.LIVE_LIMIT,)),
             "checked": (store._CHECKED, (now, build)),
-            "claim": (store._CLAIM, (build, "placed", 1)),
+            "claim": (store._CLAIM, (build, state, placements)),
+            "one build": (store._ONE, (build,)),
+            "one build of its device or executor": (store._MINE, (build, device, device)),
             "one build of its device, claimed": (store._MINE_LOCKED, (build, device, device)),
-            "kind lock": (centralbuilds.TRY_BUILD_LOCK, (store.PUBLISH_LOCK, "golden")),
-            "same kind and commit": (store._SAME, ("golden", "0" * 40)),
-            "supersede": (store._SUPERSEDE, (now, "work", build)),
+            "kind lock of the publications": (lock, (store.PUBLISH_LOCK, "golden")),
+            "kind lock of the orders": (lock, (store.ORDER_LOCK, "golden")),
+            "digest lock of the publications": (lock, (store.DIGEST_LOCK, "e" * 64)),
+            "same kind and commit, a repeated order": (store._SAME, (written.kind, commit)),
+            "same kind and commit, a new order": (store._SAME, ("golden", "1" * 40)),
+            "task of an order": (store._TASK, (bench.task,)),
+            "insert of an order": (store._INSERT, insert),
+            "waiting builds of a kind": (store._KIND_WAITING, ("golden", store.SUPERSEDE_LIMIT)),
+            "waiting builds of a kind, claimed": (store._FREE_WAITING, ("golden", store.SUPERSEDE_LIMIT)),
+            "supersede": (store._SUPERSEDE, (now, waiting)),
+            "update of a build": (store._UPDATE, update),
             "tasks of builds": (store._TASKS, (tasks,)),
             "channels of the executors": (store._CHANNELS, ([executor],)),
+            "serving executors": (store._SERVING, (fresh, store.EXECUTORS_MAX)),
+            "one serving executor": (store._SERVES, (executor, fresh)),
+            "the job's record of the verified executors": (store._VERIFIED, (now, [executor])),
+            "the job's drop of the executors it no longer verifies": (store._UNVERIFIED, ([executor],)),
+            "the job's verification: central.EXECUTORS": (central.EXECUTORS, None),
             "live builds of every device": (store._DEVICE_LOAD, None),
             "live builds of the serving executors": (store._EXECUTOR_LOAD, ([executor],)),
             "classes of the candidates": (centralbuilds.CLASSES, (devices,)),
+            "disk of the live image builds": (diskroom.IMAGE_RESERVED_SQL, reserved),
             "publish": (store._PUBLISH, ("e" * 64, "golden", SIZE, build, "0" * 40, executor, ordinal, now)),
             "retire": (store._RETIRE, (now, current[-1:])),
             "builds on a device": (store._ON_DEVICE, (device, store.DEVICE_BUILDS)),
@@ -417,9 +563,12 @@ class Scene:
             "images to retire": (store._TO_RETIRE, ("golden", store.KEPT, store.RETIRE_LIMIT)),
             "launchers holding retired images": (
                 store._HOLDERS,
-                ("00000000-0000-0000-0000-000000000000", store.DELETES_PER_PASS),
+                (ZERO, store.DELETES_PER_PASS),
             ),
         }
+        assert set(PATHS) == set(statements)
+        for name, (sql, values) in statements.items():
+            assert PATHS[name](_probe(connect, sql, values)), name
         return {name: statement_figures(connect, sql, values) for name, (sql, values) in statements.items()}
 
 
@@ -442,6 +591,7 @@ def _seed(owner: psycopg.Connection[Any], bench: Bench, desk: TaskDesk) -> tuple
             "published": PUBLISHED,
             "placed": PLACED,
             "waiting": WAITING,
+            "certificates": CERTIFICATES,
         }
         for statement in SEED.split(";\n"):
             if statement.strip():

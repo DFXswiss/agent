@@ -1379,6 +1379,11 @@ class Estate:
                 " published_at) VALUES (%s, 'golden', 4294967296, %s, %s, %s, 1, %s)",
                 ("c" * 64, VM_IMAGE_BUILD, "b" * 40, device.id, now),
             ),
+            # the executor the job of the images last verified as a keeper of images (ML-05): hub-wide, derived
+            (
+                "INSERT INTO hub.vm_image_executor (executor_id, verified_at) VALUES (%s, %s)",
+                (device.id, now),
+            ),
             # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)
             (
                 "INSERT INTO hub.relay_key (session_id, device_id, boot_key, reported_at) VALUES (%s, %s, %s, %s)",

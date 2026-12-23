@@ -472,19 +472,31 @@ def ranked_device(
     placed: Mapping[str, tuple[int, int]] | None = None,
     refused: frozenset[str] = frozenset(),
     sized: Mapping[str, Sequence[int]] | None = None,
+    disks: dict[str, int] | None = None,
 ) -> str | None:
     """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
     has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452), or None while none has room; the
     placement of a central build (`device_for`) and of the build of a VM image (ADR-2020 D-2020-8, ML-05,
-    `agent_hub.images.store`). `placed` and `refused` as in `device_for`. `sized` (the images' placement): the cores of
-    every live build each device holds; then a device takes the VM only when its class (`hub.device.vm_class`) offers
-    a VM of `cores`, and its room is judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of
-    the new one) and one free slot per held build, instead of `placed` and 2 GiB per core."""
+    `agent_hub.images.store`). `placed` and `refused` as in `device_for`.
+
+    `sized` (the images' placement, which holds the placement lock): the cores of every live build each device holds;
+    then the devices are judged as the targets of a placed test run are (`agent_hub.capacity.starts._admit_run`,
+    ADR-1776): the workgroup's devices as they are, never by the size of the workgroup's session VM (`run`), and a
+    device takes the VM only when its class (`hub.device.vm_class`) offers a VM of `cores`, it holds the disk the VM's
+    clone takes in its class by its measured figures less the hub's reservations not yet in them (`capacity.disk.judge`
+    with `diskroom.Reads`, read after the placement lock: the work starts, placed runs and work VMs and the live image
+    builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them), and its room is
+    judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of the new one) and one free slot
+    per held build, instead of `placed` and 2 GiB per core. `disks` takes the disk admitted on each device that has
+    room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`)."""
     from agent_hub import vm_size  # noqa: PLC0415 - only the sized room reads the class table
-    from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
+    from agent_hub.capacity import disk  # noqa: PLC0415 - the capacity area imports the scheduler
+    from agent_hub.scheduler import core, diskroom, load, occupancy  # noqa: PLC0415 - the scheduler imports the area
 
     taken = placed or {}
     classes: dict[str, str | None] = {}
+    run = sized is not None
+    reads = diskroom.Reads(connection, now) if run else None
 
     def room(candidate: Any) -> bool:
         if sized is not None:
@@ -496,17 +508,28 @@ def ranked_device(
     def sized_room(candidate: Any, vm_class: str | None, cpus: int, held: Sequence[int]) -> bool:
         if vm_class is None or vm_class not in vm_size.CLASSES or vm_size.CLASSES[vm_class].size(cpus) is None:
             return False  # the class offers no VM of this size: the build never runs there
+        need_disk = disk.clone_mib(candidate.capacity, disk.need_mib(cpus, vm_class))
+        if disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved) != disk.FITS:
+            return False  # its disk less every promise not yet measured holds no clone of this size now
         budget = candidate.capacity.vm_memory_budget_mib
         used = sum(vm_size.memory_mib(held_cpus, vm_class, budget) for held_cpus in held)
         free = budget - candidate.capacity.vm_memory_used_mib - used
         need = vm_size.memory_mib(cpus, vm_class, budget)
-        return bool(candidate.capacity.vm_slots_free - len(held) >= 1 and free >= need)
+        fits = bool(candidate.capacity.vm_slots_free - len(held) >= 1 and free >= need)
+        if fits and disks is not None:
+            disks[candidate.device_id] = need_disk
+        return fits
 
     # ADR-1452: the occupancy of now, after the placement lock (the pass holds its own lock `LOCK` first, then this one,
     # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`)
     listed = [
         candidate
-        for candidate in load.refreshed(connection, load.candidates(connection, wg_id, now, online_seconds))
+        for candidate in load.refreshed(
+            connection,
+            load.candidates(connection, wg_id, now, online_seconds, run=run, reads=reads),
+            run=run,
+            reads=reads,
+        )
         if candidate.online
         and not candidate.below_minimum
         and not candidate.unpaid

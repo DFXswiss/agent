@@ -4222,6 +4222,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{kind, source_commit, task_id, cpus?, timeout_seconds?, max_bytes?}` → `{result, build}`: `ordered` (a waiting build of the same kind is superseded) or `exists` (the build of this kind and commit that lives or was published; nothing changes); an unknown task `404 not_found`, cores outside the catalogue `400 request_invalid` (ADR-2020 D-2020-8, `contracts/changes/ML-05.md`).
     An order without `cpus` gets 1 core, the hub's one default of a VM that names no size (`agent_hub.vm_size.DEFAULT_CPUS`, rule E-78).
     While another order of the kind runs at the same moment the order is `409 conflict`: the orders of a kind are serialized without a wait, and the operator orders again.
+    While a report or a pass of the job holds a waiting build of the kind, the order is `503 unavailable` with `Retry-After: 1`: it takes the waiting builds it supersedes without a wait and refuses whole, changing nothing.
     The optional fields are left out or integers; a null is `400 request_invalid`.
     Each order gets its place in the orders of its kind under that lock (`ordinal`), by which the images of the kind rank.
 - Method and path: `GET /v1/platform/images` **(ML-05)**
@@ -5332,6 +5333,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A report that does not fit the build's state, names another attempt than the build's `placements` or comes from an executor that no longer serves images changes nothing and answers the state; a device's `failed` with `refused` sends the build back to wait without that device, at most four placements; the executor's `stored` of exactly the reported image publishes it (`hub.vm_image`).
     The build's row is claimed only for its device or executor and never waited for: any other device is answered `404`, and while another transaction holds the row the report is answered `503 unavailable` with `Retry-After`.
     A publication takes the kind's lock without a wait: while another transaction holds it, `stored` is answered `503 unavailable` with `Retry-After` and changes nothing, and the executor sends it again.
+    It takes the lock of its SHA-256 the same way, so two builds of different kinds with the same digest never both publish: the second is answered `503` while the first holds it, and ends `failed` after.
+    Whether the executor serves images comes from the record the job verified last (`hub.vm_image_executor`, at most 90 seconds old); the report verifies no certificate and no platform log itself.
     A stored image whose SHA-256 another build published already ends the build `failed` with `duplicate_image`; the image stays the earlier build's.
     No audit row of its own (the generic `request.write`); the build's history keeps every change of its state.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**

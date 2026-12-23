@@ -15,7 +15,8 @@
 -- executor reported that it keeps exactly that image, else `failed` with a closed reason or `superseded` by a newer
 -- order of its kind before it was placed. A build that lost its device or its executor goes back to `waiting`, at most
 -- four placements in all. One build of a kind and commit lives at a time (`vm_image_build_commit`); the waiting builds
--- the placement tried longest ago are read by `vm_image_build_waiting`, the live ones the job checked longest ago by
+-- the placement tried longest ago are read by `vm_image_build_waiting`, those of a kind an order supersedes by
+-- `vm_image_build_kind_waiting`, the live ones the job checked longest ago by
 -- `vm_image_build_live` (`checked_at`, the time of that try or check), a device's and an executor's by
 -- `vm_image_build_device` and `vm_image_build_executor` (also the placement's admission), and the operator's list by
 -- `vm_image_build_newest`. While the switch is on, the scheduler's occupancy counts the live builds of a device through
@@ -27,12 +28,22 @@
 -- build's `ordinal` (the images of a kind rank by the order of their builds, not by when they were published) and,
 -- once retired, `retired_at` (all but the two newest of a kind; a device deletes a retired image it holds). The newest
 -- images of a kind that are not retired are read by `vm_image_current`, the retired ones by
--- `vm_image_retired`, the operator's newest list by `vm_image_newest`, each in the order of its query.
+-- `vm_image_retired`, the operator's newest list by `vm_image_newest`, each in the order of its query. `disk_mib` of
+-- a build is the disk its placement admitted on its device (NULL while it waits): the hub's disk reservations count it
+-- until the device's measurement holds it (`agent_hub.scheduler.diskroom.IMAGE_RESERVED_SQL`).
 --
--- Both tables are hub-wide like the central builds of ADR-538 section 4c: no foreign key to a task or a device (the hub
+-- `hub.vm_image_executor` holds one row per central executor the job last verified as a keeper of images (a valid
+-- central certificate by the verified platform log, the feature `central.images` announced), with the time of that
+-- verification; each pass of the job moves `verified_at` of every executor it verifies and deletes the rows of the
+-- others, so the table holds at most the executors of the last pass. The routes
+-- read only the executors verified within the freshness bound, newest first and bounded, through
+-- `vm_image_executor_verified`, and never verify a certificate or the platform log themselves (ADR-1191).
+--
+-- The tables are hub-wide like the central builds of ADR-538 section 4c: no foreign key to a task or a device (the hub
 -- checks the task when the build is ordered and names only devices it chose), so every export carries them whole
--- (`agent_hub.backup.tables`). Both keep every change of their state in `hub.row_history`: no route and no job writes
--- an audit row of its own for them (`agent_hub.audit.generic_routes`).
+-- (`agent_hub.backup.tables`). The builds and the images keep every change of their state in `hub.row_history`: no
+-- route and no job writes an audit row of its own for them (`agent_hub.audit.generic_routes`); the executors' table is
+-- derived from tables that keep their own changes and keeps none (`agent_hub.storage.history.EXEMPT`).
 --
 -- No report and no order waits for the global audit lock (ADR-1191): the write log's first rows of
 -- `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` are appended at once while the lock is
@@ -40,7 +51,7 @@
 -- admits them here: exactly the check of 20261223113814_guest_link plus these two routes, added NOT VALID like the
 -- earlier widenings (it only widens).
 --
--- The previous hub code runs on this schema unchanged: it never names the two tables and writes no waiting row of
+-- The previous hub code runs on this schema unchanged: it never names the three tables and writes no waiting row of
 -- these routes.
 
 CREATE TABLE hub.vm_image_build (
@@ -63,6 +74,7 @@ CREATE TABLE hub.vm_image_build (
   ended_at timestamptz,
   checked_at timestamptz,
   ordinal bigint NOT NULL CHECK (ordinal > 0),
+  disk_mib integer CHECK (disk_mib > 0),
   CHECK ((state IN ('published', 'failed', 'superseded')) = (ended_at IS NOT NULL)),
   CHECK (state NOT IN ('placed', 'started', 'built') OR (device_id IS NOT NULL AND executor_id IS NOT NULL
     AND placed_at IS NOT NULL)),
@@ -72,6 +84,7 @@ CREATE TABLE hub.vm_image_build (
 );
 CREATE INDEX vm_image_build_waiting ON hub.vm_image_build (checked_at NULLS FIRST, created_at, id)
   WHERE state = 'waiting';
+CREATE INDEX vm_image_build_kind_waiting ON hub.vm_image_build (kind, id) WHERE state = 'waiting';
 CREATE INDEX vm_image_build_live ON hub.vm_image_build (checked_at NULLS FIRST, id)
   WHERE state IN ('placed', 'started', 'built');
 CREATE INDEX vm_image_build_device ON hub.vm_image_build (device_id) WHERE state IN ('placed', 'started', 'built');
@@ -110,6 +123,14 @@ GRANT SELECT, INSERT, UPDATE ON hub.vm_image TO {writer};
 CREATE TRIGGER vm_image_history AFTER UPDATE ON hub.vm_image
   FOR EACH ROW WHEN (OLD.retired_at IS DISTINCT FROM NEW.retired_at)
   EXECUTE FUNCTION hub.keep_row('hub', '', 'sha256', '', 'retired_at', '');
+
+CREATE TABLE hub.vm_image_executor (
+  executor_id uuid PRIMARY KEY,
+  verified_at timestamptz NOT NULL
+);
+CREATE INDEX vm_image_executor_verified ON hub.vm_image_executor (verified_at DESC, executor_id);
+REVOKE ALL ON hub.vm_image_executor FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON hub.vm_image_executor TO {writer};
 
 ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
 ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check

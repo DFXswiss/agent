@@ -969,6 +969,13 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
         ),
+        "vm_image_executor": (
+            "3c",
+            "the central executors the job images.loop last verified as keepers of VM images, with the time of that"
+            " verification, replaced by each pass, which deletes the rows of the executors it no longer verifies;"
+            " derived from hub.central_certificate, the verified platform log and hub.device, which keep every change"
+            " (ML-05, 20261223114500_vm_images)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"

@@ -32,12 +32,15 @@ from typing import Any
 import pytest
 
 import agent_hub.db
+from agent_hub.capacity import disk
 from agent_hub.central import buildrule
+from agent_hub.central import store as central_store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
 from agent_hub.features import LOCAL, Switches
-from agent_hub.images import store
+from agent_hub.images import states, store
 from agent_hub.launcher.models import ADDRESS_MAX
-from agent_hub.scheduler import occupancy
+from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
 from tests.platform.hub.images.support import (
@@ -51,6 +54,7 @@ from tests.platform.hub.images.support import (
     SHA,
     SIZE,
     TASK,
+    ZERO,
     Placing,
 )
 from tests.platform.hub.orgs.support import Actor
@@ -68,7 +72,6 @@ BUILD_ROW = (
     " 17179869184, %s, %s, %s, %s, %s, %s,"
     " (SELECT coalesce(max(ordinal), 0) + 1 FROM hub.vm_image_build WHERE kind = 'golden')) RETURNING id"
 )
-ZERO = "00000000-0000-0000-0000-000000000000"
 
 
 def _placed(placing: Placing, commit: str = COMMIT) -> str:
@@ -279,6 +282,75 @@ def test_a_device_whose_class_offers_no_such_vm_or_whose_ram_is_short_takes_none
     assert placing.row(four)[0] == "placed"
 
 
+def _disk(placing: Placing, device: Actor, free_mib: int) -> None:
+    """A heartbeat of `device` that measures `free_mib` free in its container and no growth (DISK-MEASURED.md)."""
+    placing.desk.online(device, {**CAPACITY, disk.CONTAINER_FREE: free_mib, disk.CONTAINER_GROWTH: 0})
+
+
+def test_a_device_without_the_disk_of_the_build_takes_none(placing: Placing) -> None:
+    """The disk of the build VM's clone in the device's class counts against the measured figures, as for a placed test
+    run (`capacity.disk.judge`): a device a MiB short takes no build, whatever its slots and RAM; one with exactly the
+    disk takes it and the build records that disk (`disk_mib`)."""
+    need = disk.need_mib(4, "M6")
+    first, second = placing.devices
+    _disk(placing, first, need - 1)
+    _disk(placing, second, need - 1)
+    placing.hub.clock.advance(1)
+    build_id = _row(placing, store.WAITING, cpus=4)
+    assert placing.place() == 0
+    assert placing.row(build_id)[0] == "waiting"
+    _disk(placing, second, need)
+    placing.hub.clock.advance(1)
+    assert placing.place() == 1
+    assert placing.row(build_id)[2] == second.id
+    assert placing.world.rows("SELECT disk_mib FROM hub.vm_image_build WHERE id = %s", build_id) == [(need,)]
+
+
+def test_the_disk_promised_to_a_build_counts_until_the_device_measures_it(placing: Placing) -> None:
+    """Two builds compete for the disk of one device that holds one and a half of them: the first of the pass takes it
+    and the second finds that promise (`diskroom.IMAGE_RESERVED_SQL`, the pass's own row); so does the next pass
+    without a new heartbeat. Once the device measured the first build, the next heartbeat's figures decide."""
+    need = disk.need_mib(4, "M6")
+    first, second = placing.devices
+    _disk(placing, first, need + need // 2)
+    _disk(placing, second, 0)
+    placing.hub.clock.advance(1)
+    builds = [_row(placing, store.WAITING, created=placing.hub.clock() - timedelta(seconds=2 - n)) for n in range(2)]
+    assert placing.place() == 1
+    assert placing.row(builds[0])[2] == first.id
+    assert placing.row(builds[1])[0] == "waiting"
+    placing.hub.clock.advance(1)
+    assert placing.place() == 0  # no heartbeat since: the promise still counts
+    assert placing.row(builds[1])[0] == "waiting"
+    _disk(placing, first, 2 * need)  # measured after the first build: its disk is in the figures now
+    placing.hub.clock.advance(1)
+    assert placing.place() == 1
+    assert placing.row(builds[1])[2] == first.id
+
+
+def test_the_build_is_judged_by_its_own_size_beside_its_workgroups_pending_session_vm(placing: Placing) -> None:
+    """The workgroup's session VM has 12 cores, the build 4: the build is judged by its own disk, and the disk promised
+    to the workgroup's own placed session whose VM does not exist yet - a VM of the session size - stays promised, as
+    for a placed test run (`load.candidates` with `run`, whose reservations stay whole); a session placement would
+    count that VM itself and leave it out (`Reserved.without`)."""
+    placing.world.rows("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s RETURNING id", placing.desk.wg)
+    _task, session = placing.desk.started()
+    found = placing.world.rows("SELECT device_id::text FROM hub.session WHERE id = %s AND vm_id IS NULL", session)
+    holder = next(actor for actor in placing.devices if actor.id == found[0][0])
+    other = next(actor for actor in placing.devices if actor.id != holder.id)
+    build, pending = disk.need_mib(4, "M6"), disk.need_mib(12, "M6")
+    _disk(placing, holder, build + pending - 1)
+    _disk(placing, other, 0)
+    placing.hub.clock.advance(1)
+    build_id = _row(placing, store.WAITING, cpus=4)
+    assert placing.place() == 0  # the session VM of 12 cores keeps its disk: a MiB short for the build
+    assert placing.row(build_id)[0] == "waiting"
+    _disk(placing, holder, build + pending)
+    placing.hub.clock.advance(1)
+    assert placing.place() == 1
+    assert placing.row(build_id)[2] == holder.id
+
+
 def test_no_device_gets_more_than_its_visible_builds(placing: Placing) -> None:
     """A device that carries out `DEVICE_BUILDS` live builds takes no further one, though its slots and RAM would: the
     build's only other device refused it, so it waits."""
@@ -341,6 +413,40 @@ def test_a_build_behind_two_that_cannot_be_placed_is_placed_in_the_next_pass(pla
     assert all(_checked(placing, build) for build in stuck)
     assert placing.place() == 1
     assert placing.row(build_id)[0] == "placed"
+
+
+def test_without_a_serving_executor_the_scan_moves_on_to_an_orphan_behind_the_bound(placing: Placing) -> None:
+    """More than `PLACE_LIMIT` builds wait and no executor serves: each pass marks the builds it read as tried, so the
+    next pass reaches the ones behind them, and a build whose task is gone ends there (`no_task`)."""
+    features(placing.central, placing.executor)  # it announces no images: no executor serves after the verification
+    older = placing.hub.clock() - timedelta(hours=1)
+    ahead = [_row(placing, store.WAITING, created=older + timedelta(seconds=n)) for n in range(store.PLACE_LIMIT)]
+    orphan = _row(placing, store.WAITING, task=uuid7())
+    assert placing.place() == 0
+    assert all(_checked(placing, build) for build in ahead)
+    assert placing.row(orphan)[0] == "waiting"  # behind the bound in this pass
+    assert placing.place() == 0
+    assert placing.row(orphan)[:2] == ("failed", store.NO_TASK)
+    assert all(placing.row(build)[0] == "waiting" for build in ahead)
+
+
+def test_an_order_whose_waiting_build_a_placement_pass_holds_is_refused_whole_without_a_wait(placing: Placing) -> None:
+    """Module docstring of `agent_hub.images.store`, **Order**: a placement pass holds the waiting builds it claimed -
+    the one it places and an orphan it ends - to its commit; an order of the kind meanwhile is answered `503
+    unavailable` with `Retry-After` at once and writes nothing, and ordered again after the pass it is ordered."""
+    waiting = str(placing.order()["build"]["id"])
+    orphan = _row(placing, store.WAITING, task=uuid7())
+    with placing.hub.pool.connection() as other, other.transaction():
+        online_seconds = placing.hub.config.device_online_seconds
+        assert store.place_pass(other, now=placing.hub.clock(), online_seconds=online_seconds) == 1
+        with pytest.raises(HubError) as raised:
+            placing.order(commit=OTHER_COMMIT)
+        assert raised.value.code == "unavailable"
+        assert raised.value.headers == {"Retry-After": "1"}
+        assert placing.world.rows("SELECT count(*) FROM hub.vm_image_build") == [(2,)]
+    assert placing.row(waiting)[0] == "placed"
+    assert placing.row(orphan)[:2] == ("failed", store.NO_TASK)
+    assert placing.order(commit=OTHER_COMMIT)["result"] == "ordered"
 
 
 # --- run_pass ------------------------------------------------------------------------------------------------------
@@ -571,6 +677,36 @@ def test_an_image_has_an_address_only_while_its_executor_serves_images(placing: 
         placing.start_image("browser")
 
 
+def test_no_request_verifies_an_executor_itself(placing: Placing, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Module docstring of `agent_hub.images.store`, **Executors**: the reports and both reads take the executors from
+    the job's record (`hub.vm_image_executor`) and never call the central area's verification, which reads every
+    stored certificate and, on a cold cache, the whole platform log; the job's pass does, and an executor it no longer
+    verifies serves nothing from then on."""
+    placing.publish()
+    second = _placed(placing, OTHER_COMMIT)
+    device = placing.device_of(second)
+
+    def never(*_args: Any, **_values: Any) -> Any:
+        raise AssertionError("a request verified the executors itself")
+
+    monkeypatch.setattr(central_store, "executors", never)
+    monkeypatch.setattr(central_store, "is_executor", never)
+    assert placing.report(device, second, "built", sha256=OTHER_SHA, size_bytes=SIZE).json() == {"state": "built"}
+    stored = placing.report(placing.executor, second, "stored", sha256=OTHER_SHA, size_bytes=SIZE)
+    assert stored.json() == {"state": "published"}
+    seen = placing.client(device).get(IMAGES)
+    assert seen.status_code == 200, seen.text
+    assert [image["address"] for image in seen.json()["images"]] == [
+        f"{CHANNEL}/archive/v1/images/{OTHER_SHA}",
+        f"{CHANNEL}/archive/v1/images/{SHA}",
+    ]
+    assert placing.hub.root.get(LISTING).status_code == 200
+    monkeypatch.undo()
+    features(placing.central, placing.executor)  # it announces no images any more
+    assert placing.run() is not None  # the job's next pass verifies it no more
+    assert [image["address"] for image in placing.client(device).get(IMAGES).json()["images"]] == [None, None]
+
+
 def test_the_images_of_several_serving_executors_have_their_own_addresses(placing: Placing) -> None:
     """One read of the serving executors gives each image the channel of its own executor (`store.serving`)."""
     first = placing.publish()
@@ -650,13 +786,17 @@ def test_a_live_build_counts_as_a_work_unit_on_its_device_while_the_switch_is_on
 
 
 def test_the_occupancy_reads_the_live_builds_by_the_index_of_exactly_their_states() -> None:
-    """The states of `occupancy.IMAGE_BUILDS` and the predicate of `vm_image_build_device` are the same (a drift would
-    drop the index silently, rule E-87), and they are the live states of the builds; `occupancy.COUNTS` names no image
-    build."""
-    assert occupancy.IMAGE_BUILD_STATES == store.LIVE
+    """The states of `occupancy.IMAGE_BUILDS`, of the disk reservations and of the store's statements are the one
+    definition `agent_hub.images.states.LIVE`, and the predicates of the partial indexes of the live builds name exactly
+    them (a drift would drop an index silently, rule E-87); `occupancy.COUNTS` names no image build."""
+    assert store.LIVE is states.LIVE
     text = MIGRATION.read_text(encoding="utf-8")
-    predicate = text.split("CREATE INDEX vm_image_build_device", 1)[1].split(";", 1)[0]
-    named = predicate.split("IN (", 1)[1].rsplit(")", 1)[0]
-    assert [part.strip().strip("'") for part in named.split(",")] == list(store.LIVE)
-    assert f"IN ({', '.join(repr(state) for state in store.LIVE)})" in occupancy.IMAGE_BUILDS
+    for index in ("vm_image_build_device", "vm_image_build_executor", "vm_image_build_live"):
+        predicate = text.split(f"CREATE INDEX {index} ", 1)[1].split(";", 1)[0]
+        named = predicate.split("IN (", 1)[1].rsplit(")", 1)[0]
+        assert [part.strip().strip("'") for part in named.split(",")] == list(states.LIVE)
+        assert f"IN ({states.LIVE_SQL})" in predicate
+    assert f"IN ({states.LIVE_SQL})" in occupancy.IMAGE_BUILDS
+    assert f"IN ({states.LIVE_SQL})" in diskroom.IMAGE_RESERVED_SQL
     assert "vm_image_build" not in occupancy.COUNTS
+    assert "vm_image_build" not in diskroom.RESERVED_SQL

@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from agent_hub import vm_size
+from agent_hub.images.states import LIVE_SQL as IMAGE_LIVE_SQL
 from agent_hub.scheduler import occupancy
 
 CONTAINER_FREE = "disk_container_free_mib"
@@ -77,7 +78,8 @@ def volume_rooms(
 class Reserved:
     """The disk the hub promised on a device that its last measurement does not hold (`reservations`), in MiB: the
     work starts granted there and the live placed test runs placed there (ADR-1776; they land on the work volume and in
-    the container), the session VMs created there and
+    the container) - with the switch `central_images` also the live builds of VM images placed there
+    (`IMAGE_RESERVED_SQL`) -, the session VMs created there and
     the session VMs its placed sessions may still need (`pending`: per workgroup the disk of the new session VMs its
     placed sessions need, `pending_vms`; both the container alone)."""
 
@@ -211,6 +213,17 @@ index probes."""
 WINDOW = timedelta(minutes=10)
 """How long a grant or a new session VM counts at most (`RESERVED_SQL`): a device reports every 15 seconds, so a VM's
 disk is in its measured growth within a minute; a grant whose VM never came (refused, lapsed) frees its disk then."""
+IMAGE_RESERVED_SQL = (
+    "SELECT b.device_id::text, coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b"
+    " JOIN hub.device d ON d.id = b.device_id WHERE b.device_id = ANY(%(ids)s::uuid[])"
+    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND b.placed_at > {_SINCE} AND b.placed_at > %(floor)s GROUP BY b.device_id"
+)
+"""Per device the disk of the live builds of VM images placed on it since its measurement (ADR-2020 D-2020-8, ML-05,
+`agent_hub.images.store.place_pass`, which records the disk it admitted in `hub.vm_image_build.disk_mib`), by the rule
+and the floor of `RESERVED_SQL`: a build VM lands on the work volume and in the container, as a placed work VM. Read
+only while the hub counts the image builds (`agent_hub.scheduler.occupancy.counting_images`, the switch
+`central_images`), as a statement of its own, so the statements of the switch off are those of before, byte for byte;
+the partial index `vm_image_build_device` of the live builds, at most `DEVICE_BUILDS` of them per device."""
 
 
 def reservations(
@@ -224,9 +237,12 @@ def reservations(
         return {}
     params = {"ids": ids, "floor": now - WINDOW, "skew": SKEW.total_seconds()}
     rows = connection.execute(RESERVED_SQL, params).fetchall()
+    images: dict[str, int] = {}
+    if occupancy.counting_images():  # the live image builds' disk (`IMAGE_RESERVED_SQL`), only with the switch on
+        images = {str(row[0]): int(row[1]) for row in connection.execute(IMAGE_RESERVED_SQL, params).fetchall()}
     return {
         str(row[0]): Reserved(
-            int(row[1]),
+            int(row[1]) + images.get(str(row[0]), 0),
             int(row[2]),
             _pending(row[3], row[4], row[5] or 0),
             _claims(row[3], row[4], row[5] or 0),

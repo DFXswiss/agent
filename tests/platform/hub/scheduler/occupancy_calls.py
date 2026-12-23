@@ -55,7 +55,7 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
     _PRESENCE,
     _SESSION_VALUES,
     _TASK_VALUES,
-    _TASKS,
+    BOUND,
     DEVICES,
     RESTING,
     SEEDED,
@@ -67,8 +67,18 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
 )
 from tests.platform.hub.tasks.support import Desk
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+_COPIED_TASKS = """
+INSERT INTO hub.task (<columns>)
+SELECT <values>
+FROM hub.task x,
+  (SELECT max(t.number) AS top FROM hub.task t WHERE t.org_id = (SELECT org_id FROM hub.task WHERE id = %(task)s)) n,
+  generate_series(1, %(count)s) i
+WHERE x.id = %(task)s
+"""
+"""`_TASKS` of `test_runner_version_timing` (the copies of the template task), numbered above every task of the
+template's organization (`n.top`): the scene started its measured tasks after the template, so `x.number + i` would
+repeat their numbers (`task_org_number`, unique per organization)."""
+_COPIED_TASK_VALUES = {**_TASK_VALUES, "number": "n.top + i"}
 REASON = "model_access_unavailable"
 """The failure the stored login continues (`agent_hub.sessions.model_retry`)."""
 _FAILED_SESSION = "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = %s"
@@ -113,7 +123,7 @@ def candidates(desk: Desk, owner: psycopg.Connection[Any]) -> list[tuple[str, st
     with owner.transaction():
         owner.execute(_DEVICES, {**values, "count": DEVICES})
         owner.execute(_PRESENCE, values)
-        tasks = _copied(owner, _TASKS, "task", _TASK_VALUES)
+        tasks = _copied(owner, _COPIED_TASKS, "task", _COPIED_TASK_VALUES)
         sessions = _copied(owner, _COPIED_SESSIONS, "session", _SESSION_VALUES)
         owner.execute(tasks, {**values, "count": TASKS})
         owner.execute(sessions, {**values, "count": SESSIONS, "state": "stopped"})

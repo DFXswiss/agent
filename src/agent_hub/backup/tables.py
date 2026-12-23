@@ -651,6 +651,9 @@ RULES: tuple[TableRule, ...] = (
     # an image is retired once; an image after its build (foreign key)
     TableRule("vm_image_build", ALL_ROWS),
     TableRule("vm_image", ALL_ROWS),
+    # the executors the job images.loop last verified as keepers of images (ML-05): hub-wide like the certificates it
+    # is derived from (no foreign key), replaced by every pass
+    TableRule("vm_image_executor", ALL_ROWS),
     # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
     # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
     # row is kept, its confirmation is set once (E-66).

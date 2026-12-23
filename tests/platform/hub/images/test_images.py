@@ -3,7 +3,8 @@ of the VMs is built once by the hub's order and fetched by every device by its a
 
 - The operator's order: a new build waits, a repeated order of a kind and commit that lives answers that build and
   changes nothing, a newer order supersedes a waiting build of its kind, two orders of a kind at once are serialized
-  without a wait, and an order out of its bounds or for an unknown task is refused.
+  without a wait, an order whose waiting build a report holds is refused whole without a wait (`503`), and an order
+  out of its bounds or for an unknown task is refused.
 - The reports: the build's device reports started, built and failed, its serving executor stored and refused; a report
   that does not fit the state, names another attempt or comes from an executor that no longer serves images changes
   nothing; a late report of an ended build answers its state, a report of another device is `404`, a body outside its
@@ -11,7 +12,8 @@ of the VMs is built once by the hub's order and fetched by every device by its a
   fourth placement ends it.
 - A stored image is published by its digest and ranked by the order of its build: the newest order's image is current
   whatever finished first, a publication retires all but the two newest of a kind, publications of a kind are
-  serialized without a wait (`503` with `Retry-After` while another holds the kind), a retirement is never dated
+  serialized without a wait (`503` with `Retry-After` while another holds the kind), so are the publications of one
+  digest across the kinds (`503` while another kind's publication of it is open), a retirement is never dated
   before its publication, and a device reads the current and previous images and the retired ones it deletes.
 - The job sends a build whose device is gone back to wait.
 - The operator's commands are parsed, dispatched and print the images and builds.
@@ -99,6 +101,34 @@ def test_a_newer_order_supersedes_a_waiting_build_of_its_kind_but_not_a_placed_o
     bench.order("work", OTHER_COMMIT)
     assert bench.state(waiting)[:2] == ("superseded", store.NEWER_ORDER)
     assert bench.state(placed)[0] == "placed"
+
+
+def test_an_order_whose_waiting_build_a_report_holds_is_refused_whole_without_a_wait(bench: Bench) -> None:
+    """Module docstring of `agent_hub.images.store`, **Order**: a device's late report holds a waiting build of the kind
+    (one it refused, which keeps the device in its row) through its claim (`_MINE_LOCKED`); a new order of the kind is
+    answered `503 unavailable` with `Retry-After` at once and writes nothing, and ordered again afterwards it
+    supersedes the build."""
+    waiting = bench.order()["build"]["id"]
+    bench.rows(
+        "UPDATE hub.vm_image_build SET reason = 'refused', device_id = %s, placements = 1 WHERE id = %s RETURNING id",
+        bench.device.id,
+        waiting,
+    )
+    with bench.hub.pool.connection() as other, other.transaction():
+        held = other.execute(store._MINE_LOCKED, (waiting, bench.device.id, bench.device.id)).fetchone()
+        assert held is not None  # the report's claim holds the row
+        with pytest.raises(HubError) as raised:
+            bench.order(commit=OTHER_COMMIT)
+        assert raised.value.code == "unavailable"
+        assert raised.value.headers == {"Retry-After": "1"}
+        assert bench.rows("SELECT count(*) FROM hub.vm_image_build") == [(1,)]  # nothing written
+        newer = {"kind": "golden", "source_commit": OTHER_COMMIT, "task_id": str(bench.task)}
+        answer = bench.hub.root.post(BUILDS, json=newer)
+        assert answer.status_code == 503, answer.text
+        assert answer.headers["Retry-After"] == "1"
+    assert bench.state(waiting)[0] == "waiting"
+    assert bench.order(commit=OTHER_COMMIT)["result"] == "ordered"
+    assert bench.state(waiting)[:2] == ("superseded", store.NEWER_ORDER)
 
 
 def test_a_failed_build_may_be_ordered_again(bench: Bench) -> None:
@@ -338,6 +368,7 @@ def test_an_executor_that_no_longer_serves_images_publishes_nothing_and_reads_no
     assert [item["id"] for item in bench.executor_client.get(IMAGES).json()["stores"]] == [build_id]
     assert [build["channel"] for build in bench.client.get(IMAGES).json()["builds"]] == [CHANNEL]
     features(bench.central, bench.executor)  # it announces no images any more
+    bench.verify()  # the job's next pass verifies it no more
     answer = bench.executor_client.post(report_path(build_id), json=body("stored", 1, sha256=SHA, size_bytes=SIZE))
     assert answer.json() == {"state": "built"}
     assert bench.rows("SELECT count(*) FROM hub.vm_image") == [(0,)]
@@ -359,6 +390,38 @@ def test_publications_of_a_kind_are_serialized_without_a_wait(bench: Bench) -> N
         assert bench.report(build_id, "stored", executor=True, sha256=SHA, size_bytes=SIZE).status_code == 503
     assert bench.state(build_id)[0] == "built"
     assert bench.stored(build_id) == {"state": "published"}
+
+
+def test_publications_of_one_digest_across_the_kinds_are_serialized_without_a_wait(bench: Bench) -> None:
+    """Module docstring of `agent_hub.images.store`, **Duplicate digests**: a golden and a work build stored the same
+    bytes. While the golden one's publication is open in one transaction (its insert of the digest not committed), the
+    work one's `stored` in a second transaction holds another kind's lock, finds the digest's lock
+    (`store.DIGEST_LOCK`) held and is answered `503 unavailable` with `Retry-After` at once, changing nothing; sent
+    again after the first committed, it ends `failed` with `duplicate_image`."""
+    golden = bench.order()["build"]["id"]
+    work = bench.order("work")["build"]["id"]
+    for build_id in (golden, work):
+        bench.place(build_id)
+        bench.built(build_id)
+    bench.renew()
+    with bench.hub.pool.connection() as first, first.transaction():
+        found = store.report(
+            first,
+            uuid.UUID(str(bench.executor.id)),
+            uuid.UUID(golden),
+            store.Report("stored", 1, sha256=SHA, size_bytes=SIZE),
+            now=bench.now,
+            online_seconds=bench.hub.config.device_online_seconds,
+            clock=bench.hub.clock,
+        )
+        assert found == {"state": "published"}
+        answer = bench.report(work, "stored", executor=True, sha256=SHA, size_bytes=SIZE)
+        assert answer.status_code == 503, answer.text
+        assert answer.headers["Retry-After"] == "1"
+        assert bench.state(work)[0] == "built"
+    assert bench.rows("SELECT build_id::text FROM hub.vm_image WHERE sha256 = %s", SHA) == [(golden,)]
+    assert bench.stored(work) == {"state": "failed"}
+    assert bench.state(work)[:2] == ("failed", store.DUPLICATE_IMAGE)
 
 
 def test_a_retirement_is_never_dated_before_the_publication(bench: Bench) -> None:

@@ -17,9 +17,13 @@ carries an image: it passes between the build device, the executor and the fetch
 channel (ADR-538 section 4b point 3), never through the hub, and the hub keeps no image content.
 
 **Timing (ADR-1191).** Each request is one short transaction in a worker thread: a handful of index probes with fixed
-bounds (`store.DEVICE_BUILDS`, `store.KEPT`, `store.RETIRED_LISTED`, `store.LIST_LIMIT`), and a report locks only its
-own build's row; a `stored` report takes its kind's publication lock only when it is free and is answered
-`503 unavailable` with `Retry-After` while another transaction holds it (`store.PUBLISH_LOCK`). Neither `POST` route
+bounds (`store.DEVICE_BUILDS`, `store.KEPT`, `store.RETIRED_LISTED`, `store.LIST_LIMIT`, `store.EXECUTORS_MAX`); the
+executors that keep images come from the job's record (`hub.vm_image_executor`), so no request verifies a certificate
+or reads the platform log (`store.serving`). A report locks only its own build's row; a `stored` report takes its
+kind's and its digest's publication locks only when they are free and is answered `503 unavailable` with
+`Retry-After` while another transaction holds one (`store.PUBLISH_LOCK`, `store.DIGEST_LOCK`); an order claims the
+waiting builds it supersedes without waiting and is answered the same while a report or a pass holds one. No route
+waits for a lock. Neither `POST` route
 waits for the global audit lock: their write log's first row of a key is appended at once while the lock is free, else
 stored to wait for its place (`agent_hub.audit.readwait.IMAGE_ROUTES`).
 
@@ -47,6 +51,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import CENTRAL_IMAGES
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.launcher.models import Sha256, Uuid7
 from agent_hub.launcher.orders import platform_device
 from agent_hub.workgroups.routes import path_id
 
@@ -54,9 +59,9 @@ from . import store
 
 router = HubRouter()
 
-UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-SHA256_PATTERN = r"^[0-9a-f]{64}$"
 COMMIT_PATTERN = r"^[0-9a-f]{40}$"
+"""A commit of this repository: the hub's code has no shared type of it yet (the IDs and digests are the launcher's,
+`Uuid7` and `Sha256` of `agent_hub.launcher.models`)."""
 
 
 class Closed(BaseModel):
@@ -83,7 +88,7 @@ class ReportRequest(Closed):
     event: Literal["started", "built", "failed", "stored", "refused"]
     placements: Annotated[StrictInt, Field(ge=1, le=MAX_PLACEMENTS)]
     reason: Literal["exit", "timeout", "oversized", "refused", "image_mismatch", "image_incomplete"] | None = None
-    sha256: Annotated[StrictStr, Field(pattern=SHA256_PATTERN)] | None = None
+    sha256: Sha256 | None = None
     size_bytes: Annotated[StrictInt, Field(ge=1, le=MAX_BYTES_RANGE[1])] | None = None
 
     @model_validator(mode="after")
@@ -104,7 +109,7 @@ class OrderRequest(Closed):
 
     kind: Literal["golden", "work"]
     source_commit: Annotated[StrictStr, Field(pattern=COMMIT_PATTERN)]
-    task_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    task_id: Uuid7
     cpus: Annotated[StrictInt, Field(ge=1, le=64)] | None = None
     timeout_seconds: Annotated[StrictInt, Field(ge=TIMEOUT_RANGE[0], le=TIMEOUT_RANGE[1])] | None = None
     max_bytes: Annotated[StrictInt, Field(ge=MAX_BYTES_RANGE[0], le=MAX_BYTES_RANGE[1])] | None = None
@@ -140,7 +145,6 @@ async def get_device_images(context: Context, principal: ActiveDevice) -> dict[s
         lambda connection: store.device_view(
             connection,
             device,
-            root_key=config.platform_root_key,
             now=now,
             online_seconds=config.device_online_seconds,
         ),
@@ -159,7 +163,6 @@ async def post_report(context: Context, principal: ActiveDevice, id: str, body: 
             device,
             build,
             body.found(),
-            root_key=config.platform_root_key,
             now=now,
             online_seconds=config.device_online_seconds,
             clock=context.clock,
@@ -193,7 +196,5 @@ async def get_platform_images(context: Context) -> dict[str, Any]:
     now, config = context.clock(), context.config
     return await _run(
         context,
-        lambda connection: store.listing(
-            connection, root_key=config.platform_root_key, now=now, online_seconds=config.device_online_seconds
-        ),
+        lambda connection: store.listing(connection, now=now, online_seconds=config.device_online_seconds),
     )

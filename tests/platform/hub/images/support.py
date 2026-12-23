@@ -41,6 +41,8 @@ SHA = "3f" * 32
 OTHER_SHA = "a1" * 32
 SIZE = 4 * 1024**3
 CHANNEL = "https://executor.test:8443"
+ZERO = "00000000-0000-0000-0000-000000000000"
+"""The device before every other (the start of the rotation of `store._deletes`)."""
 PLATFORM = (
     "UPDATE hub.device SET kind = 'platform', owner_org = NULL, vm_class = 'M6',"
     " features = array_append(array_remove(coalesce(features, '{}'::text[]), %s), %s) WHERE id = ANY(%s::uuid[])"
@@ -88,14 +90,23 @@ def order(hub: HubHarness, task: uuid.UUID, kind: str = "golden", commit: str = 
         )
 
 
+def verify(hub: HubHarness) -> list[uuid.UUID]:
+    """The job's verification of the executors that keep images (`store.verify_executors`, the start of each pass),
+    in a transaction of its own at the hub's clock: the requests read only its record (`hub.vm_image_executor`)."""
+    with hub.pool.connection() as connection, connection.transaction():
+        return store.verify_executors(connection, root_key=hub.config.platform_root_key, now=hub.clock())
+
+
 def serving_executor(world: World) -> tuple[CentralDesk, Actor]:
-    """A certified central executor, online, that announced `central.images` and reported its archive channel."""
+    """A certified central executor, online, that announced `central.images` and reported its archive channel, as the
+    job verified it (`verify`)."""
     central = CentralDesk.build(world)
     executor: Actor = central.fleet.platform_device()[0]
     post(central, certificate(central, executor))
     features(central, executor, store.EXECUTOR_FEATURE)
     online(central, executor)
     world.rows(CHANNEL_ROW, executor.id, CHANNEL, world.hub.clock())
+    verify(world.hub)
     return central, executor
 
 
@@ -128,8 +139,14 @@ class Bench:
         return self.hub.clock()
 
     def renew(self) -> None:
-        """A fresh heartbeat of the executor at the hub's clock: it serves images whatever the clock did."""
+        """A fresh heartbeat of the executor at the hub's clock and the job's verification of it: it serves images
+        whatever the clock did."""
         online(self.central, self.executor)
+        verify(self.hub)
+
+    def verify(self) -> None:
+        """The job's verification of the executors (`verify`), for a test that changed one."""
+        verify(self.hub)
 
     def order(self, kind: str = "golden", commit: str = COMMIT, **sizes: Any) -> dict[str, Any]:
         return order(self.hub, self.task, kind, commit, **sizes)
@@ -210,10 +227,12 @@ class Placing:
         return cls(hub, world, desk, central, executor, devices, task)
 
     def renew(self) -> None:
-        """Fresh heartbeats of the build devices and the executor at the hub's clock."""
+        """Fresh heartbeats of the build devices and the executor at the hub's clock, and the job's verification of the
+        executors."""
         for device in self.devices:
             self.desk.online(device)
         online(self.central, self.executor)
+        verify(self.hub)
 
     def order(self, kind: str = "golden", commit: str = COMMIT, **sizes: Any) -> dict[str, Any]:
         return order(self.hub, self.task, kind, commit, **sizes)
@@ -222,12 +241,11 @@ class Placing:
         return self.central.fleet.client(actor)
 
     def place(self) -> int | None:
+        """The placement of a pass after the job's verification of the executors, which comes first in every pass."""
+        verify(self.hub)
         with self.hub.pool.connection() as connection, connection.transaction():
             return store.place_pass(
-                connection,
-                root_key=self.hub.config.platform_root_key,
-                now=self.hub.clock(),
-                online_seconds=self.hub.config.device_online_seconds,
+                connection, now=self.hub.clock(), online_seconds=self.hub.config.device_online_seconds
             )
 
     def run(self, *, launcher: bool = True) -> store.Pass | None:
@@ -244,13 +262,11 @@ class Placing:
         return jobs.loop(SimpleNamespace(config=self.hub.config, pool=self.hub.pool, clock=self.hub.clock))
 
     def start_image(self, kind: str = "golden") -> dict[str, Any] | None:
+        """The image of a start order after the job's verification of the executors (`verify`)."""
+        verify(self.hub)
         with self.hub.pool.connection() as connection:
             return store.start_image(
-                connection,
-                kind,
-                root_key=self.hub.config.platform_root_key,
-                now=self.hub.clock(),
-                online_seconds=self.hub.config.device_online_seconds,
+                connection, kind, now=self.hub.clock(), online_seconds=self.hub.config.device_online_seconds
             )
 
     def row(self, build_id: object) -> tuple[Any, ...]:

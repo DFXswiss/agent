@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["executor_id", "uuid"],
+    ["verified_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(verified_at DESC, executor_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the central executors the job of the images last verified as keepers of images, at most EXECUTORS_MAX; the",
+      "requests read them instead of verifying a certificate or the platform log themselves (ADR-2020 D-2020-8, ML-05,",
+      "ADR-1191, migration 20261223114500_vm_images)"
+    ],
+    "indexes": [
+      "ML-05, migration 20261223114500_vm_images: the executors verified most recently, one probe with a fixed bound"
+    ],
+    "writer": [
+      "each pass replaces the rows and deletes those of the executors it no longer verifies (history class 3c)"
+    ]
+  }
+}
