@@ -1498,7 +1498,7 @@ audit row.
     its output texts are no columns; joined to pull requests by `head_sha`; class `projection`, not exported
 - Table: `gh_status` **(new, ADR-2032 S4)**
   - Columns: `id` bigint PK (GitHub's status ID), `repository_id`, `sha`, `context`, `state` (`pending`, `success`, `failure`, `error`), `creator_login` NULL (the account that posted it), `seq` NULL, `as_of` (its `updated_at`), `written_at`, `source`; index `gh_status_sha` (`repository_id`, `sha`, `id`)
-  - Notes: a commit status (S4), from `status` deliveries, written once: GitHub never changes a status, a new one has a new ID, and the newest of a context is the one with the highest ID; its description and target URL are no columns; class `projection`, not exported
+  - Notes: a commit status (S4), from `status` deliveries, written once: GitHub never changes a status, a new one has a new ID, and the newest of a context is the one with the highest ID; its description and target URL are no columns; writer `SELECT, INSERT, DELETE` (no UPDATE: a status is written once; DELETE only for the projector's rebuild); class `projection`, not exported
 - Table: `gh_workflow_run` **(new, ADR-2032 S4)**
   - Columns: (`id` bigint (GitHub's run ID), `attempt`) PK, `repository_id`, `head_sha`, `workflow_file` NULL (the path, no content), `check_suite_id` NULL, `status`, `conclusion` NULL, `linked_numbers` integer[] (the numbers of the pull requests the run names), `created_at` NULL, `fact_digest`, `seq` NULL, `as_of` (`updated_at`), `written_at`, `source`;
     indexes `gh_workflow_run_head` (`repository_id`, `head_sha`, `id`, `attempt`) and `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `id`, `attempt`; a suite belongs to one commit)

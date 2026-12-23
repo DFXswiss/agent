@@ -121,7 +121,9 @@ ALTER TABLE hub.gh_position ADD CONSTRAINT gh_position_clear_table_check CHECK (
   'gh_comment', 'gh_label', 'gh_pull', 'gh_repo', 'gh_check_run', 'gh_status', 'gh_workflow_run'));
 
 REVOKE ALL ON hub.gh_check_run, hub.gh_status, hub.gh_workflow_run FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON hub.gh_check_run, hub.gh_status, hub.gh_workflow_run TO {writer};
+GRANT SELECT, INSERT, UPDATE ON hub.gh_check_run, hub.gh_workflow_run TO {writer};
+-- a status is written once (`INSERT ... ON CONFLICT DO NOTHING`): a newer status has a new ID, so no row is updated
+GRANT SELECT, INSERT ON hub.gh_status TO {writer};
 -- the projector's rebuild empties the tables of the class `projection` in batches before it replays the stored
 -- deliveries (`agent_hub.ghmirror.rebuild`, `agent-hub ghmirror rebuild`); nothing else deletes a row of the mirror
 GRANT DELETE ON hub.gh_check_run, hub.gh_status, hub.gh_workflow_run TO {writer};
