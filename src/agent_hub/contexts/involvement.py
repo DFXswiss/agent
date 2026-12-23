@@ -51,6 +51,7 @@ read, so a reader sees only the workgroups they may read; a pull request of seve
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -60,7 +61,7 @@ import psycopg
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.automerge import store as automerge
-from agent_hub.contexts import store, watch
+from agent_hub.contexts import same, store, watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
@@ -175,13 +176,17 @@ def register(
     effects: Effects | None = None,
     pull: tuple[str, int] | None = None,
     core_org: str | None = None,
+    aliases: Sequence[tuple[int, str]] = (),
 ) -> bool:
     """Store a device's row (module docstring); True for a replay. A new row of a role in `LINKING` links a tag
     nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link). `pull`, the pull
     request in the clear a device names for a repository of `GET /v1/device/core-repos`, is kept with the row's tag
     (`pulls.linked.name`, ADR-1316 D-2) and, for a listed coordinated core repository, also writes its task link with a
     new row, in the same transaction (`pulls.tasks.link_operation`, ADR-1137 section 6; `core_org` the organization of
-    `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing."""
+    `AGENT_HUB_CORE_REPOS_ORG`); a replay writes nothing. `aliases`, the tags of the same pull request under the
+    workgroup's other epochs the device holds, mark its links with the oldest one (`same.record`,
+    contracts/changes/PR-LINK-SAME.md), for a new row and a replay alike; their rows are locked before the audit
+    lock."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -215,8 +220,16 @@ def register(
         found = cast(tuple[Any, ...], _find(connection, operation_id))
         if found[2] != session.session_id or not _same(found, epoch, tag, role):
             raise HubError("id_conflict")
-        recorder.unchanged()
+        changes = same.record(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else []
+        if changes:
+            _mark(connection, session, device, changes, now=now)
+        else:
+            recorder.unchanged()
         return True
+    # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
+    # `watch._reread`); under the audit lock only the link this request inserted is marked (`same.join`, the row the
+    # insert holds), no other link is locked
+    links = same.marked(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else None
     # the audit lock before the link: the link of a working role takes its task's lock and the repository's lock
     # (migration `20261214231556_core_pull_claimed`, its lock order), which a close or reopen of the task takes after
     # the audit lock - holding them while waiting for the audit lock would close a cycle with it
@@ -244,15 +257,20 @@ def register(
         session_id=session.session_id,
         device_id=device,
     )
-    if role in LINKING:
-        # a pull request the task works on that nothing links yet: the row's body (bound to the task and the session
-        # as a device's link) becomes the task's link, so the conflict watch assigns it (ADR-608 amendment 2026-12-12)
-        store.new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
+    _link(connection, session, device, (epoch, tag), role=role, sealed=sealed, now=now, effects=effects, links=links)
     if pull is not None:
         # the pull request of the tag in the clear, whatever repository (ADR-1316 D-2): a link of it leaves the open
-        # list once it ended, also after its task closed (`agent_hub.pulls.linked`). Last, after the link's insert: that
-        # insert may wait for a link of the same tag another transaction inserts and has not committed, and the names
-        # lock (`linked.lock_names`) is never held while it waits, so no other writer of the naming rows waits with it
+        # list once it ended, also after its task closed (`agent_hub.pulls.linked`). Last, after every other lock of
+        # this request, in the one order of both lock lists (`agent_hub.contexts.same`: the workgroup's lock, the link
+        # rows, the audit lock; `agent_hub.pulls.linked`, "Locks": the link rows, the audit lock, the claim lock, the
+        # names lock, the naming rows): the workgroup's lock and the link rows (`same.marked`) and the audit lock are
+        # taken above, `same.join` (`_link`) updates only the link this request inserted and `_mark` takes the audit
+        # lock it holds already, so the names lock (`linked.lock_names`) is the last lock and no writer that holds it
+        # waits for one of them - a member's `pr name` takes its link rows and the audit lock before the names lock,
+        # `pr same` and `POST /v1/device/pr-links` never take the names lock, and the job `pulls.linked` takes no link
+        # row without `SKIP LOCKED` and no audit or workgroup lock. After the link's insert as well: that insert may
+        # wait for a link of the same tag another transaction inserted and has not committed, which takes the names
+        # lock after its own insert - holding the names lock while waiting for that insert would close a cycle with it
         linked.name(
             connection,
             link=(session.wg_id, epoch, tag),
@@ -263,6 +281,50 @@ def register(
             now=now,
         )
     return False
+
+
+def _link(
+    connection: Connection,
+    session: store.SessionRow,
+    device: UUID,
+    key: tuple[int, str],
+    *,
+    role: str,
+    sealed: str,
+    now: datetime,
+    effects: Effects | None,
+    links: same.Recorded | None,
+) -> None:
+    """The link of a new row of `register` under the audit lock: a role in `LINKING` links the tag `key` nothing links
+    yet to the session's task, and with `aliases` (`links`, the pull request's links `same.marked` locked) that link is
+    marked with their oldest one and each changed mark audited."""
+    inserted = False
+    if role in LINKING:
+        # a pull request the task works on that nothing links yet: the row's body (bound to the task and the session
+        # as a device's link) becomes the task's link, so the conflict watch assigns it (ADR-608 amendment 2026-12-12)
+        inserted = store.new_link(
+            connection, session, device, epoch=key[0], tag=key[1], sealed=sealed, now=now, effects=effects
+        )
+    if links is not None:
+        _joined = same.join(connection, session.wg_id, key, links) if inserted else []
+        # one `pr.same` row per link whose mark the request changed in the end (`same.net`)
+        changes = same.net(connection, session.wg_id, links, links.held | {key})
+        _mark(connection, session, device, changes, now=now)
+
+
+def _mark(
+    connection: Connection,
+    session: store.SessionRow,
+    device: UUID,
+    changes: Sequence[same.Change],
+    *,
+    now: datetime,
+) -> None:
+    """The audit rows `pr.same` of the links `same.record` marked, under the audit lock, which is taken after the rows
+    of the links (`register`)."""
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    actor = same.Actor("device", device, session.org_id, session_id=session.session_id, device_id=device)
+    same.audit(connection, session.wg_id, actor, changes, now=now)
 
 
 def ask(

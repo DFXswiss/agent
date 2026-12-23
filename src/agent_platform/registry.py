@@ -58,6 +58,7 @@ from agent_platform import (
     prname,
     procprofile,
     profiles,
+    prsame,
     prwho,
     pulls,
     repos,
@@ -134,6 +135,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     prassign.register,
     prwho.register,
     prname.register,  # after `pulls`: `pr name` joins its group
+    prsame.register,
     milestones.register,
     subscriptions.register,
     subhours.register,

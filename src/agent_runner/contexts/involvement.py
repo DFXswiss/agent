@@ -6,7 +6,9 @@ before ADR-650 too (the back-fill: an operation without a row in `runner.context
 first: `{session_id, operation_id, epoch, tag, role, sealed}` with the tag and the sealed body of a link
 (`crypto.context.pr_link_tag`/`seal_pr_link` under the workgroup's current key, origin `device:<session>`), so the hub
 learns the role and the time but never the repository or the number - except for a repository of the hub's list
-(below).
+(below). Each row also names `aliases`, the tags of the pull request under the workgroup's other epochs the device holds
+(`prlinks.aliases`, contracts/changes/PR-LINK-SAME.md), so the hub counts a pull request linked before a rotation of the
+workgroup key once; an older hub that refuses the field gets the row without it (`prlinks.send`).
 
 | Operation | Pull request | Role |
 |---|---|---|
@@ -58,7 +60,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any, cast
 
-from agent_runner.contexts import store
+from agent_runner.contexts import prlinks, store
 from agent_runner.contexts.checkpoint import RETRY_CODES, current_key, retry_delay
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import Touch
@@ -178,6 +180,7 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
         return await _retry(env, touch, "key_missing")
     epoch, workgroup_key = key
     try:
+        others = await prlinks.aliases(env, touch.wg_id, epoch, repo, number)
         tag = crypto.pr_link_tag(crypto.pr_link_key(workgroup_key), repo, number)
         sealed = crypto.seal_pr_link(
             crypto.pr_link_body_key(workgroup_key),
@@ -202,8 +205,10 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
     core_org, listed = core
     if touch.org_id == core_org and repo.lower() in listed:  # another organization's row stays opaque (ADR-650)
         body["pull"] = {"repo": repo, "number": number}
+    if others:  # the tags under the other epochs (contracts/changes/PR-LINK-SAME.md, `prlinks.aliases`)
+        body["aliases"] = others
     try:
-        await env.hub.request("POST", TARGET, body)
+        await prlinks.send(env, TARGET, body)
     except HubTransportError as failed:
         return await _retry(env, touch, failed.describe())
     except HubRefusal as refused:

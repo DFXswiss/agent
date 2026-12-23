@@ -42,6 +42,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
+from tests.platform.hub.contexts import test_pr_link_same as one_pull
 from tests.platform.hub.contexts.support import WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, done, involve
 from tests.platform.hub.device.support import Fleet
@@ -1237,6 +1238,86 @@ def test_the_cause_of_a_failed_read_is_shown_with_the_link(ops: Ops, core_org: C
             "read": expected,
         }
     assert body["counts"]["untold"] == 2
+
+
+ONE = one_pull.REPO, 4212
+"""The pull request of `one_pull`'s tags (`test_pr_link_same`): no core repository, `NAME` its repository."""
+
+
+def one_pull_twice(ops: Ops, core_org: CoreOrg, *, second_named: bool) -> str:
+    """A task of the core organization whose session linked one pull request under epoch 1 five days ago, then, after a
+    rotation of the workgroup key, again under epoch 2 with the tag of epoch 1 as its alias (`aliases`), so the hub
+    marked the second link with the first (contracts/changes/PR-LINK-SAME.md); the first row names the pull request in
+    the clear, the second one too when `second_named`; the task."""
+    core_org(ops.scene.org)
+    task, session = ops.session()
+    pull = {"pull": {"repo": ONE[0], "number": ONE[1]}}
+    assert one_pull.resolve(ops, session, 1, **pull) == (200, {"replayed": False})
+    one_pull.made(ops, 1, 5 * one_pull.DAY)
+    one_pull.rotate(ops, 2)
+    second = pull if second_named else {}
+    assert one_pull.resolve(ops, session, 2, aliases=one_pull.aliases(1), **second) == (200, {"replayed": False})
+    assert one_pull.stored(ops) == [(1, one_pull.tag(1), None, None), (2, one_pull.tag(2), 1, one_pull.tag(1))]
+    return task
+
+
+def page(ops: Ops) -> dict[str, Any]:
+    status, body = error(ops.scene.writer.browser.get(f"/v1/workgroups/{ops.scene.wg}/pr-links?state=open"))
+    assert status == 200, body
+    return cast(dict[str, Any], body)
+
+
+def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_once_in_untold(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """The merge of #2214 into this change: `untold` of the open list's figures is `store.untold_count_of`, the
+    statement `watch._UNTOLD_COUNT` with the counted-link condition of `agent_hub.contexts.same`. The closed task's
+    links of `_UNREAD` are in it, and a pull request linked under two epochs and marked same counts once there, so the
+    figure equals the rows the list shows as `untold` (one row, its cause the failed read of the link it shows)."""
+    close(ops, one_pull_twice(ops, core_org, second_named=True))
+    github = GitHub()
+    github.refusal = GitHubAppError("unavailable", 502)
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 0
+    assert named(ops) == [(4212, "device", None, "unavailable")] * 2
+    ops.hub.clock.advance(watch.BOUND_S + 1)
+    body = page(ops)
+    assert [item["tag"] for item in body["items"]] == [one_pull.tag(2)]
+    assert [item["untold"]["read"]["code"] for item in body["items"]] == ["unavailable"]
+    assert sum(1 for item in body["items"] if item.get("untold")) == 1
+    assert {key: body["counts"][key] for key in ("open", "untold")} == {"open": 1, "untold": 1}
+
+
+def test_a_settled_link_of_a_group_marked_same_follows_the_rule_of_one_pull_request(
+    ops: Ops, core_org: CoreOrg
+) -> None:
+    """The job `pulls.linked` settles the named link of a group marked same; the group follows the rule of
+    contracts/changes/PR-LINK-SAME.md: a closed link hides no open one of the same pull request, a reopened one counts
+    with the age of the oldest open link, and a merged one ends the whole group, its unnamed open link included."""
+    close(ops, one_pull_twice(ops, core_org, second_named=False))
+    github, scope = GitHub(), scope_of(ops.scene.org, NAME)
+    github.answers = {4212: ("CLOSED", at(ops))}
+    assert job(ops, github, scope) == 1
+    assert ops.desk.rows("SELECT epoch, state FROM hub.pr_link_watch") == [(1, "closed")]
+    body = page(ops)
+    # the second link has not ended: one row, aged by itself (the closed first link does not count)
+    assert [item["tag"] for item in body["items"]] == [one_pull.tag(2)]
+    assert {key: body["counts"][key] for key in ("open", "stale")} == {"open": 1, "stale": 0}
+    # reopened: still one row, aged by the first link (five days)
+    ops.hub.clock.advance(linked.RECHECK_CLOSED_S + 1)
+    github.answers = {4212: ("OPEN", at(ops))}
+    assert job(ops, github, scope) == 1
+    assert ops.desk.rows("SELECT epoch, state FROM hub.pr_link_watch") == [(1, "checking")]
+    body = page(ops)
+    assert [item["tag"] for item in body["items"]] == [one_pull.tag(2)]
+    assert {key: body["counts"][key] for key in ("open", "stale")} == {"open": 1, "stale": 1}
+    # merged: the merged member ends the group, the unnamed open link of the same pull request with it
+    ops.hub.clock.advance(linked.RECHECK_OPEN_S + 1)
+    github.answers = {4212: ("MERGED", at(ops))}
+    assert job(ops, github, scope) == 1
+    assert ops.desk.rows("SELECT epoch, state FROM hub.pr_link_watch") == [(1, "merged")]
+    body = page(ops)
+    assert body["items"] == []
+    assert {key: body["counts"][key] for key in FIGURES} == NONE
 
 
 def test_a_delivery_and_an_involvement_report_of_the_same_tag_take_the_locks_in_one_order(

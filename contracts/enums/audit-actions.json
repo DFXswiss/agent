@@ -490,6 +490,10 @@
       "group": "runner"
     },
     {
+      "action": "session.stopped_early",
+      "group": "runner"
+    },
+    {
       "action": "runner.task_wiped",
       "group": "runner"
     },
@@ -530,6 +534,10 @@
       "group": "session"
     },
     {
+      "action": "session.early_stop",
+      "group": "session"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
@@ -547,6 +555,10 @@
     },
     {
       "action": "pr.named",
+      "group": "pr"
+    },
+    {
+      "action": "pr.same",
       "group": "pr"
     },
     {
@@ -1147,6 +1159,10 @@
     },
     {
       "action": "read.device.moved_target_rule",
+      "group": "read"
+    },
+    {
+      "action": "read.device.early_stop_rule",
       "group": "read"
     },
     {
