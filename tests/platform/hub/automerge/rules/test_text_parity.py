@@ -193,6 +193,8 @@ class Client:
     async def request(self, method: str, path: str, params: Any = None) -> Any:
         if "/compare/" in path:
             return SimpleNamespace(data=self.compare)
+        if self.contributing is not None and path.endswith("/contents/.github"):  # its listing names the file
+            return SimpleNamespace(data=[{"name": "CONTRIBUTING.md", "type": "file"}])
         if self.contributing is None or not path.endswith("/.github/CONTRIBUTING.md"):
             raise GitHubError("not_found", status=404)
         return SimpleNamespace(data={"content": base64.b64encode(self.contributing.encode()).decode()})
