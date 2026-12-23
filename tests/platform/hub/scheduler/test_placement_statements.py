@@ -37,9 +37,9 @@ TURNS = (0, 1, 5)
 """Rounds of the turn among equal devices (`occupancy.next_turn`) each state is decided in."""
 VM_STATES = ("pool", "assigning", "running", "stopping", "stopped", "deleted")
 SESSION_STATES = (*occupancy.OCCUPYING, "stopped", "suspended", "failed")
-STATEMENTS = {False: 25, True: 25}
+STATEMENTS = {False: 13, True: 13}
 """The statements of one decision of `test_a_placement_reads_candidates_and_counts_in_one_statement_each`, by the switch
-`placement_free_figure`: two fewer than before (`_vms` and the separate reads of the units and reservations)."""
+`placement_free_figure`: two fewer than before (15 each: `_vms`, and the units and reservations read apart)."""
 _FORMER_VMS = (
     "SELECT v.device_id, v.id, v.state, (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id"
     " AND s.state = ANY(%s)), coalesce(v.disk_gib, 0) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted'"
@@ -193,6 +193,7 @@ def _state(desk: Desk, owner: psycopg.Connection[Any], devices: list[str], templ
     """A random state of the workgroup's devices, VMs and sessions (module docstring); the sessions copied from
     `template`, the earlier state's VMs and copies removed first."""
     now = desk.hub.clock()
+    full = rng.random() < 0.2  # no device with room: the decision places nothing
     with owner.transaction():
         owner.execute("DELETE FROM hub.session WHERE id <> %s", (template,))
         owner.execute("DELETE FROM hub.vm")
@@ -201,24 +202,19 @@ def _state(desk: Desk, owner: psycopg.Connection[Any], devices: list[str], templ
                 "vm_memory_budget_mib": rng.choice((16384, 28672, 65536)),
                 "vm_memory_used_mib": rng.choice((0, 8192, 16384)),
                 "vm_slots_total": 3,
-                "vm_slots_free": rng.randint(0, 3),
-                "pool_ready": rng.randint(0, 1),
+                "vm_slots_free": 0 if full else rng.randint(0, 3),
+                "pool_ready": 0 if full else rng.randint(0, 1),
                 "memory_free_mib": rng.choice((4096, 65536, 204800)),
                 "sessions_per_vm": rng.choice((0, 1, 2)),
-                diskroom.CONTAINER_FREE: rng.randint(20, 400) * 1024,
-                diskroom.CONTAINER_GROWTH: rng.randint(0, 60) * 1024,
+                diskroom.CONTAINER_FREE: (1 if full else rng.randint(20, 400)) * 1024,
+                diskroom.CONTAINER_GROWTH: (0 if full else rng.randint(0, 60)) * 1024,
                 **({"cpus": rng.choice((8, 16))} if rng.random() < 0.7 else {}),
             }
+            free = rng.choice((None, rng.randint(0, 1000), rng.randint(0, 1000)))
             owner.execute(
                 "UPDATE hub.device SET vm_class = 'M6', capacity = %s, load_score = %s, load_measured_at = %s,"
-                " free_milli = %s, free_binding = 'disk' WHERE id = %s",
-                (
-                    Jsonb(capacity),
-                    rng.randint(0, 100),
-                    now,
-                    rng.choice((None, rng.randint(0, 1000), rng.randint(0, 1000))),
-                    device,
-                ),
+                " free_milli = %s, free_binding = %s WHERE id = %s",
+                (Jsonb(capacity), rng.randint(0, 100), now, free, None if free is None else "disk", device),
             )
         vms: dict[str, list[str]] = {device: [] for device in devices}
         for device in rng.sample(devices, rng.randint(0, len(devices))):
@@ -249,6 +245,7 @@ def test_the_placement_decides_as_before_on_many_states(
     rng = random.Random(2304)
     chosen: set[str] = set()
     unplaced = 0
+    seen = {"vms": 0, "units": 0, "reserved": 0}
     for _ in range(STATES):
         _state(desk, owner, devices, template, rng)
         for on in (False, True):
@@ -257,11 +254,13 @@ def test_the_placement_decides_as_before_on_many_states(
                 now = desk.hub.clock()
                 found = load.candidates(connection, desk.wg, now, ONLINE)
                 assert found == _former_candidates(connection, desk.wg, now, ONLINE)
-                assert load.units_reserved(connection, devices, now, sessions=on) == (
-                    occupancy.counts(connection, devices, locked=False),
-                    diskroom.reservations(connection, devices, now, sessions=on),
-                )
+                units, reserved = load.units_reserved(connection, devices, now, sessions=on)
+                assert units == occupancy.counts(connection, devices, locked=False)
+                assert reserved == diskroom.reservations(connection, devices, now, sessions=on)
                 connection.rollback()
+            seen["vms"] += sum(bool(item.vms) for item in found)
+            seen["units"] += sum(bool(value) for value in units.values())
+            seen["reserved"] += sum(value.container_mib > 0 for value in reserved.values())
             for turn in TURNS:
                 decision = _decided(desk, monkeypatch, before=False, turn=turn)
                 assert decision == _decided(desk, monkeypatch, before=True, turn=turn), (on, turn)
@@ -271,6 +270,7 @@ def test_the_placement_decides_as_before_on_many_states(
                     unplaced += 1
     assert len(chosen) >= 3, chosen
     assert unplaced > 0
+    assert all(count > 0 for count in seen.values()), seen
 
 
 def test_a_placement_reads_candidates_and_counts_in_one_statement_each(

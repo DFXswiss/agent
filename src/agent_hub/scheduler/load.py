@@ -375,10 +375,9 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         " d.kind, w.org_id, d.load_score, d.load_measured_at,"
         # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
         f" {runner_version.meets_sql('d')},"
-        # the size and class of a new session VM there (its disk, `Candidate.disk_fits`)
-        f" w.session_vm_cpus, {vm_size.class_sql('d')},"
-        # the workgroup's live VMs on the device with their occupying sessions, ordered by VM ID (`VMS`)
-        f" {VMS}"
+        # the size and class of a new session VM there (its disk, `Candidate.disk_fits`), and the workgroup's live VMs
+        # on the device with their occupying sessions, ordered by VM ID (`VMS`)
+        f" w.session_vm_cpus, {vm_size.class_sql('d')}, {VMS}"
         # the stored free figure of the newest measurement (ADR-2020 D-2020-15, the copy on the device; ML-22), only
         # while the switch is on
         + (", d.free_milli" if by_free else "")
@@ -569,8 +568,8 @@ def refreshed(
     reserved: dict[str, diskroom.Reserved]
     if at is not None and reads is None:
         # the occupancy and the disk promised meanwhile in one statement after the lock (`UNITS_RESERVED_SQL`): the
-        # same rows as `occupancy.counts` and `diskroom.reservations` one after the other (V7 of the hub call inventory);
-        # a caller with `reads` (the work start's judgement) keeps its reads of each device once
+        # same rows as `occupancy.counts` and `diskroom.reservations` one after the other (V7 of the hub call
+        # inventory); a caller with `reads` (the work start's judgement) keeps its reads of each device once
         if locked:
             occupancy.lock(connection)
         units, reserved = units_reserved(connection, devices, at, sessions=free_placement())
