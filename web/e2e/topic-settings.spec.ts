@@ -162,7 +162,7 @@ test('the settings of a topic: the workflow, the prefix, the types offered, hidd
   await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('topicconfig.notice')).toHaveText('The key prefix is now PAY.');
   await expect(page.getByTestId('topicconfig.key.state')).toHaveText(
-    'The tasks of this topic are named PAY-1, PAY-2 and so on.',
+    'The key prefix of this topic is PAY: with the numbers of its keys started, its tasks are named PAY-1, PAY-2 and so on.',
   );
 
   // "Type 05" hidden (the own types follow the built-in ones, the newest first): the topic's own list starts, stored at
