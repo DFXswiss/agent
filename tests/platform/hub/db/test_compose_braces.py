@@ -57,6 +57,8 @@ OTHER_BRACES = {
     # the closed form of a launcher order's fault and the routes of the launcher in the check of the waiting audit rows
     # (ADR-2020, ML-03)
     "20261222201830_launcher_orders": "'/v1/device/launcher/orders/{id}/result'",
+    # the quantifiers of the head a pull request's count of changed files was read for (#2149)
+    "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)
