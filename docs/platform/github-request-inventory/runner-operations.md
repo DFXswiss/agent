@@ -102,7 +102,7 @@ Shared helpers of this part that background modules call:
 |---|---|
 | `pulls.read_pull` | `watch` (`moved_target` until ADR-1316 P9b) |
 | `merge_base._tip` (through `pullbatch.ref`, REST only as fallback) | `watch` |
-| `merge_base.tree_files`, `fill`, `_merge_base`, `blob` | `ci/github` |
+| `merge_base.blob` | `ci/github` |
 | `pull_text.*` | `watch` |
 | `review_rule.*` | `contexts/obligations` |
 | `merge.app_runs_of`, `migration_numbers.read_*`, `app.mint` | `ci/github`, `ci/migrations`, `central/buildrun` |
@@ -257,7 +257,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-100 | src/agent_runner/github/merge_base.py | _tip | REST | `GET /repos/{r}/git/ref/heads/{base}` | Same; background helper | Once; from the round's batch in the background. | caller's lane, core | The base's real tip. | Now; the pull request's `base.sha` lags. |
 | R-101 | src/agent_runner/github/merge_base.py | _merge_base | REST | `GET /repos/{r}/compare/{tip}...{head}` | Same | Once; cached (two SHAs). | caller's lane, core | The merge base commit. | None once the tips are known. |
 | R-102 | src/agent_runner/github/merge_base.py | _contains | REST | `GET /repos/{r}/compare/{commit}...{head or branch}` | Same, the workspace protection | Up to twice per pre-check. | write, `github.merge_base`, core | Whether a committed snapshot was pushed. | Now for the form with a branch name. |
-| R-103 | src/agent_runner/github/merge_base.py | tree_files | REST | `GET /repos/{r}/git/trees/{sha}?recursive=1` | merge_base, rebase, merge commit; background helper | One per commit and key, then cached (note 22). | caller's lane, core | A commit's file list. | None; immutable. |
+| R-103 | src/agent_runner/github/merge_base.py | tree_files | REST | `GET /repos/{r}/git/trees/{sha}?recursive=1` | merge_base, rebase | One per commit and key, then cached (note 22). | caller's lane, core | A commit's file list. | None; immutable. |
 | R-104 | src/agent_runner/github/merge_base.py | blob | REST | `GET /repos/{r}/git/blobs/{sha}` | merge_base, rebase, migration `requires`; background helper | One per blob and key, up to `MAX_BLOB_READS`, 8 at once. | caller's lane, core | File contents for the three-way merge. | None; immutable. |
 | R-105 | src/agent_runner/github/merge_base.py | _upload_hidden | REST | **WRITE** `POST /repos/{r}/git/blobs` | `github.merge_base` executor, merged protected texts | One per such blob. | write, `github.merge_base`, core | Stores a merged protected file. | A write. |
 | R-106 | src/agent_runner/github/merge.py | _pull | REST | `GET /repos/{r}/pulls/{n}` | `github.list_reviews`; `github.merge` pre-check | Once; always asked for a merge. | caller's lane, core | Open, draft, head SHA, base ref, branches. | Now; `merge_outdated` depends on it. |
@@ -310,7 +310,7 @@ Notes:
 9. `_active_policy`, `_report_body_outcome` and `pull_markdown_and_guard_docs` were traced to `fetch_file_at_ref`, `fetch_merge_base` and `list_pull_files` only; the guard's full list of call sites is the output of grep pattern 7.
 10. Before R-026 a brief read of a core repository asks the hub (`hubpull.brief`, `GET /v1/device/core-pulls/{owner}/{name}/{number}`); when the hub keeps the pull request, no GitHub request is sent at all.
 11. `commit._marked` reads the head's and the base's versions of the suspect files of a merge commit through the helpers of `merge_base` (R-104); its body was not read line by line.
-12. `commit._record` calls `_parent_files` again after the commit; both answers are named by a SHA and cached, so it sends nothing in the normal case.
+12. `commit._record` calls `_parent_files` again after the commit; its one answer (R-085, note 22) is named by a SHA and cached, so it sends nothing in the normal case.
 13. The executor of `github.merge` (`merge_answer.execute`) sends nothing to GitHub; the hub's merge executor merges (ADR-1905).
 14. The executor of `github.request_connection` (`connection.execute`) and the pre-check `listing.check` send nothing.
 15. `tasks.py` only registers daemon tasks (`github_events` with `events.run`, and the tick of `github_pr_watch` with `events.keeper_pause` and `events.TICK_S`); it sends no request.
