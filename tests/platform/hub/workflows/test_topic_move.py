@@ -2,8 +2,8 @@
 or an archive, its state on the Agent API, its failures and its retry (`agent_hub.workflows.moves`).
 
 - **The read.** `GET /v1/orgs/{org}/topics/{topic}/workflow/move`: null before any move, `running` with the tasks still
-  to move, `done`; for every member of the organization; an unknown topic `404`; with the switch off the route is
-  unknown.
+  to move, `done`; for an admin of the organization, null for every other member; an unknown topic `404`; with the
+  switch off the route is unknown.
 - **Failures and the retry.** Five failed steps in a row end the move `failed` (`attempts_exhausted`), the tasks where
   they are; `POST …/workflow/move/retry` takes it up under a new generation and the admin, the job finishes it; a
   running or done move is `409 conflict`, `move_not_failed`; no move and an unknown topic `404`; a member who is no
@@ -82,7 +82,7 @@ def _held(desk: Desk, tasks: list[str]) -> list[str | None]:
 
 
 def _read(desk: Desk, subject: str, actor: Any = None) -> Json:
-    response = (actor or desk.scene.reader).browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/workflow/move")
+    response = (actor or desk.scene.admin).browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/workflow/move")
     assert response.status_code == 200, response.text
     return cast(Json, response.json())
 
@@ -296,20 +296,24 @@ def test_a_status_whose_archive_is_taken_back_leaves_the_move(desk: Desk, monkey
     assert _held(desk, late) == [a1]
 
 
-def test_a_member_who_reads_no_workgroup_learns_nothing_of_the_move(desk: Desk) -> None:
+def test_only_an_admin_of_the_organization_reads_the_move(desk: Desk) -> None:
     """Invariant 2 (ADR-906 section 12): nothing tells of a task a person cannot read. A move exists only when a change
-    left a task to move, so a member of the organization without access to its workgroup reads no move at all - null,
-    as for a topic that never had one, in the move's read and in the topic's `move_state` -, while a reader of the
-    workgroup, which holds every task of the topic, reads the move with its figures."""
+    left a task to move, so only an admin of the organization - who alone changes a workflow or retries a move, and
+    reads every workgroup (ADR-058) - reads the move with its figures. Every other member reads null, as for a topic
+    that never had one, in the move's read and in the topic's `move_state`: a member without access to the workgroup,
+    and a member who reads every workgroup of the organization as well."""
     subject, tasks, _new, _own = _changed(desk, count=3)
     outsider = desk.scene.world.user()
     desk.scene.world.join(desk.scene.draft, outsider)
     assert outsider.browser.get(f"/v1/tasks/{tasks[0]}").status_code == 404
-    assert _read(desk, subject, outsider) == {"topic_id": subject, "move": None}
-    assert _work(desk, subject, outsider)["move_state"] is None
-    read = _read(desk, subject)["move"]
+    reader = desk.scene.reader
+    assert reader.browser.get(f"/v1/tasks/{tasks[0]}").status_code == 200
+    for member in (outsider, reader):
+        assert _read(desk, subject, member) == {"topic_id": subject, "move": None}
+        assert _work(desk, subject, member)["move_state"] is None
+    read = _read(desk, subject, desk.scene.admin)["move"]
     assert (read["state"], read["pending"]) == ("running", 3)
-    assert _work(desk, subject, desk.scene.reader)["move_state"] == "running"
+    assert _work(desk, subject, desk.scene.admin)["move_state"] == "running"
 
 
 def test_a_reader_of_one_of_two_workgroups_learns_nothing_of_the_move(desk: Desk) -> None:
@@ -318,7 +322,7 @@ def test_a_reader_of_one_of_two_workgroups_learns_nothing_of_the_move(desk: Desk
     subject = _changed(desk, count=2)[0]
     hidden = second_wg(desk)
     capture(desk, actor=desk.scene.admin, wg=hidden)
-    assert _read(desk, subject)["move"] is None
+    assert _read(desk, subject, desk.scene.reader)["move"] is None
     assert _work(desk, subject, desk.scene.reader)["move_state"] is None
     both = _read(desk, subject, desk.scene.admin)["move"]
     assert (both["state"], both["moved"], both["pending"], both["pending_more"]) == ("running", 0, 2, False)
@@ -387,14 +391,10 @@ def _statements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return sent
 
 
-def test_the_check_of_every_workgroup_does_not_grow_with_the_workgroups(
-    desk: Desk, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Whether a caller reads every workgroup of the organization (`reads_every_workgroup`) is one bounded check that
-    stops at the first workgroup the caller does not read: the move's read and the topic's read of a member who reads
-    one workgroup send as many statements with twelve workgroups as with two, and so do an admin's (before, every
-    workgroup the member does not read cost an access lookup and a lookup of the support release - about 800
-    statements at 400 workgroups)."""
+def test_the_check_of_the_reader_does_not_grow_with_the_workgroups(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whether a caller reads the move (`reads_moves`) is the check of the organization's admin role, one statement:
+    the move's read and the topic's read of a member send as many statements with twelve workgroups as with two, and so
+    do an admin's."""
     subject = _changed(desk, count=1)[0]
     second_wg(desk)
 
@@ -427,7 +427,7 @@ def test_a_member_cannot_tell_zero_hidden_tasks_from_one(desk: Desk) -> None:
     change that leaves no task to move records none. So the move's state, its times and `move_state` tell of a task a
     member cannot read as much as a figure would: two topics given the same workflows, one with no task and one with a
     single task in a workgroup the member does not read, must read the same to that member - in the move's read and in
-    the topic's read -, while a reader of every workgroup sees the move."""
+    the topic's read -, while an admin sees the move."""
     old, (a1, _a2) = _flow(desk)
     new, (b1, _b2) = _flow(desk)
     empty, holding = topic(desk), topic(desk)
@@ -1091,7 +1091,7 @@ def test_a_retry_after_the_attempts_ran_out_lets_the_job_finish(desk: Desk, monk
     )
     # the tasks stay where they are, and the topic's read says the move failed
     assert (
-        desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()["topic"]["move_state"]
+        desk.scene.admin.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()["topic"]["move_state"]
         == "failed"
     )
     assert _unannounced(desk) == []

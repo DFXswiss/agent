@@ -176,7 +176,7 @@ def test_a_topics_new_workflow_is_moved_by_the_job_with_its_mapping(
     # the request moved none; the topic's read says the move runs
     assert _holding(desk, mapped + lost) == sorted([review] * 3 + [waiting] * 3, key=str)
     assert _move(desk, subject) == ("running", sorted([review, waiting]), 0, 1)
-    read = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()
+    read = desk.scene.admin.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()
     assert read["topic"]["move_state"] == "running"
     # the status one mapping leads to is archived before the job ran: those tasks go to the default status
     new.statuses[4] = status(gone, "inProgress", archived=True)
@@ -192,7 +192,7 @@ def test_a_topics_new_workflow_is_moved_by_the_job_with_its_mapping(
         == [(review, check, "workflow_change")] * 3
     )
     assert {(row[3]["status_id"], row[3]["cause"]) for row in rows if row[2] in lost} == {(None, "workflow_change")}
-    read = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()
+    read = desk.scene.admin.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()
     assert read["topic"]["move_state"] == "done"
     # back to the built-in default workflow, whose mapping is empty: the job empties the topic
     assert assign(desk, subject, None).status_code == 200
@@ -208,7 +208,7 @@ def test_a_change_that_leaves_nothing_to_move_records_no_move(desk: Desk) -> Non
     # no task of the topic holds an own status of the old workflow: nothing to move
     assert assign(desk, subject, new.id).status_code == 200
     assert desk.rows("SELECT 1 FROM hub.topic_move WHERE topic_id = %s", subject) == []
-    read = desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()
+    read = desk.scene.admin.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work").json()
     assert read["topic"]["move_state"] is None
 
 
