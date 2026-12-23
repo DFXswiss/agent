@@ -87,9 +87,10 @@ def test_it_repairs_the_rows_written_across_organizations(hub_db: HubDatabase, t
             (mapped, board, column, theirs, review, AT),
         )
         assert writer.execute("SELECT status_id FROM hub.task WHERE id = %s", (their_task,)).fetchone() == (review,)
-        assert writer.execute(
-            "SELECT task_id, number FROM hub.task_key ORDER BY number"
-        ).fetchall() == [(our_task, 1), (their_task, 2)]
+        assert writer.execute("SELECT task_id, number FROM hub.task_key ORDER BY number").fetchall() == [
+            (our_task, 1),
+            (their_task, 2),
+        ]
 
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
 

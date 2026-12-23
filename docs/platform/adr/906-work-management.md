@@ -346,9 +346,15 @@ the contract changes `contracts/changes/WM-02.md`).
 **A topic's identity** (amendment by the repair of pull request 2332).
 A topic ref is unique only within its organization.
 The browser creates a topic's ref, and a member of another organization may write a `topic.profile` with the same ref in their own organization, for example after seeing it in a shared link, a screenshot or a former membership.
-So everything the hub holds about a topic is keyed by its organization and its ref, and every read and write names both: the workflow a topic uses and its mapping (`hub.topic_workflow`, keyed by `(org_id, topic_id)`), the types it offers (`hub.topic_type`, once per organization, topic and type), its keys (`hub.topic_key_counter` by `(org_id, topic_id)`, `hub.task_key` by `(org_id, topic_id, number)`; the trigger `task_key_assign` numbers a task from its own organization's counter only), its boards (`hub.board`, read by organization and topic), the status a task may hold (the trigger `task_workflow_status` and `agent_hub.workflows.status.place` read the workflow of the task's topic in the task's own organization) and a board's status key (`hub.board_status_key` reads the row of the status's organization).
+So everything the hub holds about a topic is keyed by its organization and its ref, and every read and write names both.
+That holds for the workflow a topic uses and its mapping (`hub.topic_workflow`, keyed by `(org_id, topic_id)`) and for the types it offers (`hub.topic_type`, once per organization, topic and type).
+It holds for its keys: `hub.topic_key_counter` by `(org_id, topic_id)`, `hub.task_key` by `(org_id, topic_id, number)`, and the trigger `task_key_assign` numbers a task from its own organization's counter only.
+It holds for its boards (`hub.board`, read by organization and topic) and for a board's status key (`hub.board_status_key` reads the row of the status's organization).
+It holds for the status a task may hold: the trigger `task_workflow_status` and `agent_hub.workflows.status.place` read the workflow of the task's topic in the task's own organization.
 The hub never refuses a ref because another organization uses it: such a refusal would tell one organization that another uses that ref (invariant 2).
-Migration `20261223193552_topic_per_org` keys the tables so and repairs what was written across organizations before, without deleting a row: a topic whose row names a workflow of another organization goes back to the built-in default workflow with an empty mapping, a task or a board's map that names a status of another organization lets go of it, and a key numbered from another organization's counter ends; every overwritten value is kept in `hub.row_history`.
+Migration `20261223193552_topic_per_org` keys the tables so and repairs what was written across organizations before, without deleting a row.
+A topic whose row names a workflow of another organization goes back to the built-in default workflow with an empty mapping.
+A task or a board's map that names a status of another organization lets go of it, and a key numbered from another organization's counter ends; every overwritten value is kept in `hub.row_history`.
 A later table or statement that holds something per topic keys it by organization and topic as well.
 
 ### 2. Issue types, hierarchy and keys
