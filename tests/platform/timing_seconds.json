@@ -1,6 +1,7 @@
 {
  "files": {
   "guest/test_transcribe.py": 19.2,
+  "hub/attention/test_inputs_timing.py": 40.0,
   "hub/attention/test_volume.py": 61.9,
   "hub/audit/test_readwait_timing.py": 45.0,
   "hub/audit_api/test_verify_timing.py": 47.5,
@@ -62,7 +63,7 @@
   "hub/models/test_access_none_timing.py": 33.6,
   "hub/models/test_org_subscription_timing.py": 9.7,
   "hub/models/test_program_limits_timing.py": 107.2,
-  "hub/models/test_program_quota_timing.py": 98.4,
+  "hub/models/test_program_quota_timing.py": 176.4,
   "hub/models/test_rate_limited_timing.py": 7.2,
   "hub/models/test_release_statement_timing.py": 30.4,
   "hub/models/test_review_child_timing.py": 92.9,
@@ -97,6 +98,7 @@
   "hub/pulls/routes/test_age_filter_timing.py": 40.0,
   "hub/pulls/routes/test_open_counts_audit_lock_timing.py": 3.0,
  "hub/pulls/routes/test_open_counts_device_load_timing.py": 9.0,
+  "hub/pulls/routes/test_open_counts_person_timing.py": 32.9,
   "hub/pulls/routes/test_open_history_timing.py": 8.6,
   "hub/pulls/routes/test_pull_overview_lock_timing.py": 2.3,
   "hub/pulls/routes/test_pull_overview_timing.py": 23.6,
@@ -119,6 +121,7 @@
   "hub/stream/test_terminal_e2e.py": 0.0,
   "hub/stream/test_ws_connect_timing.py": 2.7,
   "hub/subscriptions/test_org_owned_timing.py": 3.0,
+  "hub/subscriptions/test_org_program_subscription_timing.py": 10.0,
   "hub/supervision/test_supervision_timing.py": 144.8,
   "hub/tasks/test_query_cost.py": 122.2,
   "hub/tasks/test_query_cost_checks.py": 80.0,

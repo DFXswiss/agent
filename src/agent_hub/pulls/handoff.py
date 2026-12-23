@@ -454,7 +454,7 @@ def write_pull(connection: Any, repo: Repo, number: int, *, fields: Mapping[str,
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. A new pull
     request or a changed title writes the title's task link in the same transaction (`tasks.link_title`); the
     repository's claim lock is taken before the row's (`tasks.lock_claims`)."""
-    tasks.lock_claims(connection, repo.id)
+    tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
     if old is not None and old["updated_at"] > fields["updated_at"]:

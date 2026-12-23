@@ -650,8 +650,18 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # amendment of 2026-12-18, migration 20261218173012_audit_read_wait)
     expected.append(("audit_read_wait", "audit_read_wait_kept", "A", 1 | 2 | 8 | 16, "audit_read_wait_kept"))
     expected.append(("audit_read_wait", "audit_read_wait_no_truncate", "A", 2 | 32, "audit_read_wait_kept"))
-    expected.append(("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"))
-    expected.append(("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"))
+    expected.extend(
+        [
+            ("core_pull_task", "core_pull_task_claims", "O", 1 | 4, "core_pull_claimed"),
+            ("task", "task_core_pull_claims", "O", 1 | 16, "core_pull_claimed"),
+            # and the stored responsible task of a core pull request: before an update of its title, after the insert
+            # of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of
+            # 2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)
+            ("core_pull", "core_pull_responsible", "O", 1 | 2 | 16, "core_pull_claimed"),
+            ("task", "task_core_pull_titles", "O", 1 | 4, "core_pull_claimed"),
+            ("core_repo", "core_repo_core_pull_titles", "O", 1 | 16, "core_pull_claimed"),
+        ]
+    )
     # and the time of the newest change of a core pull request: set before an insert or update of the pull request, and
     # after an insert or update of one of its check runs or review comments (ADR-1316 P5, migration
     # 20261215213012_core_pull_facts; 4 = insert, 16 = update)
