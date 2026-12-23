@@ -11,9 +11,15 @@
   ],
   "primary_key": ["day", "version", "view", "slot"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["ui_health_slot_kept", "O", ["row", "before", "delete"], "keep_in_place"]
+  ],
   "notes": {
     "columns": [
       "... and their slots, which concurrent reports add to (migration 20261219013056_ui_health_slot)"
+    ],
+    "triggers": [
+      "... and the anonymous UI counters, never deleted, also by the previous hub code"
     ]
   }
 }

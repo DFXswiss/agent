@@ -10,12 +10,24 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "kind": "start",
+    "at": {"time": "now"},
+    "version": "0.1.0",
+    "commit_sha": "unknown",
+    "clean": true,
+    "oom_kill": 0
+  },
   "notes": {
     "columns": [
       "every start and orderly stop of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)"
     ],
     "append_only": [
       "every start and orderly stop of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)"
+    ],
+    "append_only_sample": [
+      "a start of the hub process (agent_hub.health.restarts, migration 20261222203500_hub_start)"
     ]
   }
 }
