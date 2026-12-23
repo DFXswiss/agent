@@ -21,13 +21,13 @@ the job runner's, not the counters', and not part of this test.
 
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, asserted: the counters without a
 filter, with `work_state=done`, with `state=closed&urgency=high`, with `tz=Europe/Zurich`, `GET /v1/me/tasks/counts`,
-the status route, and (part 2, inventory M-PR2239) with `assignee=<person>`, `assignee=none`, `topic=<topic>`,
+the status route, and (part 2, inventory V67) with `assignee=<person>`, `assignee=none`, `topic=<topic>`,
 `mine=1`, `people=1`, `people=1&status=todo`, and `GET /v1/me/tasks/counts` with `mine=1` and with `people=1`. Then
 the known limit of a long transaction (`_pinned`): the status route and the drift check while `PINNED` tasks stay
 marked, asserted the same way. No cell reads every task: the present read (a query, a group, two of `assignee`,
 `topic`, `mine` and `people`) and a counter request past `READ_PENDING_MAX` marked tasks are the violation V67, which
 the statement budget of the suite counts in every test (`tests/platform/hub/statement_budget.py`); their figures are
-in inventories M-PR2196 and M-PR2239.
+in inventories M-PR2196 and V67.
 
 Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_COUNTS_TASKS` and
 `AGENT_HUB_COUNTS_WARM` change the scene and the cells for a shorter local run.

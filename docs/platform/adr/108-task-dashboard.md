@@ -150,7 +150,7 @@ The guard against kept counts of another cluster covers the new tables: they are
 The rebuild of projections neither locks nor digests any of the kept tables (`agent_hub.backup.rebuild.NOT_PROJECTED`): no rebuilder reads or writes them, and a lock would stop the job's steps for the time of a rebuild, and with them every request of a workgroup whose marks pass `READ_PENDING_MAX` meanwhile.
 The drift check reads the kept rows of the new tables in pages of its `REPEATABLE READ` transaction, so no statement of it reads every row of a large workgroup at once.
 A step writes up to a row of each dimension per task, so part 2 makes the steps smaller: `FOLD_BATCH` 250 tasks instead of 1,000 and the backfill's `BUILD_STEP` 500 instead of 2,000 (the full count of the drift check keeps reading `BUILD_BATCH` per statement); with the steps of part 1 a step took up to 179 ms at 5,000 tasks of 1,000 people.
-Bounds: a request with one value reads the rows of that value; `people=1` reads the `subject` rows of every counted workgroup, one per person and key, summed in the statement; the figures at 5,000 and 100,000 tasks and 1,000 people are in the inventory ([M-PR2239](../hub-call-inventory/M-PR2239.md)).
+Bounds: a request with one value reads the rows of that value; `people=1` reads the `subject` rows of every counted workgroup, one per person and key, summed in the statement; the figures at 5,000 and 100,000 tasks and 1,000 people are in the inventory ([V67](../hub-call-inventory/V67.md)).
 
 ### 1a. The start page's situations as a filter
 The first design used the three coarse groups **In progress**, **Waiting for a question** and **No agent**.

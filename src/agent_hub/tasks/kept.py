@@ -66,12 +66,12 @@ Connection = psycopg.Connection[Any]
 
 FOLD_BATCH = 250
 """The marked tasks one fold step takes at most. Each writes up to two rows of each dimension per task (part 2): a
-step of 1,000 took 140 ms at 5,000 tasks of 1,000 people (inventory M-PR2239), one of 250 stays within 100 ms."""
+step of 1,000 took 140 ms at 5,000 tasks of 1,000 people (inventory V67), one of 250 stays within 100 ms."""
 BUILD_BATCH = 2000
 """The tasks one statement of the full count reads at most (`full_counts`)."""
 BUILD_STEP = 500
 """The tasks one backfill step counts at most: a step of 2,000 took up to 179 ms at 5,000 tasks of 1,000 people with
-the rows per dimension (inventory M-PR2239), one of 500 stays within 100 ms; a step is one transaction, so this also
+the rows per dimension (inventory V67), one of 500 stays within 100 ms; a step is one transaction, so this also
 bounds the time the job holds its row locks."""
 READ_PENDING_MAX = 1000
 """The marked tasks a request corrects the kept counts by at most; with more it takes the present read."""
@@ -261,7 +261,7 @@ _MINE_SET = (
 rows of `mine=1` they name (`m`): the owner in the set, the person in the set, and the pairs with both in it."""
 _MINE_ROWS = "(c.dim, c.value) IN (SELECT dim, v FROM m)"
 """The rows of `mine=1`, as pairs of dimension and value: the key of the table is read per pair (an `OR` over the
-dimensions read every row of the counted workgroups, 20.9 ms at 100,000 tasks, inventory M-PR2239)."""
+dimensions read every row of the counted workgroups, 20.9 ms at 100,000 tasks, inventory V67)."""
 _MINE_SUM = "sum(CASE WHEN c.dim = 'pair' THEN -c.tasks ELSE c.tasks END)::bigint"
 """A task whose owner and person are both in the set counts once: once as owner, once as person, minus its pair."""
 
