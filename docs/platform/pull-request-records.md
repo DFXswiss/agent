@@ -538,6 +538,13 @@ Each step is complete in itself and behind its own switch.
   Their light checks start on the Review 1 record and their Ready follows the record (section "The rules that change").
   In a repository whose workflows still read review comments, the light checks start on the comment, as today, until the hub decides CI there.
   A repository whose workflows read review comments ends its comments only once the hub decides Ready, CI and merge for it (section "Repositories that run a guard workflow"); its switch is per repository like that of a core repository.
+  Such a repository is told apart by the organization's list of core repositories: a repository listed there for the overview only keeps its comments, gets no row and its review is no record, while a repository that is not listed at all gets the row.
+  The row is keyed by organization, repository and number, so a public repository's records stay visible to the members of the organization only.
+  The hub tells every device in its answer of the core repositories that it keeps these rows, and a device names the head only then and only for a creation or push it knows the head of; a push without an open pull request names none and fills no row.
+  The row moves only to a later registration, and at a new head its count of open merge blockers is that of the review records of the new head.
+  With the switch on a review of such a pull request is a record only and no comparison with a comment runs; without a row it is accepted as today, at another head it is refused as `stale_head`, from a session of another task as `not_reviewer`, and a second one of the same run as `review_recorded`.
+  The first page of the records of the pull request names the row with its head and counts, and its findings and to-dos come through the same calls as those of a core repository.
+  With the switch off a pull request outside the core repositories behaves as before, and its routes answer as for an unknown pull request.
 
 Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), per repository the end of the comments, per kind of record other than `review` its start, and `pull_records_all_repositories`.
 
