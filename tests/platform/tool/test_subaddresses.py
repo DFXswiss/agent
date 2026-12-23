@@ -1,8 +1,8 @@
 """U-TOOL-subscriptions (owner order of 2026-12-23, ADR-1892 section 6b): the agent tool names every subscription by
 its e-mail address by the rule of the web (`agent_platform.subaddresses`): the newest `subscription.address` of a record
 only from an author who may open it - an active admin for an organization's, the owner (or its agent) for a person's,
-a holder of the platform role `operator` for one of the pool -, else the sentence with its ID and who stores it. Every
-address is invented (example.com)."""
+a holder of the platform role `operator` for one of the pool -, else the sentence with its ID and why it is missing.
+Every address is invented (example.com)."""
 
 from __future__ import annotations
 
@@ -79,9 +79,9 @@ def test_a_pool_subscription_takes_only_an_operators_address() -> None:
     }
 
 
-def test_a_pool_subscription_where_the_operator_is_no_member_says_who_can_make_it_stored() -> None:
+def test_a_pool_subscription_where_the_operator_is_no_member_says_it_is_not_stored() -> None:
     # Review 1 of pull request 2260 (D3): an organization's scope has no key a non-member could seal to, so the operator
-    # cannot store the address where it is no member; the row names the step that works
+    # cannot store the address where it is no member; the row says exactly that and promises nothing
     class Members:
         def __init__(self) -> None:
             self.principals: dict[str, object] = {ADMIN: object(), MEMBER: object()}
@@ -95,19 +95,16 @@ def test_a_pool_subscription_where_the_operator_is_no_member_says_who_can_make_i
     outside = subaddresses.named(found, REC, None)
     assert outside["address_missing"] == "outside"
     assert outside["title"] == (
-        f"Address not stored (pool subscription {REC}) - its address reaches only organizations with a platform"
-        " operator as a member; an admin of this organization adds a platform operator as a member, then the operator's"
-        " next visit to “My subscriptions” stores it."
+        f"Address not stored (pool subscription {REC}) - the operator is no member of this organization, so its"
+        " address cannot be stored here."
     )
-    assert "the operator opens" not in outside["title"]
-    # once the operator is a member, its step is named again
+    assert "“My subscriptions”" not in outside["title"]
+    assert "coming change" not in outside["title"]
+    # once the operator is a member, the reason is the operators' again
     members.principals[OPERATOR] = object()
     stored = subaddresses.named(found, REC, None)
     assert stored == {
-        "title": (
-            f"Address not stored yet (subscription {REC}) - the operator opens “My subscriptions”, which stores it for"
-            " the members."
-        ),
+        "title": f"Address not stored yet (subscription {REC}) - a coming change stores it.",
         "address_missing": "operators",
     }
 
@@ -131,7 +128,7 @@ def test_an_address_in_another_organizations_scope_never_names_an_organizations_
     found = book({ORG: [], OTHER_ORG: [(REC, "elsewhere@example.com", ADMIN)]})
     missing = subaddresses.named(found, REC, ORG)
     assert missing["address_missing"] == "admins"
-    assert missing["title"].startswith(f"Address not stored yet (subscription {REC}) - an admin of the organization")
+    assert missing["title"] == f"Address not stored yet (subscription {REC}) - a coming change stores it."
     assert "elsewhere@example.com" not in str(missing)
 
 

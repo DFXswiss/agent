@@ -162,9 +162,9 @@ PULL_PAGE_LINK = "pull_page_link"
 """The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`
 "The link at the top of the pull request text"): on, the registration of a `github.create_pull_request` or of a
 `github.update_pull_request` that changes the text answers the address without its number for a coordinated repository
-(`agent_hub.operations.pullpage`), which the device puts first in the text it writes; a job of the hub for a text
-opened or edited on GitHub itself follows as its own pull request. Off, the registration answers nothing of it. No route
-is behind it."""
+(`agent_hub.operations.pullpage`), which the device puts first in the text it writes; the hub's job `pulls.page_link`
+puts it first in a text opened or edited on GitHub itself (PR-2319, `agent_hub.pulls.page_link`). Off, the registration
+answers nothing of it, and the job notes and writes nothing. No route is behind it."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
@@ -411,9 +411,27 @@ FINDING_CLASSES = "finding_classes"
 classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
 condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
 RECORDS_DECIDE = "records_decide"
-"""The record decides (docs/platform/pull-request-records.md, "Order of the work"): the hub takes reviews from records
-only and the light checks start on the record. Nothing is behind the switch yet; off, the hub reads reviews from
-comments as before."""
+"""The record decides (docs/platform/pull-request-records.md, "Order of the work"). One line for the hub, as every
+switch; it acts per repository, only on a repository whose Ready, CI and merge the hub decides: a listed coordinated
+core repository (`hub.core_repo.coordinated`, an entry of `core_repos.json`), the scope of the hub's flow
+(`agent_hub.prflow`) and of the stored decision (`agent_hub.evaluation.decide`). Every other repository keeps its
+comments. On, the review facts of such a pull request (the rows of `hub.core_review` and the review columns of
+`hub.core_pull`) come from review records only: the reader parses no review comment into them
+(`agent_hub.pulls.store.Context.records_decide`), and the transaction that stores a review record writes them
+(`agent_hub.records.store.decide_review`) and, for a Review 1 without a merge blocker, records the dispatch of the
+head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.on_record`, while `hub_pr_orchestration` is
+on). Every assessment by the kept facts takes Review 1 and Review 2 from the review columns, not from the comments the
+facts were built from (`agent_hub.automerge.review_columns`): the flow's passes (`prflow.facts`), the stored decision
+(`evaluation.decide`, recomputed by the job's next cycle, which assesses every open pull request of such a repository
+anyway), the merge executor's assessor (`mergepolicy.engine`) and auto-merge's decision of a task link
+(`automerge.store` through `hubfacts.facts_of`); only a review of exactly the head counts, and only while a review
+record of that head carries it (a comment without a record counts for nothing, rows of comments parsed before stay as
+history), and no Review 2 is waived for a merge (ADR-1153). The claim of the one review comment of a head
+(ADR-1145) is not written for a pull request of such a repository: the uniqueness of the review record takes its place
+(`agent_hub.operations.reviews.claim`). The workflow that listens for the comment stays. Never turn it on before the
+registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no
+record is written, while the reader already stops parsing review comments and the claim stops, so no review would
+count. Off, every path is as before: the comments decide."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -424,6 +442,18 @@ it on. The continuation of an early stop of a main session (`agent_hub.earlystop
 `earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
 `question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
 writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
+GUEST_HUB_LINK = "guest_hub_link"
+"""The guest of a work VM speaks to the hub itself (ML-06 of docs/platform/runner-host-inventory.md, first part;
+ADR-2020 D-2020-7 and D-2020-9, contracts/changes/ML-06.md, `agent_hub.guestlink`): the routes
+`POST /v1/device/guest-links` (a device asks for a link of a work VM it started and gets a single-use enrollment code,
+valid for minutes), `GET /v1/device/guest-links` (the state of the device's recent links),
+`POST /v1/device/guest-links/end` (the device deleted the VM: its links end), `POST /v1/guest/enroll` (the VM signs in
+once with the code and its own new key) and `POST /v1/guest/health` (the VM's signed health report).
+A device that reads a link `live` takes it as the VM's answer instead of asking the VM through `limactl shell`, between
+its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows. The device state names `guest_links`
+true to a platform device while the switch is on
+(`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
+section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -491,6 +521,7 @@ FEATURES = (
     RECORDS_DECIDE,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
+    GUEST_HUB_LINK,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

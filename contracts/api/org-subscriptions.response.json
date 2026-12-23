@@ -38,7 +38,7 @@
       "maxItems": 1
     },
     "records": {
-      "description": "only with the query records=sealed (ADR-1892 amendment of 2026-12-23): every claude_subscription record of the organization sealed under its credential key, by ID, in one answer, so an admin's client opens them all with one request to seal their addresses for the members (subscription.address) instead of one request per record",
+      "description": "only with the query records=sealed (ADR-1892 section 6b): every claude_subscription record of the organization sealed under its credential key, by ID, in one answer, instead of one request per record; no client asks it while the writes of subscription.address are stopped",
       "type": "array",
       "items": {
         "type": "object",

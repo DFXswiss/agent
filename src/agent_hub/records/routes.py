@@ -48,6 +48,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.records import operations, store, todos
+from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.tasks.links import readable_task
 from agent_hub.tasks.service import writable
 from agent_hub.workgroups.routes import path_id
@@ -58,6 +59,8 @@ NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,100}")
 NUMBER_RE = re.compile(r"[1-9][0-9]{0,9}")
 NUMBER_MAX = 2**31 - 1
 POSITION_MAX = 2**31 - 1
+TASK_ORG = "SELECT org_id FROM hub.task WHERE id = %s"
+"""The organization of a task (its primary key; `_member_task`)."""
 
 
 class AddRequest(Strict):
@@ -93,13 +96,27 @@ def _run[T](context: HubContext, work: Callable[[Any], T]) -> T:
         raise
 
 
+def _member_task(connection: Any, user: UUID, task_id: UUID) -> TaskRow:
+    """The task when the caller reads it and is a member of its organization (`org:member`): the records of a task are
+    for members only (pull-request-records.md, "The Agent API"), so a support person whom a workgroup's release lets
+    read the task (`task:read`, ADR-096) gets `404 not_found` as for a task it cannot read. The membership is checked
+    first, so a refused caller leaves no first access of the release behind (`support.note_access`): the task's
+    organization (`TASK_ORG`, its primary key) and the caller's role in it (`rights.org_role`, one row by key), then
+    the task's right (`readable_task`)."""
+    found = connection.execute(TASK_ORG, (task_id,)).fetchone()
+    if found is None or not rights.can(connection, user, rights.ORG_MEMBER, org_id=found[0]):
+        raise HubError("not_found")
+    return readable_task(connection, user, task_id)
+
+
 def _write(
     context: HubContext, user: UUID, task_id: UUID, work: Callable[[Any, Any], dict[str, Any]]
 ) -> dict[str, Any]:
-    """A person's write: the task is readable (`404` first) and writable (`403`), then `work` (connection, task)."""
+    """A person's write: the task is readable by a member (`404` first, `_member_task`) and writable (`403`), then
+    `work` (connection, task)."""
 
     def run(connection: Any) -> dict[str, Any]:
-        task = readable_task(connection, user, task_id)
+        task = _member_task(connection, user, task_id)
         writable(connection, user, task_id)
         return work(connection, task)
 
@@ -114,7 +131,7 @@ async def get_task_todos(
     position = parse_count(after, 0, 0, POSITION_MAX)
 
     def work(connection: Any) -> dict[str, Any]:
-        return operations.listed(connection, readable_task(connection, user, task_id), position)
+        return operations.listed(connection, _member_task(connection, user, task_id), position)
 
     return await asyncio.to_thread(_run, context, work)
 

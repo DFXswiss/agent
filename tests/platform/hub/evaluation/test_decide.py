@@ -19,10 +19,11 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.automerge import review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.evaluation.jobs import JOBS
-from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
@@ -105,7 +106,7 @@ class FakePool:
                 pool.asked.append((sql, params))
                 if sql == decide._OPEN:
                     return SimpleNamespace(fetchall=lambda: pool.opened)
-                if sql == decide._ROW:
+                if sql in (decide._ROW, decide._ROW_RECORDED):
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
                 return SimpleNamespace(rowcount=pool.ended if sql == decide._END else 1)
 
@@ -150,6 +151,51 @@ def test_the_decision_is_the_executors_own_assessment_with_every_blocker() -> No
     inputs, _origin = engine.inputs_of((decide.ORIGIN, *row(red)[:15]), request, NOW)
     expected = assess(inputs)
     assert (blocked.verdict, blocked.blockers) == (expected.verdict, engine.failing(expected))
+
+
+NO_RECORD = (None, None, None, None)
+"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record."""
+RECORDED = ("no_defect", True, "no_defect", True)
+"""The review columns of a clean Review 1 and Review 2 record of the head."""
+ONLY_REVIEW1 = ("no_defect", True, None, False)
+"""The review columns of a clean Review 1 record of the head and no Review 2."""
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_with_records_the_stored_verdict_follows_the_record_not_the_comment(records: bool) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): on, the stored decision
+    takes Review 1 and Review 2 from the pull request's review columns, which only review records set; a comment the
+    kept facts were built from counts for nothing. Off, the comments decide and the columns are not read."""
+    commented = (*row(stored(feature_facts(APP, change_class="tests"))), *NO_RECORD)
+    unread = stored(feature_facts(APP, change_class="tests", review1="missing", review2="missing"))
+    recorded = (*row(unread), *RECORDED)
+    by_comment = decide.decision_of(commented, APP.name, "develop", NOW, records=records)
+    by_record = decide.decision_of(recorded, APP.name, "develop", NOW, records=records)
+    merged = decide.Decision("merge", HEAD, ())
+    assert (by_comment == merged, by_record == merged) == (not records, records)
+    assert (by_record if not records else by_comment).blockers  # what does not count names why
+
+
+def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched_one_adds_the_review_columns() -> None:
+    """Review 2 of #2296, defect 4: with the switch off the job reads exactly the statement from before the switch
+    (`_ROW`, `REVIEWS` columns); only with it on does it read `_ROW_RECORDED`, the same statement with the review
+    columns appended (`review_columns.COLUMNS`)."""
+    columns, rest = decide._ROW.split(" FROM ", 1)
+    assert len(columns.split(",")) == decide.REVIEWS
+    assert "review" not in columns
+    assert columns + ", " + review_columns.COLUMNS + " FROM " + rest == decide._ROW_RECORDED
+
+
+@pytest.mark.parametrize("review2", ["missing", "waived"])
+def test_with_records_a_one_review_author_with_only_review_1_is_no_merge(review2: str) -> None:
+    """`one_review_authors` waives no Review 2 for a merge (ADR-1153, `automerge.conditions`): with the switch on, a
+    clean Review 1 record alone - whoever opened the pull request, whatever the kept facts say of Review 2 (the guard's
+    `waived` of an older runner, or missing) - leaves Review 2 missing, and the stored decision is no merge."""
+    unread = stored(feature_facts(APP, change_class="tests", review1="missing", review2=review2))
+    found = decide.decision_of((*row(unread), *ONLY_REVIEW1), APP.name, "develop", NOW, records=True)
+    assert found.verdict != "merge"
+    assert "review2" in found.blockers
+    assert "review1" not in found.blockers  # the record's Review 1 counts
 
 
 @pytest.mark.parametrize(
@@ -237,6 +283,21 @@ def test_a_pass_writes_one_decision_per_open_pull_request_by_its_key_and_ends_th
     assert gated.written()[0][5:7] == ("blocked", [engine.CRITERIA])
 
 
+@pytest.mark.parametrize("records", [False, True])
+def test_a_pass_stores_the_verdict_of_the_record_with_the_switch_on(records: bool) -> None:
+    """The job's next cycle stores the verdict the record decides (switch `records_decide`): a comment without a record
+    no longer merges, a record without a comment does; off, as before."""
+    switches = (E93_AGENT_DB_AUTHORITY, MERGE_EXECUTOR, MERGE_CRITERIA_HUB, *((RECORDS_DECIDE,) if records else ()))
+    commented = (*row(stored(feature_facts(APP, change_class="tests"))), *NO_RECORD)
+    unread = stored(feature_facts(APP, change_class="tests", review1="missing", review2="missing"))
+    pool = FakePool([(REPO_ID, 42), (REPO_ID, 43)], {42: commented, 43: (*row(unread), *RECORDED)})
+    decide.sweep(context(pool, *switches))
+    verdicts = [params[5] for params in pool.written()]
+    assert (verdicts[0] == "merge", verdicts[1] == "merge") == (not records, records)
+    read = {sql for sql, _params in pool.asked if sql in (decide._ROW, decide._ROW_RECORDED)}
+    assert read == {decide._ROW_RECORDED if records else decide._ROW}
+
+
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(decide, "BATCH", 2)
     pool = FakePool([(REPO_ID, 42), (REPO_ID, 43)], {})
@@ -247,7 +308,7 @@ def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_one_failing_pull_request_never_stops_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(connection: Any, repo_id: UUID, number: int, now: Any, hub_gates: Any) -> str:
+    def broken(connection: Any, repo_id: UUID, number: int, now: Any, hub_gates: Any, *, records: bool) -> str:
         raise RuntimeError("lost connection")
 
     monkeypatch.setattr(decide, "decide_one", broken)
@@ -262,6 +323,8 @@ def test_every_statement_is_by_a_key_or_bounded() -> None:
     assert "LIMIT %s)" in decide._END
     assert "d.verdict <> 'ended'" in decide._END
     assert decide._ROW.endswith("WHERE p.repo_id = %s AND p.number = %s")
+    assert decide._ROW_RECORDED.endswith("WHERE p.repo_id = %s AND p.number = %s")
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE
-    assert "DELETE" not in " ".join((decide._OPEN, decide._ROW, decide._WRITE, decide._END)).upper()
+    statements = (decide._OPEN, decide._ROW, decide._ROW_RECORDED, decide._WRITE, decide._END)
+    assert "DELETE" not in " ".join(statements).upper()
     assert {*contract.VERDICTS, "ended"} == decide.VERDICTS

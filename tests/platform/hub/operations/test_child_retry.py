@@ -10,7 +10,7 @@ clients.
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -138,7 +138,7 @@ def test_a_refused_child_gets_an_attempt_on_another_device(ops: Ops, published: 
 def test_a_repeated_registration_names_the_first_child_never_its_attempt(ops: Ops) -> None:
     """The repetition of the accepted `subagent.request` answers the child it created, the session its parent holds,
     although the next attempt carries the same `origin_operation_id` (`agent_hub.operations.children.child_of`,
-    DFXswiss/intern#787)."""
+    #2220)."""
     other = ops.scene.other_device
     _announce(ops, ops.device, other)
     _room(ops, other, 3)
@@ -151,24 +151,20 @@ def test_a_repeated_registration_names_the_first_child_never_its_attempt(ops: Op
     child = str(response.json()["child_session_id"])
     ops.scene.sessions[child] = (task, ops.desk.wg)
     _refuse(ops, child)
+    operation = str(body["operation_id"])
     attempt = _attempts(ops, child)[0][0]
-    assert ops.desk.rows("SELECT origin_operation_id::text FROM hub.session WHERE id = %s", attempt) == [
-        (str(body["operation_id"]),)
-    ]
-    # the first child's newest row version now lies behind its attempt's: a scan in table order meets the attempt first
-    ops.desk.execute("UPDATE hub.session SET not_before = not_before WHERE id = %s", child)
-    with ops.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SET LOCAL enable_indexscan = off")
-        connection.execute("SET LOCAL enable_bitmapscan = off")
-        first = connection.execute(
-            "SELECT id::text FROM hub.session WHERE origin_operation_id = %s LIMIT 1", (body["operation_id"],)
-        ).fetchone()
-        assert first == (attempt,)  # the scene holds the order a lookup without `retry_of IS NULL` got wrong
-        assert str(children.child_of(connection, UUID(str(body["operation_id"])))) == child
+    assert ops.desk.rows("SELECT origin_operation_id::text FROM hub.session WHERE id = %s", attempt) == [(operation,)]
     again = ops.register(body)
     assert again.status_code == 200, again.text
     assert again.json()["replayed"] is True
     assert again.json()["child_session_id"] == child
+    # independent of the rows' order: once the first child names another operation, only the attempt carries this one,
+    # and `child_of` still answers no attempt (a lookup without `retry_of IS NULL` would answer it)
+    elsewhere = uuid4()
+    ops.desk.execute("UPDATE hub.session SET origin_operation_id = %s WHERE id = %s", elsewhere, child)
+    with ops.hub.pool.connection() as connection:
+        assert children.child_of(connection, UUID(operation)) is None
+        assert str(children.child_of(connection, elsewhere)) == child
 
 
 def test_an_older_runner_keeps_the_refusal_as_the_childs_end(ops: Ops) -> None:
