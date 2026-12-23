@@ -393,7 +393,7 @@ def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     body, or the reason it does not open; `asked` the owners and kinds it was asked for."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
-    login ={"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
+    login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
     state: dict[str, Any] = {"header": {"id": ORG_RECORD, "version": 5}, "body": login, "fails": None, "asked": []}
 
     @asynccontextmanager
@@ -887,7 +887,7 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
     session without that stamp. Provisionings that name no record are decided by their own rules; without a stamp
     nothing is delivered. The whole resume over the real store: `test_orders.py`
     `test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached`."""
-    org ="01930001-0000-7000-8000-0000000000a1"  # the organization as the cache's `owner_id` (a uuid column)
+    org = "01930001-0000-7000-8000-0000000000a1"  # the organization as the cache's `owner_id` (a uuid column)
     kind = "openai_subscription"
     stamp = access.Stamp(access="subscription", owner_id=org, version=5, record=ORG_RECORD)
     second = desired().agent_program
@@ -917,7 +917,27 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
     asyncio.run(body())
 
 
-OTHER_RECORD = "01930001-0000-7000-8000-0000000000r2"
+def test_an_attempt_leaves_no_proposal_of_its_session_on_any_exit() -> None:
+    """Review 2 of #2349 at 24396739, finding 4 (`access.attempt`): the proposal of the attempt's session is gone after
+    it ends normally and after it raises; another session's proposal stays. Without a daemon context nothing was
+    proposed, and nothing is cleared."""
+    context = SimpleNamespace()
+    kept = access.provisions(context)
+    stamp = access.Stamp(access="subscription", owner_id=OWNER)
+    kept.proposed.update({"s1": stamp, "s2": stamp})
+    with access.attempt(context, "s1"):
+        assert kept.proposed["s1"] is stamp  # the attempt's own proposal lives while it runs
+    assert sorted(kept.proposed) == ["s2"]
+    kept.proposed["s1"] = stamp
+    with pytest.raises(RuntimeError), access.attempt(context, "s1"):
+        raise RuntimeError("the guest failed")
+    assert sorted(kept.proposed) == ["s2"]
+    with access.attempt(None, "s2"):
+        pass
+    assert sorted(kept.proposed) == ["s2"]
+
+
+OTHER_RECORD ="01930001-0000-7000-8000-0000000000r2"
 """Another record of the organization's login of the family: the ordered one was moved back and this one moved in."""
 
 

@@ -37,6 +37,7 @@ from agent_runner.quota import after_limit
 from agent_runner.reconcile import wire as reconcile_wire
 from agent_runner.sessions import desired as desired_module
 from agent_runner.sessions.records import time_text
+from agent_runner.sessions.start import Starter
 from agent_runner.subagents import controller
 from agent_runner.vm import records as vm_records
 
@@ -1700,15 +1701,16 @@ def test_a_change_between_two_entries_cut_off_by_a_restart_is_withdrawn(store_ds
     case(store_dsn, tmp_path, body)
 
 
-@pytest.mark.parametrize("step", ["start", "resume"])
+@pytest.mark.parametrize("step", ["start", "resume", "restart"])
 def test_a_start_or_resume_that_fails_before_its_delivery_leaves_no_proposal_and_no_stamp(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    """Review 2 of #2349 at 24396739, finding 4, over the real store, the real start and the real resume: the access a
-    start or a resume resolved is proposed for that attempt only (`access.attempt`). The guest fails to create the
-    session after the resolution and before the credential is asked for: the start fails, the resume is retried later
-    (`retry`) - and neither leaves a proposal a later purge or renewal would read, nor installs a stamp, nor delivers
-    anything. Red before: the proposal outlived the failed attempt."""
+    """Review 2 of #2349 at 24396739, finding 4, over the real store, the real start, the real set-up-again start
+    (`Starter.restart`, HOT-42) and the real resume: the access each resolved is proposed for that attempt only
+    (`access.attempt`). The guest fails to create the session after the resolution and before the credential is asked
+    for: the start fails, the set-up-again start answers False, the resume is retried later (`retry`) - and none leaves
+    a proposal a later purge or renewal would read, installs a stamp or delivers anything. Red before: the proposal
+    outlived the failed attempt."""
 
     async def body(found: FKit) -> None:
         kept = access.provisions(found.context)
@@ -1719,22 +1721,24 @@ def test_a_start_or_resume_that_fails_before_its_delivery_leaves_no_proposal_and
             seen.append(sid in kept.proposed)
             raise GuestUnreachable("create_session")
 
-        if step == "start":
-            monkeypatch.setattr(found.guest, "create_session", failing)
-            assert not (await found.start(1, **vars(give(found, 1, on_file("a"))))).started
-        else:
+        if step != "start":
             await started(found, 1, on_file("a"))
-            await found.state(sid, "suspended")
-            restart(found)
-            monkeypatch.setattr(found.guest, "create_session", failing)
-            delivered = len(found.credentials())
+            await found.state(sid, "suspended" if step == "resume" else "agent_starting")
+            restart(found)  # a restart of the daemon: no stamp left
+        delivered = len(found.credentials())
+        monkeypatch.setattr(found.guest, "create_session", failing)
+        if step == "start":
+            assert not (await found.start(1, **vars(give(found, 1, on_file("a"))))).started
+        elif step == "resume":
             assert await found.deliverer.resumer.resume(await found.stored(sid)) == "retry"
-            assert found.credentials()[delivered:] == []
+        else:
+            again = give(found, 1, on_file("a"))
+            assert not await Starter(found.kit.session_env).restart(await found.stored(sid), again)
+            assert f"start_restart_failed session_id={sid}" in found.log()
         assert seen
         assert all(seen)  # the attempt had proposed its access when the guest failed
         assert (sid in kept.proposed, sid in kept.stamps) == (False, False)
-        if step == "start":
-            assert found.credentials() == []
+        assert found.credentials()[delivered:] == []
 
     case(store_dsn, tmp_path, body)
 

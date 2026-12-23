@@ -683,6 +683,18 @@ def test_a_waiting_subagent_is_checked_on_the_entry_its_gateway_holds_never_on_i
     run(store_dsn, body)
 
 
+def test_a_waiting_subagent_on_a_device_without_a_pool_keeps_what_it_holds() -> None:
+    """`gateways._waiting` without the organization's pool - no daemon context, or a device without token files and
+    without listed shared subscriptions (`operator.ensure` None): no entry of a pool can be held, so nothing is checked
+    and the gateway keeps what it holds (`KEEP`), whatever holder the row keeps."""
+    given = {**WAITS, "wait": {"until": time_text(time.time() + 3600), "dfx_choice": False}}
+    session = SimpleNamespace(id=SID, org_id=ORG, owner_id=ALICE, model_id=None, parent_id=None, depth=1)
+    for context in (None, SimpleNamespace(config=None)):
+        env = SimpleNamespace(context=context, log=lambda _text: None)
+        found = asyncio.run(gateways._without_access(cast(Any, env), cast(Any, session), orders.parse(given)))
+        assert found == gateways.KEEP
+
+
 def test_the_end_of_a_token_is_read_from_the_record_or_not_known() -> None:
     assert operator._expiry("2026-12-01T00:00:00.000Z") == 1796083200.0
     # a record without the field, or with a text that is no time: the end is not known, the entry is used as it is
