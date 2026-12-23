@@ -10,6 +10,7 @@ import {
   finishTodo,
   pullPath,
   readFindings,
+  readOutside,
   readPull,
   readRecords,
   readTaskTodos,
@@ -55,6 +56,7 @@ import {
   R1,
   R2,
   R3,
+  R4,
   REPO,
   reviewRecord,
   reviewTodo,
@@ -148,6 +150,54 @@ async function rejects(promise: Promise<unknown>): Promise<string> {
   }
   return 'resolved';
 }
+
+/** The hub's row of a pull request outside the core repositories, as the first page of its records names it. */
+const outsideRow = (overrides: Record<string, unknown> = {}) => ({
+  repo: REPO.toLowerCase(),
+  number: NUMBER,
+  head_sha: HEAD,
+  task_id: TASK,
+  counts: { open_blockers: 1, todos_left: 2 },
+  created_at: AT,
+  updated_at: AT,
+  ...overrides,
+});
+
+describe('readOutside', () => {
+  it('takes the head, the counts and the newest record of each run and kind at the head', async () => {
+    const t = await taskWorld();
+    const records = [
+      reviewRecord(R2, 1, { merge_blocker: 1 }),
+      otherRecord(R4, 'closing'),
+      reviewRecord(R1, 1, {}),
+      reviewRecord(R3, 2, {}, { head_sha: OLD }),
+    ];
+    t.client.on(`GET ${pullPath(t.org, REF)}/records`, () => ({ records, next: null, pull: outsideRow() }));
+    const view = await readOutside(t.context, t.org, REF);
+    expect(t.client.calls[0]!.target).toBe(`/v1/orgs/${t.org}/pulls/DFXswiss/agent/${NUMBER}/records`);
+    expect(view).toMatchObject({ headSha: HEAD, state: null, outside: true, served: true, decision: null });
+    expect(view.counts).toEqual({ open_blockers: 1, todos_left: 2 });
+    expect(view.head.map((row) => row.record.id)).toEqual([R2, R4]);
+  });
+
+  it('rejects as not found without the row and refuses a row of another pull request', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET ${pullPath(t.org, REF)}/records`, () => ({ records: [], next: null }));
+    expect(await rejects(readOutside(t.context, t.org, REF))).toBe('not_found');
+    t.client.on(`GET ${pullPath(t.org, REF)}/records`, () => ({
+      records: [],
+      next: null,
+      pull: outsideRow({ number: NUMBER + 1 }),
+    }));
+    expect(await rejects(readOutside(t.context, t.org, REF))).toBe('unavailable');
+    t.client.on(`GET ${pullPath(t.org, REF)}/records`, () => ({
+      records: [],
+      next: null,
+      pull: outsideRow({ counts: { open_blockers: -1, todos_left: 0 } }),
+    }));
+    expect(await rejects(readOutside(t.context, t.org, REF))).toBe('unavailable');
+  });
+});
 
 describe('readPull', () => {
   it('reads the hub row by owner, name and number and says when no records are served', async () => {

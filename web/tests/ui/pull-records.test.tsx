@@ -136,6 +136,42 @@ describe('the records of the head', () => {
     expect(await screen.findByTestId('records.not_kept')).toBeVisible();
   });
 
+  it('shows a pull request outside the core repositories from its row while the hub serves them', async () => {
+    const t = await taskWorld();
+    t.client.on(PULL_ROUTE(t), () => {
+      throw new HubError('not_found', 404);
+    });
+    t.client.on(`${PULL_ROUTE(t)}/records`, () => ({
+      records: [reviewRecord(R1, 1, { merge_blocker: 1 }), reviewRecord(R2, 1, {}, { head_sha: OLD })],
+      next: null,
+      pull: {
+        repo: REPO.toLowerCase(),
+        number: NUMBER,
+        head_sha: HEAD,
+        task_id: TASK,
+        counts: { open_blockers: 1, todos_left: 0 },
+        created_at: AT,
+        updated_at: AT,
+      },
+    }));
+    features(t, { pull_records: true, pull_records_all_repositories: true });
+    show(t);
+    const reviews = await screen.findByTestId('records.reviews');
+    expect(reviews).toHaveAttribute('data-head', HEAD);
+    expect(reviews).toHaveAttribute('data-outside', 'true');
+    expect(screen.getByTestId('records.counts')).toHaveTextContent('Open merge blockers: 1 · To-dos left: 0');
+    expect(screen.getAllByTestId('records.review').map((item) => item.getAttribute('data-record'))).toEqual([R1]);
+    expect(screen.queryByTestId('records.decision')).toBeNull();
+  });
+
+  it('keeps a pull request outside the core repositories as not kept while the switch is off', async () => {
+    const t = await taskWorld();
+    features(t, { pull_records: true, pull_records_all_repositories: false });
+    show(t);
+    expect(await screen.findByTestId('records.not_kept')).toBeVisible();
+    expect(t.client.calls.filter((call) => call.target.endsWith('/records'))).toEqual([]);
+  });
+
   it('shows the reviews of the head with models, passes and counts, and the findings with merge blockers first', async () => {
     const t = await taskWorld();
     const answer = head(t);
