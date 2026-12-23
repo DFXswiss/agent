@@ -590,6 +590,67 @@ def test_a_pass_whose_lease_another_process_took_writes_nothing_more(scene: Scen
     assert ledger.STATS.opened == {}
 
 
+def test_a_pass_whose_lease_ran_out_writes_nothing_more(scene: Scene) -> None:
+    """Finding 11 of the third pass: a pass whose lease ran out while GitHub answered - nobody else claimed the hook -
+    writes nothing more (`store.HOLD` checks the lease's end, not only its holder)."""
+    lost = scene.push(drop=True)
+    scene.source.on_page = lambda: scene.watch.hub.clock.advance(ledger.LEASE_SECONDS + 1)
+    assert scene.run()
+    assert scene.gaps() == []  # the page's comparison did not land
+    assert ledger.STATS.opened == {}
+    scene.source.on_page = None
+    scene.later()
+    assert [row[0] for row in scene.gaps()] == [lost.delivery.delivery_id]
+
+
+def test_the_count_of_missing_deliveries_is_kept_across_the_passes_of_a_walk(scene: Scene) -> None:
+    """Finding 12 of the third pass: 2 001 missing deliveries take two passes of `WALK_PAGES` pages; the walk's count
+    goes on in the second pass, so the import follows."""
+    for index in range(ledger.MAX_MISSING + 1):
+        scene.push(drop=True, after=f"{index:040x}")
+    scene.run()
+    health = scene.health()
+    assert health["walk_cursor"] is not None
+    assert health["walk_missing"] == ledger.WALK_PAGES * listing.PER_PAGE
+    assert health["import_reason"] is None
+    scene.later()
+    health = scene.health()
+    assert health["walk_cursor"] is None
+    assert health["import_reason"] == "missing"
+    assert {row[3] for row in scene.gaps()} == {"import"}
+
+
+def test_an_import_closes_only_the_gaps_its_walk_listed(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Finding 13 of the third pass: the open `failed` gaps of earlier walks stay open at an import."""
+    monkeypatch.setattr(ledger, "MAX_MISSING", 3)
+    earlier = scene.push(drop=True)
+    scene.run()
+    scene.watch.hub.clock.advance(1)
+    for index in range(4):
+        scene.push(drop=True, after=f"{index:040x}")
+    scene.later()
+    assert scene.health()["import_reason"] == "missing"
+    gaps = {row[0]: row[3] for row in scene.gaps()}
+    assert gaps.pop(earlier.delivery.delivery_id) is None  # listed before the walk that asked for the import
+    assert set(gaps.values()) == {"import"}
+    assert scene.health()["open_failed"] == 1
+
+
+def test_an_attempt_older_than_github_s_three_days_is_never_compared(scene: Scene) -> None:
+    """Finding 14 of the third pass: the hub's own filter of GitHub's three days, with a list that still names an older
+    attempt (the double's list is cut here two days later than GitHub's)."""
+    scene.push()
+    scene.run()
+    scene.watch.hub.clock.advance(10)
+    old = scene.push(drop=True)
+    scene.watch.hub.clock.advance(4 * 86_400)
+    scene.source.now = lambda: scene.now() - 2 * 86_400
+    scene.run()
+    assert scene.health()["import_reason"] == "window"
+    assert old.delivery.delivery_id not in {row[0] for row in scene.gaps()}
+    assert scene.gaps() == []
+
+
 def test_the_ledger_sends_nothing_below_the_budget_floor(scene: Scene) -> None:
     """The ledger is the lowest-priority user of the App's own limit."""
     scene.push(drop=True)
