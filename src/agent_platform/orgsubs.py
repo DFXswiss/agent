@@ -11,7 +11,7 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
   subscription of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-21: kind, ID and
   version; its login is `agent-platform program login --org <org>`), and `rotation_due`.
-- `subscriptions addresses [--org <org>]` (ADR-1892 section 6b as amended): stores the addresses that are due for the
+- `subscriptions addresses [--org <org>]` (ADR-1892 section 6c as amended): stores the addresses that are due for the
   members - of the caller's own records, or with `--org` of the organization's records for an admin
   (`subaddresses.store`).
 - `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose

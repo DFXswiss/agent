@@ -1570,7 +1570,7 @@ class Estate:
                 " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
                 (self.transfer, self.org_subscription, writer.id, org, now),
             ),
-            # its address sealed for the org's members (ADR-1892 section 6b)
+            # its address sealed for the org's members (ADR-1892 section 6c)
             (
                 "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at)"
                 " VALUES (%s, %s, 1, %s, 'written', %s, %s)",

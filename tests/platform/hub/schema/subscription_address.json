@@ -28,7 +28,7 @@
   },
   "notes": {
     "columns": [
-      "the e-mail address of a subscription sealed for the members of one organization (ADR-1892 section 6b as amended",
+      "the e-mail address of a subscription sealed for the members of one organization (ADR-1892 section 6c as amended",
       "on 2026-12-23, 04-crypto.md section 4.4d, migration 20261223200000_subscription_address); the current address of",
       "a record in an organization is its row with the highest `id`"
     ],

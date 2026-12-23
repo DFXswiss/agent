@@ -1,4 +1,4 @@
-"""The addresses of subscriptions sealed for the members of an organization (ADR-1892 section 6b as amended on
+"""The addresses of subscriptions sealed for the members of an organization (ADR-1892 section 6c as amended on
 2026-12-23; 04-crypto.md section 4.4d; `hub.subscription_address`, migration `20261223200000_subscription_address`).
 
 A subscription record carries its e-mail address sealed for exactly the people who may see a row of it: one sealed

@@ -300,7 +300,7 @@ def _window_use(tokens: int, measured: Json | None, estimated: float | None) -> 
 
 
 def _missing(reason: str) -> Json:
-    """The hub's `address` of a row without one (ADR-1892 section 6b as amended)."""
+    """The hub's `address` of a row without one (ADR-1892 section 6c as amended)."""
     return {"sealed": None, "missing": reason}
 
 

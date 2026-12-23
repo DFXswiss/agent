@@ -1449,7 +1449,7 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     if not isinstance(block, dict) or not _served_valid(block):
         raise unverified("response_invalid")
     current = block.get("current")
-    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6b)
+    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c)
     carried = {str(item["subscription_id"]): item["address"] for item in block["served"] if "address" in item}
     if current is not None and "address" not in current and str(current["subscription_id"]) in carried:
         current = {**current, "address": carried[str(current["subscription_id"])]}

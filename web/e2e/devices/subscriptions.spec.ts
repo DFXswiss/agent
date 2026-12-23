@@ -35,7 +35,7 @@ const LONG_ADDRESS = 'a-very-long-team-seat-address-for-the-organization-test@su
 const ORG_ADDRESS = 'a-very-long-organization-seat-address-for-the-member-title-test@subscriptions.mail.example.com';
 
 /** The organizations the caller's record `record` has a sealed address in (`own_addresses` of
- *  `GET /v1/me/subscriptions`, ADR-1892 section 6b). */
+ *  `GET /v1/me/subscriptions`, ADR-1892 section 6c). */
 async function ownSealed(user: PageUser, record: string): Promise<string[]> {
   const found = (await user.request('GET', '/v1/me/subscriptions')) as {
     own_addresses: { id: string; sealed: { org_id: string }[] }[];
@@ -863,7 +863,7 @@ test('a subscription the organization owns: a member sees the sentence with its 
   baseURL,
   newContext,
 }) => {
-  // The row of the bug (owner order of 2026-12-23, ADR-1892 section 6b): a subscription the organization owns showed
+  // The row of the bug (owner order of 2026-12-23, ADR-1892 section 6c): a subscription the organization owns showed
   // "Name not known yet" to a member who may only use it. Now the member first sees exactly that its address is not
   // stored yet, with its ID and the admins' step; after an admin's visit of "My subscriptions" (which opens the record
   // with the organization's key and seals its address for the members) it is titled with its address, a long one
@@ -974,7 +974,7 @@ test("a subscription of the operator's pool: the step that works where the opera
   baseURL,
   newContext,
 }) => {
-  // ADR-1892 section 6b after Review 1 of the pull request: an organization's scope has no key a non-member could seal
+  // ADR-1892 section 6c after Review 1 of the pull request: an organization's scope has no key a non-member could seal
   // to, so the operator cannot store the address of its pool's subscription in an organization it is no member of -
   // the row says so with the step that works (an admin invites the operator); once the operator is a member, its
   // browser seals the address there and the member's row is titled with it. A long address wraps on every viewport.

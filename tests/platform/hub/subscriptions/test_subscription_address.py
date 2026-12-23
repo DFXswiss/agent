@@ -1,4 +1,4 @@
-"""U-HUB-subscriptions, ADR-1892 section 6b as amended on 2026-12-23 (owner order: every subscription is titled with its
+"""U-HUB-subscriptions, ADR-1892 section 6c as amended on 2026-12-23 (owner order: every subscription is titled with its
 e-mail address): the address of a subscription record sealed for the members of each organization whose members may
 see a row of it (`agent_hub.subscriptions.addresses`, `hub.subscription_address`). Who writes it (the owner's client for
 a person's record, an active admin's client for a record of the organization, `PUT /v1/subscriptions/{id}/addresses`),
@@ -161,7 +161,7 @@ def test_a_write_names_only_target_organizations_once_under_their_current_epoch(
 
 
 def test_a_login_with_a_new_account_clears_the_stored_addresses(desk: Any) -> None:
-    # Limit 1 of ADR-1892 section 6b: the device of a login holds no member key; the route clears the addresses in the
+    # Limit 1 of ADR-1892 section 6c: the device of a login holds no member key; the route clears the addresses in the
     # transaction of the record's write (`routes.put_device_subscription`), and renewals keep them
     studio = Studio(desk)
     scene = studio.scene
@@ -214,7 +214,7 @@ def test_the_reasons_without_an_address(desk: Any) -> None:
 
 
 def test_the_removed_event_kind_is_refused(desk: Any) -> None:
-    # the event kind `subscription.address` of #2260 is gone (ADR-1892 section 6b as amended): a client that still
+    # the event kind `subscription.address` of #2260 is gone (ADR-1892 section 6c as amended): a client that still
     # writes it or names it in a read gets the answer of a kind the matrix does not have; the fixture
     # `contracts/fixtures/api/events-post.request/invalid/removed-kind-subscription-address.json` refuses its form
     studio = Studio(desk)

@@ -1469,7 +1469,7 @@ describe('the page', () => {
       estimated_percent: estimated,
     });
     const task = id(80);
-    // the owner sealed the address of the organization share for the members (ADR-1892 section 6b); nobody can seal
+    // the owner sealed the address of the organization share for the members (ADR-1892 section 6c); nobody can seal
     // the pool's for an organization without a platform operator as a member (Limit 2): the hub returns each with its
     // row
     const team71 = await sealedAddress(t.store, t.org, id(71), 'team-71@example.com');
@@ -1598,7 +1598,7 @@ describe('the page', () => {
     const pooled = within(account(id(70)));
     // the operator's pool without a stored address: exactly why, with its ID and the step that works - never a name;
     // the operator is a member of none of the reader's organizations here, so only an admin's invitation lets it store
-    // the address (Limit 2 of ADR-1892 section 6b; Review 1 of pull request 2260, D3)
+    // the address (Limit 2 of ADR-1892 section 6c; Review 1 of pull request 2260, D3)
     const missing = `Address not stored (pool subscription ${id(70)}) – nobody can store it for an organization without a platform operator as a member; an admin of this organization adds a platform operator as a member, whose next visit to “My subscriptions” stores it.`;
     expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);

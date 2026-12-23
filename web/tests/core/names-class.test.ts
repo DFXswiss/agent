@@ -43,7 +43,7 @@ const ID_MESSAGES: Readonly<Record<string, string>> = {
       `subscriptions.address.missing.${reason}`,
       'a subscription whose address is not known has no name: its title is the sentence why, and the ID beside ' +
         'the sentence tells several such rows apart (a known address is the title instead; the justified deviation ' +
-        'from C4 and C9 of ADR-1892 section 6b as amended on 2026-12-23)',
+        'from C4 and C9 of ADR-1892 section 6c as amended on 2026-12-23)',
     ]),
   ),
 };

@@ -1,4 +1,4 @@
-"""U-TOOL-subscriptions (owner order of 2026-12-23, ADR-1892 section 6b as amended): the agent tool names every
+"""U-TOOL-subscriptions (owner order of 2026-12-23, ADR-1892 section 6c as amended): the agent tool names every
 subscription by its e-mail address by the rule of the web (`agent_platform.subaddresses`): another owner's by the
 address the hub returns with its row, opened with the organization's member key, else the hub's or the reader's reason
 with its ID and the repair; the own login of the second program by the address its token names. `subscriptions

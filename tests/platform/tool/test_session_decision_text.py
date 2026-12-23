@@ -66,7 +66,7 @@ def test_the_tool_keeps_the_sentences_of_the_clients_catalogs() -> None:
     assert named["title.detail"] == subscriptions.TITLE_DETAIL
     assert "email.unknown" not in named
     # every reason of the page, and the page's statement word for word; where the page names a step of the page (its
-    # visit or its reload) the tool names its own command (ADR-1892 section 6b as amended)
+    # visit or its reload) the tool names its own command (ADR-1892 section 6c as amended)
     assert {key.removeprefix("address.missing.") for key in named if key.startswith("address.missing.")} == set(
         subaddresses.MISSING
     )

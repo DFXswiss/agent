@@ -73,7 +73,7 @@ running week, the newest use first (at most `MAX_SESSIONS` sessions, `tasks_trun
 out; only tasks whose workgroup the caller reads, as `readable` of `by_session`; `last_used_at` the end of the newest
 slot, as `last_at` of `by_session`), and `address`: the subscription's address sealed for the members of one of the
 caller's organizations through which the caller sees it, or why there is none (`agent_hub.subscriptions.addresses`,
-ADR-1892 section 6b). Nothing else about the owner (no name - the caller's client reads it in the
+ADR-1892 section 6c). Nothing else about the owner (no name - the caller's client reads it in the
 organization's member list -, no plain address, no device, no owner ID of a pool-only one) and nothing of other people but
 the measured percentage of the whole subscription. Every such subscription is listed, with no bound: what a session
 may be placed on is shown (ADR-788 section 2 l; the page windows the list).
@@ -609,7 +609,7 @@ def shared_rows(
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
     # the address sealed for one of the caller's organizations through which the caller sees the row, or why there is
-    # none (ADR-1892 section 6b): three statements for every row
+    # none (ADR-1892 section 6c): three statements for every row
     sealed = addresses.annotate(
         connection, [addresses.Wanted(shared.id, shared.owner, shared.workspace()) for shared in usable]
     )

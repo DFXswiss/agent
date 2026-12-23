@@ -12,7 +12,7 @@ session row of `GET /v1/tasks/{task}/consumption`, from the rows of `hub.subscri
   token counts with their sum `tokens`, `token_share`: those tokens over the session's tokens
   (`hub.usage_counter`, input + output + cache read + cache write; 0 without any), and `address`: the record's address
   sealed for the members of the session's organization, or why there is none (`agent_hub.subscriptions.addresses`,
-  ADR-1892 section 6b).
+  ADR-1892 section 6c).
 - `current`: the subscription in use now - the record of the latest use while the session's access is `subscription`
   and the session has not ended (`ended_at` null), else null (a session that moved to an API key or the platform, or
   that ended, runs on no subscription now).
@@ -65,7 +65,7 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
     docstring)."""
     found: dict[UUID, list[dict[str, Any]]] = {session: [] for session in sessions}
     rows = connection.execute(SERVED, (list(sessions),)).fetchall()
-    # the address of each record sealed for the session's organization, or why there is none (ADR-1892 section 6b):
+    # the address of each record sealed for the session's organization, or why there is none (ADR-1892 section 6c):
     # three statements for every entry
     wanted = [addresses.Wanted(row[1], row[2], () if row[4] is None else (str(row[4]),)) for row in rows]
     for row, address in zip(rows, addresses.annotate(connection, wanted), strict=True):

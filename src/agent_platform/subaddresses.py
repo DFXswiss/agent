@@ -1,6 +1,6 @@
 """The one name of a subscription in the agent tool, and the command that stores the addresses, by the rule of the web
 (owner order of 2026-12-23: "bei all diesen abos muss die email addresse des abos stehen. 'name nocht nicht bekannt'
-ist nicht erlaubt"; ADR-1892 section 6b as amended; the web's twins are `web/src/core/subscriptions/addresses.ts` and
+ist nicht erlaubt"; ADR-1892 section 6c as amended; the web's twins are `web/src/core/subscriptions/addresses.ts` and
 `subscriptionNames` of `web/src/ui/subscriptions/texts.ts`).
 
 Every subscription is named by its e-mail address, never by its owner's member name and never by a placeholder:

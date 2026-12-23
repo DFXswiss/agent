@@ -12,7 +12,7 @@
 //   with the organization's key (`orgKeys`, `openSubscription` with `org`) for what only an admin may read: its name,
 //   address, own mailbox and whether it holds a token; no record is read one by one. A record that does not open keeps
 //   the hub's need and names its code; it is never logged in from here.
-// - `syncOrgAddresses`: the admin's writes of the members' addresses from the same answer (ADR-1892 section 6b).
+// - `syncOrgAddresses`: the admin's writes of the members' addresses from the same answer (ADR-1892 section 6c).
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
 import { openCredential, verifyCredential } from '../crypto/credential';
@@ -183,7 +183,7 @@ async function programAddress(
 
 /**
  * Writes the address of every record of the organization whose address the hub names due for its members (missing,
- * cleared by a login with a new account, sealed under an older epoch; ADR-1892 section 6b,
+ * cleared by a login with a new account, sealed under an older epoch; ADR-1892 section 6c,
  * `core/subscriptions/addresses.ts`) from the answer `loadOrgSubscriptions` read: an active admin's browser opens those
  * records from that answer with the organization's key - also its record of the second program, whose address its
  * access token carries -, seals each address with the organization's current member key and stores it, one request per

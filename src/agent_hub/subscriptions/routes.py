@@ -11,7 +11,7 @@
 | `GET /v1/subscriptions/{id}/limits` | `user`: the history of an own record's limits (`refusals.answer`, SUB-LIMITS) |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
-| `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses sealed for members (`addresses`, ADR-1892 §6b) |
+| `PUT /v1/subscriptions/{id}/addresses` | `user`: the record's addresses sealed for members (`addresses`, ADR-1892 §6c) |
 | `GET /v1/device/subscriptions?owner_id=` | `device_eligible`: the metadata of every subscription of the owner |
 | `GET /v1/device/subscriptions/{id}` | `device_eligible`: the device holds the owner's `CK` |
 | `PUT /v1/device/subscriptions/{id}` | `device_eligible`: a `claude.login` of the owner, a re-seal or a renewal |
@@ -183,7 +183,7 @@ async def get_subscriptions(context: Context, principal: CurrentPrincipal, *, sh
         return {
             "subscriptions": store.rows_for(connection, user, now),
             **usage.shared_rows(connection, user, now, platform, brief=shared == "brief"),
-            # the caller's records with their sealed addresses and where one is due (ADR-1892 section 6b)
+            # the caller's records with their sealed addresses and where one is due (ADR-1892 section 6c)
             "own_addresses": addresses.own_addresses(connection, user),
         }
 
@@ -420,7 +420,7 @@ class AddressBody(BaseModel):
 
 
 class AddressesBody(BaseModel):
-    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6b)."""
+    """Body of `PUT /v1/subscriptions/{id}/addresses` (ADR-1892 section 6c)."""
 
     model_config = ConfigDict(extra="forbid")
     addresses: list[AddressBody] = Field(min_length=1, max_length=addresses.MAX_WRITE)
@@ -530,7 +530,7 @@ async def put_device_subscription(
             kind=KIND,
         )
         if body.request_id is not None:
-            # Limit 1 of ADR-1892 section 6b: a login may name a new account, and the device holds no member key, so
+            # Limit 1 of ADR-1892 section 6c: a login may name a new account, and the device holds no member key, so
             # the stored addresses are cleared with the record's write; renewals and re-seals keep them
             addresses.clear_for_login(connection, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now)

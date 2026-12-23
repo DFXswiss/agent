@@ -145,7 +145,7 @@ export interface SharedUse {
   /** The owner's user ID of one shared with an organization (`owner_id`, ADR-754): the page names the owner as that
    *  organization's member list does; null for one of the operator's pool and from an older hub. */
   readonly owner: string | null;
-  /** Its address as the hub returns it (`address`, ADR-1892 section 6b): sealed for one of the reader's organizations
+  /** Its address as the hub returns it (`address`, ADR-1892 section 6c): sealed for one of the reader's organizations
    *  or why there is none; null from an older hub. */
   readonly hub: HubAddress | null;
   /** Its address as the reader shows it: `loading` until the load opened it (`openSubscriptions`). */

@@ -1,5 +1,5 @@
 // U-WEB-ui-subscriptions (owner order of 2026-12-23: "bei all diesen abos muss die email addresse des abos stehen.
-// 'name nocht nicht bekannt' ist nicht erlaubt"; ADR-1892 section 6b as amended on 2026-12-23): the one name of a
+// 'name nocht nicht bekannt' ist nicht erlaubt"; ADR-1892 section 6c as amended on 2026-12-23): the one name of a
 // subscription (`subscriptionNames` of `texts.ts`) for every kind of row - one the organization owns, one a person
 // shares, one of the operator's pool, an own record, the second program's login, a token file - as a plain member sees
 // it: its e-mail address, which the hub returns with the row sealed for the reader's organization and the load opens

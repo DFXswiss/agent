@@ -1,4 +1,4 @@
-// The address of a subscription as the hub returns it with a row (ADR-1892 section 6b as amended on 2026-12-23): sealed
+// The address of a subscription as the hub returns it with a row (ADR-1892 section 6c as amended on 2026-12-23): sealed
 // for the members of one organization with that organization's member key, which the reader of the test world holds
 // (a fixed key is put into its key ring when it holds none), or the reason why there is none. Every address is
 // invented.

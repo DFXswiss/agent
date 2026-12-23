@@ -96,7 +96,7 @@ describe('the subscriptions of a session', () => {
     const own = { ...served, primary: true };
     await page({ access: 'subscription', current: null, served: [own], unattributed_tokens: 0 });
     const line = await screen.findByTestId('session.subscriptions');
-    // its owner sealed it for the organizations the owner is a member of (ADR-1892 section 6b)
+    // its owner sealed it for the organizations the owner is a member of (ADR-1892 section 6c)
     await waitFor(() => expect(line).toHaveTextContent('team-801@example.com'));
     cleanup();
     const PRIVATE = '0190f000-0000-7000-8000-000000000802';

@@ -1,4 +1,4 @@
-// U-WEB-subscription-addresses (owner order of 2026-12-23, ADR-1892 section 6b as amended on 2026-12-23): the e-mail
+// U-WEB-subscription-addresses (owner order of 2026-12-23, ADR-1892 section 6c as amended on 2026-12-23): the e-mail
 // address of a subscription travels sealed in its record, one sealed address per organization whose members may see a
 // row of it, sealed with that organization's member key. The client that opened the record writes it - the owner's for
 // a person's record (`own_addresses` of the list), an admin's for an organization's (`addresses` of the organization's

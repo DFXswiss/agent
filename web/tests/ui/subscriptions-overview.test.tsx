@@ -87,7 +87,7 @@ async function manyWorld(): Promise<CredWorld> {
   const t = await world();
   const numbers = Array.from({ length: 12 }, (_, index) => index + 1);
   // the operator sealed the address of its pool's subscription for the members of the organization, which the hub
-  // returns with the row (ADR-1892 section 6b)
+  // returns with the row (ADR-1892 section 6c)
   const address = await sealedAddress(t.store, t.org, SHARED, 'pool-seat@example.com');
   t.client.on(LIST, () => ({
     subscriptions: numbers.map((n) => item(n)),
@@ -707,7 +707,7 @@ describe("My subscriptions: the second agent program's own subscription", () => 
   async function orgWorld() {
     const t = await world();
     // an admin of the organization sealed the login's address for the members, which the hub returns with the row
-    // (ADR-1892 section 6b)
+    // (ADR-1892 section 6c)
     const address = await sealedAddress(t.store, t.org, PROGRAM, TEAM_GPT);
     t.client.on(LIST, () => ({
       subscriptions: [item(1, { reading: read() })],

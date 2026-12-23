@@ -559,7 +559,7 @@ RULES: tuple[TableRule, ...] = (
     # read from the item itself (no subquery per row and file)
     TableRule("subscription_transfer", "org_id = %(org)s"),
     TableRule("subscription_transfer_item", "from_owner = %(org)s OR to_owner = %(org)s"),
-    # the addresses of subscriptions sealed for the org's members (ADR-1892 section 6b): every row names the org whose
+    # the addresses of subscriptions sealed for the org's members (ADR-1892 section 6c): every row names the org whose
     # key seals it
     TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)

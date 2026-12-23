@@ -1,6 +1,6 @@
--- 20261223200000_subscription_address: the address of a subscription sealed for the members of each organization whose members may see a row of it (ADR-1892 section 6b)
+-- 20261223200000_subscription_address: the address of a subscription sealed for the members of each organization whose members may see a row of it (ADR-1892 section 6c)
 --
--- ADR-1892 section 6b as amended on 2026-12-23: a subscription record carries its e-mail address sealed for the
+-- ADR-1892 section 6c as amended on 2026-12-23: a subscription record carries its e-mail address sealed for the
 -- members of each organization whose members may see a row of it (04-crypto.md section 4.4d), one per record and
 -- organization. The hub never deletes (KONZEPT E-66), so the table only grows: a write appends a row, and a person's
 -- login with a new account appends a row without `sealed` for every organization of the record (cleared, `reason`

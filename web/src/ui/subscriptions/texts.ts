@@ -33,7 +33,7 @@ export type { MissingReason };
 
 /**
  * THE ONE NAME OF A SUBSCRIPTION (owner order of 2026-12-23: "bei all diesen abos muss die email addresse des abos
- * stehen. 'name nocht nicht bekannt' ist nicht erlaubt"; ADR-1892 section 6b as amended on 2026-12-23), for every
+ * stehen. 'name nocht nicht bekannt' ist nicht erlaubt"; ADR-1892 section 6c as amended on 2026-12-23), for every
  * place that names a subscription - the subscriptions page, the usage screens, the access of a session, what a
  * subscription needs, its limits, the served subscriptions: its e-mail address, for every row alike - an own record by
  * the address it names, the own login of the second program by the address its opened record names, a subscription of
@@ -41,7 +41,7 @@ export type { MissingReason };
  * for the reader's organization, which the load of the row opened (`core/subscriptions/addresses.ts`). Never a
  * person's name and never a placeholder: where no address can be shown the title says exactly why, with the
  * subscription's ID and the step that repairs it (`missingText`; the visible ID is the justified deviation from C4/C9
- * of ADR-1892 section 6b). A record that does not verify is never named by what it claims (ADR-082 section 9.14): it
+ * of ADR-1892 section 6c). A record that does not verify is never named by what it claims (ADR-082 section 9.14): it
  * says that its address cannot be read. The own name, the use or the program of a row is its second line (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {

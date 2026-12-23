@@ -107,7 +107,7 @@ class Hub:
             if self.program_rows is not None:
                 answer["program_records"] = self.program_rows
             if path.endswith("?records=sealed"):
-                # every record sealed as stored, and the addresses with the ones that are due (ADR-1892 section 6b)
+                # every record sealed as stored, and the addresses with the ones that are due (ADR-1892 section 6c)
                 answer["records"] = [
                     {"id": row["id"], "record": self.records[row["id"]]} for row in rows if row["id"] not in self.gone
                 ]
