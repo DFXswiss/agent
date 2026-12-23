@@ -1394,6 +1394,16 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/task (the tab "Details": estimates, time spent and sums with the children, "Change the estimates", "Log time" with a sealed note, the newest five logs with "Correct" and "Void"; the full list `/o/:org/t/:task/worklogs`; behind the switch of work management; ADR-906 §9, WM-16b, WM-17; open gap: the web logs only for the signed-in person, not for another as `--user` can)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
+- Action: task-todos
+  - Screen: screens/task (the card "To-dos" of the tab "Details": the hub's count of open to-dos, the first ten with their opened texts, origins and states, "Show all" to the full list `/o/:org/t/:task/todos`;
+    "Add a to-do", "Done" with a pull request and its head, and "Drop" for a writer), screens/github-pull (each task that links the pull request, with the to-dos that pull request left marked);
+    behind the switch `task_todos`; docs/platform/pull-request-records.md; open gap: a person's new to-do needs its text sealed under the workgroup's key first, which the tool does not write yet)
+  - Command: `api GET /v1/tasks/{task}/todos`, `api POST /v1/tasks/{task}/todos/{todo}/done --body -`, `api POST /v1/tasks/{task}/todos/{todo}/drop --body -`
+  - State: done
+- Action: pr-records
+  - Screen: screens/github-pull (the records of the platform of one pull request below its links: the stored decision with its blockers, the reviews of the head with their findings on request, the other records of the head and the earlier heads folded; behind the switch `pull_records`; docs/platform/pull-request-records.md)
+  - Command: `api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`, `api GET /v1/orgs/{org}/records/{record}/findings`
+  - State: done
 - Action: task-dates
   - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
     set or cleared with `PUT /v1/tasks/{task}/fields`, also by moving a bar of the timeline; the web takes the browser's zone, the command `--tz` or the machine's; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
@@ -1792,7 +1802,15 @@ The change that builds each adds its rows, its route mappings and its guide exam
 - Route: `GET /v1/orgs/{org}/pulls/changes`
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
-  - Actions: pr-view
+  - Actions: pr-view, pr-records
+- Route: `GET /v1/orgs/{org}/records/{record}/findings`
+  - Actions: pr-records
+- Route: `GET /v1/tasks/{task}/todos`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/done`
+  - Actions: task-todos
+- Route: `POST /v1/tasks/{task}/todos/{todo}/drop`
+  - Actions: task-todos
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches`

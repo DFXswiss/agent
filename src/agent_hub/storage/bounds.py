@@ -1014,6 +1014,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " a replaced version, instances, images or evidence snapshot is kept in row_history, the moving figures of"
             " capacity and health are not",
         ),
+        "guest_link": (
+            "record",
+            "one per link of a work VM's guest to the hub (ML-06, 20261223113814_guest_link), made once when its"
+            " device started the VM and never deleted (E-66); grows with the work VMs started while the switch"
+            " guest_hub_link is on; its newest health report is kept in the row and replaced by the next; readers load"
+            " one link by its ID, one code by its hash, the recent links of one device or the links it made lately"
+            " (indexes guest_link_enroll, guest_link_seen, guest_link_made)",
+        ),
         "ci_handover": (
             "record",
             "one per CI check a short device handed to a device with room before the ADR-631 addendum of"

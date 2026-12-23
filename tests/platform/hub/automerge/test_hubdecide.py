@@ -254,6 +254,10 @@ def test_a_build_is_finished_only_without_draft_and_with_both_reviews_clean() ->
     for changes in ({"draft": True}, {"review1": "missing"}, {"review2": "defects"}):
         assert not hubdecide.finished_of(built({**BUILT, **changes}))
     assert not hubdecide.finished_of(built({name: value for name, value in BUILT.items() if name != "draft"}))
+    # switch `records_decide`: the comments the build parsed decide nothing; the selection reads the review columns
+    unreviewed = built({**BUILT, "review1": "missing", "review2": "missing"})
+    assert hubdecide.finished_of(unreviewed, records=True)
+    assert not hubdecide.finished_of(built({**BUILT, "draft": True}), records=True)
 
 
 @pytest.mark.parametrize(("per_report", "per_pass", "handed"), [(0, 10, 1), (2, 0, 0)])

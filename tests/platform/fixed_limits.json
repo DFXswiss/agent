@@ -38,6 +38,14 @@
    "QUEUE_MAX": "rate",
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/guestlink/models.py": {
+   "JOBS_MAX": "answer"
+  },
+  "src/agent_hub/guestlink/store.py": {
+   "LINKS_MAX": "page",
+   "LINK_AGE_MAX": "time",
+   "OWN_ASK_MAX_S": "time"
+  },
   "src/agent_hub/movedtarget/jobs.py": {
    "DECIDE_LIMIT": "page"
   },
@@ -135,6 +143,13 @@
   },
   "src/agent_hub/pulls/history.py": {
    "ORGS_MAX": "page"
+  },
+  "src/agent_hub/pulls/page_link.py": {
+   "JUDGED_MAX": "answer",
+   "LIMIT": "page",
+   "PENDING_MAX": "answer",
+   "RETRY_MAX": "retry",
+   "WINDOW_LIMIT": "page"
   },
   "src/agent_hub/supervision/jobs.py": {
    "SWEEP_LIMIT": "page"
@@ -1939,6 +1954,7 @@
    "RUN_OUTPUT_LIMIT": "size",
    "SYNC_LIMIT": "page",
    "max_cpus": "setting",
+   "own_ask_max_s": "time",
    "work_max_cpus": "setting"
   },
   "src/agent_runner/workvm/records.py": {
@@ -2904,6 +2920,9 @@
   "src/agent_hub/coordinator/writes.py": {
    "re.sub('[^a-z0-9_]', '_', code.lower())[:40]": "size"
   },
+  "src/agent_hub/pulls/page_link.py": {
+   "_CODE.sub('_', code.lower())[:40]": "size"
+  },
   "src/agent_runner/ci/placed.py": {
    "hashlib.sha256(key.encode('utf-8') + b'\\x00' + nonce.encode('utf-8')).hexdigest()[:32]": "integer"
   },
@@ -2935,6 +2954,15 @@
   },
   "contracts/api/device-launcher-report.response.json": {
    "/properties/open_orders/maximum": "integer"
+  },
+  "contracts/api/device-guest-links.response.json": {
+   "/properties/links/maxItems": "page",
+   "/properties/own_ask_max_s/maximum": "time"
+  },
+  "contracts/api/guest-health.request.json": {
+   "/properties/jobs_running/maximum": "answer",
+   "/properties/seq/maximum": "integer",
+   "/properties/uptime_s/maximum": "integer"
   },
   "contracts/api/me-step-confirmations.response.json": {
    "/properties/confirmations/maxItems": "page"

@@ -134,6 +134,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/children',
     '/o/:org/t/:task/watchers',
     '/o/:org/t/:task/worklogs',
+    // the full to-do list of a task (pull request records, behind the switch `task_todos`)
+    '/o/:org/t/:task/todos',
     // the navigation of work management (WM-18): the list of topics and the shell of a topic
     '/o/:org/topics',
     '/o/:org/topics/all',

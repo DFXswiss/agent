@@ -166,6 +166,7 @@ COUNTS: dict[str, int] = {
     "approval_keys": 20,
     "watchers": 200,
     "worklogs": 250,
+    "todos": 120,
     "topics": 60,
     "timeline_epics": 150,
     "timeline_links": 100,
@@ -208,6 +209,9 @@ all {n}", and its sub-page `.../keys` all of them; public keys only, written whe
 members (as many as there are), so the detail column shows five and `/o/:org/t/:task/watchers` all.
 `worklogs`: the work logs of the big task (WM-17), every tenth voided, more than one page of the hub's list (200), so
 the detail column shows the newest five and `/o/:org/t/:task/worklogs` all, in more than one page.
+`todos`: the to-dos of the small task (pull request records, behind the switch `task_todos`), a person's each, every
+seventh dropped, more than two pages of the hub's list (50), so the card shows ten and `/o/:org/t/:task/todos` all, in
+more than one page; the small task, whose few events let the browser's bounded walk open every text.
 `timeline_epics`, `timeline_links`: the epics of the first topic with their start and due dates (WM-22), more than the
 timeline shows (ten) and more than one page of its full list `/o/:org/topics/:topic/timeline/all` (100), and the
 `blocks` links between consecutive epics, every fifth one late, so the timeline draws its arrows."""
@@ -634,7 +638,8 @@ class Seeder:
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
-        lap("children, watchers, work logs and topics")
+        self.todos(founder, org, tasks[1], counts["todos"])
+        lap("children, watchers, work logs, topics and to-dos")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -1673,6 +1678,44 @@ class Seeder:
                     for index in range(0, min(links, len(epics) - 1), 5)
                 ],
             )
+
+    def todos(self, founder: Actor, org: Org, task: str, count: int) -> None:
+        """`count` to-dos of `task` written by the founder, every seventh dropped by the founder, the rest open
+        (`todos` of `COUNTS`): rows without content inserted directly like the tasks themselves, with the task's count
+        of open to-dos the hub keeps, and the text of each sealed as the event `task.todo` of its creator (`ref` the
+        to-do), as a browser stores it before it adds the to-do."""
+        start = now() - timedelta(days=1)
+        rows: list[tuple[Any, ...]] = []
+        for index in range(count):
+            at = start + timedelta(minutes=index)
+            dropped = index % 7 == 6
+            rows.append(
+                (
+                    str(uuid7()),
+                    org.id,
+                    org.wg,
+                    task,
+                    index + 1,
+                    founder.id,
+                    at,
+                    "dropped" if dropped else "open",
+                    at,
+                    founder.id if dropped else None,
+                )
+            )
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, created_by, created_at,"
+                " state, state_at, dropped_by) VALUES (%s, %s, %s, %s, %s, 'person', %s, %s, %s, %s, %s)",
+                rows,
+            )
+            open_todos = sum(1 for row in rows if row[7] == "open")
+            cursor.execute("UPDATE hub.task SET open_todos = %s WHERE id = %s", (open_todos, task))
+        events = [
+            org.seal(founder, "task.todo", {"text": f"Volume to-do {row[4]:03d}"}, ref=row[0], task=task)
+            for row in rows
+        ]
+        self.store(founder, events)
 
     def children(self, parent: str, children: Sequence[str]) -> None:
         """`parent` an epic and `children` its stories (work management, WM-08; `children` of `COUNTS`): rows written

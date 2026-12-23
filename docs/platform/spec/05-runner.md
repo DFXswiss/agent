@@ -3334,7 +3334,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
   Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds the further subscriptions alone; metrics,
   `doctor` and `operator_quota` show the token files only.
 - **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (a child's requested model -
-  its own `model_id` or the executor model the hub chose for a subagent of an orchestrator task at any depth whose
+  its own `model_id`, or the base's `review2_model` the hub put in its place, ADR-1882 amendment of 2026-12-23, or
+  the executor model the hub chose for a subagent of an orchestrator task at any depth whose
   request named no model, ADR-1012 §4 -, else the
   task's model, else for a
   child whose parent runs on another device its parent's model (§13, ADR-631 §7), else the owner's `model_id`) if the
@@ -3515,6 +3516,34 @@ Otherwise the runner provisions the direct form:
   Without an order the renewal of the owner's own record never changes the installed owner
   (`model.gateways.owner_target`): the gateway keeps what it holds (ADR-818 §7), and a purge of the organization's
   record withdraws it.
+  The stamp of such a provisioning names the record it was opened from (`model.access.Stamp.record`, the own path
+  and the organization's alike, from the header of that very record, `credentials.cache.opened_header`): another
+  record of the same owner at the same version - a login moved away and another one moved in, or a new login after a
+  deletion, before this device renewed - is a new provisioning, never the one the gateway holds.
+  The cache takes a verified record of another ID in the place of the cached one of the kind, also at a lower version,
+  for the kinds a transfer moves (`credentials.cache.fetch`, `cache.ORG_KINDS`; a missed `404` between them), and the
+  device's reads and writes of one record at the hub run one after the other under one lock (`cache._fetch_lock`), so
+  a late answer never brings the former record back and a purge never deletes a record cached after its read.
+  A change of the holder (another owner, another record or another entry of the organization's pool - also the first
+  program's switch between the own subscription and the pool -, `model.gateways.changes_holder`) whose credential the
+  guest refuses or does not confirm withdraws the access at once (`credential_undelivered`): the former login never
+  stays live; a guest that does not confirm the withdrawal either is never paused - the session fails, its guest stops.
+  Without a stamp in the daemon (after its restart) the holder the session's row keeps decides
+  (`model.gateways._same_holder_kept`): `runner.session.held_holder` (runner migration
+  `20261223180457_session_held_holder`, `model.access.keep_held`), written once a delivery succeeded - the start's or
+  resume's, a renewal, a reprovisioning - and, while the value is empty, also before a delivery; as the pool's entry,
+  or the owner with a further family's record, never a secret; it is empty only when the guest provably holds nothing
+  (`credential_missing`, a taken withdrawal, an explicit refusal of a delivery written before it).
+  A resume whose session a withdrawal ended while the guest created its session (its login deleted meanwhile)
+  delivers nothing: under the session's lock it checks the withdrawal first, stops the new guest session and keeps
+  the cause `model_access_unavailable` (`prompts.resume.Resumer._withdrawn`).
+  While it is empty, a delivery keeps the holder it brings before the attempt (`model.gateways._deliver`), so the
+  guest holds nothing or exactly that holder - also after a lost answer or a stop of the daemon in between; only the
+  guest's explicit refusal (`GuestRefused`) empties it again.
+  A failed delivery of the holder it names, or while it is empty, keeps the session and the next renewal tries again;
+  another holder is withdrawn.
+  An unknown holder (NULL: a session provisioned before this change) is withdrawn as well - a one-time limit of the
+  roll-out, which ends with the next delivery of each session.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
@@ -3880,13 +3909,16 @@ what the runner does: it carries the order out and reports facts.
   decision (the former stand-ins of HOT-31 ended).
   `sessions[].model_required` (optional, default false; anything
   but a boolean fails the step) marks `model_id_pref` as a model a person chose - the session's requested model that
-  its request named, or a person's model of the task (`agent_hub.models.access.REQUIRED_MODEL`): the runner never
+  its request named, or a person's model of the task (`agent_hub.models.access.REQUIRED_MODEL`) - or the base's
+  `review2_model` the hub put in place of a request's preferred Review 2 model (ADR-1882 amendment of 2026-12-23),
+  which a child placed here then runs over its request's `model_id` (`subagents.remote.decided_model`): the runner never
   replaces it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`).
   A role
   model or an executor model the hub chose (ADR-1012 §4) is a preference: named as `model_id_pref` without
   `model_required`, like the owner's default.
   A subagent's own `model_id` is required the same way; the registration
-  names it to the hub (`child_model`).
+  names it to the hub (`child_model`), and the child runs the model the answer's `child_model` names - that one, or the
+  base's `review2_model` the hub put in its place (ADR-1882 amendment of 2026-12-23).
   A subagent that names none runs the task's model - required only when a person
   chose it; in an orchestrator task the executor model, a preference - and the hub decides its access for that model
   and names it
@@ -5081,18 +5113,19 @@ Pipeline for every `request_operation`:
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2)
 - Type: `github.commit`
-  - Steps: uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent_tree}?recursive=1`;
+  - Steps: uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent}?recursive=1`;
     blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`;
     a mode-only change is a change) → dedupe fields include the local tree SHA → after acceptance UTF-8 texts without NUL inline as `content` (up to 2 MiB, ADR-798), `POST /git/blobs` for every other changed file → `POST /git/trees` with `base_tree` (+ deletions) → verify returned tree SHA = local (with inline texts:
     on a difference or a non-retryable refusal the texts as blobs, each content once, and the tree again; then `tree_mismatch`) → `POST /git/commits` (parent as determined);
     a company account's GitHub App (ADR-681 §4) sends only `message` (with the `Co-authored-by` trailers), `tree` and `parents` - no `author`, `committer`, `signature` - so GitHub makes `<slug>[bot]` author and committer and signs it;
     a commit only writes git objects (`contents: write`), also one that changes `.github/workflows/`: `workflows: write` is asked by the push that moves the branch (ADR-681 §2)
+  - The parent's tree is the `sha` of that listing: GitHub's trees API resolves a commit to its root tree (ADR-2032).
 - Type: `github.push`
   - Steps: check fast-forward (`GET /repos/{r}/compare/{head}...{sha}` status `ahead`/`identical`) → `PATCH /repos/{r}/git/refs/heads/{branch}` `force:false` or `POST /git/refs` if missing; the push of a merge commit marks its preparation `pushed` (KOR-48);
     with a company account's GitHub App the pre-check compares the branch's head (or the default branch) with the commit and asks for `workflows: write` only when the push brings a change below `.github/workflows/` (ADR-681 §2)
 - Type: `github.merge_base` (KOR-48, ADR-084 §4)
   - Steps: pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest;
-    `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/commits`, `GET /git/trees?recursive=1`) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest,
+    `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/trees/{commit}?recursive=1` each, ADR-2032) → `merge3.merge_entries` → contents from the head's, then the base's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest,
     ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention`
 - Type: name rule (ADR-657; `github.vendor_names`)
   - Steps: pre-check of every type that sends a text (`text_gate.TEXT_FIELDS`: `github.comment`, `github.create_pull_request`, `github.update_pull_request`, `github.create_issue` and `github.update_issue` through `text_gate.issue_checked`, `github.commit`), after the identity resolution, before the repository check and before anything is written:
@@ -5842,8 +5875,11 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   catalog of every access kind `model_not_allowed` (check H4b, ADR-1882 amendments of 2026-12-21 and 2026-12-22,
   rule E-76); the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
-  starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
-  it (`access_refused` `model_not_served`) and never replaces the model.
+  starts the child on the model the answer names (`child_model`) as a required model: its own check refuses an
+  ordered access whose catalog does not serve it (`access_refused` `model_not_served`) and never replaces the model.
+  The answer's model wins over the request's: the hub may decide another one in its place (the base's model of
+  Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order serves that one; only
+  an answer that names no model (an older hub, a forgotten answer) leaves the requested model to count.
   A child that names no model runs the model
   of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
   a required model (ADR-641 §2), else the model of the binding it takes over from its
@@ -5858,8 +5894,12 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   pre-check for a parent on platform access).
   The operation itself succeeds once the start ran; a child whose start
   failed is `failed` with that reason.
-  A resumed child keeps its requested model as a required model (HOT-31); one
-  without a requested model takes the model of its entry (the task's as a required model, or the model of its
+  A resumed child that requested a model keeps the model its start took as a required model (HOT-31): the start
+  keeps it with the child's first instruction (`subagents.instructions.requested_model`), so a resume, a stalled start
+  set up again and a new order of its gateway never go back to a requested model the hub replaced; a child placed
+  here for a parent on another device takes the required model its entry lists, the hub's decision, over its
+  request's (`remote.decided_model`).
+  One without a requested model takes the model of its entry (the task's as a required model, or the model of its
   binding).
   Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
   operation ID: the child's first instruction); harness adds "You are a subagent session of session <parent> for task
@@ -5969,15 +6009,18 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
   (a turn is closed before its ping, so a daemon that stopped between the two sent none).
   The child's device starts a child listed with `parent_elsewhere` from its listed
-  request: the `model_id` of its request, required (a listed `binding`, also one to that model, is dropped, as a
-  local child with a model of its own takes none, `prompts.resume.requested`; the hub binds the child to its
-  requested model's family with its first order, ADR-818 §11), else the task's model
+  request: for a request that named a `model_id`, the model the hub decided for it, required - towards a hub that
+  decides the model access (`subscriptions.api` 6) the required model its entry lists (`session.requested_model`:
+  the request's, or the one the hub put in its place, ADR-1882 amendment of 2026-12-23), else the request's own
+  (`subagents.remote.decided_model`); a listed `binding`, also one to that model, is dropped, as a
+  local child with a model of its own takes none, `prompts.resume.requested`; the hub binds the child to that
+  model's family with its first order, ADR-818 §11 -, else the task's model
   (its entry's `model_id_pref` with `model_required`), else its parent's binding (ADR-791 §2), which the hub lists as
   its `binding` (the parent's own, else that of the session the parent continues), with the model the parent's device
   reported for the parent as its `model_id_pref` (`agent_hub.sessions.device_state`) - the hub binds a local child
-  to its parent's binding with its first order (ADR-818 §11); it keeps the `model_id`
-  of the request with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
-  no operation row of the request), so the resumed child keeps its requested model and its model family's week counts
+  to its parent's binding with its first order (ADR-818 §11); it keeps the model it started a requesting child on
+  with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
+  no operation row of the request), so the resumed child keeps that model and its model family's week counts
   (HOT-31, ADR-641 §6) as a local child's, and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
   `operation.params` and answered with step `accepted`; an instruction it can never hand over - the hand-over fails for
   good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its

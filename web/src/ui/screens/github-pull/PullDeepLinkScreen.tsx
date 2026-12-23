@@ -12,6 +12,10 @@
 //   (`PullDeepLinkAllScreen`, the shared `FullListPage` with the orders newest and oldest first).
 // - For the release pull request `staging` -> `main` of DFXswiss/agent, the one release action of each workgroup that
 //   links it (`release/ReleaseSection.tsx`, ADR-1821), to a person with a live release grant there only.
+// - Per organization that links it, what the platform's records say of it - the stored decision once served, the
+//   reviews of its head, its tasks with their to-dos, the other records and the earlier heads (`records/
+//   PullRecords.tsx`, docs/platform/pull-request-records.md "The page") - only while the hub has `pull_records` or
+//   `task_todos` on; off, nothing of it is rendered or read.
 // - Per organization that names it, who is responsible and the other tasks that took part (`ResponsibleAnswer`).
 // - A pull request no task of a readable workgroup touched, and one the user has no access to, read the same: nothing
 //   tells them apart, so the page never discloses that an inaccessible workgroup knows it.
@@ -51,6 +55,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
 import { ReleaseSections } from '../../release/ReleaseSection';
+import { PullRecords } from '../../records/PullRecords';
 import type { RowProps } from '../../lists/WindowedList';
 import { PullHead, PullRow } from '../../pulls/PullRow';
 import { ResponsibleAnswer } from '../../pulls/Responsible';
@@ -281,6 +286,8 @@ function Found({
           </div>
         </section>
       )}
+      {/* the records of the pull request and the to-dos of its tasks, behind `pull_records` and `task_todos` */}
+      <PullRecords pull={pull} hits={hits} />
       <MergeSections pull={pull} hits={hits} />
       <CiStartSections pull={pull} hits={hits} />
       <ReleaseSections pull={pull} hits={hits} />

@@ -28,7 +28,8 @@
    came in time. A session that was `suspended` goes back to `suspended` with that answer, so every caller that
    resumes suspended sessions tries it again. The model is the entry's (the task's model as a required model when the
    entry marks it, ADR-641 section 2 - so a resume runs a changed task model with `--model`), for a session the hub
-   does not list its recorded model; a child that asked for a model at its start keeps it as a required model
+   does not list its recorded model; a child that asked for a model at its start keeps the model its start took - the
+   one the hub decided for it, also in place of the requested one (`child_model`) - as a required model
    (`Desired.model_required`); the transcript it keeps never moves to an access outside the permitted provider
    families once its task has read production logs (ADR-775 section 3 as amended on 2026-12-23): the hub orders none,
    and the runner's check refuses an order of DFX access for such a task (`model.ordered`, `logs_read`);
@@ -126,6 +127,10 @@ RESTART_LINE = (
 )
 
 
+class Withdrawn(Exception):
+    """A withdrawal ended the session while its resume created the guest session (`Resumer._withdrawn`)."""
+
+
 def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
     """The raw entry of the session in the last desired state, None when it is not listed (`lifetime.entry`)."""
     return lifetime.entry(env.desired, session_id)
@@ -172,7 +177,9 @@ def _named_cpus(env: SessionEnv, session: LocalSession) -> int | None:
 
 
 def requested(desired: Desired, model: str) -> Desired:
-    """The child with the model its `subagent.request` named as a required model (HOT-31). The binding the hub lists
+    """The child of a `subagent.request` that named a `model_id` with `model`, the model the hub decided for it, as a
+    required model (HOT-31): the request's own, or the base's model of Review 2 the hub put in its place (ADR-1882
+    amendment of 2026-12-23; `child_model`, `subagents.remote.decided_model`). The binding the hub lists
     is dropped, also one to that very model: a child with a model of its own never takes its parent's binding (ADR-791
     section 2; the hub decides its access for that model and binds it to that model's family with its first order,
     `agent_hub.models.access.BOUND_FAMILY`, ADR-818 section 11). Its own binding stored on this device
@@ -181,10 +188,14 @@ def requested(desired: Desired, model: str) -> Desired:
 
 
 async def child_model(env: SessionEnv, desired: Desired) -> Desired:
-    """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
-    model, for a child whose parent runs on another device its parent's model, or the owner's default, never the
-    child's own; HOT-31, ADR-641 section 2) - at its resume and when a stalled start is set up again
-    (`startguard.reconcile`). One that asked for none keeps what `desired_of` found: the task's model as a required
+    """A child that asked for a model at its start keeps the model its start took as a required model - at its
+    resume, when a stalled start is set up again (`startguard.reconcile`) and when its gateway takes a new order
+    (`model.gateways`). That is the model the hub decided for it, kept with its first instruction
+    (`instructions.requested_model`): the request's own, or the one the hub put in its place (the base's model of
+    Review 2, ADR-1882 amendment of 2026-12-23), never the request's when the hub decided another; for a child started
+    before the start kept it, its request's `model_id` (an older hub's entry named the task's model, its parent's or the
+    owner's default, never the child's own; HOT-31, ADR-641 section 2). One that asked for none keeps what `desired_of`
+    found: the task's model as a required
     model (ADR-641 section 2), else its parent's model for a child whose parent runs on another device (ADR-631 section
     7), or the owner's default - and the binding the hub lists, for such a child its parent's (ADR-791 section 2;
     `requested` drops it for a child with a model of its own)."""
@@ -319,6 +330,12 @@ class Resumer:
             if isinstance(placed, Exception):
                 raise placed
             await self._resume(session, desired, placed, amend, made)
+        except Withdrawn:
+            # the withdrawal failed the session with its cause (`model_access_unavailable`) and stopped its guest; that
+            # cause is never overwritten
+            env.line(f"resume_withdrawn session_id={sid}")
+            self.attempts.pop(sid, None)
+            return ENDED
         except (StartFailed, OrderPending) as exc:
             return await self._not_resumed(session, exc)
         except PoolTimeout:
@@ -425,11 +442,29 @@ class Resumer:
                 )
             made.append(row.id)
             reported = await self._create(guest, session, request)
-            fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
-            async with env.transaction() as conn:
-                await records.update(conn, session.id, **fields)
-            await self.starter._provision(guest, session.id, credential, reported)
+            # the check and the delivery under the session's lock (`Provisions.lock`, the lock of `gateways._withdraw`):
+            # a withdrawal that ended the session while `_create` ran (its login deleted, `gateways.on_purge`) is seen
+            # here, and none can end it between the check and the delivery
+            async with access.provisions(env.context).lock(session.id):
+                if await self._withdrawn(session.id):
+                    # nothing is delivered: the new guest session is stopped, and the cause the withdrawal set stays
+                    with contextlib.suppress(Exception):
+                        await stop_guest(env, session.id, row.id)
+                    raise Withdrawn
+                fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
+                async with env.transaction() as conn:
+                    await records.update(conn, session.id, **fields)
+                await self.starter._provision(guest, session.id, credential, reported)
         await env.vms.touch(row.id)
+
+    async def _withdrawn(self, session_id: str) -> bool:
+        """A withdrawal ended the session while its resume created the guest session (`gateways._withdraw`: the
+        session's mark in `Provisions.withdrawn`, or its state no longer `resuming`)."""
+        if session_id in access.provisions(self.env.context).withdrawn:
+            return True
+        async with self.env.transaction() as conn:
+            current = await records.get(conn, session_id)
+        return current is None or current.state != "resuming"
 
     @staticmethod
     async def _create(guest: Any, session: LocalSession, request: Mapping[str, Any]) -> str | None:

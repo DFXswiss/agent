@@ -530,6 +530,7 @@
       "CALL_MARGIN": "transport",
       "CRYPT_TIMEOUT": "physics",
       "GUEST_MARGIN": "transport",
+      "LINK_PHASE_SECONDS": "transport",
       "QUEUE_POLL": "transport",
       "READY_POLL_S": "transport",
       "SYNC_TIMEOUT": "transport",
