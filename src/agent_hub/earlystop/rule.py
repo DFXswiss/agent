@@ -44,7 +44,9 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   to", "kannst/könntest/würdest/magst du", a tag question after an imperative (tags: ok, okay, alright, please, bitte,
   ja), a work clause after "then/dann/danach/anschliessend", and a German verb in the second person with "du" or "ihr".
   That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`)
-  and no verb that asks for an answer. A request
+  and no verb that asks for an answer. A request form counts as work when any of its coordinated verbs asks for work;
+  in German, where the verb comes last, a request with a verb that asks for an answer followed by "und" or "sowie"
+  counts as work even when the coordinated part asks for an answer as well. A request
   for work worded as another kind of question (for example in the third person or the passive: "Is someone going to
   fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued -
   this is the one place where the rule leans to answer-only, because every question would otherwise count as work.
@@ -203,6 +205,10 @@ _DE_AUXILIARY = (
 """German verbs in the second person that ask nothing to be done: auxiliaries, modals and verbs of perception, opinion
 or need ("hast du ...?", "weisst du ...?" - casefolded "weißt" -, "siehst du ...?", "meinst du ...?", "brauchst du
 ...?")."""
+_DE_ALONE = r"(?![^.;!?]{0,200}?\b(?:und|sowie)\b)"
+"""After a German verb that asks for an answer: no "und" / "sowie" follows it in its sentence. German puts the verb
+last, so a coordinated part after it ("... erklären und den Test reparieren?") may ask for work; such a request counts
+as work, also when the coordinated part asks for an answer too (the cheap direction)."""
 _FILLER = (
     r"(?:(?:please|just|also|now|then|first|maybe|mind|be\sable\sto|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst"
     r"|erst|mal|kurz|und|aber|sowie|danach)\s){0,3}"
@@ -235,10 +241,13 @@ _WORK_CLAUSE = (
     f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
     r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)(?:\s|\?)"
     f"(?!{_FILLER}{_ANSWER})"
+    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)\b[^.;!?]{0,200}?\b(?:and|plus|also)\s"
+    f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
     r"|\b(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\b"
-    f"(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER})"
+    f"(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER}{_DE_ALONE})"
     r"|(?:^|[.;:!?,]\s)(?:bitte\s)?"
-    f"(?!{_DE_AUXILIARY}|{_DE_ANSWER})\\w+(?:st\\sdu|t\\sihr)\\b(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER})"
+    f"(?!{_DE_AUXILIARY}|{_DE_ANSWER}{_DE_ALONE})\\w+(?:st\\sdu|t\\sihr)\\b"
+    f"(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER}{_DE_ALONE})"
     r")"
 )
 """A clause of the instruction that asks for work, decided the strict way:
@@ -251,10 +260,13 @@ _WORK_CLAUSE = (
 - a request "can / could / would / will you ..." or "do you mind ..." whose verb does not ask for an answer
   (`_ANSWER`: "could you explain ...?" is none, "could you look into ...?", "would you be able to fix ...?" and the tag
   "..., would you?" are one), or "kannst / könntest / würdest / magst du ...", "könnt ihr ..." without a verb that
-  asks for an answer in its sentence (`_DE_ANSWER`);
+  asks for an answer in its sentence (`_DE_ANSWER`) that no "und" / "sowie" follows (`_DE_ALONE`);
+- in such an English request, a clause after "and" / "plus" / "also" whose opening word is none of `_NOT_WORK` ("can
+  you explain the bug and fix it?"): a request form counts as work when any of its coordinated verbs asks for work;
 - a German question that opens with a verb in the second person with "du" or "ihr" ("behebst du ...?", "übernimmst du
   das?") that is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`) and no verb that asks
-  for an answer (`_DE_ANSWER`: "erklärst du ...?", "schaust du, ob ...?"), without such a verb later in its sentence.
+  for an answer (`_DE_ANSWER`: "erklärst du ...?", "schaust du, ob ...?"), without such a verb later in its sentence -
+  each answer verb counting only when no "und" / "sowie" follows it (`_DE_ALONE`).
 
 A sentence whose question mark only closes a tag (`_TAG`: "fix the login bug, ok?") is no question: its clauses count
 as usual. Any other question sentence asks for no work ("has the deploy finished?", "which is better, postgres or

@@ -24,6 +24,8 @@ The pattern is the moved-target check of ADR-1316 P9b (`contracts/changes/ADR-13
   The recognised answer-only classes are (1) a question sentence that is no request for work, (2) a request whose verb asks for an answer, (3) a stop that ends its clause, (4) only/just with answer, explain, plan, review or read, (5) a plan request, (6) a ban of all change or work; everything else is work.
   A question sentence counts as a request for work only in the listed request forms: "can/could/would/will you", "would you mind / do you mind / would you be able to", "kannst/könntest/würdest/magst du", a tag question after an imperative (tags: ok, okay, alright, please, bitte, ja), a work clause after "then/dann/danach/anschliessend", and a German verb in the second person with "du" or "ihr".
   That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`) and no verb that asks for an answer.
+  A request form counts as work when any of its coordinated verbs asks for work.
+  In German, where the verb comes last, a request with a verb that asks for an answer followed by "und" or "sowie" counts as work even when the coordinated part asks for an answer as well.
   A request for work worded as another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
   This is the one place where the rule leans to answer-only, because every question would otherwise count as work.
   Outside a question, a clause asks for work unless its opening word is known to ask for none.

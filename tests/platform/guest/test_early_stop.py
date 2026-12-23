@@ -364,6 +364,16 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Looks good, right?", True),
         ("Fix it, ok?", False),
         ("Mach das, ja?", False),
+        # Review 1 at e8e3178: a request form counts as work when any of its coordinated verbs asks for work; in German,
+        # where the verb comes last, an answer verb followed by "und" counts as work in any case (the cheap direction)
+        ("Can you explain the bug and fix it?", False),
+        ("Could you tell me what fails and fix it?", False),
+        ("Kannst du mir den Fehler erklären und den Test reparieren?", False),
+        ("Kannst du prüfen, ob der Build grün ist, und den Fehler beheben?", False),
+        ("Erklärst du mir den Fehler und behebst ihn?", False),
+        ("Kannst du mir erklären, warum der Build fehlschlägt und was zu tun ist?", False),
+        ("Can you tell me why it fails and what to do?", True),
+        ("Could you explain the bug?", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
