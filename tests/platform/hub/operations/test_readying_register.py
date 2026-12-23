@@ -282,6 +282,22 @@ def test_a_runner_below_gate_work_is_refused_runner_outdated(
     assert not runner_version.below(GATE_WORK_MINIMUM - 1)  # version 6 still meets the minimum of VM work
 
 
+def test_a_local_rejection_is_not_decided_by_h3e(ops: Ops, facts: Any) -> None:
+    """A registration the runner rejected itself (`local_check` `rejected`) names no target, so H3e decides nothing
+    (`register._ready_decision`): also from a runner below `GATE_WORK_MINIMUM` it keeps the runner's own code, never
+    `runner_outdated`, and the hub records no Ready."""
+    announce(ops, "code.runner_outdated")
+    running(ops, GATE_WORK_MINIMUM - 1)
+    task, session = ops.session()
+    link(ops, task, session)
+    seed(ops, task, session)
+    body = ops.request(session, TYPE, local_check="rejected", error_code="rights_denied")
+    assert "ready_target" not in body
+    assert ops.register(body).json() == {"state": "rejected", "error_code": "rights_denied"}
+    assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", "rights_denied")
+    assert intents(ops) == []
+
+
 @pytest.mark.parametrize("version", [GATE_WORK_MINIMUM, 11])
 def test_a_runner_from_gate_work_without_the_feature_registers_as_before(ops: Ops, facts: Any, version: int) -> None:
     """A runner of version 7 to 16 announces no `ready.hub` and names no `ready_target`; its own Ready rule takes the
