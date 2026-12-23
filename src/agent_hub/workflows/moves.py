@@ -29,6 +29,22 @@ the move's list; at most `PROBES_MAX` such statuses per step. A move whose list 
 idempotent - a task that holds its final status is no task of the list - and a step rolled back by a crash is done
 again by the next pass.
 
+**The pages before the locks** (`warm`). Before its transaction a step reads, without any lock, the pages its update and
+its append will touch: the next tasks' rows and the places of their audit rows in the audit's indexes by task. Under
+its locks it then finds them in the shared buffers; it decides nothing by that read and reads everything again.
+
+**Why the audit append stays in the step's transaction.** The rows of a step's tasks and their audit rows commit
+together, under the task rows' locks and the organization's lock: so every moved task has exactly one audit row (a
+crash rolls back both), and its row comes in the chain before the row of any later change of the task (a person's
+change waits for the task's row lock until the step commits). An append in a transaction after the step's would need
+a record of the rows still to append (a crash between the two must not lose them) and would let a person's change of
+the task commit its audit row first - the chain would tell the task's changes in the wrong order. Releasing the
+organization's lock before the append (a lock held for the session) would let a change of the configuration commit
+before the step's tasks are visible to it, and its probes would miss them (a task in a status archived meanwhile
+without a move that names it). So the append stays; the global audit lock is taken once for the step's 5 rows (one
+read of the chain's head, one insert), which is shorter than five appends, and the pages it reads are read before
+the locks (`warm`).
+
 **Readers while a move runs.** A task of a topic whose move runs may still hold a status that went: an archived one,
 which the workflow's read answers with `archived_at`, or one of the topic's earlier workflow. Its category never changes
 (the row is valid at every moment), a status change and the moves a task may take start from its final status
@@ -422,6 +438,53 @@ def announce(connection: Connection, moved_tasks: Moved, effects: Effects) -> No
         effects.org_frame(org, "task", framed.get(task) or {})
 
 
+WARM_SQL = (
+    # the next tasks' rows, which their update rewrites
+    "SELECT max(t.status_at) FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[])",
+    # the place of each task's newest audit row in every index of the audit by task, where the append writes its new
+    # entry: audit_task, audit_org_target, audit_org_target_newest and audit_org_target_action_newest
+    "SELECT (SELECT a.seq FROM hub.audit a WHERE a.task_id = x ORDER BY a.seq DESC LIMIT 1)"
+    " FROM unnest(%(tasks)s::uuid[]) x",
+    "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = x::text"
+    " ORDER BY a.target_id, a.seq DESC LIMIT 1) FROM unnest(%(tasks)s::uuid[]) x",
+    "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = x::text AND a.seq > 0"
+    " ORDER BY - a.seq LIMIT 1) FROM unnest(%(tasks)s::uuid[]) x",
+    "SELECT (SELECT a.seq FROM hub.audit a WHERE a.org_id = %(org)s AND a.target_id = x::text"
+    " AND a.action = 'task.fields' ORDER BY - a.seq LIMIT 1) FROM unnest(%(tasks)s::uuid[]) x",
+)
+"""The reads of `warm`, each over the at most `BATCH` next tasks of a step."""
+
+
+def warm(connection: Connection, move: Move) -> list[UUID]:
+    """Read the pages the next step of `move` will touch, before it takes any lock (ADR-1191 section 3): the next
+    tasks of the move's first status above its cursor (as `step` will find them unless a change or a person comes
+    first), their rows and the places of their audit rows in the audit's indexes by task. The step's update and its
+    audit append then find them in the shared buffers instead of reading them from the disk while it holds the
+    organization's lock of the configuration and the audit lock, which a request waits for: an append that read 4 pages
+    from the disk held both 108 ms at 100,000 tasks (inventory V-PR2190). A plain read in a transaction of its own,
+    which waits for no lock and decides nothing - the step reads everything again under its locks. The tasks it read
+    (none when the move has none left above its cursor)."""
+    found = connection.execute(
+        "SELECT statuses[1], cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s AND state = 'running'",
+        (move.topic_id,),
+    ).fetchone()
+    if found is None or found[0] is None:
+        return []
+    first = cast(UUID, found[0])
+    after = cast(UUID, found[2]) if found[1] == first else FIRST_ID
+    tasks = [
+        cast(UUID, row[0])
+        for row in connection.execute(
+            "SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s AND id > %s ORDER BY id LIMIT %s",
+            (move.topic_id, first, after, BATCH),
+        ).fetchall()
+    ]
+    if tasks:
+        for query in WARM_SQL:
+            connection.execute(query, {"tasks": tasks, "org": move.org_id}).fetchall()
+    return tasks
+
+
 def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) -> int | None:
     """One step of `move` (module docstring): the number of tasks it moved, 0 when it only found statuses without a
     task, None when the move ended (or another pass ended it meanwhile, or it is not due any more). Everything it acts
@@ -554,10 +617,16 @@ def busy(connection: Connection, move: Move, now: datetime) -> None:
 
 
 def _one_step(context: Any, move: Move) -> int:
-    """One step of `move` in a transaction of its own, its frames after the commit; a step that found a row locked too
-    long gives the move back for later (`busy`), any other failed step is counted against its move (`failed`). The tasks
-    it moved."""
+    """One step of `move` in a transaction of its own, the pages it will touch read before (`warm`) and its frames after
+    the commit; a step that found a row locked too long gives the move back for later (`busy`), any other failed step is
+    counted against its move (`failed`). The tasks it moved."""
     moved_tasks: Moved = []
+    try:
+        with context.pool.connection() as connection:
+            warm(connection, move)
+    except Exception as error:
+        # a read that decides nothing: the step goes on and reads the pages itself
+        LOG.warning("workflows.moves: the pages of a step could not be read ahead: %s", type(error).__name__)
     try:
         with transaction(context.pool) as connection:
             count = step(connection, move, context.clock(), moved_tasks)

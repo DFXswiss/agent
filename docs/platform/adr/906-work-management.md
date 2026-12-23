@@ -337,6 +337,14 @@ the contract changes `contracts/changes/WM-02.md`).
      it moved of that status, so no step and no read walks the index entries of the tasks moved before), moves them to
      their final status with one append of their audit rows, commits, then reads their frames outside every lock, and
      pauses; a status without a task leaves the list, an empty list ends the move `done`.
+     Before its transaction a step reads, without a lock, the pages its update and append will touch (the next tasks'
+     rows and the places of their audit rows in the audit's indexes by task, `moves.warm`), so the time it holds the
+     organization's lock and the audit lock is not spent reading the disk.
+     The audit append stays in the step's transaction: only so every moved task has exactly one audit row after a
+     crash and its row comes in the chain before the row of a later change of the task (a person's change waits for the
+     task's row lock until the step commits); an append in a later transaction would need a record of the rows still to
+     append and would let such a change commit its row first, and releasing the organization's lock before the append
+     would let a change of the configuration miss the step's tasks.
      The global scan of the job before (every task of every topic) is gone: the job reads only the recorded moves.
      A change the previous hub code makes during a rolling deploy writes no move; the database records it itself (the
      triggers `topic_workflow_move` and `workflow_status_move` of migration `20261223082311_topic_move`, which skip a
