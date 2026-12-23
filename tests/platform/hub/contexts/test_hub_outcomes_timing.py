@@ -9,13 +9,13 @@ repository read by a reader that is `ok` (`JOIN`), so every link of an open task
 of those pull requests are merged and a third closed on GitHub, and a sixth of the links have an outcome booked
 (`ENDS`, beside the outcomes the seed's links carry), so every kind is written.
 
-Five passes are measured, each window by window as `hub_outcomes.walk` runs them (its key read, its row read, its write
-and its commit): the first, which inserts a row for every covered link; a second without a change, which writes every
-row again for its `compared_at`; a third after every merged pull request was reopened; a fourth with
-`plan_cache_mode = force_generic_plan` (a setting of that test connection alone; psycopg prepares a statement on the
-server from its sixth execution, so the later windows run generic plans); and a fifth after every task of the
-workgroup closed, in which every covered link is compared once more and leaves coverage. Marked `timing`: CI runs it
-without coverage tracing (CONTRIBUTING, "Tests marked `timing`").
+Five passes are measured, each window by window as `hub_outcomes.walk` runs them (its key read, its row read, its write,
+the record of the complete cycle in its last window and its commit): the first, which inserts a row for every covered
+link; a second without a change, which writes nothing; a third after every merged pull request was reopened; a fourth,
+after the ends of `ENDS` again, with `plan_cache_mode = force_generic_plan` (a setting of that test connection alone;
+psycopg prepares a statement on the server from its sixth execution, so the later windows run generic plans); and a
+fifth after every task of the workgroup closed, in which every covered link is compared once more and leaves coverage.
+Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`").
 """
 
 from __future__ import annotations
@@ -67,8 +67,8 @@ def _run(statements: str, owner: psycopg.Connection[Any], values: dict[str, Any]
 
 def _pass(migrated_db: HubDatabase, now: Any, *, generic: bool, took: dict[str, list[float]]) -> Counter[str]:
     """One pass as `hub_outcomes.walk` runs it, each window in its own transaction on a connection of the hub's writer
-    role; the milliseconds of every statement and whole transaction go to `took`; the kinds compared and the links
-    that left coverage (`left`) are returned."""
+    role; the milliseconds of every statement and whole transaction go to `took`; the kinds compared, the rows written
+    (`written`) and the links that left coverage (`left`) are returned."""
     counts: Counter[str] = Counter()
     cursor = hub_outcomes.START
     with migrated_db.connect(migrated_db.writer_role) as connection:
@@ -82,17 +82,22 @@ def _pass(migrated_db: HubDatabase, now: Any, *, generic: bool, took: dict[str, 
                 read_keys = time.perf_counter()
                 seen = hub_outcomes.window_rows(connection, keys)
                 read_rows = time.perf_counter()
-                rows = [row for row in (hub_outcomes.decide(item, now) for item in seen) if row is not None]
+                decisions = [hub_outcomes.decide(item, now) for item in seen]
+                rows = [decision.row for decision in decisions if decision.row is not None]
                 decided = time.perf_counter()
                 hub_outcomes.record(connection, rows, now)
                 wrote = time.perf_counter()
+                if len(keys) < hub_outcomes.PAGE:
+                    connection.execute(hub_outcomes._CYCLE, (hub_outcomes.JOB, now, now))
+                    took["cycle"].append((time.perf_counter() - wrote) * 1000)
             done = time.perf_counter()
             took["keys"].append((read_keys - began) * 1000)
             took["rows"].append((read_rows - read_keys) * 1000)
             if rows:
                 took["write"].append((wrote - decided) * 1000)
             took["transaction"].append((done - began) * 1000)
-            counts.update(row.kind for row in rows if row.left_reason != hub_outcomes.READER)
+            counts.update(decision.kind for decision in decisions if decision.kind is not None)
+            counts["written"] += len(rows)
             counts["left"] += sum(not row.covered for row in rows)
             if len(keys) < hub_outcomes.PAGE:
                 break
@@ -117,7 +122,7 @@ def test_every_statement_of_a_compare_pass_stays_below_100_ms(
     over: dict[str, list[float]] = {}
 
     def measured(name: str, step: Callable[[dict[str, list[float]]], Counter[str]]) -> Counter[str]:
-        took: dict[str, list[float]] = {"keys": [], "rows": [], "write": [], "transaction": []}
+        took: dict[str, list[float]] = {"keys": [], "rows": [], "write": [], "cycle": [], "transaction": []}
         counts = step(took)
         for part, found in took.items():
             figures = sorted(found, reverse=True)
@@ -136,13 +141,20 @@ def test_every_statement_of_a_compare_pass_stays_below_100_ms(
     first = run("first pass")
     # every covered link is compared, and each kind is written
     assert sum(first[kind] for kind in hub_outcomes.KINDS) >= 5000, (watched, first)
-    assert set(first) - {"left"} == set(hub_outcomes.KINDS), first
-    assert run("unchanged pass") == first
+    assert set(first) - {"left", "written"} == set(hub_outcomes.KINDS), first
+    assert first["written"] == sum(first[kind] for kind in hub_outcomes.KINDS)
+    again = run("unchanged pass")
+    assert (again["written"], again - Counter(written=first["written"])) == (
+        0,
+        first - Counter(written=first["written"]),
+    )
     owner.execute(REOPEN, values)
     owner.execute("ANALYZE hub.core_pull")
     third = run("pass after reopens")
     assert third["booked_ended"] > 0, third
-    run("generic plan", generic=True)
+    _run(ENDS, owner, values)
+    fourth = run("generic plan", generic=True)
+    assert fourth["written"] > 0, fourth
     owner.execute(CLOSE, values)
     owner.execute("ANALYZE hub.task")
     fifth = run("pass after the tasks closed")

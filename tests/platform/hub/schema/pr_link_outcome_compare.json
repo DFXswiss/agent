@@ -15,8 +15,7 @@
     ["hub_changed_at", "timestamp with time zone"],
     ["hub_since", "timestamp with time zone"],
     ["kind_since", "timestamp with time zone"],
-    ["changed_at", "timestamp with time zone"],
-    ["compared_at", "timestamp with time zone"]
+    ["changed_at", "timestamp with time zone"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
@@ -28,7 +27,7 @@
       "one row per link, removed with it (cascade; the history trigger keeps it, F-PR2178)"
     ],
     "writer": [
-      "written for every link a pass compares and once when it leaves coverage; never deleted by the hub (E-66, F-PR2178)"
+      "written only when its comparison changes or the link leaves or returns; never deleted by the hub (E-66, F-PR2178)"
     ]
   }
 }

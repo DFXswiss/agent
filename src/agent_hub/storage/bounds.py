@@ -576,6 +576,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_outcome_compare": ("entity", "at most one per pull-request link (cascade, ADR-1316 P8)"),
+        "pr_link_outcome_compare_cycle": ("latest", "one row: the newest complete cycle of the outcome comparison"),
         "pr_link_outcome_compare_day": (
             "record",
             "the changes of the outcome comparison's kinds per UTC day and kind, at most five rows a day (ADR-1316 P8)",

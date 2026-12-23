@@ -34,30 +34,34 @@ outside these conditions is not compared: there is no device fallback and no rea
 Kinds that stay for good: `time` for a link no device reports (`agent_hub.contexts.watch.HUB_OUTCOME`), which the watch
 books at its own time of the read; `hub_ahead` for a link whose task was closed before its end was booked (no device
 reports a closed task's links); `booked_ended` for a pull request reopened after its task closed; and the last kind of
-a link that left coverage with `reader` (below).
+a link that left coverage with `reader` (below) while the reader does not serve its state again.
 
 **Leaving coverage** (`decide`): a link that was covered in the pass before and is not now is written once more - after
 a last comparison (`left_reason` `closed`) when its task closed and the reader's row is still served, which is the
 usual end: the report that books the outcome closes the task in the same transaction, so the final kind (`same`,
 `time`, `differs`) is compared and counted; else (`reader`: the reader's state is no longer served) with its last
-values. `compared_at` is the newest pass that compared the link. A link that becomes covered again is compared as
-before. A link removed with its `hub.pr_link` row is removed with it (`ON DELETE CASCADE`); the history trigger keeps
-the row (E-66).
+values. A link that left with `reader` gets that last comparison in the first pass that finds the reader serving its
+state again while the link is not open; one that is open then is covered and compared as before. A link removed with
+its `hub.pr_link` row is removed with it (`ON DELETE CASCADE`); the history trigger keeps the row (E-66).
 
-**Kept** (`record`, `hub.pr_link_outcome_compare`): one row per link the job ever covered, written for every link it
-compares and once when the link leaves coverage. `hub_since` and `hub_changed_at` (the reader row's `changed_at` then)
-stay while the hub's outcome and its time stay the same, `kind_since` while the kind stays, `changed_at` while nothing
-of the comparison changed; with `booked_seen_at` (`hub.pr_link.outcome_seen_at`) they give the hub's lead over the
-booking. **Counted** (`hub.pr_link_outcome_compare_day`): per UTC day and kind, every time a link's kind became that
-kind (a new row or a change of its kind), in the same statement; an update only adds.
+**Kept** (`record`, `hub.pr_link_outcome_compare`): one row per link the job ever covered, written only when a value of
+its comparison changes, the link leaves coverage or returns to it (`changed_at`). `hub_since` and `hub_changed_at` (the
+reader row's `changed_at` then) stay while the hub's outcome and its time stay the same, `kind_since` while the kind
+stays; with `booked_seen_at` (`hub.pr_link.outcome_seen_at`) they give the hub's lead over the booking. **Counted**
+(`hub.pr_link_outcome_compare_day`): per UTC day and kind, every time a link's kind became that kind (a new row or a
+change of its kind), in the same statement; an update only adds. **Fresh** (`hub.pr_link_outcome_compare_cycle`, one
+row): the newest complete cycle of passes over every watch row, from the pass that began at the first watch row
+(`started_at`) to the one that reached the last (`completed_at`); a covered row was compared within that cycle, and its
+values held then unless `changed_at` is newer.
 
 **Bounded** (ADR-1191): a pass walks the watch rows by their primary key in windows of `PAGE`, each window a read of its
 keys (`_KEYS`, the one ordered read), a read of their rows (`_ROWS`, index probes per key) and at most one write
-(`_RECORD`) in a transaction of its own; at most `MAX_PAGES` windows per pass, the next pass going on where the last one
-stopped (`CURSORS`, per hub process; after the last watch row it starts over). It takes no row lock a request waits for.
-Only one hub process walks at a time: a pass takes a session advisory lock with a try (`LOCK_KEY`) and, when another
-process holds it, ends at once without a write. Each pass logs the watch rows walked, the links compared, those that
-left coverage, whether it was cut, and the kinds of the links it compared.
+(`_RECORD`, and `_CYCLE` in the window that reaches the last watch row) in a transaction of its own; at most `MAX_PAGES`
+windows per pass, the next pass going on where the last one stopped (`CURSORS`, per hub process; after the last watch
+row it starts over). It takes no row lock a request waits for. Only one hub process walks at a time: a pass takes a
+session advisory lock with a try (`LOCK_KEY`) and, when another process holds it, ends at once without a write. Each
+pass logs the watch rows walked, the links compared, the rows written, those that left coverage, whether it was cut,
+and the kinds of the links it compared.
 """
 
 from __future__ import annotations
@@ -93,8 +97,11 @@ CLOSED, READER = "closed", "reader"
 Key = tuple[UUID, int, str]
 START: Key = (UUID(int=0), -(2**31), "")
 """The cursor before the first watch row: no row has a smaller primary key (`epoch` is an `integer`)."""
-CURSORS: dict[int, Key] = {}
-"""Where the next pass of a hub process goes on, by its pool (module docstring, "Bounded")."""
+CURSORS: dict[int, tuple[Key, datetime]] = {}
+"""Where the next pass of a hub process goes on, by its pool, and when its cycle began (module docstring, "Bounded" and
+"Fresh")."""
+JOB = "contexts.pr_outcomes_compare"
+"""The job's name: its log line and its row of `hub.pr_link_outcome_compare_cycle`."""
 Outcome = tuple[str | None, datetime | None]
 """An outcome and its time: `(None, None)` while open."""
 
@@ -107,7 +114,7 @@ _ROWS = (
     f"SELECT w.wg_id, w.epoch, w.tag, {WATCHING_TASK}, {WATCHED_OPEN}, cp.state, cp.merged_at, cp.closed_at,"
     " cp.changed_at, l.outcome, l.outcome_at, l.outcome_seen_at, c.task_id, c.kind, c.covered, c.left_reason,"
     " c.hub_outcome, c.hub_at, c.booked_outcome, c.booked_at, c.booked_seen_at, c.hub_changed_at, c.hub_since,"
-    " c.kind_since, c.changed_at, c.compared_at"
+    " c.kind_since, c.changed_at"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) AS k(wg_id, epoch, tag)"
     " JOIN hub.pr_link_watch w ON w.wg_id = k.wg_id AND w.epoch = k.epoch AND w.tag = k.tag"
     " JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag AND l.session_id IS NOT NULL"
@@ -119,22 +126,21 @@ watched for an open task, the reader's row when it is served (`cp.state` NULL ot
 link's kept comparison (`c.covered` NULL without one)."""
 _COLUMNS = (
     "wg_id, epoch, tag, task_id, kind, covered, left_reason, hub_outcome, hub_at, booked_outcome, booked_at,"
-    " booked_seen_at, hub_changed_at, hub_since, kind_since, changed_at, compared_at"
+    " booked_seen_at, hub_changed_at, hub_since, kind_since, changed_at"
 )
 _RECORD = (
     "WITH k AS (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(tasks)s::uuid[],"
     " %(kinds)s::text[], %(covered)s::boolean[], %(lefts)s::text[], %(hub_outcomes)s::text[],"
     " %(hub_ats)s::timestamptz[], %(booked_outcomes)s::text[], %(booked_ats)s::timestamptz[],"
     " %(booked_seens)s::timestamptz[], %(hub_changeds)s::timestamptz[], %(hub_sinces)s::timestamptz[],"
-    " %(kind_sinces)s::timestamptz[], %(changeds)s::timestamptz[], %(compareds)s::timestamptz[],"
-    f" %(counted)s::boolean[]) AS k({_COLUMNS}, counted)),"
+    " %(kind_sinces)s::timestamptz[], %(changeds)s::timestamptz[], %(counted)s::boolean[])"
+    f" AS k({_COLUMNS}, counted)),"
     f" kept AS (INSERT INTO hub.pr_link_outcome_compare AS c ({_COLUMNS}) SELECT {_COLUMNS} FROM k"
     " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET task_id = EXCLUDED.task_id, kind = EXCLUDED.kind,"
     " covered = EXCLUDED.covered, left_reason = EXCLUDED.left_reason, hub_outcome = EXCLUDED.hub_outcome,"
     " hub_at = EXCLUDED.hub_at, booked_outcome = EXCLUDED.booked_outcome, booked_at = EXCLUDED.booked_at,"
     " booked_seen_at = EXCLUDED.booked_seen_at, hub_changed_at = EXCLUDED.hub_changed_at,"
-    " hub_since = EXCLUDED.hub_since, kind_since = EXCLUDED.kind_since, changed_at = EXCLUDED.changed_at,"
-    " compared_at = EXCLUDED.compared_at),"
+    " hub_since = EXCLUDED.hub_since, kind_since = EXCLUDED.kind_since, changed_at = EXCLUDED.changed_at),"
     " counted AS (INSERT INTO hub.pr_link_outcome_compare_day AS d (day, kind, changes)"
     " SELECT %(day)s, kind, count(*) FROM k WHERE counted GROUP BY kind"
     " ON CONFLICT (day, kind) DO UPDATE SET changes = d.changes + EXCLUDED.changes)"
@@ -142,6 +148,12 @@ _RECORD = (
 )
 """The rows `decide` made for one window and the day's counts of their kinds, in one statement (module docstring,
 "Kept" and "Counted")."""
+_CYCLE = (
+    "INSERT INTO hub.pr_link_outcome_compare_cycle (job, started_at, completed_at) VALUES (%s, %s, %s)"
+    " ON CONFLICT (job) DO UPDATE SET started_at = EXCLUDED.started_at, completed_at = EXCLUDED.completed_at"
+)
+"""The newest complete cycle of passes (module docstring, "Fresh"), written by the window that reaches the last watch
+row."""
 _TRY_LOCK = "SELECT pg_catalog.pg_try_advisory_lock(%s)"
 _UNLOCK = "SELECT pg_catalog.pg_advisory_unlock(%s)"
 
@@ -161,7 +173,6 @@ class Prior:
     hub_since: datetime
     kind_since: datetime
     changed_at: datetime
-    compared_at: datetime
 
 
 @dataclass(frozen=True)
@@ -197,8 +208,20 @@ class Row:
     hub_since: datetime
     kind_since: datetime
     changed_at: datetime
-    compared_at: datetime
     counted: bool
+
+
+@dataclass(frozen=True)
+class Decision:
+    """What a pass does with one link: the kind it compared (None: the link was not compared) and the row it writes
+    (None: nothing changed)."""
+
+    kind: str | None
+    row: Row | None
+
+
+NOTHING = Decision(None, None)
+"""A link a pass neither compares nor writes."""
 
 
 def hub_outcome(state: str, merged_at: datetime | None, closed_at: datetime | None) -> Outcome:
@@ -242,7 +265,6 @@ def seen(row: Sequence[Any]) -> Seen:
             hub_since=row[22],
             kind_since=row[23],
             changed_at=row[24],
-            compared_at=row[25],
         )
     return Seen(
         (row[0], int(row[1]), str(row[2])),
@@ -273,27 +295,30 @@ def _left(prior: Prior, item: Seen, now: datetime) -> Row:
         prior.hub_since,
         prior.kind_since,
         now,
-        prior.compared_at,
         False,
     )
 
 
-def decide(item: Seen, now: datetime) -> Row | None:
-    """What a pass writes for one link (module docstring, "Covered", "Leaving coverage" and "Kept"); None for a link
-    that is not covered now and was not covered in the pass before."""
+def decide(item: Seen, now: datetime) -> Decision:
+    """What a pass does with one link (module docstring, "Covered", "Leaving coverage" and "Kept"): a covered link is
+    compared; a link that left is compared a last time while its reader's state is served and it is not open - once
+    after it was covered (the usual end) or after it left with `reader`; a link whose reader's state goes leaves with
+    its last values. A row is written only when something of it changes."""
     prior = item.prior
     covered = item.open and item.state is not None
     if not covered:
-        if prior is None or not prior.covered:
-            return None
-        if item.state is None:
-            return _left(prior, item, now)
+        if prior is None:
+            return NOTHING
+        if prior.covered and item.state is None:
+            return Decision(None, _left(prior, item, now))
+        if item.state is None or not (prior.covered or prior.left_reason == READER):
+            return NOTHING
     hub = hub_outcome(str(item.state), item.merged_at, item.closed_at)
     kind = kind_of(hub, item.booked)
     left = None if covered else CLOSED
     values = (item.task_id, kind, covered, left, hub, item.booked, item.booked_seen_at)
     if prior is None:
-        return Row(item.key, *values, item.changed_at, now, now, now, now, True)
+        return Decision(kind, Row(item.key, *values, item.changed_at, now, now, now, True))
     same_hub = prior.hub == hub
     before = (
         prior.task_id,
@@ -304,16 +329,18 @@ def decide(item: Seen, now: datetime) -> Row | None:
         prior.booked,
         prior.booked_seen_at,
     )
-    return Row(
+    if before == values:
+        return Decision(kind, None)
+    row = Row(
         item.key,
         *values,
         prior.hub_changed_at if same_hub else item.changed_at,
         prior.hub_since if same_hub else now,
         prior.kind_since if prior.kind == kind else now,
-        prior.changed_at if before == values else now,
         now,
         prior.kind != kind,
     )
+    return Decision(kind, row)
 
 
 def window_keys(connection: Connection, cursor: Key) -> list[Key]:
@@ -354,7 +381,6 @@ def record(connection: Connection, rows: Sequence[Row], now: datetime) -> None:
             "hub_sinces": [row.hub_since for row in rows],
             "kind_sinces": [row.kind_since for row in rows],
             "changeds": [row.changed_at for row in rows],
-            "compareds": [row.compared_at for row in rows],
             "counted": [row.counted for row in rows],
         },
     )
@@ -366,6 +392,7 @@ class Pass:
 
     walked: int = 0
     compared: int = 0
+    written: int = 0
     left: int = 0
     cut: bool = True
     kinds: Counter[str] = field(default_factory=Counter)
@@ -373,25 +400,30 @@ class Pass:
     def line(self) -> str:
         figures = " ".join(f"{kind}={self.kinds[kind]}" for kind in KINDS)
         return (
-            f"contexts.pr_outcomes_compare walked={self.walked} compared={self.compared} left={self.left}"
+            f"{JOB} walked={self.walked} compared={self.compared} written={self.written} left={self.left}"
             f" cut={int(self.cut)} {figures}"
         )
 
 
-def walk(connection: Connection, cursor: Key, now: datetime) -> tuple[Pass, Key]:
-    """The windows of one pass from `cursor`, each in a transaction of its own; the pass and where the next one goes
-    on."""
+def walk(connection: Connection, cursor: Key, started: datetime, now: datetime) -> tuple[Pass, Key]:
+    """The windows of one pass from `cursor` of the cycle that began at `started`, each in a transaction of its own;
+    the window that reaches the last watch row records the complete cycle (`_CYCLE`). The pass and where the next one
+    goes on."""
     done = Pass()
     for _ in range(MAX_PAGES):
         with connection.transaction():
             keys = window_keys(connection, cursor)
-            rows = [row for row in (decide(item, now) for item in window_rows(connection, keys)) if row is not None]
+            decisions = [decide(item, now) for item in window_rows(connection, keys)]
+            rows = [decision.row for decision in decisions if decision.row is not None]
             record(connection, rows, now)
-        compared = [row for row in rows if row.left_reason != READER]
+            if len(keys) < PAGE:
+                connection.execute(_CYCLE, (JOB, started, now))
+        compared = [decision.kind for decision in decisions if decision.kind is not None]
         done.walked += len(keys)
         done.compared += len(compared)
+        done.written += len(rows)
         done.left += sum(not row.covered for row in rows)
-        done.kinds.update(row.kind for row in compared)
+        done.kinds.update(compared)
         if len(keys) < PAGE:
             done.cut = False
             return done, START
@@ -409,10 +441,14 @@ def sweep(context: Any) -> Pass | None:
         with connection.transaction():
             locked = bool(connection.execute(_TRY_LOCK, (LOCK_KEY,)).fetchone()[0])
         if not locked:
-            LOG.info("contexts.pr_outcomes_compare skipped=locked")
+            LOG.info("%s skipped=locked", JOB)
             return None
         try:
-            done, CURSORS[id(context.pool)] = walk(connection, CURSORS.get(id(context.pool), START), now)
+            cursor, started = CURSORS.get(id(context.pool), (START, now))
+            if cursor == START:
+                started = now  # a new cycle begins with this pass
+            done, cursor = walk(connection, cursor, started, now)
+            CURSORS[id(context.pool)] = (cursor, started)
         finally:
             with connection.transaction():
                 connection.execute(_UNLOCK, (LOCK_KEY,))

@@ -1793,9 +1793,9 @@ class Estate:
             (
                 "INSERT INTO hub.pr_link_outcome_compare (wg_id, epoch, tag, task_id, kind, covered, left_reason,"
                 " hub_outcome, hub_at, booked_outcome, booked_at, booked_seen_at, hub_changed_at, hub_since,"
-                " kind_since, changed_at, compared_at) VALUES (%s, 1, 'tag', %s, 'time', true, NULL, 'merged', %s,"
-                " 'merged', %s, %s, %s, %s, %s, %s, %s)",
-                (wg, self.task, now, now, now, now, now, now, now, now),
+                " kind_since, changed_at) VALUES (%s, 1, 'tag', %s, 'time', true, NULL, 'merged', %s,"
+                " 'merged', %s, %s, %s, %s, %s, %s)",
+                (wg, self.task, now, now, now, now, now, now, now),
             ),
             (
                 "INSERT INTO hub.pr_link_outcome_compare_day (day, kind, changes) VALUES (%s, 'time', 1)",

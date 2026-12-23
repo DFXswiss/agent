@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -20,9 +20,10 @@ from uuid import UUID
 import pytest
 
 from agent_hub.contexts import jobs
+from agent_hub.db.pool import transaction
 from agent_hub.features import PR_OUTCOMES_COMPARE, Switches
 from agent_hub.tasks import hub_outcomes
-from agent_hub.tasks.hub_outcomes import Prior, Seen
+from agent_hub.tasks.hub_outcomes import Prior, Row, Seen
 from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
@@ -39,6 +40,8 @@ NOW = datetime(2026, 12, 23, 10, 0, 0, tzinfo=UTC)
 NIL = (None, None)
 WG, TASK, OTHER_TASK = UUID(int=1), UUID(int=2), UUID(int=3)
 KEY = (WG, 1, TAG)
+THIRD = "T" * 42 + "A"
+"""The tag of a third link of the scene's task (its sealed body names pull request 18; nothing reads it)."""
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +101,6 @@ def prior(**changes: Any) -> Prior:
         hub_since=MERGED_AT,
         kind_since=MERGED_AT,
         changed_at=MERGED_AT,
-        compared_at=MERGED_AT,
     )
     return replace(found, **changes)
 
@@ -119,32 +121,36 @@ def seen_of(state: str | None = "merged", *, opened: bool = True, **changes: Any
     return replace(found, **changes)
 
 
+def written(item: Seen) -> tuple[str | None, Row]:
+    """The decision of a link whose row is written: its compared kind and the row."""
+    decision = hub_outcomes.decide(item, NOW)
+    assert decision.row is not None
+    return decision.kind, decision.row
+
+
 def test_a_new_link_is_written_and_counted() -> None:
-    row = hub_outcomes.decide(seen_of(), NOW)
-    assert row is not None
-    assert (row.kind, row.covered, row.left_reason, row.counted) == ("hub_ahead", True, None, True)
-    assert (row.hub_changed_at, row.hub_since, row.kind_since, row.changed_at, row.compared_at) == (NOW,) * 5
+    kind, row = written(seen_of())
+    assert (kind, row.kind, row.covered, row.left_reason, row.counted) == ("hub_ahead", "hub_ahead", True, None, True)
+    assert (row.hub_changed_at, row.hub_since, row.kind_since, row.changed_at) == (NOW,) * 4
 
 
-def test_a_link_never_covered_or_already_left_is_not_written() -> None:
-    assert hub_outcomes.decide(seen_of(None), NOW) is None
-    assert hub_outcomes.decide(seen_of(opened=False), NOW) is None
-    left = prior(covered=False, left_reason="closed")
-    assert hub_outcomes.decide(seen_of(opened=False, prior=left), NOW) is None
+def test_a_link_never_covered_or_already_left_is_neither_compared_nor_written() -> None:
+    assert hub_outcomes.decide(seen_of(None), NOW) == hub_outcomes.NOTHING
+    assert hub_outcomes.decide(seen_of(opened=False), NOW) == hub_outcomes.NOTHING
+    closed = prior(covered=False, left_reason="closed")
+    assert hub_outcomes.decide(seen_of(opened=False, prior=closed), NOW) == hub_outcomes.NOTHING
+    gone = prior(covered=False, left_reason="reader")
+    assert hub_outcomes.decide(seen_of(None, opened=False, prior=gone), NOW) == hub_outcomes.NOTHING
 
 
-def test_an_unchanged_link_moves_only_its_compared_at() -> None:
-    row = hub_outcomes.decide(seen_of(prior=prior()), NOW)
-    assert row is not None
-    assert (row.hub_since, row.kind_since, row.changed_at, row.hub_changed_at) == (MERGED_AT,) * 4
-    assert (row.compared_at, row.counted) == (NOW, False)
+def test_an_unchanged_link_is_compared_and_not_written() -> None:
+    assert hub_outcomes.decide(seen_of(prior=prior()), NOW) == hub_outcomes.Decision("hub_ahead", None)
 
 
 def test_only_a_time_changes_keeps_the_kind_since() -> None:
     """`time` stays `time` when the booked time moves: the kind is not new, the comparison changed."""
     before = prior(kind="time", booked=("merged", MERGED_AT + timedelta(minutes=2)))
-    row = hub_outcomes.decide(seen_of(prior=before, booked=("merged", MERGED_AT + timedelta(minutes=5))), NOW)
-    assert row is not None
+    _kind, row = written(seen_of(prior=before, booked=("merged", MERGED_AT + timedelta(minutes=5))))
     assert (row.kind, row.kind_since, row.changed_at, row.counted) == ("time", MERGED_AT, NOW, False)
     assert row.hub_since == MERGED_AT  # the hub's outcome and its time did not change
 
@@ -153,41 +159,38 @@ def test_a_new_hub_time_of_the_same_outcome_is_a_new_hub_since() -> None:
     """Closed, reopened, closed again: the same outcome at a new time is a new end of the hub's state."""
     before = prior(hub=("closed", CLOSED_AT))
     later = CLOSED_AT + timedelta(hours=1)
-    row = hub_outcomes.decide(seen_of("closed", prior=before, closed_at=later), NOW)
-    assert row is not None
+    _kind, row = written(seen_of("closed", prior=before, closed_at=later))
     assert (row.hub, row.hub_since, row.hub_changed_at, row.changed_at) == (("closed", later), NOW, NOW, NOW)
     assert (row.kind, row.kind_since) == ("hub_ahead", MERGED_AT)
 
 
 def test_a_change_of_a_booked_time_or_a_task_is_a_change() -> None:
     booked_before = prior(kind="time", booked=("merged", MERGED_AT))
-    later = ("merged", MERGED_AT + timedelta(seconds=1))
-    row = hub_outcomes.decide(seen_of(prior=booked_before, booked=later), NOW)
-    assert row is not None
+    _kind, row = written(seen_of(prior=booked_before, booked=("merged", MERGED_AT + timedelta(seconds=1))))
     assert row.changed_at == NOW
-    row = hub_outcomes.decide(seen_of(prior=prior(task_id=OTHER_TASK)), NOW)
-    assert row is not None
+    _kind, row = written(seen_of(prior=prior(task_id=OTHER_TASK)))
     assert (row.task_id, row.changed_at) == (TASK, NOW)
 
 
 def test_a_link_whose_task_closed_is_compared_once_more() -> None:
     """The usual end: the report books the outcome and closes the task; the last comparison is counted."""
-    row = hub_outcomes.decide(seen_of(opened=False, prior=prior(), booked=("merged", MERGED_AT)), NOW)
-    assert row is not None
-    assert (row.kind, row.covered, row.left_reason, row.compared_at, row.counted) == (
-        "same",
-        False,
-        "closed",
-        NOW,
-        True,
-    )
+    kind, row = written(seen_of(opened=False, prior=prior(), booked=("merged", MERGED_AT)))
+    assert (kind, row.kind, row.covered, row.left_reason, row.counted) == ("same", "same", False, "closed", True)
+
+
+def test_a_link_that_left_with_the_reader_is_compared_once_more_when_the_reader_is_back() -> None:
+    gone = prior(covered=False, left_reason="reader")
+    kind, row = written(seen_of("closed", opened=False, prior=gone, booked=("merged", MERGED_AT)))
+    assert (kind, row.covered, row.left_reason, row.counted) == ("differs", False, "closed", True)
 
 
 def test_a_link_whose_reader_state_is_gone_leaves_with_its_last_values() -> None:
-    row = hub_outcomes.decide(seen_of(None, prior=prior()), NOW)
+    decision = hub_outcomes.decide(seen_of(None, prior=prior()), NOW)
+    row = decision.row
+    assert decision.kind is None
     assert row is not None
     assert (row.kind, row.covered, row.left_reason, row.hub) == ("hub_ahead", False, "reader", ("merged", MERGED_AT))
-    assert (row.compared_at, row.changed_at, row.counted) == (MERGED_AT, NOW, False)
+    assert (row.changed_at, row.counted) == (NOW, False)
 
 
 def test_nothing_is_written_or_read_without_a_row() -> None:
@@ -224,7 +227,7 @@ def context_of(checkpoints: Checkpoints, *, on: bool = True) -> Any:
 
 COLUMNS = (
     "tag, task_id, kind, covered, left_reason, hub_outcome, hub_at, booked_outcome, booked_at, booked_seen_at,"
-    " hub_changed_at, hub_since, kind_since, changed_at, compared_at"
+    " hub_changed_at, hub_since, kind_since, changed_at"
 )
 
 
@@ -239,13 +242,20 @@ def counted(checkpoints: Checkpoints) -> dict[str, int]:
     return {str(row[0]): int(row[1]) for row in rows}
 
 
+def cycle(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
+    rows = checkpoints.outbox.desk.rows("SELECT job, started_at, completed_at FROM hub.pr_link_outcome_compare_cycle")
+    return [tuple(row) for row in rows]
+
+
 def github(checkpoints: Checkpoints, state: str, at: datetime | None, number: int = 17) -> None:
-    """The reader's row of a pull request moves to `state` at GitHub's `at`."""
+    """The reader's row of a pull request moves to `state` at GitHub's `at`, read at the hub's time (`read_at`, from
+    which the database moves the row's `changed_at`)."""
     checkpoints.outbox.desk.execute(
-        "UPDATE hub.core_pull SET state = %s, merged_at = %s, closed_at = %s WHERE number = %s",
+        "UPDATE hub.core_pull SET state = %s, merged_at = %s, closed_at = %s, read_at = %s WHERE number = %s",
         state,
         at if state == "merged" else None,
         at if state in ("merged", "closed") else None,
+        checkpoints.outbox.hub.clock(),
         number,
     )
 
@@ -275,7 +285,8 @@ def task_of(checkpoints: Checkpoints, tag: str = TAG) -> tuple[str, str]:
 def sweep(context: Any) -> dict[str, Any]:
     done = hub_outcomes.sweep(context)
     assert done is not None
-    return {"walked": done.walked, "compared": done.compared, "left": done.left, "cut": done.cut, **done.kinds}
+    figures = {"walked": done.walked, "compared": done.compared, "written": done.written, "left": done.left}
+    return {**figures, "cut": done.cut, **done.kinds}
 
 
 @without_auto_fix
@@ -284,25 +295,26 @@ def test_a_link_from_open_to_its_booked_end_and_the_close_of_its_task(
 ) -> None:
     """Open on both sides, merged on GitHub before anything is booked, then the usual end: the report books the merge
     and closes the task in one transaction, so the link leaves coverage - and is compared once more, its final kind
-    counted; then it is written no more."""
+    counted; then it is written no more. A pass that changes nothing writes nothing; each complete cycle is kept."""
     caplog.set_level("INFO", logger="agent_hub.contexts")
     bound(checkpoints, core_org)
     task, _session = task_of(checkpoints)
     clock, context = checkpoints.outbox.hub.clock, context_of(checkpoints)
     first = clock()
-    assert sweep(context) == {"walked": 1, "compared": 1, "left": 0, "cut": False, "same": 1}
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 0, "cut": False, "same": 1}
     assert caplog.messages[-1] == (
-        "contexts.pr_outcomes_compare walked=1 compared=1 left=0 cut=0 same=1 hub_ahead=0 booked_ended=0 differs=0"
-        " time=0"
+        "contexts.pr_outcomes_compare walked=1 compared=1 written=1 left=0 cut=0 same=1 hub_ahead=0 booked_ended=0"
+        " differs=0 time=0"
     )
     [row] = kept(checkpoints)
     assert (row["task_id"], row["kind"], row["covered"], row["hub_outcome"]) == (UUID(task), "same", True, None)
-    assert (row["hub_since"], row["kind_since"], row["changed_at"], row["compared_at"]) == (first,) * 4
+    assert (row["hub_since"], row["kind_since"], row["changed_at"]) == (first,) * 3
+    assert cycle(checkpoints) == [("contexts.pr_outcomes_compare", first, first)]
     clock.advance(300)
     second = clock()
-    assert sweep(context)["same"] == 1
-    [row] = kept(checkpoints)
-    assert (row["changed_at"], row["compared_at"]) == (first, second)  # compared, nothing changed
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 0, "left": 0, "cut": False, "same": 1}
+    assert kept(checkpoints)[0]["changed_at"] == first  # compared, nothing changed, nothing written
+    assert cycle(checkpoints) == [("contexts.pr_outcomes_compare", second, second)]
 
     clock.advance(300)
     merged_seen = clock()
@@ -321,9 +333,9 @@ def test_a_link_from_open_to_its_booked_end_and_the_close_of_its_task(
     closed_seen = clock()
     booked(checkpoints, "merged", MERGED_AT)
     close_task(checkpoints, task)
-    assert sweep(context) == {"walked": 1, "compared": 1, "left": 1, "cut": False, "same": 1}
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 1, "cut": False, "same": 1}
     [row] = kept(checkpoints)
-    assert (row["kind"], row["covered"], row["left_reason"], row["compared_at"]) == (
+    assert (row["kind"], row["covered"], row["left_reason"], row["changed_at"]) == (
         "same",
         False,
         "closed",
@@ -333,8 +345,8 @@ def test_a_link_from_open_to_its_booked_end_and_the_close_of_its_task(
     assert (row["hub_since"], row["kind_since"]) == (merged_seen, closed_seen)
     assert counted(checkpoints) == {"same": 2, "hub_ahead": 1}  # the difference that resolved stays counted
     clock.advance(300)
-    assert sweep(context) == {"walked": 1, "compared": 0, "left": 0, "cut": False}
-    assert kept(checkpoints)[0]["compared_at"] == closed_seen
+    assert sweep(context) == {"walked": 1, "compared": 0, "written": 0, "left": 0, "cut": False}
+    assert kept(checkpoints)[0]["changed_at"] == closed_seen
 
 
 @without_auto_fix
@@ -348,8 +360,37 @@ def test_a_booked_close_against_the_hubs_merge_is_compared_when_the_task_closes(
     assert sweep(context)["hub_ahead"] == 1
     booked(checkpoints, "closed", MERGED_AT)
     close_task(checkpoints, task)
-    assert sweep(context) == {"walked": 1, "compared": 1, "left": 1, "cut": False, "differs": 1}
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 1, "cut": False, "differs": 1}
     assert (kept(checkpoints)[0]["kind"], counted(checkpoints)) == ("differs", {"hub_ahead": 1, "differs": 1})
+
+
+@without_auto_fix
+def test_a_link_that_left_with_the_reader_gets_its_last_comparison_when_the_reader_is_back(
+    checkpoints: Checkpoints, core_org: CoreOrg
+) -> None:
+    """`hub_ahead`; the reader throttles, so the row leaves with `reader`; meanwhile the merge is booked against the
+    hub's close and the task closes; the reader is back: the next pass compares once more and counts the `differs`."""
+    bound(checkpoints, core_org)
+    task, _session = task_of(checkpoints)
+    context = context_of(checkpoints)
+    github(checkpoints, "closed", CLOSED_AT)
+    assert sweep(context)["hub_ahead"] == 1
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = now()"
+    )
+    assert sweep(context) == {"walked": 1, "compared": 0, "written": 1, "left": 1, "cut": False}
+    assert (kept(checkpoints)[0]["left_reason"], kept(checkpoints)[0]["kind"]) == ("reader", "hub_ahead")
+    booked(checkpoints, "merged", MERGED_AT)
+    close_task(checkpoints, task)
+    assert sweep(context) == {"walked": 1, "compared": 0, "written": 0, "left": 0, "cut": False}  # still throttled
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL"
+    )
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 1, "cut": False, "differs": 1}
+    [row] = kept(checkpoints)
+    assert (row["kind"], row["covered"], row["left_reason"]) == ("differs", False, "closed")
+    assert counted(checkpoints) == {"hub_ahead": 1, "differs": 1}
+    assert sweep(context) == {"walked": 1, "compared": 0, "written": 0, "left": 0, "cut": False}
 
 
 @without_auto_fix
@@ -366,19 +407,23 @@ def test_a_reopen_and_a_new_close_are_new_ends(checkpoints: Checkpoints, core_or
     clock.advance(300)
     github(checkpoints, "closed", CLOSED_AT)
     assert sweep(context)["hub_ahead"] == 1
-    first = kept(checkpoints)[0]["hub_since"]
+    [first] = kept(checkpoints)
+    [(changed,)] = checkpoints.outbox.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = 17")
+    assert first["hub_changed_at"] == changed  # the reader row's change when the hub first saw this end
     clock.advance(300)
     github(checkpoints, "closed", CLOSED_AT + timedelta(hours=1))  # reopened and closed again between two passes
     assert sweep(context)["hub_ahead"] == 1
     [row] = kept(checkpoints)
-    assert (row["hub_at"], row["hub_since"] > first) == (CLOSED_AT + timedelta(hours=1), True)
+    [(changed,)] = checkpoints.outbox.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = 17")
+    assert (row["hub_at"], row["hub_since"] > first["hub_since"]) == (CLOSED_AT + timedelta(hours=1), True)
+    assert (row["hub_changed_at"], row["hub_changed_at"] > first["hub_changed_at"]) == (changed, True)
 
 
 @without_auto_fix
 def test_nothing_runs_while_the_switch_is_off(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
     bound(checkpoints, core_org)
     assert hub_outcomes.sweep(context_of(checkpoints, on=False)) is None
-    assert kept(checkpoints) == []
+    assert (kept(checkpoints), cycle(checkpoints)) == ([], [])
 
 
 @without_auto_fix
@@ -401,7 +446,7 @@ def test_a_link_outside_the_covered_conditions_is_not_compared(
     fallback and no read (ADR-1316 section 5)."""
     bound(checkpoints, core_org)
     checkpoints.outbox.desk.execute(change)
-    assert sweep(context_of(checkpoints)) == {"walked": 1, "compared": 0, "left": 0, "cut": False}
+    assert sweep(context_of(checkpoints)) == {"walked": 1, "compared": 0, "written": 0, "left": 0, "cut": False}
     assert kept(checkpoints) == []
 
 
@@ -414,11 +459,11 @@ def test_a_link_whose_reader_state_goes_leaves_coverage_with_its_last_kind(
     github(checkpoints, "merged", MERGED_AT)
     assert sweep(context)["hub_ahead"] == 1
     checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET read_error = 'forbidden'")
-    assert sweep(context) == {"walked": 1, "compared": 0, "left": 1, "cut": False}
+    assert sweep(context) == {"walked": 1, "compared": 0, "written": 1, "left": 1, "cut": False}
     [row] = kept(checkpoints)
     assert (row["kind"], row["covered"], row["left_reason"]) == ("hub_ahead", False, "reader")
-    checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET read_error = NULL")  # served again: compared again
-    assert sweep(context)["hub_ahead"] == 1
+    checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET read_error = NULL")  # served again, task open: covered
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 0, "cut": False, "hub_ahead": 1}
     assert (kept(checkpoints)[0]["covered"], kept(checkpoints)[0]["left_reason"]) == (True, None)
 
 
@@ -431,7 +476,7 @@ def test_a_pull_request_tied_to_another_task_is_not_compared(checkpoints: Checkp
     other, _session = checkpoints.outbox.session()
     tied(checkpoints, repo_id, other)
     assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
-    assert sweep(context_of(checkpoints)) == {"walked": 1, "compared": 0, "left": 0, "cut": False}
+    assert sweep(context_of(checkpoints)) == {"walked": 1, "compared": 0, "written": 0, "left": 0, "cut": False}
 
 
 @without_auto_fix
@@ -455,7 +500,7 @@ def test_an_adopted_link_is_compared_for_the_task_that_watches_it(checkpoints: C
     )
     close_task(checkpoints, task)
     checkpoints.outbox.hub.clock.advance(300)
-    assert sweep(context) == {"walked": 1, "compared": 1, "left": 0, "cut": False, "same": 1}
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 0, "cut": False, "same": 1}
     [row] = kept(checkpoints)
     assert (row["task_id"], row["covered"], row["changed_at"]) == (UUID(adopter), True, checkpoints.outbox.hub.clock())
 
@@ -472,6 +517,20 @@ def test_a_link_removed_with_its_pull_request_link_takes_its_row_along(
         "SELECT count(*) FROM hub.row_history WHERE table_name = 'pr_link_outcome_compare' AND op = 'delete'"
     )
     assert found == 1  # E-66: the history trigger kept the removed row
+
+
+@without_auto_fix
+def test_the_day_of_a_count_is_the_utc_day(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """Shortly after midnight at UTC+02:00 it is still the day before at UTC: the count goes to the UTC day."""
+    bound(checkpoints, core_org)
+    task, _session = task_of(checkpoints)
+    [(wg,)] = checkpoints.outbox.desk.rows("SELECT wg_id FROM hub.pr_link WHERE tag = %s", TAG)
+    late = datetime(2026, 12, 24, 0, 30, tzinfo=timezone(timedelta(hours=2)))
+    row = Row((wg, 1, TAG), UUID(task), "same", True, None, NIL, NIL, None, None, late, late, late, True)
+    with transaction(checkpoints.outbox.hub.pool) as connection:
+        hub_outcomes.record(connection, [row], late)
+    [(day,)] = checkpoints.outbox.desk.rows("SELECT day FROM hub.pr_link_outcome_compare_day")
+    assert day == date(2026, 12, 23)
 
 
 def core_pull_row(checkpoints: Checkpoints, repo_id: str, number: int) -> None:
@@ -530,8 +589,22 @@ def test_a_pass_walks_every_window(
     the window held no covered link: a covered link that sorts after an uncovered one is compared in the same pass."""
     covered = two_links(checkpoints, core_org, covered_first=False, reported_first="first")
     monkeypatch.setattr(hub_outcomes, "PAGE", 1)
-    assert sweep(context_of(checkpoints)) == {"walked": 2, "compared": 1, "left": 0, "cut": False, "same": 1}
+    done = sweep(context_of(checkpoints))
+    assert done == {"walked": 2, "compared": 1, "written": 1, "left": 0, "cut": False, "same": 1}
     assert [row["tag"] for row in kept(checkpoints)] == [covered]
+
+
+@without_auto_fix
+def test_the_next_window_begins_after_the_last_key_of_the_window(
+    checkpoints: Checkpoints, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three watch rows in windows of two: the second window holds the third row alone, so every row is walked once."""
+    two_links(checkpoints, core_org, covered_first=True, reported_first="first")
+    task, session = task_of(checkpoints)
+    assert device_link(checkpoints, session, tag=THIRD, sealed=sealed(task, f"device:{session}", tag=THIRD))[0] == 200
+    assert report(checkpoints, item("checking", key=None, reason="pending", tag=THIRD))[0] == 200
+    monkeypatch.setattr(hub_outcomes, "PAGE", 2)
+    assert sweep(context_of(checkpoints))["walked"] == 3
 
 
 @without_auto_fix
@@ -551,18 +624,31 @@ def test_a_cut_pass_goes_on_where_it_stopped(
     checkpoints: Checkpoints, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """At most `MAX_PAGES` windows a pass; the next pass goes on after the last key, and after the last watch row the
-    pass after it starts over."""
+    pass after it starts over. The complete cycle runs from the pass that began it to the pass that ended it."""
     caplog.set_level("INFO", logger="agent_hub.contexts")
     covered = two_links(checkpoints, core_org, covered_first=False, reported_first="first")
     monkeypatch.setattr(hub_outcomes, "PAGE", 1)
     monkeypatch.setattr(hub_outcomes, "MAX_PAGES", 1)
-    context = context_of(checkpoints)
-    assert sweep(context) == {"walked": 1, "compared": 0, "left": 0, "cut": True}
-    assert caplog.messages[-1].startswith("contexts.pr_outcomes_compare walked=1 compared=0 left=0 cut=1 ")
-    assert sweep(context) == {"walked": 1, "compared": 1, "left": 0, "cut": True, "same": 1}
-    assert sweep(context) == {"walked": 0, "compared": 0, "left": 0, "cut": False}
-    assert sweep(context) == {"walked": 1, "compared": 0, "left": 0, "cut": True}
+    clock, context = checkpoints.outbox.hub.clock, context_of(checkpoints)
+    began = clock()
+    assert sweep(context) == {"walked": 1, "compared": 0, "written": 0, "left": 0, "cut": True}
+    assert caplog.messages[-1].startswith("contexts.pr_outcomes_compare walked=1 compared=0 written=0 left=0 cut=1 ")
+    assert cycle(checkpoints) == []
+    clock.advance(300)
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 1, "left": 0, "cut": True, "same": 1}
+    clock.advance(300)
+    ended = clock()
+    assert sweep(context) == {"walked": 0, "compared": 0, "written": 0, "left": 0, "cut": False}
+    assert cycle(checkpoints) == [("contexts.pr_outcomes_compare", began, ended)]
+    clock.advance(300)
+    again = clock()  # the next cycle begins with this pass
+    assert sweep(context) == {"walked": 1, "compared": 0, "written": 0, "left": 0, "cut": True}
     assert [row["tag"] for row in kept(checkpoints)] == [covered]
+    clock.advance(300)
+    assert sweep(context) == {"walked": 1, "compared": 1, "written": 0, "left": 0, "cut": True, "same": 1}
+    clock.advance(300)
+    assert sweep(context)["cut"] is False
+    assert cycle(checkpoints) == [("contexts.pr_outcomes_compare", again, clock())]
 
 
 @without_auto_fix
@@ -589,5 +675,5 @@ def test_a_second_hub_process_neither_waits_nor_writes(
         holder.execute("SELECT pg_advisory_unlock(%s)", (hub_outcomes.LOCK_KEY,))
         holder.commit()
     assert caplog.messages[-1] == "contexts.pr_outcomes_compare skipped=locked"
-    assert kept(checkpoints) == []
+    assert (kept(checkpoints), cycle(checkpoints)) == ([], [])
     assert sweep(context_of(checkpoints))["same"] == 1  # the lock was given back

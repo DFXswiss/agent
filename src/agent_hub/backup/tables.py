@@ -761,6 +761,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20261219165512_org_access_totals, ADR-1811), derived from the members, passkeys, agents and sessions: a"
         " restored hub counts again when an admin asks, and until then the first page says it counts"
     ),
+    "pr_link_outcome_compare_cycle": (
+        "the newest complete cycle of the outcome comparison (ADR-1316 P8, migration"
+        " 20261223040233_pr_outcome_compare), a position of the hub's job: no org's data; a restored hub's next"
+        " complete cycle writes it again"
+    ),
     "audit_verify": (
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"

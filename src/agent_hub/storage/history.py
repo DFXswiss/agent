@@ -1115,6 +1115,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "pr_link_outcome_compare_cycle": (
+            "cursor",
+            "one row, the newest complete cycle of the job contexts.pr_outcomes_compare over every watch row, moved by"
+            " the job alone (ADR-1316 P8, 20261223040233_pr_outcome_compare); not exported, so a restored hub's next"
+            " complete cycle writes it again",
+        ),
         "pr_link_outcome_compare_day": (
             "additive",
             "an update only adds: the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8,"
