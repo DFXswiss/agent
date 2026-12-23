@@ -86,7 +86,8 @@ What stood in the way:
 
 It answered who does Review 2 after a task read production logs: [ADR-775](775-production-logs-through-the-hub.md)
 section 3 kept such tasks with the first program's family, so their reviewer fell back to the base's model (reason
-`logs_read`). ADR-775 section 3 is amended the same day: the second program's family `openai` is a permitted provider
+`logs_read`).
+ADR-775 section 3 is amended the same day: the second program's family `openai` is a permitted provider
 family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 
 ### Decision
@@ -94,14 +95,17 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 1. A task that has read production logs gets the reviewer of the second program exactly like any task: its own
    combination, its access (the organization's subscription of the family, else the owner's own record) and its
    next attempt after a refusal for lack of capacity (`agent_hub.agents.review_child.decide`,
-   `agent_hub.sessions.child_retry.planned`). The checks `review_child.LOGS_READ` and `child_retry._logs_read` are
+   `agent_hub.sessions.child_retry.planned`).
+   The checks `review_child.LOGS_READ` and `child_retry._logs_read` are
    removed: every family a preferred Review 2 model may name (`review_child.FAMILY_OF`) and the only family
    `hub.session_combination` admits are permitted, and `tests/platform/hub/models/test_logs_kept.py` and
    `tests/platform/test_log_providers.py` fail when a family outside the list is added.
-2. The fallback reason `logs_read` is no longer decided (`review2_fallback.DECIDED`). It stays in
+2. The fallback reason `logs_read` is no longer decided (`review2_fallback.DECIDED`).
+   It stays in
    `review2_fallback.REASONS`, in the closed list of `hub.review2_fallback.reason` (migration
    `20261223105019_review2_fallback`, unchanged) and in the enum of `review2_fallbacks` of the device state, so the rows
-   kept before this amendment are read and named as before and no older runner meets an unknown value. No migration and
+   kept before this amendment are read and named as before and no older runner meets an unknown value.
+   No migration and
    no contract change.
 3. Every other reason falls back as before: `credential`, `quota`, `start_failed`, `no_device`.
    This amendment supersedes every sentence of the earlier amendments that says ADR-775 section 3 keeps a task that
@@ -110,7 +114,8 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 4. The reviewer has no scope of its own any more: `review_child.SCOPE` and `review_child.out_of_scope` (check H4 of
    `agent_hub.operations.register`) are removed, so the reviewer of the second program is bounded by its `review`
    rights profile exactly like a first-program review subagent - an operation the profile allows is admitted for both,
-   one it refuses is refused for both. The owner's words above ("da soll es keiunen unterschied in der behandlung
+   one it refuses is refused for both.
+   The owner's words above ("da soll es keiunen unterschied in der behandlung
    geben") leave no rule-only difference between the two reviewers; 03-api.md section 4 no longer says the child
    "registers only its review scope".
 5. An older runner still refuses the second program's order for such a task (`access_refused` `logs_read`); the
@@ -166,7 +171,8 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 
 ### What stays
 
-- ADR-775 section 3: a task that read production logs gets no session of the second program; it now gets its Review 2 from the base's model. Superseded by the amendment "production logs are no reason" of 2026-12-23: such a task gets the reviewer of the second program like any task.
+- ADR-775 section 3: a task that read production logs gets no session of the second program; it now gets its Review 2 from the base's model.
+  Superseded by the amendment "production logs are no reason" of 2026-12-23: such a task gets the reviewer of the second program like any task.
 - The base's `review2_model` decision of a base whose program is not accepted, and every base without a preferred model, are unchanged.
 - A pull request none of whose tasks has a fallback still needs a Review 2 of the preferred model once it is decided, and decision 8 still brings such a head to a new Review 2.
 

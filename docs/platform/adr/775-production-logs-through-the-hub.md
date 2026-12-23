@@ -217,36 +217,46 @@ copy either (Cloudflare shows the secret only when the token is created), and ar
 ## Amendment of 2026-12-23: the second program's family is treated like the first
 
 The owner's decision of 2026-12-23, in the owner's words: "wir unterscheiden nicht zwischen claude und astra, ist exakt
-das selbe, da soll es keiunen unterschied in der behandlung geben". It answered who does Review 2 after a task read
+das selbe, da soll es keiunen unterschied in der behandlung geben".
+It answered who does Review 2 after a task read
 production logs (ADR-1882), and it holds for every session.
 
-- **One closed list.** The provider families whose sessions may read production logs and may run once their task has
+- **One closed list.**
+  The provider families whose sessions may read production logs and may run once their task has
   read them are `claude` (the first program) and `openai` (the second program), each on its own access kinds
   `subscription` and `api_key` (an owner's own record or an organization's subscription): `LOG_PROVIDERS` and
-  `logs_permitted` in `agent_hub.agents.combinations`. The import boundaries let hub and runner share no module
+  `logs_permitted` in `agent_hub.agents.combinations`.
+  The import boundaries let hub and runner share no module
   (`tests/platform/test_import_boundaries.py`), so the runner keeps the same list in
   `agent_runner.model.provision.LOG_PROVIDERS` (with `LOG_PROGRAMS`, the programs of those families), and
   `tests/platform/test_log_providers.py` keeps both equal.
 - **Still outside, fail closed:** DFX access (`platform`, family `openrouter`), the relayed family `google` and any
-  family or program the list does not name. The hub's own decision bars them, not only a runner's check: a session
+  family or program the list does not name.
+  The hub's own decision bars them, not only a runner's check: a session
   pinned to the relayed family gets no access (`model_quota_exhausted`) once its task has read production logs,
   whatever its record and relay (`agent_hub.models.access._fixed` with `_logs_bar`).
-- **Both directions.** A session of the second program's family reads production logs exactly like a first-program
+- **Both directions.**
+  A session of the second program's family reads production logs exactly like a first-program
   session (`agent_hub.loki.service` step 4, `OTHER_PROVIDER` by `provider_family`; `agent_runner.loki.access`,
-  `loki.reads.task_outside` with `LOG_PROGRAMS`). A task that has read them keeps the second program's access for its
+  `loki.reads.task_outside` with `LOG_PROGRAMS`).
+  A task that has read them keeps the second program's access for its
   main session, its subagents, its reviewer of ADR-1882 and their retries (`agent_hub.models.access._program_order`,
   `_logs_bar`, `_holds`, `Reader._former_program`; `agent_hub.sessions.child_retry`; `agent_runner.model.ordered`
   makes no check of production logs for it, as for the first program's own access).
-- **Review 2.** The fallback reason `logs_read` of ADR-1882 is no longer decided; the value stays readable in
+- **Review 2.**
+  The fallback reason `logs_read` of ADR-1882 is no longer decided; the value stays readable in
   `hub.review2_fallback`, the device state's contract and the code (`review2_fallback.REASONS`; `DECIDED` names the
   reasons the hub decides), so old rows and older runners meet no unknown value.
-- **No wire format changes.** `logs_read` of the desired state, `outside_claims`, the claim and the reason `logs_read` of
+- **No wire format changes.**
+  `logs_read` of the desired state, `outside_claims`, the claim and the reason `logs_read` of
   `access_refused` keep their form; the reason is still sent for DFX access.
-- **Rollout and an older side.** The older side keeps the stricter rule, and nothing new makes it admit a third family.
+- **Rollout and an older side.**
+  The older side keeps the stricter rule, and nothing new makes it admit a third family.
   The hub goes first: an older runner refuses an order of the second program's family for a task that has read
   production logs (`access_refused` `logs_read`) and refuses a log read of such a session (`rights_denied`), so such a
   session fails at its start as before until its runner is updated, and a reviewer that fails before it works falls
-  back with `start_failed`. A newer runner under an older hub starts nothing the older hub does not order and is
+  back with `start_failed`.
+  A newer runner under an older hub starts nothing the older hub does not order and is
   refused every log read the older hub refuses.
 
 ## Consequences
