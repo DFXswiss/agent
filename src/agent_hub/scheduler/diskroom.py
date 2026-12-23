@@ -222,19 +222,30 @@ def reservations(
     ids = sorted(set(devices))
     if not ids:
         return {}
-    params = {"ids": ids, "floor": now - WINDOW, "skew": SKEW.total_seconds()}
-    rows = connection.execute(RESERVED_SQL, params).fetchall()
-    return {
-        str(row[0]): Reserved(
-            int(row[1]),
-            int(row[2]),
-            _pending(row[3], row[4], row[5] or 0),
-            _claims(row[3], row[4], row[5] or 0),
-            _restarts(row[6]),
-            _sessions(row[3], row[4]) if sessions else (),
-        )
-        for row in rows
-    }
+    rows = connection.execute(RESERVED_SQL, params(ids, now)).fetchall()
+    return {str(row[0]): of_row(row, sessions=sessions) for row in rows}
+
+
+RESERVED_WIDTH = 7
+"""The number of columns of a row of `RESERVED_SQL`, which `of_row` reads (the device ID first)."""
+
+
+def params(ids: list[str], now: datetime) -> dict[str, Any]:
+    """The parameters of `RESERVED_SQL` for the devices `ids` (sorted, without repetition) at the hub clock `now`."""
+    return {"ids": ids, "floor": now - WINDOW, "skew": SKEW.total_seconds()}
+
+
+def of_row(row: Any, *, sessions: bool) -> Reserved:
+    """`Reserved` of one row of `RESERVED_SQL` (its first `RESERVED_WIDTH` columns), with `Reserved.sessions` only
+    with `sessions` (`reservations`)."""
+    return Reserved(
+        int(row[1]),
+        int(row[2]),
+        _pending(row[3], row[4], row[5] or 0),
+        _claims(row[3], row[4], row[5] or 0),
+        _restarts(row[6]),
+        _sessions(row[3], row[4]) if sessions else (),
+    )
 
 
 class Reads:

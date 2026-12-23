@@ -16,8 +16,8 @@ call over 100 ms, the first call of each route included (the slowest: it meets t
 cold, V7 of `docs/platform/hub-call-inventory/V7.md`).
 
 Counted as well, independent of the machine: each call reads the disk reservations of the candidates once
-(`diskroom.RESERVED_SQL`, after the placement lock in `load.refreshed`); the placement read them twice before V7's
-repair, the first time for nothing.
+(`diskroom.RESERVED_SQL`, after the placement lock in `load.refreshed`, since #2304 together with the work units in
+`load.UNITS_RESERVED_SQL`); the placement read them twice before V7's repair, the first time for nothing.
 
 The hub's pool is the served hub's (`served_pool`: `open_served_pool` where the code has it, else `open_pool` with the
 general lane as `agent_hub.app` opened it before), so the browser's calls borrow from the general lane as in
@@ -41,7 +41,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub.db import pool as pool_module
 from agent_hub.http import timing
 from agent_hub.orgs import logs
-from agent_hub.scheduler import diskroom
+from agent_hub.scheduler import diskroom, load
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -159,12 +159,13 @@ def _at_hub_once(hub_time: HubTime, call: Callable[[], object]) -> tuple[float, 
 
 
 def _reservation_reads(owner: str) -> int:
-    """How many times the hub's statements of `owner` read the disk reservations so far (`diskroom.RESERVED_SQL`)."""
-    shape = timing.shape_of(diskroom.RESERVED_SQL)
+    """How many times the hub's statements of `owner` read the disk reservations so far (`diskroom.RESERVED_SQL`, alone
+    or with the work units in `load.UNITS_RESERVED_SQL`)."""
+    shapes = {timing.shape_of(diskroom.RESERVED_SQL).digest, timing.shape_of(load.UNITS_RESERVED_SQL).digest}
     return sum(
         item.count
         for item in timing.TIMINGS.snapshot().statements
-        if item.owner == owner and item.shape.digest == shape.digest
+        if item.owner == owner and item.shape.digest in shapes
     )
 
 

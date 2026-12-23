@@ -307,19 +307,22 @@ def _capacity(stored: Any, *, stale: bool) -> Capacity:
     return replace(found, vm_slots_free=0, pool_ready=0) if stale else found
 
 
-def _vms(connection: Connection, wg_id: UUID | str) -> dict[str, list[Vm]]:
-    """The live VMs of the workgroup per device with their occupying sessions, ordered by VM ID."""
-    found: dict[str, list[Vm]] = {}
-    for device, vm_id, state, sessions, disk_gib in connection.execute(
-        "SELECT v.device_id, v.id, v.state, (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id"
-        " AND s.state = ANY(%s)), coalesce(v.disk_gib, 0) FROM hub.vm v WHERE v.wg_id = %s AND v.state <> 'deleted'"
-        " ORDER BY v.id",
-        (list(OCCUPYING), wg_id),
-    ):
-        found.setdefault(str(device), []).append(
-            Vm(str(vm_id), _state(str(state)), int(sessions), int(disk_gib) * 1024)
-        )
-    return found
+VMS = (
+    "(SELECT coalesce(json_agg(json_build_array(v.id, v.state, (SELECT count(*) FROM hub.session s"
+    f" WHERE s.vm_id = v.id AND s.state IN ({_PENDING_STATES})), coalesce(v.disk_gib, 0)) ORDER BY v.id), '[]')"
+    " FROM hub.vm v WHERE v.device_id = d.id AND v.wg_id = a.wg_id AND v.state <> 'deleted')"
+)
+"""A column of `candidates_sql`: the workgroup's live VMs on the device (`hub.vm`, every state but `deleted`), each
+`[id, state, occupying sessions, disk GiB]`, ordered by VM ID (`_vms`). It was a statement of its own over the
+workgroup's VMs before the candidates' rows, with the same rows per device (V7 of the hub call inventory)."""
+
+
+def _vms(found: Any) -> tuple[Vm, ...]:
+    """The VMs of one candidate's row (`VMS`)."""
+    return tuple(
+        Vm(str(vm_id), _state(str(state)), int(sessions), int(disk_gib) * 1024)
+        for vm_id, state, sessions, disk_gib in found
+    )
 
 
 def _rows(
@@ -373,7 +376,9 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
         # KONZEPT E-89: the device's runner meets the minimum runner version (unknown does not)
         f" {runner_version.meets_sql('d')},"
         # the size and class of a new session VM there (its disk, `Candidate.disk_fits`)
-        f" w.session_vm_cpus, {vm_size.class_sql('d')}"
+        f" w.session_vm_cpus, {vm_size.class_sql('d')},"
+        # the workgroup's live VMs on the device with their occupying sessions, ordered by VM ID (`VMS`)
+        f" {VMS}"
         # the stored free figure of the newest measurement (ADR-2020 D-2020-15, the copy on the device; ML-22), only
         # while the switch is on
         + (", d.free_milli" if by_free else "")
@@ -421,7 +426,6 @@ def candidates(
     # (`_with_free`)
     free = free_placement()
     by_free = free and not run
-    vms = _vms(connection, wg_id)
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
@@ -438,7 +442,7 @@ def candidates(
             device_id=str(row[0]),
             online=bool(row[2]),
             capacity=_capacity(row[1], stale=bool(row[3])),
-            vms=tuple(vms.get(str(row[0]), ())),
+            vms=_vms(row[15]),
             pending=int(row[5]),
             refused=bool(row[4]),
             keys=not row[6] or bool(row[7]),
@@ -460,7 +464,7 @@ def candidates(
     ]
     if not by_free:
         return placed
-    return [_with_free(item, row[15], row[14], on=True) for item, row in zip(placed, found, strict=True)]
+    return [_with_free(item, row[16], row[14], on=True) for item, row in zip(placed, found, strict=True)]
 
 
 def _with_free(item: Candidate, free_milli: Any, vm_class: Any, *, on: bool) -> Candidate:
@@ -509,6 +513,37 @@ def _reservations(
     return diskroom.reservations(connection, devices, now, sessions=sessions)
 
 
+UNITS_RESERVED_SQL = (
+    f"WITH c(device_id, units) AS ({occupancy.COUNTS})"
+    " SELECT r.*, coalesce(c.units, 0)"
+    f" FROM ({diskroom.RESERVED_SQL}) r(id, work_mib, session_mib, pending, vm_class, per_vm, restarts)"
+    " LEFT JOIN c ON c.device_id = r.id"
+)
+"""The work units (`occupancy.COUNTS`) and the disk reservations (`diskroom.RESERVED_SQL`) of the candidates in one
+statement (`units_reserved`): each part as it is on its own, joined by the device. `refreshed` read them in two
+statements after the placement lock, the two slowest of the session placement (V7 of the hub call inventory)."""
+
+
+def units_reserved(
+    connection: Connection, devices: list[str], now: datetime, *, sessions: bool
+) -> tuple[dict[str, int], dict[str, diskroom.Reserved]]:
+    """The work units of every device of `devices` (`occupancy.counts`, 0 for one without) and its disk reservations at
+    `now` (`diskroom.reservations` with `sessions`), read in one statement (`UNITS_RESERVED_SQL`); the caller took the
+    placement lock first where it places (`occupancy.lock`). A device not found reserves nothing and counts 0, as
+    with the two reads."""
+    ids = sorted(set(devices))
+    if not ids:
+        return {}, {}
+    params = {**diskroom.params(ids, now), "devices": ids, "incoming": True}
+    rows = connection.execute(UNITS_RESERVED_SQL, params).fetchall()
+    width = diskroom.RESERVED_WIDTH
+    found = {str(row[0]): int(row[width]) for row in rows}
+    return (
+        {device: found.get(device, 0) for device in devices},
+        {str(row[0]): diskroom.of_row(row, sessions=sessions) for row in rows},
+    )
+
+
 def refreshed(
     connection: Connection,
     found: list[Candidate],
@@ -529,16 +564,22 @@ def refreshed(
     nothing could have been promised meanwhile (V23 of the hub call inventory)."""
     if not found:
         return found
-    units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
-    round_ = occupancy.next_turn(connection) if locked else -1
-    # the disk promised meanwhile counts too: read again after the lock (#1855), so a session or a work start another
-    # transaction placed since `candidates` read them is never promised the same disk again
+    devices = [item.device_id for item in found]
     at = found[0].read_at
-    reserved = (
-        {}
-        if at is None
-        else _reservations(connection, [item.device_id for item in found], at, sessions=free_placement(), reads=reads)
-    )
+    reserved: dict[str, diskroom.Reserved]
+    if at is not None and reads is None:
+        # the occupancy and the disk promised meanwhile in one statement after the lock (`UNITS_RESERVED_SQL`): the
+        # same rows as `occupancy.counts` and `diskroom.reservations` one after the other (V7 of the hub call inventory);
+        # a caller with `reads` (the work start's judgement) keeps its reads of each device once
+        if locked:
+            occupancy.lock(connection)
+        units, reserved = units_reserved(connection, devices, at, sessions=free_placement())
+    else:
+        units = occupancy.counts(connection, devices, locked=locked)
+        # the disk promised meanwhile counts too: read again after the lock (#1855), so a session or a work start
+        # another transaction placed since `candidates` read them is never promised the same disk again
+        reserved = {} if at is None else _reservations(connection, devices, at, sessions=free_placement(), reads=reads)
+    round_ = occupancy.next_turn(connection) if locked else -1
     return [
         replace(
             item,
