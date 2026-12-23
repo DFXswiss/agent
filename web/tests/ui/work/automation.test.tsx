@@ -1323,6 +1323,62 @@ describe('the runs of a rule', () => {
     ).toBe(1);
   });
 
+  it('reads the runs of a workgroup afresh when the reader comes back to it, and drops the answers of the visit before', async () => {
+    readable.extra = OTHER_WG;
+    const t = await world({ member: true });
+    hub(t);
+    let first = true;
+    let releaseLater = () => {};
+    let releaseFirst = () => {};
+    let releaseB = () => {};
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`, async (_body, target) => {
+      const a = target.includes(`workgroup=${t.wg}`);
+      if (target.includes('before=')) {
+        await new Promise<void>((resolve) => {
+          releaseLater = resolve;
+        });
+        return { runs: [run(2), run(3)], next_before: null };
+      }
+      if (a && !first) {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+        return { runs: [run(9)], next_before: null };
+      }
+      if (!a) {
+        await new Promise<void>((resolve) => {
+          releaseB = resolve;
+        });
+        return { runs: [run(5)], next_before: null };
+      }
+      first = false;
+      return { runs: [run(0), run(1)], next_before: runId(1) };
+    });
+    const shown = () => screen.queryAllByTestId('automation.runs.item').map((item) => item.getAttribute('data-run'));
+    const choose = (wg: string) =>
+      fireEvent.change(screen.getByTestId('automation.runs.page.workgroup'), { target: { value: wg } });
+    mount(t, `${rulePage(t)}/runs`);
+    await waitFor(() => expect(shown()).toEqual([runId(0), runId(1)]));
+    // A's next page is on its way when the reader goes to B and, before B answered, back to A
+    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    choose(OTHER_WG);
+    await waitFor(() => expect(shown()).toEqual([]));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`)).toHaveLength(3));
+    choose(t.wg);
+    // the second visit of A reads its first page again: nothing of the first visit is shown meanwhile
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/rules/${RULE}/runs`)).toHaveLength(4));
+    expect(screen.getByTestId('automation.runs.page.read')).toHaveAttribute('data-read', 'false');
+    expect(shown()).toEqual([]);
+    // the late answers of A's first visit and of B land on nothing
+    await act(async () => releaseLater());
+    await act(async () => releaseB());
+    expect(shown()).toEqual([]);
+    expect(screen.getByTestId('automation.runs.page.read')).toHaveAttribute('data-read', 'false');
+    await act(async () => releaseFirst());
+    await waitFor(() => expect(shown()).toEqual([runId(9)]));
+    expect(screen.queryByRole('button', { name: /load more/i })).toBeNull();
+  });
+
   it('says an empty full list of runs, a failed read and the state of the reader', async () => {
     const t = await world({ member: true });
     hub(t);
