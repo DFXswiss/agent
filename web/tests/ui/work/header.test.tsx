@@ -118,6 +118,9 @@ describe('the header item', () => {
     mount(t, `/o/${t.org}/tasks/x`);
     expect(await screen.findByTestId('work.header')).toBeInTheDocument();
     expect(screen.getByTestId('work.create')).toHaveAccessibleName('Create');
+    // hovered darker, never lighter: an opacity on the primary blue (4.55:1 with white) fails the label's contrast
+    expect(screen.getByTestId('work.create').className).toContain('hover:bg-blue-800');
+    expect(screen.getByTestId('work.create').className).not.toContain('opacity');
     expect(screen.getByTestId('work.search.open')).toHaveAccessibleName('Search tasks');
     cleanup();
     for (const on of [false, null]) {
