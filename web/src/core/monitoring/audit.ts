@@ -393,6 +393,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.platform.github_capacity',
   'read.platform.github_capacity_breakdown',
   'read.platform.github_hooks',
+  'read.platform.github_mirror',
   'read.platform.invites',
   'read.platform.key',
   'read.platform.log',

@@ -727,6 +727,14 @@ EXCLUDED: Mapping[str, str] = {
         "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
         " starts at 0 against an empty table"
     ),
+    "gh_hook_health": (
+        "how far the hub compared the list of deliveries of each GitHub webhook (ADR-2032 S1): no org's data; a"
+        " restored hub's first walk of each hook starts at its newest stored delivery, or the pass, less 600 s"
+    ),
+    "gh_delivery_gap": (
+        "the listed GitHub deliveries the hub did not hold, of every hooked owner (ADR-2032 S1): no org's data, like"
+        " github_delivery_raw, which no export carries either"
+    ),
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"

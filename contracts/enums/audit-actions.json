@@ -390,6 +390,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_mirror",
+      "group": "read"
+    },
+    {
       "action": "read.platform.github_capacity",
       "group": "read"
     },

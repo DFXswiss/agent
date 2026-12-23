@@ -94,6 +94,7 @@ AUDIT_ACTIONS = frozenset(
         "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
         "read.platform.github_budgets",
+        "read.platform.github_mirror",  # ADR-2032 S1
         "read.platform.github_capacity",  # ADR-1914
         "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect

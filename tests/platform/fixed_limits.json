@@ -75,6 +75,14 @@
   "src/agent_hub/github_access.py": {
    "MAX_INSTALLED": "page"
   },
+  "src/agent_hub/deliveryledger/ledger.py": {
+   "MAX_MISSING": "answer",
+   "MAX_STATS_HOOKS": "answer"
+  },
+  "src/agent_hub/deliveryledger/store.py": {
+   "MAX_GAPS": "page",
+   "MAX_HOOKS": "answer"
+  },
   "src/agent_hub/github_budgets/breakdown.py": {
    "MAX_HOURS": "page",
    "MAX_TOP": "page"
@@ -4657,6 +4665,12 @@
   "contracts/api/platform-github-hooks.response.json": {
    "/properties/hooks/items/properties/app_id/maximum": "integer",
    "/properties/hooks/maxItems": "page"
+  },
+  "contracts/api/platform-github-mirror.response.json": {
+   "/properties/gaps/items/properties/http_status/maximum": "integer",
+   "/properties/gaps/maxItems": "page",
+   "/properties/hooks/items/properties/reasons/maxItems": "answer",
+   "/properties/hooks/maxItems": "answer"
   },
   "contracts/audit/github_hook.create.json": {
    "/properties/app_id/maximum": "integer",

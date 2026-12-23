@@ -283,6 +283,13 @@ which keeps only the pull requests open for longer than that; `GET /v1/orgs/{org
 `7d` as its `age` instead of `day`, `week` and `month` (`agent_hub.pulls.every.PAGE_AGES`), the other set refused at
 `/age`. Off, the query is no parameter of the first four routes and `open-all` keeps `day`, `week` and `month`; the
 snapshots of the open history count their pull requests per age whatever the switch, as data the hub keeps."""
+GITHUB_DELIVERY_LEDGER = "github_delivery_ledger"
+"""The ledger of GitHub's deliveries (ADR-2032 package S1, W3 of ADR-1937, `agent_hub.deliveryledger`): the job
+`deliveryledger.compare` compares the list of deliveries of every App webhook the hub may list with the stored
+deliveries every 30 seconds and writes `hub.gh_hook_health` and `hub.gh_delivery_gap`, and the route
+`GET /v1/platform/github-mirror` shows them; it asks GitHub for nothing again (the redelivery is S1c's), so its
+activation beyond the development hub follows S1c (plan section 8, S1). Off, the job sends nothing and writes nothing,
+and the route does not exist; the rows written while it was on stay stored."""
 PLACEMENT_FREE_FIGURE = "placement_free_figure"
 """The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
 2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher
@@ -386,6 +393,7 @@ FEATURES = (
     PULLS_ONE_PAGE,
     E93_AGENT_DB_AUTHORITY,
     PULLS_AGE_FILTER,
+    GITHUB_DELIVERY_LEDGER,
     PLACEMENT_FREE_FIGURE,
     COORDINATOR_DEFAULT,
     VM_LAUNCHER,

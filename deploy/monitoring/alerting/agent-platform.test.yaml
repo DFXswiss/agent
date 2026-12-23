@@ -825,6 +825,43 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
 
+  # The ledger of GitHub's deliveries (ADR-2032 S1): app:1 has deliveries refused for their signature from the start and
+  # fires after the 5 minutes the rule waits, naming the reason; its gap of missing deliveries closes after a minute
+  # (a person redelivered it from GitHub's list) and never fires; app:2 is healthy.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_hook_unhealthy{server="hub-host", hook="app:1", reason="signature"}'
+        values: '1x40'
+      - series: 'agent_hub_github_hook_unhealthy{server="hub-host", hook="app:1", reason="missing"}'
+        values: '1x4 0x36'
+      - series: 'agent_hub_github_hook_unhealthy{server="hub-host", hook="app:2", reason="missing"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-github-hook-unhealthy
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-github-hook-unhealthy
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", reason: signature }
+
+  # A gap the ledger closes as expired after minute 5 fires at the next evaluation; gaps closed as stored never do. The
+  # series start at 0 as the hub writes them: every counter of a compared hook from its first textfile on.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_delivery_gaps_closed_total{server="hub-host", hook="app:1", closed_by="expired"}'
+        values: '0x21 1x60'
+      - series: 'agent_hub_github_delivery_gaps_closed_total{server="hub-host", hook="app:1", closed_by="stored"}'
+        values: '0+1x80'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-github-deliveries-lost
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: agent-hub-github-deliveries-lost
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, hook: "app:1", closed_by: expired }
+
   # Memory inside a VM (08-monitoring.md section 1.1): a work VM in alarm from the start fires at minute 5; a workgroup
   # VM whose alarm lasts 2 minutes and one without an alarm never fire, checked after the window.
   - interval: 15s
