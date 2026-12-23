@@ -178,6 +178,22 @@ describe('the answers of the rules', () => {
     }
   });
 
+  it('reads the number of live rules of the scope as the hub names it, and none where it names none', () => {
+    const page = { rules: [], next_before: null };
+    // `figures.live` (#2323): the total of the landing page's list, counted by the hub, never added up here
+    expect(parseRules({ ...page, figures: { enabled: 3, disabled: 4, archived: 9, live: 7 } })?.figures).toEqual({
+      enabled: 3,
+      disabled: 4,
+      archived: 9,
+      live: 7,
+    });
+    // a hub of before it: no total, and none computed from enabled and disabled
+    expect(parseRules({ ...page, figures: { enabled: 3, disabled: 4, archived: 9 } })?.figures?.live).toBeNull();
+    for (const live of [-1, 1.5, '7', null]) {
+      expect(parseRules({ ...page, figures: { enabled: 3, disabled: 4, archived: 9, live } })).toBeNull();
+    }
+  });
+
   it('reads which bound of the organization is reached as the hub names it, and none where it names none', () => {
     const page = { rules: [], next_before: null };
     // `full_reason` (#2323): `stored` before `live`, organization-wide also on a topic's answer

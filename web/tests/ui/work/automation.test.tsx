@@ -151,7 +151,7 @@ function hub(
     runs?: unknown[];
     runsPage?: number;
     /** The hub's figures and `full` of every page; absent: a hub that names none. */
-    figures?: { enabled: number; disabled: number; archived: number };
+    figures?: { enabled: number; disabled: number; archived: number; live?: number };
     full?: boolean;
     /** The bound `full` names (`full_reason`); absent: a hub of before the reason. */
     fullReason?: 'live' | 'stored' | null;
@@ -304,8 +304,8 @@ describe('the organization page of the rules', () => {
     );
     expect(within(items[1]!).getByTestId('automation.rule.link')).toHaveTextContent('Rule without a name');
     expect(within(items[1]!).getByTestId('automation.rule.facts')).toHaveTextContent('The whole organization');
-    // the way to the full list names no number: the hub names no total, and the page counts none of its own (neither its
-    // rows nor the sum of the hub's figures)
+    // a hub of before the total (`figures.live`): the way to the full list names no number, and the page counts none of
+    // its own (neither its rows nor the sum of the hub's figures)
     expect(screen.queryByTestId('automation.org.overview.show-all')).toBeNull();
     const remainder = screen.getByTestId('automation.org.overview.remainder');
     expect(remainder).toHaveTextContent('Show all rules, the archived ones too');
@@ -317,6 +317,32 @@ describe('the organization page of the rules', () => {
     expect(
       t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('kinds=rule.profile')),
     ).toBe(true);
+  });
+
+  it('links "Show all {n}" with the hub\'s number of live rules, never a count of its own (C3)', async () => {
+    const t = await world({ member: true });
+    // the hub's total (345) is neither the page's rows (12) nor enabled + disabled (300 + 40)
+    const live = Array.from({ length: 12 }, (_, index) => rule(t, id(index)));
+    hub(t, { live, figures: { enabled: 300, disabled: 40, archived: 1660, live: 345 } });
+    mount(t, org(t));
+    await ready('automation.org');
+    expect(screen.getAllByTestId('automation.org.list.item')).toHaveLength(10);
+    const all = screen.getByTestId('automation.org.overview.show-all');
+    expect(all).toHaveTextContent('Show all 345');
+    expect(all).toHaveAttribute('data-total', '345');
+    expect(all).toHaveAttribute('href', `${org(t)}/all`);
+    // one link to the full list, which lists the archived rules too
+    expect(screen.queryByTestId('automation.org.overview.remainder')).toBeNull();
+    cleanup();
+    // ten or fewer live rules: no number, the link to the full list with the archived ones
+    const u = await world({ member: true });
+    hub(u, { live: [rule(u, id(1))], figures: { enabled: 1, disabled: 0, archived: 5, live: 1 } });
+    mount(u, `/o/${u.org}/topics/${TOPIC}/automation`, 'de');
+    await ready('automation.topic');
+    expect(screen.queryByTestId('automation.topic.overview.show-all')).toBeNull();
+    expect(screen.getByTestId('automation.topic.overview.remainder')).toHaveTextContent(
+      'Alle Regeln, auch die archivierten',
+    );
   });
 
   it('says an empty list to a member and to an admin, and links the archived ones', async () => {
@@ -444,14 +470,17 @@ describe('the organization page of the rules', () => {
 });
 
 describe('the controls the volume gate waits for', () => {
-  it('render on both landing pages with more than ten rules, as the volume spec names them', async () => {
-    // `primary` of the two landing views of `e2e/volume/automation.spec.ts`, which cannot run on one core here: each
-    // must stand on the page, or the gate waits for a control that never appears
+  it('render on both landing pages with the volume data, as the volume spec names them', async () => {
+    // `primary` of the two landing views of `e2e/volume/automation.spec.ts`, which cannot run on one core here: its
+    // first control is the numbered link the volume data's 200 live rules show with the hub's total, its second the
+    // link without a number of a hub of before the total; each must stand on its page, or the gate waits for a control
+    // that never appears
     const spec = readFileSync(join(WEB_DIR, 'e2e/volume/automation.spec.ts'), 'utf8');
     const primary = new Map(
-      [...spec.matchAll(/id: '(route:[^']+)',[\s\S]*?primary: \(page\) => page\.getByTestId\('([^']+)'\)/g)].map(
-        (found) => [found[1]!, found[2]!],
-      ),
+      [...spec.matchAll(/id: '(route:[^']+)',[\s\S]*?primary: ([\s\S]*?),\n\s*(?:also:|\}\))/g)].map((found) => [
+        found[1]!,
+        [...found[2]!.matchAll(/getByTestId\('([^']+)'\)/g)].map((id) => id[1]!),
+      ]),
     );
     const views = [
       ['route:/o/:org/settings/automation', (t: World) => org(t), 'automation.org'],
@@ -462,14 +491,24 @@ describe('the controls the volume gate waits for', () => {
       ],
     ] as const;
     for (const [route, path, testId] of views) {
-      const control = primary.get(route);
-      expect(control, route).toBeDefined();
-      const t = await world();
-      hub(t, { live: Array.from({ length: 12 }, (_, index) => rule(t, id(index))) });
-      mount(t, path(t));
-      await ready(testId);
-      expect(screen.getByTestId(control!)).toHaveAttribute('href');
-      cleanup();
+      const controls = primary.get(route);
+      expect(controls, route).toEqual([`${testId}.overview.show-all`, `${testId}.overview.remainder`]);
+      const [numbered, plain] = controls!;
+      for (const live of [200, undefined]) {
+        const t = await world();
+        hub(t, {
+          live: Array.from({ length: 12 }, (_, index) => rule(t, id(index))),
+          figures: { enabled: 150, disabled: 50, archived: 1800, ...(live !== undefined && { live }) },
+        });
+        mount(t, path(t));
+        await ready(testId);
+        const shown = live === undefined ? plain! : numbered!;
+        const other = live === undefined ? numbered! : plain!;
+        expect(screen.getByTestId(shown)).toHaveAttribute('href');
+        expect(screen.queryByTestId(other)).toBeNull();
+        if (live !== undefined) expect(screen.getByTestId(shown)).toHaveTextContent('Show all 200');
+        cleanup();
+      }
     }
   });
 });
