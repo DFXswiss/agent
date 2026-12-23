@@ -73,9 +73,18 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 - A later change of the text keeps the line: the same component puts it first whatever the session sent.
 - A pull request a person opened on GitHub directly gets the line by a job the hub starts when the `opened` delivery arrives.
 - A change of the text on GitHub itself gets the line back by a job the hub starts when the `edited` delivery arrives; it writes only when the line is not first.
+- That job must not lose a crossing update: when an update of a session or a person whose text already carries the line crosses the job's own write, the newer text stays on GitHub, never the job's older one.
 - The rule for pull request texts ([pull request text sections](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` "Pull request text") is amended: the line stands before the summary and counts for no limit.
   Both copies of the rule, the device's and the hub's, change together, and their parity test covers the line.
 - The cost is one more write per created pull request; the measured hour had 14 creations.
+
+How the line is built (pull request #2279, behind the switch `pull_page_link`):
+
+- The hub decides at the registration: while the hub publishes its switch on, the runner names the repository of a creation or of a change of the text, and the hub answers the address without its number while the switch is on and it coordinates the repository (`agent_hub.operations.pullpage`); the runner appends the number and applies the answer, nothing more.
+- A second write of a creation that fails leaves the pull request as it is: the runner logs it, and the creation's result stands.
+- A creation of the session found again after a lost answer gets the line; a pull request somebody else opened is left as it is.
+- A change through the platform that sends no text leaves the text as it is.
+- What this step leaves without the line gets it from the hub's job of the next step (section "Order of the work").
 
 ### What a record is
 
@@ -438,6 +447,11 @@ Each step is complete in itself and behind its own switch.
 - The comments end, repository by repository, and the link line is written.
   Before a repository whose heavy checks of `.agent/ci.json` start by the comment command `/agent-ci run <head sha> [<check> ...]` leaves comments, the hub offers that start as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
   The comment command keeps working until then.
+  The link line comes in two steps.
+  First the runner's write and the rule for pull request texts (pull request #2279).
+  Then the hub's job for pull requests opened or edited on GitHub, as its own pull request of the same task after #2279 is merged; its code waits on the branch `pull-page-link-job`.
+  That pull request carries the fix its review named: when a noted delivery is not the job's own echo and its text differs from the text the job wrote, the job writes that text with the line first (`put_first`) once.
+  Its test is "crossing text already carries the line": a crossing update whose text already carries the line is not lost.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
