@@ -512,6 +512,22 @@ def test_a_record_writes_no_todo_of_another_organization(writer: psycopg.Connect
     assert counts(writer, foreign) == (0, 0, 0)
 
 
+def test_a_count_of_open_todos_does_not_mark_the_task_counters(writer: psycopg.Connection[Any], scene: Scene) -> None:
+    """The kept task counters (migration `20261223094944_task_counts_kept`) mark a task only when its state, status or
+    urgency changes (`hub.task_count_mark()`); a change of `open_todos` alone leaves `count_xid` as it was."""
+    mark = "SELECT count_xid, state, status, urgency, open_todos FROM hub.task WHERE id = %s"
+    before = writer.execute(mark, (scene.task,)).fetchone()
+    assert before is not None
+    todo = store.add_todo(writer, scene.task, origin="order", now=NOW)
+    store.insert_record(writer, review(scene, Finding("task_todo")), todo_task=scene.task)
+    store.finish_todo(writer, todo.id, repo=scene.repo, number=NUMBER, head=HEAD, now=NOW, session=scene.session)
+    store.reopen_todo(writer, todo.id, now=NOW)
+    store.drop_todo(writer, todo.id, by=uuid7(), now=NOW)
+    after = writer.execute(mark, (scene.task,)).fetchone()
+    assert after is not None
+    assert (after[:4], after[4]) == (before[:4], 1)
+
+
 # ------------------------------------------------------------------------------------------------------- reads
 
 
