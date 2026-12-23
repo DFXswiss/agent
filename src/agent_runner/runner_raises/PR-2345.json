@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner holds the full suite and names the facts of the label ci by the review comments also while the review records decide, so a comment without a record can release a full suite there"}

@@ -28,10 +28,10 @@ for the review (fail closed, `agent_runner.github.review_records`): no failed re
 
 **Statements** (ADR-1191): the device's view (`_device_work`), and nothing else while the switch is off; else the
 repository by the key `core_repo_listed_name`, the pull request by the key `core_pull_repo_id_number_key` or, without
-a number, at most `SAME_HEAD` rows of the index `core_pull_head_sha`, the review rows of the head (`store.HEAD_REVIEWS`: at most two
-rows by the unique indexes `pull_record_review` and `core_review_record`), and only for a Review 2 of another model
-than the policy's the fallback of the pull request (`store.fallback_of`, one statement of the index
-`core_pull_task_pull`). Nothing is written, no GitHub request is made.
+a number, at most `SAME_HEAD` rows of the index `core_pull_head_sha`, the review rows of the head
+(`store.HEAD_REVIEWS`: at most two rows by the unique indexes `pull_record_review` and `core_review_record`), and only
+for a Review 2 of another model than the policy's the fallback of the pull request (`store.fallback_of`, one statement
+of the index `core_pull_task_pull`). Nothing is written, no GitHub request is made.
 """
 
 from __future__ import annotations

@@ -9,7 +9,7 @@ which adopts it only while its own position is unknown (fresh or wiped store, de
 
 from __future__ import annotations
 
-from agent_runner.github import pull_page
+from agent_runner.github import pull_page, review_records
 from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
 from agent_runner.reconcile.engine import Run
@@ -33,5 +33,6 @@ async def fetch_state(run: Run) -> None:
     last = wire.last_origin_seq(answer)
     run.desired = answer
     pull_page.publish(answer)  # PR-2279: the hub's switch of the page line, as the text rules take it
+    review_records.publish(answer)  # pull request records: whether the places read the reviews from the hub
     async with session(run.pool) as conn:
         await outbox.adopt_hub_position(conn, run.sync.storage_key, last)
