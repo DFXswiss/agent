@@ -5,13 +5,16 @@
 // of the monitoring overview), an orchestrator outside the tree, the notes of a cut answer, failures, the groups of a
 // creator's tasks as the hub names them with the hub's figures (open at first, toggled, kept over a new read, a pin
 // inside a group, none from a cut read or an older hub, never from the shared store; a live attention frame and a new
-// connection round read again), the memo of the rows, and the tab "Sessions" of a task as the tree of that one task
-// with its link to the organization's.
+// connection round read again), lost access (a workgroup taken away, the live channel ended by a final refusal), the
+// timer of the automatic read against a newer read, no ID and nothing by hover only, the memo of the rows, and the tab
+// "Sessions" of a task as the tree of that one task with its link to the organization's.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createI18n } from '../../src/core/i18n';
+import userEvent from '@testing-library/user-event';
+import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
+import { setLiveState } from '../../src/core/store/slices/connection';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createStore, type Store } from '../../src/core/store';
 import { RELOAD_MS } from '../../src/core/store/slices/monitoring';
@@ -331,6 +334,48 @@ const listed = () =>
 const keyOf = (element: HTMLElement) => [element.dataset.key, Number(element.dataset.depth)];
 const starts = (client: FakeClient, t: TaskWorld) => client.of(`GET /v1/orgs/${t.org}/session-starts`);
 
+/** Fake `setTimeout` (the page's window of `RELOAD_MS`), so a test sees every read over whole windows; `step(ms)` lets
+ *  the time and the answers run. The real timers come back after each test. */
+function fakeTimers(): (ms: number) => Promise<void> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  return async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  };
+}
+
+/** Holds the answers of the reads sent after `start()` open until `release()`, which lets the hub of the test answer
+ *  them, in the order sent or (`newest`) the newest first. */
+function hold(t: TaskWorld): { start: () => void; release: (newest?: boolean) => void } {
+  const route = `GET /v1/orgs/${t.org}/session-starts`;
+  const served = t.client.routes.get(route)!;
+  const waiting: (() => void)[] = [];
+  let holding = false;
+  t.client.on(route, (body, target) => {
+    if (!holding) return served(body, target);
+    return new Promise((resolve, reject) =>
+      waiting.push(() => {
+        try {
+          resolve(served(body, target));
+        } catch (failure) {
+          reject(failure);
+        }
+      }),
+    );
+  });
+  return {
+    start: () => {
+      holding = true;
+    },
+    release: (newest = false) => {
+      holding = false;
+      const answers = waiting.splice(0);
+      for (const answer of newest ? answers.reverse() : answers) answer();
+    },
+  };
+}
+
 describe('who started whom', () => {
   it('shows the whole tree from one request with its header', async () => {
     const { t } = await setup();
@@ -367,9 +412,25 @@ describe('who started whom', () => {
     expect(badge.textContent).toBe('Fable 5.2');
     expect(badge.className).toContain(FAMILY.fable.badge);
     expect(main.className).toContain(FAMILY.fable.edge);
+    // the start time is the shared label of a time: relative, the exact time behind its button by keyboard (C7), shown
+    // inside the row's time column, which wraps it, in a row of no fixed height
     const time = within(main).getByTestId('starts.time');
-    expect(time.textContent).not.toMatch(/^\d\d:00$/);
-    expect(time.getAttribute('title')).toMatch(/\d\d:00/);
+    const toggle = within(time).getByTestId('starts.time.toggle');
+    expect(toggle.textContent).not.toMatch(/^\d\d:00$/);
+    expect(toggle.className).toContain('font-mono');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    toggle.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(within(time).getByTestId('starts.time.exact').textContent).toMatch(/\d\d:00/);
+    expect(time.parentElement!.className).toContain('md:w-[17ch]');
+    expect(time.className).toContain('flex-wrap');
+    const mainRow = screen.getAllByTestId('starts.node').find((item) => item.dataset.key === sid(1))!;
+    expect(mainRow.className).not.toMatch(/(^|\s)(max-)?h-\d/);
+    await userEvent.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // no ID on the page, not even in a tooltip (C7, C9)
+    expect(screen.getByTestId('starts.screen').querySelector('[title*="0190f000"]')).toBeNull();
     expect(within(main).getByTestId('starts.started').dataset.count).toBe('2');
     expect(within(main).getByTestId('starts.started').textContent).toBe('2 subagents');
     expect(within(main).getByTestId('starts.task').textContent).toBe('Review the login flow');
@@ -383,10 +444,10 @@ describe('who started whom', () => {
     expect(within(mainNode).getByTestId('starts.link').textContent).toBe('Open the session');
     fireEvent.click(within(mainNode).getByTestId('starts.row.more'));
     const leaf = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(4))!;
-    // a subagent: "Subagent", a link to its session page, the ID only on hover
+    // a subagent: "Subagent", a link to its session page (which shows the ID), no ID here
     expect(within(leaf).getByTestId('starts.link').textContent).toBe('Subagent');
     expect(within(leaf).getByTestId('starts.link').getAttribute('href')).toBe(`/o/${t.org}/s/${sid(4)}`);
-    expect(within(leaf).getByTestId('starts.link').getAttribute('title')).toBe(sid(4));
+    expect(within(leaf).getByTestId('starts.link')).not.toHaveAttribute('title');
     expect(within(leaf).queryByTestId('starts.started')).toBeNull();
     expect(within(leaf).queryByTestId('starts.pin')).toBeNull();
     expect(
@@ -399,9 +460,10 @@ describe('who started whom', () => {
     expect(within(orchestrator).getByTestId('starts.started').dataset.count).toBe('1');
     // the creators at the top
     expect(screen.getAllByTestId('starts.origin').map((item) => item.dataset.origin)).toEqual(['user', 'agent']);
-    // named the way people and agents are named everywhere (`personName`): never by a piece of the ID, which stays in
-    // the tooltip
+    // named the way people and agents are named everywhere (`personName`): never by a piece of the ID, and no ID in a
+    // tooltip either
     const agent = screen.getAllByTestId('starts.origin')[1]!;
+    expect(agent.querySelector('[title]')).toBeNull();
     expect(agent.textContent).toContain('Name not known yet');
     expect(agent.textContent).not.toContain('Created by');
     expect(agent.textContent).not.toContain('0190f000');
@@ -546,25 +608,35 @@ describe('who started whom', () => {
 
   it('reads again for new tasks at most once per window of the monitoring overview', async () => {
     const { t } = await setup();
+    const step = fakeTimers();
     mount(t);
-    await waitFor(() => expect(opened()).toHaveLength(9));
+    await step(10);
+    expect(starts(t.client, t)).toHaveLength(1);
     const unlisted = (n: number, task: string) =>
       sessionRow(t, { session_id: sid(n), task_id: task, created_at: at(n) }) as unknown as SessionRow;
     // the window has passed since the first read; the session below is in the store when the next read is sent: once
     // that read is in, it stops asking
     t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, unlisted(250, '0190f000-0000-7000-8000-000000000104'), [], t.clock.now));
-    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
-    // still unlisted after the read (e.g. beyond the hub's 200 tasks); a later new task waits for the window
-    act(() => putSession(t.store, unlisted(450, '0190f000-0000-7000-8000-000000000105'), [], t.clock.now));
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await step(10);
     expect(starts(t.client, t)).toHaveLength(2);
+    // still unlisted after the read (e.g. beyond the hub's 200 tasks); a later new task waits for the whole window
+    act(() => putSession(t.store, unlisted(450, '0190f000-0000-7000-8000-000000000105'), [], t.clock.now));
+    await step(RELOAD_MS - 100);
+    expect(starts(t.client, t)).toHaveLength(2);
+    await step(200);
+    expect(starts(t.client, t)).toHaveLength(3);
+    // that read held it: nothing over two more windows
+    await step(2 * RELOAD_MS);
+    expect(starts(t.client, t)).toHaveLength(3);
   });
 
   it('asks again after a read that failed or that a new task outran', async () => {
     const { t, hub } = await setup();
+    const step = fakeTimers();
     mount(t);
-    await waitFor(() => expect(opened()).toHaveLength(9));
+    await step(10);
+    expect(starts(t.client, t)).toHaveLength(1);
     // a window passes per read; the sessions below are of tasks no answer lists (beyond the hub's limit, say)
     hub.tick = RELOAD_MS;
     hub.failNext = new HubError('unavailable', 503);
@@ -583,13 +655,14 @@ describe('who started whom', () => {
     act(() => putSession(t.store, unlisted(450, 150), [], t.clock.now));
     // the second read fails and the page asks again by itself; the third one is outrun by the new session and asks
     // once more; the fourth holds every session of the store
-    await waitFor(() => expect(starts(t.client, t)).toHaveLength(4), { timeout: 4000 });
-    expect(hub.reads).toBe(4);
-    // every session was in the store when the last read was sent: nothing asks any more
-    hub.tick = 0;
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    for (let read = 0; read < 3; read += 1) await step(10);
     expect(starts(t.client, t)).toHaveLength(4);
-  }, 20_000);
+    expect(hub.reads).toBe(4);
+    // every session was in the store when the last read was sent: nothing asks any more over two whole windows
+    hub.tick = 0;
+    await step(2 * RELOAD_MS);
+    expect(starts(t.client, t)).toHaveLength(4);
+  });
 
   it('shows an orchestrator whose own task is not listed as the node at the top', async () => {
     const { t, hub } = await setup();
@@ -602,11 +675,26 @@ describe('who started whom', () => {
     ]);
     const top = screen.getAllByTestId('starts.session')[0]!;
     expect(top.textContent).toContain('Orchestrator');
-    // a creator's session heads its card: it is no subagent, and its ID only on hover
+    // a creator's session heads its card: it is no subagent, shows no ID, and without its task listed it links nowhere
     expect(top.textContent).not.toContain('Subagent');
-    expect(within(top).getByText('Orchestrator').getAttribute('title')).toBe(sid(30));
+    expect(top.querySelector('[title*="0190f000"]')).toBeNull();
     expect(within(top).queryByTestId('starts.link')).toBeNull();
     expect(within(top).queryByTestId('starts.pin')).toBeNull();
+  });
+
+  it("links a creator's session at the top to its session page while its task is listed, also in a cut read", async () => {
+    const { t, hub } = await setup();
+    // T3 is listed, but the cut left out its main session, which created T2: the hub names it as T2's creator
+    hub.cut = true;
+    hub.sessions = hub.sessions.filter((item) => item.session_id !== sid(30));
+    mount(t);
+    await waitFor(() => expect(opened().length).toBeGreaterThan(0));
+    expect(screen.getByTestId('starts.cut')).toBeTruthy();
+    const top = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(30))!;
+    const link = within(top).getByTestId('starts.link');
+    expect(link.textContent).toBe('Orchestrator');
+    expect(link.getAttribute('href')).toBe(`/o/${t.org}/s/${sid(30)}`);
+    expect(top.textContent).not.toContain('Subagent');
   });
 
   it('names a session that asked a person with person.request as such, not as an orchestrator', async () => {
@@ -833,6 +921,149 @@ describe('who started whom', () => {
     expect(screen.queryByTestId('starts.hidden')).toBeNull();
     expect(screen.queryByTestId('starts.error')).toBeNull();
     expect(nodes().length).toBeGreaterThan(0);
+  });
+
+  it('cancels the timer of the automatic read when a newer read starts: "Reload" or a new connection round', async () => {
+    for (const start of ['reload', 'round'] as const) {
+      cleanup();
+      const { t, hub } = await setup();
+      const held = hold(t);
+      const step = fakeTimers();
+      mount(t);
+      await step(10);
+      expect(starts(t.client, t)).toHaveLength(1);
+      // half a window after the first read a session arrives: the automatic read is due at the end of the window
+      t.clock.now += RELOAD_MS / 2;
+      hub.sessions.push(node(77, T1, 1));
+      act(() =>
+        putSession(
+          t.store,
+          sessionRow(t, { session_id: sid(77), task_id: T1, parent_session_id: sid(1), created_at: at(77) }) as never,
+          [],
+          t.clock.now,
+        ),
+      );
+      // a newer read starts first, and its answer stays open while the old time passes
+      held.start();
+      if (start === 'reload') fireEvent.click(screen.getByTestId('starts.reload'));
+      else act(() => applyFrame(t.store, 'hello', {}, t.clock.now));
+      await step(10);
+      expect(starts(t.client, t), start).toHaveLength(2);
+      t.clock.now += RELOAD_MS;
+      await step(RELOAD_MS);
+      expect(starts(t.client, t), start).toHaveLength(2);
+      // its answer is shown, and it held the session: nothing reads again
+      held.release();
+      await step(10);
+      expect(screen.getByTestId('starts.as-of').textContent, start).toMatch(/· 8 sessions$/);
+      await step(2 * RELOAD_MS);
+      expect(starts(t.client, t), start).toHaveLength(2);
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops the tree when a workgroup is lost, ignores the read on its way and reads again; a gained one reads again', async () => {
+    const { t, hub } = await setup();
+    const log = t.store.getState().orgs.byId[t.org]!.log!;
+    // the verified organization state without the person's right to read the workgroup of the test
+    const own = (target: object, name: string | symbol) => {
+      const value: unknown = Reflect.get(target, name, target);
+      return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+    };
+    const state = new Proxy(log.state, {
+      get: (target, name) =>
+        name === 'canRead'
+          ? (user: string, kind: string, id: string) => id !== t.wg && target.canRead(user, kind as never, id)
+          : own(target, name),
+    });
+    const lost = new Proxy(log, { get: (target, name) => (name === 'state' ? state : own(target, name)) });
+    const held = hold(t);
+    mount(t);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    // a new organization state with the same readable workgroups: nothing to do
+    const copy = new Proxy(log.state, { get: own });
+    const same = new Proxy(log, { get: (target, name) => (name === 'state' ? copy : own(target, name)) });
+    act(() => setLog(t.store, t.org, same));
+    expect(starts(t.client, t)).toHaveLength(1);
+    expect(nodes().length).toBeGreaterThan(0);
+    // a read is on its way ("Reload") when the workgroup is taken away
+    held.start();
+    fireEvent.click(screen.getByTestId('starts.reload'));
+    expect(starts(t.client, t)).toHaveLength(2);
+    act(() => setLog(t.store, t.org, lost));
+    // dropped at once, and read again
+    expect(screen.queryAllByTestId('starts.node')).toEqual([]);
+    expect(starts(t.client, t)).toHaveLength(3);
+    // the newer read answers first (60 s later on the hub), the one that was on its way after it: it writes nothing
+    let served = 0;
+    hub.during = () => {
+      served += 1;
+      hub.clock = served === 1 ? 260 : 250;
+    };
+    held.release(true);
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByTestId('starts.as-of').textContent).toContain(
+      formatClock(Date.parse(at(260)), { locale: 'en', timeZone: localTimeZone(), now: t.clock.now }),
+    );
+    // a workgroup gained: read again, the tree kept meanwhile
+    hub.during = null;
+    act(() => setLog(t.store, t.org, log));
+    expect(nodes().length).toBeGreaterThan(0);
+    await waitFor(() => expect(starts(t.client, t)).toHaveLength(4));
+  });
+
+  it('reads once when the organization state first arrives after the page opened', async () => {
+    const { t, hub } = await setup();
+    const log = t.store.getState().orgs.byId[t.org]!.log!;
+    // another browser of the person whose organization state is not verified yet when the page opens
+    const store = createStore();
+    setSession(store, t.me.id, { keyId: 'session.y', expiresAt: T0 + 3600_000 });
+    setIdentity(store, t.me.identity);
+    ensureOrg(store, t.org);
+    const client = new FakeClient();
+    hub.serve(client);
+    mount(t, '', store, { ...t.context, store, client });
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    act(() => setLog(store, t.org, log));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(starts(client, t)).toHaveLength(1);
+    expect(nodes().length).toBeGreaterThan(0);
+  });
+
+  it('drops the tree when the live channel of the organization ends with a final refusal, not for session_expired', async () => {
+    for (const code of ['key_revoked', 'forbidden', 'not_found', 'unauthorized', 'session_expired']) {
+      cleanup();
+      const { t } = await setup();
+      const held = hold(t);
+      mount(t);
+      await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+      // a read is on its way when the channel ends
+      held.start();
+      fireEvent.click(screen.getByTestId('starts.reload'));
+      act(() => {
+        setLiveOrg(t.store, t.org);
+        setLiveState(t.store, { status: 'stopped', retryAt: null, error: code } as never);
+      });
+      if (code === 'session_expired') {
+        // the person signs in again without leaving the page: the tree stays
+        expect(nodes().length, code).toBeGreaterThan(0);
+        continue;
+      }
+      expect(screen.getByTestId('starts.hidden'), code).toBeTruthy();
+      expect(screen.queryAllByTestId('starts.node')).toEqual([]);
+      // the answer on its way writes nothing
+      held.release();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(screen.getByTestId('starts.hidden'), code).toBeTruthy();
+      expect(starts(t.client, t)).toHaveLength(2);
+    }
   });
 });
 
@@ -1155,8 +1386,10 @@ describe('the groups of a creator', () => {
 
   it('reads again for a live attention frame of a listed task: group, ring and figures change together', async () => {
     const { t, hub } = await grouped();
+    const step = fakeTimers();
     mount(t);
-    await waitFor(() => expect(nodes().length).toBeGreaterThan(1));
+    await step(10);
+    expect(nodes().length).toBeGreaterThan(1);
     const me = `user:${t.me.id}`;
     expect(groups()[1]).toEqual([me, 'running', 1, true]);
     // T3 finished: the hub says so in a frame through the live channel's own path, and in its next read
@@ -1168,19 +1401,18 @@ describe('the groups of a creator', () => {
       applyFrame(t.store, 'attention', record(T3, 'done', at(hub.clock)), t.clock.now);
       flushAttention(t.store);
     });
-    await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
-    await waitFor(() =>
-      expect(groups()).toEqual([
-        [me, 'waiting', 2, true],
-        [me, 'noagent', 1, false],
-        [me, 'finished', 2, false],
-      ]),
-    );
+    await step(10);
+    expect(starts(t.client, t)).toHaveLength(2);
+    expect(groups()).toEqual([
+      [me, 'waiting', 2, true],
+      [me, 'noagent', 1, false],
+      [me, 'finished', 2, false],
+    ]);
     fireEvent.click(groupToggle(me, 'finished'));
     const row = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(3))!;
     expect(within(row).getByTestId('starts.state').dataset.state).toBe('done');
-    // the read holds the frame's record now: nothing asks again
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    // the read holds the frame's record now: nothing asks again over two whole windows
+    await step(2 * RELOAD_MS);
     expect(starts(t.client, t)).toHaveLength(2);
   });
 

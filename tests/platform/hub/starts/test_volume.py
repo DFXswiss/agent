@@ -1,7 +1,8 @@
 """U-HUB-starts (volume, E-02): 1 000 open tasks in 10 workgroups, each with a main session, three subagents and a
 child of each subagent and an attention record, plus 2 000 tasks closed long ago - the start tree of the readable half
 comes in one request within a generous time bound: the newest 200 tasks with their records and all 1 400 of their
-sessions, the rest counted, nothing of the other half and nothing closed long ago (ADR-715)."""
+sessions, the rest counted, nothing of the other half and nothing closed long ago; an uncut read of one of its tasks
+carries the figures per creator (ADR-715)."""
 
 from __future__ import annotations
 
@@ -121,3 +122,10 @@ def test_hundreds_of_sessions_in_one_request(situation: Situation, workgroups: l
     assert {row["group"] for row in body["tasks"]} == {"running"}
     # the read is cut (`more`): no figure per creator
     assert body["creators"] is None
+    # an uncut read of the same scene (one listed task): the figures per creator are filled, counted by the hub
+    task = body["tasks"][0]["task"]["task_id"]
+    one = scene.reader.browser.get(f"/v1/orgs/{desk.org}/session-starts", params={"task": task}).json()
+    assert (len(one["tasks"]), one["more"], one["sessions_cut"]) == (1, 0, False)
+    creator = one["tasks"][0]["creator"]
+    groups = {"waiting": 0, "running": 1, "noagent": 0, "finished": 0}
+    assert one["creators"] == [{"creator": creator, "tasks": 1, "groups": groups}]

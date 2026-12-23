@@ -97,25 +97,33 @@ def _figure(value: object, least: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= least
 
 
-def _counts(value: object) -> dict[str, dict[str, Any]] | None:
+def _counts(value: object) -> tuple[dict[str, dict[str, Any]] | None, int]:
     """The hub's figures per creator's card by its key (`start_count`), None in a cut read, from an older hub or for an
-    answer outside the API form; an entry outside the form is left out, also one without its key `creator` or
-    `groups` (the contract requires both; a missing key is no explicit null)."""
+    answer outside the API form, and how many rows were left out (`unverified`): an entry outside the form, also one
+    without its key `creator` or `groups` (the contract requires both; a missing key is no explicit null), or a
+    `creators` that is no list (one)."""
     if not isinstance(value, list):
-        return None
+        return None, 0 if value is None else 1
     found: dict[str, dict[str, Any]] = {}
+    rejected = 0
     for item in value:
-        if not isinstance(item, dict) or "creator" not in item or "groups" not in item:
+        if (
+            not isinstance(item, dict)
+            or "creator" not in item
+            or "groups" not in item
+            or not _figure(item.get("tasks"), 1)
+        ):
+            rejected += 1
             continue
-        if not _figure(item.get("tasks"), 1):
-            continue
-        creator, groups = _creator(item.get("creator")), item.get("groups")
+        creator, groups = _creator(item["creator"]), item["groups"]
         valid = groups is None or (
             isinstance(groups, dict) and set(groups) == set(GROUPS) and all(_figure(n, 0) for n in groups.values())
         )
         if creator is not None and valid:
             found[creator[0]] = {"tasks": item["tasks"], "groups": groups}
-    return found
+        else:
+            rejected += 1
+    return found, rejected
 
 
 def _figures_of(counts: dict[str, dict[str, Any]] | None, key: str) -> dict[str, Any]:
@@ -170,7 +178,8 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
     titles: dict[str, tuple[str | None, str | None]] = {}
     for wg in sorted({str(row["wg_id"]) for row, *_ in tasks}):
         titles.update(metas(account, org, wg))
-    nodes = _tree(tasks, sessions, names, titles, _counts(answer.get("creators")))
+    figures, rejected = _counts(answer.get("creators"))
+    nodes = _tree(tasks, sessions, names, titles, figures)
     for node in nodes:
         if "task_id" in node:  # a task's main session: the task's link beside its ID
             node["url"] = task_url(account, org, node["task_id"])
@@ -192,7 +201,7 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
         "more": more if isinstance(more, int) and more >= 0 else 0,
         "sessions_cut": answer.get("sessions_cut") is True,
         "nodes": nodes,
-        "unverified": len(listed) - len(tasks) + len(sessions_listed) - len(sessions),
+        "unverified": len(listed) - len(tasks) + len(sessions_listed) - len(sessions) + rejected,
     }
 
 

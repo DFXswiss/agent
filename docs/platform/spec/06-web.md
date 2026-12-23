@@ -3196,10 +3196,13 @@ labelled "Session that asked a person", or an orchestrator, labelled "Orchestrat
 the top, named as everywhere (§7.1, ADR-073: "Agent of <name>", "Name not known yet", the ID never as the main line), or "Creator not recorded".
 In a cycle of creators (tasks that created each other) each orchestrator no top node reaches heads a card of its own
 tasks, every session a node once.
-Each session shows exactly its model (the name as a plain word; the family stays a data attribute), its start time
-(§12.4) and, in a read the hub did not cut, how many sessions or tasks it started; its ID only on hover; a task's main
-session also its title (a link to the task) and, in the row's menu, the pin ("Pin" / "Remove the pin") and its session
-page.
+Each session shows exactly its model (the name as a plain word, wrapping; the family stays a data attribute), its start
+time (§12.4, the shared `TimeLabel`: the exact time behind its button, by keyboard and touch) and, in a read the hub did
+not cut, how many sessions or tasks it started; a task's main session also its title (a link to the task) and, in the
+row's menu, the pin ("Pin" / "Remove the pin") and its session page.
+The page shows no ID, not even in a tooltip (§12.3c C7, C9): a subagent's row, and a creator's session at the top while
+its task is listed (the hub names `creator.session` apart from the capped `sessions`), link to the session page, which
+shows it.
 The header names the time of the data and the number of sessions, in total and per model.
 Structure only: no prompt, answer, brief or tool call.
 
@@ -3218,10 +3221,15 @@ including its state); the page reads again for what the store holds now that was
 that the shown tree does not show (a session, also of a task created since, a changed model, a record of a listed
 task), and once after a failed attempt; a second failure in a row ends the retries until a new change, a new connection
 round or "Reload".
-It reads at most once per window of the monitoring overview after the last attempt (§9.1, `RELOAD_MS`, 15 seconds).
-The page starts anew for another organization (keyed by it); a read the hub denies (`not_found`, `forbidden`) or
-refuses for a revoked key (`key_revoked`) drops the tree for the neutral page, any other failure keeps the last tree
-with the note of the failure.
+It reads at most once per window of the monitoring overview after the last attempt (§9.1, `RELOAD_MS`, 15 seconds);
+starting any read ("Reload", a new connection round, a pin) cancels that timer, which only the attempt that ended last
+sets again.
+What the person may no longer read is not shown: the page starts anew for another organization (keyed by it); a read or
+the live channel of the organization ended by a final refusal (the channel's `FATAL_CODES` but `session_expired`, after
+which the person signs in again on the page) drops the tree for the neutral page; a workgroup the verified organization
+state no longer lets the person read drops the tree at once and reads again, a gained one reads again and keeps the
+tree (the first arrival of that state is neither); an answer still on its way then writes nothing.
+Any other failure keeps the last tree with the note of the failure.
 The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level).

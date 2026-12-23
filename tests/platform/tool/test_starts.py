@@ -166,6 +166,8 @@ def test_a_creator_names_the_hubs_figures_never_counted_here(tool: Tool, hub: Hu
         shown = tool.run("session", "starts", "--org", world.org)[1]
         assert (shown["nodes"][0]["started"], shown["nodes"][0]["groups"]) == (None, None), broken
         assert len(shown["nodes"]) == 2
+        # the rejected row of `creators` is counted like every row outside the API form
+        assert shown["unverified"] == 1, broken
 
 
 def test_a_figure_without_its_key_creator_or_groups_is_left_out(tool: Tool, hub: HubFake, account: User) -> None:
@@ -177,7 +179,7 @@ def test_a_figure_without_its_key_creator_or_groups_is_left_out(tool: Tool, hub:
     main = hub.tasks[task]["sessions"][0]["session"]
     groups = {"waiting": 0, "running": 1, "noagent": 0, "finished": 0}
 
-    def figures(entry: dict[str, Any]) -> tuple[Any, Any]:
+    def figures(entry: dict[str, Any]) -> tuple[Any, Any, Any]:
         answer = {
             "generated_at": "2026-12-07T12:00:00.000Z",
             "tasks": [{"task": hub.tasks[task]["task"], "pinned_at": None, "creator": None, "group": "running"}],
@@ -187,16 +189,17 @@ def test_a_figure_without_its_key_creator_or_groups_is_left_out(tool: Tool, hub:
             "creators": [entry],
         }
         hub.hooks[("GET", f"/v1/orgs/{world.org}/session-starts")] = _answering(answer)
-        top = tool.run("session", "starts", "--org", world.org)[1]["nodes"][0]
+        shown = tool.run("session", "starts", "--org", world.org)[1]
+        top = shown["nodes"][0]
         assert top["creator"] == "unknown"
-        return top["started"], top["groups"]
+        return top["started"], top["groups"], shown["unverified"]
 
     # explicit nulls: figures of the card "unknown"
-    assert figures({"creator": None, "tasks": 1, "groups": groups}) == (1, groups)
-    assert figures({"creator": None, "tasks": 1, "groups": None}) == (1, None)
-    # a missing key: left out
-    assert figures({"tasks": 1, "groups": groups}) == (None, None)
-    assert figures({"creator": None, "tasks": 1}) == (None, None)
+    assert figures({"creator": None, "tasks": 1, "groups": groups}) == (1, groups, 0)
+    assert figures({"creator": None, "tasks": 1, "groups": None}) == (1, None, 0)
+    # a missing key: left out and counted
+    assert figures({"tasks": 1, "groups": groups}) == (None, None, 1)
+    assert figures({"creator": None, "tasks": 1}) == (None, None, 1)
 
 
 def test_a_cycle_of_two_creators_places_every_session_once(tool: Tool, hub: HubFake, account: User) -> None:

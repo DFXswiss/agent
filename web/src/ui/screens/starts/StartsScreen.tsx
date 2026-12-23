@@ -1,8 +1,9 @@
 // "Who started whom" (ADR-715, 06-web.md section 5.3a): the start tree of the sessions of an organization, from the
 // agent or person that created each task over the task's main session down to every subagent. A line from a node down
-// to a node below it means: the upper one started the lower one. Each session shows exactly its short ID, its model
-// (colour and name), its start time and how many sessions or tasks it started; a task's main session also its title, a
-// link to the task (whose tab "Sessions" is the tree of that one task, E-61) and the pin. The header names the time of
+// to a node below it means: the upper one started the lower one. Each session shows exactly its model (in words), its
+// start time and, in a read the hub did not cut, how many sessions or tasks it started; a task's main session also its
+// title, a link to the task (whose tab "Sessions" is the tree of that one task, E-61) and, in its menu, the pin and its
+// session page. The header names the time of
 // the data and the number of sessions, in total and per model. Structure only: no prompt, no answer, no tool call.
 // The look is the DFX Work design's: one card per creator (initials, name, how many it started), a row per session
 // with its disclosure, the title, the model as a word, the time and the count in mono, the pin in the row's menu.
@@ -13,8 +14,11 @@
 // a listed task - and one retry after a failed attempt (`readAgain`, one rule) read the tree again at most once per
 // `RELOAD_MS` of the monitoring overview (one request, never one per frame), and every new connection round reads it
 // again (`useLiveReload`: missed frames are not replayed). A pin is stored on the hub for the person (E-50) and the
-// tree is read again. The page is keyed by the organization; a denied read or a revoked key drops the tree. The rows go
-// through `WindowedList` (`starts.tree`), memoized on their content.
+// tree is read again. Starting any read cancels the timer of the automatic one. The page is keyed by the organization;
+// what the person may no longer read is not shown: a read or a live channel ended by a final refusal (`DROPPED`) and a
+// workgroup lost in the verified organization state drop the tree at once. The page shows no ID, not even in a
+// tooltip, and nothing only a tooltip carries (the start time is the shared `TimeLabel`). The rows go through
+// `WindowedList` (`starts.tree`), memoized on their content.
 //
 // Below a creator the tasks stand in up to four groups ("Waiting", "Running", "No agent", "Finished"; `startLines`),
 // each a row of the same flat list with the shared toggle of a list row (`DisclosureTrigger`): the hub names each
@@ -24,11 +28,13 @@
 // every new read. The figures of a card's head and of a group are the hub's (`creators`), none without them; an open
 // card's head says only how many tasks it started, a closed one also how many wait and run.
 import '../../../core/i18n/lazy/starts';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { exactTime, relativeTime } from '../../../core/calm/time';
 import { formatClock, formatNumber, localTimeZone } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
+import { FATAL_CODES } from '../../../core/net/sse';
+import { frameOrg } from '../../../core/store/slices/session';
+import { readableWorkgroups } from '../../../core/tasks/overview';
 import { indentLevel, INDENT_LEVELS } from '../../../core/sessions/tree';
 import { RELOAD_MS } from '../../../core/store/slices/monitoring';
 import {
@@ -62,14 +68,15 @@ import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { WindowedList } from '../../lists/WindowedList';
-import { NoName, personName } from '../../names/names';
+import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
 import { keyedWords, useLabeler } from '../../work/TaskName';
 import { PAGE as PAGE_FRAME, PAGE_TITLE } from '../../calm/Page';
 import { DisclosureTrigger } from '../../calm/Disclosure';
-import { HIDDEN_CODES, LoadError } from '../errors/pages';
+import { LoadError } from '../errors/pages';
 import { RowMenu } from '../../calm/RowMenu';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { initials } from '../../work/Avatar';
 import { BUTTON } from '../task/look';
 import { WorkStateWord } from '../tasks/WorkStateLabel';
@@ -131,6 +138,10 @@ interface NodeItem {
   /** A task's main session: the task's ID, its title (or the title's fallback) and its state as the read names it
    *  (the ring and word of the row; null: none); null on every other node. */
   readonly main: { readonly id: string; readonly title: string; readonly state: WorkState | null } | null;
+  /** Whether a session node links to its session page (its task is one of the read's): a subagent always is, a
+   *  creator's session at the top only when its own task is listed (the hub names `creator.session` apart from the
+   *  capped `sessions`, so a cut read can list the task without the session). */
+  readonly linked: boolean;
   /** The text of a top node that is no session (`originLabel`; empty on every other node). */
   readonly label: string;
   readonly pinned: boolean;
@@ -173,6 +184,7 @@ const sameNode = (a: NodeItem, b: NodeItem): boolean =>
   sameCounts(a.counts, b.counts) &&
   a.org === b.org &&
   mainKey(a.main) === mainKey(b.main) &&
+  a.linked === b.linked &&
   a.label === b.label &&
   a.pinned === b.pinned &&
   a.busy === b.busy &&
@@ -186,14 +198,14 @@ const sameNode = (a: NodeItem, b: NodeItem): boolean =>
 export const sameItem = (a: Item, b: Item): boolean =>
   a.kind === 'group' ? b.kind === 'group' && sameGroup(a, b) : b.kind === 'node' && sameNode(a, b);
 
-/** The model in words (the design's plain word, never a coloured badge). */
+/** The model in words (the design's plain word, never a coloured badge); a long name wraps, so nothing of it is left
+ *  to a tooltip. */
 export function ModelBadge({ model }: { readonly model: string | null }) {
   const { t } = useI18n();
   const family = modelFamily(model);
   return (
     <span
-      className={`block max-w-full truncate whitespace-nowrap text-sm ${FAMILY[family].badge}`}
-      title={modelLabel(model) ?? t('starts.model.unknown')}
+      className={`block max-w-full text-sm [overflow-wrap:anywhere] ${FAMILY[family].badge}`}
       data-testid="starts.model"
       data-family={family}
     >
@@ -202,21 +214,11 @@ export function ModelBadge({ model }: { readonly model: string | null }) {
   );
 }
 
-/** The start time relative to now (the design's lists), the exact time as its title. */
+/** The start time relative to now in the shared label of a time (`TimeLabel`: mono, quiet; the exact time behind its
+ *  button, by keyboard and touch, wrapping inside its column). */
 function StartTime({ at }: { readonly at: string }) {
   const { app } = useAppEnv();
-  const { locale } = useI18n();
-  const ms = parseTime(at);
-  const options = { locale, timeZone: localTimeZone(), now: app.tasks.now() };
-  return (
-    <span
-      className="whitespace-nowrap font-mono text-xs text-gray-500"
-      title={exactTime(ms, options)}
-      data-testid="starts.time"
-    >
-      {relativeTime(ms, options)}
-    </span>
-  );
+  return <TimeLabel at={parseTime(at)} now={app.tasks.now()} testId="starts.time" />;
 }
 
 /** What a row started in the design's words: "1 subagent", "3 subagents" (a creator: "started 15 tasks"). */
@@ -387,13 +389,13 @@ function Node({ item }: { readonly item: NodeItem }) {
         >
           {initials(item.label)}
         </span>
-        <span
-          className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2"
-          title={session === null ? undefined : session.session_id}
-        >
+        {/* no ID on this page, not even in a tooltip (C7, C9): a person or agent by name, a session by its role */}
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
           <b className="min-w-0 font-semibold [overflow-wrap:anywhere]">
             {origin.kind === 'agent' || origin.kind === 'user' ? (
-              <NoName t={t} text={item.label} id={origin.id} testId="starts.origin.name" />
+              <span data-id={origin.id} data-testid="starts.origin.name">
+                {item.label}
+              </span>
             ) : (
               item.label
             )}
@@ -430,22 +432,22 @@ function Node({ item }: { readonly item: NodeItem }) {
         )}
         {node.role !== null && (
           <>
-            <b className="font-semibold" title={session.session_id}>
-              {t(ROLE[node.role])}
-            </b>
-            {/* a creator's session at the top heads its card like any creator */}
+            {/* a creator's session at the top: its role, a link to its session page while its task is listed */}
+            {item.linked ? (
+              <Link className="font-semibold text-gray-900 hover:underline" to={sessionPath} data-testid="starts.link">
+                {t(ROLE[node.role])}
+              </Link>
+            ) : (
+              <b className="font-semibold">{t(ROLE[node.role])}</b>
+            )}
+            {/* it heads its card like any creator */}
             <HeadCounts counts={item.counts} open={item.open} />
           </>
         )}
-        {/* a subagent's row: "Subagent", its session page (the ID only on hover: the design shows no ID); every session
-            of the read is of a listed task, so every subagent links */}
+        {/* a subagent's row: "Subagent", a link to its session page, which shows the ID (the design shows none here);
+            the read keeps only sessions of listed tasks (`loadStarts`), so every subagent links */}
         {main === null && node.role === null && (
-          <Link
-            className="font-semibold text-gray-900 hover:underline"
-            to={sessionPath}
-            title={session.session_id}
-            data-testid="starts.link"
-          >
+          <Link className="font-semibold text-gray-900 hover:underline" to={sessionPath} data-testid="starts.link">
             {t('starts.subagent')}
           </Link>
         )}
@@ -514,40 +516,44 @@ const attributes = (item: Item) =>
         'data-pinned': item.pinned,
       };
 
-/** The failures that drop the tree with its states and figures: the hub denies the read (the organization is not the
- *  person's any more, `HIDDEN_CODES`) or no longer takes the person's key (`key_revoked`: the session ended, the passkey
- *  was removed or the person disabled). */
-const DROPPED: readonly string[] = [...HIDDEN_CODES, 'key_revoked'];
+/** The refusals that drop the tree with its states and figures, one list for the read and the live channel: the
+ *  channel's final ones (`FATAL_CODES`: the organization or the key is not the person's any more), but not
+ *  `session_expired`, after which the person signs in again without leaving the page (`RenewalNotice`). */
+const DROPPED: ReadonlySet<string> = new Set([...FATAL_CODES].filter((code) => code !== 'session_expired'));
 
 /**
  * Reads the tree of `org` once, and again on `reload()` or `retry()` (the one automatic retry of a failed attempt); a
  * newer read replaces an older one, and an older read that ends later writes nothing (`live`). `attempt` is the last
- * attempt that ended (`readAgain`), null before, `sentAt` when it was sent (client clock). A failure in `DROPPED` drops
- * the tree; any other failure keeps the last tree.
+ * attempt that ended (`readAgain`), null before, `sentAt` when it was sent (client clock), `round` the read it was;
+ * `round` is the newest read started. A failure in `DROPPED` drops the tree; any other failure keeps the last tree.
+ * `drop(code)` drops the tree at once and ignores a read on its way: with `code` null it reads again (a workgroup was
+ * lost), else it shows the refusal and waits for "Reload" (the live channel ended with it).
  */
 function useStarts(org: string) {
   const { app } = useAppEnv();
   const [state, setState] = useState<{
     readonly status: Status;
     readonly starts: Starts | null;
-    readonly attempt: (Attempt & { readonly sentAt: number }) | null;
+    readonly attempt: (Attempt & { readonly sentAt: number; readonly round: number }) | null;
   }>({ status: { kind: 'loading' }, starts: null, attempt: null });
-  const [round, setRound] = useState({ count: 0, retry: false });
+  const [round, setRound] = useState({ count: 0, retry: false, read: true });
   useEffect(() => {
+    if (!round.read) return;
     let live = true;
     const sentAt = app.tasks.now();
     const sent = sentFrom(app.store.getState());
-    const retry = round.retry;
+    const { retry, count } = round;
     loadStarts(app.tasks, org).then(
       (starts) =>
-        live && setState({ status: { kind: 'ready' }, starts, attempt: { sent, failed: false, retry, sentAt } }),
+        live &&
+        setState({ status: { kind: 'ready' }, starts, attempt: { sent, failed: false, retry, sentAt, round: count } }),
       (failure: unknown) => {
         if (!live) return;
         const code = sendErrorCode(failure);
         setState((previous) => ({
           status: { kind: 'error', code },
-          starts: DROPPED.includes(code) ? null : previous.starts,
-          attempt: { sent, failed: true, retry, sentAt },
+          starts: DROPPED.has(code) ? null : previous.starts,
+          attempt: { sent, failed: true, retry, sentAt, round: count },
         }));
       },
     );
@@ -555,15 +561,24 @@ function useStarts(org: string) {
       live = false;
     };
   }, [app, org, round]);
-  const reload = useCallback(() => setRound((last) => ({ count: last.count + 1, retry: false })), []);
-  const retry = useCallback(() => setRound((last) => ({ count: last.count + 1, retry: true })), []);
-  return { ...state, reload, retry };
+  const reload = useCallback(() => setRound((last) => ({ count: last.count + 1, retry: false, read: true })), []);
+  const retry = useCallback(() => setRound((last) => ({ count: last.count + 1, retry: true, read: true })), []);
+  const drop = useCallback((code: string | null) => {
+    setState((previous) => ({
+      status: code === null ? { kind: 'loading' } : { kind: 'error', code },
+      starts: null,
+      attempt: previous.attempt,
+    }));
+    setRound((last) => ({ count: last.count + 1, retry: false, read: code === null }));
+  }, []);
+  return { ...state, round: round.count, reload, retry, drop };
 }
 
 /**
  * Reads the tree again once `RELOAD_MS` have passed since the last attempt was sent (`at`; null: nothing to read) - the
  * window and the schedule of the monitoring overview for entities it does not list yet (`core/store/slices/monitoring.ts`,
- * `useLive` of `ui/screens/monitoring/view.tsx`): one request per window at most, never one per frame.
+ * `useLive` of `ui/screens/monitoring/view.tsx`): one request per window at most, never one per frame. The caller passes
+ * null while a newer read runs, so starting any read cancels the timer and only the attempt that ended last sets it.
  */
 function useReadAgain(at: number | null, read: () => void, now: () => number) {
   useEffect(() => {
@@ -584,9 +599,9 @@ export function StartsScreen() {
 function OrgStarts({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t, locale, error } = useI18n();
-  const { state } = useOrgView(org);
+  const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
-  const { status, starts, attempt, reload, retry } = useStarts(org);
+  const { status, starts, attempt, round, reload, retry, drop } = useStarts(org);
   const [pinning, setPinning] = useState<{ readonly task: string | null; readonly code: string | null }>({
     task: null,
     code: null,
@@ -594,13 +609,47 @@ function OrgStarts({ org }: { readonly org: string }) {
   const sessions = useStore((store) => store.tasks.sessions, app.store);
   const records = useStore((store) => store.attention.rows, app.store);
   const recordOrgs = useStore((store) => store.attention.orgs, app.store);
-  const dropped = status.kind === 'error' && DROPPED.includes(status.code);
+  const dropped = status.kind === 'error' && DROPPED.has(status.code);
   // the one rule (`readAgain`): one retry after a failed attempt, else a change since the last attempt's snapshot the
   // tree does not show - the page shows the hub's read, never a session or record of the live channel merged into it
-  // (owner rule 2026-12-10); a dropped tree waits for "Reload" or a new connection round
+  // (owner rule 2026-12-10); only the attempt of the newest read sets the timer; a dropped tree waits for "Reload" or
+  // a new connection round
   const again =
-    attempt !== null && !dropped && readAgain(attempt, org, { sessions, records, orgs: recordOrgs }, starts);
+    attempt !== null &&
+    attempt.round === round &&
+    !dropped &&
+    readAgain(attempt, org, { sessions, records, orgs: recordOrgs }, starts);
   useReadAgain(again ? attempt.sentAt : null, attempt?.failed && !attempt.retry ? retry : reload, app.tasks.now);
+  // what the person may no longer read is not shown: the workgroups the verified organization state lets the person
+  // read; one lost drops the tree at once and reads again, one gained reads again and keeps the tree; the first arrival
+  // of the state after the page opened is neither
+  const readable = useMemo(
+    () => (state === null || userId === null ? null : readableWorkgroups(state, userId)),
+    [state, userId],
+  );
+  const known = useRef<readonly string[] | null>(null);
+  useEffect(() => {
+    if (readable === null) return;
+    const before = known.current;
+    known.current = readable;
+    if (before === null) return;
+    if (before.some((wg) => !readable.includes(wg))) drop(null);
+    else if (readable.some((wg) => !before.includes(wg))) reload();
+  }, [readable, drop, reload]);
+  // the live channel of this organization ended with a final refusal: no new round comes, so drop the tree now
+  const ended = useStore(
+    (store) =>
+      store.connection.status === 'stopped' &&
+      store.connection.error !== null &&
+      DROPPED.has(store.connection.error) &&
+      frameOrg(store) === org
+        ? store.connection.error
+        : null,
+    app.store,
+  );
+  useEffect(() => {
+    if (ended !== null) drop(ended);
+  }, [ended, drop]);
   // frames missed while the live channel was down are not replayed: read again on every new connection round
   useLiveReload(app.store, reload);
   const rows = useMemo(() => (starts === null ? [] : starts.tasks.map((item) => item.task)), [starts]);
@@ -639,6 +688,7 @@ function OrgStarts({ org }: { readonly org: string }) {
   );
   const items = useMemo(() => {
     if (starts === null) return [];
+    const listed = new Set(starts.tasks.map((item) => item.task.task_id));
     const ends = (index: number) => {
       const next = lines[index + 1];
       return next === undefined || (next.kind === 'node' && next.row.depth === 0);
@@ -673,6 +723,7 @@ function OrgStarts({ org }: { readonly org: string }) {
                       : t('starts.task.untitled', { number: String(number) }),
                 state: main.state,
               },
+        linked: node.kind === 'session' && listed.has(node.session.task_id),
         label: origin === null ? '' : originLabel(t, origin, directory),
         pinned: main !== null && main.pinned_at !== null,
         busy: main !== null && pinning.task === main.task.task_id,
@@ -685,7 +736,7 @@ function OrgStarts({ org }: { readonly org: string }) {
       };
     });
   }, [starts, lines, cut, onToggle, info, org, t, directory, pinning.task, onPin, labelOf]);
-  // the hub denied the read or no longer takes the key: the neutral page, no tree kept
+  // the hub denied the read, the key or the live channel ended with a final refusal: the neutral page, no tree kept
   if (dropped) return <LoadError code={status.code} testId="starts.hidden" retry={reload} />;
   return (
     <main className={PAGE_FRAME} data-testid="starts.screen">

@@ -53,8 +53,10 @@ None of them shows the start relation across tasks, nor who created a task.
    The top nodes follow the best placed task each holds, so a
    pinned task comes first also below an orchestrator.
    A task's main session is labelled with the task's title.
-   Every session shows its model in words, its start time and, in a read the hub did not cut, how many it started; its
-   ID is shown on hover only (the agent tool prints the short ID).
+   Every session shows its model in words, its start time (the exact time behind the label's button, by keyboard and
+   touch) and, in a read the hub did not cut, how many it started; the page shows no ID, not even in a tooltip: a
+   subagent's row, and a creator's session at the top while its task is listed, link to the session page, which shows
+   it (the agent tool prints the short ID).
 4. **Live.**
    The page shows the read as it is and merges no frame into it (owner rule 2026-12-10).
    It reads the tree again by one rule, for the first read and every later one: each attempt takes a snapshot of what
@@ -65,9 +67,14 @@ None of them shows the start relation across tasks, nor who created a task.
    or "Reload").
    It reads at most once per window of the monitoring overview after the last attempt (`RELOAD_MS`, 15 seconds, the
    same schedule the overview uses for entities it does not list yet) – one request, never one per frame – and on
-   every new connection round of the live channel (missed frames are not replayed).
-   The page starts anew for another organization; a read the hub denies (`not_found`, `forbidden`) or refuses for a
-   revoked key (`key_revoked`) drops the tree, any other failure keeps the last one.
+   every new connection round of the live channel (missed frames are not replayed); starting any read cancels the
+   timer, which only the attempt that ended last sets again.
+   What the person may no longer read is not shown: the page starts anew for another organization; a read or the live
+   channel of the organization ended by a final refusal (the channel's `FATAL_CODES` but `session_expired`, after which
+   the person signs in again on the page) drops the tree, and so does a workgroup the verified organization state no
+   longer lets the person read (then the page reads again; a gained workgroup reads again and keeps the tree); an
+   answer still on its way then writes nothing.
+   Any other failure keeps the last tree.
 5. **Pin.**
    `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration
    `0096_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
@@ -96,6 +103,6 @@ Every task row of `GET /v1/orgs/{org}/session-starts` carries its attention reco
 The answer's `creators` are the figures of each creator's card, counted by the hub: its distinct tasks, never its main sessions (a continuation adds a main session to the same task), and its tasks per group; a cut read carries none (rule E-58).
 The page groups, rings and counts from this answer alone (owner rule 2026-12-10: the browser counts nothing) and never from a record another page left in the browser's store; an attention record of a listed task the read does not show and a new connection round of the live channel read the tree again (decision 4).
 While a task of a creator has no group, that creator's tasks stay ungrouped; an older hub sends no group and no figures, and the page then shows none.
-Open at first are the person's own card and, in a card, "Waiting" and "Running"; what the person opens or closes holds over a new read.
+Open at first are the person's own card (without one, the first card) and, in a card, "Waiting" and "Running" (with neither, its first group); what the person opens or closes holds over a new read.
 An open card's head names how many tasks the creator started and its groups carry their counts; a closed card's head also names how many wait and run.
 The agent tool prints the same figures on the creator nodes of `session starts`.

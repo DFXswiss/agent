@@ -876,6 +876,30 @@ describe('the read', () => {
     expect('attention' in t.store.getState().tasks.tasks[T1]!).toBe(false);
   });
 
+  it("names no version and no state of the task's own record with an invalid updated_at or seq", async () => {
+    const t = await taskWorld();
+    const answer = (attention: unknown) => ({
+      generated_at: at(100),
+      tasks: [{ task: { ...taskRow(t, { task_id: T1 }), attention }, pinned_at: null, creator: null, group: null }],
+      more: 0,
+      sessions: [],
+      sessions_cut: false,
+      totals: { sessions: 0, models: [] },
+    });
+    for (const attention of [
+      { ...record(T1, 'working', 10), updated_at: 'soon' },
+      { ...record(T1, 'working', 10), seq: -1 },
+      { ...record(T1, 'working', 10), seq: '3' },
+    ]) {
+      t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => answer(attention));
+      const read = await loadStarts(t.context, t.org);
+      expect(
+        read.tasks.map((item) => [item.record, item.state, item.recorded]),
+        JSON.stringify(attention),
+      ).toEqual([[null, null, true]]);
+    }
+  });
+
   it("keeps the hub's figures of each card by the card's key, none in a cut read", async () => {
     const t = await taskWorld();
     const orchestrator = session(20, T3, null);
