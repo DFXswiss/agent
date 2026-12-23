@@ -43,7 +43,8 @@
     ["start_date", "date"],
     ["due_date", "date"],
     ["spent_seconds", "integer"],
-    ["count_xid", "bigint"]
+    ["count_xid", "bigint"],
+    ["open_todos", "integer"]
   ],
   "unique": [
     "org_id, number"
@@ -68,7 +69,8 @@
   ],
   "defaults": [
     ["status", "'inProgress'::text"],
-    ["urgency", "'normal'::text"]
+    ["urgency", "'normal'::text"],
+    ["open_todos", "0"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [

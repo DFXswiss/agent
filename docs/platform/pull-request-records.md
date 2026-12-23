@@ -1,7 +1,8 @@
 # Pull request records in the Agent database
 
 This file is a concept.
-Nothing of it is built; where it says "today", it describes the built state it starts from.
+Only its tables, closed lists and storage are built (section "Shapes"); the rest is a concept.
+Where it says "today", it describes the built state it starts from.
 
 ## The order
 
@@ -289,7 +290,7 @@ Clear columns only; every text is a sealed event.
 |---|---|---|
 | `hub.pull_record` | one record | ID; the unique index and the two indexes below |
 | `hub.pull_finding` | one finding of a review record | record and position; class, harm, the to-do it opened |
-| `hub.task_todo` | one to-do | ID; index on task and position; the two indexes of origin below |
+| `hub.task_todo_item` | one to-do | ID; index on task and position; the two indexes of origin below |
 | `hub.core_review` | one review, as today | gets the record as a second possible source |
 | `hub.core_pull` | one pull request, as today | gets the counts below |
 | `hub.core_pull_decision` | one decision, as today | read by its key |
@@ -298,7 +299,8 @@ Clear columns only; every text is a sealed event.
 
 - `hub.pull_record` is unique on repository, number, head and run where the kind is `review`, so a head has one review record per run and any number of records of the other kinds.
   It has an index on repository, number, head, kind and time, and an index on repository, number and time.
-- `hub.task_todo` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
+- `hub.task_todo_item` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
+  The table is not named `hub.task_todo`, because an index of that name on `hub.task` exists already.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
 - `hub.core_review`, `hub.core_pull`, `hub.core_pull_task` and `hub.core_pull_decision` exist for the core repositories only.
   From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear, and `hub.pull_record_pull` holds one row per such pull request.
@@ -349,6 +351,22 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Then the checks, and the other records of the head.
 - Then the earlier heads, folded, newest first, a page at a time.
 - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
+
+## Shapes
+
+The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); no route and no operation uses them yet.
+These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
+The built tables name a repository by its row of `hub.core_repo`, so they hold the core repositories only; the last step of the work changes that, and no index of them takes the name `hub.pull_record_pull`, which that step's table needs.
+
+- The registration of a review record carries in clear beside the sealed parameters of `review.verdict`: repository (`owner/name`), number, head, run, the complete passes, the model number of each lane in lane order, and per finding in order its class, the harm of a merge blocker, and the to-do it finds not done when it reopens one.
+  Its counts per class follow from the findings; the hub computes them.
+  The refusals name their reason: `review_recorded` for a second review record of a run and head, `findings_limit` above 50 findings, `harm_missing` for a merge blocker without its harm, `open_todos_limit` when the task would pass 200 open to-dos; nothing is stored then.
+- A record in an answer: `id`, `number`, `kind`, `head_sha`, `session_id` (null for a record of the hub), `task_id`, `at`, and `review` (null for every other kind) with `run`, `passes`, `models` and `counts` by class.
+- A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
+- A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
+  The route names a repository by `owner/name`.
+- A change of a to-do (done, dropped, open again) and a new one name the organization and the task beside the to-do; a to-do of another task or organization is not found.
+- A page holds 50 rows and the cursor of the next one: the time and ID of the last record, the position of the last to-do of a task, the ID of the last to-do a pull request left.
 
 ## Order of the work
 

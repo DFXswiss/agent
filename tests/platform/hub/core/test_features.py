@@ -90,6 +90,10 @@ ALL = frozenset(
         "github_mirror",
         "pr_outcomes_compare",
         "hub_pull_facts",
+        "pull_records",
+        "task_todos",
+        "finding_classes",
+        "records_decide",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -197,6 +201,10 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_mirror",
         "pr_outcomes_compare",
         "hub_pull_facts",
+        "pull_records",
+        "task_todos",
+        "finding_classes",
+        "records_decide",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.HUB_PULL_FACTS == "hub_pull_facts"
@@ -305,6 +313,16 @@ def test_the_github_mirror_feature_names_no_sealed_event_kind() -> None:
     assert features.GITHUB_MIRROR not in features.KIND_FEATURES.values()
 
 
+def test_the_pull_record_features_name_no_sealed_event_kind() -> None:
+    """docs/platform/pull-request-records.md: the four switches of the records exist, each a feature of its own without
+    a sealed event kind, and a hub built without the file has them off like every feature."""
+    found = (features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE)
+    assert found == ("pull_records", "task_todos", "finding_classes", "records_decide")
+    assert set(found) <= set(features.FEATURES)
+    assert not set(found) & set(features.KIND_FEATURES.values())
+    assert not any(features.OFF.enabled(name) for name in found)
+
+
 def test_the_head_read_installation_is_a_feature_without_an_event_kind() -> None:
     """ADR-1778 section 9: the head read installation is a known feature and names no sealed event kind."""
     assert features.HEAD_READ_INSTALLATION == "head_read_installation"
@@ -378,14 +396,18 @@ def test_switches_of_an_environment() -> None:
             " coordinator_check_triage, coordinator_default, coordinator_light_on_push, coordinator_review1_scope,"
             " coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
+            " finding_classes,"
             " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror, github_write_echo,"
             " head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
-            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare, pull_supervision,"
-            " pulls_age_filter, pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
-            " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, tests_in_run_vm,"
+            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare, pull_records,"
+            " pull_supervision,"
+            " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
+            " run_vm_lifetime,"
+            " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, task_todos,"
+            " tests_in_run_vm,"
             " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_vm_anywhere,"
             " work_vm_one_core,"
             " work_vm_one_core_all, workspace_usage",
@@ -577,6 +599,10 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_mirror",
                 "pr_outcomes_compare",
                 "hub_pull_facts",
+                "pull_records",
+                "task_todos",
+                "finding_classes",
+                "records_decide",
             }
         ),
     )
