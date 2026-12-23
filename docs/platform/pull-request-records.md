@@ -179,7 +179,9 @@ A record has two halves.
 
 No coordinated repository runs the guard workflow any more.
 The guard is the platform's check run `agent/approval`: for every repository with `.github/pr-guard.json` it reads the review comments (marker `A38-REVIEW:v1`, title and machine block), the local CI reports (`DFX-LOCAL-CI:v1`) and the guard's marker.
-It applies the keys `one_review_authors`, `a38.enforce` and `a38.exclude`, `public_ci_on_github` and `lifecycle.light_workflows` of that file; from the step "The record decides" on it reads records instead, and the same keys apply to them.
+It applies the keys `one_review_authors`, `a38.enforce` and `a38.exclude`, `public_ci_on_github` and `lifecycle.light_workflows` of that file, which are its keys that concern reviews; from the step "The record decides" on it reads records instead, and the same keys apply to them.
+Its lifecycle also reads `lifecycle.required_workflows`, `lifecycle.ignored_workflows` and `lifecycle.auto_ready`, which concern checks and Ready and not the comments.
+At `src/agent_cli/pr_lifecycle.py:1124`, `src/agent_cli/pr_lifecycle.py:1151` and `src/agent_cli/pr_lifecycle.py:1388`.
 Two of the coordinated repositories run a review bot of their own as a workflow, whose comment nothing reads.
 A repository leaves comments only when the hub decides Ready, CI and merge for it; until then it keeps its comments, and the hub stores the record in addition.
 The switch is per repository for this reason.
@@ -379,7 +381,7 @@ The built tables name a repository by its row of `hub.core_repo`, so they hold t
 - The registration of a review record carries in clear beside the sealed parameters of `review.verdict`: repository (`owner/name`), number, head, run, the complete passes, the model number of each lane in lane order, the auto-merge class it confirms (null for none), and per finding in order its class, the harm of a merge blocker, and the to-do it finds not done when it reopens one.
   Its counts per class follow from the findings; the hub computes them.
   The refusals name their reason: `review_recorded` for a second review record of a run and head, `findings_limit` above 50 findings, `harm_missing` for a merge blocker without its harm, `open_todos_limit` when the task would pass 200 open to-dos; nothing is stored then.
-- A record in an answer: `id`, `number`, `kind`, `head_sha`, `session_id` (null for a record of the hub), `task_id`, `at`, and `review` (null for every other kind) with `run`, `passes`, `models` and `counts` by class.
+- A record in an answer: `id`, `number`, `kind`, `head_sha`, `session_id` (null for a record of the hub), `task_id`, `at`, and `review` (null for every other kind) with `run`, `passes`, `models`, `counts` by class and the auto-merge class it confirms (null for none).
 - A finding in an answer: `record_id`, `position`, `class`, `harm` (only for a merge blocker), `todo_id`.
 - A to-do in an answer: `id`, `task_id`, `position`, `origin`, `record_id` and `finding_position` of a review's to-do, `pull` (the pull request of origin), `session_id`, `created_by`, `created_at`, `state`, `state_at`, `done` (pull request, head, and the session or person that marked it; null unless done), `dropped_by`.
   The route names a repository by `owner/name`.
@@ -413,7 +415,7 @@ Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `findin
 ## What ends when the comments end
 
 This section lists every place that writes a comment on a pull request automatically or reads one, and what takes its place.
-The lines are those of commit `43311b039c2fda2b1fdef6eaa9afc46050fa6e1a` of DFXswiss/agent.
+The lines are those of commit `b0f8be74c154b9f004552318b6c0babe19ec72cc` of DFXswiss/agent.
 Each entry names what the place writes or reads, what depends on it, what replaces it and what must hold before it switches.
 What replaces a place is a kind of record of the closed list, a job of the hub, or nothing, because the place ends.
 A precondition names a step of the section "Order of the work" or a switch of it.
@@ -445,7 +447,7 @@ A place that reads only what people write by hand stays, and its entry says so.
 - `src/agent_hub/operations/readying.py:267`: Ready refuses a head whose Review 1 is not clean or whose Review 2 has defects.
   Replaced by: the Ready condition of the section "The rules that change".
   Precondition: the switch `finding_classes`.
-- `src/agent_hub/pulls/every.py:83` and `src/agent_hub/openpulls/store.py:281`: the Pull Requests page names `review1_defects` and `review2_defects` as blockers, and the guard of open pull requests reads whether a counted Review 2 blocks.
+- `src/agent_hub/pulls/every.py:83` and `src/agent_hub/openpulls/store.py:252`: the Pull Requests page names `review1_defects` and `review2_defects` as blockers, and the guard of open pull requests reads whether a counted Review 2 blocks.
   Replaced by: the count of open merge blockers.
   Precondition: the switch `finding_classes`.
 
@@ -543,6 +545,14 @@ A place that reads only what people write by hand stays, and its entry says so.
   `docs/platform/spec/05-runner.md` (5), `docs/platform/spec/02-data-model.md` (4), `docs/platform/spec/15-prerequisites.md` (3), and one each in `docs/platform/spec/00-overview.md`, `docs/platform/spec/01-requirements.md` and `docs/platform/spec/04-crypto.md`.
   `docs/platform/runbooks/ci-controller.md` (15), `docs/platform/runbooks/auto-merge.md` (6), `docs/platform/runbooks/hub-operation.md` (2) and `docs/platform/runbooks/platform-release.md` (1).
   `examples/a38-review-comments.md` (4), `images/harness/RULES.md` (23), `src/agent_cli/skills/pr-review/SKILL.md` (3) and `src/agent_platform/guide.md` (1).
+  `docs/platform/key-model.md:1222` and `docs/platform/github-events.md:107` name the Review 1 comment once each.
+  Header comments and texts outside the documents name it as well, and change with the same switch.
+  At `.github/workflows/platform-pr-check.yml:23`, `.github/workflows/platform-static.yml:7`, `.github/workflows/platform-static.yml:17`, `.github/workflows/test.yml:7` and `.github/workflows/platform-runner.yml:10`.
+  At `.github/a38.json:146`, `.github/a38.json:256`, `deploy/monitoring/alerting/ci-queue.yaml:6`, `deploy/monitoring/alerting/ci-queue.yaml:107`, `scripts/review_hold.py:6`, `scripts/review_hold.py:8`, `scripts/hub_test_operations.py:44` and `scripts/hub_test_operations.py:163`.
+  At `contracts/ops/objects.json:428`, `contracts/ops/objects.json:2419`, `contracts/events/objects.json:4729`, `contracts/api/task-glance.response.json:273`, `contracts/api/objects.json:8292`, `contracts/api/pull.request.json:5` and `contracts/api/pull.response.json:5`.
+  At `contracts/api/device-operations.request.json:108`, `contracts/api/device-operations.request.json:218`, `contracts/api/device-operations.request.json:348`, `contracts/api/device-state.response.json:1406` and `contracts/audit/pr.auto_merge.json:278`.
+  At `web/src/core/i18n/errors.en.json:369`, `web/src/core/repos/openAll.ts:66`, `web/src/core/pulls/instruction.ts:29` and `web/scripts/error-texts.json:2021`, with their tests `web/tests/core/pulls/address.test.ts:66`, `web/tests/ui/one-place.test.tsx:177`, `web/tests/ui/one-place.test.tsx:513` and `e2e/platform/specs/e2e-65-fix-conflicts.spec.ts:109`.
+  The code below `src/` is named by the entries above, and its tests change with it.
   `REVIEW.md:72` names the line of the auto-merge class in the review comment, which the rule does not match.
   The decisions, inventories, measurements and acceptance notes below `docs/platform/` and below `contracts/changes/` record what held when they were written and stay.
   Replaced by: the same rules stated for the record.
@@ -604,10 +614,11 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
   Replaced by: nothing; a comment grants nothing in a repository the hub coordinates.
   Precondition: the end of the comments of the repository.
 - The script-owned coordinator of the command line queues review and comment activities (`review.post`, `comment.post`), posts them and reads them back for its checks and its report.
-  At `src/agent_cli/coordinator_github.py:151`, `src/agent_cli/coordinator_a38.py:861`, `src/agent_cli/coordinator_lanes.py:3110`, `src/agent_cli/github_act.py:873`, `src/agent_cli/github_act.py:986`, `src/agent_cli/order_report.py:217`, `src/agent_cli/coordinator_checks.py:462` and `src/agent_cli/coordinator_checks.py:542`.
+  At `src/agent_cli/coordinator_github.py:151`, `src/agent_cli/coordinator_a38.py:861`, `src/agent_cli/coordinator_lanes.py:3110`, `src/agent_cli/github_act.py:873`, `src/agent_cli/github_act.py:986`, `src/agent_cli/order_report.py:217`, `src/agent_cli/coordinator_checks.py:462`, `src/agent_cli/coordinator_checks.py:542` and `src/agent_cli/coordinator_runtime.py:1674`.
   Replaced by: the hub's coordinator mode and its records.
   Precondition: the end of the comments of the repository.
 - `src/agent_core/app.py:1159`: the legacy hub image posts a person's reply to an assigned issue; it is built only in the former repository of that image (`.github/workflows/agent-core-prd.yaml:20`).
+  Its comment functions are at `src/agent_core/github.py:515` and `src/agent_core/github.py:527`.
   It writes what a person writes and stays.
 - `scripts/measure_pr_process.py:323`: a person's measurement of the pull request process reads the review comments from public GitHub data.
   Replaced by: the records, read through the Agent API by a member.
@@ -661,6 +672,8 @@ A document or test is named by its file and the count of its lines that match `r
 - `test/test-a38-guard.sh` (10) pins sentences of those documents word for word, for example at `test/test-a38-guard.sh:269`, `test/test-a38-guard.sh:271`, `test/test-a38-guard.sh:294`, `test/test-a38-guard.sh:346`, `test/test-a38-guard.sh:510` and `test/test-a38-guard.sh:513`.
   Replaced by: sentences that name the Review 1 record, changed together with the documents in one pull request.
   Its tests that forbid comment triggers stay, among them `test/test-a38-guard.sh:306`.
+- `test/ci-workflows.js` (3: `test/ci-workflows.js:11`, `test/ci-workflows.js:272` and `test/ci-workflows.js:493`) names the Review 1 comment in the checks of the workflows.
+  Replaced by: the same checks naming the Review 1 record, changed in the same pull request.
 
 #### DFXswiss/wallet-api
 
