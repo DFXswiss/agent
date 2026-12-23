@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, subscriptions
+from agent_platform import devicereq, subaddresses, subscriptions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.resign import Resigner
@@ -290,6 +290,50 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
     assert tool.run("subscriptions", "list")[1]["subscriptions"] == []
     state_of(hub).raw_list = {"subscriptions": [{"id": out}]}
     assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
+
+
+def test_the_address_write_names_the_version_of_the_opened_header_never_the_newer_one_of_own_addresses(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2355: the real `overview` with `versions` against the hub double and really sealed own records
+    names the version of each opened record's signed header and leaves out one that does not verify;
+    `subaddresses.store` with that overview writes the header's version even where `own_addresses` names a newer
+    one."""
+    newer = add(hub, account.id, sealed(hub, account, body(name="Newer"), version=3))
+    first = add(hub, account.id, sealed(hub, account, body(name="First", email="first@example.com")))
+    stranger = add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
+    opened_account = Account.open(Home.from_env(tool.env))
+    versions: dict[str, int] = {}
+    listed = subscriptions.overview(opened_account, named=False, versions=versions)
+    assert {item["id"] for item in listed["subscriptions"]} == {newer, first, stranger}
+    assert versions == {newer: 3, first: 1}
+    # the hub's `own_addresses` names version 5 of every record (a login stored it between the reads)
+    own = [{"id": rid, "kind": KIND, "version": 5, "sealed": [], "due": [ORG]} for rid in (newer, first, stranger)]
+    hub_call = opened_account.call
+    puts: list[tuple[str, Any]] = []
+
+    def call(method: str, path: str, sent: Any = None) -> Json:
+        if method == "PUT" and path.endswith("/addresses"):
+            puts.append((path.split("/")[3], sent))
+            return {"written": len(sent["addresses"])}
+        answer = hub_call(method, path, sent)
+        return {**answer, "own_addresses": own} if path == "/v1/me/subscriptions" else answer
+
+    monkeypatch.setattr(opened_account, "call", call)
+    # the organization's member key is no part of this test: each due organization gets the address as it is
+    monkeypatch.setattr(
+        subaddresses,
+        "_sealed",
+        lambda _account, _opener, _record, email, orgs: [{"org_id": org, "epoch": 1, "sealed": email} for org in orgs],
+    )
+    found = subaddresses.store(opened_account, type("Args", (), {"org": None})(), None)
+    assert found["written"] == [{"id": newer, "orgs": [ORG]}, {"id": first, "orgs": [ORG]}]
+    # the record that does not verify is never written
+    assert found["skipped"] == [{"id": stranger, "reason": "no_address"}]
+    assert puts == [
+        (newer, {"version": 3, "addresses": [{"org_id": ORG, "epoch": 1, "sealed": "team@example.com"}]}),
+        (first, {"version": 1, "addresses": [{"org_id": ORG, "epoch": 1, "sealed": "first@example.com"}]}),
+    ]
 
 
 def _window_use(tokens: int, measured: Json | None, estimated: float | None) -> Json:
