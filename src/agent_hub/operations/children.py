@@ -35,10 +35,12 @@ that names its own `model_id` on an up-to-date device, or an owner without the s
 
 The child's device is chosen by `agent_hub.operations.placement.device_for` (ADR-631 section 7; always since ADR-1284,
 the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone) under the audit lock the registration holds, which books it
-there until that device reports its start: the first usable device with room in the one order of every candidate, the
-parent's device judged like any other (rule E-92); with none the child is created without a device and waits with its
-typed reason on its first transition, as a child on another device (`placement.Waits`; the sweep places it), or the
-registration denies the request (`register.CHILD_CAPACITY_REFUSAL`). A child
+there until that device reports its start. While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`):
+the first usable device with room in the one order of every candidate, the parent's device judged like any other (rule
+E-92); with none the child is created without a device and waits with its typed reason on its first transition, as a
+child on another device (`placement.Waits`; the sweep places it), or the registration denies the request
+(`register.CHILD_CAPACITY_REFUSAL`). While it is off: the parent's device while it has room and is not strained, else
+the least strained device with room. A child
 placed on another device gets no VM of its parent's, its `subagent.request` is recorded as its first instruction
 (`agent_hub.operations.remote.record_start`), the hint `session.start` goes to its device and the hint `reconcile` to
 its parent's, whose device state lists it in `remote_children`; the audit row keeps naming the parent's device, which
@@ -89,8 +91,13 @@ class Parent:
 
 
 def child_of(connection: Connection, operation_id: UUID) -> UUID | None:
-    """The child session created for an operation, None for an operation without one."""
-    row = connection.execute("SELECT id FROM hub.session WHERE origin_operation_id = %s", (operation_id,)).fetchone()
+    """The child session created for an operation, None for an operation without one: the first child, the session the
+    parent holds - every next attempt of a refused child (`agent_hub.sessions.child_retry.start`) carries the same
+    `origin_operation_id` with its `retry_of`, so it is never the answer (DFXswiss/intern#787). One probe of the partial
+    index `session_origin_operation`."""
+    row = connection.execute(
+        "SELECT id FROM hub.session WHERE origin_operation_id = %s AND retry_of IS NULL", (operation_id,)
+    ).fetchone()
     return None if row is None else UUID(str(row[0]))
 
 
@@ -196,11 +203,19 @@ def create_child(
             from_setting,
         ),
     )
-    connection.execute(
-        "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
-        " VALUES (%s, 1, 'requested', %s, %s, %s, NULL)",
-        (child, None if waits is None else waits.reason, now, now),
-    )
+    if waits is None:
+        connection.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
+            " VALUES (%s, 1, 'requested', NULL, %s, %s, NULL)",
+            (child, now, now),
+        )
+    else:
+        # only while the hub switch `child_anywhere` is on: the typed reason the child waits for (rule E-92)
+        connection.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
+            " VALUES (%s, 1, 'requested', %s, %s, %s, NULL)",
+            (child, waits.reason, now, now),
+        )
     audit(
         connection,
         Actor(agent_kind(parent.depth), parent.id),

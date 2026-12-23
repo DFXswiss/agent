@@ -28,7 +28,10 @@ RUNTIME = "agent.codex-app-server"
 
 @pytest.fixture
 def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """`placement.device_for` over the given candidates (no database, module docstring)."""
+    """`placement.device_for` over the given candidates (no database, module docstring), with the hub switch
+    `child_anywhere` on: these tests are the rule E-92 that switch turns on; the switch off is tested by
+    `test_child_anywhere_switch.py` and `test_child_strain.py`."""
+    monkeypatch.setitem(load._bound, "child_anywhere", True)
     found: list[Candidate] = []
     older: set[str] = set()
     old: set[str] = set()
@@ -250,7 +253,8 @@ def test_a_child_of_its_own_program_never_waits_without_a_device(placed: Any) ->
     """ADR-1882 merged with rule E-92 (Review 2 of #1845 at f08d668): the parent and another device announced
     `capacity.move` and both run the child's program, but neither has room. A child of the task's program waits there
     (routable); a child of its own program does not - `other_mover` does not ask whether another device runs that
-    program - so the registration denies it (`routable` False: `workvm_unavailable`)."""
+    program - so it is not routable, and the registration takes the reviewer's fallback (`register._review_fallback`,
+    reason `no_device`)."""
     parent = device(STUDIO, studio(**FULL), 10)
     other = device(ULTRA, studio(**FULL), 60)
     assert placed(STUDIO, parent, other) == placement.Waits("capacity_exhausted", routable=True)
@@ -258,10 +262,10 @@ def test_a_child_of_its_own_program_never_waits_without_a_device(placed: Any) ->
 
 
 def test_a_device_without_the_childs_program_is_passed_over(placed: Any) -> None:
-    """The only device with room does not run the child's own program: it is passed over, never named, and the
-    request is denied - `model_not_allowed` (None) while only the parent's device runs the program, which never takes
-    such a child (ADR-1882, amendment "the reviewer never starts on its parent's device" of 2026-12-21); a device that
-    runs the program and has room takes the child, also when the parent's device does not run it."""
+    """The only device with room does not run the child's own program: it is passed over, never named - None while
+    only the parent's device runs the program, which never takes such a child, and the registration takes the
+    reviewer's fallback (ADR-1882, amendment "the reviewer never starts on its parent's device"); a device that runs
+    the program and has room takes the child, also when the parent's device does not run it."""
     parent = device(STUDIO, studio(**FULL), 10)
     roomy = device(ULTRA, studio(), 60)
     assert placed(STUDIO, parent, roomy, runs=(STUDIO,)) is None
@@ -270,10 +274,10 @@ def test_a_device_without_the_childs_program_is_passed_over(placed: Any) -> None
 
 
 def test_no_device_with_the_childs_program_is_refused_as_adr_1882_refuses_it(placed: Any) -> None:
-    """No device of the workgroup runs the child's own program: `device_for` answers None, so the registration
-    refuses it `model_not_allowed` as on develop; so does an older parent's runner (no `capacity.move`) without the
-    program, whatever another device runs, and one with the program, whose own device never takes such a child
-    (ADR-1882, amendment "the reviewer never starts on its parent's device" of 2026-12-21)."""
+    """No device of the workgroup runs the child's own program: `device_for` answers None, as `_beside_parent` does,
+    and the registration takes the reviewer's fallback (`register._review_fallback`); so does an older parent's
+    runner (no `capacity.move`) without the program, whatever another device runs, and one with the program, whose
+    own device never takes such a child (ADR-1882, amendment "the reviewer never starts on its parent's device")."""
     parent = device(STUDIO, studio(), 10)
     other = device(ULTRA, studio(), 60)
     assert placed(STUDIO, parent, other, runs=()) is None

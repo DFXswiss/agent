@@ -277,3 +277,23 @@ def test_a_subagents_model_outside_the_catalog_is_refused_by_the_hub(ops: Ops, p
         assert registered.status_code == 200, registered.text
         assert ops.operation(body["operation_id"])[:2] == outcome, model
         assert len(_children(ops, body["operation_id"])) == (outcome[0] == "accepted")
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_choosing_the_model_keeps_a_waiting_child_on_a_device_that_runs_it_switch_off(ops: Ops) -> None:
+    """A child still `requested` on a device that announced `task.model` is not ended by the choice."""
+    task, parent = ops.session()
+    _announce(ops, ops.device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    _choose_model(ops, task)
+    assert _ended(ops, answer["child_session_id"])[0] == "requested"
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_child_of_a_parent_on_a_device_that_runs_the_model_stays_there_switch_off(ops: Ops) -> None:
+    """The parent's device runs the model and no device reports room for a child: the child starts there as before."""
+    task, parent = ops.session()
+    _announce(ops, ops.device)
+    _choose_model(ops, task)
+    operation, _answer = ops.decide(parent, SUBAGENT)
+    assert _children(ops, operation) == [(ops.device.id,)]

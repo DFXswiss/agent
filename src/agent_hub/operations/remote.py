@@ -57,6 +57,7 @@ from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext
 from agent_hub.outbox.bodies import ChildPromptBody
+from agent_hub.scheduler import load
 from agent_hub.sessions.derive import FINAL, STOPPED, STOPPING
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
@@ -146,8 +147,19 @@ def placed(connection: Connection, session_ids: list[str]) -> dict[str, list[dic
     return found
 
 
+WAITS_SQL = (
+    ", CASE WHEN c.device_id IS NULL AND c.retry_of IS NULL THEN (SELECT t.reason FROM hub.session_transition t"
+    " WHERE t.session_id = c.id AND t.seq = 1) END"
+)
+"""The eleventh column of `listing` while the hub switch `child_anywhere` is on: the typed reason of a first child that
+waits since its registration (`agent_hub.operations.placement.Waits`, rule E-92), from its first transition."""
+
+
 def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`remote_children` of the device (module docstring), oldest first."""
+    """`remote_children` of the device (module docstring), oldest first. Only while the hub switch `child_anywhere` is
+    on does the statement read the reason of a first child that waits since its registration (`WAITS_SQL`); off, no
+    such child exists and the statement is the one of before the switch."""
+    anywhere = load.child_anywhere()
     rows = connection.execute(
         "SELECT c.id, c.parent_session_id, c.state, ARRAY(SELECT r.operation_id::text FROM hub.child_prompt r"
         " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.accepted_at IS NOT NULL"
@@ -155,17 +167,18 @@ def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict
         " LIMIT %s), ARRAY(SELECT ARRAY[r.operation_id::text, r.refusal] FROM hub.child_prompt r"
         " JOIN hub.operation o ON o.id = r.operation_id WHERE r.session_id = c.id AND r.refusal IS NOT NULL"
         f" AND o.type = %s AND o.state IN {LIVE_SQL} ORDER BY r.routed_at, r.operation_id LIMIT %s),"
-        " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL,"
-        " CASE WHEN c.device_id IS NULL AND c.retry_of IS NULL THEN (SELECT t.reason FROM hub.session_transition t"
-        " WHERE t.session_id = c.id AND t.seq = 1) END"
-        " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
+        " c.subagent_setting_model, c.state_reason, c.retry_of, c.origin_operation_id, c.device_id IS NULL"
+        + (WAITS_SQL if anywhere else "")
+        + " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         f" WHERE p.device_id = %s AND {ELSEWHERE} AND (c.ended_at IS NULL OR c.ended_at > %s)"
         " ORDER BY c.created_at, c.id",
         (INSTRUCT, LIST_MAX, INSTRUCT, LIST_MAX, device_id, now - RECENT),
     ).fetchall()
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
-    for child, parent, state, accepted, refused, from_setting, reason, first, request, waiting, waits in rows:
+    for row in rows:
+        child, parent, state, accepted, refused, from_setting, reason, first, request, waiting = row[:10]
+        waits = row[10] if anywhere else None
         item: dict[str, Any] = {"session_id": str(child), "parent_session_id": str(parent), "state": state}
         if accepted:
             item["accepted"] = list(accepted)

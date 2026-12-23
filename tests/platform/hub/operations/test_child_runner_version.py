@@ -162,3 +162,49 @@ def test_the_placement_never_falls_back_to_a_parent_below_the_minimum(ops: Ops) 
         assert isinstance(found, placement.Waits)
         assert not found.routable
         connection.rollback()
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_no_child_on_a_parent_device_below_the_minimum_switch_off(ops: Ops, moving: bool) -> None:
+    _task, parent = _parent_on_old(ops, model=False)
+    _old(ops, moving=moving)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    if moving:
+        # a parent's runner of `capacity.move` takes `child_elsewhere`: the child goes to the compliant device with room
+        assert ops.state(operation) == "accepted"
+        assert _children(ops, operation) == [(ops.scene.other_device.id,)]
+        _room(ops, ops.scene.other_device, children=0.5)
+        operation, answer = ops.decide(parent, SUBAGENT)
+    _assert_denied(ops, operation, answer)
+    # once OLD's runner meets the minimum, the child starts there again
+    _old(ops, runner_version.MINIMUM, moving=moving)
+    _room(ops, ops.scene.other_device)
+    updated, _answer = ops.decide(parent, SUBAGENT)
+    assert ops.state(updated) == "accepted"
+    assert _children(ops, updated) == [(ops.device.id,)]
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_the_placement_never_falls_back_to_a_parent_below_the_minimum_switch_off(ops: Ops) -> None:
+    """`placement.device_for`: another device with room takes the child; without one the answer is None, never the
+    parent's device."""
+    task, _parent = _parent_on_old(ops, model=False)
+    _old(ops)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        row = cast(TaskRow, lock_task(connection, task))
+        assert placement.below_minimum(connection, UUID(ops.device.id))
+        assert placement.device_for(connection, row, UUID(ops.device.id), now, 30) == UUID(ops.scene.other_device.id)
+        connection.rollback()
+    _room(ops, ops.scene.other_device, children=0.5)
+    with ops.hub.pool.connection() as connection:
+        row = cast(TaskRow, lock_task(connection, task))
+        assert placement.device_for(connection, row, UUID(ops.device.id), now, 30) is None
+        connection.rollback()
+    # a parent's runner without `capacity.move` keeps its child (ADR-1284 decision 6) - but never below the minimum
+    _room(ops, ops.scene.other_device)
+    _older(ops, ops.device)
+    with ops.hub.pool.connection() as connection:
+        row = cast(TaskRow, lock_task(connection, task))
+        assert placement.device_for(connection, row, UUID(ops.device.id), now, 30) is None
+        connection.rollback()

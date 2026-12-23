@@ -23,17 +23,71 @@ def word(device: str, remaining: int, *, reset: float = 3600.0, at: float = NOW,
 
 def test_the_write_reserve_is_what_writes_need_until_the_reset_and_a_margin() -> None:
     rates = {"write": 2400.0, "read": 3600.0}
-    # a whole hour left: 15 % of the limit and the writes of an hour; background: and the reads of an hour
-    assert view.floors(LIMIT, 3600.0, rates, 0.0) == {"read": 1013 + 2400, "background": 1013 + 2400 + 3600}
+    # a whole hour left: 15 % of the limit and the writes of an hour; background: and the reads of an hour; the fair
+    # share: and the reads of an hour with a quarter on top
+    assert view.floors(LIMIT, 3600.0, rates, 0.0) == {
+        "read": 1013 + 2400,
+        "fair": 1013 + 2400 + 4500,
+        "background": 1013 + 2400 + 3600,
+    }
     # half the hour: 10 % and half of each
-    assert view.floors(LIMIT, 3600.0, rates, 1800.0) == {"read": 675 + 1200, "background": max(2700, 1875 + 1800)}
+    assert view.floors(LIMIT, 3600.0, rates, 1800.0) == {
+        "read": 675 + 1200,
+        "fair": 1875 + 2250,
+        "background": max(2700, 1875 + 1800),
+    }
     # at the reset: 5 %, nothing to foresee; background never below 40 %
-    assert view.floors(LIMIT, 3600.0, rates, 3600.0) == {"read": 338, "background": 2700}
-    assert view.floors(LIMIT, 3600.0, rates, 4000.0) == {"read": 338, "background": 2700}  # a reset passed: none left
-    assert view.floors(LIMIT, 9000.0, rates, 0.0) == {"read": 1013 + 2400, "background": 1013 + 2400 + 3600}
-    assert view.floors(LIMIT, 3600.0, {}, 0.0) == {"read": 1013, "background": 2700}
+    assert view.floors(LIMIT, 3600.0, rates, 3600.0) == {"read": 338, "fair": 338, "background": 2700}
+    passed = view.floors(LIMIT, 3600.0, rates, 4000.0)  # a reset passed: none left
+    assert passed == {"read": 338, "fair": 338, "background": 2700}
+    assert view.floors(LIMIT, 9000.0, rates, 0.0) == {
+        "read": 1013 + 2400,
+        "fair": 1013 + 2400 + 4500,
+        "background": 1013 + 2400 + 3600,
+    }
+    assert view.floors(LIMIT, 3600.0, {}, 0.0) == {"read": 1013, "fair": 1013, "background": 2700}
     # no rate of the reads measured: background starts at the read floor
-    assert view.floors(LIMIT, 3600.0, {"write": 3000.0}, 0.0) == {"read": 4013, "background": 4013}
+    assert view.floors(LIMIT, 3600.0, {"write": 3000.0}, 0.0) == {"read": 4013, "fair": 4013, "background": 4013}
+
+
+def test_the_fair_share_floor_is_the_read_floor_and_the_reads_demand_until_the_reset() -> None:
+    """ADR-1051 addendum of 2026-12-23: in the hour from 11:00 UTC the DFX App installation (`core`, 7 850) had at
+    most 4 495 used, yet 365 reads were held by the fair share, up to 565 s. Its floor `fair` is never below the read
+    floor, equals it while no read was measured, falls with the time left and is the reads' demand above it."""
+    rates = {"write": 1400.0, "read": 2300.0, "background": 2100.0}
+    reset = TURN + 3600
+    previous: int | None = None
+    for minutes in range(0, 61, 5):
+        now = TURN + minutes * 60
+        named = view.floors(DFX, reset, rates, now)
+        part = (reset - now) / 3600
+        assert named["fair"] >= named["read"]
+        assert named["fair"] == named["read"] + math.ceil(2300.0 * part * view.FAIR_DEMAND_FACTOR)
+        assert previous is None or named["fair"] <= previous  # falls with the time left
+        previous = named["fair"]
+        quiet = view.floors(DFX, reset, {"write": 1400.0}, now)
+        assert quiet["fair"] == quiet["read"]  # no read measured: the read floor
+    # half the window left with 3 355 of 7 850 (4 495 used, the day's highest): the reads' demand is covered
+    half = view.floors(DFX, reset, rates, TURN + 1800)
+    assert half == {"read": 785 + 700, "fair": 1485 + 1438, "background": max(3140, 1485 + 1150)}
+    left = DFX - 4495  # 3 355: below half and behind (43 % left, 50 % of the window), held before
+    assert half["fair"] < left < DFX * 0.5  # above the floor of the fair share: not held now
+    # the following window starts with the whole hour's demand
+    found = view.merge(
+        "installation:189561978",
+        "core",
+        [word("a", 3355, reset=reset, at=TURN + 1800, limit=DFX)],
+        [view.Count(TURN + 1800 - 3540, {"write": 1400, "read": 2300, "background": 2100})],
+        sessions=29,
+        now=TURN + 1800,
+    )
+    assert found is not None
+    assert found.floors == view.floors(DFX, reset, found.rates, TURN + 1800)
+    assert found.following["fair"] == found.following["read"] + math.ceil(found.rates["read"] * 1.25)
+    answered = found.answer()
+    assert answered["floors"] == found.floors
+    assert answered["following"] == found.following
+    assert {"read", "fair", "background"} == set(found.floors) == set(found.following)
 
 
 def test_the_low_alarm_fires_below_30_percent_more_than_15_minutes_before_the_reset() -> None:
@@ -242,7 +296,9 @@ def test_the_window_of_the_newest_word_sets_the_floors_not_a_stale_one() -> None
     assert view.window_of([word("a", 1, reset=2000.0), word("b", 1, reset=3000.0)]) == 2000.0
 
 
-@pytest.mark.parametrize("name", ["BACKGROUND_SHARE", "WRITE_RESERVE_SHARE", "WRITE_RESERVE_END_SHARE", "LOW_SHARE"])
+@pytest.mark.parametrize(
+    "name", ["BACKGROUND_SHARE", "WRITE_RESERVE_SHARE", "WRITE_RESERVE_END_SHARE", "LOW_SHARE", "FAIR_DEMAND_FACTOR"]
+)
 def test_the_shares_are_the_decided_ones(name: str) -> None:
     """ADR-1051 section 3 decides them from the measured hour; a change is a change of that decision."""
     assert (
@@ -252,5 +308,6 @@ def test_the_shares_are_the_decided_ones(name: str) -> None:
             "WRITE_RESERVE_SHARE": 0.15,
             "WRITE_RESERVE_END_SHARE": 0.05,
             "LOW_SHARE": 0.3,
+            "FAIR_DEMAND_FACTOR": 1.25,
         }[name]
     )

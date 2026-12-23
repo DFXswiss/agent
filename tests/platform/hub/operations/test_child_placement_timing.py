@@ -165,9 +165,9 @@ def _full_phase(
         def candidates() -> object:
             """The sweep's read and filter of one waiting child; on the base (no `waiting`) its former call."""
             if not hasattr(child_retry, "waiting"):
-                return child_retry.candidates(connection, children[-1], found, now)  # type: ignore[arg-type]
+                return child_retry.candidates(connection, children[-1], found, now)
             child = child_retry.waiting(connection, children[-1])
-            return None if child is None else child_retry.candidates(connection, child, found, now)
+            return None if child is None else child_retry.waiting_candidates(connection, child, found, now)
 
         figures["child_retry.waiting + candidates (waiting child)"] = _slowest(candidates)
         figures["remote.listing (parent's device)"] = _slowest(

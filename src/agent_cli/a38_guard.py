@@ -2262,7 +2262,7 @@ def _docs_report_waiver(reason: str) -> bool:
 
 PUBLIC_WAIVER = "public repository"
 """Author-report waiver of a public target whose trusted pr-guard.json sets `public_ci_on_github` (ADR-552): its tests
-and checks run on GitHub Actions, which stay required; an A38 local CI report would repeat them in a work VM. Like the
+and checks run on GitHub Actions, which stay required; an A38 local CI report would repeat them in a test VM. Like the
 docs waivers it never holds Ready through red CI, and it never releases a deployment environment."""
 
 

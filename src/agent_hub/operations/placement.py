@@ -28,12 +28,12 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   created without a device, the registration answers `child_elsewhere` (its device is not its parent's), the parent's
   device lists it `requested` (with `reason` to a runner of `subagent.retry`, `agent_hub.operations.remote.listing`)
   and the sweep places it on the first fitting device once one has room (`agent_hub.scheduler.reschedule`,
-  `agent_hub.sessions.child_retry.candidates`). Otherwise - that runner cannot follow a child elsewhere, no device
-  but the parent's could ever take it, or the child runs a program of its own (ADR-1882: `other_mover` does not ask
-  whether another device runs that program) - the request is denied with `workvm_unavailable`
+  `agent_hub.sessions.child_retry.waiting_candidates`). Otherwise - that runner cannot follow a child elsewhere, or no
+  device but the parent's could ever take it - the request is denied with `workvm_unavailable`
   (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`), so a parent never waits for a child that cannot start.
-  A child of its own program for which no device of the workgroup runs that program is refused `model_not_allowed`
-  (`device_for` answers None), as ADR-1882 refuses it.
+  A child of its own program never waits (ADR-1882: `other_mover` does not ask whether another device runs that
+  program): with no device of that program with room now, the registration takes the reviewer's fallback model
+  (`agent_hub.operations.register._review_fallback`, reason `no_device`).
 
 **The parent's location is no condition** (rule E-92, ADR-1774 section 1 point 3, gap V5): the parent's device is one
 candidate among the others, judged and ordered like each of them, with no tie-break, no check of its own and no
@@ -50,9 +50,8 @@ tied to the parent's device is protocol or ownership, never the order:
   hub placed there (ADR-1774 gap V5 (a), open).
 
 **The switch `child_anywhere`** (ADR-2020 package ML-17, ADR-1774 gap V5, `agent_hub.scheduler.load.child_anywhere`):
-everything above holds while the hub switch is on - in `dev`, and in `stg` and `prd` only after the acceptance of
-ADR-1774 section 6 on two devices has passed, the condition whose absence made #2036 revert #1845. While it is off,
-`device_for` decides as before it (`_beside_parent`) and never answers `Waits`:
+everything above holds while the hub switch is on (`src/agent_hub/features.json` names where it is on). While it is
+off, `device_for` decides as before it (`_beside_parent`) and never answers `Waits`:
 
 - the candidates and their order are the same, but the parent's device keeps the child while it is a candidate with
   room that is not strained (`room_key` is `NOT_STRAINED`) and is as little occupied as the best other candidate with
@@ -71,9 +70,9 @@ The sweep places a first child that waits without a device only while the switch
 for a bound task (test workgroup, dedicated Mac) or a parent without `capacity.move` - because the parent's runner
 starts a kept child from the registration answer, which names no program. Only another candidate that announced the
 program's runtime and `capacity.move`; without another candidate that runs it, and for a bound task or a parent
-without `capacity.move`, `device_for` answers None and the registration denies the request (`model_not_allowed`); with
-one that runs it but none usable with room now it answers `Waits` with `routable` False, denied `workvm_unavailable`.
-No child exists in either case.
+without `capacity.move`, `device_for` answers None; with one that runs it but none usable with room now it answers
+`Waits` with `routable` False. In both cases the registration takes the reviewer's fallback model, or refuses it where
+the parent's device cannot start the fallback (`agent_hub.operations.register._review_fallback`).
 
 **Protocol compatibility** (ADR-1284 decision 6, no switch): a child goes elsewhere only when the parent's device and
 the child's both announced `capacity.move` (`agent_hub.device.features.CAPACITY_MOVE`): an older runner's parser refuses
@@ -248,11 +247,12 @@ def device_for(
     `agent_hub.agents.review_child`) and goes only to another device that announced that program's runtime and takes a
     remote child (`capacity.move`), never to the parent's device (ADR-1882, amendment "the reviewer never starts on its
     parent's device" of 2026-12-21: the parent's runner would start it without its program); with no other candidate
-    that runs it the answer is None (`model_not_allowed`, as ADR-1882 refuses it), and such a child never waits without
-    a device (`other_mover` asks only for another device of `capacity.move`, not for one that runs the child's program,
-    so such a child could wait for a device that never starts it), so with candidates that run it but none usable with
-    room the request is denied as well (`Waits`, `routable` False: `workvm_unavailable`). That is `_by_order` while the
-    switch `child_anywhere` is on; off, the decision is `_beside_parent`'s, never `Waits` (module docstring)."""
+    that runs it the answer is None, and such a child never waits without a device (`other_mover` asks only for another
+    device of `capacity.move`, not for one that runs the child's program, so such a child could wait for a device that
+    never starts it), so with candidates that run it but none usable with room the answer is `Waits` with `routable`
+    False; the registration takes the reviewer's fallback for both (`agent_hub.operations.register._review_fallback`).
+    That is `_by_order` while the switch `child_anywhere` is on; off, the decision is `_beside_parent`'s, never `Waits`
+    (module docstring)."""
     decide = _by_order if load.child_anywhere() else _beside_parent
     return decide(connection, task, parent_device, now, online_seconds, setting=setting, runtime=runtime)
 
@@ -341,10 +341,11 @@ def other_mover(connection: Connection, wg_id: UUID, parent_device: UUID) -> boo
 class Waits:
     """No usable eligible device has room for the child now (module docstring, "No room"): with `routable` the child is
     created without a device and waits, listed to its parent's device with `reason`, until the sweep places it
-    (`agent_hub.scheduler.reschedule`, `agent_hub.sessions.child_retry.candidates`); without (the parent's runner has
-    not announced `capacity.move` and cannot follow a child elsewhere, no other active device of the workgroup
-    announced it, `other_mover`, or the child runs a program of its own, ADR-1882) the registration denies the request
-    (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`)."""
+    (`agent_hub.scheduler.reschedule`, `agent_hub.sessions.child_retry.waiting_candidates`); without (the parent's
+    runner has not announced `capacity.move` and cannot follow a child elsewhere, or no other active device of the
+    workgroup announced it, `other_mover`) the registration denies the request
+    (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`); a child of its own program (ADR-1882) is never routable
+    and takes its fallback (`agent_hub.operations.register._review_fallback`)."""
 
     reason: str
     """Why it waits, in the scheduler's typed reasons (03-api.md section 4.6.2): `capacity_exhausted` while usable

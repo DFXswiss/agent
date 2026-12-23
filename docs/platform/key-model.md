@@ -103,7 +103,7 @@ and "Agent of the user" means only the delegated agent.
 
 A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device (or a device with room when the parent's device has none or is strained,
 [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7, always since [ADR-1284](adr/1284-the-least-strained-device-first.md)), same rights, no keys.
-While the hub switch `child_anywhere` is on (in `dev` until the acceptance of [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) section 6), its device is the first usable one with room in the one order of every candidate, its parent's judged like any other; with none it waits without a device or its request is denied (gap V5).
+While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`, gap V5 of [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)), its device is the first usable one with room in the one order of every candidate, its parent's judged like any other; with none it waits without a device or its request is denied (gap V5).
 The preference for its parent's device while the switch is off is today's state, an open deviation of [E-78](KONZEPT.md#e-78) (sharpened 2026-12-22) that ML-17 of [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) ends, never a rule.
 A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
 identity (its prompt is an event signed by itself); the session reads with the rights of the task owner
@@ -1197,7 +1197,8 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-54](KONZEPT.md#e-54)
-  - Bearing on the key model: Tests of public repositories run on GitHub Actions, never in a work VM; no key of the platform reaches those runners.
+  - Bearing on the key model: The required checks of a public repository's pull request run on GitHub Actions; no key of the platform reaches those runners.
+    An agent's own tests of it run in a test VM of `test.run`, as for a private repository (ADR-552, addendum of 2026-12-23).
   - Status: none
   - Section: –
 - Concept: [E-55](KONZEPT.md#e-55)
@@ -1422,6 +1423,8 @@ bearing on keys).
     For the webhook of "DFX Agent" it uses a JWT of the App key the hub holds under KM-36, a new use of that key that the catalogue of [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) does not list yet.
     For an organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to [E-62](KONZEPT.md#e-62) and KM-36, open for the owner (ADR-1937 section 7).
     No new key and no new key holder unless the owner grants that exception.
+    Amended on 2026-12-23: decision O-3 of [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) decides the App's permissions, among them "Webhooks" at write, the credential this row names.
+    The exception from E-62 and KM-36 that holding it is stays open until KONZEPT E-62 names it; until then the permission is not set and nothing that needs it is built.
   - Status: decision needed
   - Section: [§7](#7-what-the-hub-sees), KM-36
 - Concept: [E-95](KONZEPT.md#e-95)
@@ -1439,6 +1442,12 @@ bearing on keys).
   - Section: –
 - Concept: [E-97](KONZEPT.md#e-97)
   - Bearing on the key model: Every work VM has one core while the hub says so: a size rule of the hub, no key bearing.
+  - Status: none
+  - Section: –
+- Concept: [E-98](KONZEPT.md#e-98)
+  - Bearing on the key model: Sessions work their task through and ask a person only for one of four reasons ([ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md)): a rule on how a session works, not on keys.
+    The early-stop check reads a session's final text and a person's instruction only in the guest of the session's VM, as the moved-target check does; the hub receives the rule's version and the kind of an early stop, never the text, so no sealed content is opened.
+    No new key, no new key holder.
   - Status: none
   - Section: –
 - Concept: [A1](KONZEPT.md#a-1)

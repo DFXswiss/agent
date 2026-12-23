@@ -191,15 +191,6 @@ def echo_of_own_writes() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
-def child_anywhere_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The switch `child_anywhere` (ML-17, `agent_hub.scheduler.load.child_anywhere`) on, as the test feature file has
-    every feature: a test that places a child without an app reads it too, whatever a test before it bound. A test of
-    the switch off sets it off itself (`tests/platform/hub/operations/test_child_anywhere_switch.py`), and an app built
-    with other switches binds its own."""
-    monkeypatch.setitem(scheduler_load._bound, "child_anywhere", True)
-
-
-@pytest.fixture(autouse=True)
 def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     """The hub suites check a session's wait against the release it waits for: the offset that spreads the waits of
     the sessions of one account past the release (`agent_hub.models.access.spread`, 2026-12-14) is 0 here. Its own
@@ -1018,3 +1009,12 @@ def hub(
 ) -> Iterator[HubHarness]:
     """The running hub with every discovered extension point, the fixed clock and the test keys."""
     yield from start_hub(hub_config, hub_pool, clock)
+
+
+@pytest.fixture
+def child_anywhere_off(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub switch `child_anywhere` off for one test (`agent_hub.scheduler.load.child_anywhere`): the child placement
+    before ML-17. Set after the test's hub bound its switches, which the test feature file has all on, and only for a
+    test that asks for it: a test of the placement while the switch is off."""
+    del hub
+    monkeypatch.setitem(scheduler_load._bound, "child_anywhere", False)

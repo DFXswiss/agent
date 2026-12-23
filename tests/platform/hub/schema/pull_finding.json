@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["record_id", "uuid"],
+    ["position", "smallint"],
+    ["org_id", "uuid"],
+    ["class", "text"],
+    ["harm", "text"],
+    ["todo_id", "uuid"]
+  ],
+  "primary_key": ["record_id", "position"],
+  "closed": [
+    ["class", ["merge_blocker", "task_todo", "hint"]]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "record_id": null,
+    "position": 1,
+    "org_id": {"uuid": "new"},
+    "class": "hint",
+    "harm": null,
+    "todo_id": null
+  },
+  "notes": {
+    "columns": [
+      "one finding of a review record, at most 50: its class, the harm exactly of a merge blocker and the to-do it",
+      "opened; its text is a sealed event (docs/platform/pull-request-records.md, migration 20261223134000_pull_records)"
+    ],
+    "closed": [
+      "the harms are compared with `agent_hub.records.lists.HARMS` by tests/platform/hub/records/test_store.py, since the",
+      "check of a merge blocker's harm names a class beside them"
+    ],
+    "append_only_sample": [
+      "`record_id` is set by `_insert` (foreign key, a record of a core repository)"
+    ]
+  }
+}

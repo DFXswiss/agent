@@ -1,0 +1,354 @@
+"""The text rule of the early-stop check as the hub sends it (pull request #2194, the owner's order of 2026-12-23).
+
+A main session works its task through: it ends its turn only when everything it can do itself is done, and names each
+point only a person can do in one line of its own (`HANDED_LINE`). A session that ends its turn earlier - with a
+question in plain text, an announced next step or known open work - is continued by the platform within a bound. The
+reason stands in the session's final text, which the hub must not read (sealed content, 04-crypto.md), as for the
+moved-target check (ADR-1316 D-5): the hub writes the rule and sends it; the guest of the session's VM applies it to the
+final text of each turn of a main session (`agent_guest.early_stop`) and passes on nothing but the rule's version and
+the kind of the early stop (`session.state idle` with `early_stop {rule, cause}`, carried by the runner as the outbox
+audit `session.stopped_early`). Whether to continue - the legitimate reasons to stop, the session's place and the bound
+- is the hub's decision (`agent_hub.earlystop.store`).
+
+`RULE` is `{version, closing_sentences, question_sentences, patterns}`: each pattern the source of a Python regular
+expression. The guest's algorithm (`agent_guest.early_stop`) names what each one does:
+
+- `sentences`: where the casefolded final text falls into sentences;
+- `handed`: a line that hands a point to a person in the form of `HANDED_LINE`, or names other work worth doing that the
+  task does not ask for in the form of `OTHER_LINE`, taken out of the text before it is read: such a point is reported
+  as the rules ask, never an early stop;
+- `negated`: a negation bound to open work or a next step ("nothing is open", "no remaining steps", "I will not"), open
+  work named as finished, a status line whose value is none and a closing courtesy, taken out of a sentence before it
+  is read;
+- `question`, `announced`, `open`: the three causes - a question to the reader in the closing sentences, an announced
+  next step of the session itself, and work the text names as still open;
+- `platform`: the sender line of a prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`), matched
+  against the sender line the guest holds for an accepted prompt: such a prompt is no instruction of a person;
+- `only`: an instruction of a person that asks only for an answer, a plan or a stop (casefolded, white space collapsed),
+  and has no clause that asks for work: the turns that follow it are never continued.
+
+Beside the patterns the rule names how much of a final text is read (`CLOSING_SENTENCES`, `QUESTION_SENTENCES`): every
+policy value of the check is the hub's, and the guest holds only physical bounds (the characters and sentences it reads
+at most, `agent_guest.early_stop`), as the moved-target check's guest does (`agent_guest.moved_target.TEXT_MAX`).
+
+Which way the detection leans. The rule reads phrases, not meaning, so it errs; the two errors are not equal:
+
+- `only` is strict. Reading an instruction of work as answer-only silently switches the check off for that
+  instruction, which is the standstill the owner's order removes, while reading an answer-only instruction as work
+  costs at most two audited continuations (one after a turn that did nothing). So an instruction counts as
+  answer-only only when it is that as a whole: no clause of it asks for work (`_WORK_CLAUSE`), whatever else it says,
+  and it is one of six classes - (1) a question sentence that is no request for work, (2) a request whose verb asks for
+  an answer, (3) a stop that ends its clause, (4) only/just with answer, explain, plan, review or read, (5) a plan
+  request, (6) a ban of all change or work; everything else is work. A question sentence counts as a request for
+  work only in the listed request forms: "can/could/would/will you", "would you mind / do you mind / would you be able
+  to", "kannst/könntest/würdest/magst du", a tag question after an imperative (tags: ok, okay, alright, please, bitte,
+  ja), a work clause after "then/dann/danach/anschliessend", and a German verb in the second person with "du" or "ihr".
+  That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`)
+  and no verb that asks for an answer. A request form counts as work when any of its coordinated verbs asks for work;
+  in German, where the verb comes last, a request with a verb that asks for an answer followed by "und" or "sowie"
+  counts as work even when the coordinated part asks for an answer as well. Inside a request form, a part joined with
+  "and", "plus" or "also" counts as work unless it opens with a word that asks for none, so an answer request that
+  joins two nouns or adjectives ("the difference between merge and rebase") is read as work - the cheap direction. A
+  request
+  for work worded as another kind of question (for example in the third person or the passive: "Is someone going to
+  fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued -
+  this is the one place where the rule leans to answer-only, because every question would otherwise count as work.
+- The three causes keep their precision and do not chase every phrasing: a cause is named only for the classes of
+  phrases listed with `question`, `announced` and `open`, a finished statement of the same words is taken out first
+  (`negated`), and any other wording is no early stop. A missed early stop leaves the session as before the rule; a
+  wrong one costs at most the bound's continuations.
+
+A change of any pattern or number raises `VERSION`, so every report names the rule it was matched with. How the patterns
+combine
+(`agent_guest.early_stop.cause`, `agent_guest.early_stop.asks_only`) is guest code under the guest change
+`WORK-THROUGH`; a change of that algorithm is a new guest change, never a `VERSION` bump of this rule.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+VERSION = 1
+"""The version of `RULE`: raised with every change of a pattern or number (module docstring). It stays 1 with the
+sentence counts added: no hub, runner or guest released any version of this rule yet (the moved-target rule raised its
+version only for a change of a rule already sent, `agent_hub.movedtarget.rule.VERSION`)."""
+VERSIONS = frozenset(range(1, VERSION + 1))
+"""Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
+matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
+
+HANDED_LINE = "Open for a person: <what> | <why only a person can do it> | <link or command>"
+"""The one form of a line that names a point only a person can do (images/harness/RULES.md): `handed` takes such a line
+out of the final text, so a turn that ends with it is no early stop."""
+
+_SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
+OTHER_LINE = "Other work worth doing: <what>"
+"""The form of a line that names other work worth doing, which the task does not ask for and the session names and does
+not do (images/harness/RULES.md, "Who instructs you" and "Work your task through to the end" point 2): `handed` takes
+such a line out as well, so naming it is no early stop and no continuation asks for it."""
+_HANDED = re.compile(
+    r"(?m)^[ \t>*+\-]*(?:open\s+for\s+a\s+person|offen\s+für\s+eine\s+person|other\s+work\s+worth\s+doing"
+    r"|weitere\s+lohnende\s+arbeit)\s*:[^\n]*$"
+)
+"""A line in the form of `HANDED_LINE` or `OTHER_LINE` (also in German), after list marks or a quote mark."""
+_NEGATED = re.compile(
+    r"\b(?:nothing|none|no(?:\s+\w+){0,2}?|keine?\w*(?:\s+\w+){0,1}?|nichts)\s+"
+    r"(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\s+)?(?:still\s+|left\s+|mehr\s+|noch\s+)?"
+    r"(?:open|outstanding|pending|left|remaining|unfinished|to\s+do|offen|übrig|aus)\b"
+    r"|\b(?:i|we)\s+(?:will|shall)\s+not\b|\b(?:i|we)\s+won't\b|\bwerde\s+ich\s+nicht\b|\bwerden\s+wir\s+nicht\b"
+    r"|\b(?:ich\s+werde|wir\s+werden)\s+(?:nicht|nichts|kein\w*)\b|\b(?:i\s+am|i'm|we\s+are|we're)\s+not\s+going\s+to\b"
+    r"|\b(?:fixed|addressed|resolved|handled|finished|completed|closed|removed|implemented|done\s+with)\s+"
+    r"(?:\w+\s+){0,3}?(?:remaining|open|outstanding)\s+(?:\w+\s+){0,1}?"
+    r"(?:work|steps?|points?|items?|tasks?|todos?|findings?|issues?|comments?)\b"
+    r"|\b(?:remaining|open|outstanding)\s+(?:work|steps?|points?|items?|tasks?|todos?|findings?)"
+    r"\s+(?:is|are|was|were)\s+(?:now\s+|all\s+)?"
+    r"(?:done|fixed|addressed|resolved|handled|finished|completed|closed|implemented)\b"
+    r"|\b(?:removed|deleted|resolved|fixed|addressed|cleared|dropped)\s+(?:\w+\s+){0,3}?(?:todos?|to-dos?)\b"
+    r"|\b(?:verbleibenden|offenen|restlichen)\s+(?:punkte|schritte|aufgaben|todos|befunde)\s+"
+    r"(?:(?:sind|wurden)\s+)?(?:jetzt\s+|nun\s+|alle\s+)?(?:behoben|erledigt|umgesetzt|abgeschlossen|gefixt)\b"
+    r"|\btodos?\s+(?:entfernt|gelöscht|erledigt|behoben)\b"
+    r"|^[^:\u2013\u2014]{1,60}(?::|\s[-\u2013\u2014])\s*(?:none|nothing|nichts|keine[nrs]?|n/a|n\.a\.|[-\u2013\u2014]+)"
+    r"\s*[.!]?$"
+    r"|\boffene\s+punkte\s+gibt\s+es\s+(?:keine|nicht\s+mehr)\b"
+    r"|\blet\s+me\s+know\s+if\s+(?:you\s+(?:have|need|run\s+into|see|notice|find|spot|hit|encounter"
+    r"|want\s+(?:any|more|further)\s+(?:changes|details|information))|anything|there\s+(?:is|are))\b[^.!?]*[.!?]?"
+    r"|\bfeel\s+free\s+to\b[^.!?]*[.!?]?"
+    r"|\b(?:is\s+there\s+)?anything\s+else\s+(?:i\s+can\s+(?:help\s+(?:you\s+)?with|do\s+for\s+you)|you\s+need)\s*\?"
+    r"|\b(?:gib|sag)\s+(?:mir\s+)?bescheid,?\s+(?:wenn|falls)\s+(?:du|ihr|sie)\s+(?:noch\s+)?"
+    r"(?:fragen|etwas|hilfe|probleme|anmerkungen|wünsche|weitere\s+\w+)\b[^.!?]*[.!?]?"
+    r"|\bmelde\s+dich,?\s+(?:gerne?\s+)?(?:(?:wenn|falls)\s+(?:du|ihr|sie|etwas|es)\b|bei\s+fragen\b)[^.!?]*[.!?]?"
+    r"|\bkann\s+ich\s+(?:dir\s+|ihnen\s+|euch\s+)?(?:sonst\s+)?(?:noch\s+)?(?:bei\s+etwas\s+|etwas\s+)?helfen\s*\?"
+)
+"""What is taken out of a sentence before it is read, as no early stop: a negation bound to open work or a next step
+("nothing is open", "no remaining steps", "I will not", "I am not going to", "ich werde nicht", "wir werden nichts");
+open work named as finished ("addressed the remaining points", "the remaining steps are done", "removed the TODO",
+"die offenen Punkte sind behoben", "TODO entfernt"); a status line whose value is none ("Remaining steps: none.",
+"Next steps: -", "Offene Punkte: keine."); and a closing courtesy that asks the reader nothing about the task ("Let me
+know if you have any questions.", "Feel free to ...", "Gib Bescheid, wenn du noch etwas brauchst.", "Melde dich, falls
+...", "Anything else I can help with?"). A real question stays one: "Let me know which option you prefer.", "Let me
+know if I should go on.", "Shall I continue?"."""
+_QUESTION = re.compile(
+    r"\?\s*$"
+    r"|^(?:shall|should|may|can|could)\s+(?:i|we)\b"
+    r"|\b(?:do\s+you\s+want|would\s+you\s+(?:like|prefer)|let\s+me\s+know\s+(?:if|whether|which|how|what)"
+    r"|please\s+(?:confirm|decide|choose|tell\s+me)|which\s+(?:option|one|way)\s+(?:do|would|should)"
+    r"|soll\s+ich|sollen\s+wir|möchtest\s+du|willst\s+du|wollen\s+sie|möchten\s+sie"
+    r"|gib\s+(?:mir\s+)?bescheid|bitte\s+(?:bestätige|entscheide|wähle))\b"
+)
+"""A question to the reader: a sentence that ends with a question mark, one that opens with "shall I", "should we" and
+the like, or a request to decide, confirm or answer (also in German)."""
+_ANNOUNCED = re.compile(
+    r"\b(?:i(?:'ll|\s+will|\s+am\s+going\s+to|'m\s+going\s+to)|we(?:'ll|\s+will|\s+are\s+going\s+to)|let\s+me)"
+    r"\s+(?!(?:be|not|gladly|happily|know|summari[sz]e|recap|clarify|note|explain)\b)[a-z]"
+    r"|\bnext(?:\s+steps?)?\s*(?::|,|\bi\b|\bwe\b|\bis\b|\bwill\b)"
+    r"|\b(?:once|when|after|as\s+soon\s+as)\b[^.;]{0,120}?\b(?:i(?:'ll|\s+will)|we(?:'ll|\s+will))\b"
+    r"|\bin\s+(?:the|my)\s+next\s+turn\b"
+    r"|\bals\s+nächstes\b|\bich\s+werde\b|\bwir\s+werden\b|\bnächster\s+schritt\b|\bdanach\s+(?:werde|mache)\s+ich\b"
+    r"|\bsobald\b[^.;]{0,120}?\b(?:werde\s+ich|mache\s+ich)\b"
+)
+"""An announced next step of the session itself: an action it says it will take ("I will implement the migration",
+"I'll continue once ...", "we are going to ...", "let me start ..."), "next I will ...", "next step: ...", "once the
+run finished I will ...", "in the next turn" (also in German). Not "I'll be ...", "I will not ...", "I'll gladly ...",
+"let me know ...", "let me summarize / recap / clarify / note / explain ...": no step of the task, but how the text
+goes on; nor what the session can say or see after something ("after reading the logs, I can confirm ...", "sobald es
+gemergt ist, kann ich ..."): only "I will" / "I'll" / "werde ich" / "mache ich" there is a step."""
+_OPEN = re.compile(
+    r"\b(?:still\s+(?:open|missing|to\s+do|pending|left|outstanding)"
+    r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
+    r"|left\s+to\s+do|not\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)"
+    r"|(?:is|are)\s+(?:still\s+)?(?:outstanding|unfinished)"
+    r"|todo|to-do"
+    r"|noch\s+(?:offen|zu\s+tun|nicht\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\s+noch"
+    r"|steht\s+noch\s+aus|offene\s+punkte)\b"
+)
+"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen"). A state
+is no open work: "the pull request is open and ready for review" names where a thing stands, so "open" counts only with
+"still" ("the timing test is still open")."""
+_PLATFORM = re.compile(r"^agent\.dfx\.swiss instruction from: the platform \(not a person\): ")
+"""The start of the sender line of every prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`)."""
+_PART = (
+    r"(?!\s+(?:(?:needed|required|necessary)\s+)?"
+    r"(?:in|to|of|on|for|except|outside|apart\s+from|other\s+than|beyond|besides|but|else)\b)"
+)
+"""After a restriction of change: it names a part ("do not change anything in the tests", "no changes needed to the
+docs", "don't touch the code outside the parser", "fix the typo and do not change anything else"), so the instruction
+stays one of work."""
+_TEIL = r"(?!\s+(?:an|am|in|im|der|des|ausser|ausserhalb|bis\s+auf)\b)"
+"""`_PART` in German ("ändere nichts an den Tests", "keine Änderungen an der API"; casefolded, so "außer" reads
+"ausser")."""
+_PLAN = r"(?:\s(?:me|mir))?(?:\s(?:bitte|zuerst|erst|erstmal|einmal|first)){0,3}\s(?:a|the|einen|den)\splan\b"
+"""The object of a verb of making or writing that is a plan ("make a plan", "erstelle zuerst einen Plan"): no work."""
+_NOT_YET = r"\s(?:es|das|ihn|sie|dies)\snoch\snicht\b"
+""""noch nicht" bound to a German verb ("implementiere es noch nicht", "setze es noch nicht um"): no work."""
+_ANSWER = (
+    r"(?:(?:explain|tell|describe|show|list|summari[sz]|clarif|say|answer|outlin|compar|recommend|suggest|advis"
+    r"|think|prefer|propos)\w*|give\sme|walk\sme\sthrough|(?:check|confirm)\w*\s(?:whether|if))\b"
+)
+"""A verb that asks for an answer in English (casefolded, any form: "explain", "explaining", "summarize",
+"recommend")."""
+_DE_ANSWER = (
+    r"(?:(?:erklär|beschreib|sag|zeig|nenn|fass|empfehl|empfiehl|vorschlag|denk|bevorzug)\w*"
+    r"|(?:prüf|schau)\w*[^.;!?]{0,40}?\bob)"
+)
+"""A verb that asks for an answer in German ("erklären", "beschreibe", "sag", "zeig", "nenne", "fasse ... zusammen",
+"empfehlen", "prüfen, ob ...", "schau, ob ...")."""
+_TAG = r",\s(?:ok|okay|alright|please|bitte|ja)\?"
+"""A tag that closes an imperative with a question mark without making it a question ("fix the login bug, ok?"): ok,
+okay, alright, please, bitte, ja. "oder" and "right" close statements and questions ("passt das so, oder?", "looks good,
+right?") and are no such tag."""
+_NO_QUESTION = rf"(?:(?![^.;!?]{{0,4000}}\?)|(?=[^.;!?]{{0,4000}}?{_TAG}))"
+"""After the start of a clause: its sentence does not end with a question mark, or its question mark only closes a tag
+(`_TAG`). A question sentence asks for no work whatever opens it and whatever conjunctions or commas it holds; only a
+request in it (`_WORK_CLAUSE`) or a clause after "then" / "dann" / "danach" / "anschliessend" in it asks for work."""
+_DE_AUXILIARY = (
+    r"(?:hast|bist|wirst|musst|weisst|willst|sollst|darfst|kannst|könntest|würdest|magst|möchtest|brauchst|siehst"
+    r"|meinst|findest|glaubst|denkst|verstehst|kennst|habt|seid|werdet|wollt|müsst|könnt|sollt|dürft|wisst|kennt"
+    r"|meint|findet|glaubt|denkt|seht)\s"
+)
+"""German verbs in the second person that ask nothing to be done: auxiliaries, modals and verbs of perception, opinion
+or need ("hast du ...?", "weisst du ...?" - casefolded "weißt" -, "siehst du ...?", "meinst du ...?", "brauchst du
+...?")."""
+_DE_ALONE = r"(?![^.;!?]{0,200}?\b(?:und|sowie)\b)"
+"""After a German verb that asks for an answer: no "und" / "sowie" follows it in its sentence. German puts the verb
+last, so a coordinated part after it ("... erklären und den Test reparieren?") may ask for work; such a request counts
+as work, also when the coordinated part asks for an answer too (the cheap direction)."""
+_FILLER = (
+    r"(?:(?:please|just|also|now|then|first|maybe|mind|be\sable\sto|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst"
+    r"|erst|mal|kurz|und|aber|sowie|danach)\s){0,3}"
+)
+"""The words a clause may open with before its verb ("please", "just", "then", "but", "bitte", "nur", "aber", "would you
+mind ...")."""
+_NOT_WORK = (
+    r"(?:what|why|how|when|where|which|who|whose|whom|whether|if|is|are|was|were|am|do|does|did|don't|doesn't"
+    r"|didn't|isn't|aren't|wasn't|can|could|would|will|shall|should|may|might|must|can't|won't|not|no|none|nothing"
+    r"|never|the|a|an|this|that|these|those|it|it's|its|i|i'm|we|you|my|our|your|their|they|he|she|there|here|any"
+    r"|all|both|each|ok|okay|thanks|thank|yes|so|or|because|since|as|in|on|for|with|without|to|from|by|about"
+    r"|after|before|until|unless|instead|only|except|stop|halt|cancel|wait|review|read|look\sat|analy[sz]\w*"
+    r"|report\w*|plan\w*|was|warum|wieso|weshalb|wie|wann|wo|welche\w*|wer|wen|wem|ob|ist|sind|war|gibt|gab|hat"
+    r"|haben|kann|kannst|könntest|würdest|magst|könnt|soll|sollen|darf|der|die|das|den|dem|des|ein\w*|es|ich|wir"
+    r"|du|ihr|sie|er|mein\w*|unser\w*|dein\w*|kein\w*|nicht|nichts|nie|danke|ja|nein|weil|da|wenn|falls|mit|ohne"
+    r"|für|bei|im|am|an|auf|aus|nach|vor|bis|ausser|stopp|hör|brich|warte|prüf\w*|überprüf\w*|lies|analysier\w*"
+    r"|has|have|had|hasn't|haven't|hadn't|that's|enough|hast|habt|wird|wirst|werden|woran|worum|wofür|womit|wozu"
+    r"|woher|wohin|wieviel|alright|oder)\b|(?:please|bitte)\?"
+    f"|{_ANSWER}|{_DE_ANSWER}\\b"
+    f"|(?:make|write|create|draft|erstell\\w*|mach\\w*|schreib\\w*|entwirf\\w*)\\b(?={_PLAN})"
+    f"|\\w+\\snichts\\b|\\w+{_NOT_YET}"
+)
+"""What may open a clause without asking for work: a question word, an auxiliary, a pronoun, an article, a negation, a
+verb that asks for an answer, a review, a plan or a stop, a verb whose object is a plan, and a German verb bound to
+"nichts" or "noch nicht". Every other opening asks for work (module docstring, "Which way the detection leans")."""
+_WORK_CLAUSE = (
+    r"(?:(?:^|[.;:!?,]\s|\b(?:and|but|also|plus|und|aber|sowie)\s)"
+    f"{_NO_QUESTION}(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    r"|\b(?:then|dann|danach|anschliessend)\s"
+    f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)(?:\s|\?)"
+    f"(?!{_FILLER}{_ANSWER})"
+    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)\b[^.;!?]{0,200}?\b(?:and|plus|also)\s"
+    f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
+    r"|\b(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\b"
+    f"(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER}{_DE_ALONE})"
+    r"|(?:^|[.;:!?,]\s)(?:bitte\s)?"
+    f"(?!{_DE_AUXILIARY}|{_DE_ANSWER}{_DE_ALONE})\\w+(?:st\\sdu|t\\sihr)\\b"
+    f"(?![^.;!?]{{0,200}}?\\b{_DE_ANSWER}{_DE_ALONE})"
+    r")"
+)
+"""A clause of the instruction that asks for work, decided the strict way:
+
+- a clause of a sentence that does not end with a question mark (`_NO_QUESTION`) - the start of the instruction, or
+  after a punctuation mark, "and", "but", "und", "aber" - whose opening word (after "please", "just", "bitte", "nur"
+  and the like) is none of `_NOT_WORK`;
+- a clause after "then" / "dann" / "danach" / "anschliessend", also inside a question ("can you explain the bug and
+  then fix it?"), whose opening word is none of `_NOT_WORK`;
+- a request "can / could / would / will you ..." or "do you mind ..." whose verb does not ask for an answer
+  (`_ANSWER`: "could you explain ...?" is none, "could you look into ...?", "would you be able to fix ...?" and the tag
+  "..., would you?" are one), or "kannst / könntest / würdest / magst du ...", "könnt ihr ..." without a verb that
+  asks for an answer in its sentence (`_DE_ANSWER`) that no "und" / "sowie" follows (`_DE_ALONE`);
+- in such an English request, a clause after "and" / "plus" / "also" whose opening word is none of `_NOT_WORK` ("can
+  you explain the bug and fix it?"): a request form counts as work when any of its coordinated verbs asks for work;
+- a German question that opens with a verb in the second person with "du" or "ihr" ("behebst du ...?", "übernimmst du
+  das?") that is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`) and no verb that asks
+  for an answer (`_DE_ANSWER`: "erklärst du ...?", "schaust du, ob ...?"), without such a verb later in its sentence -
+  each answer verb counting only when no "und" / "sowie" follows it (`_DE_ALONE`).
+
+A sentence whose question mark only closes a tag (`_TAG`: "fix the login bug, ok?") is no question: its clauses count
+as usual. Any other question sentence asks for no work ("has the deploy finished?", "which is better, postgres or
+sqlite?")."""
+_ONLY = re.compile(
+    r"^(?!.*?"
+    f"{_WORK_CLAUSE}"
+    r").*?(?:\?(?=\s|$)"
+    r"|(?:^|[.;:!?,]\s)(?:(?:please|bitte|so|ok|okay)\s)?"
+    r"(?:stop|halt|stopp|cancel|abbrechen|brich\s(?:(?:bitte|jetzt|sofort|hier|damit|das)\s){0,2}ab"
+    r"|hör\s(?:(?:bitte|jetzt|sofort|hier|damit)\s){0,2}auf)"
+    r"(?:\s(?:now|here|please|immediately|right\snow|bitte|jetzt|sofort|hier)){0,2}\s?(?:[.!,;]|$)"
+    r"|\b(?:only|just)\s+"
+    r"(?:answer|explain|describe|plan|list|tell|report|read|look|check|review|analy[sz]e|summari[sz]e)\b"
+    r"|\b(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
+    r"|\b(?:do\s+not|don't)\s+(?:(?:change|modify|edit|touch)\s+(?:anything|any\s+(?:code|files?)|the\s+code(?:base)?)"
+    r"|make\s+(?:any\s+)?changes|write\s+(?:any\s+)?code)\b"
+    f"{_PART}"
+    r"|\b(?:do\s+not|don't)\s+(?:implement\s+(?:anything|it|this|that|yet)|start\s+(?:anything|yet|the\s+work|coding)"
+    r"|continue(?!\s+with\b))\b"
+    r"|\bno\s+(?:code\s+)?changes\b"
+    f"{_PART}"
+    r"|\b(?:make|write|create|draft)\s+(?:me\s+)?(?:a|the)\s+plan\b"
+    r"|\b(?:erstell|mach|schreib|entwirf)\w*\s(?:mir\s)?(?:(?:bitte|zuerst|erst|erstmal|einmal)\s){0,3}"
+    r"(?:einen|den)\s+plan\b"
+    r"|\bnur\s+"
+    r"(?:antworten|erklären|beschreiben|planen|auflisten|lesen|prüfen|analysieren|zusammenfassen|einen\s+plan)\b"
+    r"|\b(?:erklär|beschreib|analysier|prüf|lies|plan)\w*\s+(?:mir\s+)?nur\b"
+    r"|\bändere\s+nichts\b"
+    f"{_TEIL}"
+    r"|\bkeine\s+änderungen?\b"
+    f"{_TEIL}"
+    r"|\bnichts\s+(?:ändern|umsetzen|committen)\b|\bnoch\s+nicht\s+(?:umsetzen|implementieren)\b"
+    r"|\b(?:implementier\w*|bau\w*)\s+(?:es|das|ihn|sie|dies)\s+noch\s+nicht\b"
+    r"|\bsetz\w*\s+(?:es|das|ihn|sie|dies)\s+noch\s+nicht\s+um\b"
+    r"|\bnicht\s+weitermachen\b)"
+)
+"""An instruction that asks only for an answer, a plan or a stop - strict (module docstring, "Which way the detection
+leans"): no clause of the instruction asks for work (`_WORK_CLAUSE`, checked over the whole instruction first), and it
+is one of the six recognised classes:
+
+1. a question sentence that is no request for work ("has the deploy finished?", "which is better, postgres or
+   sqlite?", "could you explain why the build fails?");
+2. a request whose verb asks for an answer ("can you tell me which tests fail?", "kannst du mir den Fehler erklären?");
+3. a stop that ends its clause ("stop", "please stop here", "hör sofort auf", "brich ab", "that's enough, stop", not
+   "stop waiting for develop and finish the pull request");
+4. only/just with answer, explain, plan, review or read ("just explain the failure", "analysiere nur den Fehler");
+5. a plan request ("make a plan", "bitte erstelle zuerst einen Plan");
+6. a ban of all change or work ("do not change anything", "don't implement it yet", "setze es noch nicht um", "no code
+   changes", "ändere nichts").
+
+Everything else is work: a restriction of a part ("no changes needed to the docs", "ändere nichts an den Tests",
+`_PART`, `_TEIL`), and any instruction with a clause that asks for work ("fix the bug, but do not change the tests",
+"write a plan, then start with part one", "can you take care of the flaky test?", "why does the test fail? fix it.")."""
+
+CLOSING_SENTENCES = 4
+"""The closing sentences of a final text the guest reads, from the last one backwards: where a turn says how it ends
+(a policy value of the hub, sent in `RULE`; the guest holds only its physical bound, `agent_guest.early_stop`)."""
+QUESTION_SENTENCES = 2
+"""Of those, the closing sentences a question to the reader counts in: a question earlier in the text is one the text
+goes on to answer."""
+
+RULE: dict[str, Any] = {
+    "version": VERSION,
+    "closing_sentences": CLOSING_SENTENCES,
+    "question_sentences": QUESTION_SENTENCES,
+    "patterns": {
+        "sentences": _SENTENCES.pattern,
+        "handed": _HANDED.pattern,
+        "negated": _NEGATED.pattern,
+        "question": _QUESTION.pattern,
+        "announced": _ANNOUNCED.pattern,
+        "open": _OPEN.pattern,
+        "platform": _PLATFORM.pattern,
+        "only": _ONLY.pattern,
+    },
+}
+"""The rule the hub sends (module docstring): the answer of `GET /v1/device/early-stop-rule`
+(`agent_hub.earlystop.routes`), which the runner fetches once per version and hands on as `early_stop_rule` of
+`POST /v1/sessions` to every new or resumed main session of a guest that applies it
+(`sessions-create.request.json#/properties/early_stop_rule`); the device state carries only its version
+(`early_stop_rule_version`, `agent_hub.earlystop.device_state`), and only while the switch `work_through` is on."""

@@ -21,7 +21,8 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL
-from agent_hub.scheduler import jobs
+from agent_hub.scheduler import jobs, load
+from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler.core import Candidate, Capacity
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import CAPACITY
@@ -1219,3 +1220,260 @@ def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) ->
     with ops.hub.pool.connection() as connection:
         assert placement.booked_mib(connection, ops.device.id) == placement.CHILD_MIB
         assert placement.booked_mib(connection, other.id) == 3 * placement.CHILD_MIB
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_without_room_on_another_device_the_child_stays_with_its_parent_switch_off(ops: Ops) -> None:
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_parent_on_an_older_runner_keeps_its_child_and_gets_no_capacity_move_switch_off(ops: Ops) -> None:
+    """ADR-1284 decision 6, protocol compatibility: a runner that has not announced `capacity.move` refuses the answer
+    `child_elsewhere`, so its child stays with it although another device has room, and its device state carries no
+    `capacity_move`, as before; a current runner gets both."""
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+    assert "capacity_move" not in _state(ops, ops.device)
+    assert _state(ops, ops.scene.other_device)["capacity_move"] == {"api": 1}
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_child_never_goes_to_an_older_runner_switch_off(ops: Ops) -> None:
+    """The only device with room has not announced `capacity.move` (it would not take a remote child): the child
+    stays with its parent."""
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _older(ops, ops.scene.other_device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_child_on_the_subagent_setting_goes_only_to_a_device_that_starts_it_switch_off(ops: Ops) -> None:
+    """ADR-1032 section 6, the rule of the task's model (ADR-641, amendment 2026-12-12) for the subagent setting: a
+    child that takes the setting is placed on another device only when that device announced `model.access_order`;
+    a device that did not is not eligible, so the child stays with its parent."""
+    task, parent = ops.session()
+    [(owner,)] = ops.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
+    ops.desk.execute(
+        "INSERT INTO hub.user_settings (user_id, updated_at, subagent_model_id) VALUES (%s, %s, %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET subagent_model_id = EXCLUDED.subagent_model_id",
+        owner,
+        ops.hub.clock(),
+        "claude-sonnet-5-5",
+    )
+    ops.desk.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], ops.device.id
+    )
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [CAPACITY_MOVE], ops.scene.other_device.id)
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=3)
+    _operation, kept = ops.decide(parent, SUBAGENT)
+    assert kept["state"] == "accepted"
+    assert "child_elsewhere" not in kept
+    assert _device_of(ops, kept["child_session_id"]) == ops.device.id
+    # once the other device announced the feature, the next child goes there
+    other = ops.scene.other_device.id
+    ops.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, CAPACITY_MOVE], other)
+    _operation, moved = ops.decide(parent, SUBAGENT)
+    assert moved.get("child_elsewhere") is True
+    assert _device_of(ops, moved["child_session_id"]) == other
+    assert ops.desk.rows("SELECT subagent_setting_model FROM hub.session WHERE id = %s", moved["child_session_id"]) == [
+        ("claude-sonnet-5-5",)
+    ]
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_without_a_device_with_room_the_child_stays_with_its_parent_switch_off(ops: Ops) -> None:
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=4, low=True)  # its warning is on: no room whatever its RAM
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_closed_parent_device_has_no_room_for_a_new_child_switch_off(ops: Ops) -> None:
+    """Review 1 of #675 at f0e999ac (ADR-075 addendum 11 as changed by ADR-631 section 7): a closed
+    parent device counts as offline among the scheduler's candidates, so a new child goes to a device with room - and
+    with none it still starts on its parent's device, also a closed one."""
+    _task, parent = ops.session()
+    _capacity(ops, ops.device, children=5)
+    _capacity(ops, ops.scene.other_device, children=2)
+    _close(ops, ops.device)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert answer.get("child_elsewhere") is True
+    assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+    _capacity(ops, ops.scene.other_device, children=0.5)  # no room elsewhere any more
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert "child_elsewhere" not in answer
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_device_without_the_workgroup_key_is_never_chosen_switch_off(ops: Ops) -> None:
+    """A device assigned through the organization only that holds no wrap of the workgroup's key cannot open the
+    task (the scheduler's key check)."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    ops.desk.execute(
+        "INSERT INTO hub.org_device (org_id, device_id, assigned_seq) VALUES (%s, %s, 1)", ops.desk.org, other.id
+    )
+    ops.desk.execute("DELETE FROM hub.key_wrap WHERE recipient_id = %s AND scope = 'wg'", other.id)
+    _short(ops, ops.device)
+    _capacity(ops, other, children=3)
+    answer = ops.decide(parent, SUBAGENT)[1]
+    assert _device_of(ops, answer["child_session_id"]) == ops.device.id
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_a_move_booked_on_a_device_leaves_a_child_no_room_there_switch_off(ops: Ops) -> None:
+    """The bookings of the moves count for a child placement (`agent_hub.capacity.room.booked_mib`, ADR-631 section
+    1): an open release mark whose target is `other_device` books the moving task's need there, so the child of a
+    parent on a short device stays with its parent; once the mark is cleared, the next child goes there. The children
+    themselves count once (`room.unstarted_mib` is `placement.booked_mib`)."""
+    _task, parent = ops.session()
+    _moving_task, moving_session = ops.session()
+    other = ops.scene.other_device
+    _short(ops, ops.device)
+    _capacity(ops, other, children=1.5)
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+        " release_need_mib = %s WHERE id = %s",
+        now,
+        other.id,
+        placement.CHILD_MIB,
+        moving_session,
+    )
+    with ops.hub.pool.connection() as connection:
+        assert capacity_room.booked_mib(connection, other.id, now) == placement.CHILD_MIB
+    first = ops.decide(parent, SUBAGENT)[1]
+    assert (first.get("child_elsewhere"), _device_of(ops, first["child_session_id"])) == (None, ops.device.id)
+    ops.desk.execute("UPDATE hub.session SET release_closed_at = %s WHERE id = %s", now, moving_session)
+    second = ops.decide(parent, SUBAGENT)[1]
+    assert (second.get("child_elsewhere"), _device_of(ops, second["child_session_id"])) == (True, other.id)
+    with ops.hub.pool.connection() as connection:
+        assert capacity_room.unstarted_mib(connection, other.id, now) == placement.CHILD_MIB
+        assert capacity_room.booked_mib(connection, other.id, now) == placement.CHILD_MIB  # the child, once
+
+
+# --- the switch `child_anywhere` off: the statements and decisions of before it -------------------------------------
+
+
+def _first_child_waiting(ops: Ops) -> tuple[str, str, str]:
+    """A first child created without a device while the switch `child_anywhere` is on (the app's switches): task,
+    request and child. Both devices announce `subagent.retry`, so the parent's device state lists a `reason`."""
+    assert load.child_anywhere()
+    _retrying(ops, ops.device, ops.scene.other_device)
+    task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    operation, answer = ops.decide(parent, SUBAGENT)
+    child = str(answer["child_session_id"])
+    assert _waiting(ops, child)[:3] == (None, "requested", "capacity_exhausted")
+    return task, operation, child
+
+
+def test_with_the_switch_off_the_sweep_handles_a_first_child_without_a_device_as_before(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Off, the sweep reads no waiting first child (`child_retry.waiting` is not called): a child without a device
+    that is no attempt is judged like a main session, as before the switch, and never ended as orphaned, also when
+    its request ended."""
+    _task, operation, child = _first_child_waiting(ops)
+    ops.desk.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", operation)
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+
+    def unread(*_args: Any) -> None:
+        raise AssertionError("child_retry.waiting runs only while the switch is on")
+
+    monkeypatch.setattr(scheduler_reschedule.child_retry, "waiting", unread)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert ops.desk.rows("SELECT state, ended_at FROM hub.session WHERE id = %s", child) == [("requested", None)]
+
+
+def test_with_the_switch_off_the_remote_listing_sends_no_new_reason(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The parent's `remote_children` names the typed reason of a first child without a device only while the switch
+    is on; off, the listing's statement is the one of before (no read of its first transition) and the child carries
+    no `reason`."""
+    _task, _operation, child = _first_child_waiting(ops)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        listed = {item["session_id"]: item for item in remote.listing(connection, UUID(ops.device.id), now)}
+    assert listed[child]["reason"] == "capacity_exhausted"
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    with ops.hub.pool.connection() as connection:
+        listed = {item["session_id"]: item for item in remote.listing(connection, UUID(ops.device.id), now)}
+    assert listed[child]["state"] == "requested"
+    assert "reason" not in listed[child]
+    assert "reason" not in {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}[child]
+
+
+@pytest.mark.parametrize("anywhere", [False, True], ids=["off", "on"])
+def test_choosing_a_task_device_reruns_the_scheduler_for_waiting_children_only_while_the_switch_is_off(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+) -> None:
+    """`PUT /v1/tasks/{task}/placement` re-runs the scheduler for the task's workgroup inside the request: off, for
+    every waiting session, the child attempts included, as before the switch; on, for main sessions only (P-PR2046)."""
+    task, _parent = ops.session()
+    monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
+    calls: list[bool] = []
+
+    def rerun(_context: Any, _wg_ids: Any, *, children: bool = True) -> int:
+        calls.append(children)
+        return 0
+
+    monkeypatch.setattr(scheduler_reschedule, "reschedule", rerun)
+    response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
+    assert response.status_code == 200, response.text
+    assert calls == [not anywhere]
+
+
+@pytest.mark.usefixtures("child_anywhere_off")
+def test_children_spread_as_their_bookings_fill_the_devices_switch_off(ops: Ops) -> None:
+    """Many requests at once: a child placed elsewhere is booked there until its device reported the child's VM and
+    then a capacity report newer than that (review of #675: before, the device's free RAM does not show the VM)."""
+    task, parent = ops.session()
+    other = ops.scene.other_device
+    _short(ops, ops.device)
+    _capacity(ops, other, children=1.5)
+    first = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    second = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert (_device_of(ops, first), _device_of(ops, second)) == (other.id, ops.device.id)
+    with ops.hub.pool.connection() as connection:
+        assert placement.booked_mib(connection, other.id) == placement.CHILD_MIB
+    # its device starts it and reports its VM, but no capacity report newer than that: two more placements in that
+    # window still find it booked
+    ops.scene.sessions[first] = (task, ops.desk.wg)
+    seq = ops.outbox.position(other) + 1
+    assert ops.outbox.statuses(
+        ops.outbox.transition(seq, first, "vm_assigning"),
+        ops.outbox.transition(seq + 1, first, "vm_ready"),
+        device=other,
+    ) == [(seq, "ok", None), (seq + 1, "ok", None)]
+    third = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    fourth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert (_device_of(ops, third), _device_of(ops, fourth)) == (ops.device.id, ops.device.id)
+    # the device's next capacity report shows the child's VM: its booking ends
+    ops.hub.clock.advance(1)
+    ops.desk.online(
+        other,
+        {**CAPACITY, "vm_memory_budget_mib": BUDGET, "memory_free_mib": int(1.5 * placement.CHILD_MIB)},
+    )
+    fifth = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert _device_of(ops, fifth) == other.id

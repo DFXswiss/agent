@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the previous version reads every outcome of a pull request at GitHub and ignores the end the hub names in the pull of a watch item"}

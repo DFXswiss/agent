@@ -26,8 +26,9 @@ FULL = {"memory_free_mib": 1024, "memory_measured_free_mib": 1024}
 
 
 @pytest.fixture(params=[True, False], ids=["on", "off"])
-def anywhere(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> bool:
-    """The switch, on and off in turn."""
+def anywhere(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, placed: Any) -> bool:  # noqa: F811
+    """The switch, on and off in turn; set after `placed`, which sets it on for its own module."""
+    del placed
     monkeypatch.setitem(load._bound, "child_anywhere", request.param)
     return bool(request.param)
 
@@ -83,7 +84,8 @@ def test_a_parent_whose_runner_takes_no_remote_child(placed: Any, anywhere: bool
 def test_a_child_of_its_own_program_never_goes_to_its_parents_device(placed: Any, anywhere: bool) -> None:  # noqa: F811
     """#1988's rule (ADR-1882, amendment of 2026-12-21) holds in both states: a review child of its own program goes
     only to another device that runs the program, never to its parent's, also when that is the best; with no other
-    device that runs it the request is refused (None, `model_not_allowed`)."""
+    device that runs it no device is named (None), and the registration takes the reviewer's fallback
+    (`register._review_fallback`, reason `no_device`)."""
     parent, other = device(STUDIO, studio(), 10), device(ULTRA, studio(), 90)
     assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA)) == UUID(ULTRA)
     assert placed(STUDIO, parent, other, runs=(STUDIO,)) is None

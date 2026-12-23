@@ -1,6 +1,8 @@
 # ADR-1892: A subscription can be owned by an organization, and every admin has the owner's full access
 
-Status: Proposed (2026-12-21); amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
+Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members).
+Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
+The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 
 - [KONZEPT](../KONZEPT.md): [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -150,6 +152,47 @@ After the device choice (section 3) an admitted admin still could not take a wai
 - The own mailbox: the tool set it already (`subscriptions mailbox --id`), and the web now sets, removes and checks it under the organization's key as well.
 - `rotation_due` refuses nothing by itself: a login, a write-back and a renewal need a central executor that holds the current epoch of the organization's key and reads it by the verified log, whatever former holders remain.
   Only while no such executor holds it does no device serve the organization's login; the web then names no device and the rotation (`agent-platform subscriptions org-rotate`), which the owner's gate of central-executor.md section 13 decides.
+
+### 6b. Amended 2026-12-23: every subscription is titled with its address, sealed for the members
+
+The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email addresse des abos stehen. 'name nocht nicht bekannt' ist nicht erlaubt".
+
+- Defect: "My subscriptions" named a subscription of another owner by its owner's member name (ADR-754), and for a subscription of the organization - whose owner is no person - it showed "Subscription of Name not known yet".
+  The address of such a subscription stands only in its sealed record, which only an admin opens (section 2); a member who may only use it saw nothing of it.
+- Decision: the client that opens a record writes its address once more as the org-scope event `subscription.address` (`ref` the record ID, body `{email}`, `contracts/changes/SUBSCRIPTION-ADDRESS.md`), sealed with the organization's scope key like every sealed name of the organization (`member.name` of ADR-073, the names of ADR-906).
+  Every member opens it in the browser; the hub stores ciphertext and never sees the address (KM-36 holds); a member of another organization holds no key of that scope and receives none of its events.
+  No new cryptography, no new endpoint, no migration: `POST /v1/events` and the event reads take one more kind, and the hub checks its writer (below).
+- Writers, an admin: once per sign-in, an active admin's browser reads the organization's subscriptions with every record sealed as stored in one request (`GET /v1/orgs/{org}/subscriptions?records=sealed`, new optional query value).
+  It opens the records without an address with the organization's credential key, also the organization's record of the second program, and sends the addresses in one request (`web/src/core/subscriptions/orgs.ts` `syncOrgAddresses`).
+  So the sync is a fixed number of requests whatever the number of records, never one request per record.
+- Writers, an owner: the owner's browser writes the address of each own record into each organization where a row of it is visible to other members, whenever it is missing or changed (`web/src/core/subscriptions/addresses.ts` `addressWrites`, decision of 2026-12-23).
+  The record of the own sessions (the primary record and the own login of the second program, use `own`) serves the owner's sessions in every organization, so its address goes into every organization the owner opens; a shared record into each organization its use names and, for a holder of the platform role `operator`, each one its pool reaches; a record only to look at into none.
+- The second program's login (decision of 2026-12-23): its record (`openai_subscription`) holds the program's access token, a JWT whose claims name the account (`https://api.openai.com/profile`.`email`, else `email`).
+  The client that opened the record takes the address from these claims (`tokenAddress`) and writes it like every other; no contract and no runner change.
+  A token without such a claim (one pasted by hand) has no address: its row says so with the step that repairs it (a new login under "Model access").
+- The hub checks the writer when it receives the event (Review 1 of the pull request, decision of 2026-12-23; `agent_hub.events.addresses`, check 6b of `agent_hub.events.store`, for every way into `hub.event`).
+  The kind matrix says `org_member`, so a person who shares a record needs no admin; the hub narrows that to an author who may open the record its `ref` names in `hub.credential`:
+  an active admin of the event's organization for a record that organization owns;
+  the owner or an agent of the owner for a person's record, which includes the operator for a record of its pool;
+  anything else - no subscription record under that ID, another organization's record, another author - is `403 forbidden`.
+- The hub bounds a flood: one record holds at most 10 such events per organization scope (`ADDRESSES_PER_REF`, `403 forbidden` beyond; checked under the lock of the scope's head).
+  A client writes only a missing or changed address, so a record needs a handful in its life, and the newest 5 pages of 1000 events a reader reads - the web and the agent tool alike - hold every trusted address of an organization with up to 500 subscriptions.
+- The check costs one statement per request, whatever the number of events: the records of every `ref` of the request with their stored events per scope, read under the scope heads' locks (`agent_hub.events.addresses.RECORDS`).
+  The audit rows of a request's events are appended at once after its last event (`append_audits`), so a request of 100 events stays within 100 ms at the hub (ADR-1191).
+- Readers check the author once more as a second line: the newest verified event of a `ref` only from an active admin of the scope's organization by its verified log for a subscription the organization owns;
+  the owner or an agent of the owner for a person's share;
+  a holder of the platform role `operator` by the verified platform log for one of the pool.
+  Whether a row is an organization's, a person's or the pool's the reader takes from the hub's `owner_id` (an organization the reader knows by ID, a person, none for the pool), as the grouping of ADR-754 does: for that fact the reader relies on the hub.
+- Limit: the operator's pool also reaches organizations the operator is no member of.
+  An organization's scope has no public key a non-member could seal to: its scope key is wrapped only for its members' identity keys (04-crypto.md section 6), and the hub takes an event only from a principal of the organization's verified log.
+  So nobody can store the address of such a pool row there; the row says so with its ID and the step that works - an admin of the organization adds the platform operator as a member, and the operator's next visit of "My subscriptions" stores it (`address.missing.outside`).
+  This is the task's decision of 2026-12-23, taken on the owner order's authority to decide open points; it is no owner decision.
+- A pool row whose writer cannot be told - the verified platform log, which names the operators, could not be read - says that the address is not loaded, with the reload (`address.missing.unloaded`).
+- A read of the addresses that fails stays failed: its rows say that the address is not loaded, with the reload (`address.missing.unloaded`), never that it is not stored.
+- Display, one rule for the web and the agent tool: every place that names a subscription uses one function - in the web `subscriptionNames` of `web/src/ui/subscriptions/texts.ts`, in the agent tool `agent_platform/subaddresses.py` (`subscriptions list`, `summary`, `usage`, `session show`, `task usage`).
+  The address is the title; an own name, "own sessions" or the second program is its second line; never an owner's member name and never a placeholder.
+  Where no address can be shown the title says exactly that with the subscription's ID and the step that repairs it (which admin, owner or operator opens "My subscriptions", a new login of a record that names none or of the second program, a reload).
+- A subscription of the operator's pool in an organization the operator is no member of keeps an explicit sentence (the task's decision of 2026-12-23, above): it names the step that works there, never "the operator opens My subscriptions", which cannot store it.
 
 ### 7. Performance
 

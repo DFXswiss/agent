@@ -12,11 +12,13 @@ the device's `text_keeps` on the same answers of GitHub.
 
 Since 2026-12-22 (ahead of package S6 of ADR-2032, which later replaces this read by the mirror; inventory row H-45 of
 docs/platform/github-request-inventory/hub.md) `contributing` reads the listing of `.github` at the same ref before it
-asks `.github/CONTRIBUTING.md`, and asks that path only when the listing names it (`_named`); the device's
-`pull_text.contributing` still asks the path itself. The rule that binds is the same file in GitHub's order, with
-three exact differences: a repository without `.github` answers the one counted `404` of the listing instead of that
-of the file; a base that moves between the listing and the next path may show a file just added under `.github` one
-build later; and a listing that fails, is no list, may be cut or has a malformed entry asks the path as before.
+asks `.github/CONTRIBUTING.md`, and asks that path only when the listing names it (`_named`); since 2026-12-23 the
+device's `pull_text.contributing` reads it the same way (`pull_text._named`). Against a read that asks every path, the
+rule that binds is the same file in GitHub's order, with three exact differences, the same on hub and device: a
+repository without `.github` answers the one counted `404` of the listing instead of that of the file; a base that
+moves between the listing and the next path may show a file just added under `.github` only at the next read (on the
+hub, one build later); and a listing that fails, is no list, may be cut or has a malformed entry asks the path as
+before.
 """
 
 from __future__ import annotations

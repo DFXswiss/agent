@@ -95,12 +95,11 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
             session = cast(SessionRow, lock_session(connection, session_id))
             if task.state == "closed" or session.device_id is not None or session.state != "requested":
                 continue
-            # a waiting child (an attempt, or a first child that waits since its registration), read once; a first
-            # child only while the switch `child_anywhere` is on (ML-17): off, none is created (`placement.device_for`)
-            # and a session that looks like one is handled as before, like a main session
-            child = child_retry.waiting(connection, session_id)
-            if child is not None and not child.attempt and not load.child_anywhere():
-                child = None
+            # while the switch `child_anywhere` is on (ML-17): a waiting child (an attempt, or a first child that waits
+            # since its registration), read once; off, nothing is read here and `_one` judges the session with the
+            # statements of before the switch (`child_retry.candidates`), so a first child without a device is handled
+            # like a main session
+            child = child_retry.waiting(connection, session_id) if load.child_anywhere() else None
             if child is not None and child.orphaned:
                 # a first child whose `subagent.request` ended meanwhile: no device will ever start it, so the hub
                 # ends it, as a waiting child of an ended parent (rule E-92, `child_retry.Waiting.orphaned`)
@@ -123,7 +122,8 @@ def _one(
     effects: Effects,
 ) -> int:
     """Place one waiting session whose task and session rows the caller holds (module docstring): `waiting` is its
-    ID, its workgroup and, for a child, what `child_retry.waiting` read of it; 1 when it got a device."""
+    ID, its workgroup and, for a child while the switch `child_anywhere` is on, what `child_retry.waiting` read of it;
+    1 when it got a device."""
     session_id, wg, waiting_child = waiting
     task_id = task.id
     # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held)
@@ -140,7 +140,13 @@ def _one(
     # first-program task, whose task's runtime above names none), and only a placement
     # (`agent_hub.sessions.child_retry`); waiting changes nothing of its task. Task 01a29cae: both choices below go only
     # where the session can open a subscription it may run on, while a device can (`load.choose_reaching`)
-    child = None if waiting_child is None else child_retry.candidates(connection, waiting_child, running, now)
+    child: list[Candidate] | None
+    if waiting_child is not None:
+        child = child_retry.waiting_candidates(connection, waiting_child, running, now)
+    elif load.child_anywhere():
+        child = None  # `child_retry.waiting` found no child: a main session
+    else:
+        child = child_retry.candidates(connection, session_id, running, now)  # an attempt, as before the switch
     decision: Decision
     if child is not None:
         decision = (

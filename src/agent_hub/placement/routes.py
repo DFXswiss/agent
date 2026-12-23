@@ -21,12 +21,11 @@ from pydantic import BaseModel, ConfigDict
 
 from agent_hub.attention import store as attention
 from agent_hub.errors import HubError
-from agent_hub.features import CHILD_ANYWHERE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.placement import service
-from agent_hub.scheduler import reschedule, settings
+from agent_hub.scheduler import load, reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -114,9 +113,9 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
     effects.flush()
     # while the switch `child_anywhere` is on (ML-17), main sessions only: the waiting children of the workgroup -
     # attempts and first children that wait without a device - are the job's and the signal thread's, never this
-    # request's (ADR-1191 section 6; a device chosen for the task binds no child, rule E-78 point 6); off, as before
-    anywhere = context.config.features.enabled(CHILD_ANYWHERE)
-    reschedule.reschedule(context, [wg], children=not anywhere)
+    # request's (ADR-1191 section 6; a device chosen for the task binds no child, rule E-78 point 6); off, as before.
+    # The switch as the app bound it (`load.child_anywhere`), the one the placement and the sweep read
+    reschedule.reschedule(context, [wg], children=not load.child_anywhere())
     with context.pool.connection() as connection:
         return {"task": rows.task_json(connection, task_id)}
 
