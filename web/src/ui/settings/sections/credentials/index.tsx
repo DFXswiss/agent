@@ -59,6 +59,8 @@ export function CredentialsSection() {
   // list reads the user's records. A failed re-read says so above the section and clears with the next answer; it
   // never closes a login, the key field or the mailbox the user is working in
   const refresh = useCallback(() => {
+    // the organizations' KAS logins join the same refresh: each shown card reads its record again (`OrgKas.tsx`)
+    setKasRound((value) => value + 1);
     loadCredentials(app.tasks).then(
       // an answer ends every failure shown, also one of the first read
       () => {

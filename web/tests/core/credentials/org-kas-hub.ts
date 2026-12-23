@@ -69,9 +69,10 @@ export class OrgKasHub {
     return {};
   }
 
-  reveal(body: { version: number }): unknown {
+  reveal(body: { record_id: string; version: number }): unknown {
     if (this.stored === null) throw new HubError('not_found', 404);
-    if (body.version !== this.stored.version)
+    // the record the client opened, by ID and version (`orgkas.reveal` of the hub)
+    if (body.record_id !== this.header(this.stored.record).id || body.version !== this.stored.version)
       throw new HubError('version_conflict', 409, { expected: this.stored.version });
     this.reveals.push(body.version);
     return {};
@@ -189,11 +190,11 @@ export async function mixedEpochs(w: KasWorld): Promise<Secret> {
 export async function seedOrgKas(
   w: KasWorld,
   body: unknown = KAS,
-  options: { author?: Actor; version?: number; key?: Secret; epoch?: number } = {},
+  options: { author?: Actor; version?: number; key?: Secret; epoch?: number; id?: string } = {},
 ): Promise<Sealed> {
   const author = options.author ?? w.cara;
   const header = newHeader({
-    id: ORG_RECORD_ID,
+    id: options.id ?? ORG_RECORD_ID,
     owner: w.t.org,
     kind: 'kas',
     version: options.version ?? 1,

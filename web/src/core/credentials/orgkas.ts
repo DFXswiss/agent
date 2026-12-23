@@ -14,8 +14,9 @@
 //   ID kept), `PUT /v1/orgs/{org}/kas` with `expected_version`; one retry after a concurrent write.
 // - `deleteOrgKas`: `DELETE /v1/orgs/{org}/kas` (`404` counts as done).
 // - `revealOrgKas`: opens the stored record, reports the reveal (`POST /v1/orgs/{org}/kas/reveal` with the opened
-//   version: the hub writes `credential.reveal` without the value) and only after its answer returns the password to
-//   the caller, which shows it on the page alone. A refused report returns nothing.
+//   record's ID and version: the hub writes `credential.reveal` without the value) and only after its answer returns
+//   the password to the caller, which shows it on the page alone. A refused report returns nothing; a reveal bound to
+//   the record a page shows (`shown`) is `version_conflict` when the stored record is another one or another version.
 // - `moveKasToOrg`: the user's own `kas` record opened with the user's `CK` and the same body sealed again under the
 //   organization's newest epoch with the same record ID and the version + 1, `POST /v1/orgs/{org}/kas/move`; no
 //   password is typed again. `409 conflict` with reason `exists` (the organization holds one already) is `KAS_EXISTS`,
@@ -98,6 +99,7 @@ export type OrgKas =
   | {
       readonly status: 'stored';
       readonly org: string;
+      readonly recordId: string;
       readonly login: string;
       readonly version: number;
       readonly updatedAt: string;
@@ -160,6 +162,7 @@ export async function loadOrgKas(context: RequestsContext, org: string): Promise
     return {
       status: 'stored',
       org,
+      recordId: opened.header.id as string,
       login: opened.body.login,
       version: opened.header.version as number,
       updatedAt,
@@ -251,17 +254,30 @@ export async function deleteOrgKas(context: RequestsContext, org: string): Promi
   }
 }
 
-/** The password of the organization's KAS login, returned only after the hub recorded its reveal (module comment). */
+/** The record a page shows (`loadOrgKas`): a reveal is bound to it. */
+export interface ShownKas {
+  readonly recordId: string;
+  readonly version: number;
+}
+
+/** The password of the organization's KAS login, returned only after the hub recorded its reveal (module comment).
+ *  `shown` binds the reveal to the record the page displays: when the stored record is another one or another version
+ *  (replaced, or deleted and stored anew meanwhile) it is `version_conflict` before any report, so a login, version
+ *  and password on the page always belong to one record; the hub checks the same ID and version once more. */
 export async function revealOrgKas(
   context: RequestsContext,
   org: string,
-): Promise<{ readonly login: string; readonly password: string }> {
+  shown?: ShownKas,
+): Promise<{ readonly login: string; readonly password: string } & ShownKas> {
   const found = (await fetchOrgKas(context, org)) ?? refuse('not_found');
   const opened = await openOrgKas(context, org, found.record, await orgKeys(context, org));
+  const recordId = opened.header.id as string;
+  const version = opened.header.version as number;
+  if (shown !== undefined && (shown.recordId !== recordId || shown.version !== version)) refuse('version_conflict');
   await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/kas/reveal`, {
-    body: { version: opened.header.version },
+    body: { record_id: recordId, version },
   });
-  return { login: opened.body.login, password: opened.body.password };
+  return { login: opened.body.login, password: opened.body.password, recordId, version };
 }
 
 /** Moves the user's own KAS login to `org` without typing the password again (module comment); returns the version

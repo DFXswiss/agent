@@ -325,10 +325,29 @@ describe("an admin and the organization's KAS login", () => {
     await seedOrgKas(w, KAS, { author: w.cara });
     expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login });
     const opened = await revealOrgKas(w.t.context, w.t.org);
-    expect(opened).toEqual({ login: KAS.login, password: KAS.password });
+    expect(opened).toMatchObject({ login: KAS.login, password: KAS.password });
     expect(w.kas.reveals).toEqual([1]);
     const order = w.t.client.calls.map((call) => `${call.method} ${call.target.split('?')[0]}`);
     expect(order.lastIndexOf(`POST /v1/orgs/${w.t.org}/kas/reveal`)).toBe(order.length - 1);
+  });
+
+  it('names the record it opened, so a login deleted and stored anew in between is no reveal of it', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS, { author: w.cara });
+    const shown = await loadOrgKas(w.t.context, w.t.org);
+    if (shown.status !== 'stored') throw new Error('not stored');
+    // deleted and stored anew: version 1 again, another record
+    const other = '0190f000-0000-7000-8000-0000000000d9';
+    await seedOrgKas(w, OTHER_KAS, { author: w.cara, id: other });
+    const error = await failure(revealOrgKas(w.t.context, w.t.org, shown));
+    expect(requestErrorCode(error)).toBe('version_conflict');
+    expect(JSON.stringify(error)).not.toContain(OTHER_KAS.password);
+    // refused before any report: nothing was audited
+    expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/kas/reveal`)).toEqual([]);
+    // the report names the record by ID and version, which the hub checks once more
+    const opened = await revealOrgKas(w.t.context, w.t.org);
+    expect(opened).toMatchObject({ recordId: other, version: 1, password: OTHER_KAS.password });
+    expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/kas/reveal`)[0]!.body).toEqual({ record_id: other, version: 1 });
   });
 
   it('returns no password when the hub refuses the reveal', async () => {
@@ -381,7 +400,7 @@ describe('the author of the organization’s KAS login (ADR-418 as amended: a fo
     expect(w.t.world.state.isAdmin(w.cara.id)).toBe(false);
     expect(orgAuthorKey(w.t.store, w.t.org, w.cara.id)).toBeNull();
     expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login });
-    expect(await revealOrgKas(w.t.context, w.t.org)).toEqual({ login: KAS.login, password: KAS.password });
+    expect(await revealOrgKas(w.t.context, w.t.org)).toMatchObject({ login: KAS.login, password: KAS.password });
     // and it is replaced under its record ID
     expect(await putOrgKas(w.t.context, w.t.org, OTHER_KAS)).toBe(2);
     expect((w.kas.stored!.record.header as Record<string, unknown>).id).toBe(ORG_RECORD_ID);
@@ -410,7 +429,7 @@ describe('the author of the organization’s KAS login (ADR-418 as amended: a fo
     await w.t.world.batch(w.t.ada, [{ type: 'remove', subject: w.cara.id }]);
     setLog(w.t.store, w.t.org, w.t.world.log!);
     expect(w.t.world.state.member(w.cara.id)).toBeNull();
-    expect(await revealOrgKas(w.t.context, w.t.org)).toEqual({ login: KAS.login, password: KAS.password });
+    expect(await revealOrgKas(w.t.context, w.t.org)).toMatchObject({ login: KAS.login, password: KAS.password });
   });
 
   it('refuses a device that was a reader as the author', async () => {

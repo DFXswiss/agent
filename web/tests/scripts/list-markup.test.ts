@@ -124,10 +124,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/settings/sections/credentials/Mailbox.tsx': { count: 1, reason: 'the fixed fields of the mailbox form' },
   'src/ui/settings/sections/credentials/OrgKas.tsx': {
-    count: 3,
+    count: 1,
     reason:
-      'the organisations the user is an active admin of (a handful): one KAS login card each, and as the team and the ' +
-      'private choices of the move of an own KAS login (ADR-418 as amended on 2026-12-23)',
+      'the KAS login cards of the overview, at most OVERVIEW_LIMIT (ten) organisations; the further ones and the ' +
+      "choice of the move's target go through the shared Picker (ADR-418 as amended on 2026-12-23)",
   },
   'src/ui/pulls/AutoMerge.tsx': {
     count: 1,

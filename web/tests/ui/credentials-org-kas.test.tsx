@@ -22,7 +22,9 @@ import {
 } from '../core/credentials/org-kas-hub';
 import { meOrgs } from '../../src/core/account/session';
 import { setProfile } from '../../src/core/store/slices/me';
+import { frames as connectionFrames } from '../../src/core/store/slices/connection';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
+import { OVERVIEW_LIMIT } from '../../src/ui/calm/Overview';
 import { seed } from '../core/credentials/world';
 import { idOf, World } from '../core/log/world';
 import { mount } from './chat-world';
@@ -222,9 +224,13 @@ describe('an organization without a credential key yet', () => {
 
 /** A further organization the user founded (an active admin of it), `own` its private one, listed in the profile
  *  after the world's team organization; the hub answers its first key epoch and records a move to it. */
-async function addOrg(w: KasWorld, own: boolean): Promise<{ readonly org: string; readonly moves: unknown[] }> {
+async function addOrg(
+  w: KasWorld,
+  own: boolean,
+  name: string = own ? 'private' : 'team',
+): Promise<{ readonly org: string; readonly moves: unknown[] }> {
   // `World.create` names every organization alike: a further one gets IDs of its own
-  const world = new World(await idOf(`org ${own ? 'private' : 'team'}`), await idOf(`wg ${own ? 'private' : 'team'}`));
+  const world = new World(await idOf(`org ${name}`), await idOf(`wg ${name}`));
   world.add(w.t.me);
   await world.batch(w.t.me, [
     {
@@ -256,18 +262,23 @@ async function addOrg(w: KasWorld, own: boolean): Promise<{ readonly org: string
   return { org: world.org, moves };
 }
 
+/** The radio of `org` in the move's choice (the shared `Picker`). */
+async function target(org: string): Promise<HTMLInputElement> {
+  return (await screen.findByTestId(`credentials.item.kas.move.org.${org}`)) as HTMLInputElement;
+}
+
 describe('the organization a KAS login moves to', () => {
   it('preselects the only team organization, the private one only as an explicit, labelled choice', async () => {
     const w = await kasWorld();
     const own = await addOrg(w, true);
     await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
     show(w);
-    const select = (await screen.findByTestId('credentials.item.kas.move.org')) as HTMLSelectElement;
-    expect(select.value).toBe(w.t.org);
-    const labels = [...select.options].map((option) => option.textContent ?? '');
-    expect(labels).toHaveLength(2);
-    expect(labels[1]).toMatch(/\(private\)$/);
-    expect(labels[0]).not.toMatch(/private/);
+    const choice = await screen.findByTestId('credentials.item.kas.move.org');
+    expect(within(choice).getAllByRole('radio')).toHaveLength(2);
+    expect(await target(w.t.org)).toBeChecked();
+    expect(await target(own.org)).not.toBeChecked();
+    expect((await target(own.org)).closest('label')!.textContent).toMatch(/\(private\)$/);
+    expect((await target(w.t.org)).closest('label')!.textContent).not.toMatch(/private/);
     expect(screen.getByTestId('credentials.item.kas.move')).toBeEnabled();
     // the private organization's card says so
     const cards = await screen.findAllByTestId('orgkas.org');
@@ -283,13 +294,17 @@ describe('the organization a KAS login moves to', () => {
     const second = await addOrg(w, false);
     await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
     show(w);
-    const select = (await screen.findByTestId('credentials.item.kas.move.org')) as HTMLSelectElement;
-    expect(select.value).toBe('');
+    const choice = await screen.findByTestId('credentials.item.kas.move.org');
+    expect(
+      within(choice)
+        .getAllByRole('radio')
+        .filter((radio) => (radio as HTMLInputElement).checked),
+    ).toEqual([]);
     const move = screen.getByTestId('credentials.item.kas.move');
     expect(move).toBeDisabled();
     fireEvent.click(move);
     expect(w.t.client.calls.some((call) => call.target.endsWith('/kas/move'))).toBe(false);
-    fireEvent.change(select, { target: { value: second.org } });
+    fireEvent.click(await target(second.org));
     expect(move).toBeEnabled();
     fireEvent.click(move);
     await waitFor(() => expect(second.moves).toHaveLength(1));
@@ -303,10 +318,9 @@ describe('the organization a KAS login moves to', () => {
     const own = await addOrg(w, true);
     await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
     show(w);
-    const select = (await screen.findByTestId('credentials.item.kas.move.org')) as HTMLSelectElement;
-    expect(select.value).toBe('');
+    expect(await target(own.org)).not.toBeChecked();
     expect(screen.getByTestId('credentials.item.kas.move')).toBeDisabled();
-    fireEvent.change(select, { target: { value: own.org } });
+    fireEvent.click(await target(own.org));
     fireEvent.click(screen.getByTestId('credentials.item.kas.move'));
     await waitFor(() => expect(own.moves).toHaveLength(1));
     expect((own.moves[0] as { record: { header: { owner: string } } }).record.header.owner).toBe(own.org);
@@ -581,16 +595,18 @@ describe('every state of the card and the move', () => {
     expect(w.kas.stored).not.toBeNull();
   });
 
-  it('names a concurrent change and any other failure of the move, and lets the choice be taken back', async () => {
+  it('names a concurrent change and any other failure of the move, and lets the choice be changed', async () => {
     const w = await kasWorld();
     await seed(w.t, 'kas', KAS, { id: OWN_RECORD_ID });
-    await addOrg(w, false);
+    const second = await addOrg(w, false);
     show(w);
-    const select = (await screen.findByTestId('credentials.item.kas.move.org')) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: w.t.org } });
-    fireEvent.change(select, { target: { value: '' } });
+    const other = await target(second.org);
     expect(screen.getByTestId('credentials.item.kas.move')).toBeDisabled();
-    fireEvent.change(select, { target: { value: w.t.org } });
+    fireEvent.click(other);
+    expect(await target(second.org)).toBeChecked();
+    fireEvent.click(await target(w.t.org));
+    expect(await target(w.t.org)).toBeChecked();
+    expect(await target(second.org)).not.toBeChecked();
     for (const [code, text] of [
       ['version_conflict', 'Your KAS login changed meanwhile'],
       ['forbidden', 'Moving failed:'],
@@ -672,5 +688,87 @@ describe('the calm rules of the card and the move (ADR-796)', () => {
     expect(note).toHaveTextContent('it does not open here, so it cannot be moved');
     expect(within(row).queryByTestId('credentials.item.kas.move')).toBeNull();
     expect(within(row).getByTestId('credentials.item.kas.delete')).toBeInTheDocument();
+  });
+});
+
+/** The page becomes visible again (the section's shared refresh, `useFreshReload`). */
+function returnToPage(): void {
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+
+describe("the card joins the section's refresh, and a reveal belongs to the record it shows", () => {
+  it('reads an external replacement on the return to the page and ends the reveal of the record before', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    expect(await screen.findByTestId('orgkas.password')).toHaveTextContent(KAS.password);
+    // another admin replaces the login (same record, next version) while the page shows the password
+    await seedOrgKas(w, OTHER_KAS, { version: 2 });
+    returnToPage();
+    await waitFor(() =>
+      expect(screen.getByTestId('orgkas.stored')).toHaveTextContent(`Login ${OTHER_KAS.login}, version 2`),
+    );
+    // the password shown belonged to version 1: it is gone with it, and nothing of either is on the page
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+    expect(page()).not.toContain(OTHER_KAS.password);
+    // a new reveal is the one of version 2, with its own login and version
+    fireEvent.click(screen.getByTestId('orgkas.reveal'));
+    expect(await screen.findByTestId('orgkas.password')).toHaveTextContent(OTHER_KAS.password);
+    expect(w.kas.reveals).toEqual([1, 2]);
+  });
+
+  it('reads a deletion on a live reconnect and ends the reveal', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS);
+    show(w);
+    fireEvent.click(await screen.findByTestId('orgkas.reveal'));
+    await screen.findByTestId('orgkas.password');
+    w.kas.stored = null;
+    act(() => connectionFrames.hello!(w.t.store));
+    expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(page()).not.toContain(KAS.password);
+  });
+
+  it('refuses a reveal of a record the page no longer shows and reads the record again', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w, KAS);
+    show(w);
+    expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(`Login ${KAS.login}, version 1`);
+    // deleted and stored anew by another admin (version 1 again, another record) before the page read it
+    await seedOrgKas(w, OTHER_KAS, { id: '0190f000-0000-7000-8000-0000000000d9' });
+    fireEvent.click(screen.getByTestId('orgkas.reveal'));
+    // no reveal of a record the page did not show: refused before any report, the card shows the new login
+    await waitFor(() => expect(screen.getByTestId('orgkas.stored')).toHaveTextContent(`Login ${OTHER_KAS.login}`));
+    expect(screen.queryByTestId('orgkas.password')).toBeNull();
+    expect(w.t.client.of(`POST /v1/orgs/${w.t.org}/kas/reveal`)).toEqual([]);
+    expect(page()).not.toContain(OTHER_KAS.password);
+  });
+});
+
+describe('the organizations of the KAS login are a bounded overview', () => {
+  it('reads only the shown cards on entry, the further organizations through the shared picker', async () => {
+    const w = await kasWorld();
+    const further: string[] = [];
+    // twelve organizations the user is an admin of: the world's and eleven more
+    for (let index = 0; index < 11; index += 1) further.push((await addOrg(w, false, `team ${index}`)).org);
+    const reads = () => w.t.client.calls.filter((call) => /^\/v1\/orgs\/[^/]+\/kas$/.test(call.target)).length;
+    show(w);
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.org')).toHaveLength(OVERVIEW_LIMIT));
+    await waitFor(() => expect(reads()).toBe(OVERVIEW_LIMIT));
+    // the further ones only behind the closed disclosure, no card and no read of them
+    fireEvent.click(screen.getByTestId('orgkas.further.toggle'));
+    const sorted = [w.t.org, ...further].sort();
+    const rest = sorted.slice(OVERVIEW_LIMIT);
+    expect(rest).toHaveLength(2);
+    expect(reads()).toBe(OVERVIEW_LIMIT);
+    // choosing one shows its card, and reads it
+    fireEvent.click(screen.getByTestId(`orgkas.others.${rest[0]}`));
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.org')).toHaveLength(OVERVIEW_LIMIT + 1));
+    await waitFor(() => expect(reads()).toBe(OVERVIEW_LIMIT + 1));
   });
 });
