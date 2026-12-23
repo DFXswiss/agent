@@ -77,6 +77,7 @@ ALL = frozenset(
         "head_read_installation",
         "pulls_one_page",
         "e93_agent_db_authority",
+        "pull_decision_read",
         "pulls_age_filter",
         "github_delivery_ledger",
         "placement_free_figure",
@@ -95,6 +96,7 @@ ALL = frozenset(
         "task_todos",
         "finding_classes",
         "records_decide",
+        "work_through",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -189,6 +191,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "head_read_installation",
         "pulls_one_page",
         "e93_agent_db_authority",
+        "pull_decision_read",
         "pulls_age_filter",
         "github_delivery_ledger",
         "placement_free_figure",
@@ -207,10 +210,13 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "task_todos",
         "finding_classes",
         "records_decide",
+        "work_through",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.HUB_PULL_FACTS == "hub_pull_facts"
     assert features.HUB_PULL_FACTS not in features.KIND_FEATURES.values()
+    assert features.WORK_THROUGH == "work_through"
+    assert features.WORK_THROUGH not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
     assert features.PR_OUTCOMES_COMPARE not in features.KIND_FEATURES.values()
     assert features.ROUNDS_FROM_HUB == "rounds_from_hub"
@@ -263,6 +269,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
     assert features.E93_AGENT_DB_AUTHORITY == "e93_agent_db_authority"
     assert features.E93_AGENT_DB_AUTHORITY not in features.KIND_FEATURES.values()
+    assert features.PULL_DECISION_READ == "pull_decision_read"
+    assert features.PULL_DECISION_READ not in features.KIND_FEATURES.values()
     assert features.GITHUB_DELIVERY_LEDGER == "github_delivery_ledger"
     assert features.GITHUB_DELIVERY_LEDGER not in features.KIND_FEATURES.values()
     assert features.GITHUB_HOOK_KINDS == "github_hook_kinds"
@@ -406,14 +414,15 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
-            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare, pull_records,"
+            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
+            " pull_decision_read, pull_records,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, task_todos,"
             " tests_in_run_vm,"
-            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_vm_anywhere,"
-            " work_vm_one_core,"
+            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_through,"
+            " work_vm_anywhere, work_vm_one_core,"
             " work_vm_one_core_all, workspace_usage",
         ),
         (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
@@ -590,6 +599,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "head_read_installation",
                 "pulls_one_page",
                 "e93_agent_db_authority",
+                "pull_decision_read",
                 "pulls_age_filter",
                 "github_delivery_ledger",
                 "placement_free_figure",
@@ -608,6 +618,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_todos",
                 "finding_classes",
                 "records_decide",
+                "work_through",
             }
         ),
     )
