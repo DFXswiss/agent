@@ -263,7 +263,7 @@
           "additionalProperties": false
         },
         "review_record": {
-          "description": "review.verdict (docs/platform/pull-request-records.md), only to a registration that named review_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the review record and its findings in the transaction that accepted the registration; refused - the verdict is accepted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept): the review stays a comment",
+          "description": "review.verdict (docs/platform/pull-request-records.md), only to a registration that named review_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the review record and its findings in the transaction that accepted the registration; refused - the verdict is accepted, but the hub stored no record, because the repository is no listed core repository of the organization (not_core) or the hub keeps no row of the pull request (not_kept); after not_core the review stays a comment, after not_kept the session rules say what follows",
           "oneOf": [
             {
               "type": "object",

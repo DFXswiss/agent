@@ -666,6 +666,11 @@ MOVED_TARGET_RULE = Change("MOVED-TARGET-RULE")
 """The guest change that takes the hub's moved-target rule with a session's start and applies it to the final text of
 each turn (`sessions-create.request.json#/properties/moved_target_rule`, ADR-1316 P9b): an older guest refuses the
 field (its contract is closed), so it is sent only to a guest with this change (`agent_runner.rules.moved_target`)."""
+RECORDS_RULES = Change("RECORDS-RULES")
+"""The guest change that takes the hub's switches of the review records with a session's start and renders the rules
+file with their blocks (`sessions-create.request.json#/properties/harness/properties/rule_switches`,
+`agent_guest.harness.switched`): an older guest refuses the field (its contract is closed), so it is sent only to a
+guest with this change (`agent_runner.rules.switches`)."""
 WORK_THROUGH = Change("WORK-THROUGH")
 """The one guest change of ADR-2194 (the switch `work_through`, one guest version step): the guest takes the hub's
 question rule and early-stop rule with the start of a main session. An older guest refuses both fields (its contract is

@@ -59,6 +59,10 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
         "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
+        # pull-request-records.md: the other switches of the session rules (every feature on)
+        "pull_records": True,
+        "task_todos": True,
+        "records_decide": True,
     },
     "orchestrators": [],  # KOR-57 (ADR-082 section 6)
     "remote_children": [],  # ADR-631 section 7
@@ -167,7 +171,30 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
         "finding_classes": True,  # ADR-2294: the switch of the tests' hub (every feature on)
+        "pull_records": True,
+        "task_todos": True,
+        "records_decide": True,
     }
+
+
+@pytest.mark.parametrize(
+    "switch", [features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE]
+)
+def test_the_limits_name_each_switch_of_the_session_rules_on_its_own(fleet: Fleet, switch: str) -> None:
+    """pull-request-records.md: each switch the session rules are stated by is false while it alone is off, and the
+    others stay as the hub runs them."""
+    device, _ = fleet.platform_device()
+    app_state = fleet.hub.app.state
+    original = app_state.hub
+    switches = original.config.features
+    off = features.Switches(switches.environment, switches.on - {switch})
+    app_state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        limits = fleet.client(device).get("/v1/device/state").json()["limits"]
+    finally:
+        app_state.hub = original
+    named = (features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE)
+    assert {name: limits[name] for name in named} == {name: name != switch for name in named}
 
 
 def test_the_limits_name_the_switch_finding_classes_as_the_hub_runs_it(fleet: Fleet) -> None:
