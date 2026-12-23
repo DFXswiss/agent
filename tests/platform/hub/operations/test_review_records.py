@@ -6,8 +6,8 @@ same transaction (`agent_hub.records.store.decide_review`): its row of `hub.core
 `hub.core_pull`; off, the comment decides.
 
 The review claim and records (ADR-1145, docs/platform/pull-request-records.md, "What follows a record instead of a
-comment"; `agent_hub.operations.reviews.claim` with `records`): while the switch `records_decide` is on, a review comment
-of a pull request of a listed coordinated core repository claims nothing - the uniqueness of its review record
+comment"; `agent_hub.operations.reviews.claim` with `records`): while the switch `records_decide` is on, a review
+comment of a pull request of a listed coordinated core repository claims nothing - the uniqueness of its review record
 (`hub.pull_record`, `agent_hub.records.store.insert_record`) takes the claim's place; a comment of any other pull
 request, and every comment while the switch is off, claims as before."""
 

@@ -2749,6 +2749,17 @@
    "MAX_JOBS": "answer",
    "MILLIS_MAX": "integer"
   },
+  "src/agent_hub/crypto/subaddress.py": {
+   "EMAIL_MAX": "size",
+   "MAX_EPOCH": "integer"
+  },
+  "src/agent_hub/subscriptions/addresses.py": {
+   "MAX_WRITE": "answer"
+  },
+  "src/agent_runner/crypto/subaddress.py": {
+   "EMAIL_MAX": "size",
+   "MAX_EPOCH": "integer"
+  },
   "src/agent_hub/records/routes.py": {
    "NUMBER_MAX": "integer",
    "POSITION_MAX": "integer"
@@ -3013,6 +3024,7 @@
    "/properties/transfers/maxItems": "page"
   },
   "contracts/api/org-subscriptions.response.json": {
+   "/properties/addresses/maxItems": "open",
    "/properties/owner_requests/properties/count/maximum": "open",
    "/properties/owner_requests/properties/subscriptions/maxItems": "open",
    "/properties/program_records/maxItems": "integer",
@@ -3639,6 +3651,8 @@
    "/$defs/notification_detail/anyOf/21/properties/seq/maximum": "integer",
    "/$defs/notification_detail/anyOf/23/properties/fields/maxItems": "answer",
    "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
+   "/$defs/own_subscription_address/properties/due/maxItems": "answer",
+   "/$defs/own_subscription_address/properties/sealed/maxItems": "answer",
    "/$defs/platform_epoch/maximum": "integer",
    "/$defs/pr_involvement_answer/properties/involved/maxItems": "answer",
    "/$defs/pr_involvement_answer/properties/tasks/maxItems": "answer",
@@ -3889,6 +3903,7 @@
    "/properties/use/properties/orgs/maxItems": "open"
   },
   "contracts/api/subscriptions-list.response.json": {
+   "/properties/own_addresses/maxItems": "open",
    "/properties/shared/maxItems": "answer",
    "/properties/subscriptions/maxItems": "open"
   },
@@ -5554,6 +5569,12 @@
   "contracts/api/orgs-tasks-counts-status.response.json": {
    "/properties/job/properties/marked/maximum": "answer",
    "/properties/workgroups/maxItems": "answer"
+  },
+  "contracts/api/subscription-addresses.request.json": {
+   "/properties/addresses/maxItems": "answer"
+  },
+  "contracts/api/subscription-addresses.response.json": {
+   "/properties/written/maximum": "answer"
   },
   "contracts/api/org-pull-todos.response.json": {
    "/properties/todos/maxItems": "page"
