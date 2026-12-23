@@ -263,6 +263,7 @@ from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
 from agent_hub.records import operations as todo_ops
+from agent_hub.records import outside
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
@@ -1035,6 +1036,7 @@ def _replayed_todo(
         operation=UUID(request.operation_id),
         session=UUID(request.session_id),
         first_refused=first_refused,
+        beyond=outside.on(switches),
     )
 
 
@@ -1046,17 +1048,27 @@ def _todo_work(
     parent: Parent,
     person: UUID | None,
     now: datetime,
+    switches: Switches = OFF,
 ) -> dict[str, Any] | None:
     """The work of an accepted `task.todo_list`, `task.todo_add` or `task.todo_done` (`todo_ops.perform`), done before
     the operation's audit row `operation.accepted`, which keeps whether it was refused (`todo_ops.refused`) for a
-    repetition; None for every other type."""
+    repetition; None for every other type. `switches`: a `task.todo_done` may name a pull request outside the core
+    repositories while `pull_records_all_repositories` is on (`agent_hub.records.outside.on`)."""
     field = request.task_todo
     if field is None or request.type not in todo_ops.WORK:
         return None
     session = todo_ops.Session(
         task=task, session_id=parent.id, actor_kind=agent_kind(parent.depth), on_behalf_of=person
     )
-    return todo_ops.perform(connection, request.type, session, field, operation=UUID(request.operation_id), now=now)
+    return todo_ops.perform(
+        connection,
+        request.type,
+        session,
+        field,
+        operation=UUID(request.operation_id),
+        now=now,
+        beyond=outside.on(switches),
+    )
 
 
 def _answer_todo(
@@ -1739,6 +1751,7 @@ def _audit_decision(
     now: datetime,
     review_record: str | None = None,
     review_ended: bool = False,
+    switches: Switches = OFF,
 ) -> tuple[UUID | None, dict[str, Any] | None]:
     """`register`, under the audit lock and the task's row, in this order: the person the audit names and a child is
     started for (an active member of the org, else nobody, ADR-636); the work of an accepted to-do registration
@@ -1762,7 +1775,7 @@ def _audit_decision(
     person = on_behalf_of(connection, task.org_id, ref.triggered_by)
     worked = None
     if state == "accepted":
-        worked = _todo_work(connection, request, task, parent=parent, person=person, now=now)
+        worked = _todo_work(connection, request, task, parent=parent, person=person, now=now, switches=switches)
     audit_step(
         connection,
         ref,
@@ -1910,6 +1923,7 @@ def register(
         now=now,
         review_record=record_outcome,
         review_ended=ended,
+        switches=switches,
     )
     outcome = Outcome({})
     child = (
