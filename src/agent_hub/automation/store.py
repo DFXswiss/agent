@@ -176,12 +176,13 @@ def list_rules(
     at most `limit`, with the cursor of the next page.
 
     Every page names the figures of its scope (`figures`: the rules switched on, switched off and archived - the
-    organization's, or the topic's with the organization's) and whether the organization holds as many rules as it may
-    (`full`: a new rule is refused, as `_quota` counts), and which bound refuses it (`full_reason`: `live`, the
-    `LIVE_MAX` rules not archived, which archiving one frees; `stored`, the `STORED_MAX` rules in all, which archiving
-    cannot free - also when both are reached; null while neither is). The figures and the rows are one statement, so
-    they count the same state of the rules (ADR-906 invariant 7); the count reads at most `STORED_MAX` + 1 rows of the
-    organization, which the bound of a new rule keeps it below (invariant 8)."""
+    organization's, or the topic's with the organization's -, and `live`, those of the scope not archived) and
+    whether the organization holds as many rules as it may (`full`: a new rule is refused, as `_quota` counts), and
+    which bound refuses it (`full_reason`: `live`, the `LIVE_MAX` rules not archived, which archiving one frees;
+    `stored`, the `STORED_MAX` rules in all, which archiving cannot free - also when both are reached; null while
+    neither is). The figures and the rows are one statement, so they count the same state of the rules (ADR-906
+    invariant 7); the count reads at most `STORED_MAX` + 1 rows of the organization, which the bound of a new rule keeps
+    it below (invariant 8)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     clauses = ["org_id = %(org)s", "state <> 'archived'" if not archived else "state = 'archived'"]
     values: dict[str, Any] = {"org": org, "limit": limit + 1, "bound": STORED_MAX + 1}
@@ -195,7 +196,7 @@ def list_rules(
         values["before"] = before
     columns = ", ".join(f"r.{name.strip()}" for name in _RULE.split(","))
     rows = connection.execute(
-        "SELECT f.enabled, f.disabled, f.archived, f.live, f.stored, "
+        "SELECT f.enabled, f.disabled, f.archived, f.scope_live, f.live, f.stored, "
         + columns
         + " FROM (SELECT count(*) FILTER (WHERE state = 'enabled' AND "
         + scoped
@@ -203,20 +204,24 @@ def list_rules(
         + scoped
         + ") AS disabled, count(*) FILTER (WHERE state = 'archived' AND "
         + scoped
-        + ") AS archived, count(*) FILTER (WHERE state <> 'archived') AS live, count(*) AS stored"
+        + ") AS archived, count(*) FILTER (WHERE state <> 'archived' AND "
+        + scoped
+        + ") AS scope_live, count(*) FILTER (WHERE state <> 'archived') AS live, count(*) AS stored"
         " FROM (SELECT state, topic_id FROM hub.automation_rule WHERE org_id = %(org)s LIMIT %(bound)s) AS s) AS f"
         f" LEFT JOIN LATERAL (SELECT {_RULE} FROM hub.automation_rule WHERE {' AND '.join(clauses)}"
         " ORDER BY id DESC LIMIT %(limit)s) AS r ON true ORDER BY r.id DESC",
         values,
     ).fetchall()
-    enabled, disabled, archived_count, live, stored = (int(value) for value in rows[0][:5])
-    found = [row[5:] for row in rows if row[5] is not None]
+    enabled, disabled, archived_count, scope_live, live, stored = (int(value) for value in rows[0][:6])
+    found = [row[6:] for row in rows if row[6] is not None]
     page = found[:limit]
     more = len(found) > limit
     return {
         "rules": [rule_json(row) for row in page],
         "next_before": str(page[-1][0]) if more else None,
-        "figures": {"enabled": enabled, "disabled": disabled, "archived": archived_count},
+        # `live`: the scope's rules that are not archived, the total of its list of live rules - counted here, so a
+        # reader never adds the two figures up (ADR-906 invariant 7)
+        "figures": {"enabled": enabled, "disabled": disabled, "archived": archived_count, "live": scope_live},
         "full": live >= LIVE_MAX or stored >= STORED_MAX,
         # which bound refuses a new rule: `stored` before `live`, since archiving a rule frees no place among all
         "full_reason": "stored" if stored >= STORED_MAX else "live" if live >= LIVE_MAX else None,

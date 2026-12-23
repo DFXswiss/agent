@@ -77,7 +77,8 @@ def test_full_is_the_organization_s_bound_also_on_a_topic(desk: Desk, monkeypatc
     _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
     assert _list(desk)["full"] is False
     rule(desk, spec("task_created", DONE))
-    assert (_list(desk)["figures"], _list(desk)["full"]) == ({"enabled": 2, "disabled": 0, "archived": 1, "live": 2}, True)
+    two_live = {"enabled": 2, "disabled": 0, "archived": 1, "live": 2}
+    assert (_list(desk)["figures"], _list(desk)["full"]) == (two_live, True)
     # one more archived: one live rule of two, but all three stored - the bound of all rules alone decides now
     _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
     assert _list(desk)["figures"] == {"enabled": 1, "disabled": 0, "archived": 2, "live": 1}

@@ -255,7 +255,8 @@ def test_the_list_prints_the_hub_s_number_of_live_rules_and_null_from_a_hub_of_b
     told = {"enabled": 7, "disabled": 2, "archived": 30}
 
     def listed(figures: dict[str, Any]) -> Any:
-        page = {"rules": [], "next_before": None, "figures": figures, "full": False, "full_reason": None}
+        page: dict[str, Any] = {"rules": [], "next_before": None, "figures": figures}
+        page.update(full=False, full_reason=None)
         return automation.rule_list(Hub({"GET /v1/orgs/": page}), ORG)["figures"]  # type: ignore[arg-type]
 
     assert listed({**told, "live": 345}) == {**told, "live": 345}

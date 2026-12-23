@@ -10,7 +10,8 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
   ready to save (`--template` of `automation save`).
 - **`automation list`** the rules of the organization with their names (`names_locked`: the newest profile cannot be
   opened here), `--topic` those of one topic and of the whole organization, `--archived` the archived ones; with the
-  hub's figures of that scope (`figures`: switched on, switched off, archived) and `full` (the organization holds as
+  hub's figures of that scope (`figures`: switched on, switched off, archived, and `live`, the number not archived -
+  null from a hub of before it) and `full` (the organization holds as
   many rules as it may, so a new one is refused) with `full_reason` (`live`: 200 not archived, archiving one frees a
   place; `stored`: 2000 in all, which archiving cannot free); null from a hub of before them.
 - **`automation show`** one rule with its name and description.
@@ -127,6 +128,14 @@ def catalog(account: Account, org: str) -> dict[str, Any]:
     return {"org_id": org, "catalog": _object(account.call("GET", _path(org, "rule-catalog")).get("catalog"))}
 
 
+def _figures(figures: dict[str, Any]) -> dict[str, Any]:
+    """The hub's figures as given, with its number of the scope's live rules (`live`) only as the hub names it: null
+    from a hub of before that number or with one out of form, never the sum of the tool's own."""
+    live = figures.get("live")
+    known = isinstance(live, int) and not isinstance(live, bool) and live >= 0
+    return {**figures, "live": live if known else None}
+
+
 def rule_list(account: Account, org: str, *, topic: str | None = None, archived: bool = False) -> dict[str, Any]:
     """`automation list` (module docstring): every rule the filters select, newest first, with the hub's figures of
     the scope, its `full` and `full_reason` of the first page (the hub names the same on every page)."""
@@ -151,7 +160,7 @@ def rule_list(account: Account, org: str, *, topic: str | None = None, archived:
     figures, full, reason = told.get("figures"), told.get("full"), told.get("full_reason")
     return {
         "org_id": org,
-        "figures": figures if isinstance(figures, dict) else None,
+        "figures": _figures(figures) if isinstance(figures, dict) else None,
         "full": full if isinstance(full, bool) else None,
         "full_reason": reason if reason in FULL_REASONS else None,
         "rules": [named(item, names) for item in found],

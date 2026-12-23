@@ -2933,7 +2933,7 @@ The contracts are `contracts/changes/WM-14.md`.
 - Endpoint: `GET /v1/orgs/{org}/rules`
   - Right: org:member
   - Body / response: `?topic=&archived=true&before=&limit=` → `{rules:[automation_rule], next_before, figures, full}`: the rules of the organization, newest ID first; with `topic` those of that topic and of the whole organization, with `archived` only the archived ones; `before` a rule ID, `limit` 1 to 200 (default 50).
-    `figures {enabled, disabled, archived}` counts the rules of the scope (the organization, or the topic with the organization) by state, on every page of the scope alike, in the same statement as the rows (ADR-906 invariant 7).
+    `figures {enabled, disabled, archived, live}` counts the rules of the scope (the organization, or the topic with the organization) by state, and `live` those of the scope not archived, the total of the list of live rules, on every page of the scope alike, in the same statement as the rows (ADR-906 invariant 7); a reader never adds `enabled` and `disabled` up.
     `full_reason` names the bound: `live` (200 not archived; archiving one frees a place), `stored` (2000 in all, archived ones included; archiving frees none, also when both are reached), null while `full` is false.
     `full` is true while the organization holds 200 rules not archived or 2000 in all, counted over the whole organization also with `topic`: a new rule is then refused `413 quota_exceeded`
 - Endpoint: `GET /v1/orgs/{org}/rules/{rule}`
