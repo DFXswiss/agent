@@ -1144,13 +1144,24 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_delivery_gap": (
             "kept",
             "never deleted; a gap is appended once and closed_at and closed_by set once (ADR-2032 S1,"
-            " 20261222182000_github_delivery_ledger); asks, asked_at and ask_at are the redelivery's cursor, every ask"
-            " kept in gh_redelivery (ADR-2032 S1c, 20261223075903_github_delivery_redelivery)",
+            " 20261222182000_github_delivery_ledger); asks, asked_at, ask_at and ask_pending are the redelivery's"
+            " cursor, every answer kept in gh_redelivery (ADR-2032 S1c, 20261223075903_github_delivery_redelivery)",
         ),
         "gh_redelivery": (
             "kept",
             "never deleted or changed: the writer may only insert, one row per redelivery the hub asked GitHub for"
             " (ADR-2032 S1c, 20261223075903_github_delivery_redelivery)",
+        ),
+        "gh_redelivery_budget": (
+            "cursor",
+            "one row per identity, replaced by each redelivery: the asks of this hour and the hour before; every ask"
+            " stays in gh_redelivery (ADR-2032 S1c, 20261223075903_github_delivery_redelivery)",
+        ),
+        "gh_owner_hooks": (
+            "cursor",
+            "one row per organization, replaced by each read of its webhooks: what the read found; the webhooks the"
+            " ledger follows have their own rows in gh_hook_health (ADR-2032 S1c,"
+            " 20261223075903_github_delivery_redelivery)",
         ),
         "github_budget_word": (
             "cursor",

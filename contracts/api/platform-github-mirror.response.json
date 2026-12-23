@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-github-mirror.response.json",
   "title": "GET /v1/platform/github-mirror response",
-  "description": "The ledger of GitHub's deliveries (ADR-2032 S1): per compared webhook its health and the reasons it is not healthy, how far its list of deliveries was compared, its open gaps by reason, its last failed list request, an import it asked for and its redeliveries of the hour (S1c); the newest open gaps of every hook, at most 50 (`truncated` when older ones were left out); the arrival of the newest stored delivery. Nothing of a delivery's body.",
+  "description": "The ledger of GitHub's deliveries (ADR-2032 S1): per compared webhook its health and the reasons it is not healthy, how far its list of deliveries was compared, its open gaps by reason, its last failed list request, an import it asked for and its redelivery state (S1c); the newest open gaps of every hook, at most 50 (`truncated` when older ones were left out); the arrival of the newest stored delivery; the redelivery budget of each identity and each organization's read of its webhooks (S1c). Nothing of a delivery's body.",
   "type": "object",
   "properties": {
     "as_of": {
@@ -119,20 +119,18 @@
           },
           "redelivery": {
             "type": "object",
-            "description": "ADR-2032 S1c: the hour of the hub's clock of the hook's last redelivery and the redeliveries asked in it (at most 300 an hour).",
+            "description": "ADR-2032 S1c: where GitHub last named the hook's webhook posting (`ours`: this hub's address; `foreign_address`: elsewhere, nothing is asked), and until when a rate limit, a refusal or GitHub's own failure holds its redeliveries; absent before either is known.",
             "properties": {
-              "hour": {
-                "$ref": "../common.json#/$defs/time"
+              "address": {
+                "enum": [
+                  "ours",
+                  "foreign_address"
+                ]
               },
-              "asks": {
-                "type": "integer",
-                "minimum": 0
+              "held_until": {
+                "$ref": "../common.json#/$defs/time"
               }
             },
-            "required": [
-              "hour",
-              "asks"
-            ],
             "additionalProperties": false
           }
         },
@@ -190,7 +188,7 @@
           "asks": {
             "type": "integer",
             "minimum": 0,
-            "description": "ADR-2032 S1c: the redeliveries the hub asked for this gap and GitHub answered as the gap's (asked, refused)."
+            "description": "ADR-2032 S1c: the redeliveries the hub asked for this gap as the gap's own (counted before the request; an answer that is the hook's takes its ask back), at most 5."
           },
           "ask_at": {
             "$ref": "../common.json#/$defs/time",
@@ -212,13 +210,92 @@
     "truncated": {
       "type": "boolean",
       "description": "Older open gaps were left out of this answer."
+    },
+    "budgets": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "ADR-2032 S1c: per identity GitHub counts the redeliveries against (`app:<App ID>`, `installation:<ID>`) the hour of the hub's clock of its last ask, the asks of that hour and of the hour before; the rolling hour is bounded (240 for an App, 60 for an installation).",
+      "items": {
+        "type": "object",
+        "properties": {
+          "identity": {
+            "type": "string",
+            "pattern": "^(app|installation):[1-9][0-9]{0,19}$"
+          },
+          "hour": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "this_hour": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_hour": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "identity",
+          "hour",
+          "this_hour",
+          "last_hour"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "owner_hooks": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "ADR-2032 S1c, decision O-3: per organization whose webhooks the ledger read, when, how many GitHub listed, how many post to this hub, how many the ledger follows (at most 2), whether the list was cut at its cap of pages, and the last read's error.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+          },
+          "read_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "listed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "posting_here": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "followed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cut": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string",
+            "pattern": "^[a-z][a-z_]{0,63}$"
+          }
+        },
+        "required": [
+          "org",
+          "read_at",
+          "listed",
+          "posting_here",
+          "followed",
+          "cut"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
     "as_of",
     "hooks",
     "gaps",
-    "truncated"
+    "truncated",
+    "budgets",
+    "owner_hooks"
   ],
   "additionalProperties": false
 }

@@ -4,20 +4,23 @@
 |---|---|
 | `GET /v1/platform/github-mirror` | `platform:admin`, behind the switch `github_delivery_ledger` |
 
-The answer (`view`, three keyed statements of `store`, nothing read at GitHub): `as_of`, the hub's time; the newest
-stored delivery's arrival (`newest_delivery_at`); per hook (`store.health`, at most `store.MAX_HOOKS`) its kind,
-`healthy` and the `reasons` it is not, how far its list was compared (`compared_through`, `compared_at`), whether a
-walk is in progress, its last answered list request, its last failure, an import it asked for and its open gaps by
-reason, and since S1c the hour of its last redelivery with the redeliveries asked in that hour (`redelivery`); and the
+The answer (`view`, three keyed statements of `store` and two bounded ones of `askstore`, nothing read at GitHub):
+`as_of`, the hub's time; the newest stored delivery's arrival (`newest_delivery_at`); per hook (`store.health`, at most
+`store.MAX_HOOKS`) its kind, `healthy` and the `reasons` it is not, how far its list was compared (`compared_through`,
+`compared_at`), whether a walk is in progress, its last answered list request, its last failure, an import it asked for
+and its open gaps by reason, and since S1c its redelivery state (`redelivery`: `address`, `ours` or `foreign_address` as
+GitHub last named the hook's address, and `held_until` while a rate limit, refusal or GitHub error holds its asks); the
 newest open gaps of every hook (`gaps`, at most `store.MAX_GAPS`, `truncated` when older ones were left out), each with
 GitHub's recorded answer of the route (`http_status`), the redeliveries asked for it (`asks`) and when the next one is
-due (`ask_at`, absent when none will be asked). A hook is healthy when its list was compared
-within `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open, no
-import was asked for within `ledger.IMPORT_SECONDS` and the last pass had a reading of the App's budget; the reasons
-are `not_compared`, `list_failed`, `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's
-secret is wrong), `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold),
-`import` and `budget_unknown`. The other signals of section 5.1 (the projector, the lag by event time, the echo of own
-writes) come with later packages and are not part of it.
+due (`ask_at`, absent when none will be asked); the redelivery budget of each identity (`budgets`: its hour and the asks
+of this and the last hour) and each organization's read of its webhooks (`owner_hooks`: listed, posting here, followed,
+`cut` when more pages existed than the cap, `error`). A hook is healthy when its list was compared within
+`ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open, no import
+was asked for within `ledger.IMPORT_SECONDS` and the last pass had a reading of the App's budget; the reasons are
+`not_compared`, `list_failed`, `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is
+wrong), `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold), `import` and
+`budget_unknown`. The other signals of section 5.1 (the projector, the lag by event time, the echo of own writes) come
+with later packages and are not part of it.
 
 An open gap closes `stored` when its delivery arrives: through the hub's own redelivery while the switch
 `github_delivery_redelivery` is on (S1c, `agent_hub.deliveryledger.ledger`), or a person's redelivery from GitHub's list
@@ -35,7 +38,7 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.deliveryledger import ledger, store
+from agent_hub.deliveryledger import askstore, ledger, store
 from agent_hub.features import GITHUB_DELIVERY_LEDGER
 from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.routing import HubRouter
@@ -66,8 +69,13 @@ def hook_item(item: store.Health, now: datetime) -> dict[str, Any]:
         found["error"] = {"code": item.error, "at": format_time(item.error_at)}
     if item.import_reason is not None and item.import_at is not None:
         found["import"] = {"reason": item.import_reason, "at": format_time(item.import_at)}
-    if item.ask_hour is not None:
-        found["redelivery"] = {"hour": format_time(item.ask_hour), "asks": item.ask_count}
+    redelivery: dict[str, Any] = {}
+    if item.address_state is not None:
+        redelivery["address"] = item.address_state
+    if item.ask_hold_until is not None and item.ask_hold_until > now:
+        redelivery["held_until"] = format_time(item.ask_hold_until)
+    if redelivery:
+        found["redelivery"] = redelivery
     return found
 
 
@@ -77,6 +85,13 @@ def gap_item(gap: dict[str, Any]) -> dict[str, Any]:
     found["listed_at"] = format_time(gap["listed_at"])
     if gap["ask_at"] is not None:
         found["ask_at"] = format_time(gap["ask_at"])
+    return found
+
+
+def owner_item(item: dict[str, Any]) -> dict[str, Any]:
+    """One organization's read of its webhooks (module docstring)."""
+    found = {name: value for name, value in item.items() if value is not None}
+    found["read_at"] = format_time(item["read_at"])
     return found
 
 
@@ -90,6 +105,8 @@ def view(connection: Any, now: datetime) -> dict[str, Any]:
         "hooks": [hook_item(item, now) for item in hooks],
         "gaps": [gap_item(gap) for gap in gaps],
         "truncated": truncated,
+        "budgets": [{**item, "hour": format_time(item["hour"])} for item in askstore.budgets(connection)],
+        "owner_hooks": [owner_item(item) for item in askstore.owner_hook_reads(connection)],
     }
     if newest is not None:
         found["newest_delivery_at"] = format_time(newest[1])

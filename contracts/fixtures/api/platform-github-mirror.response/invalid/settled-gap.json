@@ -12,5 +12,7 @@
       "asks": 0
     }
   ],
-  "truncated": false
+  "truncated": false,
+  "budgets": [],
+  "owner_hooks": []
 }

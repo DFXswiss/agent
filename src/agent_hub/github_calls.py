@@ -147,6 +147,7 @@ WORDS = frozenset(
         "comments",
         "commits",
         "compare",
+        "config",
         "contents",
         "deliveries",
         "dispatches",

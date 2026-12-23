@@ -4,33 +4,41 @@ GitHub keeps for every webhook the list of its delivery attempts, newest first: 
 redelivery names), the delivery ID of `X-GitHub-Delivery` (`guid`; a redelivery keeps it), the time it was sent
 (`delivered_at`), whether it was a redelivery, the status code the receiver answered (`status_code`, 0 when none came),
 the event, the action and the installation and repository it names. For the webhook of a GitHub App the list is
-`GET /app/hook/deliveries` with the App's JWT, which needs no permission (plan section 7), and the redelivery of one
-attempt `POST /app/hook/deliveries/{id}/attempts` (`attempts_path`), which GitHub answers `202`.
+`GET /app/hook/deliveries` with the App's JWT, which needs no permission (plan section 7), the redelivery of one
+attempt `POST /app/hook/deliveries/{id}/attempts` (`attempts_path`), which GitHub answers `202`, and the webhook's
+configuration `GET /app/hook/config` (`CONFIG_PATH`), whose `url` says where it posts.
 `cursor` pages through the list; GitHub names the next page's cursor in the `Link` header (`rel="next"`). An
 organization webhook has the same list under `/orgs/{org}/hooks/{hook_id}/deliveries` and the same redelivery under
-`.../deliveries/{id}/attempts`, which need the organization permission "Webhooks" of open decision O-3: only the
-sources of `agent_hub.deliveryledger.sources.organization_hooks` read them, behind a switch of their own.
+`.../deliveries/{id}/attempts`, which need the organization permission "Webhooks" of decision O-3: only the sources of
+`agent_hub.deliveryledger.sources.organization_hooks` read them, behind a switch of their own.
 
-- `Source`: one webhook the hub may list - its key (`hook`), its `kind`, `page(cursor)`, `redeliver(attempt_id)` (the
-  status GitHub answered the redelivery of one attempt) and `budget(now)`, the points of the limit its requests spend
-  that its own last answer left (0 while a rate limit holds the source, None while unknown). A source sends through a
-  counted client of the hub (`agent_hub.github_calls`, ADR-2032 S0), turns every failure to send into `Failed` with a
-  code, never an exception of the client library, and keeps a rate limit answer of its own requests to itself: it
-  never puts the hold of another user of the App in place.
+- `Source`: one webhook the hub may list - its key (`hook`), its `kind`, the `identity` GitHub counts its requests
+  against (`app:<App ID>` for the App's JWT, `installation:<ID>` for an installation's token), `page(cursor)`,
+  `redeliver(attempt_id)` (GitHub's `Answered` to the redelivery of one attempt), `address()` (the URL the webhook
+  posts to) and `budget(now)`, the points of the limit its requests spend that its own last answer left (0 while a rate
+  limit holds the source, None while unknown). A source sends through a counted client of the hub
+  (`agent_hub.github_calls`, ADR-2032 S0), turns every failure to send into `Failed` with a code, never an exception of
+  the client library, and keeps a rate limit answer of its own requests to itself: it never puts the hold of another
+  user of the App in place.
 - `parse_page`: the attempts of one answer and the next cursor; an answer that is not GitHub's list is `Failed`
   (`hook_missing` for `404`, `unauthorized` for `401`, `rate_limited` for `403`/`429`, `cursor_refused` for
   `400`/`422`, GitHub's answer to a cursor it no longer takes, `invalid_answer` otherwise).
   An attempt whose fields are not GitHub's forms is left out; a field that is no event or action name is None.
-- `asked`: the outcome of GitHub's answer to a redelivery (`ASKED`): `asked` for `200` to `202` (GitHub took it; the
-  delivery itself is its echo, a new attempt of the same `guid`), `gone` for `404` and `422` (GitHub cannot send that
-  attempt again: outside its three days, or the hook no longer exists), `rate_limited` for `403` and `429`,
-  `unauthorized` for `401`, `refused` for every other answer.
+- `answered`: GitHub's answer to a redelivery as the ledger needs it (`Answered`): the status, when GitHub says to try
+  again (`Retry-After` in seconds, or the reset of a limit whose `x-ratelimit-remaining` is 0) and whether it is a rate
+  limit (every `429`, and a `403` naming a wait or no points left; the header names are lower case).
+- `asked`: the outcome of such an answer (`ASKED`): `asked` for `200` to `202` (GitHub took it; the delivery itself is
+  its echo, a new attempt of the same `guid`), `gone` for `404` and `422` (GitHub cannot send that attempt again:
+  outside its three days, or the hook no longer exists), `rate_limited` for a rate limit, `unauthorized` for `401`,
+  `forbidden` for every other `403` (the App or the installation may not ask), `server_error` for `5XX` (GitHub's own
+  failure), `refused` for every other answer.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -52,8 +60,23 @@ CODES = (
 )
 """The codes of a failed list request of this module and of the reader App's source (`github_access`); the provider's
 source passes on its own codes as well (`DfxAppError`, such as `unverified`)."""
-ASKED = ("asked", "gone", "rate_limited", "unauthorized", "refused")
+CONFIG_PATH = "/app/hook/config"
+"""The configuration of the App's own webhook, its `url` among it."""
+ASKED = ("asked", "gone", "refused", "forbidden", "rate_limited", "unauthorized", "server_error")
 """The outcomes of a redelivery GitHub answered (`asked`)."""
+BUDGET_FLOOR = 1000
+"""Points of a limit below which the ledger sends nothing (`agent_hub.deliveryledger.ledger.BUDGET_FLOOR`, five times
+the pause of the App's clients); here so the provider's mint of the owners' token keeps it too."""
+
+
+@dataclass(frozen=True)
+class Answered:
+    """GitHub's answer to a redelivery (module docstring): its status, the time (epoch seconds) GitHub names to try
+    again, and whether it is a rate limit."""
+
+    status: int
+    retry_at: float | None = None
+    throttle: bool = False
 
 
 def attempts_path(attempt_id: int) -> str:
@@ -61,15 +84,36 @@ def attempts_path(attempt_id: int) -> str:
     return f"{DELIVERIES_PATH}/{attempt_id}/attempts"
 
 
-def asked(status: int) -> str:
+def _digits(value: str | None) -> int | None:
+    return int(value) if value is not None and value.isascii() and value.isdigit() and len(value) <= 12 else None
+
+
+def answered(status: int, headers: Mapping[str, str], now: float) -> Answered:
+    """`Answered` of a status and the headers of GitHub's answer at `now` (module docstring)."""
+    after, remaining, reset = (
+        _digits(headers.get("retry-after")),
+        _digits(headers.get("x-ratelimit-remaining")),
+        _digits(headers.get("x-ratelimit-reset")),
+    )
+    retry_at = now + after if after is not None else float(reset) if remaining == 0 and reset is not None else None
+    throttle = status == 429 or (status == 403 and (after is not None or remaining == 0))
+    return Answered(status, retry_at, throttle)
+
+
+def asked(answer: Answered) -> str:
     """The outcome of GitHub's answer to a redelivery (module docstring)."""
+    status = answer.status
     if 200 <= status <= 202:
         return "asked"
     if status in (404, 422):
         return "gone"
-    if status in (403, 429):
+    if answer.throttle:
         return "rate_limited"
-    return "unauthorized" if status == 401 else "refused"
+    if status == 401:
+        return "unauthorized"
+    if status == 403:
+        return "forbidden"
+    return "server_error" if status >= 500 else "refused"
 
 
 _ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
@@ -118,12 +162,19 @@ class Source(Protocol):
     @property
     def kind(self) -> str: ...
 
+    @property
+    def identity(self) -> str: ...
+
     def page(self, cursor: str | None) -> tuple[int, bytes, str | None]:
         """GitHub's answer to one list request: status, body and the `Link` header (None without one)."""
         ...
 
-    def redeliver(self, attempt_id: int) -> int:
-        """GitHub's status of the redelivery of attempt `attempt_id` (module docstring)."""
+    def redeliver(self, attempt_id: int) -> Answered:
+        """GitHub's answer to the redelivery of attempt `attempt_id` (module docstring)."""
+        ...
+
+    def address(self) -> str | None:
+        """The URL the webhook posts to, None when GitHub names none (module docstring)."""
         ...
 
     def budget(self, now: float) -> int | None:

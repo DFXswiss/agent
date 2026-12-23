@@ -189,7 +189,7 @@ def test_the_finder_takes_a_counted_client_and_lets_another_service_s_client_pas
     assert sending(ast.parse("import httpx\nhttpx.get('u')"), other_service=True)[1] == ["2: httpx.get"]
 
 
-API_PREFIXES = ("/repos/", "/app/", "/installation/", "/graphql")
+API_PREFIXES = ("/repos/", "/app/", "/installation/", "/orgs/", "/graphql")
 """How a path of GitHub's API the hub sends begins (`path_templates`)."""
 FILE_PATH_AFTER = "contents"
 """The segments after `contents/` are a file's path, a name (`REVIEW.md`), not a fixed segment of the endpoint."""
@@ -255,6 +255,8 @@ def test_every_fixed_segment_of_a_hub_path_stays_in_its_endpoint_label() -> None
         ("/repos/{}/{}/issues/{}/timeline", ["issues", "timeline"]),
         ("/repos/{}/contents/REVIEW.md", ["contents"]),
         ("/app/installations/{}/access_tokens", ["app", "installations", "access_tokens"]),
+        ("/app/hook/config", ["app", "hook", "config"]),
+        ("/orgs/{}/hooks/{}/deliveries/{}/attempts", ["orgs", "hooks", "deliveries", "attempts"]),
         ("/graphql", ["graphql"]),
     ],
 )

@@ -11,5 +11,7 @@
       "listed_at": "2026-12-22T18:00:29.000Z"
     }
   ],
-  "truncated": false
+  "truncated": false,
+  "budgets": [],
+  "owner_hooks": []
 }

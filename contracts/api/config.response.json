@@ -377,7 +377,7 @@
         },
         "github_owner_hook_ledger": {
           "type": "boolean",
-          "description": "ADR-2032 S1c, open decision O-3: the ledger also lists and compares the webhooks of the organization the App DFX Agent is installed on that post to this hub, with the organization permission Webhooks; off, no owner's webhook is read; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2032 S1c, decision O-3: the ledger also lists and compares the webhooks of the organization the App DFX Agent is installed on that post to this hub, with the organization permission Webhooks; off, no owner's webhook is read; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "pr_outcomes_compare": {
           "type": "boolean",

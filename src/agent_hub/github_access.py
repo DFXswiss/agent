@@ -502,6 +502,11 @@ class AppHookDeliveries(_AppHttp):
         """`app:<App ID>`: the App has one webhook."""
         return f"app:{self._installation.credentials.app_id}"
 
+    @property
+    def identity(self) -> str:
+        """`app:<App ID>`: every request of this source carries the App's JWT."""
+        return f"app:{self._installation.credentials.app_id}"
+
     def budget(self, now: float) -> int | None:
         """The points the last answer left at `now`: 0 while held, None without a reading of the current window."""
         if self._hold_until > now:
@@ -516,16 +521,35 @@ class AppHookDeliveries(_AppHttp):
         params: dict[str, str | int] = {"per_page": listing.PER_PAGE}
         if cursor is not None:
             params["cursor"] = cursor
-        return self._request("GET", listing.DELIVERIES_PATH, params)
+        status, body, headers = self._request("GET", listing.DELIVERIES_PATH, params)
+        return status, body, headers.get("link")
 
-    def redeliver(self, attempt_id: int) -> int:
-        """GitHub's status of the redelivery of attempt `attempt_id` (`POST /app/hook/deliveries/{id}/attempts`,
-        ADR-2032 S1c), with the bounds, the reading and the hold of `page`."""
+    def redeliver(self, attempt_id: int) -> Any:
+        """GitHub's answer (`listing.Answered`) to the redelivery of attempt `attempt_id` (`POST
+        /app/hook/deliveries/{id}/attempts`, ADR-2032 S1c), with the bounds, the reading and the hold of `page`."""
         from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
 
-        return self._request("POST", listing.attempts_path(attempt_id), {})[0]
+        status, _body, headers = self._request("POST", listing.attempts_path(attempt_id), {})
+        return listing.answered(status, headers, self._clock())
 
-    def _request(self, method: str, path: str, params: dict[str, str | int]) -> tuple[int, bytes, str | None]:
+    def address(self) -> str | None:
+        """The URL the App's webhook posts to (`GET /app/hook/config`, ADR-2032 S1c), sent as `page`; None when GitHub
+        names none; an answer that is not GitHub's configuration is `listing.Failed` (`invalid_answer`)."""
+        import json  # noqa: PLC0415
+
+        from agent_hub.deliveryledger import listing  # noqa: PLC0415 - the ledger imports this module
+
+        status, body, _headers = self._request("GET", listing.CONFIG_PATH, {})
+        try:
+            found = json.loads(body) if status == 200 else None
+        except ValueError:
+            found = None
+        if not isinstance(found, dict):
+            raise listing.Failed("invalid_answer")
+        url = found.get("url")
+        return url if isinstance(url, str) else None
+
+    def _request(self, method: str, path: str, params: dict[str, str | int]) -> tuple[int, bytes, Any]:
         """One request of the ledger with the App's JWT (class docstring)."""
         import httpx  # noqa: PLC0415
 
@@ -557,7 +581,7 @@ class AppHookDeliveries(_AppHttp):
         until = _hold_until(status, headers, bytes(body), self._clock())
         if until is not None and status in (403, 429):
             self._hold_until = until
-        return status, bytes(body), headers.get("link")
+        return status, bytes(body), headers
 
 
 class _Process:

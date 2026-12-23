@@ -2,12 +2,15 @@
 
 The scene of `test_delivery_ledger` (the double's App webhook posting into the hub's real webhook route, the ledger
 reading its list through `DoubleSource`) with the redelivery switched on (`Scene.redeliver`): the double's
-`HookLedger.redeliver` posts the delivery again as GitHub does. Each case is one test: the plan's "never comes" closed
-within 90 seconds of the listing, the bounds per pass, per hour and per gap, a refusal never asked again in the next
-pass, a delivery GitHub can no longer send, the answers that are the hook's (a rate limit, no answer), a request the
-source did not send, the App's budget, a wrong secret asked only after the secret works again, a gap of S1a's version,
-an import as the other path, a failure of the step that never stops the comparison, the lease, the deadline, the record
-of every ask, the route, the textfile and the job's switch.
+`HookLedger.redeliver` posts the delivery again as GitHub does. Each case is one test (`agent_hub.deliveryledger.
+redelivery`, steps 1 to 6): the plan's "never comes" closed within 90 seconds of the listing; the ask counted before
+its request and an answer never recorded made visible; the bounds per pass and per rolling hour of an identity; a
+gap's asks spread over GitHub's three days; the answers that are the hook's (a rate limit, a refusal, GitHub's own
+failure) holding the hook instead of spending the gap's asks; a request without an answer; a request the source did
+not send; the webhook's address; the App's budget; a wrong secret asked only after the secret works again, and again
+after a second wrong secret; a gap of S1a's version; an unfinished walk and a pending import, which ask nothing; a
+failure of the step that never stops the comparison; the lease; the deadline; the route, the textfile and the job's
+switch. The statements' own conditions are pinned against the database at the end (`askstore`).
 """
 
 from __future__ import annotations
@@ -19,12 +22,14 @@ from typing import Any
 
 import pytest
 
-from agent_hub.deliveryledger import ledger, listing, sources, store
+from agent_hub.deliveryledger import askstore, ledger, listing, redelivery, sources, store
 from agent_hub.features import GITHUB_DELIVERY_LEDGER, GITHUB_DELIVERY_REDELIVERY, Switches
 from tests.platform.hub.monitoring.support import Watch
-from tests.platform.hub.monitoring.test_delivery_ledger import HOOK, Scene
+from tests.platform.hub.monitoring.test_delivery_ledger import ADDRESS, APP_ID, HOOK, Scene
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_webhooks import create, secret_of
+
+WRONG = b"\x01" * 32
 
 
 @pytest.fixture
@@ -55,9 +60,17 @@ def asks(scene: Scene) -> list[tuple[Any, ...]]:
 
 
 def gap_state(scene: Scene, delivery_id: str) -> tuple[Any, ...]:
-    """`(asks, ask_at, closed_by)` of the gap of `delivery_id`."""
+    """`(asks, ask_at, closed_by, ask_pending)` of the gap of `delivery_id`."""
     rows = scene.watch.desk.rows(
-        "SELECT asks, ask_at, closed_by FROM hub.gh_delivery_gap WHERE delivery_id = %s", delivery_id
+        "SELECT asks, ask_at, closed_by, ask_pending FROM hub.gh_delivery_gap WHERE delivery_id = %s", delivery_id
+    )
+    return tuple(rows[0])
+
+
+def hold_of(scene: Scene) -> tuple[Any, ...]:
+    """`(ask_hold_until, ask_holds, address_state)` of the scene's hook."""
+    rows = scene.watch.desk.rows(
+        "SELECT ask_hold_until, ask_holds, address_state FROM hub.gh_hook_health WHERE hook = %s", HOOK
     )
     return tuple(rows[0])
 
@@ -65,6 +78,22 @@ def gap_state(scene: Scene, delivery_id: str) -> tuple[Any, ...]:
 def lost_ones(scene: Scene, count: int, start: int = 1) -> list[Any]:
     """`count` deliveries GitHub tried and failed (each a push with its own commit)."""
     return [scene.push(drop=True, after=f"{index:040x}") for index in range(start, start + count)]
+
+
+def at_hour(scene: Scene, seconds: float) -> datetime:
+    """Move the hub's clock to `seconds` after the start of its next hour; that start."""
+    now = scene.watch.hub.clock()
+    start = redelivery.hour_of(now) + timedelta(hours=1)
+    scene.watch.hub.clock.advance((start - now).total_seconds() + seconds)
+    return start
+
+
+def mirror(scene: Scene) -> dict[str, Any]:
+    found: dict[str, Any] = admin(scene.watch).browser.get("/v1/platform/github-mirror").json()
+    return found
+
+
+# --- the plan's case and the echo ---
 
 
 def test_a_delivery_that_never_comes_is_redelivered_and_closed_within_90_seconds(scene: Scene) -> None:
@@ -76,7 +105,8 @@ def test_a_delivery_that_never_comes_is_redelivered_and_closed_within_90_seconds
     assert scene.source.redeliveries == [lost.id]
     assert scene.stored() == 1  # GitHub sent it again; the hub's route stored it
     assert asks(scene) == [(lost.delivery.delivery_id, lost.id, 202, "asked")]
-    assert gap_state(scene, lost.delivery.delivery_id)[:1] == (1,)
+    assert gap_state(scene, lost.delivery.delivery_id)[0] == 1
+    assert gap_state(scene, lost.delivery.delivery_id)[3] is False
     scene.later()
     assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, "stored")]
     assert scene.reasons() == []
@@ -85,9 +115,9 @@ def test_a_delivery_that_never_comes_is_redelivered_and_closed_within_90_seconds
     assert ledger.STATS.arrived[HOOK][1] == 1
     assert 0 <= ledger.STATS.arrived[HOOK][0] <= 90
     assert scene.source.redeliveries == [lost.id]  # a closed gap is never asked again
-    assert scene.hooks.hook(6080269) is not None
-    attempts = scene.hooks.hook(6080269).attempts  # type: ignore[union-attr]
-    assert [a.redelivery for a in attempts] == [False, True]  # the redelivery is its own attempt of the same delivery
+    found = scene.hooks.hook(APP_ID)
+    assert found is not None
+    assert [a.redelivery for a in found.attempts] == [False, True]  # the redelivery is its own attempt
 
 
 def test_the_redelivery_is_listed_as_a_new_attempt_and_settles_nothing_twice(scene: Scene) -> None:
@@ -114,11 +144,68 @@ def test_an_unstored_delivery_is_redelivered_too(scene: Scene, monkeypatch: pyte
     assert scene.gaps() == [(lost.delivery.delivery_id, "unstored", 200, "stored")]
 
 
-def test_a_pass_asks_at_most_its_bound_the_rest_in_the_next_passes(scene: Scene) -> None:
-    """The bound of a burst (ledger docstring): `REDELIVER_PER_PASS` a pass, in the order the gaps became due."""
-    lost = lost_ones(scene, ledger.REDELIVER_PER_PASS + 3)
+# --- step 1: the ask counted before its request ---
+
+
+def test_the_ask_is_counted_before_its_request_leaves(scene: Scene) -> None:
+    """In the request the gap already holds its ask, pending, and the identity's hour its count."""
+    lost = scene.push(drop=True)
+    seen: list[tuple[Any, ...]] = []
+    original = scene.source.redeliver
+
+    def look(attempt_id: int) -> listing.Answered:
+        seen.append(gap_state(scene, lost.delivery.delivery_id))
+        seen.append(tuple(scene.watch.desk.rows("SELECT this_hour FROM hub.gh_redelivery_budget")[0]))
+        return original(attempt_id)
+
+    scene.source.redeliver = look  # type: ignore[method-assign]
     scene.run()
-    assert len(scene.source.redeliveries) == ledger.REDELIVER_PER_PASS
+    asks_then, ask_at, _closed, pending = seen[0]
+    assert (asks_then, pending) == (1, True)
+    assert ask_at == scene.watch.hub.clock() + timedelta(seconds=redelivery.WAITS[0])
+    assert seen[1] == (1,)
+    assert gap_state(scene, lost.delivery.delivery_id)[3] is False
+
+
+def test_a_lost_lease_between_the_ask_and_its_answer_leaves_an_unrecorded_ask(scene: Scene) -> None:
+    """The lease is lost while the request is out: the ask stays counted and pending, nothing more is written, and the
+    next pass records it `unrecorded` before it asks anything; the gap is asked again only after its wait."""
+    [lost, _other] = lost_ones(scene, 2)
+    original = scene.source.redeliver
+
+    def steal(attempt_id: int) -> listing.Answered:
+        with scene.watch.hub.app.state.hub.pool.connection() as connection:
+            connection.execute(
+                "UPDATE hub.gh_hook_health SET lease_holder = gen_random_uuid() WHERE hook = %s", (HOOK,)
+            )
+        return original(attempt_id)
+
+    scene.source.redeliver = steal  # type: ignore[method-assign]
+    assert scene.run()
+    assert len(scene.source.redeliveries) == 1  # the lost lease ended the pass's asks
+    assert asks(scene) == []  # the answer's record needs the lease
+    [pending] = scene.watch.desk.rows("SELECT delivery_id, asks FROM hub.gh_delivery_gap WHERE ask_pending")
+    assert pending[1] == 1
+    assert ledger.STATS.asked == {}
+    scene.source.redeliver = original  # type: ignore[method-assign]
+    scene.later(ledger.LEASE_SECONDS)
+    recorded = asks(scene)
+    assert recorded[0][2:] == (0, "unrecorded")
+    assert recorded[0][0] == pending[0]
+    assert ledger.STATS.asked[(HOOK, "unrecorded")] == 1
+    assert scene.watch.desk.rows("SELECT count(*) FROM hub.gh_delivery_gap WHERE ask_pending")[0][0] == 0
+    del lost
+
+
+# --- the bounds ---
+
+
+def test_a_pass_asks_at_most_its_bound_the_rest_in_the_next_passes(scene: Scene) -> None:
+    """The bound of a run of the job: `PER_PASS["app"]` a pass, in the order the gaps became due."""
+    bound = redelivery.PER_PASS["app"]
+    lost = lost_ones(scene, bound + 3)
+    scene.run()
+    assert len(scene.source.redeliveries) == bound
     scene.later()
     assert sorted(scene.source.redeliveries) == sorted(a.id for a in lost)
     scene.later()
@@ -126,45 +213,88 @@ def test_a_pass_asks_at_most_its_bound_the_rest_in_the_next_passes(scene: Scene)
     assert scene.reasons() == []
 
 
-def test_the_hour_bounds_the_asks_of_a_hook(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`MAX_ASKS_PER_HOUR` per hook and hour of the hub's clock, kept on the hook's row across passes; the next hour
-    starts anew."""
-    monkeypatch.setattr(ledger, "MAX_ASKS_PER_HOUR", 5)
-    start = scene.watch.hub.clock()
-    scene.watch.hub.clock.advance(3600 - start.minute * 60 - start.second - start.microsecond / 1e6 - 70)
+def test_the_pass_bound_is_shared_by_every_hook_of_an_identity(scene: Scene) -> None:
+    """`Spent` counts per identity across the hooks of one run: an identity whose asks this run already spent asks
+    nothing more, another identity asks."""
+    lost_ones(scene, 2)
+    spent = redelivery.Spent()
+    for _ in range(redelivery.PER_PASS["app"]):
+        spent.add(HOOK)
+    pool = scene.watch.hub.app.state.hub.pool
+    ledger.pass_hook(pool, scene.source, scene.watch.hub.clock, redeliver=True, address=ADDRESS, spent=spent)
+    assert scene.source.redeliveries == []
+    scene.watch.hub.clock.advance(ledger.PASS_SECONDS)
+    spent = redelivery.Spent()
+    for _ in range(redelivery.PER_PASS["app"]):
+        spent.add("installation:1")
+    ledger.pass_hook(pool, scene.source, scene.watch.hub.clock, redeliver=True, address=ADDRESS, spent=spent)
+    assert len(scene.source.redeliveries) == 2
+    assert spent.used(HOOK) == 2
+
+
+def test_the_rolling_hour_bounds_the_asks_of_an_identity(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`PER_HOUR` per identity in a rolling hour, kept in `gh_redelivery_budget` across passes: never more than the
+    bound within any hour - the passes right after a clock hour's boundary add nothing - and the hour before counts
+    by its share still inside the rolling hour."""
+    monkeypatch.setattr(redelivery, "PER_HOUR", {"app": 5, "installation": 5})
+    start = at_hour(scene, 10)
     lost_ones(scene, 9)
+    times: list[datetime] = []
+    original = scene.source.redeliver
+
+    def timed(attempt_id: int) -> listing.Answered:
+        times.append(scene.watch.hub.clock())
+        return original(attempt_id)
+
+    scene.source.redeliver = timed  # type: ignore[method-assign]
     scene.run()
     scene.later()
-    scene.later()  # still the same hour: the bound holds
-    assert len(scene.source.redeliveries) == 5
-    rows = scene.watch.desk.rows("SELECT ask_hour, ask_count FROM hub.gh_hook_health WHERE hook = %s", HOOK)
-    assert rows[0][1] == 5
-    scene.later()  # the next hour
-    assert len(scene.source.redeliveries) == 9
-    rows = scene.watch.desk.rows("SELECT ask_hour, ask_count FROM hub.gh_hook_health WHERE hook = %s", HOOK)
-    assert rows[0][1] == 4  # the count of the new hour starts anew
-
-
-def test_a_refused_redelivery_is_asked_again_only_after_its_wait_and_at_most_max_asks_times(scene: Scene) -> None:
-    """A refusal is never asked again in the next pass: it waits `REASK_SECONDS * 2 ** asks`, and after `MAX_ASKS`
-    it is never due again and stays open."""
-    scene.hooks.refuse = 500
-    lost = scene.push(drop=True)
+    scene.later()
+    assert len(times) == 5  # 4, then 1; then the bound
+    scene.watch.hub.clock.advance((start + timedelta(minutes=59, seconds=50) - scene.watch.hub.clock()).total_seconds())
     scene.run()
-    assert asks(scene) == [(lost.delivery.delivery_id, lost.id, 500, "refused")]
+    scene.later(20)  # 10 seconds into the next clock hour: the hour before still counts nearly whole
+    scene.later()
+    assert len(times) == 5
+    budget = scene.watch.desk.rows("SELECT hour_start, this_hour, last_hour FROM hub.gh_redelivery_budget")[0]
+    assert tuple(budget) == (start, 5, 0)  # no ask of the new hour was taken
+    scene.watch.hub.clock.advance((start + timedelta(minutes=90) - scene.watch.hub.clock()).total_seconds())
+    scene.run()  # half of the hour before is still inside: 5 * 0.5 = 2.5, rounded up 3, leaves room for 2
+    assert len(times) == 7
+    budget = scene.watch.desk.rows("SELECT hour_start, this_hour, last_hour FROM hub.gh_redelivery_budget")[0]
+    assert tuple(budget) == (start + timedelta(hours=1), 2, 5)
+    for index, first in enumerate(times):
+        inside = [t for t in times[index:] if t - first < timedelta(hours=1)]
+        assert len(inside) <= 5
+
+
+def test_a_gap_is_asked_at_its_waits_over_github_s_three_days_and_at_most_max_asks_times(scene: Scene) -> None:
+    """A refusal is never asked again in the next pass: the gap waits `WAITS` (2 minutes, 15 minutes, 2 hours, 12
+    hours), and after `askstore.MAX_ASKS` asks it is never due again and stays open."""
+    scene.hooks.refuse = 400
+    lost = scene.push(drop=True)
+    first = scene.watch.hub.clock()
+    scene.run()
+    assert asks(scene) == [(lost.delivery.delivery_id, lost.id, 400, "refused")]
     for _ in range(3):
         scene.later()
     assert len(asks(scene)) == 1  # 90 seconds later: still waiting for its 120
-    scene.later(ledger.REASK_SECONDS)
-    assert len(asks(scene)) == 2
-    scene.later(2 * ledger.REASK_SECONDS)
-    scene.later(4 * ledger.REASK_SECONDS)
-    assert len(asks(scene)) == ledger.MAX_ASKS
-    assert gap_state(scene, lost.delivery.delivery_id) == (ledger.MAX_ASKS, None, None)
-    scene.later(3600)
-    assert len(asks(scene)) == ledger.MAX_ASKS
-    assert scene.reasons() == ["missing"]
-    assert ledger.STATS.asked == {(HOOK, "refused"): ledger.MAX_ASKS}
+    at = first
+    for count, wait in enumerate(redelivery.WAITS, start=2):
+        at += timedelta(seconds=wait)
+        scene.watch.hub.clock.advance((at - scene.watch.hub.clock()).total_seconds() - 1)
+        scene.run()
+        assert len(asks(scene)) == count - 1  # one second early: not yet
+        at = scene.watch.hub.clock() + timedelta(seconds=1)
+        scene.later(1)
+        assert len(asks(scene)) == count
+    assert len(asks(scene)) == askstore.MAX_ASKS
+    assert gap_state(scene, lost.delivery.delivery_id)[:3] == (askstore.MAX_ASKS, None, None)
+    assert scene.watch.hub.clock() - first < timedelta(seconds=ledger.WINDOW_SECONDS)
+    scene.later(86_400)
+    assert len(asks(scene)) == askstore.MAX_ASKS
+    assert "missing" in scene.reasons()
+    assert ledger.STATS.asked == {(HOOK, "refused"): askstore.MAX_ASKS}
 
 
 def test_an_accepted_ask_whose_delivery_does_not_come_is_asked_again(scene: Scene) -> None:
@@ -172,10 +302,10 @@ def test_an_accepted_ask_whose_delivery_does_not_come_is_asked_again(scene: Scen
     scene.down = True  # GitHub takes the ask, but the hub does not answer its post
     scene.run()
     assert asks(scene)[0][3] == "asked"
-    scene.later(ledger.REASK_SECONDS)
+    scene.later(redelivery.WAITS[0])
     assert len(asks(scene)) == 2
     scene.down = False
-    scene.later(2 * ledger.REASK_SECONDS)
+    scene.later(redelivery.WAITS[1])
     scene.later()
     assert scene.gaps()[0][3] == "stored"
     assert gap_state(scene, lost.delivery.delivery_id)[0] == 3
@@ -192,41 +322,203 @@ def test_a_delivery_github_cannot_send_again_closes_expired(scene: Scene) -> Non
     assert asks(scene)[0][3] == "gone"
 
 
-@pytest.mark.parametrize(("refused", "outcome"), [(429, "rate_limited"), (401, "unauthorized")])
-def test_an_answer_of_the_hook_ends_the_pass_s_asks_and_leaves_the_gap_due(
-    scene: Scene, refused: int, outcome: str
+# --- step 6: answers without an answer, and the hook's answers ---
+
+
+@pytest.mark.parametrize("code", redelivery.SENT_CODES)
+def test_a_gap_without_answers_is_asked_at_most_max_asks_times_and_the_next_gap_meanwhile(
+    scene: Scene, code: str
 ) -> None:
+    """A request that may have reached GitHub (`SENT_CODES`) is an ask of the gap with its wait (`no_answer`), not
+    the hook's: the pass goes on with the next due gap, and each gap is asked `MAX_ASKS` times in all."""
+    lost_ones(scene, 2)
+    scene.source.redelivery_failure = code
+    scene.run()
+    assert len(scene.source.redeliveries) == 2  # the next gap is asked in the same pass
+    assert [row[2:] for row in asks(scene)] == [(0, "no_answer"), (0, "no_answer")]
+    for wait in redelivery.WAITS:
+        scene.later(wait)
+    scene.later(86_400)
+    assert len(scene.source.redeliveries) == 2 * askstore.MAX_ASKS
+    assert ledger.STATS.asked == {(HOOK, "no_answer"): 2 * askstore.MAX_ASKS}
+    assert hold_of(scene)[:2] == (None, 0)  # no answer holds no hook
+
+
+def test_ten_passes_of_a_forbidden_answer_send_one_request(scene: Scene) -> None:
+    """A `403` that is no rate limit (no `Retry-After`, points left) is `forbidden`, the hook's: the gap keeps its
+    asks, the hook is held for `HOLD_SECONDS`, and ten passes send one request, not ten."""
+    lost = scene.push(drop=True)
+    scene.hooks.refuse = 403
+    scene.source.answer_headers = {"x-ratelimit-remaining": "4999", "x-ratelimit-reset": "1"}
+    scene.run()
+    for _ in range(9):
+        scene.later()
+    assert len(scene.source.redeliveries) == 1
+    assert asks(scene) == [(lost.delivery.delivery_id, lost.id, 403, "forbidden")]
+    assert gap_state(scene, lost.delivery.delivery_id)[0] == 0  # the gap's asks do not move
+    held, holds, _address = hold_of(scene)
+    assert holds == 1
+    assert held is not None
+    assert ledger.STATS.asked == {(HOOK, "forbidden"): 1}
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "outcome"),
+    [
+        (429, {"retry-after": "600"}, "rate_limited"),
+        (429, {}, "rate_limited"),
+        (403, {"retry-after": "600"}, "rate_limited"),
+        (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "REPLACED"}, "rate_limited"),
+        (401, {}, "unauthorized"),
+        (503, {"retry-after": "600"}, "server_error"),
+        (500, {}, "server_error"),
+    ],
+)
+def test_an_answer_of_the_hook_holds_the_hook_and_leaves_the_gap_s_asks(
+    scene: Scene, status: int, headers: dict[str, str], outcome: str
+) -> None:
+    """The hook's answers end the pass's asks, take the gap's ask back and hold the hook - until GitHub's
+    `Retry-After` or reset where it names one, else `HOLD_SECONDS`; the gap is asked again once the hold passed."""
     lost = {attempt.id: attempt for attempt in lost_ones(scene, 3)}
-    scene.hooks.refuse = refused
+    now = scene.watch.hub.clock()
+    if headers.get("x-ratelimit-reset") == "REPLACED":
+        headers = {**headers, "x-ratelimit-reset": str(int(now.timestamp()) + 600)}
+    scene.hooks.refuse = status
+    scene.source.answer_headers = headers
     scene.run()
     assert len(scene.source.redeliveries) == 1
-    [(delivery_id, attempt_id, status, found)] = asks(scene)
-    assert (delivery_id, status, found) == (lost[attempt_id].delivery.delivery_id, refused, outcome)
-    assert gap_state(scene, delivery_id)[0] == 0  # the gap's own count does not move
+    [(delivery_id, attempt_id, found_status, found)] = asks(scene)
+    assert (delivery_id, found_status, found) == (lost[attempt_id].delivery.delivery_id, status, outcome)
+    assert gap_state(scene, delivery_id)[0] == 0
+    held, holds, _address = hold_of(scene)
+    wait = 600 if headers else redelivery.HOLD_SECONDS  # every case with headers names 600 seconds
+    assert abs((held - now).total_seconds() - wait) <= 1
+    assert holds == 1
     scene.hooks.refuse = None
-    scene.later()
-    assert len(scene.source.redeliveries) == 4  # the same gap again, then the other two
-
-
-def test_a_redelivery_without_an_answer_is_recorded_and_ends_the_pass_s_asks(scene: Scene) -> None:
-    lost_ones(scene, 2)
-    scene.source.redelivery_failure = "timeout"
+    scene.source.answer_headers = {}
+    scene.watch.hub.clock.advance(wait - 2)
     scene.run()
-    assert [row[2:] for row in asks(scene)] == [(0, "no_answer")]
-    assert ledger.STATS.asked == {(HOOK, "no_answer"): 1}
+    assert len(scene.source.redeliveries) == 1  # still held
+    scene.later(3)
+    assert len(scene.source.redeliveries) == 4  # the same gap again, then the other two
+    assert hold_of(scene)[:2] == (None, 0)  # an accepted ask clears the hold
 
 
-def test_a_redelivery_the_source_did_not_send_records_nothing(scene: Scene) -> None:
-    lost_ones(scene, 2)
+def test_github_s_failure_for_14_minutes_then_github_back_asks_the_gap_again_and_closes_it(scene: Scene) -> None:
+    """The reviewer's probe: GitHub answers `503` for 14 minutes; the hook is held with a growing hold (5, 10 minutes),
+    so it sends 2 requests in the 14 minutes, none of them an ask of the gap, and the first pass after GitHub is back
+    asks the gap and the next one closes it."""
+    lost = scene.push(drop=True)
+    scene.hooks.refuse = 503
+    start = scene.watch.hub.clock()
+    while scene.watch.hub.clock() - start < timedelta(minutes=14):
+        scene.later()
+    assert len(scene.source.redeliveries) == 2  # at 0:30 and after the 5-minute hold; the 10-minute hold runs on
+    assert gap_state(scene, lost.delivery.delivery_id)[0] == 0
+    scene.hooks.refuse = None
+    while gap_state(scene, lost.delivery.delivery_id)[2] is None:
+        scene.later()
+        assert scene.watch.hub.clock() - start < timedelta(minutes=20)
+    assert gap_state(scene, lost.delivery.delivery_id)[:3][2] == "stored"
+    assert [row[3] for row in asks(scene)] == ["server_error", "server_error", "asked"]
+
+
+def test_the_hold_grows_with_each_hold_in_a_row_up_to_its_longest() -> None:
+    now = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+    waits = [(redelivery.hold_until(None, holds, now) - now).total_seconds() for holds in range(6)]
+    assert waits == [300, 600, 1200, 2400, 3600, 3600]
+    assert redelivery.hold_until(None, 400, now) - now == timedelta(seconds=redelivery.MAX_HOLD_SECONDS)
+    named = listing.Answered(429, now.timestamp() + 90, True)
+    assert redelivery.hold_until(named, 3, now) == now + timedelta(seconds=90)
+    far = listing.Answered(429, now.timestamp() + 86_400, True)
+    assert redelivery.hold_until(far, 0, now) == now + timedelta(seconds=redelivery.MAX_HOLD_SECONDS)
+    past = listing.Answered(429, now.timestamp() - 5, True)
+    assert redelivery.hold_until(past, 0, now) == now + timedelta(seconds=redelivery.HOLD_SECONDS)
+    exact = listing.Answered(429, now.timestamp(), True)
+    assert redelivery.hold_until(exact, 0, now) == now + timedelta(seconds=redelivery.HOLD_SECONDS)
+
+
+def test_a_redelivery_the_source_did_not_send_records_nothing_and_takes_the_ask_back(scene: Scene) -> None:
+    [lost, _other] = lost_ones(scene, 2)
     scene.source.redelivery_failure = "throttled"
     scene.run()
     assert asks(scene) == []
     assert len(scene.source.redeliveries) == 1
     assert ledger.STATS.asked == {(HOOK, "not_sent"): 1}
+    assert scene.watch.desk.rows("SELECT max(asks) FROM hub.gh_delivery_gap")[0][0] == 0
+    assert scene.watch.desk.rows("SELECT this_hour FROM hub.gh_redelivery_budget")[0][0] == 1  # the hour keeps it
+    del lost
+
+
+# --- step 2: the webhook's address ---
+
+
+def test_nothing_is_asked_while_the_webhook_posts_elsewhere(scene: Scene) -> None:
+    """The App's webhook's URL is not this hub's address: no ask, `foreign_address` on the hook and in the route; the
+    address is read again only after `ADDRESS_SECONDS`, and once it points here the gap is asked."""
+    lost = scene.push(drop=True)
+    scene.hooks.configure(APP_ID, "https://elsewhere.invalid/hook", scene.secret)
+    scene.run()
+    scene.later()
+    scene.later()
+    assert scene.source.redeliveries == []
+    assert scene.source.address_reads == 1
+    assert hold_of(scene)[2] == "foreign_address"
+    [hook] = mirror(scene)["hooks"]
+    assert hook["redelivery"] == {"address": "foreign_address"}
+    scene.hooks.configure(APP_ID, ADDRESS, scene.secret)
+    scene.later(redelivery.ADDRESS_SECONDS)
+    assert scene.source.address_reads == 2
+    assert scene.source.redeliveries == [lost.id]
+    assert hold_of(scene)[2] == "ours"
+
+
+def test_without_a_reading_of_the_address_nothing_is_asked(scene: Scene) -> None:
+    """A failed read of the address before any reading asks nothing; a failed read after one keeps the reading."""
+    lost_ones(scene, 2)
+    scene.source.address_failure = "timeout"
+    scene.run()
+    assert scene.source.redeliveries == []
+    assert hold_of(scene)[2] is None
+    scene.source.address_failure = None
+    scene.later()
+    assert len(scene.source.redeliveries) == 2
+    scene.push(drop=True, after=f"{50:040x}")
+    scene.source.address_failure = "timeout"
+    scene.later(redelivery.ADDRESS_SECONDS)
+    assert len(scene.source.redeliveries) == 3  # the reading before stays
+    assert scene.source.address_reads == 3
+
+
+def test_a_job_without_this_hub_s_address_asks_nothing(scene: Scene) -> None:
+    lost_ones(scene, 1)
+    pool = scene.watch.hub.app.state.hub.pool
+    ledger.pass_hook(pool, scene.source, scene.watch.hub.clock, redeliver=True, address=None)
+    assert scene.source.redeliveries == []
+    assert scene.source.address_reads == 0
+
+
+def test_the_address_is_not_read_below_the_budget_floor(scene: Scene) -> None:
+    lost_ones(scene, 1)
+    scene.source.left = ledger.BUDGET_FLOOR + 1
+
+    def drop() -> None:
+        scene.source.left = ledger.BUDGET_FLOOR - 1
+
+    scene.source.on_page = drop
+    scene.run()
+    assert scene.source.address_reads == 0
+    assert scene.source.redeliveries == []
+
+
+# --- the App's budget ---
 
 
 def test_no_redelivery_below_the_budget_floor_and_one_a_pass_without_a_reading(scene: Scene) -> None:
     lost_ones(scene, 3)
+    scene.run()  # the address is read with a reading of the budget
+    scene.source.redeliveries.clear()
+    lost_ones(scene, 3, start=10)
     scene.source.left = ledger.BUDGET_FLOOR + 1
     pages = scene.source.pages
 
@@ -234,7 +526,7 @@ def test_no_redelivery_below_the_budget_floor_and_one_a_pass_without_a_reading(s
         scene.source.left = ledger.BUDGET_FLOOR - 1
 
     scene.source.on_page = drop
-    scene.run()
+    scene.later()
     assert scene.source.pages == pages + 1
     assert scene.source.redeliveries == []
     scene.source.on_page = None
@@ -243,14 +535,17 @@ def test_no_redelivery_below_the_budget_floor_and_one_a_pass_without_a_reading(s
     assert len(scene.source.redeliveries) == 1  # without a reading: one ask a pass
 
 
+# --- step 4: a wrong secret ---
+
+
 def test_a_wrong_secret_is_asked_only_once_a_later_delivery_was_accepted(scene: Scene) -> None:
     """GitHub signs a redelivery with the hook's current secret: a `signature` gap is due only once the hook's list
-    shows a later delivery accepted, then it is asked and arrives."""
-    refused = scene.push(secret=b"\x01" * 32)
+    shows a later delivery accepted and stored, then it is asked and arrives."""
+    refused = scene.push(secret=WRONG)
     assert refused.status_code == 401
     scene.run()
     assert scene.source.redeliveries == []
-    assert gap_state(scene, refused.delivery.delivery_id) == (0, None, None)
+    assert gap_state(scene, refused.delivery.delivery_id)[:3] == (0, None, None)
     scene.watch.hub.clock.advance(1)
     scene.push()  # the secret works again
     scene.later()
@@ -260,26 +555,64 @@ def test_a_wrong_secret_is_asked_only_once_a_later_delivery_was_accepted(scene: 
     assert scene.reasons() == []
 
 
-def test_a_signature_gap_whose_asks_are_spent_is_never_made_due_again(scene: Scene) -> None:
-    refused = scene.push(secret=b"\x01" * 32)
+def test_an_accepted_delivery_the_hub_did_not_store_arms_nothing(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another receiver's `2XX` proves nothing of this hub's secret: only a delivery the hub stored arms a gap."""
+    refused = scene.push(secret=WRONG)
     scene.run()
-    scene.hooks.refuse = 500
-    for index in range(ledger.MAX_ASKS):
-        scene.watch.hub.clock.advance(ledger.REASK_SECONDS * 2**index)
+    scene.watch.hub.clock.advance(1)
+    monkeypatch.setattr(scene, "sink", lambda url, headers, body: 200)
+    scene.push(after="c" * 40)
+    monkeypatch.undo()
+    scene.later()
+    scene.later()
+    assert refused.id not in scene.source.redeliveries
+    assert scene.health()["open_signature"] == 1
+
+
+def test_a_signature_gap_asked_into_a_second_wrong_secret_waits_for_the_next_accepted_delivery(scene: Scene) -> None:
+    """The secret is wrong again when the gap is asked: its redelivery is refused `401` again, and the gap is not due
+    after its wait alone - without a delivery accepted since its ask it spends no ask; once the hook accepts a delivery
+    again it is armed again (its wait passed), asked and closes."""
+    refused = scene.push(secret=WRONG)
+    scene.run()
+    scene.watch.hub.clock.advance(1)
+    scene.push(after="b" * 40)  # the secret works
+    scene.hooks.configure(APP_ID, ADDRESS, WRONG)  # and the redelivery meets a wrong secret again
+    scene.later()
+    assert scene.source.redeliveries == [refused.id]
+    for _ in range(int(redelivery.WAITS[0] / ledger.PASS_SECONDS) + 2):
+        scene.later()
+    assert scene.source.redeliveries == [refused.id]  # its wait passed, but nothing was accepted since
+    assert gap_state(scene, refused.delivery.delivery_id)[:2] == (1, None)
+    scene.hooks.configure(APP_ID, ADDRESS, scene.secret)
+    scene.watch.hub.clock.advance(1)
+    scene.push(after="d" * 40)
+    scene.later()
+    assert scene.source.redeliveries == [refused.id, refused.id]
+    scene.later()
+    assert scene.gaps()[0][3] == "stored"
+
+
+def test_a_signature_gap_whose_asks_are_spent_is_never_made_due_again(scene: Scene) -> None:
+    refused = scene.push(secret=WRONG)
+    scene.run()
+    scene.hooks.refuse = 400
+    for index in range(askstore.MAX_ASKS):
+        scene.watch.hub.clock.advance(max(redelivery.WAITS))
         scene.push(after=f"{index + 1:040x}")  # each walk sees a later delivery accepted
         scene.later()
-    assert gap_state(scene, refused.delivery.delivery_id)[:2] == (ledger.MAX_ASKS, None)
+    assert gap_state(scene, refused.delivery.delivery_id)[:2] == (askstore.MAX_ASKS, None)
     scene.watch.hub.clock.advance(3600)
     scene.push(after=f"{99:040x}")
     scene.later()
-    assert len(asks(scene)) == ledger.MAX_ASKS
+    assert len(asks(scene)) == askstore.MAX_ASKS
 
 
 def test_signature_gaps_are_made_due_in_batches(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "BATCH", 2)
-    monkeypatch.setattr(ledger, "REDELIVER_PER_PASS", 10)
+    monkeypatch.setattr(redelivery, "PER_PASS", {"app": 10, "installation": 10})
     for index in range(5):
-        scene.push(secret=b"\x01" * 32, after=f"{index + 1:040x}")
+        scene.push(secret=WRONG, after=f"{index + 1:040x}")
     scene.run()
     scene.watch.hub.clock.advance(1)
     scene.push()
@@ -290,37 +623,47 @@ def test_signature_gaps_are_made_due_in_batches(scene: Scene, monkeypatch: pytes
 def test_the_deadline_ends_the_making_due_of_signature_gaps(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "BATCH", 1)
     for index in range(3):
-        scene.push(secret=b"\x01" * 32, after=f"{index + 1:040x}")
+        scene.push(secret=WRONG, after=f"{index + 1:040x}")
     scene.run()
     scene.watch.hub.clock.advance(1)
     scene.push()
     armed: list[int] = []
-    arm = store.arm_signature
+    arm = askstore.arm_signature
 
     def slow(*args: Any) -> int:
         armed.append(arm(*args))
         scene.watch.hub.clock.advance(ledger.DEADLINE_SECONDS)  # the pass's deadline passes during the first
         return armed[-1]
 
-    monkeypatch.setattr(store, "arm_signature", slow)
+    monkeypatch.setattr(askstore, "arm_signature", slow)
     scene.later()
     assert armed == [1]
     assert scene.source.redeliveries == []  # past the deadline nothing is asked either
 
 
 def test_a_gap_of_s1a_s_version_is_never_asked(scene: Scene) -> None:
-    """A gap opened before the migration of S1c has no attempt, so it is never due."""
+    """A gap opened before the migration of S1c has no attempt, so it is never due - a `signature` one never armed."""
     now = scene.watch.hub.clock()
-    scene.watch.desk.execute(
-        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, http_status, reason, delivered_at, listed_at)"
-        " VALUES (%s, 'old-1', 0, 'failed', %s, %s)",
-        HOOK,
-        now,
-        now,
-    )
+    for delivery_id, reason in (("old-1", "failed"), ("old-2", "signature")):
+        scene.watch.desk.execute(
+            "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, http_status, reason, delivered_at, listed_at)"
+            " VALUES (%s, %s, 0, %s, %s, %s)",
+            HOOK,
+            delivery_id,
+            reason,
+            now - timedelta(seconds=5),
+            now,
+        )
     scene.run()
+    scene.watch.hub.clock.advance(1)
+    scene.push()
+    scene.later()
     assert scene.source.redeliveries == []
-    assert gap_state(scene, "old-1") == (0, None, None)
+    assert gap_state(scene, "old-1")[:3] == (0, None, None)
+    assert gap_state(scene, "old-2")[:3] == (0, None, None)
+
+
+# --- what decides the gap otherwise ---
 
 
 def test_the_switch_off_asks_nothing(scene: Scene) -> None:
@@ -346,6 +689,40 @@ def test_an_import_is_the_other_path_and_its_gaps_are_never_asked(
     assert scene.source.redeliveries == []
 
 
+def test_a_walk_over_several_passes_asks_nothing_until_it_ended_and_its_import_closes_the_gaps(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's probe: a walk of three passes opens gaps on its first pages, then finds more than `MAX_MISSING`
+    and asks for an import; none of its gaps was asked meanwhile."""
+    monkeypatch.setattr(ledger, "MAX_MISSING", 4)
+    monkeypatch.setattr(ledger, "WALK_PAGES", 1)
+    monkeypatch.setattr(listing, "PER_PAGE", 2)
+    lost_ones(scene, 6)
+    scene.run()
+    assert len(scene.gaps()) == 2
+    assert scene.health()["walk_cursor"] is not None
+    scene.later()
+    assert scene.source.redeliveries == []
+    scene.later()
+    assert {row[3] for row in scene.gaps()} == {"import"}
+    assert scene.source.redeliveries == []
+
+
+def test_a_pending_import_asks_nothing(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An import the deadline left unfinished is pending: the pass asks nothing until it is done."""
+    monkeypatch.setattr(ledger, "MAX_MISSING", 1)
+    lost_ones(scene, 2)
+    drain = ledger._drain
+
+    def unfinished(run: Any, how: str, step: Any, now: datetime) -> bool:
+        return False if how == "import" else drain(run, how, step, now)
+
+    monkeypatch.setattr(ledger, "_drain", unfinished)
+    scene.run()
+    assert scene.source.redeliveries == []
+    assert {row[3] for row in scene.gaps()} == {None}
+
+
 def test_a_failed_list_request_asks_nothing(scene: Scene) -> None:
     scene.redeliver = False
     lost_ones(scene, 1)
@@ -359,7 +736,7 @@ def test_a_failed_list_request_asks_nothing(scene: Scene) -> None:
 def test_a_failure_of_the_redelivery_never_stops_the_comparison(scene: Scene) -> None:
     lost_ones(scene, 1)
 
-    def broken(attempt_id: int) -> int:
+    def broken(attempt_id: int) -> listing.Answered:
         raise RuntimeError("broken")
 
     scene.source.redeliver = broken  # type: ignore[method-assign]
@@ -370,28 +747,11 @@ def test_a_failure_of_the_redelivery_never_stops_the_comparison(scene: Scene) ->
     assert scene.reasons() == ["missing"]
 
 
-def test_a_lost_lease_during_the_asks_ends_the_pass(scene: Scene) -> None:
-    lost_ones(scene, 2)
-    original = scene.source.redeliver
-
-    def steal(attempt_id: int) -> int:
-        with scene.watch.hub.app.state.hub.pool.connection() as connection:
-            connection.execute(
-                "UPDATE hub.gh_hook_health SET lease_holder = gen_random_uuid() WHERE hook = %s", (HOOK,)
-            )
-        return original(attempt_id)
-
-    scene.source.redeliver = steal  # type: ignore[method-assign]
-    assert scene.run()
-    assert asks(scene) == []  # the ask's record needs the lease
-    assert ledger.STATS.asked == {}
-
-
-def test_the_deadline_ends_the_asks(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_deadline_ends_the_asks(scene: Scene) -> None:
     lost_ones(scene, 3)
     original = scene.source.redeliver
 
-    def slow(attempt_id: int) -> int:
+    def slow(attempt_id: int) -> listing.Answered:
         scene.watch.hub.clock.advance(ledger.DEADLINE_SECONDS)
         return original(attempt_id)
 
@@ -400,29 +760,53 @@ def test_the_deadline_ends_the_asks(scene: Scene, monkeypatch: pytest.MonkeyPatc
     assert len(scene.source.redeliveries) == 1
 
 
-def test_the_route_shows_the_asks_of_the_hour_and_of_each_gap(scene: Scene) -> None:
-    scene.hooks.refuse = 500
+# --- what the operator sees ---
+
+
+def test_the_route_shows_the_asks_of_each_gap_the_hold_the_budgets_and_the_owners_reads(scene: Scene) -> None:
+    scene.hooks.refuse = 400
     lost = scene.push(drop=True)
     scene.run()
-    body = admin(scene.watch).browser.get("/v1/platform/github-mirror").json()
+    body = mirror(scene)
     [hook] = body["hooks"]
-    assert hook["redelivery"]["asks"] == 1
+    assert hook["redelivery"] == {"address": "ours"}
     [gap] = body["gaps"]
     assert gap["delivery_id"] == lost.delivery.delivery_id
     assert gap["asks"] == 1
     assert "ask_at" in gap
-    scene.later(ledger.REASK_SECONDS)
-    scene.later(2 * ledger.REASK_SECONDS)
-    scene.later(4 * ledger.REASK_SECONDS)
-    [gap] = admin(scene.watch).browser.get("/v1/platform/github-mirror").json()["gaps"]
-    assert gap["asks"] == ledger.MAX_ASKS
+    [budget] = body["budgets"]
+    assert (budget["identity"], budget["this_hour"], budget["last_hour"]) == (HOOK, 1, 0)
+    assert body["owner_hooks"] == []
+    for wait in redelivery.WAITS:
+        scene.later(wait)
+    [gap] = mirror(scene)["gaps"]
+    assert gap["asks"] == askstore.MAX_ASKS
     assert "ask_at" not in gap
+    scene.push(drop=True, after="e" * 40)
+    scene.hooks.refuse = 503
+    scene.later()
+    [hook] = mirror(scene)["hooks"]
+    assert set(hook["redelivery"]) == {"address", "held_until"}
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        askstore.note_owner_hooks(
+            connection, askstore.OwnerHooks("dfx-org", 5, 3, 2, True, None), scene.watch.hub.clock()
+        )
+        askstore.note_owner_hooks(
+            connection, askstore.OwnerHooks("other", 0, 0, 0, False, "permission_missing"), scene.watch.hub.clock()
+        )
+    owners = mirror(scene)["owner_hooks"]
+    assert [(o["org"], o["listed"], o["posting_here"], o["followed"], o["cut"]) for o in owners] == [
+        ("dfx-org", 5, 3, 2, True),
+        ("other", 0, 0, 0, False),
+    ]
+    assert "error" not in owners[0]
+    assert owners[1]["error"] == "permission_missing"
 
 
 def test_the_textfile_shows_the_redeliveries_from_zero(scene: Scene) -> None:
     with scene.watch.hub.app.state.hub.pool.connection() as connection:
         lines = ledger.lines(connection, scene.watch.hub.clock(), frozenset({HOOK}))
-    for outcome in ledger.ASK_OUTCOMES:
+    for outcome in redelivery.ASK_OUTCOMES:
         assert f'agent_hub_github_redeliveries_total{{hook="{HOOK}",outcome="{outcome}"}} 0' in lines
     for suffix in ("sum", "count", "max"):
         assert f'agent_hub_github_redelivery_seconds_{suffix}{{hook="{HOOK}"}} 0' in lines
@@ -447,6 +831,9 @@ def test_the_measurement_keeps_the_longest_and_the_sum(stats: ledger.Stats) -> N
 def test_the_job_redelivers_only_while_its_switch_is_on(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     lost_ones(scene, 1)
     monkeypatch.setattr(sources, "of", lambda config: [scene.source])
+    monkeypatch.setattr(sources, "webhook_address", lambda config: ADDRESS)
+    reads: list[askstore.OwnerHooks] = [askstore.OwnerHooks("dfx-org", 1, 1, 1, False)]
+    monkeypatch.setattr(sources, "refresh", lambda config, now: reads)
     hub = scene.watch.hub.app.state.hub
 
     def context(*names: str) -> SimpleNamespace:
@@ -456,6 +843,7 @@ def test_the_job_redelivers_only_while_its_switch_is_on(scene: Scene, monkeypatc
 
     ledger.run_job(context(GITHUB_DELIVERY_LEDGER))
     assert scene.source.redeliveries == []
+    assert [o["org"] for o in mirror(scene)["owner_hooks"]] == ["dfx-org"]  # the owners' read is recorded
     scene.watch.hub.clock.advance(ledger.PASS_SECONDS)
     ledger.run_job(context(GITHUB_DELIVERY_REDELIVERY))  # the ledger off: nothing
     assert scene.source.redeliveries == []
@@ -463,54 +851,46 @@ def test_the_job_redelivers_only_while_its_switch_is_on(scene: Scene, monkeypatc
     assert len(scene.source.redeliveries) == 1
 
 
-@pytest.mark.parametrize(("asked", "expected"), [(0, 120), (1, 240), (2, 480), (3, None)])
-def test_the_wait_doubles_and_ends_after_max_asks(asked: int, expected: int | None) -> None:
-    now = ledger._hour(scene_time())
-    found = ledger.next_ask(asked, now)
+# --- the functions and the bounds ---
+
+
+def test_the_bounds_are_pinned() -> None:
+    """The bounds of the module docstring, reasoned against GitHub's secondary limits (80 content writes a minute,
+    500 an hour per identity): half the hour for the App's JWT, an eighth for an installation."""
+    assert redelivery.PER_PASS == {"app": 4, "installation": 2}
+    assert redelivery.PER_HOUR == {"app": 240, "installation": 60}
+    assert redelivery.WAITS == (120, 900, 7200, 43200)
+    assert askstore.MAX_ASKS == 5 == len(redelivery.WAITS) + 1
+    assert sum(redelivery.WAITS) < ledger.WINDOW_SECONDS
+    assert (redelivery.HOLD_SECONDS, redelivery.MAX_HOLD_SECONDS, redelivery.ADDRESS_SECONDS) == (300, 3600, 3600)
+    assert redelivery.SENT_CODES == ("timeout", "unreachable", "invalid_answer")
+    assert redelivery.HOOK_OUTCOMES == ("rate_limited", "unauthorized", "forbidden", "server_error")
+    for kind in ("app", "installation"):
+        assert redelivery.PER_PASS[kind] * 60 / ledger.PASS_SECONDS <= 80 / 4  # a quarter of a minute's limit
+        assert redelivery.PER_HOUR[kind] <= 500 / 2
+
+
+@pytest.mark.parametrize(("asked", "expected"), [(0, 120), (1, 900), (2, 7200), (3, 43200), (4, None)])
+def test_the_waits_of_a_gap_and_its_last_ask(asked: int, expected: int | None) -> None:
+    now = datetime(2026, 12, 23, 10, 17, 5, 123, tzinfo=UTC)
+    found = redelivery.next_ask(asked, now)
     assert found == (None if expected is None else now + timedelta(seconds=expected))
 
 
-def scene_time() -> datetime:
-    return datetime(2026, 12, 23, 10, 17, 5, 123, tzinfo=UTC)
-
-
-def _claimed(ask_hour: datetime, ask_count: int) -> store.Claimed:
-    return store.Claimed(
-        compared_through=None,
-        compared_at=None,
-        swept_through=None,
-        walk_cursor=None,
-        walk_top_at=None,
-        walk_started_at=None,
-        walk_missing=0,
-        walk_floor=None,
-        walk_sweep=False,
-        walk_accepted_at=None,
-        stored_seq=None,
-        open_signature=0,
-        import_since=None,
-        import_until=None,
-        import_before=None,
-        first_floor=None,
-        ask_hour=ask_hour,
-        ask_count=ask_count,
-    )
-
-
-def test_the_room_of_a_pass() -> None:
-    now = scene_time()
-    hour = ledger._hour(now)
-    assert (hour.minute, hour.second, hour.microsecond) == (0, 0, 0)
-    claimed = _claimed(hour, ledger.MAX_ASKS_PER_HOUR - 2)
-    assert ledger._room(claimed, 0, now) == 2
-    assert ledger._room(claimed, 2, now) == 0
-    older = _claimed(hour - timedelta(hours=1), ledger.MAX_ASKS_PER_HOUR)
-    assert ledger._room(older, 0, now) == ledger.REDELIVER_PER_PASS
-    assert ledger._room(older, 3, now) == 1
+def test_the_hour_and_its_rest() -> None:
+    now = datetime(2026, 12, 23, 10, 15, 0, 7, tzinfo=UTC)
+    assert redelivery.hour_of(now) == datetime(2026, 12, 23, 10, tzinfo=UTC)
+    assert redelivery.rest_of(now.replace(microsecond=0)) == 0.75
+    assert redelivery.rest_of(datetime(2026, 12, 23, 10, tzinfo=UTC)) == 1.0
+    assert redelivery.kind_of("app:12") == "app"
+    assert redelivery.kind_of("installation:7") == "installation"
 
 
 def test_the_outcome_of_github_s_answer() -> None:
-    assert [listing.asked(status) for status in (200, 201, 202, 203, 404, 422, 403, 429, 401, 500, 0)] == [
+    def outcome(status: int, **headers: str) -> str:
+        return listing.asked(listing.answered(status, {k.replace("_", "-"): v for k, v in headers.items()}, 100.0))
+
+    assert [outcome(status) for status in (200, 201, 202, 203, 404, 422, 429, 401, 403, 500, 503, 400, 0)] == [
         "asked",
         "asked",
         "asked",
@@ -518,9 +898,202 @@ def test_the_outcome_of_github_s_answer() -> None:
         "gone",
         "gone",
         "rate_limited",
-        "rate_limited",
         "unauthorized",
+        "forbidden",
+        "server_error",
+        "server_error",
         "refused",
         "refused",
     ]
+    assert outcome(403, retry_after="60") == "rate_limited"
+    assert outcome(403, x_ratelimit_remaining="0", x_ratelimit_reset="900") == "rate_limited"
+    assert outcome(403, x_ratelimit_remaining="1", x_ratelimit_reset="900") == "forbidden"
+    assert listing.answered(429, {"retry-after": "60"}, 100.0) == listing.Answered(429, 160.0, True)
+    assert listing.answered(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "900"}, 100.0) == (
+        listing.Answered(403, 900.0, True)
+    )
+    assert listing.answered(503, {"retry-after": "x"}, 100.0) == listing.Answered(503, None, False)
+    assert listing.answered(403, {"x-ratelimit-remaining": "0"}, 100.0) == listing.Answered(403, None, True)
+    assert listing.answered(200, {"retry-after": "1" * 13}, 100.0) == listing.Answered(200, None, False)
     assert listing.attempts_path(12) == "/app/hook/deliveries/12/attempts"
+
+
+# --- the statements' conditions against the database ---
+
+
+def _gap(scene: Scene, delivery_id: str, **values: Any) -> None:
+    now = scene.watch.hub.clock()
+    row = {
+        "reason": "signature",
+        "delivered_at": now - timedelta(seconds=60),
+        "attempt_id": 7,
+        "asks": 0,
+        "asked_at": None,
+        "ask_at": None,
+        "closed_at": None,
+        "closed_by": None,
+        **values,
+    }
+    if row["asks"] > 0 and row["asked_at"] is None:
+        row["asked_at"] = now - timedelta(hours=2)  # long before every accepted delivery of these tests
+    scene.watch.desk.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, http_status, reason, delivered_at, listed_at, attempt_id,"
+        " asks, asked_at, ask_at, closed_at, closed_by) VALUES (%s, %s, 401, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        HOOK,
+        delivery_id,
+        row["reason"],
+        row["delivered_at"],
+        now,
+        row["attempt_id"],
+        row["asks"],
+        row["asked_at"],
+        row["ask_at"],
+        row["closed_at"],
+        row["closed_by"],
+    )
+
+
+def _armed(scene: Scene, accepted: datetime) -> set[str]:
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        askstore.arm_signature(connection, HOOK, accepted, scene.watch.hub.clock(), redelivery.WAITS)
+    return {
+        str(row[0])
+        for row in scene.watch.desk.rows("SELECT delivery_id FROM hub.gh_delivery_gap WHERE ask_at IS NOT NULL")
+    }
+
+
+def test_arm_signature_takes_only_what_is_still_to_arm(scene: Scene) -> None:
+    """Sent strictly before the accepted delivery, asked strictly before it, with an attempt, asks left, open."""
+    scene.run()
+    now = scene.watch.hub.clock()
+    accepted = now - timedelta(seconds=30)
+    _gap(scene, "before", delivered_at=accepted - timedelta(seconds=1))
+    _gap(scene, "same", delivered_at=accepted)
+    _gap(scene, "after", delivered_at=accepted + timedelta(seconds=1))
+    _gap(scene, "no-attempt", attempt_id=None)
+    _gap(scene, "spent", asks=askstore.MAX_ASKS - 1 + 1)
+    _gap(scene, "last", asks=askstore.MAX_ASKS - 1)
+    _gap(scene, "asked-before", asks=1, asked_at=accepted - timedelta(seconds=1))
+    _gap(scene, "asked-same", asks=1, asked_at=accepted)
+    _gap(scene, "closed", closed_at=now, closed_by="import")
+    _gap(scene, "failed", reason="failed")
+    assert _armed(scene, accepted) == {"before", "last", "asked-before"}
+
+
+def test_arm_signature_keeps_the_wait_of_a_gap_s_last_ask(scene: Scene) -> None:
+    scene.run()
+    now = scene.watch.hub.clock()
+    _gap(scene, "fresh")
+    _gap(scene, "waiting", asks=1, asked_at=now - timedelta(seconds=60))
+    _gap(scene, "waited", asks=2, asked_at=now - timedelta(seconds=redelivery.WAITS[1] + 1))
+    _armed(scene, now)
+    rows = dict(scene.watch.desk.rows("SELECT delivery_id, ask_at FROM hub.gh_delivery_gap WHERE ask_at IS NOT NULL"))
+    assert rows["fresh"] == now
+    assert rows["waiting"] == now - timedelta(seconds=60) + timedelta(seconds=redelivery.WAITS[0])
+    assert rows["waited"] == now
+
+
+def test_the_arm_runs_once_per_accepted_delivery(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once an arm armed fewer than a batch, `armed_through` keeps the accepted delivery and the next passes arm
+    nothing until a newer one is accepted."""
+    scene.push(secret=WRONG)
+    scene.run()
+    scene.watch.hub.clock.advance(1)
+    scene.push()
+    calls: list[datetime] = []
+    arm = askstore.arm_signature
+
+    def counted(connection: Any, hook: str, accepted: datetime, now: datetime, waits: tuple[int, ...]) -> int:
+        calls.append(accepted)
+        return arm(connection, hook, accepted, now, waits)
+
+    monkeypatch.setattr(askstore, "arm_signature", counted)
+    scene.later()
+    assert len(calls) == 1
+    [armed] = scene.watch.desk.rows("SELECT armed_through FROM hub.gh_hook_health WHERE hook = %s", HOOK)
+    assert armed[0] == calls[0]
+    scene.later()  # the redelivery itself arrived and is listed accepted: a newer accepted delivery
+    assert len(calls) == 2
+    scene.later()
+    scene.later()
+    assert len(calls) == 2  # nothing newer accepted: no arm
+    scene.watch.hub.clock.advance(1)
+    scene.push(after="f" * 40)
+    scene.later()
+    assert len(calls) == 3
+
+
+def test_due_reads_in_the_order_the_gaps_became_due_then_by_id(scene: Scene) -> None:
+    scene.run()
+    now = scene.watch.hub.clock()
+    _gap(scene, "first", reason="failed", ask_at=now - timedelta(seconds=5))
+    _gap(scene, "second", reason="failed", ask_at=now - timedelta(seconds=9))
+    _gap(scene, "third", reason="failed", ask_at=now - timedelta(seconds=9))
+    _gap(scene, "later", reason="failed", ask_at=now + timedelta(seconds=1))
+    _gap(scene, "closed", reason="failed", ask_at=now - timedelta(seconds=99), closed_at=now, closed_by="stored")
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        found = askstore.due(connection, HOOK, now, 10)
+    assert [gap.delivery_id for gap in found] == ["second", "third", "first"]
+
+
+def test_an_answer_never_changes_a_closed_gap(scene: Scene) -> None:
+    """`answered` changes only an open gap with its ask pending: a gap the walk closed meanwhile stays closed."""
+    scene.run()
+    now = scene.watch.hub.clock()
+    _gap(scene, "closed", reason="failed", asks=1, closed_at=now, closed_by="stored")
+    scene.watch.desk.execute("UPDATE hub.gh_delivery_gap SET ask_pending = true WHERE delivery_id = 'closed'")
+    gap = askstore.Due("closed", 7, 1, None, "failed")
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        closed = askstore.answered(
+            connection,
+            HOOK,
+            gap,
+            outcome="gone",
+            status=404,
+            sent_at=now,
+            back=True,
+            resume=now,
+            hold=None,
+            note_hook=False,
+            log=True,
+            now=now,
+        )
+    assert closed == []
+    row = scene.watch.desk.rows(
+        "SELECT asks, closed_by, ask_pending FROM hub.gh_delivery_gap WHERE delivery_id = 'closed'"
+    )[0]
+    assert tuple(row) == (1, "stored", True)
+
+
+def test_take_counts_nothing_for_a_closed_or_pending_gap(scene: Scene) -> None:
+    scene.run()
+    now = scene.watch.hub.clock()
+    _gap(scene, "closed", reason="failed", closed_at=now, closed_by="stored")
+    _gap(scene, "pending", reason="failed", asks=1)
+    scene.watch.desk.execute("UPDATE hub.gh_delivery_gap SET ask_pending = true WHERE delivery_id = 'pending'")
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        for delivery_id in ("closed", "pending"):
+            assert not askstore.take(
+                connection,
+                HOOK,
+                askstore.Due(delivery_id, 7, 0, None, "failed"),
+                identity=HOOK,
+                bound=5,
+                next_at=None,
+                hour=redelivery.hour_of(now),
+                rest=1.0,
+                now=now,
+            )
+    assert scene.watch.desk.rows("SELECT count(*) FROM hub.gh_redelivery_budget")[0][0] == 0
+
+
+def test_the_partial_index_holds_max_asks() -> None:
+    """The index `gh_delivery_gap_to_arm` of the migration names `askstore.MAX_ASKS`."""
+    from pathlib import Path  # noqa: PLC0415
+
+    import agent_hub  # noqa: PLC0415
+
+    migration = Path(agent_hub.__file__).parent / "db/migrations/20261223075903_github_delivery_redelivery.sql"
+    text = migration.read_text()
+    assert f"asks < {askstore.MAX_ASKS}" in text
+    assert "gh_delivery_gap_to_arm" in text

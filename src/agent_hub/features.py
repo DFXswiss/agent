@@ -297,12 +297,12 @@ missing delivery again (`POST /app/hook/deliveries/{id}/attempts`), bounded per 
 each ask in `hub.gh_redelivery`. Off, the job asks nothing, as in S1a, and a gap closes `stored` only through a
 person's redelivery or `expired` after GitHub's three days; the gaps' due times stay stored. No route is behind it."""
 GITHUB_OWNER_HOOK_LEDGER = "github_owner_hook_ledger"
-"""The owners' webhooks of open decision O-3 of ADR-2032 (`agent_hub.deliveryledger.sources.organization_hooks`):
+"""The owners' webhooks of decision O-3 of ADR-2032 (`agent_hub.deliveryledger.sources.organization_hooks`):
 while `github_delivery_ledger` is on too, the job `deliveryledger.compare` lists, once an hour, the webhooks of the
 organization the App "DFX Agent" is installed on that post to this hub, with a token of the organization permission
 "Webhooks" at write, and compares their lists of deliveries like an App's (and asks their redelivery while
-`github_delivery_redelivery` is on). Its activation in production waits for the owner's decision of O-3, which asks for
-that permission. Off, no owner's webhook is read, listed or asked. No route is behind it."""
+`github_delivery_redelivery` is on); the installation must grant that permission (`permission_missing` otherwise).
+Off, no owner's webhook is read, listed or asked. No route is behind it."""
 PLACEMENT_FREE_FIGURE = "placement_free_figure"
 """The placement goes by the free figure of the devices (ADR-2020 D-2020-15, package ML-22, KONZEPT E-71 as changed on
 2026-12-22, `agent_hub.scheduler.load.free_placement`): among devices of equal occupancy the one with the higher

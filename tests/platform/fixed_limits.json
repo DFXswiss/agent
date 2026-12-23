@@ -79,8 +79,6 @@
    "MAX_INSTALLED": "page"
   },
   "src/agent_hub/deliveryledger/ledger.py": {
-   "MAX_ASKS": "retry",
-   "MAX_ASKS_PER_HOUR": "rate",
    "MAX_MISSING": "answer",
    "MAX_STATS_HOOKS": "answer"
   },
@@ -2662,6 +2660,15 @@
   "src/agent_runner/ci/placed.py": {
    "RESULT_MAX": "size",
    "URL_MAX": "size"
+  },
+  "src/agent_hub/deliveryledger/askstore.py": {
+   "MAX_ASKS": "retry"
+  },
+  "src/agent_hub/deliveryledger/redelivery.py": {
+   "MAX_HOLD_SECONDS": "time"
+  },
+  "src/agent_hub/deliveryledger/sources.py": {
+   "MAX_OWNER_HOOKS_PER_ORG": "rate"
   }
  },
  "slices": {
@@ -4672,10 +4679,12 @@
    "/properties/hooks/maxItems": "page"
   },
   "contracts/api/platform-github-mirror.response.json": {
+   "/properties/budgets/maxItems": "answer",
    "/properties/gaps/items/properties/http_status/maximum": "integer",
    "/properties/gaps/maxItems": "page",
    "/properties/hooks/items/properties/reasons/maxItems": "answer",
-   "/properties/hooks/maxItems": "answer"
+   "/properties/hooks/maxItems": "answer",
+   "/properties/owner_hooks/maxItems": "answer"
   },
   "contracts/audit/github_hook.create.json": {
    "/properties/app_id/maximum": "integer",
