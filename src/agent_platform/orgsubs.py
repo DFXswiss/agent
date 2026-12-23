@@ -167,7 +167,7 @@ def _program_rows(answer: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _org_program(account: Account, org: str) -> tuple[str, int, dict[str, Any]] | None:
     """`(record ID, version, body)` of the organization's subscription login of the second program
-    (`program_records`), opened with its key after the check of its author (`_opened_org_record`); None without one."""
+    (`program_records`), opened with its key after the check of its author (`opened_org_record`); None without one."""
     found = _program_rows(account.call("GET", f"{_base(org)}/subscriptions"))
     if not found:
         return None
@@ -360,7 +360,8 @@ def _move(
     again once, so the moved record holds the newest tokens (`MOVE_MARGIN_S`)."""
     url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
     kind = PROGRAM_KIND if program else KIND
-    for attempt in (1, 2):
+    retried = False
+    while True:
         try:
             if program:
                 version, body = _opened_program(account, org, record_id, target)
@@ -385,11 +386,11 @@ def _move(
         try:
             answer = account.call("PUT", url, {"record": record, "expected_version": version})
         except PlatformError as error:
-            if attempt == 1 and program and error.fields.get("hub_error") == "version_conflict":
+            if not retried and program and error.fields.get("hub_error") == "version_conflict":
+                retried = True
                 continue  # a renewal stored a newer version: open it and seal it again
             raise
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
-    raise AssertionError("unreachable")  # pragma: no cover - the second attempt returns or raises
 
 
 def _job(account: Account, org: str, job: str) -> dict[str, Any]:
