@@ -31,9 +31,9 @@ the story the rule moved, not a part of this package.
   "Resolutions" ("Sidebar": the organization's configuration in the same tree), right after a rule was saved: the line
   that says so, the rule as a row with its name as the link to its page, what it applies to and its state, and the
   link to the full list with the archived rules ("Calm pages": at most ten rows).
-  No figure stands above the rules: the figures are the hub's answer (#2323), which the hub of this branch does not
-  give yet, and the page computes none itself (invariant 7); with #2323 merged, the figures switched on and off stand
-  there.
+  The figures switched on and off stand above the rules exactly as the hub's answer names them (`figures`, #2323), and
+  the page computes none itself (invariant 7); the hub these pictures were taken with named none, so they show no
+  figure.
 - `02-new-rule` - "New rule" in the one dialog of the client, centred on the desktop and a sheet on the phone ("dialogs
   become sheets"): the three ready rules of section 8 as a choice, each with its name and a sentence of what it does,
   the name taken from the chosen ready rule, the description typed, "Switch the rule on at once" and the sentence that

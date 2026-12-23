@@ -150,6 +150,11 @@ test('a ready rule saved, run by the hub on a completed sub-task, renamed, switc
     await expect(enabled).toContainText(String(told.figures.enabled));
     await expect(disabled).toContainText(String(told.figures.disabled));
   }
+  // the way to the full list, the control the volume gate waits for (`e2e/volume/automation.spec.ts`)
+  await expect(page.getByTestId('automation.org.overview.remainder')).toHaveAttribute(
+    'href',
+    `${automation(seed)}/all`,
+  );
   await checks(page);
   expect(await calmCheck(page, info, 'route:/o/:org/settings/automation')).toEqual([]);
   await picture(page, info, '01-automation');
@@ -233,6 +238,11 @@ test('a ready rule saved, run by the hub on a completed sub-task, renamed, switc
   await readPage(page, 'automation.topic');
   await expect(page.getByTestId('automation.topic.head.title')).toHaveText('Automation of Payments');
   await expect(page.getByTestId('automation.topic.list.item')).toHaveCount(1);
+  // the way to the full list, the control the volume gate waits for (`e2e/volume/automation.spec.ts`)
+  await expect(page.getByTestId('automation.topic.overview.remainder')).toHaveAttribute(
+    'href',
+    `/o/${seed.org}/topics/${seed.topic}/automation/all`,
+  );
   await checks(page);
   expect(await calmCheck(page, info, 'route:/o/:org/topics/:topic/automation')).toEqual([]);
   await picture(page, info, '06-topic-automation');
