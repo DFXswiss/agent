@@ -199,15 +199,36 @@ describe('the settings of a topic', () => {
     locked(t, TOPIC_KEY_KIND, TOPIC, 91);
     mount(t, settings(t));
     await read();
-    expect(screen.getByTestId('topicconfig.workflow.used')).toHaveTextContent('whose name is not readable here');
+    expect(screen.getByTestId('topicconfig.workflow.used')).toHaveTextContent(
+      /^This topic uses a workflow whose name is not readable here \(statuses: 6, transitions: 9\)\.$/,
+    );
     expect(screen.getByTestId('topicconfig.key.state')).toHaveTextContent('cannot be read in this browser');
     expect(screen.queryByTestId('topicconfig.key.edit')).toBeNull();
     cleanup();
     const u = await world();
     hub(u, { workflow: FLOW });
-    mount(u, settings(u));
+    mount(u, settings(u), 'de');
     await read();
-    expect(screen.getByTestId('topicconfig.workflow.used')).toHaveTextContent('a workflow without a name');
+    expect(screen.getByTestId('topicconfig.workflow.used')).toHaveTextContent(
+      /^Dieses Thema nutzt einen Workflow ohne Namen \(Status: 6, Übergänge: 9\)\.$/,
+    );
+    cleanup();
+    const v = await world();
+    hub(v, { workflow: FLOW });
+    mount(v, settings(v));
+    await read();
+    expect(screen.getByTestId('topicconfig.workflow.used')).toHaveTextContent(
+      /^This topic uses a workflow without a name \(statuses: 6, transitions: 9\)\.$/,
+    );
+    cleanup();
+    const w = await world();
+    hub(w, { workflow: FLOW });
+    locked(w, WORKFLOW_KIND, FLOW);
+    mount(w, settings(w), 'de');
+    await read();
+    expect(screen.getByTestId('topicconfig.workflow.used')).toHaveTextContent(
+      /^Dieses Thema nutzt einen Workflow, dessen Name hier nicht lesbar ist \(Status: 6, Übergänge: 9\)\.$/,
+    );
   });
 
   it('sets a prefix: an invalid and a taken one are said, a valid one is sealed and the page read again', async () => {
