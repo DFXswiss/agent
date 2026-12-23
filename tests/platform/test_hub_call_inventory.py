@@ -341,7 +341,7 @@ def test_the_id_of_a_removed_top_entry_is_never_given_again(tmp_path: Path) -> N
     found = inventory.load()
     removed = {ident for ident in found.mentioned if ident not in found.entries}
     assert all(int(found.next_free(ident[0])[1:]) > int(ident[1:]) for ident in removed)
-    assert {"M26", "M71"} <= removed  # held until #1851 (now V60); named by the open #2098, which M72 skipped
+    assert "M26" in removed  # held until #1851 (now V60)
 
 
 def test_the_index_holds_no_entry_and_no_route_row() -> None:

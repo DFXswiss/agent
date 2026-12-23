@@ -57,6 +57,8 @@ OTHER_BRACES = {
     # the closed form of a launcher order's fault and the routes of the launcher in the check of the waiting audit rows
     # (ADR-2020, ML-03)
     "20261222201830_launcher_orders": "'/v1/device/launcher/orders/{id}/result'",
+    # the same check widened again for the routes of a placed CI check (ML-20), keeping the launcher's routes
+    "20261222210500_audit_wait_ci_placement": "'/v1/device/launcher/orders/{id}/result'",
     # the quantifiers of the head a pull request's count of changed files was read for (#2149)
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
 }

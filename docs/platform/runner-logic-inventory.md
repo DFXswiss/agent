@@ -923,8 +923,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, schedule, measure-decide, elect
-  - Where: `src/agent_runner/ci/controller.py` `Controller._start` (814), `Controller.advance` (770-784); `src/agent_runner/ci/area.py` `Area.capacity` (352), `Area._run` (439)
-  - Decides: a check starts when `WorkVms.can_start(size, kind=CI)` says a CI VM fits now, in the insertion order of the controller's heads and their checks; always on the device where the controller is installed.
+  - Where: `src/agent_runner/ci/controller.py` `Controller._start` (814), `Controller.advance` (770-784); `src/agent_runner/ci/area.py` `Area.capacity` (352), `Area._run` (439), `Area._remote` (906)
+  - Decides: a check starts when `WorkVms.can_start(size, kind=CI)` says a CI VM fits now, in the insertion order of the controller's heads and their checks; on the controller's device, or since ML-20 on the device the hub places it on (`Area._remote`: back here only on the hub's answer `gone`, `BACK`; no deadline of the device, E-76).
   - Package: WP-20
 - ID: MQ-11
   - Risk: high
@@ -5186,10 +5186,14 @@ covers that.
   - Items: MQ-04
 - Module: `src/agent_runner/ci/migrations.py`
   - Items: MQ-14
+- Module: `src/agent_runner/ci/placed.py`
+  - Items: none - runs a check the hub placed here and hands one without room to the hub (ML-20); where it runs and whether it comes back (`BACK`, also the hub's `unplaced`) are the hub's, no deadline of the device (E-76); `CLAIM_RETRY_S` is transport (`not-decisions.json`); the sealed parts and the ticket (key and run nonce) are crypto and format
 - Module: `src/agent_runner/ci/publish.py`
   - Items: none - checks the format of an image archive and pushes it by the registry protocol (format, transport)
 - Module: `src/agent_runner/ci/signing.py`
   - Items: none - signs an image's digest and verifies the signature read back in the simple signing form of `cosign` (format, crypto); the central executor calls it on the hub's order, nothing is chosen
+- Module: `src/agent_runner/ci/reconcile.py`
+  - Items: none - registers the reconcile step of the checks the hub placed on this device (ML-20)
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`

@@ -164,6 +164,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-1776",  # a target reports its attempt of a placed test run, a source cancels it
         "ADR-1417",  # addendum of 2026-12-21: a device reads the hub's state of a core pull request
         "ML-03",  # ADR-2020 section 4: the minimal VM launcher fetches the hub's orders, posts results and reports
+        "ADR-2020",  # ML-20: a device asks the hub to place a CI check on another device, polls, cancels and reports
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

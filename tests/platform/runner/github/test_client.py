@@ -422,6 +422,44 @@ def test_refusal_messages_include_the_validation_items_and_no_token_means_no_aut
     run(body)
 
 
+def test_location_answers_an_allowed_redirect_and_refuses_everything_else() -> None:
+    """ML-20 (`GitHubClient.location`): the target of the tarball's redirect at the codeload host of the configured web
+    URL, never followed; a redirect elsewhere, an answer that is no redirect and an error are refused."""
+    path = "/repos/octo-org/hello/tarball/" + "a" * 40
+    allowed = "https://codeload.ghe.example/octo-org/hello/legacy.tar.gz/" + "a" * 40 + "?token=short-lived"
+
+    async def body() -> None:
+        transport = answering(httpx.Response(302, headers={"location": allowed}))
+        async with mock_client(transport) as client:
+            assert await client.location(path) == allowed
+        seen = transport.seen  # type: ignore[attr-defined]
+        assert [str(request.url) for request in seen] == ["https://api.example/api/v3" + path]  # not followed
+        found = []
+        for answer in (
+            httpx.Response(302, headers={"location": "https://evil.example/archive.tar.gz"}),
+            httpx.Response(307, headers={"location": "https://user:pw@codeload.ghe.example/x"}),
+            httpx.Response(302),
+            httpx.Response(200, content=b"\x1f\x8b not a link"),
+            httpx.Response(404, json={"message": "Not Found"}),
+        ):
+            async with mock_client(answering(answer)) as client:
+                with pytest.raises(GitHubError) as refused:
+                    await client.location(path)
+                found.append(refused.value.kind)
+        assert found == ["invalid_response", "invalid_response", "invalid_response", "invalid_response", "not_found"]
+
+        def broken(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("down", request=request)
+
+        async with mock_client(httpx.MockTransport(broken)) as client:
+            with pytest.raises(GitHubError) as unreachable:
+                await client.location(path)
+        assert (unreachable.value.kind, unreachable.value.retryable) == ("unreachable", True)
+        assert codeload_allowed("https://ghe.example", allowed)
+
+    run(body)
+
+
 def test_a_forbidden_answer_names_an_sso_requirement_without_keeping_its_url() -> None:
     async def body() -> None:
         sso = httpx.Response(
