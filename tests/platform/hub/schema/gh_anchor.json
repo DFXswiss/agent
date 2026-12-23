@@ -1,0 +1,31 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["cause", "text"],
+    ["fields", "ARRAY"],
+    ["since", "timestamp with time zone"],
+    ["counted", "boolean"],
+    ["changed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["repo_id", "number"],
+  "indexes": ["(repo_id) INCLUDE (number) WHERE (cause <> 'equal'::text)"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the anchor's current result per pull request of a listed repository against the mirror (ADR-2032 S7, migration",
+      "20261223115425_github_anchor)"
+    ],
+    "primary_key": [
+      "one result per row of core_repo and pull request number (ADR-2032 S7, migration 20261223115425_github_anchor)"
+    ],
+    "indexes": [
+      "the pull requests whose last result was a difference, compared again on the last page of a reconciliation also",
+      "when GitHub no longer lists them (ADR-2032 S7, migration 20261223115425_github_anchor)"
+    ],
+    "writer": [
+      "a result is replaced by the next one and a count added to; nothing is deleted (E-66, ADR-2032 S7, migration",
+      "20261223115425_github_anchor)"
+    ]
+  }
+}

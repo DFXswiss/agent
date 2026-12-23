@@ -810,6 +810,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "the mirror's running totals: at most ghmirror.totals.ROWS_MAX rows, names folded at NAMES_MAX (ADR-2032)",
         ),
+        "gh_anchor": (
+            "latest",
+            "one row per pull request of a listed repository the anchor compared: its current result (ADR-2032 S7)",
+        ),
+        "gh_anchor_count": (
+            "record",
+            "the anchor's compared pull requests and counted differences per UTC day, at most eight rows a day (S7)",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_hook_delivered": (
             "latest",

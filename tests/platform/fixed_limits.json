@@ -2042,6 +2042,10 @@
   "src/agent_hub/ghmirror/projector.py": {
    "PASS_LIMIT": "page"
   },
+  "src/agent_hub/ghmirror/anchor.py": {
+   "NUMBER_MAX": "integer",
+   "UNLISTED_MAX": "answer"
+  },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
   },

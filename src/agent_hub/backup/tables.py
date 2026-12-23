@@ -773,6 +773,12 @@ EXCLUDED: Mapping[str, str] = {
         "the running totals of gh_count, gh_compare and the open reasons (ADR-2032 S3a): no org's data; like the rows"
         " they total no export carries them, so a restored hub starts at none against empty tables"
     ),
+    "gh_anchor": (
+        "the anchor's current result per pull request of a listed repository against the mirror (ADR-2032 S7,"
+        " 20261223115425_github_anchor): no org's data, like the mirror it compares, which no export carries; a"
+        " restored hub's next reconciliation compares again"
+    ),
+    "gh_anchor_count": "hub-wide counts of the anchor's comparisons and differences per UTC day (ADR-2032 S7): no org's data",
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"

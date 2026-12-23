@@ -1420,6 +1420,7 @@ audit row.
   - Columns: `id` bigint PK (GitHub's pull request ID), `repository_id`, `number` (UNIQUE with `repository_id`), `state` (`open`, `closed`), `merged`, `draft`, `author_id` NULL, `author_login` NULL, `head_ref`, `head_sha`, `head_repository_id` NULL;
     `base_ref`, `base_sha`, `label_ids` bigint[], `labels` text[], `created_at`, `closed_at` NULL, `merged_at` NULL, `merged_by` NULL, `merge_sha` NULL, `auto_merge`;
     `declared_class` NULL (`bugfix`, `feature_off`, `tests`, `class_declaration`), `declared_switches` text[], `text_seq` NULL, `text_digest` bytea (32), `fact_digest`, `seq` NULL, `as_of`, `written_at`, `source`; index (`head_sha`)
+    Since `20261223115425_github_anchor` (ADR-2032 S7): partial index `gh_pull_open` (`repository_id`) INCLUDE (`number`) WHERE `state` = 'open', the open pull requests the anchor compares with GitHub's list.
   - Notes: a pull request of the mirror (ADR-2032 S3a), from `pull_request` deliveries under the order rule of `as_of` (its `updated_at`); its title and text are no columns: `text_seq` names the delivery that holds them and `text_digest` their SHA-256, and the declared auto-merge class is derived from the text at projection (`agent_hub.automerge.declared`);
     class `projection`, not exported
 - Table: `gh_pull_event`
@@ -1458,6 +1459,14 @@ audit row.
   - Notes: the running totals the mirror's figures read (ADR-2032 S3a, `agent_hub.ghmirror.totals`, amendment of 2026-12-23): `count` per outcome and name of `gh_count` over every day, `difference` per subject and cause of `gh_compare`, `reason` per kind and cause of the open reasons of `gh_sync_reason`;
     each moved in the same statement as the rows it totals (the projector's and the comparison's `COUNT`, the reasons' `OPEN`, `CLOSE`, `REPAIR`), so the textfile and `GET /v1/platform/github-mirror` read at most `totals.ROWS_MAX` rows whatever the counted tables hold;
     an outcome keeps at most `totals.NAMES_MAX` names of events or actions and adds every further one to `other`; `agent-hub ghmirror totals` counts the rows again in one snapshot, page by page by their keys, and names each drift (class `3c`); not exported
+- Table: `gh_anchor`
+  - Columns: (`repo_id` (the row of `core_repo`), `number`) PK, `cause` (`equal`, `repository_unknown`, `not_projected`, `tie`, `delivery_missing`, `projection`, `unexplained`), `fields` text[], `since`, `counted`, `changed_at`;
+    CHECK an `equal` row is not counted and names no field; partial index `gh_anchor_differs` (`repo_id`) INCLUDE (`number`) WHERE `cause` <> 'equal'
+  - Notes: the anchor's current result per pull request of a listed repository against the mirror (ADR-2032 S7, `agent_hub.ghmirror.anchor`, migration `20261223115425_github_anchor`), written by the pull reader's reconciliation only when the result changes and only while the switches `github_mirror_reader` and `github_mirror` are on;
+    a difference is counted in `gh_anchor_count` once it lasted the settling time (`counted`), one that ends before adds `delivery_late`; class `3c`, not exported
+- Table: `gh_anchor_count`
+  - Columns: (`day`, `cause` (`compared`, `delivery_late`, `repository_unknown`, `not_projected`, `tie`, `delivery_missing`, `projection`, `unexplained`)) PK, `count`
+  - Notes: per UTC day the pull requests the anchor compared and its counted differences by cause (ADR-2032 S7); a clean day has `compared` above 0 and none of `delivery_missing`, `projection` and `unexplained` (class `additive`); not exported
 - Table: `github_delivery_count`
   - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`,`handoff_skipped`), `reason`) PK, `count`
   - Notes: deliveries per UTC day: received by event (every event, `reason` CHECK `^[a-z][a-z0-9_]{0,63}$` NOT VALID since `20261221213000_github_delivery_raw`), refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported
@@ -2270,6 +2279,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)
+  - Tables (ADR-2032 S7): `gh_anchor` (recomputed by each reconciliation of the pull reader; each counted difference is in `gh_anchor_count`)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)
@@ -2294,6 +2304,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_hook_delivered` (a delivery is only added and the newest time only raised, `20261222203238_github_hook_delivered`), `github_budget_count` (counts and holds add up,
     the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221151506_github_capacity`, ADR-1914), `github_call_hour` and `github_task_hour` (requests add up; both `20261221151507_github_breakdown`)
   - Tables (ADR-2032 S3a): `gh_count` (the projector's and the comparison's counts per UTC day; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S7): `gh_anchor_count` (the anchor's counts per UTC day only add up; `20261223115425_github_anchor`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_day` (changes of a kind only add up, `20261223040233_pr_outcome_compare`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row

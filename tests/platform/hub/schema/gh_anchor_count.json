@@ -1,0 +1,21 @@
+{
+  "columns": [
+    ["day", "date"],
+    ["cause", "text"],
+    ["count", "bigint"]
+  ],
+  "primary_key": ["day", "cause"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the anchor's compared pull requests and counted differences per UTC day (ADR-2032 S7, migration",
+      "20261223115425_github_anchor)"
+    ],
+    "primary_key": [
+      "one count per UTC day and cause (ADR-2032 S7, migration 20261223115425_github_anchor)"
+    ],
+    "writer": [
+      "a count is only added to; nothing is deleted (E-66, ADR-2032 S7, migration 20261223115425_github_anchor)"
+    ]
+  }
+}

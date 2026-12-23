@@ -1002,6 +1002,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted; closed_at and closed_seq are set once by a newer fact of the object, or as the reason is"
             " recorded for a delivery whose object cannot be read (ADR-2032 S3a, ghmirror/store.py)",
         ),
+        "gh_anchor": (
+            "3c",
+            "the anchor's current result per pull request against the mirror, recomputed by each reconciliation of"
+            " the pull reader; each counted difference is in gh_anchor_count (ADR-2032 S7, ghmirror/anchor.py)",
+        ),
+        "gh_anchor_count": ("additive", "an update only adds (ADR-2032 S7, ghmirror/anchor.py)"),
         "platform_role": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "platform_policy": ("projection", "rebuilt from platform_entry (platform/projections.py)"),
         "whiteboard_entry": ("projection", "rebuilt from the whiteboard events (whiteboards/projection.py)"),

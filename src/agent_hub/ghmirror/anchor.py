@@ -68,7 +68,9 @@ NUMBER_MAX = 2**31 - 1
 """The largest number `hub.gh_anchor.number` keeps."""
 UNLISTED_MAX = 500
 """The pull requests the last page compares beside the listed ones at most: the mirror's open ones GitHub no longer
-lists and those whose last result was a difference."""
+lists and those whose last result was a difference, the lowest numbers first. It bounds the statements of one page; a
+repository with more such pull requests than this has a defect the counted `delivery_missing` of the first ones already
+shows."""
 CAUSES = ("equal", "repository_unknown", "not_projected", "tie", "delivery_missing", "projection", "unexplained")
 EXPLAINED = frozenset({"repository_unknown", "not_projected", "tie"})
 DEFECTS = ("delivery_missing", "projection", "unexplained")
