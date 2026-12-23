@@ -16,10 +16,26 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "repo_id": null,
+    "number": 1,
+    "at": {"time": "now"},
+    "kind": "opened",
+    "from_value": null,
+    "to_value": "open",
+    "cause": "reconcile",
+    "delivery_seq": null
+  },
   "notes": {
     "append_only": [
       "every change of a core pull request the hub wrote and every task link of one (ADR-1137 section 4, migration",
       "20261214110324_core_pulls)"
+    ],
+    "append_only_sample": [
+      "every change of a core pull request and every task link of one (ADR-1137 section 4, migration",
+      "20261214110324_core_pulls); `repo_id` is set by `_insert` (foreign key)"
     ]
   }
 }

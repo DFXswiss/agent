@@ -7,9 +7,18 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "version": 1,
+    "valid_from": {"time": "now"},
+    "document": "{}",
+    "created_at": {"time": "now"}
+  },
   "notes": {
     "columns": [
       "usage charges and prepaid credit (KOR-31, migration 0014, 12-billing.md section 3)"
+    ],
+    "append_only_sample": [
+      "billing (KOR-31, ADR-062)"
     ]
   }
 }

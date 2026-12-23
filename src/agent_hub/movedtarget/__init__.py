@@ -13,6 +13,6 @@ the platform. Since P9b the runner no longer checks it; the parts are:
   the task in the hub's pull request state (ADR-1137), the legitimate reasons to stop from its operations and
   sessions, and the bound of answers in a row - and orders the answer.
 - `agent_hub.notices.moved_target`: the answer reaches the session through the one route of the hub's notices (kind
-  `moved_target`), listed only to a runner of `agent_hub.notices.moved_target.MOVED_TARGET_RUNNER` (18) or later;
+  `moved_target`), listed only to a runner of `agent_hub.notices.moved_target.MOVED_TARGET_RUNNER` (19) or later;
   an older runner keeps its own check.
 """
