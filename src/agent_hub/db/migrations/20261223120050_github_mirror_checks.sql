@@ -77,7 +77,7 @@ CREATE TABLE hub.gh_workflow_run (
   status          text        NOT NULL CHECK (status ~ '^[a-z_]{1,32}$'),
   conclusion      text        CHECK (conclusion ~ '^[a-z_]{1,32}$'),
   -- the numbers of the pull requests the run names (empty for a fork's run): a run linked only to others is not one's
-  pull_numbers    integer[]   NOT NULL,
+  linked_numbers  integer[]   NOT NULL,
   created_at      timestamptz,
   fact_digest     bytea       NOT NULL CHECK (octet_length(fact_digest) = 32),
   seq             bigint      CHECK (seq > 0),
@@ -89,8 +89,9 @@ CREATE TABLE hub.gh_workflow_run (
 );
 -- a commit's runs newest first, each run's attempts newest first (`agent_hub.ghmirror.ci.WORKFLOW_RUNS`)
 CREATE INDEX gh_workflow_run_head ON hub.gh_workflow_run (repository_id, head_sha, id, attempt);
--- the workflow run of a check run's suite, of whichever attempt it was (`agent_hub.ghmirror.ci.RUNS`)
-CREATE INDEX gh_workflow_run_suite ON hub.gh_workflow_run (repository_id, head_sha, check_suite_id, id);
+-- the workflow run of a check run's suite, of whichever attempt it was, its newest row first (`agent_hub.ghmirror.ci.RUNS`;
+-- a suite belongs to one commit)
+CREATE INDEX gh_workflow_run_suite ON hub.gh_workflow_run (repository_id, check_suite_id, id, attempt);
 
 -- the commit a reason of a delivery of S4's events names where its payload names one, also when its object ID cannot be
 -- read (`agent_hub.ghmirror.store.Subject.head_sha`): the reason makes that commit `unknown` for a consumer
@@ -111,6 +112,10 @@ ALTER TABLE hub.gh_position ADD COLUMN checks_through bigint CHECK (checks_throu
 -- replay from position 0 starts the range at 0 only with this mark; true before any rebuild, when position 0 means that
 -- the projector has taken no delivery yet
 ALTER TABLE hub.gh_position ADD COLUMN checks_cleared boolean NOT NULL DEFAULT true;
+-- the rebuilds the projector started (`rebuild.START` adds one): a consumer that reads a commit's rows in several
+-- statements reads it before and after them and answers `unknown` when a rebuild started in between
+-- (`agent_hub.ghmirror.ci.AGAIN`)
+ALTER TABLE hub.gh_position ADD COLUMN checks_rebuilds bigint NOT NULL DEFAULT 0 CHECK (checks_rebuilds >= 0);
 ALTER TABLE hub.gh_position DROP CONSTRAINT gh_position_clear_table_check;
 ALTER TABLE hub.gh_position ADD CONSTRAINT gh_position_clear_table_check CHECK (clear_table IN ('gh_a38_review',
   'gh_comment', 'gh_label', 'gh_pull', 'gh_repo', 'gh_check_run', 'gh_status', 'gh_workflow_run'));

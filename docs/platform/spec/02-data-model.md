@@ -1465,7 +1465,7 @@ audit row.
     a later delivery that fails for the object with the same cause supersedes it (closed, one at that delivery opened): the open reason names the newest failing delivery;
     a reason of kind `delivery` (no object readable) names the repository where the payload does and is a recorded event: closed as it is recorded, counted with the delivery's outcome in `gh_count`, and no part of the gauge of open reasons;
     appended, closed once (class `kept`), not exported
-    Since S4 (hub migration `20261223120050_github_mirror_checks`) also the kinds `check_run`, `status` (its `object_id` the status ID) and `workflow_run` (the run ID).
+    Since S4 (hub migration `20261223120050_github_mirror_checks`) also the kinds `check_run`, `status` (its `object_id` the status ID) and `workflow_run` (its run and attempt as one number, run ID times 1,000 plus the attempt, as the row is keyed; `checks.reason_object`).
     Since S4 also `head_sha` NULL: the commit the reason of a delivery of S4's events names where its payload names one, NULL for every other reason; partial index `gh_sync_reason_head` (`repository_id`, `head_sha`) WHERE `head_sha` IS NOT NULL AND (`closed_at` IS NULL OR `kind` = 'delivery'), the reasons that keep a commit `unknown`.
 - Table: `gh_count`
   - Columns: (`day`, `outcome` (`projected`, `skipped`, `failed`, `unreadable`, `tie`, `pull`, `review`), `name`) PK, `count`
@@ -1478,6 +1478,7 @@ audit row.
     Since S4 `clear_table` also names S4's three tables, which a rebuild clears only while the switch `github_mirror_checks_model` is on.
     Since S4 also `checks_since` NULL and `checks_through` NULL on the row `projector`: from which `seq` the projector took S4's events with the switch on without a gap (0: from the first stored delivery) and the last `seq` it took so (`projector.ADVANCE_CHECKS`).
     Since S4 also `checks_cleared` (default true): whether the last rebuild's clearing emptied S4's tables, set false by its start and by its end to whether the switch was on; a replay from position 0 starts the range at 0 only with it.
+    Since S4 also `checks_rebuilds` (default 0): the rebuilds the projector started, one more at each start; `ci.head_checks` reads it before and after a commit's rows and answers `unknown` (`rebuilding`) when it changed.
     A projector that has taken no step yet (position 0 with `checks_cleared`, `checks_since` NULL) counts as projected for `ci.head_checks`; a rebuild's start sets `checks_cleared` false, so its position 0 counts so only after a clearing with the switch on.
 - Table: `gh_compare`
   - Columns: `id` uuid PK (the row of `core_pull` or `core_review`), `subject` (`pull`, `review`), `cause` (`equal`, `repository_unknown`, `not_projected`, `mirror_behind`, `core_behind`, `projection`, `ended`, `tie`), `fields` text[], `since`; partial index (`subject`, `cause`) WHERE `cause` <> 'equal'
@@ -1496,8 +1497,8 @@ audit row.
   - Columns: `id` bigint PK (GitHub's status ID), `repository_id`, `sha`, `context`, `state` (`pending`, `success`, `failure`, `error`), `creator_login` NULL (the account that posted it), `seq` NULL, `as_of` (its `updated_at`), `written_at`, `source`; index `gh_status_sha` (`repository_id`, `sha`, `id`)
   - Notes: a commit status (S4), from `status` deliveries, written once: GitHub never changes a status, a new one has a new ID, and the newest of a context is the one with the highest ID; its description and target URL are no columns; class `projection`, not exported
 - Table: `gh_workflow_run` **(new, ADR-2032 S4)**
-  - Columns: (`id` bigint (GitHub's run ID), `attempt`) PK, `repository_id`, `head_sha`, `workflow_file` NULL (the path, no content), `check_suite_id` NULL, `status`, `conclusion` NULL, `pull_numbers` integer[], `created_at` NULL, `fact_digest`, `seq` NULL, `as_of` (`updated_at`), `written_at`, `source`;
-    indexes `gh_workflow_run_head` (`repository_id`, `head_sha`, `id`, `attempt`) and `gh_workflow_run_suite` (`repository_id`, `head_sha`, `check_suite_id`, `id`)
+  - Columns: (`id` bigint (GitHub's run ID), `attempt`) PK, `repository_id`, `head_sha`, `workflow_file` NULL (the path, no content), `check_suite_id` NULL, `status`, `conclusion` NULL, `linked_numbers` integer[] (the numbers of the pull requests the run names), `created_at` NULL, `fact_digest`, `seq` NULL, `as_of` (`updated_at`), `written_at`, `source`;
+    indexes `gh_workflow_run_head` (`repository_id`, `head_sha`, `id`, `attempt`) and `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `id`, `attempt`; a suite belongs to one commit)
   - Notes: a GitHub Actions run at one attempt (S4), from `workflow_run` deliveries, one row per attempt, so the check suite and workflow file of every attempt stay, whether GitHub keeps the suite across a re-run's attempts or gives each a new one;
     order rule within a row: the rank of `status`, then `as_of`, then the larger digest; a consumer reads each run at its newest attempt, as GitHub's list of a commit's runs shows it; class `projection`, not exported
   - A consumer on the hub reads the three tables only through `agent_hub.ghmirror.ci.head_checks(connection, repository_id, head_sha, now, *, enabled)`, which answers the runs, statuses and workflow runs of one commit newest first and the pull reader's rollup of them (`agent_hub.pulls.derive.counted_results`).

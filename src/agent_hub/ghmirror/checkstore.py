@@ -28,7 +28,7 @@ from collections.abc import Sequence
 from dataclasses import astuple, fields
 from typing import Any
 
-from agent_hub.ghmirror.checks import RANK, CheckFacts, CheckRunFact, StatusFact, WorkflowRunFact
+from agent_hub.ghmirror.checks import RANK, CheckFacts, CheckRunFact, StatusFact, WorkflowRunFact, reason_object
 from agent_hub.ghmirror.facts import digest as _digest
 from agent_hub.ghmirror.store import INSERT, REPLACE, SKIP, TIE_KEPT, TIE_WRITTEN, WRITES, Subject, _guarded, _Step
 
@@ -85,7 +85,9 @@ def _write(step: _Step, kind: str, fact: CheckRunFact | WorkflowRunFact, found: 
     """Decide, write and settle one fact of a check run or a workflow run (module docstring)."""
     digest = fact_digest(fact)
     decision = decide(found, fact.order, digest)
-    subject = Subject(kind, fact.id, fact.repository_id, fact.head_sha)
+    # a workflow run's reasons name its run and attempt, as its row is keyed (`checks.reason_object`)
+    found_object = fact.id if isinstance(fact, CheckRunFact) else reason_object(fact.id, fact.attempt)
+    subject = Subject(kind, found_object, fact.repository_id, fact.head_sha)
     if not _guarded(step, subject, decision, fact.as_of):
         return  # a skip, or a time refused with its reason `future`
     if decision in WRITES:

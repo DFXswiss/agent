@@ -105,11 +105,13 @@ REQUEST = (
 START = (
     "UPDATE hub.gh_position SET clearing = true, clear_table = 'gh_a38_review', cleared_through = 0,"
     " replay_until = GREATEST(COALESCE(replay_until, 0), seq), rebuild_requested_at = NULL, moved_at = %s,"
-    " checks_since = NULL, checks_through = NULL, checks_cleared = false WHERE name = 'projector'"
+    " checks_since = NULL, checks_through = NULL, checks_cleared = false, checks_rebuilds = checks_rebuilds + 1"
+    " WHERE name = 'projector'"
 )
 """The start of a rebuild; it also ends the range S4's events were projected over (`projector.ADVANCE_CHECKS`), so the
 range starts at 0 again only when the clearing emptied S4's tables (`CLEARED`) and the first step after the position
-returned to 0 runs with the switch on, and any step with the switch off during the replay breaks it."""
+returned to 0 runs with the switch on, and any step with the switch off during the replay breaks it; and it counts the
+rebuild (`checks_rebuilds`), so a consumer whose reads a rebuild began between answers `unknown` (`ci.AGAIN`)."""
 CLEARED_THROUGH = (
     "UPDATE hub.gh_position SET clear_table = %s, cleared_through = %s, moved_at = %s WHERE name = 'projector'"
 )

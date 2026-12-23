@@ -569,6 +569,8 @@ def _rebuild(writer: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
     _uses(writer, rebuild.CLEARED, (NOW, True), "gh_position_pkey")
     _uses(writer, rebuild.CLEARED_THROUGH, ("gh_pull", 7, NOW), "gh_position_pkey")
     for table, statement in rebuild.CLEAR.items():
+        if table in rebuild.CHECK_TABLES:
+            continue  # S4's batches, seeded and checked at volume by test_checks_timing._clear
         _uses(writer, statement, (0, rebuild.BATCH), f"{table}_pkey")
     with writer.transaction(force_rollback=True):
         _each_call("rebuild.REQUEST", lambda: writer.execute(rebuild.REQUEST, (NOW,)).fetchone())

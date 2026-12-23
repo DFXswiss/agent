@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.ghmirror import ci, cli, projector, rebuild, store
+from agent_hub.ghmirror import checks, ci, cli, projector, rebuild, store
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import APP_HOOK, INSTALLATION, MARKER, Connection, Sent, one, stored
 
@@ -164,7 +164,7 @@ MIRROR = {
     "gh_status": "SELECT id, repository_id, sha, context, state, creator_login, as_of, source FROM hub.gh_status"
     " ORDER BY id",
     "gh_workflow_run": "SELECT id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status, conclusion,"
-    " pull_numbers, created_at, fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
+    " linked_numbers, created_at, fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
     "open_reasons": "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason"
     " WHERE closed_at IS NULL ORDER BY kind, object_id, cause",
 }
@@ -284,7 +284,7 @@ def test_a_fork_s_check_names_no_pull_request_and_is_read_by_its_head(writer: Co
         deliver(writer, [Sent("workflow_run", workflow_run(1, "completed", 3, conclusion="success", fork=True))])
         found = head(writer, FORK_HEAD)
         assert (found.state, [item.name for item in found.runs]) == ("success", ["lint"])
-        assert [item.pull_numbers for item in found.workflow_runs] == [()]
+        assert [item.linked_numbers for item in found.workflow_runs] == [()]
 
 
 def test_both_hook_kinds_bring_their_own_actions_and_end_in_the_same_rows(writer: Connection) -> None:
@@ -654,6 +654,65 @@ def test_two_copies_of_a_status_end_in_the_same_state_in_either_order(writer: Co
     assert ends[0][1:] == ((0,), "success", ())
 
 
+def test_a_newer_fact_of_one_attempt_leaves_the_reason_of_another_open(writer: Connection) -> None:
+    """A reason of a workflow run names its run and attempt, as its row is keyed: a newer fact of attempt 1 closes
+    attempt 1's reasons only, so the failed delivery of attempt 2 keeps the commit `unknown` until attempt 2's own
+    newer fact arrives."""
+    broken = workflow_run(2, "completed", 4, conclusion="failure")
+    broken["workflow_run"] = {**broken["workflow_run"], "status": "parked"}
+    open_reasons = "SELECT kind, object_id, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL"
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", status(70, "success", 1))])
+        deliver(writer, [Sent("workflow_run", workflow_run(1, "requested", 1))])
+        deliver(writer, [Sent("workflow_run", broken)])
+        deliver(writer, [Sent("workflow_run", workflow_run(1, "completed", 5, conclusion="success"))])
+        second = checks.reason_object(900, 2)
+        assert writer.execute(open_reasons).fetchall() == [("workflow_run", second, "field_missing")]
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        deliver(writer, [Sent("workflow_run", workflow_run(2, "completed", 6, conclusion="success"))])
+        assert writer.execute(open_reasons).fetchall() == []
+        found = head(writer)
+        assert found.state == "success"
+        assert [(item.attempt, item.conclusion) for item in found.workflow_runs] == [(2, "success")]
+
+
+class _Between:
+    """A connection that runs a step before the first execution of each named statement, as another process's
+    transaction committing between two statements of `ci.head_checks` would."""
+
+    def __init__(self, connection: Connection, before: dict[str, Any]) -> None:
+        self.connection, self.before = connection, before
+
+    def execute(self, statement: str, params: Any = None) -> Any:
+        if statement in self.before:
+            self.before.pop(statement)()
+        return self.connection.execute(statement) if params is None else self.connection.execute(statement, params)
+
+
+def test_a_rebuild_between_the_reads_of_a_head_is_unknown(writer: Connection) -> None:
+    """A rebuild that starts after `ci.POSITION`, clears S4's tables before the runs are read and replays them before
+    the statuses are read leaves the runs missing: the head is `unknown` (`rebuilding`, `ci.AGAIN`), never the green of
+    the statuses alone."""
+
+    def clear() -> None:
+        cli.request_rebuild(writer, NOW)
+        while (step := projector.project_one(writer, NOW, checks_on=True)) is not None and step.name != "cleared":
+            pass
+
+    def replay() -> None:
+        project_all(writer)
+
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="failure"))])
+        deliver(writer, [Sent("status", status(70, "success", 3))])
+        assert head(writer).state == "failure"
+        between = _Between(writer, {ci.RUNS: clear, ci.STATUSES: replay})
+        found = ci.head_checks(between, REPO_ID, HEAD, NOW, enabled=True)
+        assert (found.state, found.reasons, found.runs) == ("unknown", ("rebuilding",), ())
+        assert head(writer).state == "failure"  # the rebuild ended: the next read is whole again
+
+
 @pytest.mark.parametrize("table", ["gh_check_run", "gh_status", "gh_workflow_run"])
 def test_a_commit_with_more_rows_than_read_is_unknown(writer: Connection, table: str) -> None:
     rows = {
@@ -664,7 +723,7 @@ def test_a_commit_with_more_rows_than_read_is_unknown(writer: Connection, table:
         " source) SELECT 1000 + n, %s, %s, 'context-' || n, 'success', 1, %s, %s, 'delivery'"
         " FROM generate_series(1, %s) n",
         "gh_workflow_run": "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, status, conclusion,"
-        " pull_numbers, fact_digest, seq, as_of, written_at, source) SELECT 1000 + n, %s, %s, 1, 'completed',"
+        " linked_numbers, fact_digest, seq, as_of, written_at, source) SELECT 1000 + n, %s, %s, 1, 'completed',"
         " 'success', '{}', sha256(n::text::bytea), 1, %s, %s, 'delivery' FROM generate_series(1, %s) n",
     }
     with writer.transaction(force_rollback=True):

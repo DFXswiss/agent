@@ -20,7 +20,7 @@ GitHub adds later has no rank: the payload is refused as `field_missing` with th
 **The order key** (`Fact.order`, compared before the digest; `agent_hub.ghmirror.checkstore.decide`): a check run its
 rank, then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`); a workflow run, one row per run
 and attempt, its rank, then `as_of` (`updated_at`). A status is written once: GitHub never changes a status, a new one
-has a new ID.
+has a new ID. A reason of a workflow run names its run and attempt as its object (`reason_object`), as its row is keyed.
 """
 
 from __future__ import annotations
@@ -67,6 +67,11 @@ EVENTS = frozenset(ACTIONS)
 NAME_BYTES = 1024
 """The longest name of a check run, a context or a workflow file the mirror keeps, in UTF-8 bytes."""
 LOGIN_BYTES = 100
+ATTEMPTS = 1_000
+"""The attempts of a workflow run the mirror keeps apart, 1 to 999 (GitHub allows far fewer re-runs); a reason of a
+workflow run names its run and attempt as one number (`reason_object`)."""
+RUN_ID_MAX = (2**63 - 1) // ATTEMPTS - 1
+"""The largest workflow run ID whose reasons fit `gh_sync_reason.object_id` (a bigint); GitHub's are far below it."""
 
 
 @dataclass(frozen=True)
@@ -114,7 +119,8 @@ class WorkflowRunFact:
     check_suite_id: int | None
     status: str
     conclusion: str | None
-    pull_numbers: tuple[int, ...]
+    linked_numbers: tuple[int, ...]
+    """The numbers of the pull requests the run names (`pull_requests[].number`)."""
     created_at: datetime | None
     as_of: datetime
 
@@ -203,19 +209,35 @@ def _status_fact(payload: Mapping[str, Any], repository_id: int) -> StatusFact:
     )
 
 
+def _attempt(item: Mapping[str, Any]) -> int | None:
+    found = _number(item.get("run_attempt"))
+    return found if found is not None and found < ATTEMPTS else None
+
+
+def reason_object(run_id: int, attempt: int | None) -> int:
+    """The object a reason of a workflow run names (`gh_sync_reason.object_id`): its run and attempt, as the row is
+    keyed (`run_id * ATTEMPTS + attempt`), so a newer fact of one attempt closes and repairs only that attempt's
+    reasons; an attempt that cannot be read names `attempt` 0, which no write closes, so its commit stays `unknown`."""
+    return run_id * ATTEMPTS + (attempt or 0)
+
+
 def _workflow_run(payload: Mapping[str, Any], repository_id: int) -> WorkflowRunFact:
     item = _obj(payload.get("workflow_run"))
     run_id = _need(_id(item.get("id")), "workflow_run.id")
+    if run_id > RUN_ID_MAX:
+        raise Missing("workflow_run.id")
+    attempt = _need(_attempt(item), "workflow_run.run_attempt", "workflow_run", reason_object(run_id, None))
+    found = reason_object(run_id, attempt)
 
     def need(value: Any, field: str) -> Any:
-        return _need(value, f"workflow_run.{field}", "workflow_run", run_id)
+        return _need(value, f"workflow_run.{field}", "workflow_run", found)
 
-    status = _status(item, "workflow_run", run_id)
+    status = _status(item, "workflow_run", found)
     return WorkflowRunFact(
         run_id,
         repository_id,
         need(_sha(item.get("head_sha")), "head_sha"),
-        need(_number(item.get("run_attempt")), "run_attempt"),
+        attempt,
         _text(item.get("path"), NAME_BYTES),
         _id(item.get("check_suite_id")),
         status,
@@ -249,7 +271,10 @@ def named(event: str, payload: Mapping[str, Any]) -> tuple[str, int | None, int 
     if event not in EVENTS:
         return facts_named(event, payload)
     repository_id = _id(_obj(payload.get("repository")).get("id"))
-    found = _id(payload.get("id")) if event == "status" else _id(_obj(payload.get(OBJECTS[event])).get("id"))
+    item = payload if event == "status" else _obj(payload.get(OBJECTS[event]))
+    found = _id(item.get("id"))
+    if found is not None and event == "workflow_run":  # its run and attempt (`reason_object`)
+        found = reason_object(found, _attempt(item)) if found <= RUN_ID_MAX else None
     return (event, found, repository_id) if found is not None else ("delivery", None, repository_id)
 
 

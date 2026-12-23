@@ -11,13 +11,14 @@
     ["replay_until", "bigint"],
     ["checks_since", "bigint"],
     ["checks_through", "bigint"],
-    ["checks_cleared", "boolean"]
+    ["checks_cleared", "boolean"],
+    ["checks_rebuilds", "bigint"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "the positions of the projector and of the comparison, and the state of the projector's rebuild of the mirror",
-      "(ADR-2032 S3a, migration 20261222201947_github_mirror); the range S4's events were projected over and whether the last clearing emptied S4's tables (ADR-2032 S4,",
+      "(ADR-2032 S3a, migration 20261222201947_github_mirror); the range S4's events were projected over and whether the last clearing emptied S4's tables and the rebuilds started (ADR-2032 S4,",
       "migration 20261223120050_github_mirror_checks)"
     ],
     "writer": [

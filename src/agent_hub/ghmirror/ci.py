@@ -1,9 +1,10 @@
 """The checks of a commit as a consumer on the hub reads them from the mirror (ADR-2032 S4, rules E-93 and E-94).
 
-`head_checks(connection, repository_id, head_sha, now, enabled=...)` answers one `HeadChecks` in five statements, each
+`head_checks(connection, repository_id, head_sha, now, enabled=...)` answers one `HeadChecks` in six statements, each
 by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file of
 each run's check suite (`RUNS`), its statuses (`STATUSES`), whether a reason that holds names the commit (`UNHELD`),
-and its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`); each list newest first. The
+its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`), and the rebuild state once more (`AGAIN`); each list
+newest first. The
 rows are what the hub's readers read of a head today: the check runs with their name, App, suite, status and
 conclusion, the statuses with their context, state and the account that posted them, the workflow runs with their file,
 check suite, status, conclusion and the pull requests they name.
@@ -26,7 +27,8 @@ before it completed, a status's its state and none while `pending`. The state is
   step yet (position 0 with `checks_cleared`, `checks_since` still NULL) has nothing outside the range, so it counts as
   projected (`POSITION`); a rebuild's start sets `checks_cleared` false, so its position 0 counts so only after a
   clearing with the switch on emptied S4's tables;
-- `rebuilding`: a rebuild of the mirror is requested, clears or replays (`agent_hub.ghmirror.rebuild`);
+- `rebuilding`: a rebuild of the mirror is requested, clears or replays (`agent_hub.ghmirror.rebuild`), before or
+  after the rows are read, or one started while they were read (`AGAIN`);
 - `projector_behind`: a stored delivery waits for the projector longer than `LAG_SECONDS`;
 - `not_held`: no check run and no status of that commit was delivered;
 - `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
@@ -71,20 +73,29 @@ _OPEN = (
 POSITION = (
     "SELECT p.replay_until IS NOT NULL OR p.clearing OR p.rebuild_requested_at IS NOT NULL,"
     " COALESCE(p.checks_since, CASE WHEN p.seq = 0 AND p.checks_cleared THEN 0 END),"
-    " (SELECT r.received_at FROM hub.github_delivery_raw r WHERE r.seq > p.seq ORDER BY r.seq LIMIT 1)"
-    " FROM hub.gh_position p WHERE p.name = 'projector'"
+    " (SELECT r.received_at FROM hub.github_delivery_raw r WHERE r.seq > p.seq ORDER BY r.seq LIMIT 1),"
+    " p.checks_rebuilds FROM hub.gh_position p WHERE p.name = 'projector'"
 )
+AGAIN = (
+    "SELECT replay_until IS NOT NULL OR clearing OR rebuild_requested_at IS NOT NULL, checks_rebuilds"
+    " FROM hub.gh_position WHERE name = 'projector'"
+)
+"""The rebuild state read once more after the rows: each statement of `head_checks` reads its own snapshot, so a
+rebuild that started between `POSITION` and the rows - and cleared or replayed some of them - shows as a rebuild
+requested, clearing or replaying, or, when it ended meanwhile, as one more started rebuild (`checks_rebuilds`, counted
+by `rebuild.START`); the answer is then `unknown` with the reason `rebuilding`."""
 RUNS = (
     "SELECT r.id, r.app_id, r.app_slug, r.name, r.suite_id, r.status, r.conclusion, r.as_of, "
     + _OPEN.format(kind="check_run", alias="r")
     + ", (SELECT COALESCE(w.workflow_file, '') FROM hub.gh_workflow_run w WHERE w.repository_id = r.repository_id"
-    " AND w.head_sha = r.head_sha AND w.check_suite_id = r.suite_id ORDER BY w.id DESC, w.attempt DESC LIMIT 1)"
+    " AND w.check_suite_id = r.suite_id ORDER BY w.id DESC, w.attempt DESC LIMIT 1)"
     " FROM hub.gh_check_run r WHERE r.repository_id = %s AND r.head_sha = %s ORDER BY r.id DESC LIMIT %s"
 )
 """The commit's runs; the last column is the workflow file of the run's suite, `''` for a held workflow run without a
 file and NULL when the mirror holds no workflow run of the suite. The mirror keeps a row per attempt of a workflow run
 (`gh_workflow_run`), so the suite of every attempt is found, whether GitHub keeps the suite across a re-run's attempts
-or gives each attempt a new one."""
+or gives each attempt a new one; a suite belongs to one commit, so the lookup reads the index `gh_workflow_run_suite`
+(`repository_id`, `check_suite_id`, `id`, `attempt`) backward and stops at its first entry."""
 STATUSES = (
     "SELECT t.id, t.context, t.state, t.creator_login, t.as_of, "
     + _OPEN.format(kind="status", alias="t")
@@ -103,11 +114,11 @@ ACTIONS_SLUG = "github-actions"
 """The App of GitHub Actions, whose check suites always belong to a workflow run (module docstring)."""
 WORKFLOW_RUNS = (
     "SELECT DISTINCT ON (w.id) w.id, w.attempt, w.workflow_file, w.check_suite_id, w.status, w.conclusion,"
-    " w.pull_numbers, w.created_at FROM hub.gh_workflow_run w WHERE w.repository_id = %s AND w.head_sha = %s"
+    " w.linked_numbers, w.created_at FROM hub.gh_workflow_run w WHERE w.repository_id = %s AND w.head_sha = %s"
     " ORDER BY w.id DESC, w.attempt DESC LIMIT %s"
 )
 """The commit's workflow runs, each at its newest attempt (one row per run, as GitHub's list of a commit's runs)."""
-STATEMENTS = (POSITION, RUNS, STATUSES, UNHELD, WORKFLOW_RUNS)
+STATEMENTS = (POSITION, RUNS, STATUSES, UNHELD, WORKFLOW_RUNS, AGAIN)
 """`tests/platform/hub/ghmirror/test_checks_timing.py` times each."""
 
 
@@ -141,7 +152,8 @@ class WorkflowRun(NamedTuple):
     check_suite_id: int | None
     status: str
     conclusion: str | None
-    pull_numbers: tuple[int, ...]
+    linked_numbers: tuple[int, ...]
+    """The numbers of the pull requests the run names."""
     created_at: datetime | None
 
 
@@ -169,11 +181,13 @@ def enabled_in(features: Any) -> bool:
 def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetime, *, enabled: bool) -> HeadChecks:
     """The checks of the commit `head_sha` of GitHub's repository `repository_id` at `now` (module docstring)."""
     sha, limit = head_sha.lower(), MAX_ROWS + 1
-    rebuilding, since, waiting = connection.execute(POSITION).fetchone()  # the projector's row is seeded
+    rebuilding, since, waiting, rebuilds = connection.execute(POSITION).fetchone()  # the projector's row is seeded
     runs = connection.execute(RUNS, (repository_id, sha, limit)).fetchall()
     statuses = connection.execute(STATUSES, (repository_id, sha, limit)).fetchall()
     unheld = connection.execute(UNHELD, (repository_id, sha)).fetchone()[0]
     flows = connection.execute(WORKFLOW_RUNS, (repository_id, sha, limit)).fetchall()
+    still_rebuilding, rebuilds_after = connection.execute(AGAIN).fetchone()
+    rebuilding = bool(rebuilding or still_rebuilding or rebuilds_after != rebuilds)  # `AGAIN`
     newest_statuses: dict[str, Any] = {}
     for row in statuses:  # newest first: the first status of a context is its newest
         newest_statuses.setdefault(row[1], row)

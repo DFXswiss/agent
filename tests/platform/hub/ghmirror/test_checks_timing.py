@@ -27,7 +27,7 @@ import pytest
 from agent_hub.ghmirror import checkstore, ci, projector, rebuild
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
-from tests.platform.hub.ghmirror.test_timing import RAW, REPOS, SEEDED, SLOWEST, _each_call, _seed, _uses
+from tests.platform.hub.ghmirror.test_timing import RAW, REPOS, SEEDED, SLOWEST, _each_call, _name, _seed, _uses
 from tests.platform.hub.quiet import quiet
 
 NOW = FIXED_NOW
@@ -57,7 +57,7 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
     )
     owner.execute(
         "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
-        f" conclusion, pull_numbers, fact_digest, seq, as_of, written_at, source) SELECT h, {repo}, {SHA}, 1,"
+        f" conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source) SELECT h, {repo}, {SHA}, 1,"
         " '.github/workflows/ci.yml', h, 'completed', 'success', '{}', sha256(h::text::bytea), 1, %s, %s, 'delivery'"
         " FROM generate_series(1, %s) h",
         (NOW, NOW, HEADS),
@@ -86,7 +86,7 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
     )
     owner.execute(
         "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
-        " conclusion, pull_numbers, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, a,"
+        " conclusion, linked_numbers, fact_digest, seq, as_of, written_at, source) SELECT 10000000 + n, 1, %s, a,"
         " 'ci-' || n || '.yml', n * 10 + a, 'completed', 'success', '{}', sha256((n * 10 + a)::text::bytea), 1, %s,"
         " %s, 'delivery' FROM generate_series(1, %s) n, generate_series(1, %s) a",
         (worst, NOW, NOW, WORST_FLOWS, WORST_ATTEMPTS),
@@ -180,9 +180,9 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         for label, params in recorded.items():
             _each_call(f"projector.RECORDED {label}", functools.partial(_fetch, writer, projector.RECORDED, params))
         for statement, (params, _) in finds.items():
-            _each_call(statement[:40], functools.partial(_fetch, writer, statement, params))
+            _each_call(_name(checkstore, statement), functools.partial(_fetch, writer, statement, params))
         for statement, params in writes.items():
-            _each_call(statement[:40], functools.partial(_fetch, writer, statement, params, rows=False))
+            _each_call(_name(checkstore, statement), functools.partial(_fetch, writer, statement, params, rows=False))
         moved = functools.partial(_fetch, writer, projector.ADVANCE_CHECKS, advance, rows=False)
         _each_call("projector.ADVANCE_CHECKS", moved)
 
@@ -198,19 +198,21 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
         ci.STATUSES: (head, ("gh_status_sha", "gh_sync_reason_open")),
         ci.UNHELD: ((repository_id, sha), ("gh_sync_reason_head",)),
         ci.WORKFLOW_RUNS: (head, ("gh_workflow_run_head",)),
+        ci.AGAIN: ((), ("gh_position_pkey",)),
     }
     assert set(ci.STATEMENTS) == set(reads)
     for statement, (params, indexes) in reads.items():
         _uses(writer, statement, params, *indexes)
-        _each_call(f"{label} {statement[:40]}", functools.partial(_fetch, writer, statement, params))
+        _each_call(f"{_name(ci, statement)} {label}", functools.partial(_fetch, writer, statement, params))
     checks = functools.partial(ci.head_checks, writer, repository_id, sha, NOW, enabled=True)
-    _each_call(f"{label} ci.head_checks", checks)
+    _each_call(f"ci.head_checks {label}", checks)
 
 
 def _unheld(writer: psycopg.Connection[Any]) -> None:
     """`ci.UNHELD` on the worst commit, whose thousands of closed reasons of other kinds the partial index leaves out,
     and on the commit its one record of kind `delivery` names; and the newest attempt of each workflow run."""
-    cases = {"worst": ((1, f"{WORST:040x}"), False), "match": ((1, MATCH_SHA), True)}
+    # labels of their own: `_consumer` measures `ci.UNHELD worst` already
+    cases = {"closed_reasons": ((1, f"{WORST:040x}"), False), "record": ((1, MATCH_SHA), True)}
     for label, (params, held) in cases.items():
         _uses(writer, ci.UNHELD, params, "gh_sync_reason_head")
         assert writer.execute(ci.UNHELD, params).fetchone()[0] is held

@@ -639,7 +639,7 @@ def test_a_database_error_of_a_rebuild_step_rolls_it_back(writer: Connection, mo
         cli.request_rebuild(writer, NOW)
         projector.project_one(writer, NOW)
 
-    def cancelled(connection: Connection, *_: Any) -> str:
+    def cancelled(connection: Connection, *_: Any, **__: Any) -> str:  # also the keyword `checks_on` (ADR-2032 S4)
         connection.execute("SET LOCAL statement_timeout = '10ms'")
         connection.execute("SELECT pg_sleep(1)")
         return "never"
