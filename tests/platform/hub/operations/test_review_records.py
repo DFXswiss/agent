@@ -244,7 +244,7 @@ def test_a_comment_read_after_the_record_is_compared_by_the_reader(ops: Ops) -> 
     its model, which must be the model of every lane of the record."""
     task, session = ops.session()
     repo = seed(ops, task)
-    one_model = {"run": 2, "models": ["model-a", "model-a"], "findings": [{"class": "hint"}]}
+    one_model: dict[str, Any] = {"run": 2, "models": ["model-a", "model-a"], "findings": [{"class": "hint"}]}
     assert told(ops.register(verdict(ops, session, **one_model)).json()) == ACCEPTED
     with ops.hub.pool.connection() as connection:
         assert store.compare_with_record(connection, repo, 7, HEAD, run=2, comment=("no_defect", 0, "model-a")) is True
@@ -444,7 +444,7 @@ def test_with_records_deciding_the_record_writes_the_review_row_and_columns(ops:
     seed(ops, task)
     assert told(ops.register(verdict(ops, session)).json()) == ACCEPTED
     assert record_reviews(ops) == [(1, HEAD, "defects", 2, None, None)]
-    clean = {"run": 2, "models": ["model-a", "model-a"], "findings": [{"class": "hint"}]}
+    clean: dict[str, Any] = {"run": 2, "models": ["model-a", "model-a"], "findings": [{"class": "hint"}]}
     assert told(ops.register(verdict(ops, session, **clean)).json()) == ACCEPTED
     assert record_reviews(ops) == [(1, HEAD, "defects", 2, None, None), (2, HEAD, "no_defect", 0, "model-a", False)]
     columns = ops.desk.rows(

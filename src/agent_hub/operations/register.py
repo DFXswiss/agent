@@ -1168,12 +1168,14 @@ def _refused_fields(
     decision: tuple[str, str | None],
     dispatched: dispatch.Decision | None,
     readied: readying.Decision | None,
+    recorded: str | None,
 ) -> dict[str, Any]:
-    """The reasons of a refusal the answer names: of H4c and H3e with their code (`rights_denied`); empty for every
-    other decision (H3f answers its own, `review_records.field`)."""
+    """The reasons the answer names: of a refusal of H4c and H3e with their code (`rights_denied`), and what H3f
+    decided (`recorded`, `review_records.outcome`: its field, also with an accepted verdict)."""
+    found = review_records.field(recorded)
     if decision == ("rejected", dispatch.CODE):
-        return dispatch.refused_field(dispatched) | readying.refused_field(readied)
-    return {}
+        found.update(dispatch.refused_field(dispatched) | readying.refused_field(readied))
+    return found
 
 
 def _keep_fallback(
@@ -1774,8 +1776,7 @@ def register(
         outcome.body,
     )
     _announce_executor(outcome, executor)
-    outcome.body.update(_refused_fields((state, error_code), dispatched, readied))
-    outcome.body.update(review_records.field(record_outcome))
+    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
     _answer_work(
         connection,
         outcome,

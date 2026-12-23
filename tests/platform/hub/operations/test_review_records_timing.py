@@ -18,10 +18,11 @@ Measured, `ROUNDS` times, each on a new head of the measured pull request whose 
 keeps: an accepted record, its repetition, the same verdict under a new operation ID (`duplicate`), a second record of
 the same run and head (`review_recorded`), the repetition of that refusal, a record of an earlier head (`stale_head`)
 and one of a pull request the hub keeps no row of (`not_kept`, accepted without a record) - every single request
-through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and every statement of the route
-must hold the bound, no percentile and no second round (ADR-1191 section 2). Both states of the switch `records_decide`
-(the record decides, or the comment does and the record is stored in addition). The test prints the figures of the hub
-call inventory. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+through the hub app from the client's call to its answer, and at the hub (`agent_hub.http.timing`): every request and
+every statement of the route must hold the bound, no percentile and no second round (ADR-1191 section 2). Both states
+of the switch `records_decide` (the record decides, or the comment does and the record is stored in addition). The
+test prints the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing
+(CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -159,46 +160,16 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     task, session = ops.session()
     repo = _seed(owner, ops, task)
     quiet(migrated_db, *SEEDED)
-
-    def timed(body: dict[str, Any]) -> tuple[tuple[Any, ...], float]:
-        start = time.perf_counter()
-        response = ops.register(body)
-        took = (time.perf_counter() - start) * 1000
-        assert response.status_code == 200, response.text
-        return told(response.json()), took
-
     # the warm-up, not measured: one accepted record on a head of its own
     _round(owner, ops, repo, ROUNDS + 1)
-    assert timed(verdict(ops, session, head_sha=_head(ROUNDS + 1)))[0] == ACCEPTED
+    assert _timed(ops, verdict(ops, session, head_sha=_head(ROUNDS + 1)))[0] == ACCEPTED
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     took: dict[str, list[float]] = {case: [] for case in CASES}
     for round_ in range(ROUNDS):
         _round(owner, ops, repo, round_)
-        head = _head(round_)
-        first = verdict(ops, session, head_sha=head, dedupe=f"round-{round_}")
-        answer, ms = timed(first)
-        assert answer == ACCEPTED
-        took["accepted"].append(ms)
-        answer, ms = timed(first)
-        assert answer == (*ACCEPTED[:3], True)
-        took["accepted repeated"].append(ms)
-        answer, ms = timed(verdict(ops, session, head_sha=head, dedupe=f"round-{round_}"))
-        assert answer == DUPLICATE
-        took["duplicate"].append(ms)
-        second = verdict(ops, session, head_sha=head, findings=[])
-        answer, ms = timed(second)
-        assert answer == refused("review_recorded")
-        took["review_recorded"].append(ms)
-        answer, ms = timed(second)
-        assert answer == (*refused("review_recorded")[:3], True)
-        took["review_recorded repeated"].append(ms)
-        answer, ms = timed(verdict(ops, session, head_sha=_head(ROUNDS + 1), run=2))
-        assert answer == refused("stale_head")
-        took["stale_head"].append(ms)
-        answer, ms = timed(verdict(ops, session, number=8, head_sha=head))
-        assert answer == stored_none("not_kept")
-        took["not_kept"].append(ms)
+        for case, ms in _measured_round(ops, session, round_).items():
+            took[case].append(ms)
     stored = owner.execute(
         "SELECT count(*) FROM hub.pull_record WHERE repo_id = %s AND number = 7 AND head_sha LIKE 'c%%'", (repo,)
     ).fetchone()
@@ -208,6 +179,42 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     # one record per round and the warm-up's, each compared with the round's comment, which agrees
     assert stored == (ROUNDS + 1,)
     assert agreed == (ROUNDS + 1, 0)
+    _report(figures, took)
+
+
+def _timed(ops: Ops, body: dict[str, Any]) -> tuple[tuple[Any, ...], float]:
+    """What H3f decided of one registration (`told`) and its time from the client's call to its answer in ms."""
+    start = time.perf_counter()
+    response = ops.register(body)
+    took = (time.perf_counter() - start) * 1000
+    assert response.status_code == 200, response.text
+    return told(response.json()), took
+
+
+def _measured_round(ops: Ops, session: str, round_: int) -> dict[str, float]:
+    """The cases of one round (`CASES`, module docstring), in their order, each with its time in ms."""
+    head = _head(round_)
+    first = verdict(ops, session, head_sha=head, dedupe=f"round-{round_}")
+    second = verdict(ops, session, head_sha=head, findings=[])
+    cases: list[tuple[str, dict[str, Any], tuple[Any, ...]]] = [
+        ("accepted", first, ACCEPTED),
+        ("accepted repeated", first, (*ACCEPTED[:3], True)),
+        ("duplicate", verdict(ops, session, head_sha=head, dedupe=f"round-{round_}"), DUPLICATE),
+        ("review_recorded", second, refused("review_recorded")),
+        ("review_recorded repeated", second, (*refused("review_recorded")[:3], True)),
+        ("stale_head", verdict(ops, session, head_sha=_head(ROUNDS + 1), run=2), refused("stale_head")),
+        ("not_kept", verdict(ops, session, number=8, head_sha=head), stored_none("not_kept")),
+    ]
+    took: dict[str, float] = {}
+    for case, body, expected in cases:
+        answer, ms = _timed(ops, body)
+        assert answer == expected, case
+        took[case] = ms
+    return took
+
+
+def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
+    """Print the figures of the hub call inventory and hold every request and statement to the bound."""
     snapshot = figures.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner == ROUTE]
     longest = max(statements, key=lambda kept: kept.largest)
