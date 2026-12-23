@@ -488,7 +488,7 @@ def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
     )
     [(background,)] = owner.execute("SELECT count(*) FROM hub.review2_fallback").fetchall()
     assert background >= FELL_BACK + 2 * TASKS, background
-    _without_access(owner, monkeypatch, [task for task, _session in own] + [other], live=live)
+    _without_access(owner, monkeypatch, [str(task) for task, _session in own] + [str(other)], live=live)
     owner.execute("ANALYZE hub.review2_fallback, hub.core_pull_task, hub.credential")
     quiet(migrated_db, *SEEDED, "hub.review2_fallback", "hub.core_pull_task", "hub.credential")
     client = checkpoints.client()
