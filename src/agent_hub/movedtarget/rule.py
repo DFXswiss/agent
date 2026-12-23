@@ -302,6 +302,8 @@ RULE: dict[str, Any] = {
         "stop_end": _STOP_END.pattern,
     },
 }
-"""The rule the hub sends (module docstring): `moved_target_rule` of `GET /v1/device/state`
-(`agent_hub.movedtarget.device_state`), which the runner hands to every new or resumed session of a guest that applies
-it (`sessions-create.request.json#/properties/moved_target_rule`)."""
+"""The rule the hub sends (module docstring): the answer of `GET /v1/device/moved-target-rule`
+(`agent_hub.movedtarget.routes`), which the runner fetches once per version and hands on as `moved_target_rule` of
+`POST /v1/sessions` to every new or resumed session of a guest that applies it
+(`sessions-create.request.json#/properties/moved_target_rule`); the device state carries only its version
+(`moved_target_rule_version`, `agent_hub.movedtarget.device_state`)."""

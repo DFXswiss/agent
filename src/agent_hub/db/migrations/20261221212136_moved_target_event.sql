@@ -5,7 +5,9 @@
 -- `session.target_moved {rule, at}`; the hub decides the case from its own state and answers through its notices
 -- (`agent_hub.movedtarget`). `moved_target_event` is append-only, one row per step of a case:
 --
--- - `found`: the report (`case_id` = `id`): the session, its task, the rule's version and the time of the turn's end;
+-- - `found`: the report (`case_id` = `id`): the session, its task, the rule's version and the turn's end - the session's
+--   `idle` or `suspended` transition the hub held when the report came (`turn_seq`, its `seq`, and `turn_at`, its `at`):
+--   the hub orders turns by `seq` only, never by a guest's or device's clock;
 -- - `final`: the case needs no answer, with the reason (`reason`: legitimate, no pull request in the hub's state, a
 --   conflict, finished, a newer turn, the session no longer the task's newest main session, `exhausted` after
 --   `answers` answers in a row);
@@ -25,13 +27,14 @@ CREATE TABLE hub.moved_target_event (
   event       text        NOT NULL CHECK (event IN ('found', 'final', 'ordered', 'delivered')),
   rule        integer     CHECK (rule >= 1),
   turn_at     timestamptz,
+  turn_seq    integer     CHECK (turn_seq >= 0),
   reason      text        CHECK (reason ~ '^[a-z][a-z0-9_]{{0,63}}$'),
   answers     integer     CHECK (answers >= 1),
   heads       jsonb       CHECK (jsonb_typeof(heads) = 'array'),
   device_id   uuid,
   at          timestamptz NOT NULL,
   CHECK ((event = 'found') = (case_id = id)),
-  CHECK ((event = 'found') = (rule IS NOT NULL AND turn_at IS NOT NULL)),
+  CHECK ((event = 'found') = (rule IS NOT NULL AND turn_at IS NOT NULL AND turn_seq IS NOT NULL)),
   CHECK ((event = 'final') = (reason IS NOT NULL)),
   CHECK ((event = 'ordered') = (heads IS NOT NULL)),
   CHECK (answers IS NULL OR event IN ('ordered', 'final')),

@@ -1570,7 +1570,8 @@ audit row.
   - Keys: PK (`wg_id`, `epoch`, `tag`, `seq`)
   - Notes: the review facts a device reported with a merged link: a first row without words while it has read none (the link waits for its facts and keeps its task open, `agent_hub.tasks.obligations.waits_for_facts`), then every change of the read words; append-only (`hub.refuse_change()`, E-66).
 - Table: `moved_target_event` [AO] **(new, ADR-1316 P9b)**
-  - Columns: `id` PK, `case_id` (the `found` row's `id`), `org_id`, `wg_id`, `task_id`, `session_id`, `event` (`found`, `final`, `ordered`, `delivered`), `rule` NULL and `turn_at` NULL (exactly for `found`: the rule's version and the end of the turn the guest matched),
+  - Columns: `id` PK, `case_id` (the `found` row's `id`), `org_id`, `wg_id`, `task_id`, `session_id`, `event` (`found`, `final`, `ordered`, `delivered`), `rule` NULL, `turn_at` NULL and `turn_seq` NULL (exactly for `found`: the rule's version and the end of the turn the guest matched -
+    the session's `idle` or `suspended` transition the hub held when the report came, its device time and its `seq`, by which the hub orders turns),
     `reason` NULL (exactly for `final`), `answers` NULL (`ordered`, `final`), `heads` jsonb NULL (exactly for `ordered`: per open pull request its `core_pull.id`), `device_id` NULL (exactly for `delivered`), `at`
   - Keys: UNIQUE (`case_id`) WHERE `event` IN (`final`, `ordered`), UNIQUE (`case_id`) WHERE `event` = `delivered`, index (`at`, `id`) WHERE `event` = `found`, index (`session_id`, `at` DESC) WHERE `event` = `ordered` OR (`event` = `final` AND `reason` = `exhausted`)
   - Notes: the cases of the moved-target check (hub migration `20261221212136_moved_target_event`, `agent_hub.movedtarget`, ADR-497): a main session's guest matched the final text of a turn against the hub's rule (`session.target_moved`), the hub's decision and the delivery of its answer; never the text; append-only (`hub.refuse_change()`, E-66).

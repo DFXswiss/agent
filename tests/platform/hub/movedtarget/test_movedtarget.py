@@ -811,11 +811,115 @@ def test_a_case_whose_session_is_gone_or_no_longer_the_newest_is_superseded(ops:
         now + timedelta(seconds=1),
     )
     assert _decide(ops, now) == {"superseded": 1}
-    # a case of a session the hub does not know
-    gone = store.Report(UUID(ops.desk.org), UUID(ops.desk.wg), UUID(task), uuid7_uuid(), 1, ended)
+    # a report of a session the hub holds no turn end of is bound to nothing and stored as no case
+    gone = store.Report(UUID(ops.desk.org), UUID(ops.desk.wg), UUID(task), uuid7_uuid(), 1)
     with transaction(ops.hub.pool) as connection:
-        store.record(connection, gone, now)
+        assert store.record(connection, gone, now) is None
+    # a case whose session the hub no longer knows
+    lost = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at,"
+        " turn_seq, at) VALUES (%s, %s, %s, %s, %s, %s, 'found', 1, %s, 1, %s)",
+        lost,
+        lost,
+        ops.desk.org,
+        ops.desk.wg,
+        task,
+        str(gone.session_id),
+        ended,
+        now,
+    )
     assert _decide(ops, now) == {"superseded": 1}
+
+
+def _moved(
+    ops: Ops, session: str, state: str, at: datetime, *, received_at: datetime, reason: str | None = None
+) -> None:
+    """A transition of `state` whose device time `at` is not the hub's time it was received (`received_at`)."""
+    ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+    ops.desk.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at) SELECT %s,"
+        " COALESCE(max(seq), 0) + 1, %s, %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
+        session,
+        state,
+        reason,
+        at,
+        received_at,
+        session,
+    )
+
+
+@pytest.mark.parametrize("guest_skew", [timedelta(days=-1), timedelta(days=1)], ids=["guest-behind", "guest-ahead"])
+def test_a_skewed_guest_clock_binds_the_case_to_the_turn_end_the_hub_holds(ops: Ops, guest_skew: timedelta) -> None:
+    """Review 2 of b188234, item 2: the case is bound to the session's `idle` transition (`turn_seq`), never to the
+    guest's time of its record, so a guest clock a day behind or ahead neither makes the case past nor leaves a newer
+    turn unseen."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _turn(ops, session, now - timedelta(minutes=2))
+    assert _report(ops, session, now + guest_skew) == [(SEQ[0], "ok", None)]
+    [(turn_seq, turn_at)] = ops.desk.rows(
+        "SELECT turn_seq, turn_at FROM hub.moved_target_event WHERE session_id = %s AND event = 'found'", session
+    )
+    assert (turn_seq, turn_at) == (2, now - timedelta(minutes=1))  # the idle transition, its device time
+    assert _decide(ops, now) == {"ordered": 1}
+
+
+def test_a_turn_the_device_applies_late_is_newer_by_the_hubs_order_whatever_its_times(ops: Ops) -> None:
+    """Review 2 of b188234, item 2: a turn that began after the case's turn end in the hub's order of the session's
+    transitions makes the case past and the answer unlisted, also when the device stamped it earlier than that end
+    (a whole turn applied late in a batch, or a device clock that jumped back)."""
+    _runner(ops)
+    now = _now(ops)
+    _task, session, ended = _case(ops)
+    _moved(ops, session, "working", ended - timedelta(minutes=10), received_at=now, reason="platform_prompt")
+    _moved(ops, session, "idle", ended - timedelta(minutes=9), received_at=now)
+    assert _decide(ops, now) == {"newer_turn": 1}
+    # an answer ordered before the late turn arrived is listed no longer once the hub holds it
+    _task2, other, ended2 = _case(ops)
+    assert _decide(ops, now) == {"ordered": 1}
+    assert len(_notices(ops)) == 1
+    _moved(ops, other, "working", ended2 - timedelta(minutes=10), received_at=now)
+    _moved(ops, other, "idle", ended2 - timedelta(minutes=9), received_at=now)
+    assert _notices(ops) == []
+
+
+def test_the_operations_of_step_2_are_bounded_by_the_hubs_time_of_the_person_s_prompt(ops: Ops) -> None:
+    """Review 2 of b188234, item 3: `hub.operation.created_at` is the hub's time, so the person's prompt bounds them
+    by the hub's time it was received (`received_at`), not by the device's time of the transition (here an hour
+    ahead, which hid a question asked in the turn)."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _moved(ops, session, "working", now + timedelta(hours=1), received_at=now - timedelta(minutes=3))
+    _moved(ops, session, "idle", now + timedelta(hours=1, minutes=1), received_at=now - timedelta(minutes=1))
+    _operation(ops, (task, session), "human.question", "succeeded", now - timedelta(minutes=2))
+    assert _report(ops, session, now) == [(SEQ[0], "ok", None)]
+    assert _decide(ops, now) == {"legitimate": 1}
+
+
+def test_a_finished_task_is_bounded_by_the_hubs_time_its_turn_began(ops: Ops) -> None:
+    """Review 2 of b188234, item 3: `task.complete` since the turn began, by the hub's time that turn's start was
+    received (`received_at`), not by its device time (here an hour ahead)."""
+    _runner(ops)
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _moved(
+        ops,
+        session,
+        "working",
+        now + timedelta(hours=1),
+        received_at=now - timedelta(minutes=3),
+        reason="platform_prompt",
+    )
+    _moved(ops, session, "idle", now + timedelta(hours=1, minutes=1), received_at=now - timedelta(minutes=1))
+    _operation(ops, (task, session), "task.complete", "succeeded", now - timedelta(minutes=2))
+    assert _report(ops, session, now) == [(SEQ[0], "ok", None)]
+    assert _decide(ops, now) == {"legitimate": 1}
 
 
 def uuid7_uuid() -> UUID:

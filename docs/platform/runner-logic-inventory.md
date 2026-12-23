@@ -654,7 +654,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, elect, local-state
   - Where: `src/agent_runner/github/events.py` `TICK_S`; scheduled by `src/agent_runner/github/tasks.py` `run_watch` (the task `github_pr_watch`); the branch keeper's own round and candidates (`keeper.run_once`, `candidates`) were removed by ADR-1316 work package P9a (pull request #1965)
-  - Decides: a tick of the conflict watch and the moved-target check every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices).
+  - Decides: a tick of the conflict watch every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices); the moved-target check ran in it until ADR-1316 P9b.
   - Package: WP-28
 - ID: GA-40
   - Risk: high

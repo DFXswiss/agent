@@ -44,6 +44,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.movedtarget import outbox, store
 from agent_hub.notices import moved_target
@@ -90,10 +91,11 @@ _SEED = (
     " FROM generate_series(1, %(tasks)s) g",
     # their cases: found, ordered and every second one delivered, half within the list window
     "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at,"
-    " answers, heads, device_id, at)"
+    " turn_seq, answers, heads, device_id, at)"
     " SELECT CASE WHEN e = 'found' THEN md5('c' || c)::uuid ELSE gen_random_uuid() END, md5('c' || c)::uuid,"
     " %(org)s, %(wg)s, md5('t' || (1 + c %% %(tasks)s))::uuid, md5('s' || (1 + c %% %(tasks)s))::uuid, e,"
     " CASE WHEN e = 'found' THEN 1 END, CASE WHEN e = 'found' THEN %(now)s - make_interval(mins => c %% 720) END,"
+    " CASE WHEN e = 'found' THEN c END,"
     " CASE WHEN e = 'ordered' THEN 1 END, CASE WHEN e = 'ordered' THEN '[]'::jsonb END,"
     " CASE WHEN e = 'delivered' THEN md5('d' || (c %% %(devices)s))::uuid END,"
     " %(now)s - make_interval(mins => c %% 720)"
@@ -120,10 +122,11 @@ _SEED = (
     " SELECT md5('ms' || g)::uuid, 1, 'working', NULL, %(now)s - interval '10 minutes', %(now)s - interval '10 minutes'"
     " FROM generate_series(0, %(listed)s - 1) g",
     "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at,"
-    " answers, heads, at)"
+    " turn_seq, answers, heads, at)"
     " SELECT CASE WHEN e = 'found' THEN md5('mc' || g)::uuid ELSE gen_random_uuid() END, md5('mc' || g)::uuid,"
     " %(org)s, %(wg)s, md5('mt' || g)::uuid, md5('ms' || g)::uuid, e, CASE WHEN e = 'found' THEN 1 END,"
-    " CASE WHEN e = 'found' THEN %(now)s - interval '2 minutes' END, CASE WHEN e = 'ordered' THEN 1 END,"
+    " CASE WHEN e = 'found' THEN %(now)s - interval '2 minutes' END, CASE WHEN e = 'found' THEN 2 END,"
+    " CASE WHEN e = 'ordered' THEN 1 END,"
     " CASE WHEN e = 'ordered' THEN '[]'::jsonb END, %(now)s - interval '1 minute'"
     " FROM generate_series(0, %(listed)s - 1) g CROSS JOIN unnest(ARRAY['found', 'ordered']) e",
 )
@@ -178,11 +181,12 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
             # the cursor at the start of the window, as `store.undecided` moves it there (all ~43,000 cases in reach)
             {"after_at": now - store.SCAN_WINDOW, "after_id": str(UUID(int=0)), "page": store.SCAN_PAGE_LIMIT},
         ),
-        "store._SESSION": (store._SESSION, (list(store.UNANSWERED_MODES), store.turns.MODE, session)),
-        "store._TURN_START": (store._TURN_START, (session, now)),
-        "store._TURN_BEFORE": (store._TURN_BEFORE, (session, now)),
+        "store._SESSION": (store._SESSION, (list(store.UNANSWERED_MODES), turns.MODE, session)),
+        "store._TURN_START": (store._TURN_START, (session, 2**30)),
+        "store._TURN_END": (store._TURN_END, (session,)),
+        "store._TURN_BEFORE": (store._TURN_BEFORE, (session, 2**30)),
         "store._NEWEST_TURN": (store._NEWEST_TURN, (session,)),
-        "store._PERSON_AT": (store._PERSON_AT, (session, now)),
+        "store._PERSON_AT": (store._PERSON_AT, (session, 2**30)),
         "store._ASKED": (store._ASKED, (session, day, list(store.ASKED), list(store.REFUSED))),
         "store._FINISHED": (store._FINISHED, (task, day, list(store.FINISHED))),
         "store._TESTING": (store._TESTING, (task, day, list(store.TEST_OPEN))),

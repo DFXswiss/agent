@@ -2,9 +2,9 @@
 
 - `listed`: every answer the hub ordered (`ordered` of `hub.moved_target_event`, `agent_hub.movedtarget.store`) within
   `LIST_WINDOW` that was not delivered, whose session is its open task's newest main session, runs on the requesting
-  device, has ended its turn (`idle`, `suspended`) and has started no turn after the case's turn ended (its `turn_at`) -
-  a prompt of a person that came first started that turn, and the answer is then left. Only to a runner of
-  `MOVED_TARGET_RUNNER` or
+  device, has ended its turn (`idle`, `suspended`) and has started no turn after the case's turn ended (its
+  `turn_seq`, in the hub's order of the session's transitions, never a clock) - a prompt of a person that came first
+  started that turn, and the answer is then left. Only to a runner of `MOVED_TARGET_RUNNER` or
   later: an older runner knows no kind `moved_target` and still checks its own sessions itself, so no session is
   answered twice. The text is the hub's (`agent_hub.movedtarget.texts`), `prompt_id` derived from the case and the
   session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over is the same prompt and the guest takes it
@@ -59,8 +59,8 @@ _LISTED = (
     " JOIN hub.moved_target_event f ON f.id = e.case_id"
     " WHERE e.session_id = s.id AND e.event = 'ordered' AND e.at > %(since)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = e.case_id AND d.event = 'delivered')"
-    " AND COALESCE((SELECT w.at FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working'"
-    " ORDER BY w.seq DESC LIMIT 1) <= f.turn_at, true) OFFSET 0) o"
+    " AND COALESCE((SELECT w.seq FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working'"
+    " ORDER BY w.seq DESC LIMIT 1) < f.turn_seq, true) OFFSET 0) o"
     " WHERE s.device_id = %(device)s AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
     " AND (SELECT t.state FROM hub.task t WHERE t.id = s.task_id) <> 'closed'"
     " AND s.id = (SELECT x.id FROM hub.session x WHERE x.task_id = s.task_id AND x.depth = 0"
@@ -74,7 +74,8 @@ from being pulled up by `OFFSET 0`, reads its ordered answers of `LIST_WINDOW` b
 and the decided cases of the table, which grows without bound (E-66), are never read, in a custom and in a generic plan
 alike (`tests/platform/hub/movedtarget/test_movedtarget_plan_timing.py`)."""
 _ONE = (
-    "SELECT f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.turn_at, f.at FROM hub.moved_target_event o"
+    "SELECT f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.turn_at, f.at, f.turn_seq"
+    " FROM hub.moved_target_event o"
     " JOIN hub.moved_target_event f ON f.id = o.case_id JOIN hub.session s ON s.id = o.session_id"
     " WHERE o.case_id = %s AND o.event = 'ordered' AND o.session_id = %s AND s.device_id = %s"
 )

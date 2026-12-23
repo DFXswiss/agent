@@ -7,7 +7,7 @@ reasons are `no_owner` and `not_owner`) -, and the owner's own records act only 
 workgroup and while the owner still writes in it (checked at every operation, not only when the session starts, so the
 last sentence of the Consequences no longer holds); the rounds of decision 4 need the owner alone
 (`credentials.acting.writing_owner`, skip `owner_gone`)
-Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper of decision 4 and its reads (`github.keeper`) are gone; the conflict watch, the moved-target check and the outcome reads keep the rule, and the moved-target check reads with the identity the keeper used.
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper of decision 4 and its reads (`github.keeper`) are gone; the conflict watch and the outcome reads keep the rule, and so did the moved-target check, with the identity the keeper used, until ADR-1316 P9b moved it to the hub.
 
 - [KONZEPT](../KONZEPT.md): [E-64](../KONZEPT.md#e-64), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37)
 - Deviates from DESIGN.md: no

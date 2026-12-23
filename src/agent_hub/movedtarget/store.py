@@ -6,6 +6,13 @@ reaches it - in one transaction per case (`decide`, the job `movedtarget.decide`
 (`hub.moved_target_event`, the unique index `moved_target_event_decided`) and stays undecided only while the hub's pull
 request state cannot say yet (`UNKNOWN`), up to `DECIDE_WINDOW`:
 
+The case is bound to the turn's end by the hub's own order of the session's transitions: `record` stores the
+session's newest `idle` or `suspended` transition the hub holds when the report comes (its `seq` as `turn_seq`, its
+device time as `turn_at`) - the runner enqueues that transition before the report, so it is the turn's own end. Every
+comparison of turns below is by `seq`, never by a time of the guest or the device, so a skewed guest clock or a turn
+the device applies late in a batch never picks the wrong turn. The operations of steps 2 are bounded by the hub's own
+time the transitions were received (`received_at`), as `hub.operation.created_at` is the hub's.
+
 1. **Still the session's turn end**: the task is open, the session is its newest main session, has ended its turn
    (`idle` or `suspended`) and has no `working` transition after the reported turn's end; else `final` `task_closed`,
    `superseded` or `newer_turn`. So a person's prompt that came first leaves the case unanswered, and of several cases
@@ -25,8 +32,9 @@ request state cannot say yet (`UNKNOWN`), up to `DECIDE_WINDOW`:
 4. **The bound** (`MAX_ANSWERS` in a row, the runner's before P9b): the answer of the session's previous case counts
    when it was delivered, this turn is a platform prompt's (its `working` transition has the reason
    `platform_prompt`) and it is the first turn after the previous case's turn end - any other turn between them (a
-   person's prompt, typed text, a turn that ended without a case) starts the row anew, as the runner's rule did - all on
-   the guest's clock, since the device reports a delivery only after the session took the prompt; past the bound
+   person's prompt, typed text, a turn that ended without a case) starts the row anew, as the runner's rule did - all in
+   the order of the session's transitions (`seq`), since the device reports a delivery only after the session took
+   the prompt; past the bound
    `final` `exhausted` with the count - the case stays in the audit (the device's `session.target_moved`) for the
    people of the workgroup. A case past the bound carries the count on to the next case of the same kind (without a
    delivery, as none was made): the session stays past the bound until another turn comes between. A previous answer
@@ -118,7 +126,8 @@ it - also after a daemon restart lost the report - the answer counts."""
 
 @dataclass(frozen=True)
 class Case:
-    """A `found` row: the case's ID, its place and the turn end the guest reported."""
+    """A `found` row: the case's ID, its place and the turn end it is bound to (`turn_seq`, `turn_at`: the session's
+    `idle` or `suspended` transition, `record`)."""
 
     id: UUID
     org_id: UUID
@@ -128,6 +137,7 @@ class Case:
     rule: int
     turn_at: datetime
     at: datetime
+    turn_seq: int = 0
 
 
 @dataclass(frozen=True)
@@ -139,7 +149,7 @@ class Decided:
     device: UUID | None = None
 
 
-_CASE_COLUMNS = "f.id, f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.turn_at, f.at"
+_CASE_COLUMNS = "f.id, f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.turn_at, f.at, f.turn_seq"
 _UNDECIDED = (
     f"SELECT {_CASE_COLUMNS}, EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = f.id"
     " AND d.event IN ('final', 'ordered')) FROM (SELECT * FROM hub.moved_target_event c WHERE c.event = 'found'"
@@ -158,8 +168,9 @@ FIRST: tuple[datetime, UUID] = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
 """The cursor before every case."""
 _INSERT = (
     "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at,"
-    " reason, answers, heads, device_id, at) VALUES (%(id)s, %(case)s, %(org)s, %(wg)s, %(task)s, %(session)s,"
-    " %(event)s, %(rule)s, %(turn_at)s, %(reason)s, %(answers)s, %(heads)s, %(device)s, %(at)s)"
+    " turn_seq, reason, answers, heads, device_id, at) VALUES (%(id)s, %(case)s, %(org)s, %(wg)s, %(task)s,"
+    " %(session)s, %(event)s, %(rule)s, %(turn_at)s, %(turn_seq)s, %(reason)s, %(answers)s, %(heads)s, %(device)s,"
+    " %(at)s)"
 )
 _DECISION = _INSERT + " ON CONFLICT (case_id) WHERE event IN ('final', 'ordered') DO NOTHING RETURNING id"
 _SESSION = (
@@ -178,26 +189,28 @@ UNANSWERED_MODES = tuple(mode for mode in (turns.MODE,) if (turns.of(mode) or {}
 `answer_turn_end` false, ADR-1417 addendum of 2026-12-21): the coordinator mode, whose next job continues the session,
 so an answer would only start a turn that holds that job back (task 01a2977e, 2026-12-21 07:36Z)."""
 _TURN_START = (
-    "SELECT at, reason FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND at <= %s"
-    " ORDER BY seq DESC LIMIT 1"
+    "SELECT seq, reason, received_at FROM hub.session_transition WHERE session_id = %s AND state = 'working'"
+    " AND seq < %s ORDER BY seq DESC LIMIT 1"
 )
-"""The `working` transition that began the reported turn: the newest one not after its end."""
+"""The `working` transition that began the reported turn: the newest one before its end in the hub's order (`seq`),
+with the hub's time it was received (`received_at`, for the operations of step 2)."""
 _TURN_BEFORE = (
-    "SELECT at FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND at < %s"
+    "SELECT seq FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND seq < %s"
     " ORDER BY seq DESC LIMIT 1"
 )
 """The session's `working` transition right before the start of the reported turn (step 4): read backwards from the
 newest by the primary key, so it stops at the turn before."""
 _NEWEST_TURN = (
-    "SELECT at FROM hub.session_transition WHERE session_id = %s AND state = 'working' ORDER BY seq DESC LIMIT 1"
+    "SELECT seq FROM hub.session_transition WHERE session_id = %s AND state = 'working' ORDER BY seq DESC LIMIT 1"
 )
 """The session's newest `working` transition: a turn that began after the reported turn's end makes the case past."""
 _PERSON_AT = (
-    "SELECT at FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND reason IS NULL"
-    " AND at <= %s ORDER BY seq DESC LIMIT 1"
+    "SELECT received_at FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND reason IS NULL"
+    " AND seq < %s ORDER BY seq DESC LIMIT 1"
 )
-"""The last delivered prompt of a person before the turn's end (`agent_hub.sessions.prompts`: only a `working`
-transition without a reason is one)."""
+"""The last delivered prompt of a person before the turn's end in the hub's order (`agent_hub.sessions.prompts`: only
+a `working` transition without a reason is one), with the hub's time it was received: the bound of the operations of
+step 2, whose `created_at` is the hub's as well."""
 _ASKED = (
     "SELECT 1 FROM hub.operation WHERE session_id = %s AND created_at >= %s AND type = ANY(%s)"
     " AND state <> ALL(%s) LIMIT 1"
@@ -219,15 +232,15 @@ _PULLS = (
 )
 """The task's own pull requests in the hub's state (step 3; the index `core_pull_task_task`)."""
 _PREVIOUS = (
-    "SELECT o.event, o.answers, f.turn_at, EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = o.case_id"
+    "SELECT o.event, o.answers, f.turn_seq, EXISTS (SELECT 1 FROM hub.moved_target_event d WHERE d.case_id = o.case_id"
     " AND d.event = 'delivered'), o.at FROM hub.moved_target_event o JOIN hub.moved_target_event f ON f.id = o.case_id"
     " WHERE o.session_id = %s AND (o.event = 'ordered' OR (o.event = 'final' AND o.reason = 'exhausted'))"
     " AND o.case_id <> %s ORDER BY o.at DESC LIMIT 1"
 )
 """The session's previous counted decision - an answer, or a case past the bound (`exhausted`) - with its count, the
-end of the turn its case reported (the guest's clock), whether an answer was delivered and when it was decided (the
-hub's clock, for `DELIVERY_HOLD_MAX`) (step 4; the partial index `moved_target_event_session`, whose predicate is the
-same)."""
+end of the turn its case is bound to (`turn_seq`, the hub's order of the session's transitions), whether an answer
+was delivered and when it was decided (the hub's clock, for `DELIVERY_HOLD_MAX`) (step 4; the partial index
+`moved_target_event_session`, whose predicate is the same)."""
 
 
 def _row(case: Case, event: str, now: datetime, **values: Any) -> dict[str, Any]:
@@ -241,6 +254,7 @@ def _row(case: Case, event: str, now: datetime, **values: Any) -> dict[str, Any]
         "event": event,
         "rule": None,
         "turn_at": None,
+        "turn_seq": None,
         "reason": None,
         "answers": None,
         "heads": None,
@@ -252,18 +266,31 @@ def _row(case: Case, event: str, now: datetime, **values: Any) -> dict[str, Any]
 
 @dataclass(frozen=True)
 class Report:
-    """A guest's report of a matched turn end: the session's place, the rule's version and the turn's end."""
+    """A guest's report of a matched turn end: the session's place and the rule's version. The time the guest gave is
+    not kept: the case is bound to the session's transition (`record`)."""
 
     org_id: UUID
     wg_id: UUID
     task_id: UUID
     session_id: UUID
     rule: int
-    turn_at: datetime
 
 
-def record(connection: Connection, report: Report, now: datetime) -> str:
-    """Store the report of a session's guest as a `found` case (`agent_hub.movedtarget.outbox`); its ID."""
+_TURN_END = (
+    "SELECT seq, at FROM hub.session_transition WHERE session_id = %s AND state IN ('idle', 'suspended')"
+    " ORDER BY seq DESC LIMIT 1"
+)
+"""The session's newest end of a turn the hub holds (module docstring): read backwards by the primary key."""
+
+
+def record(connection: Connection, report: Report, now: datetime) -> str | None:
+    """Store the report of a session's guest as a `found` case bound to the session's newest `idle` or `suspended`
+    transition (module docstring; `agent_hub.movedtarget.outbox`); its ID, None when the hub holds no turn end of the
+    session (the runner enqueues it before the report, so only a report out of order finds none: nothing to bind it
+    to, nothing is stored)."""
+    end = connection.execute(_TURN_END, (report.session_id,)).fetchone()
+    if end is None:
+        return None
     case_id = uuid7()
     values = {
         "id": case_id,
@@ -274,7 +301,8 @@ def record(connection: Connection, report: Report, now: datetime) -> str:
         "session": report.session_id,
         "event": FOUND,
         "rule": report.rule,
-        "turn_at": report.turn_at,
+        "turn_at": end[1],
+        "turn_seq": end[0],
         "reason": None,
         "answers": None,
         "heads": None,
@@ -301,9 +329,9 @@ def undecided(
         rows = connection.execute(_UNDECIDED, params).fetchall()
         for row in rows:
             after = (row[7], row[0])
-            if row[8]:
+            if row[9]:
                 continue  # decided already
-            cases.append(Case(*row[:8]))
+            cases.append(Case(*row[:9]))
             if len(cases) == limit:
                 return cases, after
         if len(rows) < SCAN_PAGE_LIMIT:
@@ -373,7 +401,7 @@ def _session_reason(connection: Connection, case: Case) -> _Session:
     if state not in TURN_ENDED:
         return _Session("newer_turn", device)
     newest = connection.execute(_NEWEST_TURN, (case.session_id,)).fetchone()
-    if newest is not None and newest[0] > case.turn_at:
+    if newest is not None and newest[0] > case.turn_seq:
         # a turn began after the reported one ended (a person's prompt, or a later turn of its own): the case is
         # past, and of several cases of one session only the newest stays answerable
         return _Session("newer_turn", device)
@@ -381,12 +409,13 @@ def _session_reason(connection: Connection, case: Case) -> _Session:
 
 
 def legitimate(connection: Connection, case: Case, turn_start: datetime | None, now: datetime) -> bool:
-    """Step 2: the turn ended for a legitimate reason."""
-    person = connection.execute(_PERSON_AT, (case.session_id, case.turn_at)).fetchone()
-    since_person = person[0] if person is not None else case.turn_at - TEST_WINDOW
+    """Step 2: the turn ended for a legitimate reason. Every bound of the operations is the hub's time: the reception of
+    the person's prompt and of the turn's start (`turn_start`), or the case's own record (`case.at`) without one."""
+    person = connection.execute(_PERSON_AT, (case.session_id, case.turn_seq)).fetchone()
+    since_person = person[0] if person is not None else case.at - TEST_WINDOW
     if connection.execute(_ASKED, (case.session_id, since_person, list(ASKED), list(REFUSED))).fetchone():
         return True
-    began = turn_start if turn_start is not None else case.turn_at
+    began = turn_start if turn_start is not None else case.at
     if connection.execute(_FINISHED, (case.task_id, began, list(FINISHED))).fetchone():
         return True
     if connection.execute(_TESTING, (case.task_id, now - TEST_WINDOW, list(TEST_OPEN))).fetchone():
@@ -413,7 +442,7 @@ def pulls_of(connection: Connection, task_id: UUID) -> tuple[str, list[dict[str,
 
 
 def answers_in_row(
-    connection: Connection, case: Case, turn: tuple[datetime, str | None] | None, now: datetime
+    connection: Connection, case: Case, turn: tuple[int, str | None] | None, now: datetime
 ) -> int | None:
     """Step 4: how many answers in a row this one would be; None while that cannot be said yet (`PENDING_DELIVERY`).
     The previous answer counts when this turn is a platform prompt's that began after the previous case's turn ended,
@@ -428,9 +457,9 @@ def answers_in_row(
     and this job decides every 30 s; after that the answer counts as delivered (errs toward fewer answers; it also
     covers a report a daemon restart lost). A previous case past the bound (`exhausted`) carries the count on as well -
     nothing was delivered for it, so the delivery is not asked - so a session that goes on ending its platform prompts'
-    turns for the same reason stays past the bound until another turn comes between. Every turn compared is on the
-    guest's clock (the session's transitions and the cases' `turn_at`); only the hold compares the hub's own times (the
-    answer's `at` and `now`)."""
+    turns for the same reason stays past the bound until another turn comes between. Every turn is compared in the
+    hub's order of the session's transitions (`seq`: `turn` is this turn's start and reason, the cases' `turn_seq` their
+    ends); only the hold compares the hub's own times (the answer's `at` and `now`)."""
     previous = connection.execute(_PREVIOUS, (case.session_id, case.id)).fetchone()
     if previous is None or turn is None:
         return 1
@@ -452,8 +481,8 @@ def decide(connection: Connection, case: Case, now: datetime) -> Decided:
     reason = session.reason
     if reason is not None:
         return Decided(FINAL if _write(connection, case, FINAL, now, reason=reason) else None, reason)
-    turn = connection.execute(_TURN_START, (case.session_id, case.turn_at)).fetchone()
-    if legitimate(connection, case, None if turn is None else turn[0], now):
+    turn = connection.execute(_TURN_START, (case.session_id, case.turn_seq)).fetchone()
+    if legitimate(connection, case, None if turn is None else turn[2], now):
         return Decided(FINAL if _write(connection, case, FINAL, now, reason="legitimate") else None, "legitimate")
     outcome, pulls = pulls_of(connection, case.task_id)
     if outcome == UNKNOWN:
@@ -470,7 +499,7 @@ def _answer(
     case: Case,
     now: datetime,
     session: _Session,
-    facts: tuple[tuple[datetime, str | None] | None, list[dict[str, Any]]],
+    facts: tuple[tuple[int, str | None] | None, list[dict[str, Any]]],
 ) -> Decided:
     """Steps 4 and 5 of a case to answer: `facts` are the reported turn's start with its reason and the open pull
     requests."""

@@ -337,7 +337,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `counted`, `not_modified` (a `304` GitHub does not count), `cached` (no request), `fresh` (a kept answer within its fresh window, no request), `coalesced` (the answer of the same read on its way, no request), `batched` (a read of the watch's round answered from the round's GraphQL query - the keeper's too until ADR-1316 P9a -, endpoint `POST /graphql`, no request; ADR-809);
   HOT-52, ADR-370, ADR-798, ADR-809) / `agent_runner_github_session_requests_total` (counted requests per session; target of ADR-538, rule E-62: counted by the central executor that runs the GitHub operations and the keeper's reads, from step P4)
     Amended 2026-12-15 by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9): the keeper's reads and the outcome reads (`keeper`, `outcomes`) run on the hub with its own budget, so the central executor counts only the GitHub operations it runs.
-    The branch keeper left the runner with ADR-1316 P9a (#1965); the meter type `keeper` remains the name of the conflict watch's and the moved-target check's reads (P3, P9b).
+    The branch keeper left the runner with ADR-1316 P9a (#1965); the meter type `keeper` remains the name of the conflict watch's reads (P3); the moved-target check, which read under it too, left the runner with P9b.
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome` / `session`
 - Metric: `agent_runner_github_rate_limit` / `agent_runner_github_rate_remaining` / `agent_runner_github_rate_reset_timestamp_seconds` (a GitHub account's quota as its last answer named it; HOT-52, ADR-370; target of ADR-538, rule E-62: reported by the central executor, not by a runner device of the platform, from step P4)

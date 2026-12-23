@@ -4537,7 +4537,7 @@ No device reads the state of a pull request: the device request `github.pull_sta
 The hub keeps the state of the pull requests of the core repositories itself (ADR-1137), and the agent tool and the web client read it there (ADR-1316 work package P2; 11-agent-access.md §8.4, 06-web.md §5.6).
 
 The branch keeper (`github.keeper`, `keeper_migrations`, ADR-386 §3, HOT-43) left the runner with ADR-1316 work package P9a (pull request #1965): the device merges no base into a branch, renames no migration and writes no branch keeper notice; the hub detects a conflict and orders its fix (ADR-1088, decision D-4: the session makes every commit itself).
-The daemon task `github_branch_keeper` is replaced by `github_pr_watch`, which runs the conflict watch and then the moved-target check every `events.TICK_S` (120 s).
+The daemon task `github_branch_keeper` is replaced by `github_pr_watch`, which runs the conflict watch every `events.TICK_S` (120 s); the moved-target check that ran after it left the runner with ADR-1316 P9b (the hub decides, `agent_hub.movedtarget`).
 The text of `github.merge`'s migration refusal (ADR-855), formerly the keeper's note, is `github.migration_note.merge_refusal`; it reads nothing.
 The keeper's migration notice to an idle or suspended session (the base took its migration number, or its migrations must be renumbered) has no counterpart yet: no hub code tells it, and a session learns of such a finding only from the status `agent/migrations` and the refusal of `github.merge` (open, ADR-1316 status of P9a).
 An older runner keeps its keeper; its rows in `runner.branch_keeper` of another outcome than `conflict` are replaced by a newer runner's conflict on the same tip.

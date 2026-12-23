@@ -3,7 +3,8 @@
 It runs after the base handler of the item kind `audit`, which checked the action, its detail and `device:session`
 and wrote the audit row, in the same savepoint. For `session.target_moved {rule, at}` - the guest of a main session
 on the pushing device found that the final text of a turn matched the hub's rule version `rule` (`at` the time of the
-guest's idle record, `agent_runner.sessions.journal`) - it stores the case (`store.record`, one insert); the job
+guest's idle record, `agent_runner.sessions.journal`, which the hub does not compare: the case is bound to the
+session's newest `idle` or `suspended` transition, `store.record`) - it stores the case (two statements); the job
 `movedtarget.decide` decides it. The case of a subagent is refused (`request_invalid`): a guest never reports one, and
 its parent is checked when it ends its turn. Other audit actions pass unchanged.
 """
@@ -15,7 +16,7 @@ from typing import cast
 from uuid import UUID
 
 from agent_hub.errors import HubError
-from agent_hub.outbox.base import Handler, ItemContext, moment
+from agent_hub.outbox.base import Handler, ItemContext
 from agent_hub.outbox.bodies import AuditBody
 
 from . import store
@@ -34,8 +35,8 @@ def audit(item: ItemContext, body: AuditBody) -> None:
     org_id, wg_id, task_id, depth = cast(tuple[UUID, UUID, UUID, int], row)  # the base handler found the session
     if depth != 0:
         raise HubError("request_invalid")
-    session_id, rule, turn_at = UUID(str(body.session_id)), int(body.detail["rule"]), moment(body.detail["at"])
-    store.record(item.connection, store.Report(org_id, wg_id, task_id, session_id, rule, turn_at), item.push.now)
+    session_id, rule = UUID(str(body.session_id)), int(body.detail["rule"])
+    store.record(item.connection, store.Report(org_id, wg_id, task_id, session_id, rule), item.push.now)
 
 
 HANDLERS: Mapping[str, Handler] = {"audit": audit}

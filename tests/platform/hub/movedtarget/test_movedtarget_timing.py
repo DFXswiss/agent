@@ -41,12 +41,15 @@ from tests.platform.hub.movedtarget.test_movedtarget import _pull, _runner, _tur
 from tests.platform.hub.operations.support import Ops
 
 LISTED = 30
+TURN_SEQ = 2**30
+"""The turn end of a case appended by `_order`: after every transition of its session."""
 OTHER_ROWS = 60_000
 VOLUME = """
-INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at, reason,
-  answers, heads, device_id, at)
+INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at, turn_seq,
+  reason, answers, heads, device_id, at)
 SELECT c.id, c.case_id, %(org)s, %(wg)s, c.task, c.session, c.event,
   CASE WHEN c.event = 'found' THEN 1 END, CASE WHEN c.event = 'found' THEN c.at END,
+  CASE WHEN c.event = 'found' THEN 1 END,
   NULL, CASE WHEN c.event = 'ordered' THEN 1 END, CASE WHEN c.event = 'ordered' THEN '[]'::jsonb END,
   CASE WHEN c.event = 'delivered' THEN %(device)s::uuid END, c.at
 FROM (SELECT CASE WHEN g %% 3 = 0 THEN k.case_id ELSE gen_random_uuid() END AS id, k.case_id, k.task, k.session,
@@ -93,15 +96,23 @@ SEED = (
     " (ARRAY['github.commit', 'human.question', 'test.run', 'task.complete', 'review.verdict'])[1 + g %% 5],"
     " (ARRAY['succeeded', 'failed', 'rejected'])[1 + g %% 3], %(old)s + make_interval(secs => g)"
     " FROM generate_series(1, %(task_operations)s) g",
-    # pull request links of other tasks and the measured task's links it only read
-    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
-    " SELECT gen_random_uuid(), %(org)s, %(repo)s, 1000 + g, md5('t' || (g %% 20000)::text)::uuid, 'created',"
-    " 'operation', gen_random_uuid(), %(now)s FROM generate_series(1, %(links)s) g",
+    # the measured task's links it only read
     "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
     " SELECT gen_random_uuid(), %(org)s, %(repo)s, 500 + g, %(task)s, 'read', 'operation', gen_random_uuid(), %(now)s"
     " FROM generate_series(1, %(task_links)s) g",
 )
 """Production-shaped volume around the measured session (`_seed`): what every statement of the decision reads."""
+LINKS = (
+    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, role, source, operation_id, at)"
+    " SELECT gen_random_uuid(), %(org)s, %(repo)s, 1000 + g, md5('t' || (g %% 20000)::text)::uuid, 'created',"
+    " 'operation', gen_random_uuid(), %(now)s FROM generate_series(%(first)s::int, %(last)s::int) g"
+)
+"""Pull request links of other tasks, `LINK_BATCH` per transaction: develop's trigger of #2094
+(`20261222190503_core_pull_responsible_task`) takes one advisory lock per task of a working link, and 20,000 tasks in
+one transaction exceed the lock table of PostgreSQL's defaults (`max_locks_per_transaction` 64, "out of shared
+memory" in CI, Review 1 of b188234)."""
+LINK_BATCH = 2_000
+"""Links per committed batch of `LINKS`: at most 2,000 distinct tasks, so 2,000 advisory locks per transaction."""
 
 
 def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str, now: Any) -> None:
@@ -124,11 +135,14 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str, now
         "history": SESSION_HISTORY,
         "operations": OTHER_OPERATIONS,
         "task_operations": TASK_OPERATIONS,
-        "links": OTHER_LINKS,
         "task_links": TASK_LINKS,
     }
     for statement in SEED:
         owner.execute(statement, values)
+    owner.commit()
+    for first in range(1, OTHER_LINKS + 1, LINK_BATCH):
+        owner.execute(LINKS, {**values, "first": first, "last": min(first + LINK_BATCH - 1, OTHER_LINKS)})
+        owner.commit()  # a transaction of its own per batch (`LINK_BATCH`)
     counted = {
         table: owner.execute(f"SELECT count(*) FROM hub.{table}").fetchone()[0]  # type: ignore[index]
         for table in ("session", "session_transition", "operation", "core_pull_task")
@@ -145,10 +159,12 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str, session: str, now
 def _order(ops: Ops, session: str, task: str, now: Any) -> str:
     """A new case of `session` the hub ordered an answer for, appended outside any timer; its ID."""
     case = str(uuid7())
-    for event, extra in (("found", (1, now - timedelta(seconds=30), None, None)), ("ordered", (None, None, 1, "[]"))):
+    # bound to a turn end after every transition of the session (`turn_seq`), so it is listed
+    found = (1, now - timedelta(seconds=30), TURN_SEQ, None, None)
+    for event, extra in (("found", found), ("ordered", (None, None, None, 1, "[]"))):
         ops.desk.execute(
             "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, turn_at,"
-            " answers, heads, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            " turn_seq, answers, heads, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             case if event == "found" else str(uuid7()),
             case,
             ops.desk.org,
@@ -162,19 +178,19 @@ def _order(ops: Ops, session: str, task: str, now: Any) -> str:
     return case
 
 
-def _turn_before(ops: Ops, session: str, now: Any) -> list[float]:
+def _turn_before(ops: Ops, session: str) -> list[float]:
     """The durations of step 4's read of the turn right before a turn's start (`store._TURN_BEFORE`), which the timed
     decisions do not reach (their turn is a person's): on the measured session's 20,000 transitions, from its newest
     backwards by the primary key (its plan names `session_transition_pkey`), for a start in the middle of its history
-    and one after it."""
+    and one after it (by `seq`, the hub's order)."""
     durations: list[float] = []
     with transaction(ops.hub.pool) as connection:
         plan = "\n".join(
-            row[0] for row in connection.execute("EXPLAIN " + store._TURN_BEFORE, (session, now)).fetchall()
+            row[0] for row in connection.execute("EXPLAIN " + store._TURN_BEFORE, (session, TURN_SEQ)).fetchall()
         )
         assert "session_transition_pkey" in plan, plan
         for index in range(WARM + CALLS):
-            start = now - (timedelta(days=2) if index % 2 else timedelta(seconds=1))
+            start = SESSION_HISTORY // 2 if index % 2 else TURN_SEQ
             began = time.perf_counter()
             connection.execute(store._TURN_BEFORE, (session, start)).fetchone()
             durations.append(time.perf_counter() - began)
@@ -281,7 +297,7 @@ def test_every_route_and_decision_of_the_moved_target_check_stays_below_100_ms(
         timed["decide"].append(time.perf_counter() - started)
         # every step ran: the session, the legitimate reasons, the pull requests, the bound and the answer's write
         assert decided.event == store.ORDERED, decided
-    timed["turn_before"] = _turn_before(ops, session, now)
+    timed["turn_before"] = _turn_before(ops, session)
     timed["previous"] = _previous(ops, session)
     for name, durations in timed.items():
         measured = durations[WARM:]

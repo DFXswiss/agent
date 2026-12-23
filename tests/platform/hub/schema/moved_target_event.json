@@ -9,6 +9,7 @@
     ["event", "text"],
     ["rule", "integer"],
     ["turn_at", "timestamp with time zone"],
+    ["turn_seq", "integer"],
     ["reason", "text"],
     ["answers", "integer"],
     ["heads", "jsonb"],
@@ -27,6 +28,7 @@
     "event": "found",
     "rule": 2,
     "turn_at": {"time": "now"},
+    "turn_seq": 1,
     "at": {"time": "now"}
   },
   "notes": {

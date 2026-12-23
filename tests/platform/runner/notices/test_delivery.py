@@ -13,6 +13,7 @@ import pytest
 from agent_runner.modes import drivers
 from agent_runner.notices import delivery, hints, tasks
 from agent_runner.prompts import speaker
+from agent_runner.sessions import records
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.contracts.harness import Contracts
 
@@ -79,7 +80,17 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         return bool(calls[-1] and RESULTS.pop(0))
 
     monkeypatch.setattr(drivers, "deliver", deliver)
+    monkeypatch.setattr(delivery, "rests", rest)
+    RESTS[:] = []
     return calls
+
+
+RESTS: list[bool] = []
+"""What `delivery.rests` answers for the next notices of `TURN_BOUND` (True when empty)."""
+
+
+async def rest(_context: Any, _session_id: str) -> bool:
+    return RESTS.pop(0) if RESTS else True
 
 
 RESULTS: list[bool] = []
@@ -453,3 +464,96 @@ def test_a_notice_listed_for_another_session_is_handed_and_reported_anew(hub: Hu
     posts = [call[2] for call in hub.calls if call[0] == "POST"]
     assert [post["session_id"] for post in posts] == [SESSION, other]
     assert delivery.memory(ctx).reported == {}
+
+
+def test_a_moved_target_answer_is_held_while_the_session_no_longer_rests_at_its_turn_end(
+    hub: Hub, handed: list[Any]
+) -> None:
+    """Review 2 of b188234, item 4: an answer to a turn end is handed only while the session still rests there; when a
+    person's instruction waits or the session works again, it is reported `held` and never handed, so it cannot follow
+    the person's prompt - the hub stops listing it once it learns of the new turn."""
+    hub.listed += [{"notices": [MOVED]}, {"notices": [MOVED]}]
+    hub.posted += [{"state": "open"}, {"state": "delivered"}]
+    RESULTS[:] = [True]
+    RESTS[:] = [False, True]
+    ctx = context()
+    assert asyncio.run(delivery.run_once(ctx)) == 1
+    assert handed == []
+    assert asyncio.run(delivery.run_once(ctx)) == 1
+    assert len(handed) == 1
+    outcomes = [call[2]["outcome"] for call in hub.calls if call[0] == "POST"]
+    assert outcomes == ["held", "delivered"]
+
+
+@dataclass
+class Deliverer:
+    """The parts of the prompt deliverer `delivery.rests` reads: its environment's transactions."""
+
+    env: Any
+
+
+class Env:
+    def transaction(self) -> Any:
+        return Transaction()
+
+
+class Transaction:
+    async def __aenter__(self) -> object:
+        return object()
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    ("deliverer", "waits", "state", "rests"),
+    [
+        (False, False, "idle", False),
+        (True, True, "idle", False),
+        (True, False, None, False),
+        (True, False, "working", False),
+        (True, False, "prompt_delivering", False),
+        (True, False, "idle", True),
+        (True, False, "suspended", True),
+    ],
+    ids=["no-deliverer", "instruction-waits", "no-session", "working", "delivering", "idle", "suspended"],
+)
+def test_a_session_rests_only_at_its_turn_end_with_no_instruction_waiting(
+    monkeypatch: pytest.MonkeyPatch, deliverer: bool, waits: bool, state: str | None, rests: bool
+) -> None:
+    found = Deliverer(Env())
+    monkeypatch.setattr(delivery, "deliverer_for", lambda _context: found if deliverer else None)
+
+    async def instruction_waits(_deliverer: Any, session_id: str) -> bool:
+        assert session_id == SESSION
+        return waits
+
+    async def get(_conn: Any, session_id: str) -> Any:
+        assert session_id == SESSION
+        return None if state is None else SimpleNamespace(state=state)
+
+    monkeypatch.setattr(delivery, "instruction_waits", instruction_waits)
+    monkeypatch.setattr(records, "get", get)
+    assert asyncio.run(delivery.rests(context(), SESSION)) is rests
+
+
+def test_an_unlisted_delivery_the_hub_keeps_refusing_is_given_up_after_its_tries(
+    hub: Hub, handed: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of b188234: a `delivered` the hub keeps refusing with another answer than `404` after the listing ended
+    is reported again at most `UNREPORTED_TRIES` fetches, then given up, so the memory stays bounded."""
+    monkeypatch.setattr(delivery, "UNREPORTED_TRIES", 2)
+    ctx = context()
+    hub.listed += [{"notices": [MOVED]}] + [{"notices": []}] * 4
+    hub.posted += [HubRefusal(500, "internal")] * 3
+    RESULTS[:] = [True]
+
+    async def body() -> None:
+        for _ in range(5):
+            await delivery.run_once(ctx)
+
+    asyncio.run(body())
+    assert len([call for call in hub.calls if call[0] == "POST"]) == 3
+    kept = delivery.memory(ctx)
+    assert (kept.unreported, kept.tries, kept.delivered, kept.not_before) == ({}, {}, set(), {})
+    assert f"runner.notices report_given_up id={KEY}" in ctx.log.lines
