@@ -274,7 +274,7 @@ test('the resolutions: the live ones in the hub order, a new one, a move, an arc
     resolutions: { resolution_id: string }[];
   };
   expect(stored.resolutions.slice(0, 3).map((item) => item.resolution_id)).toEqual([refs[1], refs[0], refs[2]]);
-  expect(await focused(page)).not.toBe('body');
+  await expect.poll(() => focused(page)).not.toBe('body');
 
   // archived from the landing page, then the full list with both archived ones
   await choose(
