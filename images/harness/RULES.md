@@ -610,7 +610,8 @@ Operation types and parameter examples:
   `{"type": "cloudflare.pages_rollback", "params": {"project": "example-app-prd", "deployment_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"}}`
 - `loki.query` – a read-only LogQL query of the production logs (Loki), next to `dfx.debug` for the production
   database: the platform runs it with its own read login, only in a workgroup an admin released for production logs
-  and only while this session and every running session of the task run on an Anthropic model.
+  and only while this session and every running session of the task run on an own model access of the first or the
+  second agent program (not on DFX access or another provider).
   `query`, either
   `since_minutes` (default 60) or `start` and `end` (at most 24 h apart, at most 30 days back), `limit` (default 100),
   `direction`, `step`.
