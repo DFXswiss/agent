@@ -283,6 +283,12 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
   // card shows after them, so each ends with that state (`useCardNote`)
   const refused = useCardNote<DeleteFailure>(card, read, started);
   const saved = useCardNote<true>(card, read, started);
+  // a takeover's refusal also ends once the card's clock reaches its `until`, by the comparison of `liveTakeover`: the
+  // reservation no longer holds then, and "Delete" goes through (a run that ended without its release writes nothing)
+  const refusal =
+    refused.value !== null && (refused.value.until === null || Date.parse(refused.value.until) > now)
+      ? refused.value
+      : null;
   // the password only beside the record it was asked for: a value of another record or version is excluded in this
   // very render, so no committed render shows it (or offers its copy) beside a replacement (`belongsTo`)
   const revealed = belongsTo(revealing.value, shown);
@@ -332,8 +338,9 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
     setDeleting(null);
     setDeleteFailure(null);
   };
-  // the text of a failed delete: in the open dialog (`deleteFailure`), or on the card after a refusal (`refused`); the
-  // takeover's text names when to delete again ("at the latest {time}") and stays true once that time passed
+  // the text of a failed delete: in the open dialog (`deleteFailure`), or on the card after a refusal (`refusal`); the
+  // takeover's text says what held the login when "Delete" was chosen and when that run ends at the latest, and shows
+  // only before that time (`refusal`)
   const deleteNote = (shown: DeleteFailure | null) =>
     shown !== null && (
       <p role="alert" className="text-sm text-red-800" data-testid="orgkas.delete.failed" data-code={shown.code}>
@@ -466,7 +473,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
       <RotateCommand org={org} code={revealFailure} />
       {/* a refusal that closed the dialog (`STALE_DELETE`) says on the card why nothing was deleted, while the card
           shows the state read after it */}
-      {deleteNote(refused.value)}
+      {deleteNote(refusal)}
       {found !== null && !editing && (
         // the card's actions (ADR-796 C13): one primary action, "Replace" in the menu, "Delete" apart in red
         <ActionGroup

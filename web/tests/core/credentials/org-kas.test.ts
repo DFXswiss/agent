@@ -41,6 +41,8 @@ import { setIdentity } from '../../../src/core/store/slices/me';
 import { openSubscription } from '../../../src/core/credentials/subscriptions';
 import type { LogFields } from '../../../src/core/log/entries';
 import { setLog } from '../../../src/core/store/slices/orgs';
+import type { PlatformConfig } from '../../../src/core/config/check';
+import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
 import { actor, actors, type Actor } from '../log/world';
 import { A, body } from './sub-hub';
@@ -297,6 +299,13 @@ describe('the organization of the KAS login', () => {
   it('is none with the switch off (the behaviour of today)', async () => {
     const w = await kasWorld({ on: false });
     expect(orgKasOn(w.t.store.getState())).toBe(false);
+    expect(kasAdminOrgs(w.t.store.getState())).toEqual([]);
+  });
+
+  it('is none with the switch org_subscriptions off, whatever org_kas says', async () => {
+    const w = await kasWorld();
+    setConfig(w.t.store, { features: { org_subscriptions: false, org_kas: true } } as unknown as PlatformConfig);
+    expect(orgKasOn(w.t.store.getState())).toBe(true);
     expect(kasAdminOrgs(w.t.store.getState())).toEqual([]);
   });
 

@@ -27,6 +27,8 @@ import { setProfile } from '../../src/core/store/slices/me';
 import { frames as connectionFrames } from '../../src/core/store/slices/connection';
 import { ensureOrg, setLog } from '../../src/core/store/slices/orgs';
 import { OVERVIEW_LIMIT } from '../../src/ui/calm/Overview';
+import { CLOCK_MS } from '../../src/ui/calm/TimeLabel';
+import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { seed } from '../core/credentials/world';
 import { idOf, World } from '../core/log/world';
 import { mount } from './chat-world';
@@ -361,7 +363,9 @@ describe("the user's own KAS login from before", () => {
     fireEvent.click(await screen.findByTestId('credentials.item.kas.move'));
     const failed = await screen.findByTestId('credentials.item.kas.move-failed');
     expect(failed).toHaveAttribute('data-code', 'kas_exists');
-    expect(failed).toHaveTextContent('This organization held a KAS login of its own when you moved yours, so nothing was moved.');
+    expect(failed).toHaveTextContent(
+      'This organization held a KAS login of its own when you moved yours, so nothing was moved.',
+    );
     expect(w.t.hub.records.has('kas')).toBe(true);
     expect(screen.getByTestId('credentials.item.kas')).toBeInTheDocument();
   });
@@ -631,10 +635,17 @@ describe('every state of the card and the move', () => {
     expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
   });
 
-  it('never deletes a login a takeover of the agent tool holds, says until when, and deletes its next version', async () => {
-    const w = await kasWorld();
+  /** A login a takeover of the agent tool holds for ten minutes, the page's clock at the hub world's time; `until`. */
+  async function heldByTakeover(w: KasWorld): Promise<string> {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: w.t.context.now() });
     const until = new Date(w.t.context.now() + 600_000).toISOString();
     await seedOrgKas(w, { ...KAS, takeover: { by: w.cara.id, run: '0190f000-0000-7000-8000-0000000000e1', until } });
+    return until;
+  }
+
+  it('never deletes a login a takeover of the agent tool holds, says until when, and deletes its next version', async () => {
+    const w = await kasWorld();
+    await heldByTakeover(w);
     show(w);
     fireEvent.click(await menuAction('delete'));
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
@@ -642,8 +653,11 @@ describe('every state of the card and the move', () => {
     await waitFor(() => expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull());
     const failed = await screen.findByTestId('orgkas.delete.failed');
     expect(failed).toHaveAttribute('data-code', 'kas_takeover_running');
-    expect(failed).toHaveTextContent('taking subscription mailboxes over with this KAS login right now');
-    expect(failed).toHaveTextContent('use “Delete” again for the KAS login the card then shows');
+    expect(failed).toHaveTextContent(
+      'The KAS login was not deleted: when you chose “Delete”, the agent tool was taking subscription mailboxes over with it.',
+    );
+    expect(failed).toHaveTextContent('That run ends at the latest');
+    expect(failed).toHaveTextContent('then use “Delete” again for the KAS login the card shows');
     expect(screen.getByTestId('orgkas.delete.running')).toBeInTheDocument();
     expect(w.t.client.of(`DELETE /v1/orgs/${w.t.org}/kas`)).toEqual([]);
     expect(w.kas.stored).not.toBeNull();
@@ -654,6 +668,24 @@ describe('every state of the card and the move', () => {
     fireEvent.click(await menuAction('delete'));
     fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
     await waitFor(() => expect(w.kas.deletes).toEqual([2]));
+  });
+
+  it('ends the note of a takeover once its time passed, and "Delete" then deletes the same version', async () => {
+    const w = await kasWorld();
+    const until = await heldByTakeover(w);
+    show(w);
+    fireEvent.click(await menuAction('delete'));
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    expect(await screen.findByTestId('orgkas.delete.failed')).toHaveAttribute('data-code', 'kas_takeover_running');
+    // the run ended without its release (a crash): the record stays at version 1, its reservation runs out
+    w.t.clock.now = Date.parse(until);
+    act(() => vi.advanceTimersByTime(600_000 + CLOCK_MS));
+    await waitFor(() => expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull());
+    expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 1');
+    fireEvent.click(await menuAction('delete'));
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    await waitFor(() => expect(w.kas.deletes).toEqual([1]));
+    expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
   });
 
   it('closes the note of a failed delete with its dialog', async () => {
@@ -684,6 +716,27 @@ describe('every state of the card and the move', () => {
     expect(await screen.findByTestId('orgkas.delete.failed')).toHaveAttribute('data-code', 'version_conflict');
     expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 2');
   }
+
+  it('ends the note of a refused delete with "Delete", and a cancelled dialog does not bring it back', async () => {
+    const w = await kasWorld();
+    await refusedBesideVersion2(w);
+    fireEvent.click(await menuAction('delete'));
+    // the dialog names version 2, the record the card shows; the note about version 1 is gone
+    expect(screen.getByTestId('orgkas.delete.dialog')).toBeInTheDocument();
+    expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 2');
+    expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull();
+    fireEvent.click(screen.getByTestId('orgkas.delete.cancel'));
+    expect(screen.queryByTestId('orgkas.delete.dialog')).toBeNull();
+    expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull();
+    // nor a refresh that reads the same version 2
+    const reads = w.t.client.of(`GET /v1/orgs/${w.t.org}/kas`).length;
+    act(() => connectionFrames.hello!(w.t.store));
+    await waitFor(() => expect(w.t.client.of(`GET /v1/orgs/${w.t.org}/kas`).length).toBeGreaterThan(reads));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50))); // its answer rendered
+    expect(screen.getByTestId('orgkas.stored')).toHaveTextContent('version 2');
+    expect(screen.queryByTestId('orgkas.delete.failed')).toBeNull();
+    expect(w.kas.deletes).toEqual([]);
+  });
 
   it.each(['deleted', 'newer'] as const)(
     'ends the note of a refused delete once a refresh reads the login %s',
@@ -933,6 +986,7 @@ describe('the organizations of the KAS login: the shared overview and its full l
     const all = screen.getByTestId('orgkas.overview.show-all');
     expect(all).toHaveAttribute('href', KAS_ALL_PATH);
     expect(all).toHaveAttribute('data-total', '12');
+    expect(all).toHaveTextContent('Show all 12');
     const first = screen.getAllByTestId('orgkas.row')[0]!.dataset.org!;
     fireEvent.click(screen.getByTestId(`orgkas.open.${first}`));
     expect(await screen.findByTestId('orgkas.org')).toHaveAttribute('data-org', first);
@@ -1057,5 +1111,211 @@ describe('the revealed password belongs to the record it was asked for', () => {
     expect(await screen.findByTestId('orgkas.stored')).toHaveTextContent(
       `Login ${KAS.login}, Version 12.345, geändert`,
     );
+  });
+});
+
+/** `value` as JSON text, each object once (a store holds shared references), for a search of a secret in it. */
+function serialized(value: unknown): string {
+  const seen = new WeakSet<object>();
+  return (
+    JSON.stringify(value, (_key, item: unknown) => {
+      if (typeof item === 'bigint') return String(item);
+      if (typeof item !== 'object' || item === null) return item;
+      if (seen.has(item)) return undefined;
+      seen.add(item);
+      return item;
+    }) ?? ''
+  );
+}
+
+describe("the words and the behaviour of the section on the card and its full list (06-web.md, the organization's KAS login)", () => {
+  it('names the section, says while the card loads, and offers "Store KAS login" without a login', async () => {
+    const w = await kasWorld();
+    let release: (() => void) | null = null;
+    w.t.client.on(
+      `GET /v1/orgs/${w.t.org}/kas`,
+      () =>
+        new Promise((resolve, reject) => {
+          release = () => {
+            try {
+              resolve(w.kas.get());
+            } catch (error) {
+              reject(error);
+            }
+          };
+        }),
+    );
+    show(w);
+    expect(await screen.findByText('KAS login of your organizations')).toBeInTheDocument();
+    expect(await screen.findByTestId('orgkas.loading')).toHaveTextContent('Loading the KAS login…');
+    expect(screen.getByTestId('orgkas.org')).toHaveTextContent('KAS login of the organization –');
+    await waitFor(() => expect(release).not.toBeNull());
+    await act(async () => release!());
+    expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
+    expect(screen.queryByTestId('orgkas.loading')).toBeNull();
+    expect(screen.getByTestId('orgkas.edit')).toHaveTextContent('Store KAS login');
+  });
+
+  it('labels the actions, the revealed password and the delete dialog, and keeps the password out of the store and the address', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    const { router } = show(w);
+    expect(await screen.findByTestId('orgkas.reveal')).toHaveTextContent('Show password');
+    expect(screen.getByTestId('orgkas.actions.more')).toHaveAccessibleName('More actions for the KAS login');
+    fireEvent.click(screen.getByTestId('orgkas.reveal'));
+    expect(await screen.findByTestId('orgkas.revealed')).toHaveTextContent(
+      'Password (hidden again after 30 seconds and when you leave the page):',
+    );
+    expect(screen.getByTestId('orgkas.copy')).toHaveTextContent('Copy password');
+    expect(screen.getByTestId('orgkas.hide')).toHaveTextContent('Hide password');
+    // the password lives only in the card's state: never in the store or the address
+    expect(serialized(w.t.store.getState())).not.toContain(KAS.password);
+    expect(serialized(router.state.location)).not.toContain(KAS.password);
+    // "Replace KAS login" in the menu: its form never holds the password before
+    const replace = await menuAction('edit');
+    expect(replace).toHaveTextContent('Replace KAS login');
+    fireEvent.click(replace);
+    expect(screen.getByTestId('orgkas.form.password')).toHaveValue('');
+    fireEvent.click(screen.getByTestId('orgkas.form.cancel'));
+    const remove = await menuAction('delete');
+    expect(remove).toHaveTextContent('Delete');
+    fireEvent.click(remove);
+    const dialog = screen.getByTestId('orgkas.delete.dialog');
+    expect(dialog).toHaveTextContent("Delete the organization's KAS login?");
+    expect(dialog).toHaveTextContent(
+      'The KAS login is deleted for every admin of the organization, and the agent tool can no longer take subscription mailboxes over with it.',
+    );
+    expect(within(dialog).getByTestId('orgkas.delete.cancel')).toHaveTextContent('Cancel');
+  });
+
+  it('words a failed read and a record that does not open as the section says', async () => {
+    const w = await kasWorld();
+    w.t.client.on(`GET /v1/orgs/${w.t.org}/kas`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    show(w);
+    expect(await screen.findByTestId('orgkas.load-failed')).toHaveTextContent('The KAS login could not be loaded:');
+    const other = await kasWorld();
+    await seedOrgKas(other, KAS, { key: Secret.random() });
+    document.body.innerHTML = '';
+    show(other);
+    const unopened = await screen.findByTestId('orgkas.unverifiable');
+    expect(unopened).toHaveTextContent('The stored KAS login cannot be opened here (');
+    expect(unopened).toHaveTextContent('Replace or delete it.');
+  });
+
+  it('words every failure, reads the card again after a refused reveal, and deletes the same record on another try', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    w.t.client.on(`POST /v1/orgs/${w.t.org}/kas/reveal`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    w.t.client.on(`PUT /v1/orgs/${w.t.org}/kas`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    w.t.client.on(`DELETE /v1/orgs/${w.t.org}/kas`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    show(w);
+    await screen.findByTestId('orgkas.stored');
+    const reads = kasReads(w);
+    fireEvent.click(screen.getByTestId('orgkas.reveal'));
+    expect(await screen.findByTestId('orgkas.reveal-failed')).toHaveTextContent('The password could not be shown:');
+    // the reveal's own read of the record, then the card's read again
+    await waitFor(() => expect(kasReads(w)).toBe(reads + 2));
+    fireEvent.click(await menuAction('edit'));
+    fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: OTHER_KAS.login } });
+    fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: OTHER_KAS.password } });
+    fireEvent.click(screen.getByTestId('orgkas.form.save'));
+    expect(await screen.findByTestId('orgkas.form.failed')).toHaveTextContent('Storing failed:');
+    fireEvent.click(screen.getByTestId('orgkas.form.cancel'));
+    fireEvent.click(await menuAction('delete'));
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    expect(await screen.findByTestId('orgkas.delete.failed')).toHaveTextContent('Deleting failed:');
+    // the dialog stays for the same record: another try deletes it
+    w.t.client.on(`DELETE /v1/orgs/${w.t.org}/kas`, (_body, target) => w.kas.delete(target));
+    fireEvent.click(screen.getByTestId('orgkas.delete.confirm'));
+    await waitFor(() => expect(w.kas.deletes).toEqual([1]));
+    expect(await screen.findByTestId('orgkas.none')).toBeInTheDocument();
+  });
+
+  it('reads an open card again at the interval of the subscription list', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    show(w);
+    await screen.findByTestId('orgkas.stored');
+    const reads = kasReads(w);
+    act(() => {
+      vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS);
+    });
+    await waitFor(() => expect(kasReads(w)).toBeGreaterThan(reads));
+  });
+
+  it('offers the rotation command beside a missing key of a reveal and of a move', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    show(w);
+    await screen.findByTestId('orgkas.stored');
+    // the second admin made epoch 2 and sealed the login under it, then was demoted: the reveal finds the key missing
+    await mixedEpochs(w);
+    fireEvent.click(screen.getByTestId('orgkas.reveal'));
+    const refused = await screen.findByTestId('orgkas.reveal-failed');
+    expect(refused).toHaveAttribute('data-code', 'org_key_missing');
+    // the command follows the reveal's own failure (the card read again names the key as well)
+    const next = refused.nextElementSibling;
+    expect(
+      next?.getAttribute('data-testid') === 'orgkas.rotation.copy' ||
+        next?.querySelector('[data-testid="orgkas.rotation.copy"]') != null,
+    ).toBe(true);
+    const mover = await kasWorld();
+    await seed(mover.t, 'kas', KAS, { id: OWN_RECORD_ID });
+    // the hub refuses the move's epoch, and no newer epoch reaches the admin: the key is missing
+    mover.t.client.on(`POST /v1/orgs/${mover.t.org}/kas/move`, () => {
+      throw new HubError('epoch_stale', 409);
+    });
+    document.body.innerHTML = '';
+    show(mover);
+    fireEvent.click(await screen.findByTestId('credentials.item.kas.move'));
+    const failed = await screen.findByTestId('credentials.item.kas.move-failed');
+    expect(failed).toHaveAttribute('data-code', 'org_key_missing');
+    expect(within(screen.getByTestId('credentials.item.kas')).getByTestId('orgkas.rotation.copy')).toBeInTheDocument();
+  });
+
+  it('names each row with "Open" and "Close" and each card from the verified log, private ones marked', async () => {
+    const w = await kasWorld();
+    const own = (await addOrg(w, true, 'mine')).org;
+    show(w);
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.row')).toHaveLength(2));
+    nameOrg(w, w.t.org, 'Firm');
+    nameOrg(w, own, 'Mine');
+    await waitFor(() =>
+      expect(screen.getByTestId(`orgkas.open.${own}`).closest('[data-testid="orgkas.row"]')).toHaveTextContent(
+        'Mine (private)',
+      ),
+    );
+    const open = screen.getByTestId(`orgkas.open.${own}`);
+    expect(open).toHaveTextContent('Open');
+    fireEvent.click(open);
+    expect(screen.getByTestId(`orgkas.open.${own}`)).toHaveTextContent('Close');
+    expect(await screen.findByTestId('orgkas.org')).toHaveTextContent('KAS login of the organization – Mine (private)');
+    fireEvent.click(screen.getByTestId(`orgkas.open.${own}`));
+    fireEvent.click(screen.getByTestId(`orgkas.open.${w.t.org}`));
+    expect(await screen.findByTestId('orgkas.org')).toHaveTextContent('KAS login of the organization – Firm');
+    expect(screen.getByTestId('orgkas.org')).not.toHaveTextContent('(private)');
+  });
+
+  it('titles the full list, names its way back and shows its remaining rows on request', async () => {
+    const w = await kasWorld();
+    // more organizations than the window's 50 rows
+    await manyOrgs(w, 54);
+    mount(w.t, [{ path: KAS_ALL_PATH, element: <OrgKasAllPage /> }], KAS_ALL_PATH);
+    expect(await screen.findByTestId('orgkas.all.title')).toHaveTextContent('KAS login of every organization');
+    expect(screen.getByTestId('orgkas.all.back')).toHaveTextContent('Model access');
+    expect(screen.getByTestId('calm.filter.search')).toHaveAccessibleName('Search organizations');
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.row').length).toBeGreaterThan(0));
+    expect(screen.getAllByTestId('orgkas.row')).toHaveLength(50);
+    fireEvent.click(screen.getByText('5 more entries – show'));
+    await waitFor(() => expect(screen.getAllByTestId('orgkas.row')).toHaveLength(55));
   });
 });
