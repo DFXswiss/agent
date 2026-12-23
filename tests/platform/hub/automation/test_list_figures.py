@@ -76,6 +76,13 @@ def test_full_is_the_organization_s_bound_also_on_a_topic(desk: Desk, monkeypatc
     assert _list(desk)["full"] is False
     rule(desk, spec("task_created", DONE))
     assert (_list(desk)["figures"], _list(desk)["full"]) == ({"enabled": 2, "disabled": 0, "archived": 1}, True)
+    # one more archived: one live rule of two, but all three stored - the bound of all rules alone decides now
+    _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
+    assert _list(desk)["figures"] == {"enabled": 1, "disabled": 0, "archived": 2}
+    assert (_list(desk)["full"], _list(desk, topic=estate)["full"]) == (True, True)
+    refused = save(desk, spec("task_created", DONE, topic=estate))
+    assert (refused.status_code, refused.json()["error"]) == (413, "quota_exceeded"), refused.text
+    assert _list(desk)["figures"] == {"enabled": 1, "disabled": 0, "archived": 2}
 
 
 class _Interleaved:
