@@ -26,7 +26,8 @@
 //   use names (and, for a holder of the role `operator`, the organizations its pool reaches); an admin's browser for
 //   the organization's records it opens with the organization's key (`orgAddressWrites`). Only an address that is
 //   missing or differs from the newest trusted one is written, one request per `EVENTS_PER_POST` events of an
-//   organization.
+//   organization. Stopped on 2026-12-23 until the design is settled, because these events are permanent: no page
+//   calls a writer (`syncOwnAddresses`, `orgs.ts` `syncOrgAddresses`); the stored addresses are still read.
 // - The operator's pool reaches organizations the operator is no member of: an organization's scope has no public
 //   key a non-member could seal to (its key is wrapped only for its members, 04-crypto.md section 6), and the hub
 //   takes an event only from a member, so nobody can store the address of such a row there; the row says so with the

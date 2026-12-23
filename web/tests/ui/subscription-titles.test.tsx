@@ -106,24 +106,22 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() => expect(titleOf(ORG_OWNED)).toBe('org-seat@example.com'));
     expect(titleOf(PERSON_SHARE)).toBe('adas-seat@example.com');
-    // the pool's address is the operator's to store: that fact with the ID, never a name
-    expect(titleOf(POOLED)).toBe(
-      `Address not stored yet (subscription ${POOLED}) – the operator opens “My subscriptions”, which stores it for the members.`,
-    );
+    // the pool's address is not stored: that fact with the ID, never a name, and no step while the writes are stopped
+    expect(titleOf(POOLED)).toBe(`Address not stored yet (subscription ${POOLED}) – a coming change stores it.`);
     // the own record by its address, "own sessions" its second line
     expect(titleOf(OWN)).toBe('mine@example.com');
     expect(screen.getAllByTestId('title').find((item) => item.dataset.key === OWN)).toHaveTextContent('own sessions');
-    // the own login of the second program before its address is sealed: that fact with the repair, its program as
-    // second line
+    // the own login of the second program without a sealed address: that fact with its ID and program, its program
+    // as second line
     expect(titleOf(PROGRAM)).toBe(
-      `No address known (subscription ${PROGRAM}) – its ChatGPT login names no address; log it in again under “Model access”, then it shows its account's address.`,
+      `Address not stored yet (subscription ${PROGRAM}, ChatGPT login) – a coming change stores it.`,
     );
     expect(titleOf('operator:seat-file')).toContain(
       'Token file seat-file (subscription operator:seat-file) – it has no address',
     );
     expect(document.body).not.toHaveTextContent('Name not known yet');
     expect(document.body).not.toHaveTextContent('Subscription of');
-    // the reader's browser sealed the address its access token names (`ownProgramRecord`): the title
+    // an address the reader's browser sealed before the stop (`ownProgramRecord`) is still read: the title
     act(() => addresses(t.store, t.org, { [PROGRAM]: ['my-gpt@example.com', t.me.id] }));
     await waitFor(() => expect(titleOf(PROGRAM)).toBe('my-gpt@example.com'));
     expect(screen.getAllByTestId('title').find((item) => item.dataset.key === PROGRAM)).toHaveTextContent(
@@ -144,7 +142,7 @@ describe('the one name of every subscription', () => {
     await waitFor(() => expect(screen.getByTestId('served')).toHaveTextContent(/^adas-own@example\.com$/));
   });
 
-  it("says who stores a missing address: the organization's admins, the owner", async () => {
+  it("says that an organization's or a person's address is not stored yet, without a step that no longer works", async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
     mount(
@@ -159,12 +157,13 @@ describe('the one name of every subscription', () => {
     );
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “My subscriptions”, which stores it for every member.`,
+        `Address not stored yet (subscription ${ORG_OWNED}) – a coming change stores it.`,
       ),
     );
     expect(titleOf(PERSON_SHARE)).toBe(
-      `Address not stored yet (subscription ${PERSON_SHARE}) – the person who owns the subscription opens “My subscriptions”, which stores it for the members.`,
+      `Address not stored yet (subscription ${PERSON_SHARE}) – a coming change stores it.`,
     );
+    expect(document.body).not.toHaveTextContent('My subscriptions');
   });
 
   it('reads nothing of an organization the reader is no member of', async () => {
@@ -201,7 +200,7 @@ describe('the one name of every subscription', () => {
     expect(document.body).not.toHaveTextContent('not stored yet');
   });
 
-  it("names the step that works for a pool's subscription where the operator is no member", async () => {
+  it("says that a pool's address is not stored where the operator is no member, without a step", async () => {
     // Review 1 of pull request 2260 (D3): an organization's scope has no key a non-member could seal to, so the
     // operator cannot store the address of its pool's subscription in an organization it is no member of
     const t = await credWorld({ member: true });
@@ -210,13 +209,13 @@ describe('the one name of every subscription', () => {
     withOperator(t.store, operator);
     mount(t, [{ path: '/', element: <Titles rows={[shared(POOLED, null, [])]} /> }], '/');
     await waitFor(() =>
-      expect(titleOf(POOLED)).toBe(
-        `Address not stored (pool subscription ${POOLED}) – its address reaches only organizations with a platform operator as a member; an admin of this organization adds a platform operator as a member, then the operator's next visit to “My subscriptions” stores it.`,
-      ),
+      expect(titleOf(POOLED)).toBe(`Address not stored yet (pool subscription ${POOLED}) – a coming change stores it.`),
     );
-    // once the operator is a member (here: the admin holds the role), its own step is named again
+    // once the operator is a member (here: the admin holds the role), the sentence of the operators' reason
     act(() => withOperator(t.store, t.ada.id));
-    await waitFor(() => expect(titleOf(POOLED)).toContain('the operator opens “My subscriptions”'));
+    await waitFor(() =>
+      expect(titleOf(POOLED)).toBe(`Address not stored yet (subscription ${POOLED}) – a coming change stores it.`),
+    );
   });
 
   it("says that a pool's address is not loaded while the platform log that names the operators cannot be read", async () => {
@@ -226,10 +225,10 @@ describe('the one name of every subscription', () => {
     t.store.update('orgs', (orgs) => ({ ...orgs, platform: null }));
     mount(t, [{ path: '/', element: <Titles rows={[shared(POOLED, null, [])]} /> }], '/');
     await waitFor(() => expect(titleOf(POOLED)).toBe(`Address not loaded (subscription ${POOLED}) – reload the page.`));
-    expect(document.body).not.toHaveTextContent('the operator opens');
+    expect(document.body).not.toHaveTextContent('not stored');
   });
 
-  it("titles an organization's subscription by its admins' step also where the reader cannot open the organization", async () => {
+  it("titles an organization's subscription by its admins' reason also where the reader cannot open the organization", async () => {
     // Review 1 of pull request 2260 (D9): an owner the reader knows as an organization is never taken for a person
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
@@ -244,7 +243,7 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={[shared(ORG_OWNED, known, [known])]} /> }], '/');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “My subscriptions”, which stores it for every member.`,
+        `Address not stored yet (subscription ${ORG_OWNED}) – a coming change stores it.`,
       ),
     );
   });
@@ -255,7 +254,7 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={[shared(ORG_OWNED, t.org, [t.org])]} /> }], '/', 'de');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet „Meine Abos“, dann wird sie für alle Mitglieder hinterlegt.`,
+        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – eine kommende Änderung hinterlegt sie.`,
       ),
     );
     expect(document.body).not.toHaveTextContent('Name noch nicht bekannt');

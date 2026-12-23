@@ -4,7 +4,9 @@
 // hub's own check takes, the address only inside the ciphertext -; the owner of a shared record writes it into the
 // organizations its use names and, as the operator, those its pool reaches; a reader takes it only from an author who
 // may open the record (an admin for the organization's, the owner for a person's, the operator for the pool's), the
-// newest one first; a member of another organization holds none of it. Every address is invented (example.com).
+// newest one first; a member of another organization holds none of it. No page calls the writers while the writes are
+// stopped (stop of 2026-12-23, `subscriptions-overview.test.tsx`); they are tested here as functions. Every address is
+// invented (example.com).
 import { describe, expect, it } from 'vitest';
 import { parseJson } from '../../../src/core/encoding/json';
 import { checkEventHub, openCheckedEvent } from '../../../src/core/log/events';
@@ -31,7 +33,6 @@ import {
 } from '../../../src/core/subscriptions/addresses';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { syncOrgAddresses } from '../../../src/core/subscriptions/orgs';
-import { syncAddresses } from '../../../src/ui/subscriptions/addressBook';
 import { sealed } from '../github/identity-hub';
 import { D, GONE, orgWorld } from '../credentials/org-hub';
 import { A, B, C } from '../credentials/sub-hub';
@@ -359,39 +360,6 @@ describe('the address of a subscription sealed for the members', () => {
     expect(addressWrites(t.store.getState(), changed, [])).toEqual([
       { org: t.org, ref: A, email: 'renamed@example.com' },
     ]);
-  });
-
-  it("writes after a load of the page: the owner's shared records always, the admin's organization once a sign-in", async () => {
-    const { t, hub: subs, answer } = await orgWorld();
-    withSealed(t, subs, answer);
-    const hub = eventsHub(t);
-    // the address read finds no event yet (the hub answers an empty page)
-    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    const own = {
-      key: PERSON_REC,
-      provider: 'claude',
-      source: 'record' as const,
-      primary: false,
-      name: 'Mine',
-      note: null,
-      email: 'mine@example.com',
-      status: 'logged_in' as const,
-      code: null,
-      use: { pool: false, orgs: [t.org] },
-      state: null,
-      reading: null,
-      changedAt: null,
-      need: null,
-      mailbox: false,
-    };
-    await syncAddresses(t.context, [own]);
-    // one request for the own record, one for the organization's three records that open
-    expect(t.client.of('POST /v1/events')).toHaveLength(2);
-    expect(hub.posted).toHaveLength(4);
-    await syncAddresses(t.context, [own]);
-    // the admin part ran this sign-in already; the own record is written only once it changed - the reader has not
-    // read the writes into the store in this test, so the own one is written again, never the organization's
-    expect(t.client.of('POST /v1/events')).toHaveLength(3);
   });
 
   it('sends at most fifty events a request and refuses an address out of form', async () => {

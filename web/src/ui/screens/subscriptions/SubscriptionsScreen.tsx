@@ -14,7 +14,7 @@
 //   the card table "Subscriptions" (`useOverviewColumns`): every subscription once, the least free first (the hub's
 //   order) until a head orders the rows the page holds, the first ten and "Show all {n}"; a subscription that asks its
 //   owner for a login or a check says so in its row as a ring with its word, with its action in the row's menu, and the
-//   card's head holds the search over the names (`?subq=`), the way to the full list of exactly the waiting ones
+//   card's head holds the search over the names (`#q=`, never in the query), the way to the full list of exactly the waiting ones
 //   (`/subscriptions/all?waiting=1`, the hub's number of them) and "Add subscription". `?charts=1` and `?list=` of
 //   older links are ignored. Below the heading, while the hub has
 //   the pause by urgency on, one line with how many tasks it holds now per organization and its thresholds
@@ -57,6 +57,7 @@
 // (whose check for humans is answered here with the admin's own identity) and the own mailbox.
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { SEARCH_KEY } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
 import { Card } from '../../calm/Card';
@@ -359,8 +360,10 @@ function Availability({
   );
 }
 
-/** The keys of the address of the card "Subscriptions": its search over the names of the rows the page holds. */
-const LIST_SEARCH = 'subq';
+/** The key of the card "Subscriptions"'s search over the names of the rows the page holds: the search text of every
+ *  calm page (`SEARCH_KEY`), which stands in the fragment (`FRAGMENT_KEYS`) - the names are e-mail addresses, and a
+ *  browser never sends the fragment, while a query would reach the hub on a reload. */
+const LIST_SEARCH = SEARCH_KEY;
 
 /** The card "Subscriptions" of the landing page as the prototype's card table (`subTable`): every subscription once, in
  *  the hub's order (least free first) until a column head orders the rows the page holds, the first ten with "Show

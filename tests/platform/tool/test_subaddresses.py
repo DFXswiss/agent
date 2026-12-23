@@ -94,20 +94,14 @@ def test_a_pool_subscription_where_the_operator_is_no_member_says_who_can_make_i
     found.platform = Platform()  # type: ignore[assignment]
     outside = subaddresses.named(found, REC, None)
     assert outside["address_missing"] == "outside"
-    assert outside["title"] == (
-        f"Address not stored (pool subscription {REC}) - its address reaches only organizations with a platform"
-        " operator as a member; an admin of this organization adds a platform operator as a member, then the operator's"
-        " next visit to “My subscriptions” stores it."
-    )
-    assert "the operator opens" not in outside["title"]
-    # once the operator is a member, its step is named again
+    # the writes of the address are stopped (stop of 2026-12-23): the sentence names no step, only a coming change
+    assert outside["title"] == f"Address not stored yet (pool subscription {REC}) - a coming change stores it."
+    assert "“My subscriptions”" not in outside["title"]
+    # once the operator is a member, the reason is the operators' again
     members.principals[OPERATOR] = object()
     stored = subaddresses.named(found, REC, None)
     assert stored == {
-        "title": (
-            f"Address not stored yet (subscription {REC}) - the operator opens “My subscriptions”, which stores it for"
-            " the members."
-        ),
+        "title": f"Address not stored yet (subscription {REC}) - a coming change stores it.",
         "address_missing": "operators",
     }
 
@@ -131,7 +125,7 @@ def test_an_address_in_another_organizations_scope_never_names_an_organizations_
     found = book({ORG: [], OTHER_ORG: [(REC, "elsewhere@example.com", ADMIN)]})
     missing = subaddresses.named(found, REC, ORG)
     assert missing["address_missing"] == "admins"
-    assert missing["title"].startswith(f"Address not stored yet (subscription {REC}) - an admin of the organization")
+    assert missing["title"] == f"Address not stored yet (subscription {REC}) - a coming change stores it."
     assert "elsewhere@example.com" not in str(missing)
 
 

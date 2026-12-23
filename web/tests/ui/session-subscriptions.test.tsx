@@ -98,7 +98,7 @@ describe('the subscriptions of a session', () => {
     const unstored = await screen.findByTestId('session.subscriptions');
     await waitFor(() =>
       expect(unstored).toHaveTextContent(
-        `Address not stored yet (subscription ${PRIVATE}) – the person who owns the subscription opens`,
+        `Address not stored yet (subscription ${PRIVATE}) – a coming change stores it.`,
       ),
     );
     expect(unstored).not.toHaveTextContent('Subscription of');

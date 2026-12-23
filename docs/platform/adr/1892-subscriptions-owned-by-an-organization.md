@@ -170,6 +170,7 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
 - The second program's login (decision of 2026-12-23): its record (`openai_subscription`) holds the program's access token, a JWT whose claims name the account (`https://api.openai.com/profile`.`email`, else `email`).
   The client that opened the record takes the address from these claims (`tokenAddress`) and writes it like every other; no contract and no runner change.
   A token without such a claim (one pasted by hand) has no address: its row says so with the step that repairs it (a new login under "Model access").
+- Stopped on 2026-12-23 (Review 2 of pull request #2260): no client writes `subscription.address` until the design is settled, because its events are permanent; the writers above are no longer called (`web/src/ui/subscriptions/useSubscriptions.ts`), the stored addresses are still read, and a row without one says "Address not stored yet (subscription {id}) – a coming change stores it."
 - The hub checks the writer when it receives the event (Review 1 of the pull request, decision of 2026-12-23; `agent_hub.events.addresses`, check 6b of `agent_hub.events.store`, for every way into `hub.event`).
   The kind matrix says `org_member`, so a person who shares a record needs no admin; the hub narrows that to an author who may open the record its `ref` names in `hub.credential`:
   an active admin of the event's organization for a record that organization owns;

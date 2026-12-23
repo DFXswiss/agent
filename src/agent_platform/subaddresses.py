@@ -39,32 +39,16 @@ OPERATOR = "operator"
 EMAIL_RE = re.compile(r"^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$")
 
 MISSING = {
-    "admins": (
-        "Address not stored yet (subscription {id}) - an admin of the organization opens “My subscriptions”, which"
-        " stores it for every member."
-    ),
-    "person": (
-        "Address not stored yet (subscription {id}) - the person who owns the subscription opens “My subscriptions”,"
-        " which stores it for the members."
-    ),
-    "operators": (
-        "Address not stored yet (subscription {id}) - the operator opens “My subscriptions”, which stores it for the"
-        " members."
-    ),
-    "outside": (
-        "Address not stored (pool subscription {id}) - its address reaches only organizations with a platform operator"
-        " as a member; an admin of this organization adds a platform operator as a member, then the operator's next"
-        " visit to “My subscriptions” stores it."
-    ),
+    "admins": "Address not stored yet (subscription {id}) - a coming change stores it.",
+    "person": "Address not stored yet (subscription {id}) - a coming change stores it.",
+    "operators": "Address not stored yet (subscription {id}) - a coming change stores it.",
+    "outside": "Address not stored yet (pool subscription {id}) - a coming change stores it.",
     "none": (
         "No address stored (subscription {id}) - log the subscription in again, which stores its account's address."
     ),
     "unverifiable": "Address cannot be read: the subscription does not verify (subscription {id}) - log it in again.",
     "gone": "Subscription {id} is no longer in your list - it was removed or is no longer shared with you.",
-    "program": (
-        "No address known (subscription {id}) - its ChatGPT login names no address; log it in again under “Model"
-        " access”, then it shows its account's address."
-    ),
+    "program": "Address not stored yet (subscription {id}, ChatGPT login) - a coming change stores it.",
 }
 """The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English)."""
 TOOL_MISSING = {"unloaded": "Address not loaded (subscription {id}) - run the command again."}

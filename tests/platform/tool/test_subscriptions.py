@@ -370,10 +370,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
         "person",
         False,
     )
-    assert first["title"] == (
-        f"Address not stored yet (subscription {org_share}) - the person who owns the subscription opens"
-        " “My subscriptions”, which stores it for the members."
-    )
+    assert first["title"] == f"Address not stored yet (subscription {org_share}) - a coming change stores it."
     assert middle["use"] == {"pool": True, "orgs": [beta, acme]}
     # the operator's pool names nobody; the operator is a member of none of the user's organizations here, so nobody
     # can store its address there - the step that works is an admin's invitation (Review 1 of pull request 2260, D3)

@@ -165,7 +165,8 @@ async function programAddress(
  * one request. So the sync is a fixed number of requests (the key's wraps, the list, the write) whatever the number of
  * records. A record that does not open, or names no address, is left out: its rows keep saying that the address is
  * missing. Returns the number written; nothing for a non-admin or while the switch is off. The organization's
- * addresses must have been read first (`loadAddresses`), so nothing is written twice.
+ * addresses must have been read first (`loadAddresses`), so nothing is written twice. No page calls it while the writes
+ * of `subscription.address` are stopped (`addresses.ts`, stop of 2026-12-23).
  */
 export async function syncOrgAddresses(context: TasksContext, org: string): Promise<number> {
   if (!adminOrgIds(context.store.getState()).includes(org)) return 0;
