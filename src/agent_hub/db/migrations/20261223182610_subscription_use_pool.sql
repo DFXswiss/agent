@@ -1,4 +1,5 @@
 -- 20261223182610_subscription_use_pool: a partial index of the uses in the operator's pool, the indexed access path of the volume bound's pool branch (ADR-1907 section 7a)
+-- requires: 0034_subscription_use
 -- transaction: none
 --
 -- The count of the volume bound of an admin's private organization (`agent_hub.subscriptions.shared.CANDIDATES`,

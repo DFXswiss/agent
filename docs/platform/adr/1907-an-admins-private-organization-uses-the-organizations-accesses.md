@@ -231,7 +231,9 @@ They read the session's own organization; for a session of P they also read the 
 - The runner and the central relay read no count: they admit only what the hub orders, and the hub orders nothing of a withheld P's admin organizations; their admission check (section 4) is unchanged.
 - P's owner sees the verdict in `GET /v1/orgs/{org}/quotas` (`admin_private {state, bound}`, `served` or `withheld`), named only while the switch is on and the rule names organizations for P.
   A change of P's verdict is logged once per hub process (`admin_private_withheld`, `admin_private_served_again`, with P's ID and the count up to the bound), never once per request.
-  The compare-and-set of the last verdict is atomic in the process (`shared._NOTED_LOCK`, held for no statement), so concurrent first observations log once, and each observation carries a stamp taken before its count, so an older one cannot turn a newer state back into a spurious change; that state only logs and serves nothing.
+  The compare-and-set of the last verdict is atomic in the process (`shared._NOTED_LOCK`, held for no statement), so concurrent first observations of one verdict log it once.
+  Only a count the call read is noted, under a stamp taken when it was asked; a count kept in a pass of `decide_again` is not noted again.
+  The stamps order observations by when their counts were asked, not by the snapshots the statements read, so two overlapping counts can log one transient change; the log decides nothing and serves nothing.
 - With the bound enforced, the overrun at 1,000 candidates cannot be reached while the switch is on: a P above 180 candidates gets only its own accesses.
   What is measured is a P at 180 candidates (the timing file's estate), at 179 and at 181 (`test_a_new_task_just_below_and_just_above_the_volume_bound_is_measured`), a withheld P at 1,000 and 3,000 candidates, and the count itself at those volumes; every request within 100 ms by the hub's measure apart from the single overruns recorded in V6, V7 and V33.
   The bound protects the time of one request; it limits nothing a person creates, and every release keeps serving the organization it names.

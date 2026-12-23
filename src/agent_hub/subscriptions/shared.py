@@ -424,8 +424,9 @@ _NOTED_LOCK = threading.Lock()
 """Guards only the compare-and-set of `_NOTED` (`_note`), never a statement: the threads of one hub process observe
 the verdicts concurrently."""
 _STAMPS = itertools.count(1)
-"""The stamp of an observation (`withheld`), taken before its count is read: a later stamp is a read that began
-later, so under read committed it saw the same or a newer state."""
+"""The stamp of an observation (`withheld`), taken in the process when its count is asked, before the statement
+starts: stamps order observations by when their counts were asked, not by the snapshots the statements read, so two
+counts that overlap can log one transient change. The log decides nothing."""
 
 
 def _served_key(org: str, orgs: Sequence[str]) -> tuple[str, ...]:
@@ -488,21 +489,29 @@ def withheld(
     that serves (`admin_orgs` with or without a device, `admin_orgs_of`, `admin_private_of`) counts the set it returns
     and drops it when withheld, so the decision, the second program's walk, the reviewer, the views, the hold by
     urgency and the occasions all see such an organization with its own accesses only; the read of the records served
-    holds the bound again itself (`released_in` with `private`). A change of an organization's verdict is logged once
-    (`_note`)."""
+    holds the bound again itself (`released_in` with `private`). A change of an organization's verdict is logged
+    (`_note`) only for the counts this call read: a count kept in the pass (`kept`) was noted when it was read, under
+    the stamp of that read, and is never noted again under a newer one."""
+    read = {
+        org
+        for org, orgs in served.items()
+        if kept is None or ("admin_candidates", org, _served_key(org, orgs)) not in kept
+    }
     stamp = next(_STAMPS)
     counts = candidates_of(connection, served, kept)
     over = {org for org, count in counts.items() if count > ADMIN_PRIVATE_LIMIT}
     for org, count in counts.items():
-        _note(org, org in over, count, stamp)
+        if org in read:
+            _note(org, org in over, count, stamp)
     return over
 
 
 def _note(org: str, over: bool, count: int, stamp: int) -> None:
-    """Log a change of the verdict of `org` once (`_NOTED`): withheld, or served again; the organization's ID and the
-    count up to the bound only, nothing of its subscriptions. The compare-and-set is atomic in the process
-    (`_NOTED_LOCK`), so concurrent first observations log once, and an observation older than the newest one kept
-    (`stamp`, `_STAMPS`) changes nothing, so it cannot turn back a newer state into a spurious change."""
+    """Log a change of the verdict of `org` (`_NOTED`): withheld, or served again; the organization's ID and the count
+    up to the bound only, nothing of its subscriptions. The compare-and-set is atomic in the process (`_NOTED_LOCK`), so
+    concurrent first observations of one verdict log it once, and an observation whose count was asked before the
+    newest one kept (`stamp`, `_STAMPS`) changes nothing. Stamps follow when the counts were asked, not the snapshots
+    their statements read, so two overlapping counts can still log one transient change; the log decides nothing."""
     with _NOTED_LOCK:
         newest = _NOTED.get(org)
         if newest is not None and newest[0] > stamp:

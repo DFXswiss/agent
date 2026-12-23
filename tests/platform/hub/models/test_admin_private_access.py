@@ -2103,6 +2103,26 @@ def test_an_admin_organization_gained_after_the_guard_never_enters_the_walk(
     assert not _served(_decide(keys, session, T0 + timedelta(seconds=1)), record)
 
 
+def test_a_count_kept_in_the_pass_is_not_noted_again_against_a_newer_observation(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass of `decide_again` keeps a count (`kept`): the first `withheld` reads it at 181 and logs the change; a
+    newer observation elsewhere in the process says served and logs that; a second `withheld` of the pass answers from
+    the kept count and notes nothing - the old observation is not logged again under a newer stamp."""
+    private, _record, _session = _scene(keys)
+    _fillers(keys, LIMIT)
+    monkeypatch.setattr(shared, "_NOTED", {})
+    calls = _Calls()
+    monkeypatch.setattr(shared, "LOG", calls)
+    kept: dict[Any, Any] = {}
+    with keys.hub.pool.connection() as connection:
+        served = _served_by_rule(connection, private, keys.bill.scene.writer.id)
+        assert shared.withheld(connection, served, kept) == {private}
+        shared._note(private, False, LIMIT, next(shared._STAMPS))
+        assert shared.withheld(connection, served, kept) == {private}
+    assert calls.lines == ["admin_private_withheld", "admin_private_served_again"]
+
+
 class _SlowNoted(dict[str, tuple[int, bool]]):
     """A `shared._NOTED` whose read, once made, holds its reader until `readers` have read (or a moment passed):
     threads that compared and set it without the lock would all have read the old state before any of them sets it.
