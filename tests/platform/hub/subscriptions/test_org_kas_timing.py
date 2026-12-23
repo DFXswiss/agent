@@ -31,6 +31,7 @@ from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions.test_org_kas import KAS, _body, _in_session, _org_record, _url
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch
@@ -39,6 +40,8 @@ from tests.platform.hub.subscriptions.test_org_program_subscription_timing impor
 
 RECORDS = 100_000
 """Records of other owners (`hub.credential`): half other organizations' `kas` records, half users' records."""
+SEEDED = ("hub.credential", "hub.subscription_transfer", "hub.subscription_transfer_item")
+"""The tables `_seed` and `_volume` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 ROTATIONS = 3
 """Rotations of the organization's key, each a single request measured on its own (a rotation is no repeat)."""
 
@@ -165,7 +168,7 @@ def _other_kas_paths(studio: Studio) -> dict[str, float]:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
-    desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch
+    desk: Any, owner: Any, migrated_db: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     studio = Studio(desk)
     scene, admin = studio.scene, studio.scene.admin
@@ -178,6 +181,7 @@ def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
     record_id = first["header"]["id"]
     status(admin.browser.put(_url(studio), json={"record": first, "expected_version": 0}), 200)
     _volume(studio, owner, record_id)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call (CONTRIBUTING.md)
     # the hub's own figures of every request and statement from here on (`agent_hub.http.timing`, ADR-1191)
     at_hub = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", at_hub)
