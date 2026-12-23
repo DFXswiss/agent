@@ -965,9 +965,11 @@ class Estate:
                 (new_id(), wg, new_id(), writer.id, "a" * 40, "A" * 43, '{"error": "not_found"}', now),
             ),
             (
-                # a case of the moved-target check, as the guest's report stored it (ADR-1316 P9b)
+                # a case of the moved-target check, as the guest's report stored it (ADR-1316 P9b), with the `seq` of
+                # the turn's end the table's check asks of a `found` row
                 "INSERT INTO hub.moved_target_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule,"
-                " turn_at, at) SELECT c, c, %s, %s, %s, %s, 'found', 1, %s, %s FROM (SELECT %s::uuid AS c) k",
+                " turn_at, turn_seq, at) SELECT c, c, %s, %s, %s, %s, 'found', 1, %s, 1, %s"
+                " FROM (SELECT %s::uuid AS c) k",
                 (org, wg, new_id(), new_id(), now, now, new_id()),
             ),
             (

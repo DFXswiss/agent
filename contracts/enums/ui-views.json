@@ -184,6 +184,7 @@
       "/o/:org/topics/all",
       "/o/:org/topics/:topic",
       "/o/:org/topics/:topic/timeline/all",
+      "/o/:org/topics/:topic/settings/types",
       "/o/:org/settings/issue-types",
       "/o/:org/settings/issue-types/all",
       "/o/:org/settings/resolutions",
