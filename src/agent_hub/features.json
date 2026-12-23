@@ -553,6 +553,14 @@
         "local": false
       }
     },
+    "github_owner_map": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "guest_hub_link": {
       "environments": {
         "dev": true,
