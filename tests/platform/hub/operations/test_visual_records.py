@@ -1,9 +1,10 @@
 """U-HUB-operations (docs/platform/pull-request-records.md, "The visual review as a record"): check H3f of
 `POST /v1/device/operations` for the kind `visual_review` - the clear facts of a visual review of screenshot baselines
 named by the runner beside the sealed parameters of a `review.verdict` (`visual_record`), and the visual review comment
-of a `github.comment` (`visual_comment`), in the three states of the switches the owner decided on 2026-12-23: both off
-(everything as before), `pull_records` alone (the record is stored and the comment is still posted) and
-`records_decide` (the record alone counts, the comment is refused)."""
+of a `github.comment` (`visual_comment`), in the states of the switches: both records switches off (everything as
+before), `pull_records` alone (the record is stored and the comment is still posted), `records_decide` (the record
+alone counts, the comment is refused), each with the kind's own switch `pull_records_visual_review` on, and that switch
+off beside either (everything as before)."""
 
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ from typing import Any, cast
 import pytest
 
 from agent_cli import a38_visual
+from agent_hub import features
+from agent_hub.features import Switches
 from agent_hub.operations import review_records
 from agent_hub.operations.device_state import API
 from agent_runner.operations import checks
@@ -42,6 +45,13 @@ DECIDES = ("accepted", None, {"accepted": True, "decides": True}, False)
 COMMENT_REFUSED = refused("visual_recorded")
 in_addition = pytest.mark.parametrize("switches", [IN_ADDITION], ids=["records-in-addition"])
 records_off = pytest.mark.parametrize("switches", [RECORDS_OFF], ids=["records-off"])
+KIND = features.PULL_RECORDS_VISUAL_REVIEW
+KIND_OFF = Switches("dev", frozenset(features.FEATURES) - {KIND})
+"""Every feature on but the kind's own switch: the records decide, the visual review is as before."""
+KIND_OFF_IN_ADDITION = Switches("dev", IN_ADDITION.on - {KIND})
+"""Records in addition without the kind's own switch: the visual review is as before."""
+DECIDE_WITHOUT_STORE = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS})
+"""`records_decide` and the kind's switch without `pull_records`: nothing is stored, the comment is still refused."""
 
 
 def visual(**change: Any) -> dict[str, Any]:
@@ -141,6 +151,49 @@ def test_with_records_deciding_the_record_alone_counts_and_the_comment_is_refuse
     assert told(ops.register(visual_comment(ops, session, repo="invented-org/elsewhere")).json()) == PLAIN
     assert audited(ops) == [("operation.accepted", "decides")]
     assert audited(ops, COMMENT) == [("operation.rejected", "visual_recorded"), ("operation.accepted", None)]
+
+
+@pytest.mark.parametrize(
+    "switches", [KIND_OFF, KIND_OFF_IN_ADDITION], ids=["kind-off-records-decide", "kind-off-records-in-addition"]
+)
+def test_with_the_kinds_switch_off_the_visual_review_is_as_before(ops: Ops) -> None:
+    """`pull_records_visual_review` off, whatever the other switches say: the facts are ignored, nothing is stored,
+    and the visual review comment is accepted as every comment."""
+    task, session = ops.session()
+    seed(ops, task)
+    assert told(ops.register(visual_verdict(ops, session)).json()) == PLAIN
+    assert told(ops.register(visual_comment(ops, session)).json()) == PLAIN
+    assert stored(ops) == []
+    assert audited(ops) == [("operation.accepted", None)]
+    assert audited(ops, COMMENT) == [("operation.accepted", None)]
+
+
+@pytest.mark.parametrize("switches", [DECIDE_WITHOUT_STORE], ids=["records-decide-without-pull-records"])
+def test_the_comment_follows_records_decide_and_the_store_follows_pull_records(ops: Ops) -> None:
+    """The kind's switch with `records_decide` but without `pull_records`: the verdict stores nothing and answers
+    nothing, and the visual review comment is still refused, as the two pairs of switches say."""
+    task, session = ops.session()
+    seed(ops, task)
+    assert told(ops.register(visual_verdict(ops, session)).json()) == PLAIN
+    assert stored(ops) == []
+    assert told(ops.register(visual_comment(ops, session)).json()) == COMMENT_REFUSED
+
+
+@pytest.mark.parametrize(
+    ("on", "taken", "decides"),
+    [
+        (set(), False, False),
+        ({features.PULL_RECORDS}, False, False),
+        ({features.PULL_RECORDS, KIND}, True, False),
+        ({features.RECORDS_DECIDE, KIND}, False, True),
+        ({features.PULL_RECORDS, features.RECORDS_DECIDE}, False, False),
+        ({features.PULL_RECORDS, features.RECORDS_DECIDE, KIND}, True, True),
+        ({KIND}, False, False),
+    ],
+)
+def test_the_two_pairs_of_switches(on: set[str], taken: bool, decides: bool) -> None:
+    switches = Switches("dev", frozenset(on))
+    assert (review_records.visual_taken(switches), review_records.visual_decides(switches)) == (taken, decides)
 
 
 @in_addition

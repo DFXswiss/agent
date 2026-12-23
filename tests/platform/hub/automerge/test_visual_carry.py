@@ -15,9 +15,11 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub import features
 from agent_hub.automerge import review_columns, visual_carry
 from agent_hub.automerge.hubfacts import Built, Checked
 from agent_hub.errors import HubError
+from agent_hub.features import Switches
 from agent_hub.records import lists, store
 from agent_hub.records.store import NewRecord, Visual
 from tests.platform.hub.conftest import uuid7
@@ -195,6 +197,21 @@ def test_the_fact_names_the_newest_record_of_each_carried_head(scene: Scene) -> 
     assert [found.ident for found in visual_carry.recorded(records, HEAD)] == [str(first), str(second)]
     built = Built(HEAD, "develop", {"review1": "missing"}, Checked(True))
     assert asyncio.run(visual_carry.with_carry(object(), "dfxswiss/agent", NUMBER, built, [])) is built
+
+
+@pytest.mark.parametrize(
+    ("decide", "kind", "expected"),
+    [(True, True, True), (True, False, False), (False, True, False), (False, False, False)],
+)
+def test_the_build_reads_the_visual_records_only_while_both_switches_are_on(
+    monkeypatch: pytest.MonkeyPatch, decide: bool, kind: bool, expected: bool
+) -> None:
+    """`visual_carry.on`: `records_decide` of the process and `pull_records_visual_review` of the hub's switches; with
+    either off, or without switches (a test's context), the facts build reads no visual record and adds no carry."""
+    monkeypatch.setattr(review_columns, "records", lambda: decide)
+    on = frozenset({features.PULL_RECORDS_VISUAL_REVIEW}) if kind else frozenset()
+    assert visual_carry.on(Switches("dev", on)) is expected
+    assert visual_carry.on(None) is False
 
 
 def test_every_statement_reads_by_key_or_one_index_range(

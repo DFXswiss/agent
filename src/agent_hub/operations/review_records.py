@@ -54,22 +54,24 @@ review comment alone keeps writing.
 `review.verdict` with the parameter `visual` (the visual review of screenshot baselines of ADR-1525, given by the
 reviewing session) has its runner name `visual_record` (`VisualFacts`, only toward a hub of `limits.api` 13 or
 later): repository, number, head, the reviewed head (`base_sha`), `approved` or `rejected`, its
-defects, the number of changed baselines and their digest; the paths stay sealed. `decide` checks it as a review
+defects, the number of changed baselines and their digest; the paths stay sealed. The kind has its own switch
+`pull_records_visual_review`: the record is taken only while it and `pull_records` are on (`visual_taken`), and it
+decides only while it and `records_decide` are on (`visual_decides`); otherwise the field is ignored as while
+`pull_records` is off. `decide` checks it as a review
 record, in this order: `not_core`, `visual_facts` (`store.check_visual`: the reviewed head is another full SHA, an
 approval names no defect and a rejection at least one, the limits of `agent_hub.records.lists`), `not_kept`,
 `stale_head`, `not_reviewer`. There is no `review_recorded`: any number of visual records stand at a head, and the
 newest of a reviewed head decides (ADR-1525, a later rejection withdraws an earlier approval); the operation's dedupe
 keeps one per session and head. An accepted one is stored by `store.insert_visual` and answers `{accepted: true}`;
-while the switch `records_decide` is on it answers `{accepted: true, decides: true}` (`DECIDES`): the record alone
+while it decides (`visual_decides`) it answers `{accepted: true, decides: true}` (`DECIDES`): the record alone
 counts, and the session posts no visual review comment.
 
 A `github.comment` whose text is a visual review comment (`agent_cli.a38_visual`'s markers) has its runner name
-`visual_comment` (`VisualComment`: repository and number, only toward a hub of
-`limits.api` 13 or later) beside the sealed text; while `records_decide` is on, on a listed coordinated core repository
-it is `rejected` with `CODE`
-and the reason `visual_recorded` (`review_record: {refused}` of the answer), so no visual review comment is posted
-where the record decides. With the switch off, or for any other repository, it is decided as without the field and
-answers none. Every answer of H3f is the field `review_record`, whichever form the registration named.
+`visual_comment` (`VisualComment`: repository and number, only toward a hub of `limits.api` 13 or later) beside the
+sealed text; while the visual record decides (`visual_decides`), on a listed coordinated core repository it is
+`rejected` with `CODE` and the reason `visual_recorded` (`review_record: {refused}` of the answer), so no visual review
+comment is posted where the record decides. Otherwise, or for any other repository, it is decided as without the field
+and answers none. Every answer of H3f is the field `review_record`, whichever form the registration named.
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
@@ -90,7 +92,7 @@ from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
-from agent_hub.features import PULL_RECORDS, RECORDS_DECIDE, Switches
+from agent_hub.features import PULL_RECORDS, PULL_RECORDS_VISUAL_REVIEW, RECORDS_DECIDE, Switches
 from agent_hub.pulls import frames
 from agent_hub.records import lists, store
 from agent_hub.sessions.effects import Effects
@@ -295,6 +297,16 @@ def taken(switches: Switches) -> bool:
     return switches.enabled(PULL_RECORDS)
 
 
+def visual_taken(switches: Switches) -> bool:
+    """The hub stores visual review records (`pull_records` and `pull_records_visual_review` on)."""
+    return taken(switches) and switches.enabled(PULL_RECORDS_VISUAL_REVIEW)
+
+
+def visual_decides(switches: Switches) -> bool:
+    """The visual review record alone counts (`records_decide` and `pull_records_visual_review` on)."""
+    return switches.enabled(RECORDS_DECIDE) and switches.enabled(PULL_RECORDS_VISUAL_REVIEW)
+
+
 def decide(
     connection: Connection,
     operation_type: str,
@@ -308,24 +320,26 @@ def decide(
     now: datetime,
 ) -> Decision | None:
     """The decision of check H3f (module docstring), None for every other type, for a registration without
-    `review_record` and while `pull_records` is off; for a visual review comment None while `records_decide` is off or
-    on a repository the record does not decide."""
+    `review_record` and while `pull_records` is off; for a visual review record None unless `visual_taken`, for a
+    visual review comment None unless `visual_decides` and on a repository the record does not decide."""
     if facts is None or not fits(operation_type, facts):
         return None
     if isinstance(facts, VisualComment):
-        return _comment(connection, facts, switches=switches, org=org)
+        return _comment(connection, facts, decides=visual_decides(switches), org=org)
+    if isinstance(facts, VisualFacts):
+        if not visual_taken(switches):
+            return None
+        decides = visual_decides(switches)
+        return _decide_visual(connection, facts, org=org, wg=wg, task=task, session=session, now=now, decides=decides)
     if not taken(switches):
         return None
-    if isinstance(facts, VisualFacts):
-        decides = switches.enabled(RECORDS_DECIDE)
-        return _decide_visual(connection, facts, org=org, wg=wg, task=task, session=session, now=now, decides=decides)
     return _decide(connection, facts, org=org, wg=wg, task=task, session=session, now=now)
 
 
-def _comment(connection: Connection, facts: VisualComment, *, switches: Switches, org: UUID) -> Decision | None:
-    """A visual review comment is refused (`visual_recorded`) on a listed coordinated core repository while
-    `records_decide` is on (module docstring); one statement by key (`REPO`), none while the switch is off."""
-    if not switches.enabled(RECORDS_DECIDE):
+def _comment(connection: Connection, facts: VisualComment, *, decides: bool, org: UUID) -> Decision | None:
+    """A visual review comment is refused (`visual_recorded`) on a listed coordinated core repository while the visual
+    record decides (`decides`, module docstring); one statement by key (`REPO`), none while it does not."""
+    if not decides:
         return None
     if connection.execute(REPO, {"org": org, "repo": facts.repo}).fetchone() is None:
         return None

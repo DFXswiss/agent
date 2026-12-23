@@ -2,8 +2,9 @@
 
 The concept is [pull request records](../../docs/platform/pull-request-records.md), section "The visual review as a record".
 
-Additive contract change (ADR-027 section 3) behind the feature switches `pull_records` and `records_decide` (`src/agent_hub/features.json`, both off).
-While both switches are off the hub stores no visual review record, every new field is ignored, and every existing answer stays as it was.
+Additive contract change (ADR-027 section 3) behind the kind's own feature switch `pull_records_visual_review` together with `pull_records` and `records_decide` (`src/agent_hub/features.json`, all off).
+The record is stored only while `pull_records` and `pull_records_visual_review` are on; it decides only while `records_decide` and `pull_records_visual_review` are on.
+While a pair is off the hub does that part as before: it stores no visual review record, ignores the new fields, and every existing answer stays as it was.
 
 ## Added
 
@@ -17,10 +18,12 @@ While both switches are off the hub stores no visual review record, every new fi
   - Added: `visual_comment` of a registration of `github.comment` whose text is a visual review comment: `{repo, number}`.
   - Both are sent only towards a hub with `limits.api` 13 or more.
 - Contract: `api/device-operations.response.json`
-  - Added: `decides: true` in the accepted `review_record`, while the switch `records_decide` is on.
+  - Added: `decides: true` in the accepted `review_record`, while the switches `records_decide` and `pull_records_visual_review` are on.
   - Added: the reasons `visual_facts` and `visual_recorded` of a rejection by check H3f.
 - Contract: `api/device-state.response.json`
   - Changed: the description of `limits.api`, now 13.
+- Contract: `api/config.response.json`
+  - Added: the published feature `pull_records_visual_review`.
 - Contract: `api/objects.json`
   - Added: the optional `visual` of `$defs/pull_record`: `{base_sha, result, defects, files, digest}` for the kind `visual_review`, null for every other kind.
 - Contract: `audit/operation.accepted.json`, `audit/operation.rejected.json`
@@ -31,8 +34,8 @@ No field of an existing answer changes while the switches are off.
 ## Hub
 
 - Check H3f of the registration (`agent_hub.operations.review_records`) checks the visual facts and stores the record in the accepting transaction (`agent_hub.records.store.insert_visual`), which also moves `hub.core_pull.changed_at`, so the kept facts of the head are built again.
-- With `records_decide` on, a registration of `github.comment` with `visual_comment` on a listed coordinated core repository is rejected with `visual_recorded`: the record decides and the comment is not posted.
-- With `records_decide` on, the visual baseline carry of ADR-1525 reads the records (`agent_hub.automerge.visual_carry`, the fact `visual_carried`, `agent_hub.automerge.review_columns`).
+- With `records_decide` and `pull_records_visual_review` on, a registration of `github.comment` with `visual_comment` on a listed coordinated core repository is rejected with `visual_recorded`: the record decides and the comment is not posted.
+- With `records_decide` and `pull_records_visual_review` on, the visual baseline carry of ADR-1525 reads the records (`agent_hub.automerge.visual_carry`, the fact `visual_carried`, `agent_hub.automerge.review_columns`).
 - Migration `20261223201500_pull_record_visual` adds the five clear columns of the kind to `hub.pull_record`.
 
 ## Fixtures

@@ -1075,10 +1075,11 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
         )
         # ADR-1882 amendment of 2026-12-23: the due pull requests one of whose tasks fell back, in one statement
         fell_back = review2_fallback.for_pulls(connection, [(pull.repo_id, pull.number) for pull in found])
-        # the visual review records of their heads, for the carry of ADR-1525 while the records decide, in one statement
+        # the visual review records of their heads, for the carry of ADR-1525 while the visual records decide
+        # (`visual_carry.on`), in one statement
         visual = (
             record_store.visual_of_heads(connection, [(pull.repo_id, pull.number) for pull in found])
-            if review_columns.records()
+            if visual_carry.on(context.config.features)
             else {}
         )
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module

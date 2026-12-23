@@ -216,7 +216,10 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
 ### The visual review as a record
 
 The visual review of screenshot baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)) is the second kind that leaves GitHub (`agent_hub.operations.review_records`, check H3f, and `agent_hub.automerge.visual_carry`).
-The owner decided on 2026-12-23 that it has no phase of comparison, only one hard switch: with both switches off everything is as before; with `pull_records` the record is stored and the comment is still posted; with `records_decide` the record alone counts, no visual review comment is posted, and every reader of the carry reads the record.
+It is built behind its own switch `pull_records_visual_review` and has no phase of comparison.
+The record is stored only while `pull_records` and `pull_records_visual_review` are on; the comment is still posted then.
+The record alone counts, no visual review comment is posted and every reader of the carry reads the record only while `records_decide` and `pull_records_visual_review` are on.
+With either switch of a pair off, that part is exactly as today.
 
 - Who gives it: the reviewing session, with the rights profile `review`, through the existing operation `review.verdict` and its new optional parameter `visual` (the reviewed head, the defects and the changed baselines as `agent a38 visual-record` lists them).
   The verdict's outcome is its result: `passed` is an approval without a defect, `rejected` names at least one.
@@ -229,8 +232,9 @@ The owner decided on 2026-12-23 that it has no phase of comparison, only one har
   The same verdict of the same session and head under a new operation ID is the dedupe slot's `duplicate`, as for every verdict.
 - The hub checks: a listed coordinated core repository (else `not_core`, accepted without a record), a kept pull request (`not_kept`), exactly its head (`stale_head`), a link of the session's task (`not_reviewer`), and the facts (`visual_facts`: another head as the reviewed head, an approval exactly without a defect, at most 50 defects, 1 to 100 baselines).
   An accepted record moves `hub.core_pull.changed_at`, so the kept facts of the head are built again.
-- While `records_decide` is on, the answer is `{accepted: true, decides: true}` and the session posts no visual review comment; a `github.comment` whose text is a visual review record names `visual_comment` and is refused with `visual_recorded` on a listed coordinated core repository.
-- The carry while `records_decide` is on: the facts build of a head that has visual records adds the fact `visual_carried`, each reviewed head the carry keeps with the ID of its deciding record, judged as ADR-1525 judges the comments (descendants, only baselines changed, the newest record approved for exactly those baselines, every baseline a regular file and a whole PNG at both ends).
+- While `records_decide` and `pull_records_visual_review` are on, the answer is `{accepted: true, decides: true}` and the session posts no visual review comment.
+  Then a `github.comment` whose text is a visual review record names `visual_comment` and is refused with `visual_recorded` on a listed coordinated core repository.
+- The carry while `records_decide` and `pull_records_visual_review` are on: the facts build of a head that has visual records adds the fact `visual_carried`, each reviewed head the carry keeps with the ID of its deciding record, judged as ADR-1525 judges the comments (descendants, only baselines changed, the newest record approved for exactly those baselines, every baseline a regular file and a whole PNG at both ends).
   The review columns count a run without defects of such a reviewed head for the head while that record is still the newest of the two heads, so a later rejection withdraws the carry at once, before the next build.
 - The page shows a visual record among the records of its head with its result, its number of baselines and defects and the reviewed head, for members only like every record.
 - The devices that read Review 1 from the hub ([DFXswiss/agent#2345](https://github.com/DFXswiss/agent/pull/2345)) read the review records of exactly the head; they see no carried review yet, so a carried head waits there for its own Review 1 until they read the review columns.
@@ -587,8 +591,7 @@ Every switch stays off until the one activation turns them on together; no step 
   This step switches hard as well, with its one switch `pull_records_all_repositories`, and nothing compares a comment with a record.
   It ends the comments only of a repository whose workflows read no review comment; a repository whose workflows still read one stays wholly on comments, with no record stored, until the hub decides CI there.
 
-Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), `pull_page_link`, one per kind of record other than `review` and `visual_review`, and `pull_records_all_repositories`.
-The kind `visual_review` has no switch of its own: by the owner's decision of 2026-12-23 it follows `pull_records` and `records_decide` (section "The visual review as a record").
+Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, `pull_decision_read`, `ci_start_action` (the start of heavy checks as a platform action), `pull_page_link`, one per kind of record other than `review` (`pull_records_visual_review` for the kind `visual_review`, section "The visual review as a record"), and `pull_records_all_repositories`.
 No switch ends the comments of one repository.
 
 ### The one activation
@@ -605,7 +608,7 @@ The switches it turns on, each one line of `src/agent_hub/features.json`, in eve
 - `e93_agent_db_authority`, where it is still off, and `pull_decision_read`, because the page shows the stored decision first.
 - `ci_start_action`, because the comment command `/agent-ci run` ends with the comments.
 - `pull_page_link`, because the page is the one place of the records.
-- The switch of each other kind of record: `local_ci`, `release`, `closing` and `notice`, each under the name its pull request gives it; `visual_review` has none and turns on with `pull_records` and `records_decide`.
+- The switch of each other kind of record: `local_ci`, `visual_review`, `release`, `closing` and `notice`, each under the name its pull request gives it (`pull_records_visual_review` for `visual_review`).
 
 `pull_records_all_repositories` is not part of it: it concerns repositories without a decision of the hub, and it switches later, hard as well (section "Order of the work").
 

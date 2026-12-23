@@ -310,8 +310,8 @@ The workflow for a head that only refreshes screenshot baselines after both revi
 
 The carry ends with the next push: a head with new baselines needs a new visual review, and a head with any other change needs both code reviews.
 
-While the hub's switch `pull_records` is on, the review session gives its verdict with `review.verdict` and the field `visual` that `agent a38 visual-record` prints, and the hub stores it as a record of kind `visual_review`; the comment of step 5 is still posted.
-While `records_decide` is on, the record alone counts: the hub refuses the comment (`visual_recorded`), and step 6 reads the newest record of the two heads instead ([pull-request-records.md](platform/pull-request-records.md#the-visual-review-as-a-record)).
+While the hub's switches `pull_records` and `pull_records_visual_review` are on, the review session gives its verdict with `review.verdict` and the field `visual` that `agent a38 visual-record` prints, and the hub stores it as a record of kind `visual_review`; the comment of step 5 is still posted.
+While `records_decide` and `pull_records_visual_review` are on, the record alone counts: the hub refuses the comment (`visual_recorded`), and step 6 reads the newest record of the two heads instead ([pull-request-records.md](platform/pull-request-records.md#the-visual-review-as-a-record)).
 
 #### Starting the light checks of a carried head
 
