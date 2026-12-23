@@ -575,7 +575,8 @@
   "src/agent_hub/contexts/watch.py": {
    "ASSIGNED_MAX": "page",
    "ITEMS_MAX": "answer",
-   "NOTICES_MAX": "page"
+   "NOTICES_MAX": "page",
+   "READER_ENDED_MAX": "page"
   },
   "src/agent_hub/credentials/records.py": {
    "MAX_CT_CHARS": "size",
@@ -2059,6 +2060,12 @@
   },
   "src/agent_hub/ghmirror/projector.py": {
    "PASS_LIMIT": "page"
+  },
+  "src/agent_hub/ghmirror/checks.py": {
+   "RUN_ID_MAX": "integer"
+  },
+  "src/agent_hub/ghmirror/ci.py": {
+   "MAX_ROWS": "page"
   },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
