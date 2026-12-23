@@ -8,11 +8,12 @@
 - `assess`: the executor's job (never a request) reads, in one statement by the request's key, the request's origin,
   the pull request as the hub's reader keeps it (`hub.core_pull`, `hub.core_repo`) and the kept facts of its head
   (`hub.core_pull_facts`) with the inputs of `agent_hub.mergepolicy.inputs`; it takes the facts only while they are
-  fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`). The same
-  statement reads the pull request's `open_blockers`; the assessment asks it only while the switch `finding_classes`
-  is on (ADR-2294). While the switch `records_decide` is on, Review 1 and Review 2 come from the pull request's review
-  columns, which only review records set then (`agent_hub.automerge.review_columns`); the request's pull request is
-  always one of a listed coordinated repository (`_ROW`), the switch's scope.
+  fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`). While the
+  switch `finding_classes` is on, the same statement also reads the pull request's `open_blockers`, a condition of the
+  assessment (ADR-2294). While the switch `records_decide` is on, Review 1 and Review 2 come from the pull request's
+  review columns, which only review records set then (`agent_hub.automerge.review_columns`); the request's pull
+  request is always one of a listed coordinated repository (`_ROW`), the switch's scope. Each state of the two
+  switches has its one statement (`row_statement`); with both off it is exactly the one from before both.
 - The request passes only when the assessment names the pinned head and its verdict is `merge`, or `person` for a
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,
   which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
@@ -90,35 +91,45 @@ def _version() -> str:
 VERSION = _version()
 """The trusted policy version of this hub (module docstring)."""
 
-_ROW = (
+_COLUMNS = (
     "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure,"
-    " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
-    " p.open_blockers"
+    " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number"
+)
+_FROM = (
     " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number"
     " WHERE m.id = %s"
 )
+_ROW = _COLUMNS + _FROM
 """The request, its pull request and the kept facts of its head, by the request's key (module docstring); the statement
-while the switch `records_decide` is off."""
-_ROW_RECORDED = (
-    "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure,"
-    " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
-    " p.open_blockers, "
-    + review_columns.COLUMNS
-    + " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
-    " AND r.unlisted_at IS NULL AND r.coordinated"
-    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
-    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number"
-    " WHERE m.id = %s"
-)
-"""`_ROW` with the review columns of the pull request as its last columns (`review_columns.COLUMNS`, from `REVIEWS`
-on), read only while the switch `records_decide` is on."""
+while the switches `records_decide` and `finding_classes` are off, exactly the one from before both."""
+_ROW_RECORDED = _COLUMNS + ", " + review_columns.COLUMNS + _FROM
+"""`_ROW` with the review columns of the pull request as its last columns (`review_columns.COLUMNS`), read only while
+the switch `records_decide` is on and `finding_classes` off."""
+_ROW_BLOCKERS = _COLUMNS + ", p.open_blockers" + _FROM
+"""`_ROW` with the pull request's `open_blockers` as its last column (`OPEN_BLOCKERS`), read only while the switch
+`finding_classes` is on and `records_decide` off (ADR-2294)."""
+_ROW_RECORDED_BLOCKERS = _COLUMNS + ", p.open_blockers, " + review_columns.COLUMNS + _FROM
+"""`_ROW` with `open_blockers` and then the review columns, read only while both switches are on."""
 OPEN_BLOCKERS = 16
-"""The index of `p.open_blockers` in `_ROW` and `_ROW_RECORDED`."""
-REVIEWS = 17
-"""The index of the first review column in `_ROW_RECORDED`."""
+"""The index of `p.open_blockers` in the statements of the switch `finding_classes`."""
+REVIEWS = 16
+"""The index of the first review column while `finding_classes` is off; one further on while it is on (`reviews_at`)."""
+
+
+def row_statement(*, classes: bool, records: bool) -> str:
+    """The executor's one statement for the two switches (`classes`: `finding_classes`, `records`: `records_decide`):
+    both off, exactly the one from before both."""
+    if records:
+        return _ROW_RECORDED_BLOCKERS if classes else _ROW_RECORDED
+    return _ROW_BLOCKERS if classes else _ROW
+
+
+def reviews_at(classes: bool) -> int:
+    """The index of the first review column in the statement of the switches (`row_statement`)."""
+    return REVIEWS + 1 if classes else REVIEWS
 
 
 def _policy() -> approval.Policy | None:
@@ -153,8 +164,8 @@ def inputs_of(
     """The assessment's inputs of the read row and the request's origin; `classes` is the switch `finding_classes`
     (ADR-2294), which adds the open merge blockers of the pull request (`_blockers`) as a condition; with `records`
     (the switch `records_decide`) Review 1 and Review 2 come from the review columns of the row's last
-    `review_columns.COUNT` columns (from `REVIEWS` on), not from the comments the kept facts were built from
-    (`review_columns.reviews_of`)."""
+    `review_columns.COUNT` columns (from `reviews_at` on), not from the comments the kept facts were built from
+    (`review_columns.reviews_of`). The row is that of `row_statement` for the same switches."""
     origin, default, head_ref, pull_head, built_head, facts, checks_read = row[:7]
     reads = (pull_head, built_head, facts, *row[7:14])
     fresh = hubfacts.fresh(reads, now)
@@ -164,7 +175,8 @@ def inputs_of(
         kept = hubfacts.Kept(cast(UUID, row[14]), int(row[15]), str(pull_head), dict(facts), bool(checks_read))
         found = hubfacts.facts_of(kept, conditions)
         if records:
-            found = review_columns.reviews_of(found, row[REVIEWS : REVIEWS + review_columns.COUNT])
+            at = reviews_at(classes)
+            found = review_columns.reviews_of(found, row[at : at + review_columns.COUNT])
     unread = None if fresh else (str(row[7]) if row[7] is not None else "not_read_yet")
     kept_inputs = facts.get(KEY) if fresh and isinstance(facts, dict) else None
     config = kept_inputs.get("config") if isinstance(kept_inputs, dict) else None
@@ -221,7 +233,8 @@ class HubAssessor:
             # (ADR-1660 section 5)
             return Assessment(False, "", VERSION, None, (CRITERIA,))
         with self.pool.connection() as connection:
-            row = connection.execute(_ROW_RECORDED if self.records else _ROW, (request.id,)).fetchone()
+            statement = row_statement(classes=self.classes, records=self.records)
+            row = connection.execute(statement, (request.id,)).fetchone()
             refused = None if row is None else self.criteria(connection, request)
         if row is None:
             return Assessment(False, "", VERSION, None, ("pull_unknown",))

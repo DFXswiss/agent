@@ -108,6 +108,10 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
     # the same read with the review columns, while the switch `records_decide` is on
     assert writer.execute(decide._ROW_RECORDED, (repo, middle)).fetchone() is not None
     _each_call("row with records", lambda: writer.execute(decide._ROW_RECORDED, (repo, middle)).fetchone())
+    # with the pull request's open merge blockers, while the switch `finding_classes` is on (ADR-2294)
+    for name, statement in (("row with blockers", decide._ROW_BLOCKERS), ("both", decide._ROW_RECORDED_BLOCKERS)):
+        assert writer.execute(statement, (repo, middle)).fetchone() is not None
+        _each_call(name, lambda statement=statement: writer.execute(statement, (repo, middle)).fetchone())
     verdicts = iter(["wait", "blocked"] * CALLS)
 
     def write() -> None:
