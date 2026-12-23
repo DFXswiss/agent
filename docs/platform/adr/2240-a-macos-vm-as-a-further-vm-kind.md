@@ -27,7 +27,7 @@ Meaning for this concept:
 
 1. An iOS build runs in a VM like every other work of a runner device, never on the macOS of a device and never on a Mac kept for it.
 2. Every runner device can take an iOS build; none is prepared, configured or named for it ([E-78](../KONZEPT.md#e-78) points 1, 4 and 6, [E-92](../KONZEPT.md#e-92)).
-3. Only Apple silicon devices take part; the runner devices of the platform are Apple silicon already ([E-84](../KONZEPT.md#e-84) point 1: class M6, chips M6).
+3. Only Apple silicon devices take part; both device classes of the platform are Apple silicon already: class M6 with chips M6, the class sold, and class M5 with chips M5, the operator's own devices ([E-84](../KONZEPT.md#e-84) point 11, `contracts/vm/packages.json`).
 
 ## Context
 
@@ -188,38 +188,55 @@ No legal advice.
   The concept signs inside the macOS VM with Apple's own tools, which this allows; the alternative of signing at the central executor (D-2240-2) may run no part of Xcode or an Apple SDK on its Linux host and must use a tool that is no Apple software (Q7).
 - 2.7 forbids to "rent, lease, lend, upload to or host on any website or server, sell, redistribute, or sublicense the Apple Software".
   Whether keeping the image with Xcode, or the Xcode archive, in the platform's internal image store for DFX's own devices is "host on any … server" is **open** for the legal review; the image is never public (spec 16 section 8.1).
-- How Xcode is obtained: as the `.xip` archive from Apple's developer downloads, signed in with an Apple Account; the command-line tool `xcodes` downloads it with an Apple Account and asks for the second factor interactively (XcodesOrg/xcodes on GitHub, read 2026-12-23).
+- The archive format changes: "Xcode is now available as an Apple Encrypted Archive (.aea). If you're installing Xcode from the command line, use archiveutil extractXcodeAEA to extract the Xcode archive." and "Xcode 27.3 is the final release supporting the .xip format." (Apple, Xcode 27.3 release notes, section "Xcode AEA", read 2026-12-23).
+  So Xcode up to 27.3 comes as a `.xip`, Xcode 27.3 also as an `.aea`, and every release after 27.3 only as an `.aea`, extracted with `archiveutil extractXcodeAEA`; the concept takes the `.aea` and keeps the `.xip` only for an image of Xcode 27.3 or older.
+- How Xcode is obtained: as an archive from Apple's developer downloads, signed in with an Apple Account; the command-line tool `xcodes` downloads Xcode with an Apple Account and asks for the second factor interactively (XcodesOrg/xcodes on GitHub, read 2026-12-23).
+  Whether `xcodes` downloads the `.aea` of a release after 27.3 is **open** (Q-open 14); without it, the person downloads the `.aea` from Apple's developer downloads in a browser.
   So a person with a DFX Apple Account downloads each Xcode release once, the archive is pinned by its SHA-256 and goes into the image build; no Apple Account and no password enter an image or a device.
-  The `.xip` is signed by Apple, so its integrity can be checked before the image build (assumption to be checked with MV-02).
-- Sizes (The Apple Wiki, Xcode page, a secondary source, read 2026-12-23): Xcode 27.3 (27C47) of 2026-12-14 is 2,072,504,600 bytes as `.xip`; the iOS 27.1 simulator runtime is a separate download of 7,851,737,088 bytes.
+  The SHA-256 pins the archive the person downloaded, not its origin: how the integrity and the origin of an `.aea` are checked against Apple before the image build is **open** (Q-open 13).
+- Sizes (The Apple Wiki, Xcode page, a secondary source, read 2026-12-23): Xcode 27.3 (27C47) of 2026-12-14 is 2,072,504,600 bytes as `.xip`; the size of its `.aea` is not in a source read; the iOS 27.1 simulator runtime is a separate download of 7,851,737,088 bytes.
 
 ### Q4 What resources does a macOS build VM need?
 
 - **Which kind of VM.**
   A macOS build VM is no work VM: no session starts it, so [E-97](../KONZEPT.md#e-97) and [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md) (one core) do not apply.
   It is a build VM the hub orders, like the image build VM of ADR-538 section 4c, and it takes a size of the class table of [E-84](../KONZEPT.md#e-84) and [ADR-1085](1085-vm-sizes-are-cpu-packages.md), with no size of its own.
-- **The table** (`contracts/vm/packages.json`, read 2026-12-23): class M6 sells 1, 2, 4, 8 and 12 cores with 2 GiB of RAM and 15 GiB of disk per core; 12 cores get the memory budget of the device.
-- **The device** ([E-84](../KONZEPT.md#e-84) points 1 and 7): a Mac mini M6 with 12 cores, 32 GB and a 256 GB SSD of about 228 GiB; 12 × 15 = 180 GiB for VMs leave 48 GiB for macOS, images and the platform.
+- **The table** (`contracts/vm/packages.json`, read 2026-12-23), one per device class:
+  - Class M6, sold: 1, 2, 4, 8 and 12 cores with 2 GiB of RAM and 15 GiB of disk per core; 12 cores get the memory budget of the device; the disks of all VMs of a device must fit on it (`overcommit` false).
+  - Class M5, the operator's own devices, never sold: 1, 2, 4, 8 and 16 cores; 1 to 8 cores with 2 GiB of RAM and 15 GiB of disk per core, 16 cores with 48 GiB of RAM and 240 GiB of disk; handed out several times over (`overcommit` true, [E-84](../KONZEPT.md#e-84) point 11 g).
+  - Both classes have 4 and 8 cores with the same RAM and disk, so the sizes this concept considers exist on every runner device.
+- **The devices.**
+  The hub places an order on any runner device (Decision point 2), so a macOS VM may run on a device of either class.
+  - Class M6 ([E-84](../KONZEPT.md#e-84) points 1, 7 and 12): a Mac mini M6 with 12 cores, 32 GB and a 256 GB SSD of about 228 GiB; 12 × 15 = 180 GiB for VMs leave 48 GiB for macOS, images and the platform; the VM memory budget of the device is 28 GiB today.
+  - Class M5 ([E-84](../KONZEPT.md#e-84) point 11): the operator's own devices with 18 and 36 cores and about 124, 232 and 488 GiB of memory for VMs.
+    E-84 names no disk size of them, and the check that all VM disks fit on the device applies only to class M6 (point 11), so the disk left on an M5 device for macOS images is in no source read: **open** (Q-open 4).
+  - The licence limit of two macOS VMs per device (Q2) binds both classes alike.
 - **What a build needs.**
   [OPS] figures of spec 16 section 8.3: Xcode about 30 GB, DerivedData 20 to 30 GB, simulators 50 GB and more; section 10.2 takes as a pilot value (an assumption) 4 to 5 cores, 16 GiB and 100 GiB of logical disk per macOS VM.
   A release archive needs no simulator runtime (assumption: an archive for a device targets the iOS SDK that ships in Xcode; to be checked with MV-01).
-  With the table, 4 cores give 8 GiB and 60 GiB, 8 cores 16 GiB and 120 GiB; which of them a release build of DFX's apps needs, in time and disk, is **to be measured** (MV-01).
+  With the table, in both classes, 4 cores give 8 GiB and 60 GiB, 8 cores 16 GiB and 120 GiB; which of them a release build of DFX's apps needs, in time and disk, is **to be measured** (MV-01).
 - **The image on the device.**
-  A macOS image with Xcode stays on every device that took an order, outside the 180 GiB of the VMs; two generations of it must fit into the reserve of 48 GiB with macOS and the Linux images.
-  Its size is **to be measured**; if it does not fit, the reserve of E-84 point 1 or the class table needs the owner's change, which this concept does not assume.
+  A macOS image with Xcode stays on every device that took an order, outside the disks of the VMs.
+  On an M6 device two generations of it must fit into the reserve of 48 GiB beside the 180 GiB of the VMs, with macOS and the Linux images.
+  On an M5 device the VM disks are handed out several times over, so no rule fixes a reserve; whether two generations fit beside the VMs depends on the device's free disk, which no source read names.
+  The image's size and the free disk of a device of each class are **to be measured** (Q-open 4, MV-01); if it does not fit on M6, the reserve of E-84 point 1 or the class table needs the owner's change, which this concept does not assume.
 - **Effect on Linux VMs on the same device.**
   The licence limit binds macOS VMs only; Linux VMs have no fixed limit ([APPLE-FORUM] of spec 16).
-  Two macOS VMs of 4 cores take 8 of 12 packages and 16 GiB of RAM, so the device keeps 4 packages for Linux VMs while they run; the admission counts them like any VM and adds the counter of Decision point 7.
+  On an M6 device two macOS VMs of 4 cores take 8 of 12 packages and 16 GiB of RAM, so the device keeps 4 packages for Linux VMs while they run.
+  On an M5 device the same two VMs take 8 of 18 or 36 cores and 16 GiB of about 124 to 488 GiB of memory for VMs, and the class is handed out several times over (E-84 point 11 g), so its room for Linux VMs is not fixed by packages.
+  On both, the admission counts them like any VM and adds the counter of Decision point 7.
 
 ### Q5 How is the image built, updated and distributed?
 
 - **Built.**
   From Apple's restore image (IPSW) with `VZMacOSInstaller` ([APPLE-INSTALL] of spec 16); Lima's template names the IPSW with its SHA-256 ([LIMA-MACOS-TPL] of spec 16), and the concept pins it.
-  Xcode comes from the pinned `.xip` of Q3, installed in the guest during the image build, never on the host.
+  Xcode comes from the pinned archive of Q3, extracted and installed in the guest during the image build, never on the host: an `.aea` with `archiveutil extractXcodeAEA` for every Xcode after 27.3, a `.xip` only for Xcode 27.3 or older.
+  The image build checks the archive's integrity and origin by the method Q-open 13 settles before it extracts it.
   The build runs in a build VM the hub orders on any device, by the way of [ADR-538](538-a-runner-is-only-hardware.md) section 4c and package ML-05 of [runner-host-inventory.md](../runner-host-inventory.md) (images built once by the hub's order and fetched by their digest); the open pull request #2231 builds that way for Linux images and is not changed by this concept.
   The image build is one of the two macOS VMs a device may run (Decision point 7).
 - **Updated.**
   For every macOS release the guest needs and every Xcode release the apps need, at the latest when App Store Connect raises its minimum Xcode (Q1), as a new image with a new digest; the old one stays until no order names it.
+  An image of an Xcode release after 27.3 takes its `.aea`, because Apple names Xcode 27.3 the final release supporting the `.xip` format (Q3).
   The guest is never newer than the host (Q1), so a new guest version waits until every runner device runs a host macOS of at least that version.
 - **Interchangeable devices.**
   E-78 point 1 asks that all devices carry the same installation; this concept relies on it: every device runs the same host macOS release, kept current by the operator's base operation (A25 point 4), and the newest image's guest version is never above it.
@@ -294,8 +311,7 @@ No legal advice.
 ## What this confirms or changes in spec 16
 
 - Confirms: Lima as the first choice (section 8.6), the licence way 2B(iii) for DFX's own software only and the hard counter of two macOS VMs per device (sections 8.1 and 8.4), the IPSW pinned by digest and an image rebuilt with every macOS and Xcode release (section 8.3), signing keys never in pull request VMs and signed releases on a separate way (section 9.6).
-- Updates facts: issue 4614 is closed and the headless display is in Lima's documentation for the unreleased 2.4 (section 8.3 still says open); Lima 2.3.1 is the newest release; Xcode 27 needs macOS 26.6 or later.
-- Changes: section 8.6 recommends a pilot on one pool device; this concept places macOS VMs on any runner device, as the owner's words of 2026-12-23 and E-78 point 6 require, and section 10.2's "pool device with macOS VMs" becomes every runner device.
+- Updates facts: issue 4614 is closed and the headless display is in Lima's documentation for the unreleased 2.4 (section 8.3 still says open); Lima 2.3.1 is the newest release; Xcode 27 needs macOS 26.6 or later; Xcode ships as an `.aea`, and 27.3 is the final release supporting the `.xip` format (Q3).- Changes: section 8.6 recommends a pilot on one pool device; this concept places macOS VMs on any runner device, as the owner's words of 2026-12-23 and E-78 point 6 require, and section 10.2's "pool device with macOS VMs" becomes every runner device.
 - Changes: the trigger is a tag order at the hub (way B), not a GitHub runner; it needs no GitHub Actions workflow, so it holds under D-2 as changed on 2026-11-30 however far D-2 reaches (section "Context").
 - Adds: the per-order delivery of the signing secrets into the memory of one VM (Decision point 4), and the alternative of signing at the central executor as an owner decision (D-2240-2).
 
@@ -360,8 +376,8 @@ Each with the check that settles it.
    Check: MV-01, with Lima's provisioning of issue 5516 or a file on a second disk the guest reads at its first boot.
 3. Do build, signing and upload in the guest work without a login session, with only a temporary keychain on a RAM disk (M-12 of spec 16)?
    Check: an unattended `xcodebuild archive`, `-exportArchive` and upload in MV-01, with a test certificate in a keychain created and unlocked over SSH on a RAM disk, and a look at the guest's disk afterwards for any trace of it.
-4. Size of the image (macOS, Xcode, tools) and of DerivedData of a release build, and whether a release archive needs a simulator runtime.
-   Check: MV-01 measures each with the release of one DFX app.
+4. Size of the image (macOS, Xcode, tools) and of DerivedData of a release build, whether a release archive needs a simulator runtime, and whether two image generations fit beside the VMs on a device of each class.
+   Check: MV-01 measures each with the release of one DFX app, and records the free disk of one M6 and one M5 device with two image generations on it.
 5. Cores, RAM and time a release build needs.
    Check: MV-01 builds the same tag on 4 and on 8 cores and records the duration and the peak memory.
 6. For the alternative (b) of D-2240-2: does App Store Connect accept an app built unsigned in the guest and signed with `rcodesign` at the executor, with its extensions and frameworks?
@@ -378,23 +394,30 @@ Each with the check that settles it.
     Check: one job on the target `mac` with a test item, needed only if D-2240-2 chooses vault items for the interim.
 12. Which installation type each device has, for 2A against 2B (D-21 of spec 16).
     Check: the operator's records of each device.
+13. How are the integrity and the origin of an Xcode `.aea` checked against Apple before the image build, beyond the SHA-256 of the downloaded file?
+    Check: MV-02 extracts one `.aea` with `archiveutil extractXcodeAEA`, records which signature or key check it offers and what it reports for a changed byte, and checks the code signature of the extracted Xcode.
+14. Does `xcodes` download the `.aea` of an Xcode release after 27.3?
+    Check: MV-02 downloads the first Xcode release after 27.3 with `xcodes` and records the format it receives; if it gets none, the person downloads it in a browser.
 
 ## Work packages for a later implementation
 
 Each package is one pull request; none starts before the owner's decisions it depends on.
 
-- **MV-01 Spike on a test device.**
+- **MV-01 Spike on test devices.**
   - Depends on: D-2240-1 (a) as the default; a Lima release with the headless mode.
   - Acceptance:
     - a macOS guest of the pinned IPSW starts, runs and is deleted from a LaunchDaemon without a login session, also while `opendirectoryd` is stopped (ADR-2020 L10);
-    - Xcode from the pinned `.xip` is installed in the guest only, and nothing is added to the host;
+    - Xcode from the pinned archive (an `.aea` extracted with `archiveutil extractXcodeAEA`, or a `.xip` for Xcode 27.3 or older) is installed in the guest only, and nothing is added to the host;
+    - the spike runs on one device of class M6 and one of class M5 and records the figures of Q-open 4 for each;
     - one release tag of one DFX app builds, is signed with a test identity delivered into a keychain on a RAM disk, and reaches TestFlight from the guest; the figures of Q-open 4 and 5 are recorded and Q-open 3 is answered;
     - after the VM's deletion no trace of the identity is on the device's disk;
     - optional, for D-2240-2 (b): the same build, unsigned and signed with `rcodesign`, is uploaded and its acceptance by TestFlight is recorded (Q-open 6).
 - **MV-02 The macOS image, built centrally.**
   - Depends on: MV-01, ML-05, D-2240-3.
   - Acceptance:
-    - a build VM the hub orders on any device builds the image from the pinned IPSW and `.xip` digests, checks Apple's signature of the `.xip`, and publishes it by its SHA-256;
+    - a build VM the hub orders on any device builds the image from the pinned IPSW and Xcode archive digests, an `.aea` for every Xcode after 27.3 extracted with `archiveutil extractXcodeAEA`, and publishes it by its SHA-256;
+    - it checks the integrity and origin of the Xcode archive before the extraction, by the method that answers Q-open 13, and refuses an archive that fails it;
+    - Q-open 14 is answered: whether `xcodes` downloads the `.aea` is recorded, and the download way of the runbook follows from it;
     - a device fetches it by its digest as part of a start and refuses a wrong digest;
     - the image holds no Apple Account, no password, no key and no certificate (checked by a scan of the image).
 - **MV-03 The launcher starts macOS VMs.**
@@ -450,6 +473,7 @@ Read on 2026-12-23 unless a date is named.
 - macOS 27 licence, EA2005: https://www.apple.com/legal/sla/docs/macOS27.pdf
 - Xcode and Apple SDKs Agreement, EA2002: https://www.apple.com/legal/sla/docs/xcode.pdf
 - Xcode system requirements: https://developer.apple.com/xcode/system-requirements/
+- Xcode 27.3 release notes, section "Xcode AEA": https://developer.apple.com/documentation/xcode-release-notes/xcode-27_3-release-notes
 - App Store Connect Help, Upload builds: https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds
 - App Store Connect Help, App and compliance information (through a search): https://developer.apple.com/help/app-store-connect/reference/app-information/app-and-compliance-information/
 - WWDC25 session 328, What's new in App Store Connect: https://developer.apple.com/videos/play/wwdc2025/328/
