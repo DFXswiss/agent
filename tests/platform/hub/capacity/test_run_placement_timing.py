@@ -42,14 +42,17 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import pytest
 
-from agent_hub.runplace import store
+from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ONE_CORE_ALL
+from agent_hub.runplace import jobs, store
 from agent_hub.runplace import stream as runstream
 from agent_hub.scheduler import occupancy
+from tests.platform import feature_switches
 from tests.platform.hub import statement_budget
 from tests.platform.hub.capacity.test_work_start_timing import (
     _CLOSED,
@@ -79,6 +82,8 @@ RUNNING = 600
 """Running placed runs added for the occupancy (two per device of the estate)."""
 ENDED = 200_000
 """Ended attempts added for the occupancy (the history a production hub keeps, E-66)."""
+_OFF = feature_switches.without(WORK_VM_ONE_CORE_ALL, PLACED_TEST_RUNS)
+"""The hub's switches with `placed_test_runs` off, for the job of a switched-off hub."""
 _BRANCH = (
     " UNION ALL SELECT p.target FROM hub.run_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
     " AND p.state IN ('accepted', 'running') AND p.expires_at > transaction_timestamp()"
@@ -231,6 +236,53 @@ def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
     finally:
         _report(figures, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1800)
+def test_the_job_of_a_switched_off_hub_ends_the_live_runs_in_short_steps_at_production_volume(
+    estate: tuple[Desk, list[str], dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`runplace.switched_off` (`agent_hub.runplace.jobs`) on the estate of the module docstring with the switch off:
+    its `RUNNING` running attempts are ended in steps of `jobs.STEP`, each step one transaction timed from its start to
+    its end; every step stays within 100 ms (a job is no call, ADR-1191 section 3, but it holds the rows it takes for
+    its step), and so does every statement (the statement budget). The waiting tickets of the estate, of other kinds,
+    stay as they are."""
+    desk, _mains, _operations = estate
+    hub = desk.hub
+    steps: list[float] = []
+    real_step = jobs.step
+
+    def timed(connection: Any, now: Any) -> tuple[int, int, int]:
+        started = time.perf_counter()
+        try:
+            return real_step(connection, now)
+        finally:
+            steps.append(time.perf_counter() - started)
+
+    monkeypatch.setattr(jobs, "step", timed)
+    monkeypatch.setattr(jobs, "PASS_STEPS", RUNNING // jobs.STEP + 2)
+    waiting = "SELECT count(*) FROM hub.work_start WHERE closed_at IS NULL"
+    with hub.pool.connection() as connection:
+        open_before = connection.execute(waiting).fetchone()
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=_OFF))
+    started = time.perf_counter()
+    ended = jobs.switched_off(context)
+    whole = time.perf_counter() - started
+    with hub.pool.connection() as connection:
+        live = connection.execute(
+            "SELECT count(*) FROM hub.run_placement WHERE state IN ('placed', 'accepted', 'running')"
+        ).fetchone()
+        open_after = connection.execute(waiting).fetchone()
+    print(
+        f"RUN-PLACEMENT switched off job: {ended} ended or closed in {len(steps)} steps, {whole * 1000:.1f} ms in all;"
+        f" every step ms {[round(value * 1000, 1) for value in steps]}"
+    )
+    assert ended == RUNNING
+    assert live == (0,)
+    assert open_after == open_before
+    assert max(steps) < BOUND, steps
 
 
 def _directly(
