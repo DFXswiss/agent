@@ -30,15 +30,20 @@ Writes
   which holds the pull request's row already - only in a repository whose Ready, CI and merge the hub decides, a
   listed coordinated one (`COORDINATED`). It writes the row of `hub.core_review` with the record as its source
   (`INSERT_REVIEW`, one statement; a second call for the record writes nothing, `core_review_record`), the review
-  columns of `hub.core_pull` from the review rows the hub keeps (`agent_hub.pulls.records.write_reviews`), and plans
-  what the record starts, without doing it: the row of `hub.core_review` moves the pull request's `changed_at`
-  (trigger `core_review_changed`), which marks the stored decision (`hub.core_pull_decision.source_changed_at`) and
-  the kept facts of the head as older than the pull request, so the job `evaluation.decide` computes the decision
-  again in its next pass, as it does for every change; and, for a Review 1 record without a merge blocker, it records
-  the dispatch of the head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.on_record`, while
-  `hub_pr_orchestration` is on), which the job `prflow.live` sends. At most ten statements, each by a key or one index
-  range; no GitHub call and no assessment run in the caller's transaction. The caller sends the frame `pulls` after
-  its commit when the answer says `changed`.
+  columns of `hub.core_pull` from the review rows the hub keeps (`agent_hub.pulls.records.write_reviews`), and, for a
+  Review 1 record without a merge blocker, records the dispatch of the head's light checks as an intent of the hub's
+  flow (while `hub_pr_orchestration` is on), which the job `prflow.live` sends: planned before the review row is
+  written, on the assessment of the head as the planner's own transitions take it, so nothing is dispatched while it
+  holds the pull request or its light checks are not `missing` (`agent_hub.prflow.jobs.plan_record`), and recorded
+  after (`record_planned`). It
+  neither assesses nor queues the stored decision: the job `evaluation.decide` assesses every open pull request of a
+  listed coordinated repository in every cycle, without a selection, so its next cycle recomputes the decision with
+  Review 1 and Review 2 of the review columns (`agent_hub.automerge.review_columns`). The record's row of
+  `hub.core_review` moves the pull request's `changed_at` (trigger `core_review_changed`), as a parsed review comment
+  does, which only makes the kept facts of the head stale until the reader builds them again
+  (`agent_hub.automerge.hubfacts.fresh`); until then the decision names the missing facts (fail closed). A fixed
+  number of statements, each by a key or one index range; no GitHub call and no stored decision in the caller's
+  transaction. The caller sends the frame `pulls` after its commit when the answer says `changed`.
 - `add_todo`, `finish_todo`, `drop_todo`, `reopen_todo`: a to-do of a task of an organization, both named by the
   caller and read by key (`not_found` for another), and the task's count, in one transaction of three or four
   statements (a done to-do also reads the organization of its repository, `not_found` for another; the task's row
@@ -725,7 +730,14 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
     blockers = record.counts["merge_blocker"]
     run = int(record.run or 0)
     models = set(record.models or ())
+    clean_review1 = run == 1 and blockers == 0
     with connection.transaction():
+        # planned on the facts of the head as they are before the record's review row makes them stale
+        planned = (
+            flow.plan_record(connection, record.repo, record.number, record.head, switches=switches, now=now)
+            if clean_review1
+            else None
+        )
         row = connection.execute(
             INSERT_REVIEW,
             {
@@ -748,8 +760,8 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
             return Decided(False, False, "known")
         changed = kept.write_reviews(connection, record.repo, record.number, now)
         dispatch = "not_clean"
-        if run == 1 and blockers == 0:
-            dispatch = flow.on_record(connection, record.repo, record.number, record.head, switches=switches, now=now)
+        if planned is not None:
+            dispatch = flow.record_planned(connection, planned, switches=switches, now=now)
     return Decided(True, changed, dispatch)
 
 

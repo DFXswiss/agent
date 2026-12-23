@@ -137,15 +137,18 @@ A record has two halves.
 - The review facts come from the records: the record of a review writes its row of `hub.core_review` (no comment, the pull request's author) and the review columns of `hub.core_pull` with their change rows, in the transaction that stores it; the reader parses no review comment into them any more.
   Rows of comments parsed before keep counting.
 - The light checks of a head start when the hub stored the Review 1 record of that head without a merge blocker: the hub's flow plans the dispatch as it plans every other step ([hub orchestration](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)).
+  It plans it with the planner's own conditions, on the assessment of the head before the record: nothing while the assessment holds the pull request or its light checks are not required.
   It records the dispatch as its intent in the same transaction; the job that carries out the flow's intents sends it, and no request waits for GitHub.
   The workflow that listens for the comment ends with the comments, repository by repository.
   The rule itself does not change: no check with a runner before Review 1 of the current head.
-- The stored decision of the pull request is recomputed by the job that recomputes it today, in its next pass; the transaction of the record queues it and assesses nothing itself.
-  The record's row of `hub.core_review` moves the pull request's time of change (`hub.core_pull.changed_at`), so the stored decision is older than its pull request, the mark the job's pass already follows for every other change.
+- The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
+  Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor and the hub's flow, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
+  Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader builds them again; until then the decision names the missing facts.
 - The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
 - The claim that reserves the one review comment of a head becomes the uniqueness of the record row, for every pull request whose records the hub stores; elsewhere the claim stays.
 - The switch `records_decide` is one line for the hub, like every switch, and acts per repository: only on a repository whose Ready, CI and merge the hub decides, a listed one marked `hub.core_repo.coordinated` (an entry of `core_repos.json`), the scope of the hub's flow and of the stored decision.
   A repository the hub reads only for the overview keeps deciding by its comments, also with the switch on.
+  The switch is never turned on before the registration of review records is merged: the reader stops parsing review comments and the claim of the one review comment stops, so without records no review would count.
 
 ### What stays on GitHub
 
@@ -344,7 +347,7 @@ The limit and its measurement are those of [every hub API call answers within 10
   No read counts, sorts without an index or joins more than the rows of one page.
 - Every count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues.
 - Every write is one transaction with a fixed number of statements: the findings of a record and the to-dos they open are each one statement with several rows, bounded by the limits above.
-- No call makes a GitHub request: the link line, the dispatch of checks and the recomputed decision are jobs queued in the transaction.
+- No call makes a GitHub request: the link line and the dispatch of checks are jobs queued in the transaction, and the decision is recomputed by the next cycle of its job.
 - No call opens a sealed text: the hub cannot, and the browser does it after the answer.
 - Each new call and each changed one gets its row in the [hub call inventory](hub-call-inventory.md) with its statements and its measured time at the volume workgroup, before its switch is turned on.
 

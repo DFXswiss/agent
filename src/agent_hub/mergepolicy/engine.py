@@ -8,7 +8,10 @@
 - `assess`: the executor's job (never a request) reads, in one statement by the request's key, the request's origin,
   the pull request as the hub's reader keeps it (`hub.core_pull`, `hub.core_repo`) and the kept facts of its head
   (`hub.core_pull_facts`) with the inputs of `agent_hub.mergepolicy.inputs`; it takes the facts only while they are
-  fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`).
+  fresh (`agent_hub.automerge.hubfacts.fresh`) and assesses exactly the pinned head (`assess.assess`). While the
+  switch `records_decide` is on, Review 1 and Review 2 come from the pull request's review columns, which only review
+  records set then (`agent_hub.automerge.review_columns`); the request's pull request is always one of a listed
+  coordinated repository (`_ROW`), the switch's scope.
 - The request passes only when the assessment names the pinned head and its verdict is `merge`, or `person` for a
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,
   which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
@@ -36,10 +39,10 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
-from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
@@ -88,14 +91,16 @@ VERSION = _version()
 
 _ROW = (
     "SELECT m.origin, r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure,"
-    " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number"
-    " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
+    " f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number, "
+    + review_columns.COLUMNS
+    + " FROM hub.merge_request m JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = r.id AND f.number = p.number"
     " WHERE m.id = %s"
 )
-"""The request, its pull request and the kept facts of its head, by the request's key (module docstring)."""
+"""The request, its pull request and the kept facts of its head, by the request's key (module docstring); its last
+columns the review columns of the pull request (`review_columns.COLUMNS`, switch `records_decide`)."""
 
 
 def _policy() -> approval.Policy | None:
@@ -118,8 +123,10 @@ def passes(found: contract.Assessment, request: Pinned, origin: str) -> bool:
     return found.verdict == "merge" or (found.verdict == "person" and origin == PERSON)
 
 
-def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime) -> tuple[Inputs, str]:
-    """The assessment's inputs of the read row and the request's origin."""
+def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime, *, records: bool = False) -> tuple[Inputs, str]:
+    """The assessment's inputs of the read row and the request's origin; with `records` (the switch `records_decide`)
+    Review 1 and Review 2 come from the review columns of the row's last `review_columns.COUNT` columns, not from the
+    comments the kept facts were built from (`review_columns.reviews_of`)."""
     origin, default, head_ref, pull_head, built_head, facts, checks_read = row[:7]
     reads = (pull_head, built_head, facts, *row[7:14])
     fresh = hubfacts.fresh(reads, now)
@@ -128,6 +135,8 @@ def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime) -> tuple[Inp
     if fresh:
         kept = hubfacts.Kept(cast(UUID, row[14]), int(row[15]), str(pull_head), dict(facts), bool(checks_read))
         found = hubfacts.facts_of(kept, conditions)
+        if records:
+            found = review_columns.reviews_of(found, row[16 : 16 + review_columns.COUNT])
     unread = None if fresh else (str(row[7]) if row[7] is not None else "not_read_yet")
     kept_inputs = facts.get(KEY) if fresh and isinstance(facts, dict) else None
     config = kept_inputs.get("config") if isinstance(kept_inputs, dict) else None
@@ -161,11 +170,14 @@ class HubAssessor:
         *,
         criteria_on_hub: bool = False,
         criteria: Criteria = no_kept_criteria,
+        records: bool = False,
     ) -> None:
         self.pool = pool
         self.clock = clock
         self.criteria_on_hub = criteria_on_hub
         self.criteria = criteria
+        self.records = records
+        """The switch `records_decide`: Review 1 and Review 2 from the review columns (`inputs_of`)."""
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return VERSION
@@ -180,7 +192,7 @@ class HubAssessor:
             refused = None if row is None else self.criteria(connection, request)
         if row is None:
             return Assessment(False, "", VERSION, None, ("pull_unknown",))
-        inputs, origin = inputs_of(tuple(row), request, self.clock())
+        inputs, origin = inputs_of(tuple(row), request, self.clock(), records=self.records)
         found = assess(inputs)
         unread = found.verdict == "unknown" and found.first_failing == "facts"
         if unread and refused in (None, UNREAD):
@@ -211,6 +223,7 @@ def install(context: Any) -> bool:
         context.clock,
         criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB),
         criteria=criteria,
+        records=features.enabled(RECORDS_DECIDE),
     )
     policy.configure(assessor=assessor, writer_=policy.writer())
     return True

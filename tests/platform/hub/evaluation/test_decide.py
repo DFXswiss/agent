@@ -22,7 +22,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.evaluation.jobs import JOBS
-from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import KEY, config_subset
@@ -152,6 +152,28 @@ def test_the_decision_is_the_executors_own_assessment_with_every_blocker() -> No
     assert (blocked.verdict, blocked.blockers) == (expected.verdict, engine.failing(expected))
 
 
+NO_RECORD = (None, None, None, None, "dev-one", None)
+"""The review columns of `decide._ROW` (from `decide.REVIEWS` on) without a review record."""
+RECORDED = ("no_defect", True, "no_defect", True, "dev-one", None)
+"""The review columns of a clean Review 1 and Review 2 record of the head."""
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_with_records_the_stored_verdict_follows_the_record_not_the_comment(records: bool) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): on, the stored decision
+    takes Review 1 and Review 2 from the pull request's review columns, which only review records set; a comment the
+    kept facts were built from counts for nothing. Off, the comments decide and the columns are not read."""
+    commented = (*row(stored(feature_facts(APP, change_class="tests"))), *NO_RECORD)
+    unread = stored(feature_facts(APP, change_class="tests", review1="missing", review2="missing"))
+    recorded = (*row(unread), *RECORDED)
+    by_comment = decide.decision_of(commented, APP.name, "develop", NOW, records=records)
+    by_record = decide.decision_of(recorded, APP.name, "develop", NOW, records=records)
+    merged = decide.Decision("merge", HEAD, ())
+    assert (by_comment == merged, by_record == merged) == (not records, records)
+    assert (by_record if not records else by_comment).blockers  # what does not count names why
+    assert len(decide._ROW.split(" FROM ")[0].split(",")) == decide.REVIEWS + 6
+
+
 @pytest.mark.parametrize(
     "found",
     [
@@ -237,6 +259,19 @@ def test_a_pass_writes_one_decision_per_open_pull_request_by_its_key_and_ends_th
     assert gated.written()[0][5:7] == ("blocked", [engine.CRITERIA])
 
 
+@pytest.mark.parametrize("records", [False, True])
+def test_a_pass_stores_the_verdict_of_the_record_with_the_switch_on(records: bool) -> None:
+    """The job's next cycle stores the verdict the record decides (switch `records_decide`): a comment without a record
+    no longer merges, a record without a comment does; off, as before."""
+    switches = (E93_AGENT_DB_AUTHORITY, MERGE_EXECUTOR, MERGE_CRITERIA_HUB, *((RECORDS_DECIDE,) if records else ()))
+    commented = (*row(stored(feature_facts(APP, change_class="tests"))), *NO_RECORD)
+    unread = stored(feature_facts(APP, change_class="tests", review1="missing", review2="missing"))
+    pool = FakePool([(REPO_ID, 42), (REPO_ID, 43)], {42: commented, 43: (*row(unread), *RECORDED)})
+    decide.sweep(context(pool, *switches))
+    verdicts = [params[5] for params in pool.written()]
+    assert (verdicts[0] == "merge", verdicts[1] == "merge") == (not records, records)
+
+
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(decide, "BATCH", 2)
     pool = FakePool([(REPO_ID, 42), (REPO_ID, 43)], {})
@@ -247,7 +282,7 @@ def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_one_failing_pull_request_never_stops_the_pass(monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken(connection: Any, repo_id: UUID, number: int, now: Any, hub_gates: Any) -> str:
+    def broken(connection: Any, repo_id: UUID, number: int, now: Any, hub_gates: Any, *, records: bool) -> str:
         raise RuntimeError("lost connection")
 
     monkeypatch.setattr(decide, "decide_one", broken)

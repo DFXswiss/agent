@@ -33,14 +33,15 @@ their GitHub writes through that organization's writer; otherwise in the mode `s
 
 While the switch `records_decide` is on, the passes take Review 1 and Review 2 from the review columns the review
 records set (`facts.FactsAssessor.records`), and the transaction that stores a Review 1 record without a merge blocker
-plans the dispatch of the head's light checks at once (`on_record`, called by
-`agent_hub.records.store.decide_review`).
+plans the dispatch of the head's light checks at once, as the planner's own transitions would (`plan_record` and
+`record_planned`, called by `agent_hub.records.store.decide_review`).
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -132,31 +133,64 @@ def decide(
     return outcome, len(added), writes
 
 
-def on_record(connection: Any, repo_id: UUID, number: int, head_sha: str, *, switches: Any, now: Any) -> str:
-    """The light checks of `head_sha` start on its stored Review 1 record without a merge blocker (switch
-    `records_decide`, docs/platform/pull-request-records.md, "What follows a record instead of a comment"): in the
-    transaction that stores the record, the flow plans their dispatch as it plans every other step
-    (`plan.record_dispatch`) and records it as its intent - in the mode `live` while `hub_pr_live` is on and the pull
-    request's organization has a writer, which the job `prflow.live` carries out, else `shadow` -, once per key, so
-    the next pass finds it recorded. Two statements (`store.read_pull`, `store.record_new`); nothing waits for
-    GitHub. Its outcome: `off` while `hub_pr_orchestration` is off (the workflow that listens for the comment still
-    starts the checks), `gone`, `unchained`, `none` (nothing to dispatch: `plan.record_dispatch`), `recorded` or
-    `known` (recorded before)."""
+@dataclass(frozen=True)
+class RecordPlan:
+    """What `plan_record` planned for a Review 1 record: the outcome without a dispatch, or the pull request and the
+    intent `record_planned` records."""
+
+    outcome: str
+    pull: store.Pull | None = None
+    intent: plan.Intent | None = None
+
+
+def plan_record(connection: Any, repo_id: UUID, number: int, head_sha: str, *, switches: Any, now: Any) -> RecordPlan:
+    """The dispatch of the light checks of `head_sha` that its Review 1 record without a merge blocker starts (switch
+    `records_decide`, docs/platform/pull-request-records.md, "What follows a record instead of a comment"), planned as
+    the flow plans every other step: the pull request (`store.read_pull`) and the assessment of its head
+    (`facts.FactsAssessor` with the review columns, one statement; a failing one is none) go to the planner's own
+    transitions (`plan.record_dispatch`), so nothing is dispatched while the assessment holds the pull request, while
+    its light checks are not `missing` (for example `not_required`) or without an assessment of the head. Read before
+    the record's review row is written: that row moves the pull request's `changed_at` and so makes the kept facts of
+    the head stale until the reader builds them again. Outcome without an intent: `off` while `hub_pr_orchestration`
+    is off (the workflow that listens for the comment still starts the checks), `gone`, `unchained` or `none`."""
     if not switches.enabled(HUB_PR_ORCHESTRATION):
-        return "off"
+        return RecordPlan("off")
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
-        return "gone"
+        return RecordPlan("gone")
     chain = _chain(chains(), pull)
     if chain is None:
-        return "unchained"
-    intent = plan.record_dispatch(pull.view, chain, head_sha, light_seen=pull.light_seen)
-    if intent is None:
-        return "none"
+        return RecordPlan("unchained")
+    try:
+        # a savepoint: a statement of the assessor that fails rolls back to here, as in `decide`
+        with connection.transaction():
+            assessment = FactsAssessor(records=True).assess(connection, pull)
+    except Exception:  # an assessor's failure is no assessment: no dispatch, the passes plan it later
+        LOG.exception("prflow record assessor repo=%s number=%d failed", repo_id, number)
+        assessment = None
+    intent = plan.record_dispatch(pull.view, chain, head_sha, assessment, now=now, light_seen=pull.light_seen)
+    return RecordPlan("none", pull, intent)
+
+
+def record_planned(connection: Any, planned: RecordPlan, *, switches: Any, now: Any) -> str:
+    """Record the intent of `planned` (`plan_record`) - in the mode `live` while `hub_pr_live` is on and the pull
+    request's organization has a writer, which the job `prflow.live` carries out, else `shadow` -, once per key, so
+    the next pass finds it recorded (`store.record_new`, one statement; nothing waits for GitHub). Its outcome: that of
+    `planned` without an intent, `recorded` or `known` (recorded before)."""
+    if planned.intent is None or planned.pull is None:
+        return planned.outcome
     writer = live.WRITER[0]
-    writing = switches.enabled(HUB_PR_LIVE) and writer.available() and writer.writer_of(pull.org_id) is not None
-    added = store.record_new(connection, pull, (intent,), now, store.LIVE if writing else store.SHADOW)
+    org = planned.pull.org_id
+    writing = switches.enabled(HUB_PR_LIVE) and writer.available() and writer.writer_of(org) is not None
+    added = store.record_new(connection, planned.pull, (planned.intent,), now, store.LIVE if writing else store.SHADOW)
     return "recorded" if added else "known"
+
+
+def on_record(connection: Any, repo_id: UUID, number: int, head_sha: str, *, switches: Any, now: Any) -> str:
+    """`plan_record` and `record_planned` in one step, for a caller whose facts of the head are as they were before
+    the record."""
+    planned = plan_record(connection, repo_id, number, head_sha, switches=switches, now=now)
+    return record_planned(connection, planned, switches=switches, now=now)
 
 
 def sweep(context: Any) -> dict[str, int]:

@@ -393,13 +393,17 @@ core repository (`hub.core_repo.coordinated`, an entry of `core_repos.json`), th
 comments. On, the review facts of such a pull request (the rows of `hub.core_review` and the review columns of
 `hub.core_pull`) come from review records only: the reader parses no review comment into them
 (`agent_hub.pulls.store.Context.records_decide`), and the transaction that stores a review record writes them
-(`agent_hub.records.store.decide_review`), which marks the stored decision as older than the pull request so the job
-`evaluation.decide` computes it again in its next pass, and, for a Review 1 without a merge blocker, records the
-dispatch of the head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.on_record`, while
-`hub_pr_orchestration` is on), whose passes then read the reviews of the review columns (`prflow.facts`). The claim of
-the one review comment of a head (ADR-1145) is not written for a pull request of such a repository: the uniqueness of
-the review record takes its place (`agent_hub.operations.reviews.claim`). The workflow that listens for the comment
-stays. Off, every path is as before: the comments decide."""
+(`agent_hub.records.store.decide_review`) and, for a Review 1 without a merge blocker, records the dispatch of the
+head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.on_record`, while `hub_pr_orchestration` is
+on). Every assessment by the kept facts takes Review 1 and Review 2 from the review columns, not from the comments the
+facts were built from (`agent_hub.automerge.review_columns`): the flow's passes (`prflow.facts`), the stored decision
+(`evaluation.decide`, recomputed by the job's next cycle, which assesses every open pull request of such a repository
+anyway) and the merge executor's assessor (`mergepolicy.engine`). The claim of the one review comment of a head
+(ADR-1145) is not written for a pull request of such a repository: the uniqueness of the review record takes its place
+(`agent_hub.operations.reviews.claim`). The workflow that listens for the comment stays. Never turn it on before the
+registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no
+record is written, while the reader already stops parsing review comments and the claim stops, so no review would
+count. Off, every path is as before: the comments decide."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

@@ -2,16 +2,17 @@
 comment" and "Order of the work", step "The record decides"; switch `records_decide`): a review record stored through
 `agent_hub.records.store` decides - in the transaction that stores it, `store.decide_review` writes its row of
 `hub.core_review`, the review columns and the derived ones of `hub.core_pull` with their change rows
-(`agent_hub.pulls.records`), marks the stored decision as older than the pull request, so the job `evaluation.decide`
-computes it again in its next pass, and records the dispatch of the light checks of a clean Review 1 as the flow's
-intent (`agent_hub.prflow.jobs.on_record`); the reader sets nothing from a parsed review comment then
-(`agent_hub.pulls.store.write_pull`). Only in a listed coordinated repository; switch off, everything is as before:
-the record decides nothing and the comment decides. Every statement reads by a key or one index range (ADR-1191)."""
+(`agent_hub.pulls.records`) and records the dispatch of the light checks of a clean Review 1 as the flow's intent
+(`agent_hub.prflow.jobs.on_record`); the job `evaluation.decide` decides again in its next cycle, which assesses every
+open pull request anyway, by the review columns while the switch is on; the reader sets nothing from a parsed review
+comment then (`agent_hub.pulls.store.write_pull`). Only in a listed coordinated repository; switch off, everything is
+as before: the record decides nothing and the comment decides. Every statement reads by a key or one index range
+(ADR-1191)."""
 
 from __future__ import annotations
 
 import json
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -20,6 +21,7 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide as evaluation
 from agent_hub.prflow import jobs as flow
 from agent_hub.prflow import live, plan
@@ -32,12 +34,14 @@ from agent_hub.records import store
 from agent_hub.records.store import Finding, NewRecord
 from tests.platform.fixtures.a38_review_comments import generate as comments
 from tests.platform.hub.conftest import uuid7
+from tests.platform.hub.mergepolicy.corpus import REPOS, feature_facts
 from tests.platform.hub.records.test_store import HEAD, NOW, NUMBER, OTHER, Explaining, Scene, make_scene, review
 
 ON = features.Switches("local", frozenset({features.RECORDS_DECIDE}))
 OFF = features.Switches("local", frozenset())
 FLOW = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
 NAME = "dfxswiss/agent"
+APP = REPOS[1]
 
 
 @pytest.fixture
@@ -220,12 +224,13 @@ def test_a_pull_request_or_repository_the_hub_does_not_keep_changes_nothing(
 # ------------------------------------------------------------------------------------------ the stored decision
 
 
-def test_the_record_queues_the_decision_for_the_job_and_assesses_nothing_itself(
+def test_the_record_assesses_nothing_and_the_jobs_next_cycle_decides_again(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
-    """The record's transaction runs no assessment: its review row moves the pull request's `changed_at` past the
-    stored decision's `source_changed_at`, the mark of a decision older than its pull request, and the job's step for
-    the pull request (`evaluation.decide.decide_one`, run by every pass) computes it again from the new facts."""
+    """The record's transaction neither assesses nor queues the stored decision: the job `evaluation.decide` assesses
+    every open pull request of a coordinated repository in every cycle, so its next step for the pull request
+    (`decide_one`) decides again, from the review columns (`records`). The record's review row moves the pull request's
+    `changed_at`, as a parsed comment does; that only makes the kept facts of the head stale until they are rebuilt."""
 
     def stored_decision() -> tuple[Any, ...]:
         row = writer.execute(
@@ -244,22 +249,37 @@ def test_the_record_queues_the_decision_for_the_job_and_assesses_nothing_itself(
     decide(writer, review(scene), ON, now=later)
     after = stored_decision()
     assert (after[0], after[1]) == (assessed, source)  # nothing assessed in the record's transaction
-    assert after[2] == later > source  # the decision is older than its pull request: the next pass takes it
+    assert after[2] == later > source  # the review row moved the pull request's time of change
     with writer.transaction():
-        evaluation.decide_one(writer, scene.repo, NUMBER, later)
+        evaluation.decide_one(writer, scene.repo, NUMBER, later, records=True)
     assert stored_decision()[1:] == (later, later)
 
 
 # ------------------------------------------------------------------------------------------------- the dispatch
 
 
-def facts_of(owner: psycopg.Connection[Any], scene: Scene, *, fork: bool = False) -> None:
-    """The reader's facts of the head: the flow dispatches only to a head it knows is no fork's."""
+def kept_facts(**changes: Any) -> str:
+    """The reader's kept facts of the head as `hub.core_pull_facts.facts` holds them: no review comment and no light
+    check run of the head yet (`light_missing`), with `changes`."""
+    facts = feature_facts(APP, review1="missing", review2="missing", checks="pending", light_missing=True)
+    facts = replace(facts, **changes)
+    data = asdict(facts)
+    for name in ("head_key", "facts_key", "head_sha", "named_checks"):
+        data.pop(name)
+    data["head_at"] = format_time(facts.head_at)
+    data["merge_methods"] = list(facts.merge_methods or ())
+    return json.dumps(data)
+
+
+def facts_of(owner: psycopg.Connection[Any], scene: Scene, **changes: Any) -> None:
+    """The reader's fresh facts of the head, built now (the flow's assessment reads them on the database's clock): the
+    flow dispatches only to a head it knows is no fork's, and only as its planner would."""
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, %s)",
-        (scene.repo, NUMBER, scene.org, HEAD, json.dumps({"fork": fork}), NOW, NOW),
+        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, now(), now())",
+        (scene.repo, NUMBER, scene.org, HEAD, kept_facts(**changes)),
     )
+    owner.execute("UPDATE hub.core_repo SET reader = 'ok' WHERE id = %s", (scene.repo,))  # the reader reads it
 
 
 def recorded(writer: psycopg.Connection[Any], scene: Scene) -> list[tuple[str, str, str, str]]:
@@ -339,10 +359,38 @@ def test_no_dispatch_without_the_flow_its_chain_its_pull_request_or_a_known_head
     assert on_record() == "none"  # no facts of the head: a fork's head is never dispatched to, an unknown one neither
     facts_of(owner, scene, fork=True)
     assert on_record() == "none"
-    owner.execute("UPDATE hub.core_pull_facts SET facts = '{\"fork\": false}' WHERE repo_id = %s", (scene.repo,))
+    owner.execute("UPDATE hub.core_pull_facts SET facts = %s WHERE repo_id = %s", (kept_facts(), scene.repo))
     assert on_record(head=OTHER) == "none"  # the record names a head the pull request has left
     monkeypatch.setattr(flow, "chains", lambda entries=None: {})
     assert on_record() == "unchained"
+    assert recorded(writer, scene) == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"draft_hold": "held"},  # the assessment holds the pull request
+        {"checks": "success", "light_missing": False},  # the light checks passed already
+        {"built_head": "stale"},  # no fresh facts of the head: no assessment, the planner plans nothing
+    ],
+)
+def test_no_dispatch_where_the_planners_transitions_plan_none(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    scene: Scene,
+    chained: None,
+    changes: dict[str, Any],
+) -> None:
+    """The record dispatches only as the planner's own transitions would (`plan.record_dispatch`), on the assessment of
+    the head before the record's review row: never while it holds the pull request, once its light checks are no
+    longer `missing`, or without fresh facts of the head."""
+    if changes.get("built_head") == "stale":
+        facts_of(owner, scene)
+        owner.execute("UPDATE hub.core_pull_facts SET head_sha = %s WHERE repo_id = %s", (OTHER, scene.repo))
+    else:
+        facts_of(owner, scene, **changes)
+    _stored, decided = decide(writer, review(scene), FLOW)
+    assert (decided.written, decided.dispatch) == (True, "none")
     assert recorded(writer, scene) == []
 
 

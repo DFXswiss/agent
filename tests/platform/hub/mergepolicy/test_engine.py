@@ -19,7 +19,7 @@ import pytest
 
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
-from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy.constraints import KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY, config_subset
@@ -261,6 +261,37 @@ def test_inputs_of_names_why_facts_are_missing() -> None:
     assert (inputs.facts, inputs.unread, inputs.config, origin) == (None, "not_read_yet", None, "api")
     failed, _origin = engine.inputs_of(row(stored(feature_facts(APP)), failure="moved"), request(), NOW)
     assert failed.unread == "moved"
+
+
+NO_RECORD = (None, None, None, None, "dev-one", None)
+"""The review columns of a pull request without a review record (`review_columns.COLUMNS`)."""
+RECORDED = ("no_defect", True, "no_defect", True, "dev-one", None)
+"""The review columns of a clean Review 1 and Review 2 record of the head."""
+
+
+@pytest.mark.parametrize("records", [False, True])
+def test_with_records_the_executor_takes_the_reviews_of_the_review_columns(records: bool) -> None:
+    """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): on, Review 1 and Review 2
+    are those of the pull request's review columns, which only review records set, never those the kept facts carry
+    from the comments; off, the comments decide as before and the columns are not read."""
+
+    def assessed(facts: Any, columns: tuple[Any, ...]) -> policy.Assessment:
+        found = (*row(stored(facts)), *columns)
+        hub = engine.HubAssessor(FakePool(found), lambda: NOW, criteria_on_hub=True, criteria=held, records=records)
+        return hub.assess(request())
+
+    commented = feature_facts(APP, change_class="none")  # the facts were built from clean review comments
+    uncommented = feature_facts(APP, change_class="none", review1="missing", review2="missing")
+    assert assessed(commented, NO_RECORD).passes is not records  # on: a comment without a record counts for nothing
+    assert assessed(uncommented, RECORDED).passes is records  # on: the record decides without a comment
+
+
+def test_install_takes_the_switch_records_decide() -> None:
+    assert engine.install(context(MERGE_EXECUTOR)) is True
+    assert cast(engine.HubAssessor, policy.current()).records is False
+    assert engine.install(context(MERGE_EXECUTOR, RECORDS_DECIDE)) is True
+    assert cast(engine.HubAssessor, policy.current()).records is True
+    engine.uninstall()
 
 
 def context(*features: str) -> Any:
