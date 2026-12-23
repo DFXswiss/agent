@@ -483,13 +483,43 @@ def run(context: Any) -> int:
 # --- the read ---
 
 
-def answer(connection: Connection, topic: UUID) -> dict[str, Any] | None:
+def reads_every_workgroup(connection: Connection, user: UUID, org: UUID) -> bool:
+    """Whether `user` reads every workgroup of `org` (`rights.readable_wgs`: the own access, else the support release):
+    only then the move's figures tell of no task the user cannot read (`answer`). Bounded by the organization's
+    workgroups, never by its tasks."""
+    found = [row[0] for row in connection.execute("SELECT id FROM hub.wg WHERE org_id = %s", (org,)).fetchall()]
+    return len(rights.readable_wgs(connection, user, found)) == len(found)
+
+
+def answer(connection: Connection, topic: UUID, *, figures: bool) -> dict[str, Any] | None:
     """The move of `topic` as `GET /v1/orgs/{org}/topics/{topic}/workflow/move` answers it, None when the topic never
-    had one: the state, when it was requested and ended, how often a step failed in a row, why it failed, the tasks it
-    moved (`moved`, of this generation) and the topic's tasks still to move (`pending`, counted through the index
-    `task_topic_status` up to `PENDING_MAX`; `pending_more`: more are left). A topic's tasks are counted whatever
-    workgroup holds them: a number, never a task (an organization's configuration is its members' to read, invariant
-    2)."""
+    had one: the state, when it was requested and ended, how often a step failed in a row and why it failed - the
+    organization's configuration, its members' to read -, and with `figures` the tasks it moved (`moved`, of this
+    generation) and the topic's tasks still to move (`pending`, counted through the index `task_topic_status` up to
+    `PENDING_MAX`; `pending_more`: more are left).
+
+    The figures count the topic's tasks in every workgroup, so they are given only to a caller who reads every
+    workgroup of the organization (`reads_every_workgroup`); every other member gets them null - invariant 2 (ADR-906
+    section 12): no count tells of a task a person cannot read. Counting only the tasks of the workgroups a caller reads
+    would walk the index entries of every other workgroup's tasks of the topic, which grows with the topic."""
+    if not figures:
+        state_only = connection.execute(
+            "SELECT state, requested_at, finished_at, attempts, reason FROM hub.topic_move WHERE topic_id = %s",
+            (topic,),
+        ).fetchone()
+        if state_only is None:
+            return None
+        current, requested, finished, attempts, reason = state_only
+        return {
+            "state": current,
+            "requested_at": format_time(requested),
+            "finished_at": None if finished is None else format_time(finished),
+            "attempts": attempts,
+            "reason": reason,
+            "moved": None,
+            "pending": None,
+            "pending_more": None,
+        }
     found = connection.execute(
         "SELECT m.state, m.requested_at, m.finished_at, m.attempts, m.reason, m.moved,"
         " (SELECT count(*) FROM ("
@@ -518,11 +548,12 @@ def answer(connection: Connection, topic: UUID) -> dict[str, Any] | None:
 
 def read(connection: Connection, user: UUID, org: UUID, topic: UUID) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/topics/{topic}/workflow/move` for a member of the organization (`404 not_found` for an
-    unknown topic)."""
+    unknown topic); the figures only for a reader of every workgroup (`answer`)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    return {"topic_id": str(topic), "move": answer(connection, topic)}
+    figures = reads_every_workgroup(connection, user, org)
+    return {"topic_id": str(topic), "move": answer(connection, topic, figures=figures)}
 
 
 # --- the retry ---
@@ -577,4 +608,5 @@ def retry(connection: Connection, user: UUID, org: UUID, topic: UUID, *, now: da
             detail={"reason": done[0], "generation": done[1]},
         ),
     )
-    return {"topic_id": str(topic), "move": answer(connection, topic)}
+    figures = reads_every_workgroup(connection, user, org)
+    return {"topic_id": str(topic), "move": answer(connection, topic, figures=figures)}

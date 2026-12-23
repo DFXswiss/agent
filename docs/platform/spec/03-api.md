@@ -2084,7 +2084,7 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/workflow/move`
   - Right: org:member
   - Body / response: → `{topic_id, move}`: `move {state, requested_at, finished_at|null, attempts, reason|null, moved, pending, pending_more}|null`, the move of the topic's tasks a change of its workflow or an archive left to the job (below; `null` when the topic never had one, `404` for an unknown topic).
-    `running`, `done`, or `failed` with `reason` `attempts_exhausted`; `moved` the tasks the job moved since it was last taken up, `pending` the tasks of the topic still to move counted up to 100, `pending_more` true when more are left - numbers, never a task; a plain read that takes no lock, so it never waits for a step of the job
+    `running`, `done`, or `failed` with `reason` `attempts_exhausted`; `moved` the tasks the job moved since it was last taken up, `pending` the tasks of the topic still to move counted up to 100, `pending_more` true when more are left - numbers, never a task, and only for a caller who reads every workgroup of the organization: for every other member the three are null (ADR-906 §12 invariant 2, no count tells of a task a person cannot read); a plain read that takes no lock, so it never waits for a step of the job
 - Endpoint: `POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry`
   - Right: org:admin
   - Body / response: `{}` → `{topic_id, move}`: a `failed` move taken up again for the job under a new generation and the admin who retries (audit `topic.move_retry`); a running or done move is `409 conflict` with `detail.reason` `move_not_failed`, a topic that never had a move `404`

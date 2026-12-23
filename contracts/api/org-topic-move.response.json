@@ -71,19 +71,40 @@
           "description": "why the move ended failed: attempts_exhausted, the job's step failed five times in a row; null unless failed"
         },
         "moved": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "the tasks the job moved since the move was last taken up again (a retry, or a change after it ended)"
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the tasks the job moved since the move was last taken up again (a retry, or a change after it ended); null, with pending and pending_more, for a caller who does not read every workgroup of the organization (invariant 2: no count tells of a task a person cannot read)"
         },
         "pending": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100,
-          "description": "the tasks of the topic still to move, in every workgroup, counted up to 100: a number, never a task"
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the tasks of the topic still to move, in every workgroup, counted up to 100: a number, never a task; null for a caller who does not read every workgroup of the organization"
         },
         "pending_more": {
-          "type": "boolean",
-          "description": "more than 100 tasks of the topic are still to move (pending is 100 then)"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "more than 100 tasks of the topic are still to move (pending is 100 then); null for a caller who does not read every workgroup of the organization"
         }
       },
       "required": [

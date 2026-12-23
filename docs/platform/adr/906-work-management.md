@@ -341,9 +341,14 @@ the contract changes `contracts/changes/WM-02.md`).
      `task_workflow_status` keeps every other write valid; the property test checks it after every operation.
      The task's category never changes, its moves and its board column start from its final status as before, and the
      topic's read says that the move runs (`move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`); the move's own
-     read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `org:member`) answers its state, the tasks moved and the
-     tasks still to move (numbers, never a task; counted up to 100, `pending_more` beyond, because every task counted
-     is one index entry and one row; a plain read without a lock, which never waits for the job).
+     read (`GET /v1/orgs/{org}/topics/{topic}/workflow/move`, `org:member`) answers its state, its times, its failed
+     steps in a row and its reason to every member - the organization's configuration - and the tasks moved and still
+     to move (counted up to 100, `pending_more` beyond, because every task counted is one index entry and one row) only
+     to a caller who reads every workgroup of the organization; every other member gets the three null (invariant 2:
+     no count tells of a task a person cannot read; counting only the workgroups a caller reads would walk every other
+     workgroup's entries and grow with the topic).
+     It is a plain read without a lock, which never waits for the job; `move_state` of the topic's read carries no
+     figure.
      A step of the job commits without waiting for the disk flush (`synchronous_commit` off for that one transaction,
      ADR-1191 section 4): a crash within the log writer's span forgets the last steps whole, and the job does them
      again.
