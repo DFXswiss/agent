@@ -185,16 +185,18 @@ describe('readPull', () => {
 describe('readRecords and readFindings', () => {
   it('pages the records of the contract fixtures with before and next (#2293)', async () => {
     const t = await taskWorld();
-    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}/records`, (_body, target) =>
+    // the records of the fixtures name the pull request 2293
+    const RECORDS_REF = { ...FIXTURE_REF, number: 2293 };
+    t.client.on(`GET ${pullPath(t.org, RECORDS_REF)}/records`, (_body, target) =>
       target.includes('before=') ? recordsBasic : recordsMore,
     );
-    const first = await readRecords(t.context, t.org, { ...FIXTURE_REF, number: 2293 }, null);
-    expect(t.client.calls[0]!.target).toBe(`${pullPath(t.org, { ...FIXTURE_REF, number: 2293 })}/records`);
+    const first = await readRecords(t.context, t.org, RECORDS_REF, null);
+    expect(t.client.calls[0]!.target).toBe(`${pullPath(t.org, RECORDS_REF)}/records`);
     expect(first.nextCursor).toBe(recordsMore.next);
     expect(first.rows.map((row) => row.text)).toEqual([null]);
-    const second = await readRecords(t.context, t.org, { ...FIXTURE_REF, number: 2293 }, first.nextCursor);
+    const second = await readRecords(t.context, t.org, RECORDS_REF, first.nextCursor);
     expect(t.client.calls[1]!.target).toBe(
-      `${pullPath(t.org, { ...FIXTURE_REF, number: 2293 })}/records?before=${encodeURIComponent(recordsMore.next)}`,
+      `${pullPath(t.org, RECORDS_REF)}/records?before=${encodeURIComponent(recordsMore.next)}`,
     );
     expect(second.rows.map((row) => row.record.kind)).toEqual(['review', 'notice']);
     expect(second.nextCursor).toBeNull();

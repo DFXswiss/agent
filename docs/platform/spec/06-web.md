@@ -2618,12 +2618,13 @@ The task list links here
   and the hub decides every right again.
   A refusal names its reason in words (`409 conflict` with `todo_state` or `todo_exists`, `413 quota_exceeded` with
   `open_todos_limit`).
-  Test IDs: `task.details.todos`, `todos` (`data-task`, `data-status`), `todos.loading`, `todos.failed`, `todos.retry`,
+  Test IDs: `task.details.todos` (`.info`), `todos` (`data-task`, `data-status`), `todos.loading`, `todos.failed`, `todos.retry`,
   `todos.summary` (`data-open`), `todos.list`, `todos.row` (`data-todo`, `data-state`, `data-left`), `todos.text`,
   `todos.sealed`, `todos.left`, `todos.origin`, `todos.origin.pull`, `todos.origin.number`, `todos.state`,
   `todos.done_by`, `todos.at`, `todos.actions`,
-  `todos.done`, `todos.drop`, `todos.all`, `todos.rest`, `todos.more`, `todos.add` (`.text`, `.submit`, `.error`),
-  `todos.no_write`, `todos.done.dialog`, `todos.done.pull`, `todos.drop.dialog`, `todos.drop.question`.
+  `todos.done`, `todos.drop`, `todos.all`, `todos.rest`, `todos.more` (`.failed`), `todos.add` (`.text`, `.submit`, `.error`),
+  `todos.no_write`, `todos.done.dialog`, `todos.done.text`, `todos.done.pull`, `todos.done.note`, `todos.drop.dialog`,
+  `todos.drop.question`.
 - **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
   created it, its person and who started its sessions - one row each with Name and Role, without a count of sessions
   per person (rule E-58: the hub sends none); the consumption per person is the tab "Costs".
@@ -3618,7 +3619,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The page does not move while it is read: while visible it reads the head's records again every 30 seconds, and a new record or head is offered as one line with "Show" (`records.fresh`).
   The volume gate keeps measuring both routes with the switches off; with them on, the routes of the records are measured with their rows of the hub call inventory before the switches are turned on.
 - Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.blockers`, `.blocker`, `.note`).
-- Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
+- Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`, `.summary.text`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
 - Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.task` (`data-task`), `records.task.link`.
 - Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.pages`, `.list`, `.none`, `.loading`, `.failed`, `.more`, `.limit`).
 - A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.

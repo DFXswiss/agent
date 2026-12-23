@@ -415,7 +415,12 @@ export function TodoList({
     setMore({ busy: true, code: null });
     try {
       const page = await readTaskTodos(app.tasks, org, wg, task, load.next);
-      setLoad({ kind: 'ready', rows: [...load.rows, ...page.rows], next: page.nextAfter, open: page.openTodos });
+      // on what stands now: a write that ended meanwhile keeps its answer
+      setLoad((current) =>
+        current.kind !== 'ready'
+          ? current
+          : { kind: 'ready', rows: [...current.rows, ...page.rows], next: page.nextAfter, open: page.openTodos },
+      );
       setMore({ busy: false, code: null });
     } catch (caught) {
       setMore({ busy: false, code: requestErrorCode(caught) });
