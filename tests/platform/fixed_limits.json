@@ -16,6 +16,7 @@
  },
  "constants": {
   "src/agent_hub/jobs/runner.py": {
+   "JOB_WORKERS_MAX": "rate",
    "OFFSET_MAX_SECONDS": "time"
   },
   "src/agent_hub/tasks/hub_outcomes.py": {

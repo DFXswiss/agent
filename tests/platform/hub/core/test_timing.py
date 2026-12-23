@@ -1013,6 +1013,66 @@ def test_a_request_gets_a_thread_while_every_job_thread_is_busy(
     assert [thread.name for thread in holding if thread.is_alive()] == []  # the stop ended the runner's threads
 
 
+def test_the_jobs_never_hold_every_connection_of_the_general_pool(
+    migrated_db: HubDatabase, figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inventory F-PR2196, ADR-1191 section 3: on a host of 8 cores `default_workers()` is 12, more than the
+    `GENERAL_POOL_MAX` connections of the served hub's general pool. With every job thread holding a connection of that
+    pool, a request still gets one within its normal time: the job runner never has more threads than it may hold
+    connections of the general pool (`agent_hub.jobs.runner.job_workers`). Before, 10 of the 12 passes held every
+    connection and the request waited for one until the pool's timeout."""
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    assert timing.default_workers() > pool_module.GENERAL_POOL_MAX
+    pool = open_pool(
+        parse_connection_string(migrated_db.writer_url), max_size=2, general_size=pool_module.GENERAL_POOL_MAX
+    )
+    release = threading.Event()
+    holding: list[int] = []
+    count = threading.Lock()
+
+    def hold(context: Any) -> None:
+        with context.pool.connection():
+            with count:
+                holding.append(1)
+            release.wait(30)
+
+    jobs = [Job(f"test.pool.n{number}", 3600.0, hold) for number in range(timing.default_workers())]
+    runner = JobRunner(jobs, SimpleNamespace(pool=pool))
+    request = timing.Owner("GET", TEMPLATE)
+
+    def borrow() -> int:
+        token = timing.CURRENT.set(request)
+        try:
+            with pool.connection(timeout=1.0) as connection:
+                row = connection.execute("SELECT 1").fetchone()
+        finally:
+            timing.CURRENT.reset(token)
+        assert row is not None
+        return int(row[0])
+
+    async def scenario() -> tuple[int, int]:
+        passes = [asyncio.create_task(runner.run_once(job)) for job in jobs]
+        try:
+            deadline = time.monotonic() + 10
+            while len(holding) < min(len(jobs), runner.workers) and time.monotonic() < deadline:
+                await asyncio.sleep(0.005)
+            await asyncio.sleep(0.05)  # no further pass takes a connection
+            held = len(holding)
+            return held, await asyncio.to_thread(borrow)
+        finally:
+            release.set()
+            await asyncio.gather(*passes)
+            await runner.stop()
+
+    try:
+        held, answered = asyncio.run(scenario())
+    finally:
+        pool.close()
+    assert held == runner.workers < pool_module.GENERAL_POOL_MAX
+    assert answered == 1
+    assert request.pool_wait_seconds < 1.0
+
+
 def test_a_slow_statement_writes_one_line(
     hub_pool: ConnectionPool[Any],
     figures: timing.Timings,

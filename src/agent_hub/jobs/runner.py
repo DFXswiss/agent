@@ -9,13 +9,14 @@ interval. `JobRunner.stop` ends the loops and waits for running jobs
 up to the grace period, so the process shuts down cleanly.
 
 **Threads of their own** (inventory F-PR2196, ADR-1191 section 3): every pass runs on the runner's own pool of
-`timing.default_workers()` threads (`agent-hub-job`), never on the event loop's default executor, whose threads serve
-the requests (`agent_hub.http.timing.TimedExecutor`). Measured before: while 35 passes of 5 ms or more began within
+`job_workers()` threads (`agent-hub-job`), never on the event loop's default executor, whose threads serve the
+requests (`agent_hub.http.timing.TimedExecutor`). Measured before: while 35 passes of 5 ms or more began within
 150 ms of each other, a request of 13 ms in the database waited 155.6 ms for a thread. The pass runs
 in a copy of the caller's context, as `asyncio.to_thread` runs it, so `timing.attributed` still names the job as the
-owner of its statements. The jobs still share the general pool of connections with the requests
-(`agent_hub.db.pool.GENERAL_POOL_MAX`); a pool of their own is a later decision on the figures of the wait for a
-connection.
+owner of its statements. The jobs share the general pool of connections with the requests
+(`agent_hub.db.pool.GENERAL_POOL_MAX`), so the runner has at most `JOB_WORKERS_MAX` threads, half of that pool: with
+one connection per pass the jobs never hold every connection, as the 12 threads of a host of 8 cores did. A pass that
+holds two connections at once can take more; the bound does not count that, and whether a job does it is not measured.
 
 **Start offset**: the first pass of each loop waits its `initial_delay_seconds` plus an offset of the job's own
 (`start_offsets`, by default `spread_offsets`: the jobs of one interval in even steps below `min(interval_seconds,
@@ -40,6 +41,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
+from agent_hub.db.pool import GENERAL_POOL_MAX
 from agent_hub.http import timing
 
 LOG = logging.getLogger("agent_hub.jobs")
@@ -47,6 +49,18 @@ STOP_GRACE_SECONDS = 10.0
 OFFSET_MAX_SECONDS = 5.0
 """The span of the start offsets of one interval (`spread_offsets`): the 27 jobs every 60 s start 185 ms apart."""
 THREAD_PREFIX = "agent-hub-job"
+JOB_WORKERS_MAX = GENERAL_POOL_MAX // 2
+"""The most threads of the job runner (`job_workers`): half of the general pool's connections, so that the passes,
+one connection each, never hold more than half of them and the other half stays for the requests and the threads of
+the process (ADR-1191 section 3)."""
+
+
+def job_workers() -> int:
+    """The threads of the job runner: as many as Python's default executor would have (`timing.default_workers`), at
+    most `JOB_WORKERS_MAX`."""
+    return max(1, min(timing.default_workers(), JOB_WORKERS_MAX))
+
+
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 
 
@@ -117,7 +131,7 @@ class JobRunner:
         self._context = context
         self._stop = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
-        self.workers = timing.default_workers() if workers is None else workers
+        self.workers = job_workers() if workers is None else workers
         self.offsets = dict(start_offsets(self.jobs))
         self._executor: ThreadPoolExecutor | None = None
 
