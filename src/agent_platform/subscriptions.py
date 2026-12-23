@@ -455,9 +455,10 @@ def _entry(
     meta: dict[str, Any],
     keys: dict[int, bytes],
     resigner: Resigner,
-    versions: dict[str, int] | None = None,
+    versions: dict[str, tuple[int, str]] | None = None,
 ) -> dict[str, Any] | None:
-    """One own record of `list`; `versions` receives the version of its verified header when it opened."""
+    """One own record of `list`; `versions` receives the version of its verified header and its signature (`sig`)
+    when it opened."""
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
@@ -470,7 +471,7 @@ def _entry(
         hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
         return {**entry, "status": "unverifiable", "code": error.code, **hint}
     if versions is not None:
-        versions[str(meta["id"])] = int(str(header["version"]))
+        versions[str(meta["id"])] = (int(str(header["version"])), str(answer["record"]["sig"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
     if isinstance(need, dict):
@@ -597,14 +598,14 @@ def overview(
     account: Account,
     named: bool = True,
     addresses: dict[str, object] | None = None,
-    versions: dict[str, int] | None = None,
+    versions: dict[str, tuple[int, str]] | None = None,
 ) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
     Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
     `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
-    each shared row (`_shared_groups`); `versions` the version of the verified header of every own record that opened
-    (`subaddresses.store` names it in each write)."""
+    each shared row (`_shared_groups`); `versions` the version of the verified header and the signature of every
+    own record that opened (`subaddresses.store` names both in each write)."""
     found, shared = listing(account)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote

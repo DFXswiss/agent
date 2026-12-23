@@ -16,7 +16,9 @@
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
 import { openCredential, verifyCredential } from '../crypto/credential';
+import type { Fields } from '../crypto/fields';
 import { parseJson } from '../encoding/json';
+import { isProgramSubscriptionBody } from '../credentials/records';
 import { isMailbox, openSubscription } from '../credentials/subscriptions';
 import { adminLog, orgAuthorKey, type OrgKey, orgKeys } from '../credentials/orgkeys';
 import { HubError } from '../net/signedFetch';
@@ -34,6 +36,7 @@ import {
   type OpenedAddress,
   type OpenedAddresses,
   PROGRAM_KIND,
+  recordSig,
   tokenAddress,
   writeAddresses,
 } from './addresses';
@@ -132,7 +135,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     try {
       const found = await openSubscription(context, item.id, { owner_id: org, record }, keys, org);
       const opened = found.body;
-      versions.set(item.id, { version: found.header.version as number, email: addressOf(opened.email) });
+      versions.set(item.id, opening(found.header, record, opened.email));
       rows.push({
         ...base,
         name: text(opened.name, 64),
@@ -151,6 +154,14 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
 
 /** The address an opened record names, null when it names none in the form of the record. */
 const addressOf = (value: unknown): string | null => (isAddress(value) ? value : null);
+
+/** What the admin opened of a record whose body passed its contract (`OpenedAddress`): the version of its verified
+ *  header, its signature and the address it names. */
+const opening = (header: Fields, record: unknown, email: unknown): OpenedAddress => ({
+  version: header.version as number,
+  sig: recordSig(record),
+  email: addressOf(email),
+});
 
 /** The organization's records sealed as stored (`records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`) and
  *  its record of the second program (`program_records`), by ID. */
@@ -173,9 +184,11 @@ function sealedOf(body: unknown): SealedRecords {
 }
 
 /** Opens the organization's record of the second program with its key and an author its verified log names a reader
- *  of the key (`orgAuthorKey`), as `openSubscription` opens its subscriptions; the version of its verified header and
- *  the address its access token carries (`tokenAddress`), null when the opened record names none. A record that does
- *  not verify or open throws (`HubError` `unverifiable`), so it is never taken for one that names no address. */
+ *  of the key (`orgAuthorKey`), as `openSubscription` opens its subscriptions; the version of its verified header, its
+ *  signature and the address its access token carries (`tokenAddress`), null when the opened record names none. A
+ *  record that does not verify or open, whose signed header names another owner or kind, or whose body does not pass
+ *  `contracts/credentials/openai_subscription.json` (`isProgramSubscriptionBody`) throws (`HubError` `unverifiable`),
+ *  so it is never taken for one that names no address. */
 async function programAddress(
   context: RequestsContext,
   org: string,
@@ -183,15 +196,15 @@ async function programAddress(
   keys: readonly OrgKey[],
 ): Promise<OpenedAddress> {
   const header = isRecord(record) && isRecord(record.header) ? record.header : {};
-  if (header.owner !== org || header.kind !== PROGRAM_KIND) throw new HubError('unverifiable', 200);
   const sigKey = orgAuthorKey(context.store, org, header.author);
   if (sigKey === null) throw new HubError('unverifiable', 200);
   const checked = await verifyCredential(record, sigKey);
+  if (checked.owner !== org || checked.kind !== PROGRAM_KIND) throw new HubError('unverifiable', 200);
   const secret = keys.find((item) => item.epoch === checked.epoch)?.key;
   if (secret === undefined) throw new HubError('unverifiable', 200);
   const body = parseJson(await openCredential(secret, record, sigKey));
-  if (!isRecord(body)) throw new HubError('unverifiable', 200);
-  return { version: checked.version as number, email: tokenAddress(body.token) };
+  if (!isProgramSubscriptionBody(body)) throw new HubError('unverifiable', 200);
+  return opening(checked, record, tokenAddress(body.token));
 }
 
 /**
@@ -224,7 +237,7 @@ export async function syncOrgAddresses(
       if (program !== undefined) opened.set(entry.id, await programAddress(context, org, program, keys));
       else if (record !== undefined) {
         const { header, body } = await openSubscription(context, entry.id, { owner_id: org, record }, keys, org);
-        opened.set(entry.id, { version: header.version as number, email: addressOf(body.email) });
+        opened.set(entry.id, opening(header, record, body.email));
       }
     } catch {
       // not opened: nothing of it is written, and its rows keep the hub's reason

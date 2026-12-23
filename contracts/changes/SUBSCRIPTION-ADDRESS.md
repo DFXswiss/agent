@@ -61,6 +61,16 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
 - Fixtures `api/subscription-addresses.request/{valid/no-address,invalid/no-version,invalid/zero-version}.json`; the
   other fixtures of the request carry `version`.
 
+## Follow-up of Review 2 of pull request 2355
+
+- `PUT /v1/subscriptions/{id}/addresses` takes `{version, sig, addresses}` (`sig` required, `common.json#/$defs/b64u_64`): the signature of the record the writer opened.
+- The hub compares `version` and `sig` with the stored record under its row lock; another one is `409 version_conflict` with `detail.expected` (an existing code).
+- So a delayed write or clear never reaches a record deleted and created again under the same ID and version (no migration).
+- `DELETE /v1/subscriptions/{id}` and `DELETE /v1/me/credentials/{kind}` of a subscription kind end the stored addresses of the record (a cleared row).
+- `version` of `own_subscription_address` is the version the hub observed, for information only; a writer names the version in the signed header of the record it opened.
+- An older client that sends no `sig` is refused `400 request_invalid`; it never stores an address.
+- Fixture `api/subscription-addresses.request/invalid/no-sig.json`; the other fixtures of the request carry `sig`.
+
 ## Events
 
 - The kind `subscription.address` is removed: `POST /v1/events` and `GET /v1/scopes/{scope}/events` answer

@@ -6309,7 +6309,7 @@
     },
     "own_subscription_address": {
       "type": "object",
-      "description": "ADR-1892 section 6c: a record the caller writes the addresses of (its own records in GET /v1/me/subscriptions, the organization's in GET /v1/orgs/{org}/subscriptions?records=sealed) - its kind, its stored version (which the writer's PUT /v1/subscriptions/{id}/addresses names), its current addresses sealed per organization, which the writer's client opens and compares with the record, and the organizations whose address is missing, cleared or sealed under an older epoch (due)",
+      "description": "ADR-1892 section 6c: a record the caller writes the addresses of (its own records in GET /v1/me/subscriptions, the organization's in GET /v1/orgs/{org}/subscriptions?records=sealed) - its kind, the version the hub observed when it read the row (for information only: the records of the same answer are read in another statement and may be older, so a writer's PUT /v1/subscriptions/{id}/addresses names the version in the signed header of the record it opened and that record's sig, never this one), its current addresses sealed per organization, which the writer's client opens and compares with the record, and the organizations whose address is missing, cleared or sealed under an older epoch (due)",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6324,7 +6324,8 @@
         "version": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 2147483647
+          "maximum": 2147483647,
+          "description": "the version the hub observed, for information only; a write names the version of the signed header it opened"
         },
         "sealed": {
           "type": "array",

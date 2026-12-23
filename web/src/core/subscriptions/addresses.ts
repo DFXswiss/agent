@@ -20,10 +20,12 @@
 //   hub names it due (missing, cleared by a login with a new account, sealed under an older epoch) or where the stored
 //   one opens to another address, one request per record (`PUT /v1/subscriptions/{id}/addresses`), each only while the
 //   load that read it is still the newest of its page (`live`).
-//   Each request names the version in the signed header of the record the writer opened, never the version a list
-//   names beside it (that list and the record are read apart, so a login may store a new version in between); a version
-//   the hub no longer holds is refused (`409 version_conflict`) and the page loads again. A verified record that names
-//   no address ends the stored ones (`sealed` null); a record that did not open is never written.
+//   Each request names the version in the signed header of the record the writer opened and that record's signature
+//   (`sig`), never the version a list names beside it (that list and the record are read apart, so a login may store a
+//   new version in between); a stored record other than that one - also the same version of a record deleted and
+//   created again under the same ID - is refused (`409 version_conflict`) and the page loads again. A verified record
+//   whose body passes its contract and names no address ends the stored ones (`sealed` null); a record that did not
+//   open, or whose body does not pass its contract, is never written.
 // - Limit 1: a login with a new account runs on a platform device that holds no member key; the hub clears the stored
 //   addresses with the record's write (`admins_login`, `owner_login`) and the next visit of the writer stores new ones.
 // - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for
@@ -140,8 +142,8 @@ export async function openAddressOf(
 export interface AddressEntry {
   readonly id: string;
   readonly kind: string;
-  /** The record's version the hub stored when it answered; a write names the version of the record it opened
-   *  (`OpenedAddress`), which may be older than this one. */
+  /** The version the hub observed when it read the row, for information only: a write names the version in the
+   *  signed header of the record it opened (`OpenedAddress`), which may be older than this one. */
   readonly version: number;
   readonly sealed: readonly SealedAddress[];
   readonly due: readonly string[];
@@ -160,22 +162,30 @@ export function addressEntries(value: unknown): AddressEntry[] {
   });
 }
 
-/** What the writer opened of one record: the version in its verified, signed header, and the address it names - null
- *  when it names none. */
-export interface OpenedAddress {
+/** The exact record a writer opened: the version in its verified, signed header and its signature (`sig`), which a
+ *  record deleted and created again under the same ID and version never repeats. */
+export interface OpenedRecord {
   readonly version: number;
+  readonly sig: string;
+}
+
+/** What the writer opened of one record (`OpenedRecord`), and the address it names - null when it names none. */
+export interface OpenedAddress extends OpenedRecord {
   readonly email: string | null;
 }
 
 /** What the writer opened of its records, by record ID (`OpenedAddress`). A record that did not open (a failed read, a
- *  record that does not verify) is not named: nothing of it is written. */
+ *  record that does not verify) or whose body does not pass its contract is not named: nothing of it is written. */
 export type OpenedAddresses = ReadonlyMap<string, OpenedAddress>;
 
-/** The addresses of one record to write: the version of the record the writer opened, the organizations, and the
+/** The signature (`sig`) of a record that verified (`verifyCredential` checked it), which the hub binds an address
+ *  write to. */
+export const recordSig = (record: unknown): string => String((record as { readonly sig: unknown }).sig);
+
+/** The addresses of one record to write: the record the writer opened (`OpenedRecord`), the organizations, and the
  *  address that record names - null when it names none, which ends the stored ones. */
-export interface AddressWrite {
+export interface AddressWrite extends OpenedRecord {
   readonly id: string;
-  readonly version: number;
   readonly email: string | null;
   readonly orgs: readonly string[];
 }
@@ -208,7 +218,8 @@ export async function addressWrites(
       if (shown.status !== 'found' || shown.email !== email) orgs.add(item.orgId);
     }
     const writable = [...orgs].filter((org) => writableIn(state, org, email)).sort();
-    if (writable.length > 0) writes.push({ id: entry.id, version: found.version, email, orgs: writable });
+    if (writable.length > 0)
+      writes.push({ id: entry.id, version: found.version, sig: found.sig, email, orgs: writable });
   }
   return writes;
 }
@@ -271,7 +282,7 @@ export async function writeAddresses(
     if (addresses.length === 0 || !live()) continue;
     try {
       await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(write.id)}/addresses`, {
-        body: { version: write.version, addresses },
+        body: { version: write.version, sig: write.sig, addresses },
       });
       written += 1;
     } catch (error) {
@@ -283,10 +294,8 @@ export async function writeAddresses(
 }
 
 /** The owner's own login of the second program as its opened record names it. */
-export interface ProgramAddress {
+export interface ProgramAddress extends OpenedRecord {
   readonly id: string;
-  /** The version in the verified header of the opened record: the version a write of its address names. */
-  readonly version: number;
   /** The address its access token names (`tokenAddress`), null when it names none. */
   readonly email: string | null;
 }
@@ -304,6 +313,7 @@ export async function ownProgramAddress(context: RequestsContext): Promise<Progr
     return {
       id: String(opened.header.id),
       version: opened.header.version as number,
+      sig: recordSig(record),
       email: tokenAddress(isRecord(opened.body) ? opened.body.token : null),
     };
   } catch {

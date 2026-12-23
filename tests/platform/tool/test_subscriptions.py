@@ -296,17 +296,18 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #2355: the real `overview` with `versions` against the hub double and really sealed own records
-    names the version of each opened record's signed header and leaves out one that does not verify;
-    `subaddresses.store` with that overview writes the header's version even where `own_addresses` names a newer
-    one."""
-    newer = add(hub, account.id, sealed(hub, account, body(name="Newer"), version=3))
-    first = add(hub, account.id, sealed(hub, account, body(name="First", email="first@example.com")))
+    names the version of each opened record's signed header and its signature and leaves out one that does not
+    verify; `subaddresses.store` with that overview writes the header's version and the record's signature even where
+    `own_addresses` names a newer version."""
+    newer_record = sealed(hub, account, body(name="Newer"), version=3)
+    first_record = sealed(hub, account, body(name="First", email="first@example.com"))
+    newer, first = add(hub, account.id, newer_record), add(hub, account.id, first_record)
     stranger = add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
     opened_account = Account.open(Home.from_env(tool.env))
-    versions: dict[str, int] = {}
+    versions: dict[str, tuple[int, str]] = {}
     listed = subscriptions.overview(opened_account, named=False, versions=versions)
     assert {item["id"] for item in listed["subscriptions"]} == {newer, first, stranger}
-    assert versions == {newer: 3, first: 1}
+    assert versions == {newer: (3, newer_record["sig"]), first: (1, first_record["sig"])}
     # the hub's `own_addresses` names version 5 of every record (a login stored it between the reads)
     own = [{"id": rid, "kind": KIND, "version": 5, "sealed": [], "due": [ORG]} for rid in (newer, first, stranger)]
     hub_call = opened_account.call
@@ -331,9 +332,14 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
     # the record that does not verify is never written
     assert found["skipped"] == [{"id": stranger, "reason": "no_address"}]
     assert puts == [
-        (newer, {"version": 3, "addresses": [{"org_id": ORG, "epoch": 1, "sealed": "team@example.com"}]}),
-        (first, {"version": 1, "addresses": [{"org_id": ORG, "epoch": 1, "sealed": "first@example.com"}]}),
+        (newer, {"version": 3, "sig": newer_record["sig"], "addresses": [_written(ORG, "team@example.com")]}),
+        (first, {"version": 1, "sig": first_record["sig"], "addresses": [_written(ORG, "first@example.com")]}),
     ]
+
+
+def _written(org: str, email: str) -> Json:
+    """An address as the stubbed `_sealed` of the address test writes it (the address as it is, epoch 1)."""
+    return {"org_id": org, "epoch": 1, "sealed": email}
 
 
 def _window_use(tokens: int, measured: Json | None, estimated: float | None) -> Json:

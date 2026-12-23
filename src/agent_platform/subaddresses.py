@@ -25,11 +25,12 @@ of the organization's records (`addresses` and `records` of `GET /v1/orgs/{org}/
 with the organization's credential key, for an admin. Each address is sealed with the member key of the organization's
 current epoch and written with one `PUT /v1/subscriptions/{id}/addresses` per record: the one way existing records get
 their addresses once, beside the page.
-Each write names the version in the signed header of the record the command opened (never the `version` of the entry
-beside it, which the hub reads in another statement); a version a login replaced meanwhile is refused
+Each write names the version in the signed header of the record the command opened and that record's signature
+(`sig`; never the `version` of the entry beside it, which the hub reads in another statement); a version a login
+replaced meanwhile, or the same version of a record deleted and created again under the same ID, is refused
 (`409 version_conflict`) and named `stale`, so the next run reads the record again.
-A verified record that names no address ends its stored addresses (`sealed` null); a record that does not verify or
-open is never written.
+A verified record whose body passes its contract and names no address ends its stored addresses (`sealed` null); a
+record that does not verify or open, or whose signed kind or body does not pass, is never written.
 """
 
 from __future__ import annotations
@@ -232,23 +233,27 @@ def own_program(account: Any) -> tuple[str, str | None] | str | None:
     """`(record ID, address)` of the caller's own login of the second program, opened with its `CK`
     (`orgsubs._own_program`); None without one, `unopened` when it does not open."""
     found = _own_program_opened(account)
-    return found if not isinstance(found, tuple) else (found[0], found[2])
+    return found if not isinstance(found, tuple) else (found[0], found[1][2])
 
 
-def _own_program_opened(account: Any) -> tuple[str, int, str | None] | str | None:
-    """`(record ID, version of its verified header, address)` of the caller's own login of the second program
-    (`own_program`); None without one, `unopened` when it does not open."""
+def _own_program_opened(account: Any) -> tuple[str, tuple[int, str, str | None]] | str | None:
+    """`(record ID, (version of its verified header, its signature, address))` of the caller's own login of the second
+    program (`own_program`); None without one, `unopened` when it does not open or its body does not pass
+    `contracts/credentials/openai_subscription.json` (`valid_program_subscription`)."""
     from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
+    from agent_platform.credentials import valid_program_subscription  # noqa: PLC0415
 
     try:
-        found = orgsubs._own_program(account)  # the one opening of the program login
+        found = orgsubs._own_program_record(account)  # the one opening of the program login
     except (subscriptions.Unverifiable, PlatformError):
         return "unopened"
     if found is None:
         return None
-    record_id, version, body = found
+    record_id, version, sig, body = found
     try:
-        return record_id, version, token_address(body.get("token"))
+        if not valid_program_subscription(body):
+            return "unopened"
+        return record_id, (version, sig, token_address(body.get("token")))
     finally:
         body.clear()
 
@@ -298,48 +303,48 @@ def _sealed(account: Any, opener: Opener, record_id: str, email: str, orgs: Iter
     return found
 
 
-Opened = dict[str, tuple[int, str | None]]
-"""What the writer opened of its records, by record ID: the version of the verified header and the address the record
-names (None when it names none). A record that does not verify or open is not named: nothing of it is written."""
+Opened = dict[str, tuple[int, str, str | None]]
+"""What the writer opened of its records, by record ID: the version of the verified header, the signature of that
+record (`sig`) and the address the record names (None when it names none). A record that does not verify or open, or
+whose body does not pass its contract, is not named: nothing of it is written."""
 
 
 def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
-    """The caller's address entries and the version and address of each own record opened with its `CK`."""
+    """The caller's address entries and the version, signature and address of each own record opened with its `CK`
+    (`subscriptions.open_own` checks the body against its contract)."""
     from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
 
     entries = _entries(account.call("GET", "/v1/me/subscriptions"), "own_addresses")
     emails: Opened = {}
     if any(entry.get("kind") == CLAUDE_KIND for entry in entries):
-        versions: dict[str, int] = {}
+        versions: dict[str, tuple[int, str]] = {}
         for item in subscriptions.overview(account, named=False, versions=versions)["subscriptions"]:
             record_id = str(item["id"])
             # a record that does not verify or open is left out: it is never taken for one without an address
             if item.get("status") == "unverifiable" or "unverifiable" in item or record_id not in versions:
                 continue
-            emails[record_id] = (versions[record_id], item.get("email") if is_address(item.get("email")) else None)
+            email = item.get("email") if is_address(item.get("email")) else None
+            emails[record_id] = (*versions[record_id], email)
     if any(entry.get("kind") == PROGRAM_KIND for entry in entries):
         program = _own_program_opened(account)
         if isinstance(program, tuple):
-            emails[program[0]] = (program[1], program[2])
+            emails[program[0]] = program[1]
     return entries, emails
 
 
-def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
-    """The organization's address entries and the version and address of each of its records, all from one answer and
-    opened with the organization's credential key; a record that does not open is left out."""
-    from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
-    from agent_platform.reader import excluded  # noqa: PLC0415
-    from agent_runner.crypto.log.wraps import cred_readers  # noqa: PLC0415
+def _org_records(account: Any, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> Opened:
+    """The version, signature and address of each `claude_subscription` record of the organization's answer, opened
+    with its credential key (`subscriptions.open_own` checks the signed kind and the body against its contract); a
+    record that does not open is left out."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
 
-    answer = account.call("GET", f"/v1/orgs/{segment(org)}/subscriptions?records=sealed")
-    entries = _entries(answer, "addresses")
-    keys = account.org_cred_keys(org)
     emails: Opened = {}
     for item in answer.get("records", []) if isinstance(answer.get("records"), list) else []:
         record_id = str(item.get("id")) if isinstance(item, dict) else ""
+        record: Any = item.get("record") if isinstance(item, dict) else None
         try:
             header, body = subscriptions.open_own(
-                account, record_id, {"owner_id": org, "record": item.get("record")}, keys, org=org
+                account, record_id, {"owner_id": org, "record": record}, keys, org=org
             )
         except subscriptions.Unverifiable:
             continue
@@ -348,20 +353,48 @@ def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
         body.clear()
         # the version of the record this answer carried and the writer verified, never the `version` of `addresses`:
         # the hub reads the two in separate statements, so a login may store a new version in between
-        emails[record_id] = (int(str(header["version"])), email if is_address(email) else None)
+        emails[record_id] = (int(str(header["version"])), str(record["sig"]), email if is_address(email) else None)
+    return emails
+
+
+def _org_program(log: Any, readers: frozenset[str], keys: dict[int, bytes], org: str, record: Any) -> Opened:
+    """The version, signature and address of the organization's login of the second program `record`: only one whose
+    signed header names the organization and the kind, whose author the verified log names a reader of the key
+    (`orgsubs._opened_org_record`) and whose body passes `contracts/credentials/openai_subscription.json`
+    (`valid_program_subscription`); none otherwise."""
+    from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
+    from agent_platform.credentials import valid_program_subscription  # noqa: PLC0415
+
+    header = record.get("header") if isinstance(record, dict) else None
+    if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, PROGRAM_KIND):
+        return {}
+    try:
+        version, body = orgsubs._opened_org_record(log, readers, keys, record)
+    except subscriptions.Unverifiable:
+        return {}
+    try:
+        if not valid_program_subscription(body):
+            return {}
+        return {str(header.get("id")): (version, str(record["sig"]), token_address(body.get("token")))}
+    finally:
+        body.clear()
+
+
+def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
+    """The organization's address entries and the version, signature and address of each of its records, all from one
+    answer and opened with the organization's credential key; a record that does not open is left out."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs names subscriptions by this module
+    from agent_platform.reader import excluded  # noqa: PLC0415
+    from agent_runner.crypto.log.wraps import cred_readers  # noqa: PLC0415
+
+    answer = account.call("GET", f"/v1/orgs/{segment(org)}/subscriptions?records=sealed")
+    entries = _entries(answer, "addresses")
+    keys = account.org_cred_keys(org)
+    emails = _org_records(account, org, answer, keys)
     log = account.org_log(org)
     readers = cred_readers([log.state], org, excluded(account, log))
     for item in orgsubs._program_rows(answer):  # the one reading of the program rows
-        record = item.get("record")
-        header = record.get("header") if isinstance(record, dict) else None
-        if not isinstance(header, dict) or header.get("owner") != org:
-            continue
-        try:
-            version, body = orgsubs._opened_org_record(log, readers, keys, record)
-        except subscriptions.Unverifiable:
-            continue
-        emails[str(header.get("id"))] = (version, token_address(body.get("token")))
-        body.clear()
+        emails.update(_org_program(log, readers, keys, org, item.get("record")))
     return entries, emails
 
 
@@ -370,8 +403,8 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     organizations it stored the address in (`ended` true where its verified record names none, so the stored ones
     ended), `skipped` each record whose address it could not store with the reason (`no_address`: its record names
     none or does not open; `no_key`: the caller holds no current member key of an organization it is due in; `stale`:
-    a login stored a newer version since the read, so the next run reads it again). Each write names the version of
-    the record the command opened and verified, never the `version` of the entry beside it."""
+    a login stored a newer version since the read, so the next run reads it again). Each write names the version and
+    the signature of the record the command opened and verified, never the `version` of the entry beside it."""
     from agent_platform.eventio import uuid_argument  # noqa: PLC0415
 
     org = None if args.org is None else uuid_argument(args.org)
@@ -383,13 +416,13 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     skipped: list[dict[str, Any]] = []
     for entry in entries:
         record_id = str(entry["id"])
-        version, email = emails.get(record_id, (0, None))
+        version, sig, email = emails.get(record_id, (0, "", None))
         if email is None:
             if entry["due"]:
                 skipped.append({"id": record_id, "reason": "no_address"})
             if record_id in emails:
                 # opened and verified, and it names no address: the stored ones end (`sealed` null)
-                _end(account, entry, version, written, skipped)
+                _end(account, entry, (version, sig), written, skipped)
             continue
         orgs = _targets(opener, entry, email)
         if not orgs:
@@ -397,21 +430,22 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
         sealed = _sealed(account, opener, record_id, email, orgs)
         if len(sealed) < len(orgs):
             skipped.append({"id": record_id, "reason": "no_key"})
-        if sealed and _put(account, record_id, version, sealed, skipped):
+        if sealed and _put(account, record_id, (version, sig), sealed, skipped):
             written.append({"id": record_id, "orgs": [item["org_id"] for item in sealed]})
     return {"org_id": org, "written": written, "skipped": skipped}
 
 
 def _put(
-    account: Any, record_id: str, version: int, items: list[dict[str, Any]], skipped: list[dict[str, Any]]
+    account: Any, record_id: str, opened: tuple[int, str], items: list[dict[str, Any]], skipped: list[dict[str, Any]]
 ) -> bool:
-    """One write of `items` under `version`, the version of the record the command opened; a version a login replaced
-    since (`409 version_conflict`) is named `stale` in `skipped` and writes nothing. Whether it was stored."""
+    """One write of `items` of the record the command opened (`opened`: the version of its verified header and its
+    signature); a stored record other than that one (a version a login replaced since, or the same version of a record
+    created again) is `409 version_conflict`, named `stale` in `skipped`, and writes nothing. Whether it was stored."""
     try:
         account.call(
             "PUT",
             f"/v1/subscriptions/{segment(record_id)}/addresses",
-            {"version": version, "addresses": items},
+            {"version": opened[0], "sig": opened[1], "addresses": items},
         )
     except PlatformError as error:
         if error.fields.get("hub_error") != "version_conflict":
@@ -422,11 +456,15 @@ def _put(
 
 
 def _end(
-    account: Any, entry: dict[str, Any], version: int, written: list[dict[str, Any]], skipped: list[dict[str, Any]]
+    account: Any,
+    entry: dict[str, Any],
+    opened: tuple[int, str],
+    written: list[dict[str, Any]],
+    skipped: list[dict[str, Any]],
 ) -> None:
-    """Ends the stored addresses of a verified record of `version` that names none: `sealed` null for every
-    organization that still holds one, under its current epoch."""
+    """Ends the stored addresses of the verified record `opened` (its version and signature) that names none: `sealed`
+    null for every organization that still holds one, under its current epoch."""
     orgs = sorted({str(item["org_id"]) for item in entry["sealed"] if isinstance(item, dict) and "org_id" in item})
     items = [{"org_id": org, "epoch": account.org_log(org).state.epoch(ORG, org), "sealed": None} for org in orgs]
-    if items and _put(account, str(entry["id"]), version, items, skipped):
+    if items and _put(account, str(entry["id"]), opened, items, skipped):
         written.append({"id": str(entry["id"]), "orgs": orgs, "ended": True})

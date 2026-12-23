@@ -25,6 +25,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.subaddress import open_address, seal_address
 from agent_hub.http.timing import TIMINGS
@@ -82,9 +83,22 @@ def _sealed(studio: Studio, record: str, email: str = "team@example.com") -> dic
     return {"org_id": studio.org, "epoch": epoch, "sealed": text}
 
 
-def _write(caller: Any, record: str, *items: dict[str, Any], version: int = 1, **options: Any) -> Any:
-    """`PUT /v1/subscriptions/{id}/addresses` of the addresses `items` of version `version` the caller opened."""
-    body = {"version": version, "addresses": list(items)}
+PLACEHOLDER_SIG = b64u_encode(bytes(64))
+"""The signature of a placeholder record of `_record`."""
+
+
+def _sig(studio: Studio, record: str) -> str:
+    """The signature of the stored version of `record`: the one a client that opened that version names."""
+    [(sig,)] = studio.rows("SELECT sig FROM hub.credential WHERE id = %s", record)
+    return b64u_encode(bytes(sig))
+
+
+def _write(
+    caller: Any, record: str, *items: dict[str, Any], version: int = 1, sig: str = PLACEHOLDER_SIG, **options: Any
+) -> Any:
+    """`PUT /v1/subscriptions/{id}/addresses` of the addresses `items` of the record the caller opened: version
+    `version` with the signature `sig`."""
+    body = {"version": version, "sig": sig, "addresses": list(items)}
     return caller.browser.put(f"/v1/subscriptions/{record}/addresses", json=body, **options)
 
 
@@ -239,22 +253,22 @@ def test_a_write_of_a_version_a_login_replaced_is_refused_in_either_order(desk: 
     _first_key(studio, second)
     ours = _created(studio)
     _released(studio, ours, studio.org)
-    former = _sealed(studio, ours, "former@example.com")
-    _wrote(_write(scene.admin, ours, former))
+    former, opened = _sealed(studio, ours, "former@example.com"), _sig(studio, ours)
+    _wrote(_write(scene.admin, ours, former, sig=opened))
     answer = _device_login(studio, ours, 1)
     assert answer.status_code == 200, answer.text
     assert _reasons(studio, ours) == [("written",), ("login",)]
-    stale = _write(second, ours, _sealed(studio, ours, "former@example.com"))
+    stale = _write(second, ours, _sealed(studio, ours, "former@example.com"), sig=opened)
     assert (stale.status_code, stale.json()["error"]) == (409, "version_conflict"), stale.text
     assert stale.json()["detail"] == {"expected": 2}
     assert _reasons(studio, ours) == [("written",), ("login",)]
     assert _shared(scene.reader, ours) == {"sealed": None, "missing": "admins_login"}
     # the reloaded client writes the address of the version it opened now
     fresh = _sealed(studio, ours, "new@example.com")
-    _wrote(_write(second, ours, fresh, version=2))
+    _wrote(_write(second, ours, fresh, version=2, sig=_sig(studio, ours)))
     assert _shared(scene.reader, ours) == {"sealed": fresh, "missing": None}
     # the first client, still on version 1, can no longer write either
-    late = _write(scene.admin, ours, former)
+    late = _write(scene.admin, ours, former, sig=opened)
     assert late.status_code == 409, late.text
     assert _shared(scene.reader, ours) == {"sealed": fresh, "missing": None}
 
@@ -271,23 +285,24 @@ def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(de
         "SELECT 1 FROM hub.credential WHERE id = %s FOR UPDATE": ours,
         "SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE": studio.org,
     }
+
+    def attempt() -> None:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL lock_timeout = '200ms'")
+            addresses.write(
+                connection,
+                UUID(ours),
+                UUID(str(scene.admin.id)),
+                addresses.Opened(1, bytes(64)),
+                [(item["org_id"], item["epoch"], item["sealed"])],
+                studio.hub.clock(),
+            )
+
     for statement, target in held.items():
         with owner.transaction():
             owner.execute(statement, (target,))
-            with (
-                pytest.raises(psycopg.errors.LockNotAvailable),
-                studio.hub.pool.connection() as connection,
-                connection.transaction(),
-            ):
-                connection.execute("SET LOCAL lock_timeout = '200ms'")
-                addresses.write(
-                    connection,
-                    UUID(ours),
-                    UUID(str(scene.admin.id)),
-                    1,
-                    [(item["org_id"], item["epoch"], item["sealed"])],
-                    studio.hub.clock(),
-                )
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                attempt()
     assert _reasons(studio, ours) == []
     _wrote(_write(scene.admin, ours, item))
 
@@ -334,12 +349,13 @@ def test_an_owners_upload_of_another_account_clears_and_of_the_same_keeps(desk: 
 
     first, other = "a" * 64, "b" * 64
     primary = upload(1, first)
-    _wrote(_write(owner, primary, _sealed(studio, primary, "own@example.com")))
+    _wrote(_write(owner, primary, _sealed(studio, primary, "own@example.com"), sig=_sig(studio, primary)))
     upload(2, first)
     assert _reasons(studio, primary) == [("written",)]
     upload(3, other)
     assert _reasons(studio, primary) == [("written",), ("login",)]
-    _wrote(_write(owner, primary, _sealed(studio, primary, "other@example.com"), version=3))
+    other_address = _sealed(studio, primary, "other@example.com")
+    _wrote(_write(owner, primary, other_address, version=3, sig=_sig(studio, primary)))
     upload(4, None)
     assert _reasons(studio, primary) == [("written",), ("login",), ("written",), ("login",)]
 
@@ -361,14 +377,75 @@ def test_an_owners_upload_of_a_new_version_of_the_second_program_clears_its_addr
 
     first = upload(1)
     primary = str(first["header"]["id"])
-    _wrote(_write(owner, primary, _sealed(studio, primary, "own-gpt@example.com")))
+    _wrote(_write(owner, primary, _sealed(studio, primary, "own-gpt@example.com"), sig=first["sig"]))
     assert _own_due(owner, primary) == []
     second = upload(2, primary)
     assert _reasons(studio, primary) == [("written",), ("login",)]
     # the owner's client writes the address of the new version; a repeat of the stored bytes writes no version
-    _wrote(_write(owner, primary, _sealed(studio, primary, "other-gpt@example.com"), version=2))
+    _wrote(_write(owner, primary, _sealed(studio, primary, "other-gpt@example.com"), version=2, sig=second["sig"]))
     upload(2, repeat=second)
     assert _reasons(studio, primary) == [("written",), ("login",), ("written",)]
+
+
+def test_a_record_deleted_and_created_again_with_its_id_and_version_takes_no_delayed_write(desk: Any) -> None:
+    # Review 2 of #2355, finding 1: the pair of ID and version restarts when the owner deletes the primary record and
+    # creates another account's record under the same ID at version 1. The deletion clears the stored addresses, and
+    # a delayed publication or a delayed clear of the former record (its version and its signature) is
+    # `409 version_conflict`, so it neither restores the former account's address nor ends the new one.
+    studio = Studio(desk)
+    owner = studio.scene.admin
+
+    def upload(token: str, record_id: str | None = None) -> dict[str, Any]:
+        body = {"token": token, "email": None, "kind": "login_token"}
+        record = desk.record(owner, "claude_subscription", version=1, body=body, record_id=record_id)
+        response = owner.browser.put(
+            "/v1/me/credentials/claude_subscription", json={"record": record, "expected_version": 0}
+        )
+        assert response.status_code == 200, response.text
+        return dict(record)
+
+    former = upload("former-login")
+    primary = str(former["header"]["id"])
+    _wrote(_write(owner, primary, _sealed(studio, primary, "former@example.com"), sig=former["sig"]))
+    # a second client of the owner opened the former record and holds its write
+    delayed = _sealed(studio, primary, "former@example.com")
+    removed = owner.browser.delete("/v1/me/credentials/claude_subscription")
+    assert removed.status_code == 200, removed.text
+    assert _reasons(studio, primary) == [("written",), ("login",)]
+    again = upload("new-login", primary)
+    assert (again["header"]["id"], again["header"]["version"]) == (primary, 1)
+    assert again["sig"] != former["sig"]
+    # the delayed publication of the former record
+    late = _write(owner, primary, delayed, sig=former["sig"])
+    assert (late.status_code, late.json()["detail"]) == (409, {"expected": 1}), late.text
+    assert _reasons(studio, primary) == [("written",), ("login",)]
+    current = _sealed(studio, primary, "new@example.com")
+    _wrote(_write(owner, primary, current, sig=again["sig"]))
+    # the delayed clear of the former record (it named no address) ends nothing
+    ended = {"org_id": studio.org, "epoch": current["epoch"], "sealed": None}
+    assert _write(owner, primary, ended, sig=former["sig"]).status_code == 409
+    assert _reasons(studio, primary) == [("written",), ("login",), ("written",)]
+    own = owner.browser.get("/v1/me/subscriptions").json()["own_addresses"]
+    [entry] = [item for item in own if item["id"] == primary]
+    assert entry["sealed"] == [current]
+
+
+def test_the_deletion_of_a_further_subscription_clears_its_addresses(desk: Any) -> None:
+    # Review 2 of #2355, finding 1: `DELETE /v1/subscriptions/{id}` clears the addresses in its transaction, so a
+    # record created again under the ID shows none of the former record's; a delayed write to the deleted record is
+    # `404 not_found`
+    studio = Studio(desk)
+    scene = studio.scene
+    _first_key(studio)
+    ours = _created(studio)
+    _released(studio, ours, studio.org)
+    item = _sealed(studio, ours)
+    _wrote(_write(scene.admin, ours, item, sig=_sig(studio, ours)))
+    opened = _sig(studio, ours)
+    removed = scene.admin.browser.delete(f"/v1/subscriptions/{ours}")
+    assert removed.status_code == 200, removed.text
+    assert _reasons(studio, ours) == [("written",), ("login",)]
+    assert _write(scene.admin, ours, item, sig=opened).status_code == 404
 
 
 def _own_due(owner: Any, record: str) -> list[str]:
@@ -390,7 +467,7 @@ def test_a_login_of_the_credentials_route_clears_the_addresses_and_a_renewal_kee
     assert _store(studio, first, 0, request_id=_login(studio, scene.admin)).status_code == 200
     record = str(first["header"]["id"])
     _released(studio, record, studio.org)
-    assert _write(scene.admin, record, _sealed(studio, record)).status_code == 200
+    assert _write(scene.admin, record, _sealed(studio, record), sig=first["sig"]).status_code == 200
     _online(studio, scene.device)
     renewed = _program_record(studio, scene.device, version=2, record_id=record)
     assert _store(studio, renewed, 1, renewal=True).status_code == 200
@@ -496,7 +573,7 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
     at_hub: dict[str, float] = {}
     base = f"/v1/orgs/{studio.org}/subscriptions"
     item = {"org_id": studio.org, "epoch": epoch, "sealed": text}
-    [(version,)] = studio.rows("SELECT version FROM hub.credential WHERE id = %s", ids[0])
+    [(version, sig)] = studio.rows("SELECT version, sig FROM hub.credential WHERE id = %s", ids[0])
     calls = {
         "GET /v1/me/subscriptions?shared=brief (200 shared rows with addresses)": (
             "GET",
@@ -516,7 +593,7 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
         "PUT /v1/subscriptions/{id}/addresses": (
             "PUT",
             "/v1/subscriptions/{id}/addresses",
-            lambda: status(_write(admin, ids[0], item, version=int(version)), 200),
+            lambda: status(_write(admin, ids[0], item, version=int(version), sig=b64u_encode(bytes(sig))), 200),
         ),
     }
     for name, (method, route, call) in calls.items():

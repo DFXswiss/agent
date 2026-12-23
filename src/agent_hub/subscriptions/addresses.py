@@ -13,9 +13,12 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   admin's client for a record of an organization; both opened the record. A write names the current epoch of each
   organization's scope key and only target organizations. Renewals, re-seals and the unattended login keep the stored
   addresses unchanged: they never touch this table.
-  A write also names the record version it opened; another version than the stored one is `409 version_conflict`,
-  and the writer loads again.
+  A write also names the record it opened: the version of its signed header and its signature (`sig`); a stored
+  record other than that one - another version, or the same version of a record deleted and created again under the
+  same ID - is `409 version_conflict`, and the writer loads again.
   It is serialised with a login's write of the record and with the organizations' log (membership, rights, epochs).
+- **Deleted**: the deletion of a subscription record clears its addresses in its transaction (`clear_for_login`), so a
+  record created again under the same ID never shows the former record's address.
 - **Ended** (`write` with `sealed` None): the writer opened a verified version that names no address, so the stored
   one ends with a cleared row; a record that did not open is never written.
 - **Limit 1** (`clear_for_login`): a person's login with a new account (`claude.login` with `request_id`) runs on a
@@ -92,8 +95,11 @@ LOCK_ORGS = "SELECT id FROM hub.org WHERE id = ANY(%(orgs)s::uuid[]) ORDER BY id
 """The rows of the organizations a write names, in one order (`write`): an append to an organization's log - a member
 who leaves, an admin who loses the right, a new epoch of its scope key - holds the row `FOR UPDATE`
 (`agent_hub.orgs.logs.org_row`), so it waits for the write or the write waits for it and then sees it."""
-RECORD = "SELECT owner_id, owner_kind, version FROM hub.credential WHERE id = %(id)s AND kind = ANY(%(kinds)s::text[])"
-"""The owner and the stored version of the record a write names (a probe of the primary key)."""
+RECORD = (
+    "SELECT owner_id, owner_kind, version, sig FROM hub.credential"
+    " WHERE id = %(id)s AND kind = ANY(%(kinds)s::text[])"
+)
+"""The owner, the stored version and its signature of the record a write names (a probe of the primary key)."""
 LOCK_RECORD = RECORD + " FOR SHARE"
 """`RECORD` held until the write commits (`write`): a login's write of the record holds it `FOR UPDATE`
 (`agent_hub.credentials.records.put_record`, `put_identity`), so the two never interleave."""
@@ -113,6 +119,11 @@ CLEAR = (
 )
 """Limit 1 (module docstring): a cleared row for every organization whose current address of the record is sealed, in
 one statement over the record's rows of `subscription_address_current`."""
+PRIMARY_RECORD = (
+    "SELECT id FROM hub.credential WHERE owner_id = %(owner)s AND kind = %(kind)s"
+    " AND owner_kind = 'user' AND is_primary"
+)
+"""The user's primary record of a kind (`clear_primary`), by the index (`owner_id`, `kind`)."""
 
 
 @dataclass(frozen=True)
@@ -196,10 +207,12 @@ def _epochs(connection: Connection, orgs: Iterable[str]) -> dict[str, int]:
 def addresses_of(
     connection: Connection, records: Sequence[tuple[str, str, int]], orgs: Sequence[str]
 ) -> list[dict[str, Any]]:
-    """The writer's view of its records `(ID, kind, version)` in their target organizations `orgs`: per record its
-    stored version (`version`, which the writer's write names), the current sealed addresses (`sealed`, which the
-    writer opens and compares with the record) and the organizations whose address is missing, cleared or sealed under
-    an older epoch than the organization's current one (`due`)."""
+    """The writer's view of its records `(ID, kind, version)` in their target organizations `orgs`: per record the
+    version the hub observed when it read the row (`version`, for information only: the records of the same answer are
+    read in another statement and may be older, so a write names the version in the signed header of the record its
+    writer opened, never this one), the current sealed addresses (`sealed`, which the writer opens and compares with
+    the record) and the organizations whose address is missing, cleared or sealed under an older epoch than the
+    organization's current one (`due`)."""
     held = current(connection, (record for record, _kind, _version in records), orgs)
     epochs = _epochs(connection, orgs)
     found = []
@@ -231,18 +244,18 @@ def org_addresses(connection: Connection, org: UUID) -> list[dict[str, Any]]:
     return addresses_of(connection, _records(connection, org), [str(org)])
 
 
-def _targets(connection: Connection, row: tuple[Any, ...] | None, user: UUID) -> tuple[list[str], int]:
-    """The organizations the caller may write an address of the record `row` (`RECORD`) in, and its stored version."""
+def _targets(connection: Connection, row: tuple[Any, ...] | None, user: UUID) -> list[str]:
+    """The organizations the caller may write an address of the record `row` (`RECORD`) in."""
     if row is None:
         raise HubError("not_found")
-    owner, kind, version = row
+    owner, kind = row[0], row[1]
     if kind == "org":
         if not rights.can(connection, user, rights.ORG_ADMIN, org_id=owner):
             raise HubError("not_found")
-        return [str(owner)], int(version)
+        return [str(owner)]
     if owner != user:
         raise HubError("not_found")
-    return [str(org.id) for org in member_orgs(connection, user)], int(version)
+    return [str(org.id) for org in member_orgs(connection, user)]
 
 
 def targets(connection: Connection, record: UUID, user: UUID) -> list[str]:
@@ -250,33 +263,47 @@ def targets(connection: Connection, record: UUID, user: UUID) -> list[str]:
     record while the caller is an active admin of it, the caller's organizations for the caller's own record;
     `404 not_found` for any other record, as a read of it."""
     row = connection.execute(RECORD, {"id": record, "kinds": list(KINDS)}).fetchone()
-    return _targets(connection, row, user)[0]
+    return _targets(connection, row, user)
 
 
-def write(
-    connection: Connection,
-    record: UUID,
-    user: UUID,
-    version: int,
-    addresses: Sequence[tuple[str, int, str | None]],
-    now: datetime,
-) -> int:
-    """Store the addresses `(organization, epoch, sealed)` of version `version` of `record` that the caller opened and
-    sealed (module docstring); `sealed` None ends the stored address because that version names none.
+@dataclass(frozen=True)
+class Opened:
+    """The exact record a writer opened (`write`): the version of its signed header and its signature (`sig`). The
+    pair of ID and version restarts when a record is deleted and created again under the same ID; the signature of
+    that other record differs, so a delayed write of the former one never reaches it."""
 
-    The caller's right is checked first; then the rows of the named organizations (`LOCK_ORGS`) and of the record
-    (`LOCK_RECORD`) are held, and the right, the targets and the epochs are read again under them, so a login, a
-    member who leaves, an admin who loses the right or a new epoch either committed before and is seen, or waits for
-    this write. A stored version other than `version` is `409 version_conflict` with the stored one (`expected`): the
-    writer opened a version a login or a renewal replaced, so it loads the record again. Every organization a target,
-    named once, under its current epoch, every sealed text of the sealed length; else `request_invalid` naming the
-    first wrong item. Returns how many it stored."""
-    targets(connection, record, user)
-    connection.execute(LOCK_ORGS, {"orgs": _uuids(org for org, _epoch, _sealed in addresses)})
+    version: int
+    sig: bytes
+
+
+def _locked(connection: Connection, record: UUID, user: UUID, opened: Opened, orgs: Iterable[str]) -> list[str]:
+    """Hold the rows of the named organizations (`LOCK_ORGS`) and of the record (`LOCK_RECORD`) and read the targets
+    again under them; `409 version_conflict` with the stored version (`expected`) when the stored record is not the
+    one the writer opened (another version, or the same version of a record created again)."""
+    connection.execute(LOCK_ORGS, {"orgs": _uuids(orgs)})
     row = connection.execute(LOCK_RECORD, {"id": record, "kinds": list(KINDS)}).fetchone()
-    allowed, stored_version = _targets(connection, row, user)
-    if version != stored_version:
-        raise HubError("version_conflict", detail={"expected": stored_version})
+    if row is None:
+        raise HubError("not_found")
+    allowed = _targets(connection, row, user)
+    if int(row[2]) != opened.version or bytes(row[3]) != opened.sig:
+        raise HubError("version_conflict", detail={"expected": int(row[2])})
+    return allowed
+
+
+def _sealed_valid(sealed: str | None) -> bool:
+    """A sealed text of the sealed length, or None (an ended address)."""
+    if sealed is None:
+        return True
+    try:
+        check_sealed(sealed)
+    except CryptoError:
+        return False
+    return True
+
+
+def _check(connection: Connection, allowed: list[str], addresses: Sequence[tuple[str, int, str | None]]) -> None:
+    """Every organization a target, named once, under its current epoch, every sealed text of the sealed length; else
+    `request_invalid` naming the first wrong item."""
     epochs = _epochs(connection, allowed)
     seen: set[str] = set()
     for index, (org, epoch, sealed) in enumerate(addresses):
@@ -285,16 +312,30 @@ def write(
             raise HubError("request_invalid", detail={"pointers": [pointer + "/org_id"]})
         if epochs.get(org) != epoch:
             raise HubError("request_invalid", detail={"pointers": [pointer + "/epoch"]})
-        try:
-            if sealed is not None:
-                check_sealed(sealed)
-        except CryptoError:
-            bad = True
-        else:
-            bad = False
-        if bad:
+        if not _sealed_valid(sealed):
             raise HubError("request_invalid", detail={"pointers": [pointer + "/sealed"]})
         seen.add(org)
+
+
+def write(
+    connection: Connection,
+    record: UUID,
+    user: UUID,
+    opened: Opened,
+    addresses: Sequence[tuple[str, int, str | None]],
+    now: datetime,
+) -> int:
+    """Store the addresses `(organization, epoch, sealed)` of the record `opened` of `record` that the caller opened
+    and sealed (module docstring); `sealed` None ends the stored address because that record names none.
+
+    The caller's right is checked first; then the rows of the named organizations and of the record are held and the
+    right and the targets read again under them (`_locked`), so a login, a deletion, a member who leaves, an admin who
+    loses the right or a new epoch either committed before and is seen, or waits for this write. A stored record other
+    than the opened one is `409 version_conflict`: the writer loads it again. The items are checked under the locks
+    (`_check`). Returns how many it stored."""
+    targets(connection, record, user)
+    allowed = _locked(connection, record, user, opened, (org for org, _epoch, _sealed in addresses))
+    _check(connection, allowed, addresses)
     connection.execute(
         INSERT,
         {
@@ -312,3 +353,13 @@ def write(
 def clear_for_login(connection: Connection, record: UUID, now: datetime) -> None:
     """Limit 1 (module docstring): clear the record's current addresses in the login's transaction (`CLEAR`)."""
     connection.execute(CLEAR, {"record": record, "now": now})
+
+
+def clear_primary(connection: Connection, owner: UUID, kind: str, now: datetime) -> None:
+    """Deleted (module docstring): clear the addresses of the user's primary record of a subscription kind in the
+    transaction that deletes it (`DELETE /v1/me/credentials/{kind}`), before the deletion (`PRIMARY_RECORD`)."""
+    if kind not in KINDS:
+        return
+    row = connection.execute(PRIMARY_RECORD, {"owner": owner, "kind": kind}).fetchone()
+    if row is not None:
+        clear_for_login(connection, UUID(str(row[0])), now)

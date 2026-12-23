@@ -310,6 +310,8 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
     effects = Effects()
 
     def work(connection: Any) -> tuple[records.Change, list[Notification]]:
+        # ADR-1892 section 6c: the addresses end with the record, so one created again under its ID shows none of them
+        addresses.clear_primary(connection, user, found_kind, now)
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
         )

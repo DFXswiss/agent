@@ -120,10 +120,11 @@ async function world(): Promise<CredWorld> {
   return t;
 }
 
-/** A sealed record served at `GET /v1/subscriptions/{id}`. */
+/** A sealed record served at `GET /v1/subscriptions/{id}`; the record it serves. */
 async function serveRecord(t: CredWorld, n: number, body: unknown, options: Parameters<typeof storedRecord>[3] = {}) {
   const record = await storedRecord(t, KIND, body, { id: id(n), ...options });
   t.client.on(`GET /v1/subscriptions/${id(n)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  return record;
 }
 
 /** The platform role `operator` with the operator subscriptions of the world's org granted. */
@@ -2910,6 +2911,45 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(t.client.of(`PUT /v1/subscriptions/${id(1)}/addresses`)).toHaveLength(0);
     expect(t.client.of(LIST)).toHaveLength(reads);
+  });
+
+  /** A page with one own record of `body`, really sealed, whose address the hub holds sealed for the organization
+   *  (`stored@example.com`, none due); the writes it sends, and the record it serves. */
+  async function storedWorld(body: Record<string, unknown>) {
+    const t = await oneWorld(body, { measured_at: iso(FRESH) });
+    const record = await serveRecord(t, 1, body);
+    const stored = await sealedAddress(t.store, t.org, id(1), 'stored@example.com');
+    const own = { id: id(1), kind: KIND, version: 1, sealed: [stored.sealed], due: [] };
+    t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured() })], own_addresses: [own] }));
+    const sent: unknown[] = [];
+    t.client.on(`PUT /v1/subscriptions/${id(1)}/addresses`, (sentBody) => {
+      sent.push(sentBody);
+      return { written: 1 };
+    });
+    return { t, record, sent };
+  }
+
+  it.each([
+    ['an address out of the form of an address', { ...SUBSCRIPTION, email: 'no address' }],
+    ['a field the contract does not know', { ...SUBSCRIPTION, extra: 'x' }],
+    ['a login kind the contract does not know', { ...SUBSCRIPTION, kind: 'other' }],
+    ['no address field at all', { token: SUBSCRIPTION.token, kind: SUBSCRIPTION.kind }],
+  ])('never ends the stored address of a record whose body has %s', async (_, body) => {
+    // Review 2 of #2355, finding 2: the page reads such a body leniently for its row, but only a body that passes
+    // `contracts/credentials/claude_subscription.json` enters the writer's records; the stored address stays
+    const { t, sent } = await storedWorld(body);
+    mount(t, ALL, '/subscriptions/all');
+    await openedSection();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(sent).toEqual([]);
+  });
+
+  it('ends the stored address of a valid record that names none, bound to that record', async () => {
+    const { t, record, sent } = await storedWorld({ ...SUBSCRIPTION, email: null });
+    const { epoch } = memberKey(t.store, t.org);
+    mount(t, ALL, '/subscriptions/all');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ version: 1, sig: record.sig, addresses: [{ org_id: t.org, epoch, sealed: null }] });
   });
 });
 

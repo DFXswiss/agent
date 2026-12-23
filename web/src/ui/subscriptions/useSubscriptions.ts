@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
+import type { OpenedRecord } from '../../core/subscriptions/addresses';
 import {
   listedRows,
   listSubscriptions,
@@ -68,8 +69,9 @@ export function useSubscriptions(hold = false): SubscriptionsState {
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;
-    // the version in the verified header of every record this load opened: the version its address writes name
-    const versions = new Map<string, number>();
+    // the version in the verified header and the signature of every record this load opened whose body passes its
+    // contract: the record its address writes name
+    const versions = new Map<string, OpenedRecord>();
     openSubscriptions(app.tasks, list, versions).then(
       (found) => {
         if (!live) return;
