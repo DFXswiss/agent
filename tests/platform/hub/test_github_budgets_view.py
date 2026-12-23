@@ -59,12 +59,12 @@ def test_the_fair_share_floor_is_the_read_floor_and_the_reads_demand_until_the_r
     previous: int | None = None
     for minutes in range(0, 61, 5):
         now = TURN + minutes * 60
-        found = view.floors(DFX, reset, rates, now)
-        left = (reset - now) / 3600
-        assert found["fair"] >= found["read"]
-        assert found["fair"] == found["read"] + math.ceil(2300.0 * left * view.FAIR_DEMAND_FACTOR)
-        assert previous is None or found["fair"] <= previous  # falls with the time left
-        previous = found["fair"]
+        named = view.floors(DFX, reset, rates, now)
+        part = (reset - now) / 3600
+        assert named["fair"] >= named["read"]
+        assert named["fair"] == named["read"] + math.ceil(2300.0 * part * view.FAIR_DEMAND_FACTOR)
+        assert previous is None or named["fair"] <= previous  # falls with the time left
+        previous = named["fair"]
         quiet = view.floors(DFX, reset, {"write": 1400.0}, now)
         assert quiet["fair"] == quiet["read"]  # no read measured: the read floor
     # half the window left with 3 355 of 7 850 (4 495 used, the day's highest): the reads' demand is covered
@@ -84,8 +84,10 @@ def test_the_fair_share_floor_is_the_read_floor_and_the_reads_demand_until_the_r
     assert found is not None
     assert found.floors == view.floors(DFX, reset, found.rates, TURN + 1800)
     assert found.following["fair"] == found.following["read"] + math.ceil(found.rates["read"] * 1.25)
-    assert found.answer()["floors"]["fair"] == found.floors["fair"]
-    assert found.answer()["following"]["fair"] == found.following["fair"]
+    answered = found.answer()
+    assert answered["floors"] == found.floors
+    assert answered["following"] == found.following
+    assert {"read", "fair", "background"} == set(found.floors) == set(found.following)
 
 
 def test_the_low_alarm_fires_below_30_percent_more_than_15_minutes_before_the_reset() -> None:
