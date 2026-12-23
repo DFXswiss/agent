@@ -98,8 +98,9 @@ What stood in the way:
    - `logs_read`: the task has read production logs ([ADR-775](775-production-logs-through-the-hub.md) section 3 holds: its sessions stay with Anthropic);
    - `credential`: neither the task's organization nor the task owner holds a record of the program's family;
    - `quota`: the subscription the reviewer would run on is used up by the access decision's own rule: a limit the hub keeps of it (used up, refused by its provider, or refusing the preferred model) or its newest reading;
-   - `start_failed`: a reviewer of the program for the task failed before it worked, within the last hour (`START_WINDOW`);
-   - `no_device`: no device takes the reviewer now (`agent_hub.operations.placement.device_for` finds none that announces the program's runtime and `capacity.move` with room).
+   - `start_failed`: a reviewer of the program for the task failed before it worked, within the hub's existing window of sessions that failed before they worked (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes, reused);
+   - `no_device`: no device takes the reviewer now (`agent_hub.operations.placement.device_for` finds none that announces the program's runtime and `capacity.move` with room), decided before the registration's checks judge the request;
+   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no device of the program takes that attempt at its creation, also one held by the limit of refusals in a row (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model instead of one that waits for a device of the program.
 3. **The hub decides, the device carries it out** ([ADR-820](820-a-device-decides-nothing.md)).
    On a fallback the registration starts the reviewer on the base's `review2_model` under the task's own pin, as an ordinary child of the task (`agent_hub.operations.register`, `_review_fallback` and `_child_placement`); its answer names that model (`child_model`), which the parent's runner starts the child with.
    A parent device that has not announced `model.access_order` would start the child on the requested model, so there the request is refused `combination_unavailable` as before.
@@ -128,8 +129,7 @@ What stood in the way:
 
 ### Not covered
 
-- A reviewer that started on the preferred model and fails during its review is no `start_failed` (it worked); its parent asks again, and the next request is decided anew.
-- The fallback of a pull request is read from its task links: a task that reviews another task's pull request and fell back lets a Review 2 of the base's model count for that pull request.
+- A reviewer that started on the preferred model and fails during its review is no `start_failed` (it worked); its parent asks again, and the next request is decided anew.- The fallback of a pull request is read from its task links: a task that reviews another task's pull request and fell back lets a Review 2 of the base's model count for that pull request.
 
 ## Amendment of 2026-12-21: the organization's subscription
 

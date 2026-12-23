@@ -135,7 +135,7 @@ def decide(
     cannot be used for the task, the `Fallback` to the base's `review2_model` with its reason (ADR-1882 amendment of
     2026-12-23, `agent_hub.agents.review2_fallback`): the task read production logs, nobody holds a record of the
     family, the reviewer's subscription is used up, or a reviewer of the program for the task failed before it worked
-    within `review2_fallback.START_WINDOW` (`now`; None reads no failed reviewer). The placement adds `no_device`
+    within `review2_fallback.start_window` (`now`; None reads no failed reviewer). The placement adds `no_device`
     (`agent_hub.operations.register`)."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 

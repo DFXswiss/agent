@@ -373,40 +373,22 @@ def _refused_review_child(
     return task, session, child, other
 
 
-def test_a_refused_review_child_keeps_its_combination_and_program_in_its_next_attempt(
+def test_a_refused_review_child_falls_back_when_no_device_of_its_program_takes_the_attempt(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #1882: the next attempt of a refused review child (`agent_hub.sessions.child_retry`) is the same
-    child - its own combination, read before the task's pin by its access, device state and review scope - and goes
-    only to a device that runs the second program, at its creation and in the sweep; the task keeps its pin."""
-    from agent_hub.agents import review_child  # noqa: PLC0415
-    from agent_hub.scheduler import jobs  # noqa: PLC0415
-
+    """ADR-1882 amendment of 2026-12-23: the next attempt of a refused review child (`agent_hub.sessions.child_retry`)
+    that no device of the second program takes never waits without a device - it is an ordinary child of the task on
+    the base's model, placed as any attempt, and the task keeps the fallback `no_device`; the task keeps its pin."""
     task, _session, child, other = _refused_review_child(keys, monkeypatch)
     [(attempt, device)] = _attempts_of(keys, child)
-    # the other device runs no second program: the attempt waits without a device, never placed there
-    assert device is None
-    # its combination came over in the refusal's transaction; the task's pin is unchanged (ADR-1027 section 6)
-    assert keys.rows(
-        "SELECT agent_program, provider_family, access_kind, model_id FROM hub.session_combination"
-        " WHERE session_id = %s",
-        attempt,
-    ) == [(CODEX, "openai", "subscription", ASTRA)]
+    # the other device runs no second program, but takes an ordinary child: the attempt runs there on the base model
+    assert device == other.id
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", attempt) == [(FABLE,)]
+    assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", attempt) == []
     assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
-    with keys.hub.pool.connection() as connection:
-        assert review_child.out_of_scope(connection, attempt, "dfx.debug")  # its review scope still binds it
-        assert not review_child.out_of_scope(connection, attempt, "review.verdict")
-    # the sweep keeps it off a device without the program's runtime ...
-    jobs.sweep(keys.hub.app.state.hub)
-    assert _attempts_of(keys, child) == [(attempt, None)]
-    # ... and places it once that device announces it; its access is the owner's own record of the family
-    _features(keys, other, MODEL_ACCESS_ORDER, SUBAGENT_RETRY, CODEX_RUNTIME)
-    jobs.sweep(keys.hub.app.state.hub)
-    assert _attempts_of(keys, child) == [(attempt, other.id)]
-    assert _order(keys, attempt)[:2] == ("subscription", "own")
-    entries = {item["session_id"]: item for item in keys.state(other)["sessions"]}
-    assert entries[attempt]["agent_program"] == CODEX
-    assert entries[attempt]["program"]["model_id"] == ASTRA
+    assert keys.rows("SELECT reason, model FROM hub.review2_fallback WHERE task_id = %s", task) == [
+        ("no_device", FABLE)
+    ]
 
 
 def test_a_refused_review_child_is_placed_at_once_on_a_device_that_runs_the_program(

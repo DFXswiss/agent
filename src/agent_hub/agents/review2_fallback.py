@@ -16,10 +16,12 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
   a limit the hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, a `limits.REFUSED_MODEL` of the preferred model)
   or its newest reading (`quotas.subscription_state`) - the same facts the access decision reads, so a reviewer the
   hub starts on the preferred model is never one the access decision would hold;
-- `start_failed`: a reviewer of the program for this task failed before it worked, within `START_WINDOW`
+- `start_failed`: a reviewer of the program for this task failed before it worked, within `start_window`
   (`START_FAILED_SQL`);
 - `no_device`: no device takes the reviewer now - none announces the program's runtime and takes a remote child with
-  room (`agent_hub.operations.placement.device_for` answers None for it).
+  room (`agent_hub.operations.placement.device_for` answers None for it), decided before the registration's checks
+  judge the request; and a refused reviewer's next attempt that no device of the program takes now
+  (`agent_hub.sessions.child_retry.start`) runs on the base's model as well.
 
 A fallback counts: every gate that judges the model of a Review 2 - the merge executor's and auto-merge's facts
 (`agent_hub.automerge.hubfacts`), the Ready rule, the hub's pull request rows (`agent_hub.pulls.store`), the
@@ -52,10 +54,17 @@ START_FAILED, NO_DEVICE = "start_failed", "no_device"
 REASONS = (LOGS, CREDENTIAL, QUOTA, START_FAILED, NO_DEVICE)
 """The reasons of a fallback (module docstring), in the order the hub checks them; the closed list of the column
 `hub.review2_fallback.reason`."""
-START_WINDOW = timedelta(hours=1)
-"""How long a reviewer of the program that failed before it worked keeps the task on the base's model
-(`START_FAILED_SQL`): long enough for its parent's next request, short enough that the preferred model is tried again
-once whatever failed has passed."""
+
+
+def start_window() -> timedelta:
+    """How long a reviewer of the program that failed before it worked keeps the task on the base's model
+    (`START_FAILED_SQL`): the hub's existing window of sessions that failed before they worked
+    (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes), reused, not a second number."""
+    from agent_hub.scheduler import health  # noqa: PLC0415 - the scheduler imports the agents package
+
+    return timedelta(seconds=health.START_WINDOW_SECONDS)
+
+
 FIELD = "review2_fallbacks"
 """The field of `GET /v1/device/state` that names the fallbacks of the device's tasks (`of_tasks`)."""
 
@@ -72,18 +81,19 @@ class Fallback:
 
 
 START_FAILED_SQL = (
-    "SELECT EXISTS (SELECT 1 FROM hub.session_combination sc JOIN hub.session s ON s.id = sc.session_id"
-    " WHERE s.task_id = %s AND sc.agent_program = %s AND sc.created_at >= %s"
-    " AND s.state = 'failed' AND s.first_working_at IS NULL)"
+    "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_combination sc ON sc.session_id = s.id"
+    " WHERE s.task_id = %s AND s.created_at >= %s AND s.state = 'failed' AND s.first_working_at IS NULL"
+    " AND sc.agent_program = %s)"
 )
-"""A reviewer of the program for the task failed before it worked, created since the start of `START_WINDOW`: the
-table holds only such reviewers (`agent_hub.agents.review_child.pin`), each one row, so the read probes the primary
-key of `hub.session` per reviewer of the window."""
+"""A reviewer of the program for the task failed before it worked, created within `start_window`: the task's sessions
+of the window by the index `session_task` (task, creation), each probing `hub.session_combination` by its primary key
+(only a review child of the second program has a row there, `agent_hub.agents.review_child.pin`)."""
 
 
 def start_failed(connection: Connection, task: UUID, program: str, now: datetime) -> bool:
-    """Whether a reviewer of `program` for `task` failed before it worked within `START_WINDOW` (`START_FAILED_SQL`)."""
-    row = connection.execute(START_FAILED_SQL, (task, program, now - START_WINDOW)).fetchone()
+    """Whether a reviewer of `program` for `task` failed before it worked within `start_window`
+    (`START_FAILED_SQL`)."""
+    row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program)).fetchone()
     return bool(row is not None and row[0])
 
 
@@ -164,11 +174,3 @@ def for_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -> froz
 def for_pull(connection: Connection, repo_id: UUID, number: int) -> bool:
     """Whether one of the tasks of the pull request has a fallback (`for_pulls` of one)."""
     return (repo_id, number) in for_pulls(connection, [(repo_id, number)])
-
-
-def accepted(model: str | None, fallback: str | None) -> tuple[str, ...]:
-    """The models a Review 2 may name on its pass lanes: none named (`()`, any model) where the policy names none,
-    else the decided `model` and, for a pull request with a fallback, the base's `fallback` model as well."""
-    if model is None:
-        return ()
-    return (model,) if fallback is None or fallback == model else (model, fallback)
