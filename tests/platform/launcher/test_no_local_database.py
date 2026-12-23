@@ -14,6 +14,8 @@ import re
 from tests.platform.launcher.source import LAUNCHER, go_files
 
 DATABASES = ("database/sql", "sqlite", "bolt", "badger", "leveldb", "pebble", "postgres", "encoding/gob", "journal")
+WRITTEN = re.compile(r"os\.WriteFile\((.+?), (?:\[\]byte|yaml)")
+"""The whole first argument of an os.WriteFile call (its path), up to the data that follows it."""
 WRITERS = re.compile(r"os\.WriteFile\(|os\.OpenFile\(|os\.Create\(|os\.CreateTemp\(|os\.MkdirTemp\(|O_CREAT")
 
 
@@ -36,10 +38,12 @@ def test_the_files_the_launcher_writes_are_the_closed_list() -> None:
         "internal/logs/ring.go",
     }
     run = go_files()["internal/lima/run.go"]
-    assert re.findall(r"os\.WriteFile\(([^,]+),", run) == ["path"]
+    assert WRITTEN.findall(run) == ["path"]
+    assert run.count("os.WriteFile(") == 1
     assert "defer os.Remove(record)" in run
     agent = go_files()["internal/agent/agent.go"]
-    written = re.findall(r"os\.WriteFile\(([^,]+),", agent)
+    written = WRITTEN.findall(agent)
+    assert len(written) == agent.count("os.WriteFile(")
     # the order's ID beside the instance (before the create in the run directory, after it in the instance directory)
     # and the template of one create
     assert sorted(written) == ["a.marker(spec.VMID)", "filepath.Join(dir, state.OrderFile)", "template"]
