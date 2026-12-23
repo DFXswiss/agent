@@ -60,6 +60,12 @@ Meaning for this concept:
 1. **A release tag becomes an order.**
    A tag of an allowed app repository that matches the repository's release pattern becomes one order "iOS build" at the hub, recorded with the repository, the tag, its commit, the version and the build number (point 5).
    The hub learns of the tag from the webhook delivery it stores anyway ([E-94](../KONZEPT.md#e-94), [ADR-1937](1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md), [ADR-2032](2032-webhook-deliveries-replace-github-reads.md)), never by reading GitHub outside the central synchronization ([E-93](../KONZEPT.md#e-93)).
+   A delivery can be missing: GitHub sends no event for a tag pushed together with more than two others (ADR-2032 section 5), and the release order never uses the direct read of an operation that ADR-2032 leaves open as O-8.
+   - **Requirement on the app repositories.**
+     A release tag is pushed alone, one tag per push; this is a condition of the release list (section "Security"), stated in each listed repository's release instructions.
+   - **The synchronizer's reconciliation.**
+     The central synchronization also compares the release tags of every repository on the release list in its periodic anchor reconciliation (ADR-2032 section 7), which today compares branches and pull requests, not tags; adding tags there is part of MV-04.
+     A release tag the reconciliation finds without a stored delivery becomes an order like a delivered one, and the missing delivery is recorded and shown.
 2. **Any device with room.**
    The hub places the order on any runner device with free capacity, by the same placement as every VM ([E-71](../KONZEPT.md#e-71), [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md), D-2020-15), plus the licence counter of point 7.
    No device is prepared for iOS and none has a role ([E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), ADR-1774).
@@ -93,18 +99,21 @@ Meaning for this concept:
    The hub fixes the version and the build number of the order before the first attempt and never changes them for that order.
    If the device or the VM fails, the hub orders the same build again on another device ([E-78](../KONZEPT.md#e-78) point 6, [E-92](../KONZEPT.md#e-92) point 4).
    Before every attempt after the first, and before the VM of any attempt uploads, the state of the build in App Store Connect is read by bundle ID, version and build number: by the central executor before a repeated attempt is ordered, by the VM right before its upload.
-   Before each upload the order records the attempt and the identity of its archive (its SHA-256 and the UUIDs of its binaries); after it, the order records the identifiers App Store Connect returns for the delivery (Q-open 7 settles which).
+   Before a VM may transmit, the hub records that attempt's authorization to upload, with the identity of its archive (its SHA-256 and the UUIDs of its binaries); every authorized attempt counts as one that may have transmitted.
+   After the upload the order records the identifiers App Store Connect returns for the delivery (Q-open 7 settles which); a response that is lost, for example because the device died, leaves the attempt unresolved.
+   An attempt is resolved only by a terminal state of its own delivery, Complete or Failed of Apple's build upload statuses; Processing is not terminal (Q6).
    A build with the same bundle ID, version and build number is no proof by itself that this order uploaded it.
+   The cases are checked in this order, and the first that holds applies, so exactly one applies:
    - **This order's build.**
-     A build with that triple exists and matches a recorded attempt of this order by its delivery identifier or its archive identity: the order is done; no further attempt and no second upload.
+     A build with that triple exists, is Processing or Complete, and matches an authorized attempt of this order by its delivery identifier or its archive identity: the order is done; no further attempt and no second upload.
    - **Another build.**
-     A build with that triple exists but matches no recorded attempt, or the match cannot be shown: the hub stops the order for reconciliation by a person and uploads nothing.
-     A refusal of the upload as a duplicate (ITMS-90189, "Redundant Binary Upload") ends the same way.
-   - **Only a failed delivery, or none.**
-     The read succeeded and shows only a failed delivery of this order, or no upload of this order was ever sent: the attempt uploads with the same number, which App Store Connect allows after a failed delivery (Q6).
+     A build with that triple exists but matches no authorized attempt, or the match cannot be shown, or the upload was refused as a duplicate (ITMS-90189, "Redundant Binary Upload"): the hub stops the order for reconciliation by a person and uploads nothing.
    - **Unknown.**
-     The read failed, or an upload of this order was sent and no build or failed delivery of it is visible yet: this is never taken as absence.
-     The hub waits and reads again, and never uploads again blindly, because a build is processed before it appears in App Store Connect (Q6).
+     The read failed, or an authorized attempt has no confirmed terminal failure: its response was lost, or its delivery is Processing or not visible yet.
+     This is never taken as absence: the hub waits and reads again and never uploads again blindly, because a build is processed before it appears in App Store Connect (Q6).
+     An unresolved later attempt takes precedence over an earlier failure: a Failed first attempt never frees an upload while a later one is unresolved.
+   - **Free to upload.**
+     The read succeeded, and every authorized attempt of this order has a confirmed terminal failure (Failed), or there is none: the hub authorizes the next attempt, which uploads with the same number, which App Store Connect allows after a failed upload (Q6).
    The hub never raises the number by itself.
 6. **Only a release tag of an allowed repository reaches a release build.**
    App repositories may be public; code of a pull request, of a fork or of any branch never runs in a VM of a release order, and a release order never runs code that is not the tagged commit (section "Security").
@@ -124,10 +133,12 @@ The ways compared:
   - Against it: the signing secrets would sit in GitHub's repository secrets and reach the VM through the workflow, and the platform would have to learn of queued jobs from GitHub.
   - For it: the workflow stays as it is, with GitHub's log view.
 - **B. A tag order at the hub, no workflow at all (recommended).**
-  The hub reads the tag from the stored webhook delivery, runs the order of section "Decision" and reports the result as a commit status or check at the tag's commit, written by the central executor ([E-93](../KONZEPT.md#e-93) point 7).
+  The hub reads the tag from the stored webhook delivery or from the synchronizer's reconciliation (Decision point 1), runs the order of section "Decision" and reports the result as a commit status at the tag's commit, written by the central executor ([E-93](../KONZEPT.md#e-93) point 7).
+  The status is written through the one App "DFX Agent" and its scoped credential provider of [ADR-1759](1759-one-github-app-for-dfx-agent.md), as every DFX GitHub write of the Agent; no second App is created, and no check is written, because only the role `approval` writes checks (ADR-1759 section 3).
   - For it: no GitHub runner, no label to hijack, no queue to poll, no secret in GitHub and no path by which a pull request reaches a VM that receives the secrets.
   - For it: it uses no GitHub Actions workflow, so it holds under D-2 as changed and its D-2 (e), and it fits [E-34](../KONZEPT.md#e-34) (every self-hosted run through agent.dfx.swiss), E-93 (only the central synchronization reads GitHub) and [E-88](../KONZEPT.md#e-88) (the hub coordinates).
-  - Against it: the release job leaves the repository's workflow file; its log is served by the Agent API instead of GitHub; the repository needs the webhook and the App that writes statuses (Q9).
+  - Against it: the release job leaves the repository's workflow file; its log is served by the Agent API instead of GitHub; the repository needs the installation of "DFX Agent", its webhook and an operation that writes the release status (Q-open 9).
+  - Against it: the existing operation `status.hub` writes only the status `agent/hub` (ADR-1759 section 3); if no existing scope covers a release status, a distinct, narrowly scoped release-status operation is needed, a new scope of the provider for the owner and the reviewers to decide (D-2240-4).
 - **C. A workflow that asks the hub.**
   A GitHub-hosted workflow on the tag (or a `workflow_dispatch`) calls the Agent API to order the build and waits for it.
   - Against it: a token of the hub in GitHub's secrets and a hosted runner that waits; it adds nothing that B lacks.
@@ -278,11 +289,13 @@ No legal advice.
 
 - "The build string is used to uniquely identify the build throughout the system" (Apple, App Store Connect Help "Upload builds", read 2026-12-23); "A build is uniquely identified by the combination of the bundle ID, version number, and build string" (Apple, App Store Connect Help "App and compliance information", seen through a search on 2026-12-23).
 - Processing comes before visibility: "the build needs to be processed in Apple's system before it appears in App Store Connect" (Apple, App Store Connect Help "Upload builds", read 2026-12-23): a build that is not visible yet may still be processing, so a read that finds nothing right after an upload proves no absence.
+- A build upload has the states Processing, Failed and Complete; "If the build upload fails, you can reuse the same build number for your next upload", and one still Processing after more than 24 hours "may be an issue" (Apple, App Store Connect Help "Build upload statuses", read 2026-12-23).
 - "You'll be able to reuse a build number should your app delivery fail with an error" (Apple, WWDC25 session 328 "What's new in App Store Connect", transcript at 3:16, read 2026-12-23): reuse is allowed only after a failed delivery.
 - Builds can be uploaded with Xcode, `altool`, Transporter or the App Store Connect API (Help "Upload builds"; WWDC25 sessions 324 and 328); the VM uses one of them with the API key of its order, and the API also lets the central executor read a build's state without a Mac.
 - A second upload of a number App Store Connect already holds is refused as ITMS-90189 "Redundant Binary Upload" (secondary sources found by a search on 2026-12-23; Apple's own error list was not read).
 - Upload needs the role Account Holder, Admin, App Manager or Developer (Help "Upload builds").
-- Hence Decision point 5: the number is fixed per order, a build counts as this order's only with a match to a recorded attempt, an unknown state is waited out and never taken as absence, and a build of the same number that is not shown to be this order's, or a refusal as a duplicate, goes to a person, never to a new number chosen by the hub.
+- Hence Decision point 5: the number is fixed per order, every upload is authorized and recorded before it transmits, and a build counts as this order's only with a match to an authorized attempt.
+  A new upload needs a confirmed Failed for every attempt that may have transmitted, an unknown state is waited out and never taken as absence, and a build of the same number that is not shown to be this order's, or a refusal as a duplicate, goes to a person, never to a new number chosen by the hub.
   Which identifiers of a delivery or a build the API returns, and whether they match a recorded archive with certainty, is **open** (Q-open 7).
 
 ### Q7 Could the app be signed outside macOS (the alternative of D-2240-2)?
@@ -299,6 +312,7 @@ No legal advice.
   A release order runs exactly the tagged commit of an allowed repository, fetched by the central executor (ADR-538 section 4c).
   No pull request, fork, branch or workflow can start a release order: the order comes from the hub's own rule on a tag, not from anything the repository's code asks for (way B).
   A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, the tag is protected by a ruleset of the repository against creation by others, and its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)).
+  A repository joins the release list only with the rule that its release tags are pushed one at a time (Decision point 1); a tag that still arrives without a delivery is caught by the synchronizer's reconciliation, never by a read of the order.
 - **Where the secrets live.**
   The secrets are the signing private key and the App Store Connect API private key, DFX's own credentials; the provisioning profile and the certificates are public signing material that the signed product embeds (Decision point 4), kept beside them but not secret.
   Where they are kept is **open** and part of D-2240-2.
@@ -408,6 +422,9 @@ No legal advice.
   - C and D run a GitHub Actions workflow, which D-2 as changed on 2026-11-30 excludes in spec 16 section 13 and, as D-2 (e), in sections 18.2 and 18.8 (section "Context"); A contradicts D-2 itself.
   - Confirmation asked of the owner: does D-2 (e) also cover the iOS release workflow DFXswiss/btc-wallet still runs on GitHub-hosted runners, so that it is already a deviation until way B replaces it?
   - Recommendation: B, which runs no GitHub Actions workflow and so holds whatever the owner confirms.
+  - With B, the release status is written through the one App "DFX Agent" of [ADR-1759](1759-one-github-app-for-dfx-agent.md) ([ADR-1937](1937-the-hub-takes-every-github-webhook-event-and-stores-every-delivery.md) section 4.1, [ADR-538](538-a-runner-is-only-hardware.md) section 4c); never a second App, never a check through the role `approval`.
+  - Decision with it, for the owner and the reviewers: if the existing `status.hub` (the status `agent/hub` only) does not cover a release status, a distinct, narrowly scoped release-status operation is added as a new scope of the provider.
+  - Also with B: the requirement that release tags are pushed one at a time, and the synchronizer's reconciliation of release tags (Decision point 1).
 - **D-2240-5 The VM kind in the rules and its release.**
   - Questions: does a macOS build VM count as one of the things a runner device does under E-88 (which names Ubuntu VMs), and is it built in the launcher only (after ML-04 and ML-05) with the minimum version raised when it ships?
   - Recommendation: yes to both; no interim in today's runner, because E-96 point 4 forbids to extend it; the interim is `mac.request`, once D-2240-2 decided its secrets.
@@ -442,8 +459,8 @@ Each with the check that settles it.
    Check: MV-05 with a test app: record an archive, upload it, read during processing and after, upload the same number again, fail a delivery on purpose, and record each answer and identifier.
 8. Transfer time and storage of the image to every device, and where it is kept within the Xcode agreement.
    Check: MV-02 records the image's size and its transfer time to one device on the network of the devices; D-2240-3 answers the place.
-9. Which App writes the statuses on the app repositories, and are their webhook deliveries stored (E-94)?
-   Check: MV-04 reads the installations of the hub's Apps on the app repository and `hub.github_delivery_raw` for one tag push.
+9. Is the one App "DFX Agent" (ADR-1759) installed on each app repository and authorized for it in the organization's company record, are its webhook deliveries of a tag push stored (E-94), and does an existing scope of the provider cover a release status, or is a new release-status scope needed (D-2240-4)?
+   Check: MV-04 reads the App's installation and the organization's choice for the app repository, `hub.github_delivery_raw` for one single tag push, and the provider's operation catalogue for a scope that writes the release status.
 10. What the release job of DFXswiss/btc-wallet does today (its tool chain, its signing, its secrets).
     Check: MV-08 reads its workflow file and its last successful release run before the move.
 11. Does `workvm_exec` hand a vault item to a job on the target `mac`?
@@ -497,7 +514,10 @@ Each package is one pull request; none starts before the owner's decisions it de
 - **MV-04 The release order at the hub.**
   - Depends on: D-2240-4, D-2240-7.
   - Acceptance:
-    - Q-open 9 is answered: the App that writes the statuses is installed on the app repository, and one tag push of it is stored in `hub.github_delivery_raw`;
+    - Q-open 9 is answered: "DFX Agent" is installed on and authorized for the app repository, one single tag push of it is stored in `hub.github_delivery_raw`, and the release status is written by an existing scope or by the new release-status scope D-2240-4 decided;
+    - no release status is written through a second App or as a check through the role `approval`;
+    - a release tag pushed together with more than two other tags, for which GitHub sends no event, is found by the synchronizer's reconciliation of release tags and becomes exactly one order, with the missing delivery recorded and shown;
+    - no part of the release order reads GitHub itself to find a tag;
     - a stored tag delivery of an allowed repository makes exactly one order; a second delivery of the same tag makes none;
     - a tag that fails a condition of section "Security" makes no order and is shown with its reason;
     - version and build number are fixed in the order before its first attempt;
@@ -512,6 +532,8 @@ Each package is one pull request; none starts before the owner's decisions it de
     - the guest keeps the private keys, the `.p12` and the keychain password on a RAM disk only, every intermediate or output path that holds them unencrypted is RAM-backed, and it signs, uploads and deletes them;
     - a test shows that neither the VM's disk nor the device's disk nor the image holds a private key, the `.p12` or the keychain password; the profile and certificates embedded in the signed product are expected there;
     - the state check before a repeated attempt and before an upload follows Decision point 5, with a test for each of its four cases, including a read that fails and a build still processing;
+    - a test of the sequence "attempt 1 Failed, attempt 2 authorized, its device dies before the response is recorded, only attempt 1's failure is visible" ends in the case Unknown, never in Free to upload, until attempt 2 reaches a terminal state;
+    - every upload has a recorded authorization before it transmits, and no upload starts while an authorized attempt lacks a confirmed terminal failure;
     - the identifiers of the delivery and of the build that App Store Connect returns are recorded, and their match to a recorded upload attempt is shown or refuted (Q-open 7);
     - with D-2240-2 (c): the read-only check of section 9a of central-executor.md lists the names of the signing secrets on the executor's socket (Q-open 15);
     - with D-2240-2 (b) instead: the executor signs with `rcodesign` and uploads, and no secret reaches a runner device or a VM.
@@ -526,7 +548,7 @@ Each package is one pull request; none starts before the owner's decisions it de
   - Depends on: MV-04.
   - Acceptance:
     - the order's state, attempts, device and log are served by the Agent API only, each request within 100 ms; the web reads nothing else;
-    - the result is written to the tag's commit as a status by the central executor.
+    - the result is written to the tag's commit as a status by the central executor through "DFX Agent" and the scope of D-2240-4.
 - **MV-08 Documents and the move of the first app.**
   - Depends on: MV-01 to MV-07.
   - Acceptance:
@@ -551,6 +573,7 @@ Read on 2026-12-23 unless a date is named.
 - Xcode system requirements: https://developer.apple.com/xcode/system-requirements/
 - Xcode 27.3 release notes, section "Xcode AEA": https://developer.apple.com/documentation/xcode-release-notes/xcode-27_3-release-notes
 - App Store Connect Help, Upload builds: https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/
+- App Store Connect Help, Build upload statuses: https://developer.apple.com/help/app-store-connect/reference/app-uploads/build-upload-statuses
 - TN3125, Inside Code Signing: Provisioning Profiles: https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles
 - App Store Connect Help, App and compliance information (through a search): https://developer.apple.com/help/app-store-connect/reference/app-information/app-and-compliance-information/
 - WWDC25 session 328, What's new in App Store Connect: https://developer.apple.com/videos/play/wwdc2025/328/
