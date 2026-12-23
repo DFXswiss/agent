@@ -463,6 +463,7 @@ Size limits from `04-crypto.md` E8.
     a `blocked` limit of a record carries in `identity` the version the observation named (`record_version`, ADR-818 §6 amendment 2026-12-14), else the record's version when the hub made the limit;
     a `runner_refused` limit (ADR-818 §5) is kept under the access the refused order named - also `apikey:<owner>` for an own API key and `platform:<device>` for the platform key of a platform device - and holds for 300 s on the device that refused only,
     except the organization's record of a further program, which a refusal by a central executor that serves the session's relay bars for the sessions that relay serves (`access.org_program_step`, ADR-1882 decision 4);
+    a `runner_refused` limit with the reason `model_not_served` holds for its `session_id` alone, because the device's catalog lacks that session's model and not the credential (`limits.refuses`, second review of #2229, L1; no column changes);
     for a session whose task is pinned to a further program's family (ADR-1027) the own API key is `apikey:<family>:<owner>` and the own subscription `own:<family>:<owner>`, apart from the first program's `apikey:<owner>` and `own:<owner>` (`limits.own_api_key`, `limits.own_key`, `LIMIT_KEY`);
     read by the decision of a session's access, "My subscriptions" and the model picker alike (`agent_hub.models.quotas.further_usage`, `own_release`, `operator_files`); never deleted (the grants hold no DELETE, E-66); exported with the org
 - Table: `access_decision`

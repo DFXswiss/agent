@@ -186,7 +186,8 @@ refusal until a person wrote - it now takes the next candidate by the figure, or
 by `spread`; the periodic review moves it within `occasions.REVIEW_SECONDS`, `agent_hub.models.occasions.review`,
 so the push of the `429` does no more than before, ADR-1191). The runner's refusal also bars the owner's own record
 (`own_step`, and the second program's record in `program_step`) and DFX access (`platform_step`) on that device while
-it holds. A deferral holds for new
+it holds; a refusal because the device's catalog does not serve the session's model bars it for that session alone
+(`limits.refuses`, `limits.MODEL_NOT_SERVED`). A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
 all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. A record on probation
 (`limits.probation`: a reading or an answered request ended its block, and no answered request on it was made after
@@ -1003,7 +1004,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     held = _kept(
         kept, ("active", tuple(sorted(set(keys))), scope.now), lambda: limits.active(connection, keys, scope.now)
     )
-    marks = limits.marks_in(held, model=scope.model, device=scope.device)
+    marks = limits.marks_in(held, model=scope.model, device=scope.device, session=scope.session)
     refusals = limits.refusals_in(held, model=scope.model)
     # the subscriptions that refused this session itself with a `429` lately: it leaves them (`RATE_LIMITED`)
     limited = limits.rate_limited(connection, scope.session, keys, scope.now)
@@ -1495,7 +1496,7 @@ def program_step(connection: Connection, facts: Facts) -> Step:
     if subscription:
         return _subscription_step(connection, facts, facts.owner, [own])
     held = limits.active(connection, [own], facts.now).get(own, [])
-    barred_until = limits.refused_by(held, {facts.device}, facts.now)
+    barred_until = limits.refused_by(held, {facts.device}, facts.now, facts.session)
     return Step(FREE) if barred_until is None else Step(UNUSABLE, until=barred_until)
 
 
@@ -1508,7 +1509,7 @@ def _subscription_step(connection: Connection, facts: Facts, owner: UUID, keys: 
     # one read of the record's limits serves the runner's refusal and the marks of its provider
     active = limits.active(connection, keys, facts.now)
     held = [limit for key in keys for limit in active.get(key, [])]
-    barred_until = limits.refused_by(held, {facts.device}, facts.now)
+    barred_until = limits.refused_by(held, {facts.device}, facts.now, facts.session)
     if barred_until is not None:
         return Step(UNUSABLE, until=barred_until)
     # every limit that holds has an end after `now` (`limits.active`), except a block
@@ -1545,7 +1546,7 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
     if found is not None:
         return found
     own = limits.own_key(facts.owner) if step == "subscription" else limits.own_api_key(facts.owner)
-    barred_until = limits.refused(connection, own, facts.device, facts.now)
+    barred_until = limits.refused(connection, own, facts.device, facts.now, facts.session)
     if barred_until is not None:
         return Step(UNUSABLE, until=barred_until)
     if step == "api_key":
@@ -1610,7 +1611,7 @@ def platform_step(connection: Connection, facts: Facts) -> Step:
     organization on an org device (ADR-081 section 7) - used up while the hub keeps a limit for that key (its `402`,
     `limits`), and not usable while the runner of the device refused it (`limits.refuse`)."""
     access = limits.platform_key(facts.device) if facts.platform_device else limits.dfx_key(facts.device)
-    refused = limits.refused(connection, access, facts.device, facts.now)
+    refused = limits.refused(connection, access, facts.device, facts.now, facts.session)
     if refused is not None:
         return Step(UNUSABLE, until=refused)
     if facts.platform_device:

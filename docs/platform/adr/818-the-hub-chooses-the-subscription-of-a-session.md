@@ -818,6 +818,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    a refusal for production logs, `logs_read`, keeps none - and an immediate re-decision for
    that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
    order the hub changes from an outbox item is announced with the hint `reconcile {}`.
+   Amendment of 2026-12-23 (second review of #2229, L1): a refusal `model_not_served` keeps its `runner_refused` limit for the refused session alone (`limits.refuses`), because the device's catalog lacks that session's model, not the credential; every other session on the device keeps the access.
    Hub migration
    `20261210100511_access_orders`, runner migration `20261210100508_access_refused_item`.
    A further subscription the hub limits before
