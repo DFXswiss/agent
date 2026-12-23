@@ -58,9 +58,7 @@ STATE = (
     "SELECT seq, replay_until, clearing, rebuild_requested_at IS NOT NULL, clear_table, cleared_through"
     " FROM hub.gh_position WHERE name = 'projector'"
 )
-NEXT = (
-    "SELECT seq, event, body, received_at, owner FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
-)
+NEXT = "SELECT seq, event, body, received_at, owner FROM hub.github_delivery_raw WHERE seq > %s ORDER BY seq LIMIT 1"
 ADVANCE = (
     "UPDATE hub.gh_position SET seq = %s, moved_at = %s,"
     " replay_until = CASE WHEN replay_until <= %s THEN NULL ELSE replay_until END"

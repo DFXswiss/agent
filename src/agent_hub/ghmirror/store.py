@@ -159,9 +159,7 @@ ADD_LABELS = (
     " FROM unnest(%s::bigint[], %s::text[], %s::text[], %s::bytea[]) AS t(id, name, color, digest)"
     " ON CONFLICT (id, owner) DO NOTHING"
 )
-FIND_LABEL = (
-    "SELECT NULL::timestamptz, fact_digest, deleted FROM hub.gh_label WHERE id = %s AND owner = %s FOR UPDATE"
-)
+FIND_LABEL = "SELECT NULL::timestamptz, fact_digest, deleted FROM hub.gh_label WHERE id = %s AND owner = %s FOR UPDATE"
 WRITE_LABEL = (
     "INSERT INTO hub.gh_label (id, owner, repository_id, name, color, deleted, fact_digest, seq, written_at, source)"
     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'delivery') ON CONFLICT (id, owner) DO UPDATE SET repository_id ="

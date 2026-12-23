@@ -51,9 +51,7 @@ def test_an_admin_asks_an_operator_confirms_and_the_admin_ends(watch: Watch) -> 
     assert ended.status_code == 200, ended.text
     assert ended.json() == {"owner": OWNER, "org_id": org, "confirmed": True, "ended": True}
     assert rows(watch) == [(OWNER, UUID(org), True, True)]
-    assert [row[3] for row in audit_rows(watch.desk, "github_owner.request")] == [
-        {"owner": OWNER, "confirmed": False}
-    ]
+    assert [row[3] for row in audit_rows(watch.desk, "github_owner.request")] == [{"owner": OWNER, "confirmed": False}]
     assert [(row[1], row[3]) for row in audit_rows(watch.desk, "github_owner.confirm")] == [
         (UUID(operator.id), {"owner": OWNER, "confirmed": True})
     ]
