@@ -395,7 +395,8 @@
         "combination_unavailable",
         "vm_size_invalid",
         "backup_unhealthy",
-        "confirmation_required"
+        "confirmation_required",
+        "decision_ignored"
       ],
       "description": "codes the hub sends (enums/error-codes.json)"
     },

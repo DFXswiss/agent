@@ -392,11 +392,14 @@ def test_idle(tmp_path: Path) -> None:
         200,
         {"runner-1": {"seconds": 60, "restarted": True}},
     )
-    assert runner.env["AGENT_RUNNER_SESSION_IDLE_SECONDS"] == "60"
+    # the device override idle.session_s at the hub (ADR-820), never a variable of the runner
+    assert runner.decisions == {"idle.session_s": 60}
+    assert "AGENT_RUNNER_SESSION_IDLE_SECONDS" not in runner.env
+    assert ["rm", "-f", "~/home/runner-1/decisions.json"] in node.runs  # restarted with the hub's values
     assert call(ctx, "POST", "/runners/idle", {"seconds": 60})[1]["runner-1"]["restarted"] is False
     node.alive_names.clear()
     assert call(ctx, "POST", "/runners/idle", {"seconds": None})[1]["runner-1"] == {"seconds": None, "restarted": False}
-    assert "AGENT_RUNNER_SESSION_IDLE_SECONDS" not in runner.env
+    assert runner.decisions == {}
 
 
 def test_runner_store_query(tmp_path: Path) -> None:

@@ -38,12 +38,12 @@ from agent_hub.movedtarget import store, texts
 
 KIND = "moved_target"
 LINE = texts.LINE
-MOVED_TARGET_RUNNER = 19
+MOVED_TARGET_RUNNER = 20
 """The first runner version that hands notices of this kind and no longer checks its sessions itself: the version its
-raise file `runner_raises/PR-1970.json` gives (ADR-1299, amendment of 2026-12-22), the eighth raise file after the
-frozen 11 in merge order (`tests/platform/hub/movedtarget/test_movedtarget.py`); 12 to 18 are the raise files develop
-merged before it - `ADR-2020.json`, `ADR-1914.json`, `PR-2143.json`, `ADR-1776.json`, `PR-1979.json`, `ADR-1939.json`
-and `PR-2098.json` -, whose runners still check their sessions themselves."""
+raise file `runner_raises/PR-1970.json` gives (ADR-1299, amendment of 2026-12-22), the ninth raise file after the
+frozen 11 in merge order (`tests/platform/hub/movedtarget/test_movedtarget.py`); 12 to 19 are the raise files develop
+merged before it - `ADR-2020.json`, `ADR-1914.json`, `PR-2143.json`, `ADR-1776.json`, `PR-1979.json`, `ADR-1939.json`,
+`PR-2098.json` and `ADR-820.json` -, whose runners still check their sessions themselves."""
 LIST_WINDOW = timedelta(hours=6)
 """How old an ordered answer the devices are still listed: one that waited longer is stale."""
 _RUNNER = "SELECT COALESCE(runner_version >= %s, false) FROM hub.device WHERE id = %s"

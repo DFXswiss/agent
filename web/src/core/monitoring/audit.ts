@@ -74,6 +74,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'deploy.target',
   'device.certify',
   'device.connect',
+  'device.decision',
   'device.disconnect',
   'device.enroll',
   'device.launcher_order',

@@ -325,12 +325,21 @@ packages that add them.
   - Why it is needed: paid resources consume credit (Idee 47, E-14); without credit the operator would pay
   - Handling: the step the platform starts (E-05): every operator is asked once per occasion (`operator.request`, ADR-079 §4); the person sees that credit has been requested; the task goes on by itself once credit is set
   - Started by: hub (notification), operator (credit)
+- Code: `decision_ignored`
+  - Where: request
+  - Class: `technical`
+  - Why it is needed: a runner below version 19 ignores the hub's `decisions` and keeps its own former settings (ADR-820, WP-00); a device override for such a device, or - while the hub's minimum runner version is below 19 - a platform or kind default other than the former runner default, would be shown as set while those devices do not carry it out
+  - Handling: the step the platform starts (E-05): nothing is written; the device's runner is updated (it then takes the override), and a default other than the former one is set once the hub's minimum runner version is 19 (`PUT /v1/platform/decisions`, `PUT /v1/orgs/{org}/devices/{device}/operator-root`)
+  - Started by: operator, person
 - Code: `decision_missing`
-  - Where: work VM job (an SSH key of the agent vault, ADR-904 decision 9, stage S1d); operation `telegram.find`/`telegram.send` (the owner's Telegram account, ADR-904 decision 8, stage S2b; the text of an `upstream_error`)
+  - Where: work VM job (an SSH key of the agent vault, ADR-904 decision 9, stage S1d); operation `telegram.find`/`telegram.send` (the owner's Telegram account, ADR-904 decision 8, stage S2b; the text of an `upstream_error`); device state (the hub's `decisions`, ADR-820 WP-00: the section or one of its leaves is missing)
   - Class: `technical`
   - Why it is needed: the device forwards an SSH key only while the hub's decision on it holds (`valid_seconds`, rule E-76); an answer of an older hub that does not say how long would let the key serve without the hub deciding again;
-    likewise the device sends a Telegram message only on the hub's answer whether it holds the send for the owner's confirmation (`held_until`) and when to ask again (`retry_after_seconds`) - a device schedule of its own would be a decision of the device (ADR-820)
-  - Handling: the step the platform starts (E-05): the device forwards no key and the job does not start, or it drops the key of a running job (`agent_runner.vaultuse.ssh`); for Telegram nothing is read or sent and the operation ends `upstream_error` (`agent_runner.vaultuse.telegramform.held`); the operator updates the hub and the session runs the command again
+    likewise the device sends a Telegram message only on the hub's answer whether it holds the send for the owner's confirmation (`held_until`) and when to ask again (`retry_after_seconds`) - a device schedule of its own would be a decision of the device (ADR-820);
+    likewise the runner holds no default of a former device setting (ADR-820 WP-00): without the hub's `decisions`, or without one of its leaves, a value of its own would be a decision of the device
+  - Handling: the step the platform starts (E-05): the device forwards no key and the job does not start, or it drops the key of a running job (`agent_runner.vaultuse.ssh`); for Telegram nothing is read or sent and the operation ends `upstream_error` (`agent_runner.vaultuse.telegramform.held`); the operator updates the hub and the session runs the command again;
+    for the hub's `decisions` the runner refuses the new work that needs the missing decision (`decision_missing <field>`, `agent_runner.decisions.require`; `image build` and the start of a VM, a session or a work VM) and reports `runner.alert decision_missing`;
+    the operator updates the hub (a hub before ADR-820 names no `decisions`) or sets the missing decision at the hub (`PUT /v1/platform/decisions`), and the runner takes it with its next device state
   - Started by: runner, operator, agent
 - Code: `decrypt_failed`
   - Where: request

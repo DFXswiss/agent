@@ -112,6 +112,27 @@ EMPTY_SECTIONS: dict[str, Any] = {
 }
 
 
+PLATFORM_DECISIONS: dict[str, Any] = {
+    "idle": {
+        "session_s": 1800,
+        "vm_s": 1800,
+        "workvm_s": 600,
+        "workvm_keep_stopped_s": 86_400,
+        "browser_s": 600,
+        "mac_s": 3600,
+        "mac_lost_s": 300,
+    },
+    "queue": {"workvm_s": 900, "mac_s": 3600},
+    "pool": {"session": 1, "workvm": 1},
+    "workvm": {"max_size": 8},
+    "context": {"interval_s": 600, "workspace_mib": 4096, "transcript_mib": 4096, "wait_s": 180},
+    "log_max_mib": 256,
+    "browser": {"live_max_kbps": 3000, "search_url": ""},
+    "guest_operator_root": True,
+}
+"""The decisions of a platform device without a class (ADR-820, migration 20261221211500_device_decision)."""
+
+
 def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
     """ADR-088 section 2: the one source of the runner's subagent limits."""
     device, _ = fleet.platform_device()
@@ -189,6 +210,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "review2_models": review2.models(),
         # ADR-1316 P9b: the version of the hub's moved-target text rule (`agent_hub.movedtarget.rule.RULE`)
         "moved_target_rule_version": moved_rule.VERSION,
+        # ADR-820 (WP-00): the seeded platform defaults; no `vm_size` for a device without a class
+        "decisions": PLATFORM_DECISIONS,
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)

@@ -823,6 +823,26 @@
       "owner": "CTR-01"
     },
     {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/devices/{device}/operator-root",
+      "name": "org-device-operator-root",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "device": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-device-operator-root.request.json",
+      "response": "api/org-device-operator-root.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-820-DECISIONS"
+    },
+    {
       "method": "POST",
       "path": "/v1/tasks",
       "name": "tasks-create",
@@ -5021,6 +5041,23 @@
       "read_resource": null,
       "streaming": false,
       "owner": "VM-PACKAGES"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/platform/decisions",
+      "name": "platform-decision",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-decision.request.json",
+      "response": "api/platform-decision.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-820-DECISIONS"
     },
     {
       "method": "POST",

@@ -69,7 +69,7 @@ Hardware validation before the release (a test device outside the fleet, with th
 6. Control and host: the runner account's connection to the slot's pinned SSH port, a runner's hub connection, name resolution, an address renewal of the LAN interface and a reboot (then `after-reboot-check.sh`) all work, with the guard still loaded after the reboot.
 7. Upgrade: install the previous release first, then the release under test; `firewall check` shows `anchor_mismatch` in between and `ok=yes` after the install.
 8. `workvm uninstall` and compare with the saved state.
-Keep the logs and counters; a single hit on a fixture means the guard does not close the path on that macOS and client release, and the release does not go to the devices.
+   Keep the logs and counters; a single hit on a fixture means the guard does not close the path on that macOS and client release, and the release does not go to the devices.
 
 ## 1. Preconditions
 - Runner at a version with work VMs.
@@ -192,10 +192,9 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    is a symbolic link; remove the link by hand and run it again.
 
 Sizing: a work VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 to 12 (every request names N as `cpus`, or a resource declaration does).
-`AGENT_RUNNER_WORKVM_MAX_CPUS` (1-12, default 8) caps the cores of one work VM on the device.
-An older device configuration with `AGENT_RUNNER_WORKVM_MAX_SIZE` keeps starting (translated: `standard` 4, `large` 8, `xlarge` 12) and logs `runner.config_translated` at every start: rename the setting to `AGENT_RUNNER_WORKVM_MAX_CPUS` in the device configuration.
-`AGENT_RUNNER_VM_CPUS` / `AGENT_RUNNER_VM_MEMORY_MIB` become `AGENT_RUNNER_VM_POOL_CPUS` the same way when cores and RAM are one row of a class table.
-Otherwise (for example 12 cores with 8 GiB) the runner still starts with a pool of 4 cores and logs `runner.config_size_replaced` at every start: set `AGENT_RUNNER_VM_POOL_CPUS` and remove the two former settings.
+The hub caps the cores of one work VM per device (`decisions.workvm.max_size`, ADR-820; 8 by default): a platform operator sets it with `PUT /v1/platform/decisions` (`{"field": "workvm.max_size", "value": 12, "scope": "device", "device_id": "<device>"}`).
+The size of the session-VM warm pool and the golden is the hub's `decisions.vm_size` likewise.
+An older device configuration with `AGENT_RUNNER_WORKVM_MAX_CPUS`, `AGENT_RUNNER_WORKVM_MAX_SIZE`, `AGENT_RUNNER_VM_POOL_CPUS`, `AGENT_RUNNER_VM_CPUS` or `AGENT_RUNNER_VM_MEMORY_MIB` keeps starting: the values are not read, the daemon names them once at its start (`runner.config_moved`) and reports `runner.alert config_moved`; set the value at the hub and remove the variable.
 `AGENT_RUNNER_VM_DISK_GIB` is no longer read (`runner.config_ignored`): every VM has 15 GiB disk per core, and a golden built from now on has the disk of one package, which each clone grows.
 Work VMs share the RAM
 budget with the workgroup VMs through the device's one admission (05-runner.md §3.8): the kind with the fewest active
@@ -298,8 +297,8 @@ its content moves to a volume without one, with supported commands only (`agent_
 - Work VMs are temporary.
   The runner tears a VM down:
   - when the session releases it;
-  - after 10 minutes idle (`WORKVM_IDLE_SECONDS`) it is stopped: the slot is free, the disk stays, the next command
-    starts it again; a stopped VM is deleted after a day (`WORKVM_KEEP_STOPPED_SECONDS`).
+  - after 10 minutes idle (`decisions.idle.workvm_s`) it is stopped: the slot is free, the disk stays, the next command
+    starts it again; a stopped VM is deleted after a day (`decisions.idle.workvm_keep_stopped_s`).
     Slots in use:
     `agent-runner status` (`runner.status.workvm`) and the metrics `agent_runner_workvm_slots{state}` and
     `agent_runner_workvm_requests_waiting` (ADR-059 addendum 4);

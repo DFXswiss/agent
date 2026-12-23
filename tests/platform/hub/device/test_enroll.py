@@ -45,6 +45,8 @@ def test_platform_enrollment_waits_for_certification(fleet: Fleet) -> None:
     assert response.extensions["hub_signature"] is True
     rows = fleet.rows("SELECT kind, state, owner_org, os, arch, capacity FROM hub.device WHERE id = %s", device.id)
     assert rows == [("platform", "pending_certification", None, "linux", "arm64", rows[0][5])]
+    # ADR-820 (WP-00): the hub counts the slots from the reported memory in its size of a session VM (8 GiB)
+    assert (rows[0][5]["vm_slots_total"], rows[0][5]["vm_slots_free"]) == (8, 8)
     stored = fleet.rows(
         "SELECT invite_id, request, certified_at FROM hub.device_enrollment WHERE device_id = %s", device.id
     )

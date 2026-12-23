@@ -322,6 +322,7 @@ AUDIT_ACTIONS = frozenset(
         "device.resume",
         "device.retire",
         "device.vm_class",
+        "device.decision",
         "device.launcher_order",  # ADR-2020 section 4, ML-03
         "device_request.answered",
         "device_request.delivered",

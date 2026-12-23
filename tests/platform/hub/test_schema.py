@@ -437,7 +437,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
     # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
     # SELECT, INSERT, UPDATE:
-    # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
+    # a hook is retired, never deleted; the daily counters and each hook's kept figures only grow (E-66, ADR-798 A1.2,
+    # V-PR2114 of docs/platform/hub-call-inventory.md)
     # SELECT, INSERT, UPDATE:
     # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
     # migration 20261214072649_boards);

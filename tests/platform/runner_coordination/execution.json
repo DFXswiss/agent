@@ -59,6 +59,7 @@
     "central_operations": "credential",
     "ci_placed_checks": "execution:CI",
     "credentials": "credential",
+    "decisions": "execution:support",
     "dfx_keys": "credential",
     "github_revoke": "credential",
     "github_selection": "credential",
