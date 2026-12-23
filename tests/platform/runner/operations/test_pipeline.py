@@ -374,16 +374,24 @@ class PullsClient:
         return SimpleNamespace(data=pull)
 
 
-async def page_kit(env: Any, api: int) -> tuple[OKit, PullsClient]:
-    """The pipeline with the real creation executor over `PullsClient`, towards a hub of `limits.api` `api` whose answer
-    names the page address for a registration that names its repository (PR-2279)."""
+ABSENT = object()
+"""The hub's device state names no `limits.pull_page_link` (`page_kit`)."""
+
+
+async def page_kit(env: Any, api: int, switch: object = True) -> tuple[OKit, PullsClient]:
+    """The pipeline with the real creation executor over `PullsClient`, towards a hub of `limits.api` `api` that
+    publishes its switch `pull_page_link` as `switch` (`ABSENT`: not at all) and whose answer names the page address for
+    a registration that names its repository (PR-2279)."""
     client = PullsClient()
 
     async def create(ctx: OperationContext) -> dict[str, Any]:
         return await pulls.create_pull_request(ctx, client)  # type: ignore[arg-type]
 
     kit_, _ = await comment_kit(env, executors={"github.create_pull_request": create})
-    kit_.pipeline.env.desired = {"limits": {"api": api}}
+    limits: dict[str, Any] = {"api": api}
+    if switch is not ABSENT:
+        limits["pull_page_link"] = switch
+    kit_.pipeline.env.desired = {"limits": limits}
     kit_.hub.decider = lambda body: (
         {"state": "accepted", "pull_page": {"prefix": PAGE_PREFIX}} if "pull_page" in body else None
     )
@@ -416,9 +424,19 @@ def test_a_hub_of_limits_api_10_answers_the_page_address_and_the_creation_writes
     run(rig, body)
 
 
-def test_a_hub_below_limits_api_10_gets_no_fact_and_the_creation_is_one_write(rig: Rig) -> None:
+@pytest.mark.parametrize(
+    ("api", "switch"),
+    [(9, True), (10, False), (10, ABSENT), (10, "true")],
+    ids=["below_api_10", "switch_off", "switch_absent", "switch_not_exactly_true"],
+)
+def test_without_api_10_and_the_published_switch_no_fact_is_sent_and_the_creation_is_one_write(
+    rig: Rig, api: int, switch: object
+) -> None:
+    """Review 2 of a874790: below `limits.api` 10, and at 10 while the hub does not publish `pull_page_link` exactly
+    true, the registration names no repository: the request is the one it was before the feature."""
+
     async def body(env: Any) -> None:
-        kit_, client = await page_kit(env, 9)
+        kit_, client = await page_kit(env, api, switch)
         sid = await kit_.session()
         op = await kit_.run(sid, "github.create_pull_request", dict(PAGE_PARAMS))
         assert op.state == "succeeded"

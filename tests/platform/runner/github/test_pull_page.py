@@ -25,12 +25,19 @@ LINE = PREFIX + "12"
 # ------------------------------------------------------------------------------------------------- the pure parts
 
 
-def test_the_hub_takes_the_fact_from_limits_api_10() -> None:
-    assert pull_page.hub_takes({"limits": {"api": 10}})
-    assert pull_page.hub_takes({"limits": {"api": 11}})
+def test_the_fact_is_named_from_limits_api_10_only_while_the_hub_publishes_its_switch_on() -> None:
+    """Review 2 of a874790: with the switch off the registration is the one before the feature (no repository name)."""
+    assert pull_page.hub_takes({"limits": {"api": 10, "pull_page_link": True}})
+    assert pull_page.hub_takes({"limits": {"api": 11, "pull_page_link": True}})
     refused: list[dict[str, Any] | None] = [
         None,
         {},
+        {"limits": {"api": 10}},  # switch absent
+        {"limits": {"api": 10, "pull_page_link": False}},  # switch off
+        {"limits": {"api": 10, "pull_page_link": "true"}},  # not exactly true
+        {"limits": {"api": 10, "pull_page_link": 1}},
+        {"limits": {"api": 9, "pull_page_link": True}},  # below 10
+        {"limits": {"api": True, "pull_page_link": True}},
         {"limits": {"api": 9}},
         {"limits": {"api": True}},
         {"limits": "x"},
@@ -103,7 +110,9 @@ def test_the_kept_prefix_is_read_from_the_checks() -> None:
         (f"{LINE}\r\n\r\nEN:\r\nOne.", f"{LINE}\n\nEN:\r\nOne."),
         (f"{LINE}\n{LINE}\nEN:\nOne.", f"{LINE}\n\nEN:\nOne."),
         (f"{LINE} \n", LINE),
-        ("\n\nEN:\nOne.", f"{LINE}\n\n\n\nEN:\nOne."),
+        ("\n\nEN:\nOne.", f"{LINE}\n\nEN:\nOne."),  # the session's leading blank lines are taken off
+        (f"\n{LINE}\n\n{LINE}\n \nEN:\nOne.", f"{LINE}\n\nEN:\nOne."),
+        (f"{LINE}\n\n\n\nEN:\nOne.", f"{LINE}\n\nEN:\nOne."),
         # another page's address is text: the line goes before it
         (f"{PREFIX}13\n\nEN:\nOne.", f"{LINE}\n\n{PREFIX}13\n\nEN:\nOne."),
         (f"EN:\n{LINE}", f"{LINE}\n\nEN:\n{LINE}"),
@@ -247,6 +256,27 @@ def test_the_sessions_own_creation_found_again_gets_the_line_and_a_foreign_one_d
     client = Client({LIST: [_pull(body="Theirs.", user={"id": 5}, created_at=now)]})
     result = _create(client, _ctx(CREATE, {"pull_page": PREFIX}))
     assert result["existing"] is True
+    assert [method for method, _, _ in client.seen] == ["GET"]
+
+
+def test_the_found_creations_result_is_the_answer_of_its_second_write() -> None:
+    """Review 2 of a874790: the session's own creation found again answers GitHub's answer to the second write, not the
+    older list; the list's result stays only when nothing was written or the write was refused."""
+    now = datetime.now(UTC).isoformat()
+    listed = _pull(body="EN:\nOne.", user={"id": 77}, created_at=now, draft=True)
+    answered = _pull(body=f"{LINE}\n\nEN:\nOne.", draft=False, id=9012)
+    client = Client({LIST: [listed], PATCH: answered})
+    result = _create(client, _ctx(CREATE, {"pull_page": PREFIX}, attempt=2))
+    assert (result["draft"], result["id"]) == (False, 9012)
+    assert "existing" not in result
+    # refused: the list's result stands
+    client = Client({LIST: [listed]}, refuse="PATCH")
+    result = _create(client, _ctx(CREATE, {"pull_page": PREFIX}, attempt=2))
+    assert (result["draft"], result["id"]) == (True, 512)
+    # nothing written (no answer of the hub): the list's result stands
+    client = Client({LIST: [listed]})
+    result = _create(client, _ctx(CREATE, None, attempt=2))
+    assert (result["draft"], result["id"]) == (True, 512)
     assert [method for method, _, _ in client.seen] == ["GET"]
 
 

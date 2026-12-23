@@ -461,7 +461,9 @@ async def _open_pull(
     pull = ops.obj(answer.data[0])
     found = _created(pull, not await _own(ctx, client, pull, posted=posted))
     if "existing" not in found:
-        await page_line(ctx, client, repo, found["number"], pull.get("body"))
+        patched = await page_line(ctx, client, repo, found["number"], pull.get("body"))
+        if patched is not None:
+            found = _created(patched, False)  # the second write's own answer is the result, as for a creation
     return found
 
 

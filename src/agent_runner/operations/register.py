@@ -77,9 +77,11 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   refusal (`Decision.ready_refused`).
 - `pull_page` (PR-2279): for a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`,
   that passed the local checks, the repository as the session named it (`github.pull_page.facts_of`), only towards a
-  hub with `limits.api` 10 or more (`page_facts`, `pull_page.hub_takes`). The hub answers the address of the pull
-  request's page without its number while its switch is on and it coordinates the repository (`Decision.pull_page`),
-  which the pipeline keeps with the checks; the executor puts that line first in the text it writes.
+  hub with `limits.api` 10 or more that publishes its switch `pull_page_link` on (`limits.pull_page_link` true;
+  `page_facts`, `pull_page.hub_takes`): with the switch off the registration names nothing more. The hub answers the
+  address of the pull request's page without its number while its switch is on and it coordinates the repository
+  (`Decision.pull_page`), which the pipeline keeps with the checks; the executor puts that line first in the text it
+  writes.
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -324,8 +326,8 @@ async def build(
     the review facts of a `web.request` count as GitHub's (`review_once.github_hosts`); `dispatch_facts`: the hub takes
     `dispatch_pull` (`github.dispatch_facts.hub_takes_facts`); `merge_targets`: the hub takes `merge_target` and asks
     its own merge request for a `github.merge` (`github.merge_release.hub_takes_target`, ADR-1905); `ready_targets`:
-    the hub takes `ready_target` (`github.ready_target.hub_takes`); `page_facts`: the hub takes `pull_page`
-    (`github.pull_page.hub_takes`, PR-2279)."""
+    the hub takes `ready_target` (`github.ready_target.hub_takes`); `page_facts`: the hub takes `pull_page` and
+    publishes its switch `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -580,7 +582,8 @@ def ready_field(
 
 
 def page_field(op_type: str, params: Mapping[str, Any], *, enabled: bool) -> dict[str, Any]:
-    """`pull_page` of a checked pull request write towards a hub that takes it (`enabled`; PR-2279; empty otherwise and
+    """`pull_page` of a checked pull request write towards a hub that takes it with its switch on (`enabled`,
+    `github.pull_page.hub_takes`; PR-2279; empty otherwise and
     for every other operation): the repository as the session named it (`github.pull_page.facts_of`)."""
     found = pull_page.facts_of(op_type, params) if enabled else None
     return {} if found is None else {pull_page.DATA: found}

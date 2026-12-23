@@ -80,7 +80,7 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 
 How the line is built (pull request #2279, behind the switch `pull_page_link`):
 
-- The hub decides at the registration: the runner names the repository of a creation or of a change of the text, and the hub answers the address without its number while the switch is on and it coordinates the repository (`agent_hub.operations.pullpage`); the runner appends the number and applies the answer, nothing more.
+- The hub decides at the registration: while the hub publishes its switch on, the runner names the repository of a creation or of a change of the text, and the hub answers the address without its number while the switch is on and it coordinates the repository (`agent_hub.operations.pullpage`); the runner appends the number and applies the answer, nothing more.
 - A second write of a creation that fails leaves the pull request as it is: the runner logs it, and the creation's result stands.
 - A creation of the session found again after a lost answer gets the line; a pull request somebody else opened is left as it is.
 - A change through the platform that sends no text leaves the text as it is.

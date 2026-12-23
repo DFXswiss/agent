@@ -5133,7 +5133,7 @@ Pipeline for every `request_operation`:
     registration (check H3e on `ready_target`) and its own writer marks the draft ready; without the hub's acceptance
     (`checked.ready_target`, a hub below `limits.api` 9) `rights_denied` with `ready_rule=hub_outdated` and the log
     line `runner.github ready_refused`, checked right after the first read, before any write
-    → with the hub's `pull_page` answer kept with the checks (pull request #2279), the `body` sent has the page address first, every leading copy of it taken off (`pull_page.put_first`);
+    → with the hub's `pull_page` answer kept with the checks (pull request #2279), the `body` sent has the page address first, then exactly one blank line, every leading copy of it and every leading blank line taken off (`pull_page.put_first`);
     `github.create_pull_request` then writes the created pull request's text a second time with the address first (`pulls.page_line`, `PATCH /repos/{r}/pulls/{n} {body}`, nothing when it is first already);
     a refusal of that write is logged as `runner.github page_line ... outcome=refused:<kind>` and the creation's result stands; without the answer both write the text as before
 - Type: Ready chokepoint of the GitHub client (ADR-1298, `ready_shapes`, `client.ReadyRefused`)

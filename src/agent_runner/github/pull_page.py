@@ -7,13 +7,15 @@ no list of repositories and judges no switch.
 
 - `facts_of(op_type, params)`: `pull_page` of the registration, `{repo}` as the session named it, for a
   `github.create_pull_request` and for a `github.update_pull_request` that changes `body`; None for everything else.
-  Only towards a hub that takes it (`hub_takes`, `limits.api` `HUB_API`): an older hub refuses an unknown field.
+  Only towards a hub that takes it and publishes its switch on (`hub_takes`: `limits.api` `HUB_API` and
+  `limits.pull_page_link` true): an older hub refuses an unknown field, and with the switch off the registration stays
+  the one it was before the feature.
 - `parse(value)`: the hub's answer `{prefix}` (the address without the number), None when absent; `ValueError` for any
   other form (`PREFIX_RE`). The pipeline keeps the prefix with the operation's checks (`DATA`).
 - `address(prefix, number)`: the line, the prefix and the pull request's number.
-- `put_first(body, line)`: the text with the line first - every leading line that is exactly that line, and the blank
-  lines after them, are taken off, then the line, a blank line and the rest; a text that is empty or only such lines
-  becomes the line alone. Applied to the same line again it changes nothing.
+- `put_first(body, line)`: the text with the line first - every leading line that is exactly that line or blank is
+  taken off, then the line, exactly one blank line and the rest, which starts with neither; a text that is empty or
+  only such lines becomes the line alone. Applied to the same line again it changes nothing.
 - `first(body, line)`: whether the text's first line is exactly the line.
 
 Without the hub's answer (the switch off, a repository the hub does not coordinate, a hub older than `HUB_API`) the
@@ -65,9 +67,13 @@ def published() -> bool:
 
 
 def hub_takes(desired: Mapping[str, Any] | None) -> bool:
-    """The hub takes `pull_page` in a registration (`limits.api` `HUB_API` or more)."""
+    """The registration names `pull_page`: the hub takes it (`limits.api` `HUB_API` or more) and publishes its switch
+    `pull_page_link` on (`limits.pull_page_link` exactly true, as `publish` reads it). With the switch off, absent or of
+    any other value, the registration is the one it was before the feature: no repository name is sent."""
     found = None if desired is None else desired.get("limits")
-    value = found.get("api") if isinstance(found, Mapping) else None
+    if not isinstance(found, Mapping) or found.get("pull_page_link") is not True:
+        return False
+    value = found.get("api")
     return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_API
 
 
@@ -119,10 +125,7 @@ def put_first(body: str | None, line: str) -> str:
     """`body` with `line` first (module docstring)."""
     lines = _lines(body or "")
     at = 0
-    while at < len(lines) and _same(lines[at], line):
-        at += 1
-    if at:
-        while at < len(lines) and not lines[at].strip():
-            at += 1
+    while at < len(lines) and (_same(lines[at], line) or not lines[at].strip()):
+        at += 1  # every leading copy of the line and every leading blank line: the result is the same each time
     rest = "\n".join(lines[at:])
     return line if not rest.strip() else f"{line}\n\n{rest}"
