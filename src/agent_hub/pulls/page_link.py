@@ -22,10 +22,11 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   else it writes exactly that read text with the line first (`put_first`: every leading copy of the line and the
   blank lines after it taken off, then the line, a blank line and the rest) with one
   `PATCH /repos/{owner}/{repo}/pulls/{number} {body}`. Both requests run outside every transaction (ADR-1191 section
-  3) and outside every request of the Agent API. A pull request GitHub names closed is left as it is (`closed`).
+  3) and outside every request of the Agent API. A pull request the delivery or GitHub names closed is left as it is
+  (`closed`); a delivery that names it closed costs no read.
 - **The one gap.** GitHub's API has no conditional update of a pull request's text: an edit of a person that reaches
   GitHub between the job's read and its write is overwritten by the write. That gap is accepted; GitHub keeps the
-  earlier text in the edit history of the description, and the edit's own delivery is judged again afterwards.
+  earlier text in the edit history of the description.
 - **Durable without a table of its own.** The hub keeps every delivery (`hub.github_delivery_raw`, E-66): after a
   start of the hub process or a switch-on, and after a note was left out for the bound `PENDING_MAX` (counted in
   `left_out` and logged `pulls.page_link left_out`), the job sweeps the stored `opened` and `edited` deliveries again
@@ -162,8 +163,8 @@ def _code(kind: str, code: str) -> str:
 @dataclass(frozen=True)
 class Noted:
     """A delivery of a pull request (module docstring): the repository as the payload names it, the number, the text
-    the delivery carries, the delivery's `seq`, the moment it was noted, and how often the job judged it without
-    deciding it (`Pending.keep`)."""
+    the delivery carries, the delivery's `seq`, the moment it was noted, how often the job judged it without deciding it
+    (`Pending.keep`), and whether the delivery names the pull request closed (`judge` reads nothing then)."""
 
     repo: str
     number: int
@@ -171,6 +172,7 @@ class Noted:
     seq: int
     at: datetime
     tries: int = 0
+    closed: bool = False
 
     @property
     def key(self) -> tuple[str, int]:
@@ -190,7 +192,8 @@ def noted_of(event: str, payload: Mapping[str, Any], seq: int, at: datetime) -> 
         return None
     if body is not None and not isinstance(body, str):
         return None
-    return Noted(name, number, body or "", seq, at)
+    closed = isinstance(pull, Mapping) and pull.get("state") == "closed"
+    return Noted(name, number, body or "", seq, at, closed=closed)
 
 
 class Pending:
@@ -337,8 +340,6 @@ def sweep(pool: Any, now: datetime, pending: Pending) -> int:
                 low, high = int(first_seq), int(top)
                 pending.sweep_from = low if pending.sweep_from is None else min(pending.sweep_from, low)
                 pending.sweep_until = high if pending.sweep_until is None else max(pending.sweep_until, high)
-                if pending.position is not None and low <= pending.position:
-                    pending.position = None
     noted = 0
     for _ in range(SWEEP_PAGES):
         with pending._lock:
@@ -469,7 +470,7 @@ def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
         return NO_WRITER
     with transaction(pool) as connection:
         rows = connection.execute(COORDINATED, (sorted(acting), noted.repo)).fetchall()
-    mine = [(str(row[0]), str(row[1])) for row in rows if str(row[0]).lower() in acting]
+    mine = [(str(row[0]), str(row[1])) for row in rows]  # `COORDINATED` reads only the organizations of `acting`
     if not mine:
         return NOT_COORDINATED
     org, name = mine[0]
@@ -480,8 +481,10 @@ def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
 
 def judge(pool: Any, noted: Noted, writer: Any, origin: str) -> str:
     """The outcome of one noted pull request (module docstring, "Read right before the write"): nothing when the
-    delivery's text or the text read from GitHub has the line first; else one write of exactly the read text with the
-    line first."""
+    delivery names it closed, or when the delivery's text or the text read from GitHub has the line first; else one
+    write of exactly the read text with the line first."""
+    if noted.closed:
+        return CLOSED
     target = _target(pool, noted, writer)
     if isinstance(target, str):
         return target
