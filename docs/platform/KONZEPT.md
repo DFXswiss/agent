@@ -3830,7 +3830,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
   Ergänzt am 2026-12-23 ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), Entscheid O-2 des Auftraggebers): Der Hub hält die Fakten jedes Repositorys, dessen Meldungen er speichert, im Klartext, nicht nur die der Core-Repositories; lesen darf sie jedes Mitglied der Plattform-Organisation, der der GitHub-Eigentümer zugeordnet ist.
   Wortlaut: „ja , wir geben alle berechtigungen um das ziel zu erreichen die github kontingent als flaschenhals zu lösen“.
-  Texte bleiben ausserhalb der gespeicherten Meldungen bis zum Entscheid O-7 bei GitHub; jede Fähigkeit bleibt hinter ihrem Schalter.
+  Texte bleiben ausserhalb des Spiegels bis zum Entscheid O-7; jede Fähigkeit bleibt hinter ihrem Schalter.
 
 <a id="e-84"></a>
 
