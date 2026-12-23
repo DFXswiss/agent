@@ -135,6 +135,11 @@ that announced it; a device without it keeps the behaviour it had before.
 `subagent.retry` (the owner's order of 2026-12-15): the runner follows the hub's next attempt of a subagent a device
 refused for lack of capacity (`SUBAGENT_RETRY`, `agent_hub.sessions.child_retry`). For a parent whose device has not
 announced it a refused child ends as before.
+
+`model.admin_private` (ADR-1907): the runner admits an order of a session of an admin's private organization on a
+subscription of an organization its owner is an active admin of (`ADMIN_PRIVATE`). While the switch
+`admin_private_accesses` is on, the hub places such a session on such a subscription only on a device that announced
+it; a device without it gets the orders it got before.
 """
 
 from __future__ import annotations
@@ -229,6 +234,15 @@ on it with the first child's session ID and names the reason in `get_subagent_re
 takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
 whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
 the parser of an older runner refuses unknown fields of the device state."""
+ADMIN_PRIVATE = "model.admin_private"
+"""The runner admits an access order of a session of an admin's private organization on a subscription released for an
+organization its owner is an active admin of, by its own verified logs, while the device state names
+`subscriptions.admin_private` (ADR-1907, `agent_runner.model.hosted.admin_orgs`). The hub counts such an organization
+for a session only on a device that announced it - for a device of the central relay only while every central executor
+of the relay announced it as well (`agent_hub.subscriptions.shared.RELAY_ADMITS`) -, and for the views of the private
+organization only while one of its devices did (`agent_hub.subscriptions.shared.ON_DEVICE`, `ON_ORG_DEVICE`): an
+older runner or executor would refuse the order, and its refusal would bar the record for every session
+(`runner_refused`, `agent_hub.models.limits`)."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -274,7 +288,11 @@ cuts only `vnc`, the last sorted token, of a fully configured central executor's
 56 since `ci.placed_check` (ML-20, the checks the hub places on the device) beside `run.placed` and `ready.hub`: the
 largest valid announcement is 50 tokens, 56 leaves room for six; at most 1,847 bytes of header value (the 50 of today
 are 745), and `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 56). A hub of 52 keeps all 50
-tokens of a runner of this release whole as well; a hub of 48 cuts the last two sorted tokens, `vm.cpus` and `vnc`."""
+tokens of a runner of this release whole as well; a hub of 48 cuts the last two sorted tokens, `vm.cpus` and `vnc`.
+
+Since `model.admin_private` (ADR-1907) `agent_runner.sync.ws.FEATURES` holds 35, so the largest valid announcement is
+51 tokens (765 bytes of header value) and 56 still leaves room for five; a hub of 52 keeps all 51 whole as well, and a
+hub of 48 cuts the last three sorted tokens, `vm.choice`, `vm.cpus` and `vnc`."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

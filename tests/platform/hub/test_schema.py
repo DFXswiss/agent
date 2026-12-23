@@ -219,6 +219,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
             ("keep_in_place",),
             ("keep_row",),
+            # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
+            # 20261223215905_merge_freeze_revision)
+            ("merge_freeze_revision",),
             ("nonce_owner",),
             ("request_nonce_owner",),
             # the core pull request of a link's auto-merge setting (ADR-695 section 1 amendment of 2026-12-22,

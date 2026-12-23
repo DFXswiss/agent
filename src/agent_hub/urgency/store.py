@@ -44,6 +44,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
+from agent_hub.subscriptions.shared import admin_orgs_of
 from agent_hub.subscriptions.summary import OrgFigure
 from agent_hub.urgency import rule
 
@@ -324,15 +325,22 @@ Computed = list[tuple[UUID, OrgFigure | None, OrgFigure | None]]
 """Per organization its figures `(org, general, fable)` as a pass computed them."""
 
 
-def live_figures(connection: Connection, now: datetime, platform: PlatformState | None) -> Computed:
+def live_figures(
+    connection: Connection, now: datetime, platform: PlatformState | None, *, admin: bool = False
+) -> Computed:
     """The figures of both variants of every organization with a live main session on its subscriptions (`LIVE_ORGS`),
     with the one computation of `agent_hub.subscriptions.summary` (`rule.Figures`: `rule.org_figures`, the rows read
     once per organization), in the order of the organizations' IDs. It reads only and locks nothing: the job computes
     in a transaction of its own and stores the result afterwards (`keep_figures`), so no request waits for a lock of
     the job while it computes (ADR-1191 section 3)."""
-    figures = rule.Figures()
+    figures = rule.Figures(admin=admin)
     params = {"ended": list(ENDED_STATES), "pooled": sorted(rule.POOLED)}
     orgs = [UUID(str(row[0])) for row in connection.execute(LIVE_ORGS, params)]
+    # an admin's private organization among them is judged by the figures of the organizations it is served for
+    # (ADR-1907, `agent_hub.models.access.figure_org`): theirs are kept too, while the switch is on
+    served = admin_orgs_of(connection, [str(org) for org in orgs], on=admin)
+    if served:
+        orgs = sorted({*orgs, *(UUID(org) for org in served)}, key=str)
     return [(org, *figures.both(connection, org, now, platform)) for org in orgs]
 
 

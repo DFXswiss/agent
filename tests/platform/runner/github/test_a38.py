@@ -20,7 +20,7 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_guest.schema import SchemaSet
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import a38, a38_models
+from agent_runner.github import a38, a38_models, review_once
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -178,6 +178,101 @@ def test_a_second_run_is_posted_with_its_merge_signal(store_dsn: str) -> None:
         assert "posted=true run=second reasons=0" in env.log()
 
     with_github(store_dsn, github, body)
+
+
+def v2_second_body(*, defects: int = 0, merge_blockers: int | None = None, blocks_merge: bool | None = None) -> str:
+    """A Review 2 comment of schema v2 (ADR-2294): with `merge_blockers`, the shape of the switch `finding_classes`
+    on, or with `blocks_merge`, the shape of the switch off."""
+    ids = ("conformity-b", "logic-b")
+    lanes = [
+        {
+            "id": lane,
+            "result": "pass",
+            "status": "complete",
+            "provider": "Acme",
+            "model": "Acme model",
+            "model_number": "acme-1",
+            "prompt": "Review this in full.",
+        }
+        for lane in ids
+    ]
+    payload: dict[str, Any] = {
+        "schema": "a38-review/v2",
+        "head": HEAD,
+        "passes": 2,
+        "defects": defects,
+        "set_aside": "none",
+        "lanes": lanes,
+    }
+    if merge_blockers is not None:
+        payload["merge_blockers"] = merge_blockers
+    if blocks_merge is not None:
+        payload["blocks_merge"] = blocks_merge
+    blocking = blocks_merge is True or (merge_blockers or 0) > 0
+    en, de = (
+        ("There are defects that must be fixed.", "Es gibt Mängel, die behoben werden müssen.")
+        if blocking
+        else ("No defects.", "Keine Mängel.")
+    )
+    return (
+        f"EN:\nSecond review with Acme model\n{en}\n\nDE:\nZweiter Review mit Acme model\n{de}\n\n"
+        + "<details>\n<summary>Details</summary>\n\n"
+        + render_review_record(payload, rules_bound=False)
+        + f"{REVIEW_BEGIN}\n```json\n{json.dumps(payload)}\n```\n{REVIEW_END}\n"
+    )
+
+
+def test_the_pre_check_reads_a_review_2_by_the_hub_s_switch_finding_classes(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2294: while the newest device state names `limits.finding_classes` true (`review_once.take`), the guard's
+    check on the device counts a Review 2 that names `merge_blockers` and refuses one that names `blocks_merge`; while
+    it is false or absent, the check is exactly as before."""
+    github = GitHub()
+    counted, blocking = v2_second_body(merge_blockers=0), v2_second_body(defects=2, merge_blockers=2)
+    flagged = v2_second_body(blocks_merge=False)
+
+    async def body(env: Env) -> None:
+        review_once.take({"limits": {"api": 11, "finding_classes": True}})
+        result = await EXECUTORS["github.comment"](context_for(env, params(counted)))
+        assert (result["a38"]["run"], result["a38"]["signal"]) == ("second", "clear")
+        result = await EXECUTORS["github.comment"](context_for(env, params(blocking)))
+        assert (result["a38"]["run"], result["a38"]["signal"]) == ("second", "blocking")
+        refused = await fails(env, params(flagged))
+        assert refused.code == "params_invalid"
+        assert "review blocks_merge is replaced by merge_blockers" in str(refused.message)
+        assert github.posted == [counted, blocking]
+        for state in ({"limits": {"api": 11, "finding_classes": False}}, {"limits": {"api": 11}}):
+            review_once.take(state)
+            result = await EXECUTORS["github.comment"](context_for(env, params(flagged)))
+            assert (result["a38"]["run"], result["a38"]["signal"]) == ("second", "clear")
+            assert (await fails(env, params(counted))).code == "params_invalid"
+        assert github.posted == [counted, blocking, flagged, flagged]
+
+    monkeypatch.setattr(review_once, "_SWITCH_HELD", [False])
+    with_github(store_dsn, github, body)
+
+
+def test_the_switch_finding_classes_is_taken_from_the_limits_of_the_device_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-2294: only `limits.finding_classes` exactly true turns it on; no state changes nothing."""
+    monkeypatch.setattr(review_once, "_SWITCH_HELD", [False])
+    assert review_once.held() is False
+    review_once.take({"limits": {"finding_classes": True}})
+    assert review_once.held() is True
+    review_once.take(None)
+    assert review_once.held() is True
+    states: tuple[dict[str, Any], ...] = (
+        {"limits": {"finding_classes": "true"}},
+        {"limits": {}},
+        {"finding_classes": True},
+        {},
+    )
+    for state in states:
+        review_once.take({"limits": {"finding_classes": True}})
+        review_once.take(state)
+        assert review_once.held() is False
 
 
 def test_a_comment_the_guard_would_not_count_is_not_posted(store_dsn: str) -> None:

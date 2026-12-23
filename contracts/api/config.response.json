@@ -303,6 +303,10 @@
           "type": "boolean",
           "description": "ADR-1892: subscriptions owned by an organization - every active admin reads the organization's credential key and manages its subscriptions alike, and moves own subscriptions to it; absent from a hub older than the feature, which a client reads as off"
         },
+        "admin_private_accesses": {
+          "type": "boolean",
+          "description": "ADR-1907: an admin's private organization uses the accesses of the organizations its owner is an active admin of - the hub places its sessions on them with the same limits and the device state names subscriptions.admin_private true, so the runner and the central relay admit such an order through their own verified logs; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "merge_criteria_hub": {
           "type": "boolean",
           "description": "ADR-1660 section 5 and ADR-1316 D-7: on, the hub applies the workgroup's own merge criteria, separate duties and protected branches as it keeps them, and refuses with merge_criteria while it keeps none (its own conditions never stand for them); off, the executor's assessor refuses every request with merge_criteria; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -345,7 +349,7 @@
         },
         "github_delivery_ledger": {
           "type": "boolean",
-          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and records the missing ones as gaps, asking GitHub for nothing, and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2032 S1: the job deliveryledger.compare compares the list of deliveries of every App webhook the hub may list with the stored deliveries and records the missing ones as gaps, asking GitHub for nothing by itself (the redelivery is github_delivery_redelivery), and the route GET /v1/platform/github-mirror shows the hook health; absent from a hub older than the feature, which a client reads as off"
         },
         "placement_free_figure": {
           "type": "boolean",
@@ -378,6 +382,10 @@
         "github_write_echo": {
           "type": "boolean",
           "description": "ADR-2032 S1b: the hub matches each of its own writes at GitHub to the webhook delivery that echoes it and measures in its monitoring how long the echo takes and how often it is late or missing, in comparison only; no read is switched off and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_delivery_redelivery": {
+          "type": "boolean",
+          "description": "ADR-2032 S1c: the job deliveryledger.compare asks GitHub to send again the deliveries the ledger found missing, bounded per pass, per hour and per gap, and records each ask; off, it asks nothing and a gap closes only when a person redelivers it or after GitHub's three days; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "github_mirror": {
           "type": "boolean",
