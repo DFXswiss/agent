@@ -1,0 +1,159 @@
+"""The calls of the records outside the core repositories answer within 100 ms at a production-like volume (the owner's
+rule for every Agent API endpoint, ADR-1191 section 6; switch `pull_records_all_repositories`,
+`agent_hub.records.outside`), measured at the hub (`agent_hub.http.timing`) and from the client's call to its answer.
+
+Volume: `PULLS` rows of `hub.pull_record_pull` of the organization, each with `RECORDS` review records (both runs at
+earlier heads) and `TODOS` to-dos of their records; the measured pull request with `BUSY` earlier records and to-dos.
+
+Measured, `ROUNDS` times each: the involvement row of a push that names the head (`POST /v1/device/pr-involvement`, the
+row moves to the round's head), the review record of the round's head (`POST /v1/device/operations`, H3f outside,
+accepted), the first page of its records with the row and the page after it, and the first page of its to-dos. Every
+request and every statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints
+the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterator
+from functools import partial
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.http import timing
+from agent_hub.operations import limits
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.test_pr_involvement import done, involve
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
+from tests.platform.hub.quiet import quiet
+
+PULLS, RECORDS, TODOS, BUSY = 20_000, 4, 2, 400
+ROUNDS = 20
+BOUND_MS = 100.0
+REPO = "example-org/measured"
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+SEED = f"""
+INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,
+  updated_at, open_blockers, todos_left)
+SELECT {V7}, %(org)s, %(wg)s, 'example-org/repo-' || (n %% 50), n, lpad(to_hex(n), 40, '0'), %(task)s,
+  %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day', 1, %(todos)s
+FROM generate_series(1, %(pulls)s) n;
+INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, session_id, task_id, at, run, passes,
+  models, blockers, todos, hints)
+SELECT {V7}, %(org)s, %(wg)s, p.id, p.number, 'review', lpad(to_hex(k), 40, 'f'), gen_random_uuid(), %(task)s,
+  %(now)s - make_interval(mins => k), 1 + k %% 2, 1, ARRAY['model-a'], 1, 1, 0
+FROM hub.pull_record_pull p CROSS JOIN generate_series(1, %(records)s) k
+WHERE p.org_id = %(org)s;
+INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position, pull_id,
+  number, created_at, state, state_at)
+SELECT {V7}, %(org)s, %(wg)s, %(task)s, row_number() OVER (ORDER BY r.id) + %(start)s, 'review', r.id, 1, r.pull_id,
+  r.number, %(now)s, 'open', %(now)s
+FROM hub.pull_record r WHERE r.org_id = %(org)s AND r.pull_id IS NOT NULL AND r.run = 1
+"""
+"""The other pull requests outside the core repositories, their records and to-dos."""
+BUSY_RECORDS = f"""
+INSERT INTO hub.pull_record (id, org_id, wg_id, pull_id, number, kind, head_sha, at)
+SELECT {V7}, p.org_id, p.wg_id, p.id, 1, 'notice', lpad(to_hex(k), 40, 'e'), %(now)s - make_interval(secs => k)
+FROM hub.pull_record_pull p CROSS JOIN generate_series(1, %(busy)s) k
+WHERE p.org_id = %(org)s AND p.repo = %(repo)s
+"""
+"""The earlier records of the measured pull request."""
+SEEDED = ("hub.pull_record_pull", "hub.pull_record", "hub.task_todo_item")
+ROUTES = (
+    "POST /v1/device/pr-involvement",
+    "POST /v1/device/operations",
+    "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records",
+    "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos",
+)
+
+
+@pytest.fixture(autouse=True)
+def fresh_budget() -> Iterator[None]:
+    limits.configure()
+    yield
+    limits.configure()
+
+
+@pytest.fixture
+def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
+    return Ops(checkpoints.outbox, fleet)
+
+
+def _head(round_: int) -> str:
+    return f"c{round_:039x}"
+
+
+def _timed[T](call: Callable[[], T]) -> tuple[T, float]:
+    """The answer of `call` and its time from the client's call to its answer in ms."""
+    start = time.perf_counter()
+    response = call()
+    return response, (time.perf_counter() - start) * 1000
+
+
+@pytest.mark.timing
+def test_every_call_outside_the_core_repositories_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, session = ops.session()
+    # the measured pull request: created by the session's task (not measured), with its busy history
+    created = done(ops, session, "github.create_pull_request")
+    pull = {"repo": REPO, "number": 1, "head_sha": _head(ROUNDS + 1)}
+    assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": ops.hub.clock(), "todos": TODOS}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "records": RECORDS, "start": 0})
+    owner.execute(BUSY_RECORDS, {**params, "busy": BUSY, "repo": REPO})
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    quiet(migrated_db, *SEEDED)
+    base = f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/1"
+    reader = ops.scene.reader.browser
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    took: dict[str, list[float]] = {}
+    for round_ in range(ROUNDS):
+        ops.hub.clock.advance(1)
+        head = _head(round_)
+        pushed = done(ops, session, "github.push")
+        answer, ms = _timed(partial(involve, ops, session, pushed, "pushed", pull={**pull, "head_sha": head}))
+        assert answer == (200, {"replayed": False})
+        took.setdefault("pushed", []).append(ms)
+        body = verdict(ops, session, repo=REPO, number=1, head_sha=head)
+        registered, ms = _timed(partial(ops.register, body))
+        assert told(registered.json()) == ACCEPTED
+        took.setdefault("record", []).append(ms)
+        first, ms = _timed(partial(reader.get, base + "/records"))
+        assert first.status_code == 200, first.text
+        assert first.json()["pull"]["head_sha"] == head
+        took.setdefault("records", []).append(ms)
+        later, ms = _timed(partial(reader.get, base + "/records", params={"before": first.json()["next"]}))
+        assert later.status_code == 200, later.text
+        took.setdefault("records before", []).append(ms)
+        todos, ms = _timed(partial(reader.get, base + "/todos"))
+        assert todos.status_code == 200, todos.text
+        took.setdefault("todos", []).append(ms)
+    _report(figures, took)
+
+
+def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
+    """Print the figures of the hub call inventory and hold every request and statement to the bound."""
+    snapshot = figures.snapshot()
+    for route in ROUTES:
+        statements = [kept for kept in snapshot.statements if kept.owner == route]
+        hub = max((found.largest for found in snapshot.routes if f"{found.method} {found.route}" == route), default=0)
+        longest = max(statements, key=lambda kept: kept.largest)
+        print(
+            f"{route}: slowest {hub * 1000:.1f} ms at the hub; {sum(kept.count for kept in statements)} statements,"
+            f" the longest {longest.largest * 1000:.1f} ms ({longest.shape.text[:150]!r})"
+        )
+        assert hub * 1000 <= BOUND_MS, f"{route}: a request took {hub * 1000:.1f} ms at the hub"
+        assert longest.largest * 1000 <= BOUND_MS, f"{route}: a statement over {BOUND_MS} ms: {longest}"
+    for case, found in took.items():
+        median = sorted(found)[len(found) // 2]
+        print(f"{case}: {len(found)} requests, slowest {max(found):.1f} ms, median {median:.1f}")
+    assert snapshot.failures == 0
+    slowest = max(max(found) for found in took.values())
+    assert slowest <= BOUND_MS, f"a request took {slowest:.1f} ms ({took})"

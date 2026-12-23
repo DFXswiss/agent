@@ -38,7 +38,7 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.errors import HubError
-from agent_hub.records import store
+from agent_hub.records import outside, store
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
 
 Connection = psycopg.Connection[Any]
@@ -57,6 +57,22 @@ LOCK_AUDIT = "SELECT pg_advisory_xact_lock(%s)"
 """The global audit lock (`AUDIT_LOCK`), taken first by a person's write (module docstring)."""
 
 
+def pull_rows(connection: Connection, org: UUID, full_name: str, number: int, *, switches: Any) -> tuple[UUID, bool]:
+    """The rows of the to-dos of a pull request (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos`): its listed
+    and coordinated core repository (`listed_repo`), or, while `pull_records_all_repositories` is on and for a
+    repository the organization does not list, its row of `hub.pull_record_pull` (`store.outside_of`, one row by key),
+    with True; `not_found` with the reason `repo` otherwise."""
+    try:
+        return listed_repo(connection, org, full_name), False
+    except HubError:
+        if not outside.on(switches) or outside.listed(connection, org, full_name) is not None:
+            raise
+    found = store.outside_of(connection, org, full_name.lower(), number)
+    if found is None:
+        raise HubError("not_found", detail={"reason": "repo"})
+    return found.id, True
+
+
 def repo_names(connection: Connection, repos: Sequence[UUID]) -> dict[UUID, str | None]:
     """`owner/name` of each repository of `repos` (one statement; none for an empty list)."""
     if not repos:
@@ -66,17 +82,21 @@ def repo_names(connection: Connection, repos: Sequence[UUID]) -> dict[UUID, str 
 
 
 def shown(connection: Connection, todos: Sequence[store.Todo]) -> list[dict[str, Any]]:
-    """The to-dos in the shape of an answer (module docstring)."""
+    """The to-dos in the shape of an answer (module docstring). A to-do of a pull request outside the core repositories
+    (`Todo.pull`, switch `pull_records_all_repositories`) is named by its row of `hub.pull_record_pull`: one more
+    statement on that primary key, only when the page holds such a to-do."""
     repos = [repo for todo in todos for repo in (todo.repo, todo.done_repo) if repo is not None]
     names = repo_names(connection, repos)
+    pulls = store.outside_names(connection, [todo.pull for todo in todos if todo.pull is not None])
     answer = []
     for todo in todos:
         item = todo.api()
-        for part, repo in (("pull", todo.repo), ("done", todo.done_repo)):
+        origin = names.get(todo.repo) if todo.repo is not None else pulls.get(todo.pull) if todo.pull else None
+        for part, name in (("pull", origin), ("done", names.get(todo.done_repo) if todo.done_repo else None)):
             found = item[part]
             if found is not None:
                 found.pop("repo_id")
-                item[part] = {"repo": names.get(repo) if repo is not None else None, **found}
+                item[part] = {"repo": name, **found}
         answer.append(item)
     return answer
 

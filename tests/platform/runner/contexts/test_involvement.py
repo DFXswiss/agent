@@ -368,6 +368,39 @@ def test_another_organizations_row_of_a_core_repository_stays_opaque(rig: Rig) -
     run(rig, body)
 
 
+def test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_hub_asks(rig: Rig) -> None:
+    """Switch `pull_records_all_repositories`: while the hub's list names `all_repositories`, the creation of and the
+    push to a pull request outside the list - also of another organization - carry `pull` with the head (the push's
+    commit; for a creation the commit of the task's newest push to its branch before it); a creation without such a
+    push, every other role and a listed core repository stay as before. An older hub (no field) gets no head at all."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos = ORG, ["owner/core"]
+        first, second = "a" * 40, "b" * 40
+        before = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": first}, {"sha": first})
+        opened = await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH}, {"number": 544})
+        assert await involvement.round(ck.contexts) == 2
+        assert "pull" not in ck.store.involved[before]
+        assert "pull" not in ck.store.involved[opened]
+        ck.store.all_repositories = True
+        pushed = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": second}, {"sha": second})
+        created = await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH}, {"number": 545})
+        headless = await op(ck, "github.create_pull_request", {"repo": REPO, "head": "other"}, {"number": 546})
+        foreign = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "c" * 40}, org=OTHER_ORG)
+        commented = await op(ck, "github.comment", pull(body="x"))
+        core = await op(ck, "github.comment", {"repo": "Owner/Core", "number": 3, "body": "x"})
+        assert await involvement.round(ck.contexts) == 6
+        assert ck.store.involved[pushed]["pull"] == {"repo": REPO, "number": 545, "head_sha": "b" * 40}
+        assert ck.store.involved[created]["pull"] == {"repo": REPO, "number": 545, "head_sha": "b" * 40}
+        assert ck.store.involved[foreign]["pull"] == {"repo": REPO, "number": 545, "head_sha": "c" * 40}
+        assert "pull" not in ck.store.involved[headless]
+        assert "pull" not in ck.store.involved[commented]
+        assert ck.store.involved[core]["pull"] == {"repo": "Owner/Core", "number": 3}
+
+    run(rig, body)
+
+
 def test_the_core_list_read_fails(rig: Rig) -> None:
     """Without the hub's list - a transport failure or any refusal - the round sends nothing, logs the failure once and
     gives every due row the backoff of a failing hub: a round right after it sends no second list read, and the rows go

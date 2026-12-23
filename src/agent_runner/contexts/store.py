@@ -835,6 +835,22 @@ async def pull_of_branch(
     return None if row is None else int(row[0])
 
 
+async def head_of_branch(
+    conn: AsyncConnection[Any], task_id: str, repo: str, branch: str, *, at: datetime
+) -> str | None:
+    """The head a `github.create_pull_request` of the task opened or found: the commit of the task's newest succeeded
+    `github.push` to `branch` of `repo` made at or before `at` (`result.sha`, else `params.commit_sha`), None without
+    one - the creation's result names no head (`contexts.involvement`, a pull request outside the core repositories)."""
+    cur = await conn.execute(
+        "SELECT COALESCE(result->>'sha', params->>'commit_sha') FROM runner.operation"
+        " WHERE task_id = %s AND type = 'github.push' AND state = 'succeeded' AND lower(params->>'repo') = lower(%s)"
+        " AND params->>'branch' = %s AND created_at <= %s ORDER BY created_at DESC, id DESC LIMIT 1",
+        (task_id, repo, branch, at),
+    )
+    row = await cur.fetchone()
+    return None if row is None or row[0] is None else str(row[0])
+
+
 READ_TYPES = ("github.get_pull_request", "github.list_commits", "github.list_reviews")
 
 

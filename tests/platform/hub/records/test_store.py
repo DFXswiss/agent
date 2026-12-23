@@ -1026,6 +1026,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     )
     assert found == [
         "records/operations.py",
+        "records/outside.py",
         "records/routes.py",
         "records/store.py",
         "records/todos.py",

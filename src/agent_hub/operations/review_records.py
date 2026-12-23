@@ -46,6 +46,17 @@ answers `review_record: {accepted: true}`. It writes nothing else, whatever the 
 `agent_hub.pulls.store`). The step in which the record decides is a change of its own; `record` names the place where it
 is called.
 
+Outside the core repositories (switch `pull_records_all_repositories`, acting only with `pull_records`,
+`agent_hub.records.outside`): a repository the organization does not coordinate is decided against the row of
+`hub.pull_record_pull` the registrations of `github.create_pull_request` and `github.push` wrote, in the same order of
+reasons: a repository the organization lists only for the overview keeps its review comments (`not_core`, its own
+workflows read them); the facts (`store.check`); no row (`not_kept`, held `FOR NO KEY UPDATE` after the task's row);
+another head than the row's (`stale_head`); a session whose task is not the row's task (`not_reviewer`); a review
+record of the run at the head (`store.review_recorded_outside`, `review_recorded`). An accepted record names the row
+(`NewRecord.outside`), and its counts go into the row in the same transaction (`store.insert_record`). No comparison
+with a review comment runs for it, and the record decides nothing of Ready, CI or merge there (`store.decide_review`
+writes nothing). While the switch is off such a repository answers `not_core` as before.
+
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
 nothing). A repetition answers exactly that (`field`), read with the audit row the repetition reads anyway: an earlier
@@ -66,7 +77,7 @@ from pydantic import Field, StringConstraints
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
 from agent_hub.features import PULL_RECORDS, Switches
-from agent_hub.records import lists, store
+from agent_hub.records import lists, outside, store
 
 Connection = psycopg.Connection[Any]
 TYPE = "review.verdict"
@@ -200,10 +211,55 @@ def decide(
     `review_record` and while `pull_records` is off."""
     if operation_type != TYPE or facts is None or not taken(switches):
         return None
-    return _decide(connection, facts, org=org, wg=wg, task=task, session=session, now=now)
+    repo = connection.execute(REPO, {"org": org, "repo": facts.repo}).fetchone()
+    if repo is None:
+        if outside.on(switches):
+            return _decide_outside(connection, facts, org=org, wg=wg, task=task, session=session, now=now)
+        return Decision(reason="not_core")
+    return _decide(connection, facts, repo=repo[0], org=org, wg=wg, task=task, session=session, now=now)
+
+
+def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
+    """The reason the facts break the closed lists and limits (`store.check`), None when they hold."""
+    try:
+        # the findings with their `reopens`, so its rules hold (at most once, only on a `task_todo`); the record is
+        # stored without them (`RecordFacts.new_record`)
+        store.check(replace(new, findings=facts.given_findings()))
+    except HubError as error:
+        return str((error.detail or {}).get("reason", "finding"))
+    return None
 
 
 def _decide(  # noqa: PLR0911 - one check, its answers in their order
+    connection: Connection,
+    facts: RecordFacts,
+    *,
+    repo: UUID,
+    org: UUID,
+    wg: UUID,
+    task: UUID,
+    session: UUID,
+    now: datetime,
+) -> Decision:
+    """H3f for a listed coordinated core repository `repo` (module docstring)."""
+    new = facts.new_record(org=org, wg=wg, repo=repo, session=session, task=task, at=now)
+    refused = _facts_refused(facts, new)
+    if refused is not None:
+        return Decision(reason=refused)
+    params = {"org": org, "repo": repo, "number": facts.number, "task": task}
+    pull = connection.execute(PULL_HELD, params).fetchone()
+    if pull is None:
+        return Decision(reason="not_kept")
+    if pull[0] != facts.head_sha:
+        return Decision(reason="stale_head")
+    if not pull[1]:
+        return Decision(reason="not_reviewer")
+    if store.review_recorded(connection, repo, facts.number, facts.head_sha, facts.run) is not None:
+        return Decision(reason="review_recorded")
+    return Decision(record=new)
+
+
+def _decide_outside(  # noqa: PLR0911 - one check, its answers in their order
     connection: Connection,
     facts: RecordFacts,
     *,
@@ -213,27 +269,25 @@ def _decide(  # noqa: PLR0911 - one check, its answers in their order
     session: UUID,
     now: datetime,
 ) -> Decision:
-    repo = connection.execute(REPO, {"org": org, "repo": facts.repo}).fetchone()
-    if repo is None:
-        return Decision(reason="not_core")
-    new = facts.new_record(org=org, wg=wg, repo=repo[0], session=session, task=task, at=now)
-    try:
-        # the findings with their `reopens`, so its rules hold (at most once, only on a `task_todo`); the record is
-        # stored without them (`RecordFacts.new_record`)
-        store.check(replace(new, findings=facts.given_findings()))
-    except HubError as error:
-        return Decision(reason=str((error.detail or {}).get("reason", "finding")))
-    params = {"org": org, "repo": repo[0], "number": facts.number, "task": task}
-    pull = connection.execute(PULL_HELD, params).fetchone()
+    """H3f for a repository the organization does not coordinate, while `pull_records_all_repositories` is on (module
+    docstring, "Outside the core repositories")."""
+    if outside.listed(connection, org, facts.repo) is not None:
+        return Decision(reason="not_core")  # read only for the overview: its workflows read review comments
+    # `store.check` reads no repository: the row is read after the facts, in the order of the reasons
+    refused = _facts_refused(facts, facts.new_record(org=org, wg=wg, repo=task, session=session, task=task, at=now))
+    if refused is not None:
+        return Decision(reason=refused)
+    pull = outside.held(connection, org, facts.repo, facts.number)
     if pull is None:
         return Decision(reason="not_kept")
-    if pull[0] != facts.head_sha:
+    if pull[1] != facts.head_sha:
         return Decision(reason="stale_head")
-    if not pull[1]:
+    if pull[2] != task:
         return Decision(reason="not_reviewer")
-    if store.review_recorded(connection, repo[0], facts.number, facts.head_sha, facts.run) is not None:
+    if store.review_recorded_outside(connection, pull[0], facts.head_sha, facts.run) is not None:
         return Decision(reason="review_recorded")
-    return Decision(record=new)
+    new = facts.new_record(org=org, wg=wg, repo=pull[0], session=session, task=task, at=now)
+    return Decision(record=replace(new, outside=True))
 
 
 def refusal(decision: Decision | None) -> tuple[str, str] | None:
@@ -278,6 +332,8 @@ def record(connection: Connection, decision: Decision | None) -> None:
     # change is called here, with the stored record, in this transaction - it alone writes the row of `hub.core_review`
     # with the record as its source and the review columns of `hub.core_pull`. This change writes neither.
     found = stored.record
+    if found.outside:
+        return  # no comparison: outside the core repositories the review is a record only, never also a comment
     counts = found.counts or {}
     facts: store.ReviewFacts = (
         counts.get("merge_blocker", 0),

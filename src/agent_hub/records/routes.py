@@ -47,6 +47,14 @@ organization is `404 not_found` like an unknown one.
 - `findings`: the record (`{record, findings}`) and its findings by position, at most `MAX_FINDINGS`: two rows by key
   (the record, its organization) and one range of the key of `hub.pull_finding`.
 
+Outside the core repositories (switch `pull_records_all_repositories`, `agent_hub.records.outside`): for a pull request
+of no listed coordinated core repository, `records` reads its row of `hub.pull_record_pull` by key
+(`store.outside_of`, after the one row of `pull_of` that finds nothing) and one range of `pull_record_outside_by_pull`;
+the first page (no `before`) adds the row as `pull` (`store.Outside.api`: repository, number, head, task, the counts
+`open_blockers` and `todos_left`, its times). `findings` answers a record of such a pull request only while the switch
+is on, and the to-dos route reads the row the same way (`todos.pull_rows`, at most three rows by key) and one range of
+`task_todo_item_outside`. While the switch is off such a pull request is `404 not_found`, as before.
+
 The extension of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (`counts`, `head_records`) is
 `agent_hub.records.store.pull_extension`, which `agent_hub.pulls.routes.get_pull` calls in its transaction while the
 switch is on. Each record route observes the time of its transaction, the right's check included, in
@@ -73,7 +81,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import operations, store, todos
+from agent_hub.records import operations, outside, store, todos
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.tasks.links import readable_task
 from agent_hub.tasks.service import writable
@@ -185,11 +193,12 @@ async def get_pull_todos(
     if int(number) > NUMBER_MAX:
         raise HubError("not_found")
     cursor = None if before is None else _cursor(before)
+    switches = context.config.features
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
-        repo = todos.listed_repo(connection, org_id, f"{owner}/{name}")
-        page = store.todos_of_pull(connection, org_id, repo, int(number), cursor)
+        repo, beyond = todos.pull_rows(connection, org_id, f"{owner}/{name}", int(number), switches=switches)
+        page = store.todos_of_pull(connection, org_id, repo, int(number), cursor, outside=beyond)
         return {
             "todos": todos.shown(connection, page.rows),
             "next_before": None if page.next is None else str(page.next),
@@ -302,13 +311,19 @@ async def get_records(
 ) -> dict[str, Any]:
     full_name, wanted = _pull_key(owner, name, number)
     after = _record_cursor(before)
+    every = outside.on(context.config.features)
 
     def work(connection: Any, org_id: UUID, _user: UUID) -> dict[str, Any]:
         pull = store.pull_of(connection, org_id, full_name, wanted)
-        if pull is None:
+        if pull is not None:
+            page = store.records_of_pull(connection, org_id, pull.repo, wanted, after)
+            return {"records": [record.api() for record in page.rows], "next": _next_record_cursor(page)}
+        row = store.outside_of(connection, org_id, full_name, wanted) if every else None
+        if row is None:
             raise HubError("not_found")
-        page = store.records_of_pull(connection, org_id, pull.repo, wanted, after)
-        return {"records": [record.api() for record in page.rows], "next": _next_record_cursor(page)}
+        page = store.records_of_pull(connection, org_id, row.id, wanted, after, outside=True)
+        answer = {"records": [record.api() for record in page.rows], "next": _next_record_cursor(page)}
+        return answer if after is not None else {**answer, "pull": row.api()}
 
     return await pull_routes.read_route(context, principal, org, "records", work)
 
@@ -322,10 +337,11 @@ async def get_records(
 )
 async def get_findings(context: Context, principal: CurrentPrincipal, *, org: str, record: str) -> dict[str, Any]:
     record_id = path_id(record)
+    every = outside.on(context.config.features)
 
     def work(connection: Any, org_id: UUID, _user: UUID) -> dict[str, Any]:
         found = store.record(connection, org_id, record_id)
-        if found is None:
+        if found is None or (found.outside and not every):  # outside the core repositories only with its switch
             raise HubError("not_found")
         rows = store.findings(connection, org_id, record_id)
         return {"record": found.api(), "findings": [row.api() for row in rows]}
