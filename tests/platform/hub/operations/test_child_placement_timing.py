@@ -11,7 +11,8 @@ statement here, and at most four whatever the number of moving tasks (`test_move
 Measured (each of `TRIES` calls on its own, the slowest held to the bound):
 
 - `placement.device_for`, the first placement of a child (the registration's transaction calls it);
-- `child_retry.device_for`, the placement of the attempt after a refusal;
+- `child_retry.device_for`, the placement of the attempt after a refusal: every device of the estate announces
+  `subagent.retry`, and the test asserts that it names a device other than the parent's before it is measured;
 - `POST /v1/device/operations` registering a `subagent.request`, at the hub (`HubTime`: from the request handed to the
   application to the last byte of its answer). The route is violation V33 of `docs/platform/hub-call-inventory.md`
   (single registrations over 100 ms on other operation types, before this change): measured here for the record of
@@ -21,7 +22,9 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
   `child_retry.waiting_candidates`), the statement the sweep adds while the switch is off (`child_retry.leftovers`,
   over the IDs of every waiting session), the parent's `remote_children` (`remote.listing`, whose statement then reads
   the reason of a waiting child), the parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement`, which
-  re-runs the scheduler for the workgroup inside the request while `TRIES` children wait - every one held to the bound.
+  re-runs the scheduler for the workgroup inside the request while `TRIES` children wait, with the switch on and then
+  rolled off (the children left waiting are skipped without a transaction, `reschedule._skipped`) - every one held to
+  the bound.
 
 The test runs with the switch `child_anywhere` as the test feature file binds it (on). It also runs on the base of the
 pull request (`develop`), where `placement.order` and `child_retry.waiting` do not exist and it takes their former
@@ -42,6 +45,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
 from agent_hub.scheduler import load
 from agent_hub.sessions import child_retry
@@ -109,6 +113,14 @@ def _estate(ops: Ops, owner: psycopg.Connection[Any]) -> tuple[str, str]:
     capacity = {**CAPACITY, "vm_memory_budget_mib": 65536, "memory_free_mib": 8 * placement.CHILD_MIB}
     desk.online(ops.device, capacity)
     desk.online(ops.scene.other_device, capacity)
+    # both announce `subagent.retry` beside the default `capacity.move`, and so does every copy below: the attempt
+    # after a refusal (`child_retry.fitting`) judges every device of the estate, never an empty list
+    desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id IN (%s, %s)",
+        SUBAGENT_RETRY,
+        ops.device.id,
+        ops.scene.other_device.id,
+    )
     task, parent = ops.session()
     values: dict[str, Any] = {
         "device": ops.device.id,
@@ -144,15 +156,27 @@ def _full_phase(
     *,
     hub_time: HubTime,
     figures: dict[str, list[float]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The paths of a child that finds no device with room (module docstring), in this order: the placement, the
     registration, the sweep's read and filter of a waiting child (`child_retry.waiting`, then
     `child_retry.waiting_candidates`), `child_retry.leftovers`, the parent's `remote_children` (`remote.listing`,
     whose statement reads the reason of a waiting child), its `GET /v1/device/state` (V1) and
     `PUT /v1/tasks/{task}/placement`."""
-    hub = ops.hub
     with owner.transaction():
         owner.execute(_FULL, {"wg": ops.desk.wg})
+    _full_placement(ops, task, figures)
+    children = _full_registrations(ops, parent, hub_time=hub_time, figures=figures)
+    head = hasattr(child_retry, "leftovers")
+    _made(ops, children, head=head)
+    _waiting_reads(ops, children, head=head, figures=figures)
+    _full_requests(ops, task, hub_time=hub_time, figures=figures, monkeypatch=monkeypatch)
+
+
+def _full_placement(ops: Ops, task: str, figures: dict[str, list[float]]) -> None:
+    """The placement of a child with no device with room: the head names no device (`Waits`), the base keeps the
+    child on its parent's device."""
+    hub = ops.hub
     now, online = hub.clock(), hub.config.device_online_seconds
     with hub.pool.connection() as connection:
         locked = cast(TaskRow, lock_task(connection, task))
@@ -163,6 +187,11 @@ def _full_phase(
             lambda: placement.device_for(connection, locked, UUID(ops.device.id), now, online)
         )
         connection.rollback()
+
+
+def _full_registrations(ops: Ops, parent: str, *, hub_time: HubTime, figures: dict[str, list[float]]) -> list[str]:
+    """The registrations of a child with no device with room, each one request; the children they made."""
+    hub = ops.hub
     registered: list[float] = []
     children: list[str] = []
     for _ in range(TRIES):
@@ -172,7 +201,11 @@ def _full_phase(
         assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
         registered.append(hub_time.seconds[-1])
     figures["POST /v1/device/operations (subagent.request, none with room)"] = registered
-    head = hasattr(child_retry, "leftovers")
+    return children
+
+
+def _made(ops: Ops, children: list[str], *, head: bool) -> None:
+    """What the registrations made, before any path of a waiting child is measured."""
     made = ops.desk.rows(
         "SELECT device_id IS NULL, retry_of IS NULL, state FROM hub.session WHERE id = ANY(%s::uuid[])", children
     )
@@ -184,12 +217,19 @@ def _full_phase(
     else:
         # the base (`develop`): no child waits without a device - each is placed, with no room anywhere on its parent's
         assert not any(row[0] for row in made), made
-    now = hub.clock()
+
+
+def _waiting_reads(ops: Ops, children: list[str], *, head: bool, figures: dict[str, list[float]]) -> None:
+    """The sweep's read and filter of a waiting child, `child_retry.leftovers` and the parent's listing."""
+    hub = ops.hub
+    now, online = hub.clock(), hub.config.device_online_seconds
     with hub.pool.connection() as connection:
         found = load.candidates(connection, ops.desk.wg, now, online)
         if head:
             waiting_child = child_retry.waiting(connection, children[-1])
-            assert waiting_child is not None and not waiting_child.attempt and waiting_child.live, waiting_child
+            assert waiting_child is not None, children[-1]
+            assert not waiting_child.attempt, waiting_child
+            assert waiting_child.live, waiting_child
 
         def candidates() -> object:
             """The sweep's read and filter of one waiting child; on the base (no `waiting`) its former call."""
@@ -217,6 +257,14 @@ def _full_phase(
         figures["remote.listing (parent's device)"] = _slowest(
             lambda: remote.listing(connection, UUID(ops.device.id), now)
         )
+
+
+def _full_requests(
+    ops: Ops, task: str, *, hub_time: HubTime, figures: dict[str, list[float]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The parent's `GET /v1/device/state` and `PUT /v1/tasks/{task}/placement` while the children wait, the latter
+    with the switch on and then rolled off (the children left waiting are skipped without a transaction, second review
+    of #2046, defect 4)."""
     state: list[float] = []
     for _ in range(TRIES):
         before = len(hub_time.seconds)
@@ -227,9 +275,25 @@ def _full_phase(
     figures["GET /v1/device/state (parent's device)"] = state
     # the request that re-runs the scheduler for the workgroup while its children wait (Review 2 of #1845, defect 2):
     # releasing the task's chosen device (`device_id` null, which the writer may) re-runs it like any choice
-    waiting = ops.desk.rows(
-        "SELECT count(*) FROM hub.session WHERE device_id IS NULL AND state = 'requested' AND wg_id = %s", ops.desk.wg
-    )[0][0]
+    waiting = _waiting_count(ops)
+    figures[f"PUT /v1/tasks/{{task}}/placement ({waiting} sessions waiting)"] = _puts(ops, task, hub_time)
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    waiting = _waiting_count(ops)
+    figures[f"PUT /v1/tasks/{{task}}/placement, switch off ({waiting} sessions waiting)"] = _puts(ops, task, hub_time)
+
+
+def _waiting_count(ops: Ops) -> int:
+    """The sessions of the workgroup that wait without a device."""
+    return int(
+        ops.desk.rows(
+            "SELECT count(*) FROM hub.session WHERE device_id IS NULL AND state = 'requested' AND wg_id = %s",
+            ops.desk.wg,
+        )[0][0]
+    )
+
+
+def _puts(ops: Ops, task: str, hub_time: HubTime) -> list[float]:
+    """`TRIES` requests `PUT /v1/tasks/{task}/placement`, each measured at the hub."""
     chosen: list[float] = []
     browser = ops.scene.writer.browser
     for _ in range(TRIES):
@@ -238,7 +302,7 @@ def _full_phase(
         assert response.status_code == 200, response.text
         chosen.append(hub_time.seconds[-1])
         assert len(hub_time.seconds) == before + 1
-    figures[f"PUT /v1/tasks/{{task}}/placement ({waiting} sessions waiting)"] = chosen
+    return chosen
 
 
 @pytest.mark.timing
@@ -272,6 +336,11 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
         figures["placement.device_for"] = _slowest(
             lambda: placement.device_for(connection, locked, parent_device, now, online)
         )
+        # the attempt's placement names a device other than the parent's (the estate announces `subagent.retry`): the
+        # path measured filters and books every candidate, never an empty list
+        retried = child_retry.device_for(connection, locked, parent_device, now)
+        assert isinstance(retried, UUID), retried
+        assert retried != parent_device, retried
         figures["child_retry.device_for"] = _slowest(
             lambda: child_retry.device_for(connection, locked, parent_device, now)
         )
@@ -288,7 +357,7 @@ def test_the_placement_of_a_child_answers_within_100_ms_at_production_volume(
         assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
         registered.append(hub_time.seconds[-1])
     figures["POST /v1/device/operations (subagent.request)"] = registered
-    _full_phase(ops, owner, task, parent, hub_time=hub_time, figures=figures)
+    _full_phase(ops, owner, task, parent, hub_time=hub_time, figures=figures, monkeypatch=monkeypatch)
     print(
         "\n".join(
             f"E-92 V5 {name}: {max(found) * 1000:.1f} ms; median"

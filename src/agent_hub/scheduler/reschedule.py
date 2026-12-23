@@ -21,9 +21,11 @@ device needs `capacity.move` instead of `subagent.retry`) - and once its `subage
 it, so the hub ends it `stopped` (`child_retry.Waiting.orphaned`), which also releases its parent's task, whether the
 switch is on or off. While the switch is off such a child is one left from a time it was on (`child_retry.leftovers`,
 the one statement the sweep adds while it is off): it is never placed, and one whose request lives ends `stopped`
-with the reason `child_retry.SWITCHED_OFF`. Each session is handled in its own short transaction under the lock order
-of the tasks area (task row, then session row); a session that got a device or ended meanwhile is skipped. The
-effects go out after each commit.
+with the reason `child_retry.SWITCHED_OFF`. Only the background sweep (the job and the signal thread) ends leftovers,
+at most `LEFTOVERS_PER_PASS` per call; the others wait for its next pass. A caller inside a request (`sweep` False)
+skips every leftover without a transaction (ADR-1191). Each session is handled in its own short transaction under the
+lock order of the tasks area (task row, then session row); a session that got a device or ended meanwhile is skipped.
+The effects go out after each commit.
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load, occupancy
 from agent_hub.scheduler.core import Candidate, Decision, NoPlacement, Placement
 from agent_hub.sessions import child_retry
+from agent_hub.sessions import jobs as sessions_jobs
 from agent_hub.sessions.derive import STOPPED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import place
@@ -70,13 +73,28 @@ def booked(found: list[Candidate], device_id: str) -> list[Candidate]:
 MAINS = " AND s.parent_session_id IS NULL"
 """Restriction of `reschedule` to main sessions (`children` False): the waiting children - attempts after a refusal
 and first children that wait since their registration - are left to the job and the signal thread."""
+LEFTOVERS_PER_PASS = sessions_jobs.BATCH
+"""The leftovers (`child_retry.leftovers`, the switch `child_anywhere` off) one call of the sweep ends at most, each in
+a transaction of its own; the others wait for its next pass (15 s job or a signal), never placed. The bound of the
+sessions area's own pass (`agent_hub.sessions.jobs.BATCH`, 20)."""
 
 
-def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -> int:
+def _skipped(waiting: list[Any], left: set[UUID], *, sweep: bool) -> set[UUID]:
+    """The leftovers of `left` this call leaves as they are, without a transaction: every one inside a request (`sweep`
+    False), else those after the first `LEFTOVERS_PER_PASS` in the order of `waiting`."""
+    if not sweep:
+        return set(left)
+    ordered = [UUID(str(row[0])) for row in waiting if UUID(str(row[0])) in left]
+    return set(ordered[LEFTOVERS_PER_PASS:])
+
+
+def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True, sweep: bool = True) -> int:
     """Place the waiting sessions of the workgroups (module docstring); the number of sessions placed. `children` False:
     only main sessions (`MAINS`) - for a caller inside a request (`PUT /v1/tasks/{task}/placement`), whose time must not
     grow with the waiting children of its workgroup, each of which judges every candidate's room (ADR-1191 section 6);
-    a device chosen for a task binds no child (rule E-78 point 6), and the 15 s job places them."""
+    a device chosen for a task binds no child (rule E-78 point 6), and the 15 s job places them. `sweep` False: a caller
+    inside a request, which neither places nor ends a leftover of the switch `child_anywhere` off (`_skipped`): its
+    statements do not grow with their number, and the background sweep ends them (`LEFTOVERS_PER_PASS` per call)."""
     placed = 0
     online_seconds = context.config.device_online_seconds
     groups = sorted(set(wg_ids))
@@ -95,7 +113,10 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
         # over the IDs just read (`child_retry.LEFTOVER_SQL`); it finds none unless the switch was on
         ids = [UUID(str(row[0])) for row in waiting]
         left: set[UUID] = set() if anywhere else child_retry.leftovers(connection, ids)
+    skipped = _skipped(waiting, left, sweep=sweep)
     for session_id, task_id, wg in waiting:
+        if UUID(str(session_id)) in skipped:
+            continue  # a leftover the background sweep ends (`_skipped`), without a transaction here
         effects = Effects()
         with transaction(context.pool) as connection:
             now = context.clock()

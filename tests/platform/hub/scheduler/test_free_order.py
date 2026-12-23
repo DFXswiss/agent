@@ -303,7 +303,7 @@ def test_a_child_goes_to_the_freer_device_through_device_for(monkeypatch: pytest
     monkeypatch.setattr(placement, "_bound", lambda *args: False)
     monkeypatch.setattr(placement, "announced", lambda *args: True)
     monkeypatch.setattr(placement, "outdated_devices", lambda *args: [])
-    monkeypatch.setattr(placement, "room", lambda *args: True)
+    monkeypatch.setattr(placement, "with_room", lambda connection, items, now: list(items))
     monkeypatch.setattr(load, "inputs", lambda *args, **kwargs: None)
     monkeypatch.setattr(load, "task_model", lambda *args: False)
     monkeypatch.setattr(load, "for_model", lambda *args: SimpleNamespace(candidates=list(found)))

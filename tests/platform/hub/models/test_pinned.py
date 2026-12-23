@@ -1000,7 +1000,12 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
     keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
-    monkeypatch.setattr(child_placement, "room", lambda _connection, item, _now: item.device_id != keys.device.id)
+    # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
+    monkeypatch.setattr(
+        child_placement,
+        "with_room",
+        lambda _connection, items, _now: [item for item in items if item.device_id != keys.device.id],
+    )
     room_fit = Fit(level=3, new_vm=True, slots_free=1, pending_new_vms=0)
     monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, room_fit) for item in found])
     parent = UUID(keys.device.id)
@@ -1315,7 +1320,12 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
     keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
-    monkeypatch.setattr(child_placement, "room", lambda _connection, item, _now: item.device_id != keys.device.id)
+    # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
+    monkeypatch.setattr(
+        child_placement,
+        "with_room",
+        lambda _connection, items, _now: [item for item in items if item.device_id != keys.device.id],
+    )
     room_fit = Fit(level=3, new_vm=True, slots_free=1, pending_new_vms=0)
     monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, room_fit) for item in found])
     parent = UUID(keys.device.id)

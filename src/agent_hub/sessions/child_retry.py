@@ -214,7 +214,7 @@ def fitting(
     for a first child that waits since its registration (`attempt` False, `agent_hub.operations.placement.Waits`)
     announced `capacity.move` (it takes a remote child; the field `retry_of` is not sent for it); not the parent's
     device (protocol: the parent's runner starts only a child it requested itself, ADR-1774 gap V5 (a)); room for a
-    child (`agent_hub.operations.placement.room`) and - for a child that took the subagent setting (`setting`) -
+    child (`agent_hub.operations.placement.with_room`) and - for a child that took the subagent setting (`setting`) -
     announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`). Each condition is read for
     all candidates at once (`following`, `placement.with_room`), so its statements do not grow with the number of
     candidates (ADR-1191)."""

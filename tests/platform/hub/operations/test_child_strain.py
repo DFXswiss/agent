@@ -57,7 +57,10 @@ def placed(monkeypatch: pytest.MonkeyPatch, anywhere: bool) -> Any:
     # the occupancy the candidates carry (ADR-1452): no database read again
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
-    monkeypatch.setattr(placement, "room", lambda _connection, item, _now: not item.capacity.low)
+    # room is the capacity warning off, in the candidates' order: both branches ask `with_room` once per placement
+    monkeypatch.setattr(
+        placement, "with_room", lambda _connection, items, _now: [item for item in items if not item.capacity.low]
+    )
     # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait
     monkeypatch.setattr(
         placement,
@@ -183,7 +186,7 @@ def test_a_parent_strained_only_by_the_reason_queued_lets_its_child_go(
 ) -> None:
     """Review 2 of #1284, point 7: a parent device strained by its queue through the reason `queued` alone (no
     `vms_queued`) is strained in the key as well, so the child is not kept there even while the parent has room."""
-    monkeypatch.setattr(placement, "room", lambda *_args: True)
+    monkeypatch.setattr(placement, "with_room", lambda _connection, items, _now: list(items))
     reason_only = studio(memory_queued_mib=95000)
     assert reason_only.optional.get("vms_queued", 0) == 0
     assert reason_only.strain() == ("queue",)

@@ -22,7 +22,7 @@ from tests.platform.hub.operations.test_child_independent_placement import place
 from tests.platform.hub.scheduler.test_strain import STUDIO, ULTRA, device, studio
 
 FULL = {"memory_free_mib": 1024, "memory_measured_free_mib": 1024}
-"""A capacity whose warning is on: no room for a child (`placement.room` of the fixture)."""
+"""A capacity whose warning is on: no room for a child (`placement.with_room` of the fixture)."""
 
 
 @pytest.fixture(params=[True, False], ids=["on", "off"])

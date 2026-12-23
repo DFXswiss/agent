@@ -10,6 +10,8 @@ is checked against the contracts by the test clients.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -18,11 +20,13 @@ import pytest
 
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL
 from agent_hub.scheduler import jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
+from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
 from agent_hub.sessions import child_retry
 from agent_hub.stream.publish import MemoryPublisher
@@ -708,6 +712,23 @@ def test_short_and_room_are_the_terms_of_the_capacity_warning(ops: Ops) -> None:
         assert placement.room(connection, candidate(tight), now) is False
 
 
+def _sent(ops: Ops, call: Callable[[Any], Any]) -> tuple[list[str], Any]:
+    """The statements `call` sends on a connection of the hub's pool, counted at the connection, and its result."""
+    found: list[str] = []
+    with ops.hub.pool.connection() as connection:
+        execute = connection.execute
+
+        def counted(query: Any, *args: Any, **kwargs: Any) -> Any:
+            found.append(str(query))
+            return execute(query, *args, **kwargs)
+
+        connection.execute = counted
+        try:
+            return found, call(connection)
+        finally:
+            del connection.execute
+
+
 @pytest.mark.parametrize("setting", [False, True], ids=["task_model", "subagent_setting"])
 def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting: bool) -> None:
     """ADR-1191: the room of a child's candidates (`placement.with_room`, which the first placement and
@@ -734,20 +755,8 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
     ]
     now = ops.hub.clock()
 
-    def sent(call: Any) -> tuple[list[str], Any]:
-        found: list[str] = []
-        with ops.hub.pool.connection() as connection:
-            execute = connection.execute
-
-            def counted(query: Any, *args: Any, **kwargs: Any) -> Any:
-                found.append(str(query))
-                return execute(query, *args, **kwargs)
-
-            connection.execute = counted
-            try:
-                return found, call(connection)
-            finally:
-                del connection.execute
+    def sent(call: Callable[[Any], Any]) -> tuple[list[str], Any]:
+        return _sent(ops, call)
 
     # one candidate - the one with the booked move, so both read its task's need - against all 300
     one, _ = sent(lambda connection: placement.with_room(connection, many[:1], now))
@@ -763,7 +772,9 @@ def test_the_bookings_of_a_childs_candidates_are_read_at_once(ops: Ops, setting:
         ]
     found = [item.device_id for item in chosen]
     assert found == [item.device_id for item in each]
-    assert other.id not in found and ops.device.id in found and len(found) == 1 + 2 * 298 // 3, len(found)
+    assert other.id not in found, found
+    assert ops.device.id in found, found
+    assert len(found) == 1 + 2 * 298 // 3, len(found)
     # the filter of a child placed later reads every condition for all candidates at once as well; the parent's device
     # is left out, and devices the hub does not know announced nothing it would leave out
     fitting = child_retry.fitting
@@ -1552,20 +1563,113 @@ def test_choosing_a_task_device_reruns_the_scheduler_for_waiting_children_only_w
     ops: Ops, monkeypatch: pytest.MonkeyPatch, anywhere: bool
 ) -> None:
     """`PUT /v1/tasks/{task}/placement` re-runs the scheduler for the task's workgroup inside the request: off, for
-    every waiting session, the child attempts included, as before the switch; on, for main sessions only
+    every waiting session, the child attempts included, as before the switch, except the first children left from a
+    time it was on (`sweep` False: the background sweep ends them); on, for main sessions only
     (`agent_hub.scheduler.reschedule.MAINS`)."""
     task, _parent = ops.session()
     monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
-    calls: list[bool] = []
+    calls: list[tuple[bool, bool]] = []
 
-    def rerun(_context: Any, _wg_ids: Any, *, children: bool = True) -> int:
-        calls.append(children)
+    def rerun(_context: Any, _wg_ids: Any, *, children: bool = True, sweep: bool = True) -> int:
+        calls.append((children, sweep))
         return 0
 
     monkeypatch.setattr(scheduler_reschedule, "reschedule", rerun)
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text
-    assert calls == [not anywhere]
+    assert calls == [(not anywhere, False)]
+
+
+class _Counted:
+    """A connection of `reschedule` whose statements are written down (`_counted`); everything else is the
+    connection's."""
+
+    def __init__(self, connection: Any, sent: list[str]) -> None:
+        self._connection = connection
+        self._sent = sent
+
+    def execute(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+        self._sent.append(str(query))
+        return self._connection.execute(query, *args, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
+
+
+def _counted(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The statements `agent_hub.scheduler.reschedule.reschedule` sends from now on, in every transaction of its own."""
+    sent: list[str] = []
+
+    @contextmanager
+    def counted(pool: Any) -> Iterator[Any]:
+        with transaction(pool) as connection:
+            yield _Counted(connection, sent)
+
+    monkeypatch.setattr(scheduler_reschedule, "transaction", counted)
+    return sent
+
+
+def _leftover_parent(ops: Ops) -> str:
+    """The parent of `_first_child_waiting`, before its first child: every child it requests waits without a device
+    while the switch is on."""
+    assert load.child_anywhere()
+    _retrying(ops, ops.device, ops.scene.other_device)
+    _task, parent = ops.session()
+    _short(ops, ops.device)
+    _capacity(ops, ops.scene.other_device, children=0.5, low=True)
+    return parent
+
+
+def _requested(ops: Ops, parent: str, count: int, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """`count` more first children of `parent`, each waiting without a device (the switch on). When it returns, the
+    signal thread's re-runs of them are over and it starts no other until the test ends (no bound hub context,
+    `agent_hub.scheduler.signals.run`): only the calls of the test re-run the scheduler and send counted statements."""
+    made: list[str] = []
+    for _ in range(count):
+        ops.hub.clock.advance(1)
+        made.append(str(ops.decide(parent, SUBAGENT)[1]["child_session_id"]))
+    scheduler_signals.wait()
+    monkeypatch.delitem(scheduler_signals._context, "hub", raising=False)
+    return made
+
+
+def _states(ops: Ops, children: list[str]) -> list[str]:
+    """The states of the children, oldest first."""
+    rows = ops.desk.rows("SELECT state FROM hub.session WHERE id = ANY(%s::uuid[]) ORDER BY created_at, id", children)
+    return [str(row[0]) for row in rows]
+
+
+def test_with_the_switch_off_a_request_skips_every_leftover_and_the_sweep_ends_them_in_bounded_passes(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 (second review of #2046, defect 4): with the switch off, the re-run inside
+    `PUT /v1/tasks/{task}/placement` (`children` True, `sweep` False) gives no first child left from a time the switch
+    was on a transaction of its own - it sends the same two statements (the waiting sessions, then
+    `child_retry.LEFTOVER_SQL`) for one leftover and for three, and every one still waits after it. The background
+    sweep ends them `stopped` with `child_retry.SWITCHED_OFF`, at most `LEFTOVERS_PER_PASS` per call (here 2), oldest
+    first; the rest at its next pass."""
+    parent = _leftover_parent(ops)
+    children = _requested(ops, parent, 1, monkeypatch)
+    hub, wg = ops.hub.app.state.hub, [UUID(ops.desk.wg)]
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    sent = _counted(monkeypatch)
+    scheduler_reschedule.reschedule(hub, wg, children=True, sweep=False)
+    alone = list(sent)
+    assert len(alone) == 2, alone
+    monkeypatch.setitem(load._bound, "child_anywhere", True)
+    children += _requested(ops, parent, 2, monkeypatch)
+    monkeypatch.setitem(load._bound, "child_anywhere", False)
+    sent.clear()
+    scheduler_reschedule.reschedule(hub, wg, children=True, sweep=False)
+    assert sent == alone
+    assert _states(ops, children) == ["requested"] * 3
+    monkeypatch.setattr(scheduler_reschedule, "LEFTOVERS_PER_PASS", 2)
+    jobs.sweep(hub)
+    assert _states(ops, children) == ["stopped", "stopped", "requested"]
+    jobs.sweep(hub)
+    assert _states(ops, children) == ["stopped"] * 3
+    reasons = ops.desk.rows("SELECT state_reason FROM hub.session WHERE id = ANY(%s::uuid[])", children)
+    assert {str(row[0]) for row in reasons} == {child_retry.SWITCHED_OFF}
 
 
 @pytest.mark.usefixtures("child_anywhere_off")
