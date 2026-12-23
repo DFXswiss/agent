@@ -505,6 +505,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The subscription got its own mailbox meanwhile, so nothing was written; see it with `agent-platform "
         "subscriptions list` and run the command again if needed."
     ),
+    ("hub_refused", "address_changed"): (
+        "A login replaced the subscription's address meanwhile, so the mailbox was not written to it; see it with "
+        "`agent-platform subscriptions org --org <org_id>` and run the command again if needed."
+    ),
     ("hub_refused", "org_key_missing"): (
         "You hold no key of the current epoch of the organization's credential key (at most of an older one), so its "
         "records do not open here and nothing was changed. If the epoch is new, another holder passes it on to you by "

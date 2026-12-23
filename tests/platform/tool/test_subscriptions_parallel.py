@@ -476,6 +476,35 @@ def test_check_refuses_bad_clicks_and_a_click_of_an_agent(tool: Tool, hub: HubFa
     assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "human_only")
 
 
+def test_the_mailbox_check_of_an_organizations_subscription_names_its_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`subscriptions mailbox --check` of a subscription the organization owns asks a device of that organization and
+    names the owner in its request (ADR-1892)."""
+    record_id, org = str(uuid7()), str(uuid7())
+    seen: dict[str, Any] = {}
+
+    def device(_account: object, chosen: object, *, parallel: bool, org: str | None) -> tuple[str, Json, None]:
+        seen["device"] = (chosen, parallel, org)
+        return "device", {}, None
+
+    def submit(_account: object, target: object, kind: str, request: Json, *, org: str | None) -> Json:
+        seen["submit"] = (target, kind, request, org)
+        return {"id": "request"}
+
+    monkeypatch.setattr(subscriptions, "fetch", lambda _account, found: {"id": found})
+    monkeypatch.setattr(subscriptions, "owner_keys", lambda _account, _answer: (org, {}))
+    monkeypatch.setattr(subscriptions, "_device", device)
+    monkeypatch.setattr(subscriptions, "submit", submit)
+    monkeypatch.setattr(subscriptions, "wait", lambda _account, _prepared, _wait, _steps: {"step": "done"})
+    monkeypatch.setattr(subscriptions, "finish", lambda _prepared, found: found)
+    given = dict.fromkeys(("mailbox_host", "mailbox_port", "mailbox_user", "mailbox_email", "org", "device"))
+    flags = dict.fromkeys(("from_kas", "all_missing", "dry_run", "mailbox_password_stdin", "clear"), False)
+    args = SimpleNamespace(**given, **flags, id=record_id, check=True, wait=5)
+    found = subscriptions.mailbox(cast(Any, None), args, cast(Any, None))
+    assert found == {"subscription_id": record_id, "step": "done"}
+    assert seen["device"] == (None, True, org)
+    assert seen["submit"] == (("device", {}), "mailbox.check", {"subscription_id": record_id, "owner": org}, org)
+
+
 def test_mailbox_sets_clears_and_checks_the_own_mailbox(tool: Tool, hub: HubFake, account: User) -> None:
     device = parallel_device(tool, hub, account)
     record_id = add(hub, account.id, sealed(hub, account, body(name="Team", use={"pool": False, "orgs": [ORG]})))

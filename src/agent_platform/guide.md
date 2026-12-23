@@ -2638,8 +2638,9 @@ The other answers of the KAS login:
 `org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
 login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -
 your user's own login does not open here, so it was not moved; in a `--from-kas` run `unchanged` `candidate_changed`
-and `failed` `store_failed` (`hub_refused`: `owner_changed` or `mailbox_present`) when a transfer or another admin
-came first.
+and `failed` `store_failed` (`error_reason` `owner_changed`, `mailbox_present` or `address_changed`) when a transfer,
+another admin or a login that replaced the address came first; `failed` `reread_failed` when the hub did not answer
+the second read of one subscription - nothing was sent for it, the others went on: run the command again for it.
 On a hub without `org_kas` the KAS login is your user's own as before (`credentials set-kas`, `credentials list`
 shows the login only): nothing of the organization's is stored, moved or shown.
 An organization's KAS login stored while the switch was on stays stored all the same: every rotation seals it again, a

@@ -9,16 +9,30 @@ clear. The KAS API is mocked completely (`fakes/kas.py`)."""
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import secrets
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
 import pytest
 
-from agent_platform import devicereq, identities, kas, kas_mailbox, orgkas, orgsubs, relay, subscriptions
+from agent_platform import (
+    cli,
+    commands,
+    devicereq,
+    identities,
+    kas,
+    kas_mailbox,
+    orgkas,
+    orgsubs,
+    relay,
+    subscriptions,
+    upkeep,
+)
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
@@ -98,6 +112,8 @@ class Hub:
         """In place of the answer of `GET .../kas`: an answer, or an exception to raise."""
         self.gone: set[str] = set()
         """Subscriptions the list names that are gone when read (`404`)."""
+        self.unreadable: set[str] = set()
+        """Subscriptions whose read the hub does not answer (`unavailable`)."""
         self.answers: dict[str, Json] = {}
         """The device's answers of `mailbox.check` by request ID (`boundary`; default valid)."""
         self.chosen: list[object] = []
@@ -170,6 +186,8 @@ class Hub:
             return {"subscriptions": [self._meta(rid, rec, caller.user_id) for rid, rec in mine]}
         if method == "GET" and path.startswith("/v1/subscriptions/"):
             rid = path.rsplit("/", 1)[1]
+            if rid in self.unreadable:
+                raise refused("unavailable")
             if rid in self.gone:
                 raise refused("not_found")
             if rid in self.subs:
@@ -229,7 +247,8 @@ class Hub:
                 raise refused("forbidden", reason="human_only")
             if stored is None:
                 raise refused("not_found")
-            if body["version"] != version:
+            # the record the client opened, by ID and version (`orgkas.reveal` of the hub)
+            if (body["record_id"], body["version"]) != (stored["header"]["id"], version):
                 raise refused("version_conflict", expected=version)
             self.reveals.append((caller.label, body["version"]))
             return {}
@@ -383,6 +402,9 @@ class Person:
     def forget(self, _org: str) -> None:
         return None
 
+    def close(self) -> None:
+        return None
+
 
 def _team(org: str, role: str) -> Json:
     return {"org_id": org, "role": role, "private": False}
@@ -493,6 +515,71 @@ def test_the_reveal_is_only_for_the_persons_own_identity(hub: Hub) -> None:
 
 SOCKET = "/run/agent/orch.sock"
 """The relay socket of session mode (`relay.relay_path`)."""
+
+
+def test_a_reveal_names_the_record_it_opened_and_shows_nothing_after_a_delete_and_store_anew(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The login is deleted and stored anew (version 1 again, another record) between the tool's opening and its
+    report: the report names the record it opened by ID, so the hub refuses it (`version_conflict`), nothing is
+    audited and no password is printed; the next reveal names the new record."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice)
+    opened_before = orgkas.opened
+
+    def opened_then_replaced(account: Any, org: str, record: object) -> Any:
+        found = opened_before(account, org, record)
+        hub.org_record = None
+        store(alice, "KASCANARY-org-password-new")
+        return found
+
+    monkeypatch.setattr(orgkas, "opened", opened_then_replaced)
+    with pytest.raises(PlatformError) as refused_error:
+        orgkas.reveal(cast(Any, carol), _args())
+    found = refused_error.value.to_json()
+    assert (found["error"], found["hub_error"]) == ("hub_refused", "version_conflict")
+    assert hub.reveals == []
+    _no_secret(json.dumps(found))
+    monkeypatch.setattr(orgkas, "opened", opened_before)
+    assert orgkas.reveal(cast(Any, carol), _args())["password"] == "KASCANARY-org-password-new"
+    assert hub.reveals == [("carol", 1)]
+
+
+def test_the_kas_commands_run_through_the_command_line(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`credentials show-kas`, `reveal-kas`, `move-kas` and `delete-kas` dispatched by the tool's command line
+    (`cli.run`, the commands of `creds._register_kas`) with the switch on: one JSON object each with exit status 0, the
+    password only in the output of `reveal-kas`; a refusal exits 1 with its reason."""
+    alice = person(hub, "alice")
+    store(alice)
+    monkeypatch.setattr(commands.Context, "account", lambda _self, _args: alice)
+    monkeypatch.setattr(upkeep, "around", lambda _account, run: run())
+
+    def run(*argv: str) -> tuple[int, Json, str]:
+        out = io.StringIO()
+        code = cli.run(list(argv), {"AGENT_PLATFORM_HOME": str(tmp_path)}, io.StringIO(""), out)
+        text = out.getvalue()
+        return code, json.loads(text), text
+
+    code, shown, text = run("credentials", "show-kas")
+    assert (code, shown["ok"], shown["kas"]["login"]) == (0, True, KAS_LOGIN)
+    _no_secret(text)
+    code, revealed, text = run("credentials", "reveal-kas")
+    assert (code, revealed["ok"], revealed["password"]) == (0, True, SECRET)
+    assert hub.reveals == [("alice", 1)]
+    code, removed, text = run("credentials", "delete-kas")
+    assert (code, removed["ok"], hub.org_record) == (0, True, None)
+    _no_secret(text)
+    own = _own_record(alice)
+    code, moved, text = run("credentials", "move-kas")
+    assert (code, moved["ok"]) == (0, True)
+    assert hub.org_record is not None
+    assert hub.org_record["header"]["id"] == own["header"]["id"]
+    _no_secret(text)
+    assert run("credentials", "delete-kas")[0] == 0
+    code, missing, text = run("credentials", "show-kas")
+    assert (code, missing["ok"], missing["error"], missing["reason"]) == (1, False, "not_found", "org_kas_missing")
 
 
 def test_a_session_never_reads_stores_or_removes_the_kas_login(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1426,6 +1513,131 @@ def test_a_candidate_gone_or_unreadable_before_the_password_changes_is_left_alon
     done = kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
     assert done["subscriptions"][0]["reason"] == "candidate_changed"
     assert kas_api.passwords == {}
+
+
+def _org_address(hub: Hub, rid: str, author: Person, email: str) -> None:
+    """A concurrent login of the organization's subscription replaced its address (its next version)."""
+    record = hub.subs[rid]
+    epoch = int(record["header"]["epoch"])
+    version = int(record["header"]["version"]) + 1
+    body = {"email": email, "kind": "oauth_login", "name": "ada"}
+    fields = new_header(id=rid, owner=hub.org, kind=SUB, version=version, epoch=epoch, author=author.actor, ts=TS)
+    hub.subs[rid] = seal_credential(hub.keys[epoch][0], fields, body_json(body), author.signer.sig)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [("eve@example.org", "candidate_changed"), ("ADA@Example.org", "set_checked")],
+    ids=["another-address", "the-same-in-other-case"],
+)
+def test_an_address_replaced_before_the_password_changes_leaves_the_provider_untouched(
+    hub: Hub,
+    kas_api: KasFake,
+    boundary: list[tuple[str, Json, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    case: tuple[str, str],
+) -> None:
+    """A login replaces the subscription's address between the selection and the takeover: the second read compares it
+    with the matched one, ignoring case, so another address is `candidate_changed` and nothing is sent to the provider,
+    while the same address in other case is still the candidate."""
+    alice = person(hub, "alice")
+    email, result = case
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    original = kas.Kas.mail_accounts
+
+    def listed_then_relogged(self: Any) -> Any:
+        found = original(self)
+        _org_address(hub, ada, alice, email)
+        return found
+
+    monkeypatch.setattr(kas.Kas, "mail_accounts", listed_then_relogged)
+    done = kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    (row,) = done["subscriptions"]
+    if result == "candidate_changed":
+        assert (row["result"], row["reason"]) == ("unchanged", "candidate_changed")
+        assert (kas_api.passwords, hub.events, hub.sub_puts) == ({}, [], [])
+        assert "mailbox" not in _org_body(hub, ada, alice)
+    else:
+        assert row["result"] == "set_checked"
+        assert _org_body(hub, ada, alice)["mailbox"]["imap_user"] == "m0000001"
+
+
+def test_an_address_replaced_after_the_password_changed_is_never_given_the_mailbox(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A login replaces the address right after the provider's password changed: every attempt of the write compares
+    the address, so the record gets no mailbox - `store_failed` with `error_reason` `address_changed` and
+    `password_replaced` true, and no device checks it."""
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    original = kas.Kas.set_password
+
+    def set_then_relogged(self: Any, mail: Any, password: str) -> None:
+        original(self, mail, password)
+        _org_address(hub, ada, alice, "eve@example.org")
+
+    monkeypatch.setattr(kas.Kas, "set_password", set_then_relogged)
+    with pytest.raises(PlatformError) as failed:
+        kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    (row,) = _rows(failed.value)
+    assert (row["result"], row["reason"], row["error_reason"], row["password_replaced"]) == (
+        "failed",
+        "store_failed",
+        "address_changed",
+        True,
+    )
+    assert "m0000001" in kas_api.passwords
+    assert (hub.sub_puts, boundary) == ([], [])
+    assert "mailbox" not in _org_body(hub, ada, alice)
+
+
+def test_a_failed_reread_fails_its_subscription_alone_and_the_next_ones_go_on(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three candidates; the hub does not answer the second one's read right before its takeover: that subscription is
+    `failed` `reread_failed` (the error's code, `password_replaced` false, nothing sent for it), distinct from a
+    confirmed change, and the first and the third are taken over; the command reports the full list."""
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    for name in ("ada", "ben", "cy"):
+        _org_subscription(hub, alice, f"{name}@example.org")
+    kas_api.accounts = [
+        mail_account("m0000001", "ada@example.org"),
+        mail_account("m0000002", "ben@example.org"),
+        mail_account("m0000003", "cy@example.org"),
+    ]
+    planned = kas_mailbox.from_kas(cast(Any, alice), _dry(), cast(Any, None))["subscriptions"]
+    order = [row["subscription_id"] for row in planned]
+    logins = {row["subscription_id"]: row["mail_login"] for row in planned}
+    first, middle, last = order
+    original = kas.Kas.mail_accounts
+
+    def listed_then_unreadable(self: Any) -> Any:
+        found = original(self)
+        hub.unreadable.add(middle)
+        return found
+
+    monkeypatch.setattr(kas.Kas, "mail_accounts", listed_then_unreadable)
+    with pytest.raises(PlatformError) as failed:
+        kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    rows = _rows(failed.value)
+    assert [row["subscription_id"] for row in rows] == order
+    assert failed.value.fields["failed"] == 1
+    assert [row["result"] for row in rows] == ["set_checked", "failed", "set_checked"]
+    assert (rows[1]["reason"], rows[1]["error"], rows[1]["password_replaced"]) == (
+        "reread_failed",
+        "hub_refused",
+        False,
+    )
+    hub.unreadable.clear()
+    assert "mailbox" in _org_body(hub, first, alice)
+    assert "mailbox" not in _org_body(hub, middle, alice)
+    assert "mailbox" in _org_body(hub, last, alice)
+    assert set(kas_api.passwords) == {logins[first], logins[last]}
 
 
 def test_a_mailbox_set_meanwhile_is_never_overwritten(

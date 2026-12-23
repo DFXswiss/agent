@@ -271,9 +271,10 @@ def reveal(account: Account, args: Any) -> dict[str, Any]:
     found = fetch(account, org)
     if found is None:
         raise PlatformError("not_found", reason="org_kas_missing")
-    version, _header, body = opened(account, org, found["record"])
+    version, header, body = opened(account, org, found["record"])
     try:
-        account.call("POST", _url(org, "/reveal"), {"version": version})
+        # the record it opened by ID and version: one deleted and stored anew meanwhile is refused (`version_conflict`)
+        account.call("POST", _url(org, "/reveal"), {"record_id": str(header["id"]), "version": version})
     except PlatformError as error:
         body.clear()
         raise _refusal(error) from None
