@@ -3,25 +3,26 @@ for the work VM scenario (docs/platform/spec/13-work-vm.md, ADR-059). Self mode 
 (`AGENT_RUNNER_WORKVM_SLOTS_SELF`: the runner's own account and Lima home, no host filter). No fixed number of work
 VMs exists (ADR-075 addendum 2): the device admission decides by free RAM, CPU and disk. For each runner the run's work
 image cache (`Context.workvm_image`, ensured before the run) is cloned once to `<runner prefix>wimg-e2e` (a run
-instance: deleted with the run's other VMs) and registered `ready` in the runner's store; the settings are
-environment variables the runner reads at start, so a runner whose settings change is restarted (same home: identity
-and store stay). `{"enable": false}` takes the settings away again. `browser_idle_seconds` (60-3600) sets the idle
-teardown of platform browser sessions (KOR-44). Answers `{runner: {"image": name | null, "restarted": bool}}`."""
+instance: deleted with the run's other VMs) and registered `ready` in the runner's store; `pool_size` and
+`browser_idle_seconds` are device overrides at the hub (`pool.workvm`, `idle.browser_s`; ADR-820,
+`orchestrator.decisions`) and self mode a variable the runner reads at start, so a runner whose settings change is
+restarted (same home: identity and store stay). `{"enable": false}` takes the settings away again (the overrides are
+withdrawn). `browser_idle_seconds` (60-3600) sets the idle teardown of platform browser sessions (KOR-44). Answers
+`{runner: {"image": name | null, "restarted": bool}}`."""
 
 from __future__ import annotations
 
 import re
 from typing import Any
 
+from orchestrator import decisions
 from orchestrator.context import Context
 from orchestrator.control import Route, RouteError
 from orchestrator.services import Runner
 
 BASE_SUFFIX = "wimg-e2e"
-VARIABLES = {
-    "pool_size": "AGENT_RUNNER_WORKVM_POOL_SIZE",
-    "browser_idle_seconds": "AGENT_RUNNER_BROWSER_IDLE_SECONDS",
-}
+FIELDS = {"pool_size": "pool.workvm", "browser_idle_seconds": "idle.browser_s"}
+"""The settings of the route that are device overrides at the hub (ADR-820), by their decision."""
 SELF = "AGENT_RUNNER_WORKVM_SLOTS_SELF"
 LIMITS = {"pool_size": (0, 4), "browser_idle_seconds": (60, 3600)}
 STEP_TIMEOUT_S = 300.0
@@ -44,11 +45,7 @@ USAGE = 'body must be {"enable": true|false, "pool_size"?: n, "browser_idle_seco
 
 
 def _settings(body: Any) -> tuple[bool, dict[str, int]]:
-    if (
-        not isinstance(body, dict)
-        or not set(body) <= {"enable", *VARIABLES}
-        or not isinstance(body.get("enable"), bool)
-    ):
+    if not isinstance(body, dict) or not set(body) <= {"enable", *FIELDS} or not isinstance(body.get("enable"), bool):
         raise RouteError(400, "invalid", USAGE)
     out = {}
     for key, value in body.items():
@@ -84,20 +81,16 @@ def post_workvm(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int, 
         raise RouteError(409, "no_work_image", "no work image in this run (a spec with @needs-workvm ensures it)")
     out: dict[str, Any] = {}
     for name, runner in sorted(ctx.runners.items()):
-        before = {variable: runner.env.get(variable) for variable in (*VARIABLES.values(), SELF)}
-        for key, variable in VARIABLES.items():
-            runner.env.pop(variable, None)
-            if enable and key in settings:
-                runner.env[variable] = str(settings[key])
+        before = runner.env.get(SELF)
         runner.env.pop(SELF, None)
         if enable:
             runner.env[SELF] = "1"
+        wanted = {field: settings.get(key) if enable else None for key, field in FIELDS.items()}
+        changed = decisions.override(ctx, runner, wanted)
         image = _prepare(ctx, runner) if enable else None
-        after = {variable: runner.env.get(variable) for variable in before}
-        restart = after != before and runner.state() != "stopped"
+        restart = (changed or runner.env.get(SELF) != before) and runner.state() != "stopped"
         if restart:
-            runner.stop()
-            runner.start()
+            decisions.restart(runner)
         out[name] = {"image": image, "restarted": restart}
     return 200, out
 

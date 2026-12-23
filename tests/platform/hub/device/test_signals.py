@@ -51,7 +51,7 @@ def test_failures_are_logged(caplog: pytest.LogCaptureFixture, published: Memory
 
 
 def test_job_binds_the_context() -> None:
-    (job,) = jobs.JOBS
+    (job,) = (found for found in jobs.JOBS if found.name == "device.bind_context")
     context = SimpleNamespace(pool=None)
     job.run(context)
     assert device_signals._context["hub"] is context

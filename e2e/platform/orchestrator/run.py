@@ -31,7 +31,7 @@ from pathlib import Path
 from types import FrameType
 from typing import IO, Any
 
-from orchestrator import artifacts, checkout, prechecks, vms
+from orchestrator import artifacts, checkout, decisions, prechecks, vms
 from orchestrator.config import RunConfig, clean_env, home_relative
 from orchestrator.context import Context
 from orchestrator.control import ControlServer
@@ -389,6 +389,10 @@ class Run:
         cluster.grant_reader()
         hub.start()
         ctx.hub = hub
+        # The runner's pool and VM size are the hub's decisions (ADR-820): the platform defaults of this run.
+        decisions.platform(
+            ctx, {"pool.session": config.pool_size, "vm_size.cpus": decisions.cpus_of(config.vm_memory_mib)}
+        )
         browser = ("127.0.0.1", config.port("browser"))
         hub_node.relay_start("browser-hub", browser, (bind, config.port("hub")), tap=f"{ctx.scratch}/{BROWSER_TAP}")
         public = ("127.0.0.1", config.port("public"))

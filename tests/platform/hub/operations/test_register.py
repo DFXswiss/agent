@@ -505,7 +505,8 @@ CORE_RECORDS = {
     # orchestration, by the intent's key hash and its outcome
     "core_pull_intent_run": ("id", "org_id", "key", "outcome", "ran_at"),
     # ADR-1516 (migration `20261219191842_core_pull_open_history`): the open pull request counts of an organization per
-    # slot and per person and workgroup, numbers only
+    # slot and per person and workgroup, numbers only; with the counts of the open pull requests older than 24 hours,
+    # 3 days and 7 days of the age filter (#2045, migration `20261222132551_core_pull_open_history_age`)
     "core_pull_open_snapshot": (
         "id",
         "org_id",
@@ -516,8 +517,21 @@ CORE_RECORDS = {
         "uncounted",
         "complete",
         "unattributed",
+        "older_24h",
+        "older_3d",
+        "older_7d",
     ),
-    "core_pull_open_person": ("snapshot_id", "org_id", "slot", "person_id", "wg_id", "open"),
+    "core_pull_open_person": (
+        "snapshot_id",
+        "org_id",
+        "slot",
+        "person_id",
+        "wg_id",
+        "open",
+        "older_24h",
+        "older_3d",
+        "older_7d",
+    ),
 }
 """The `hub.core_*` tables that are no pull request table either: an organization's records of counts and runs, each
 with exactly these columns and a foreign key only to another table of `CORE_RECORDS`, so no number, title, head, state

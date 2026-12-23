@@ -16,7 +16,6 @@ import pytest
 
 from agent_runner import admission, registry
 from agent_runner.central import role
-from agent_runner.config import POOL_SIZE
 from agent_runner.errors import RunnerError
 from agent_runner.store.pool import open_pool
 from agent_runner.sync import extensions, outbox
@@ -28,6 +27,7 @@ from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
 from agent_runner.vm.pool import VmEnv
 from agent_runner.vm.records import TokenStore
+from tests.platform.runner import decided
 
 from .guests import GOLDEN, ORG, PREFIX, WG_A, Harness
 
@@ -196,7 +196,7 @@ def test_the_central_executors_linux_host_builds_a_manager_that_runs_no_vm(
     VM, whatever a central certificate says."""
     config = SimpleNamespace(
         vm_prefix=PREFIX, vm_pool_cpus=4, vm_pool_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
-        vm_class="M6", pool_size=POOL_SIZE, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
+        vm_class="M6", pool_size=1, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
         cpu_load_max_percent=80, guest_operator_root=True, vm_disk_free_min_mib=4096, container_host=True,
     )  # fmt: skip
     ctx = context(fake_clock)
@@ -213,7 +213,7 @@ def test_the_central_executors_linux_host_builds_a_manager_that_runs_no_vm(
 def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = SimpleNamespace(
         vm_prefix=PREFIX, vm_pool_cpus=4, vm_pool_memory_mib=8192, vm_disk_gib=20, memory_reserve_mib=32768,
-        vm_class="M6", pool_size=POOL_SIZE, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
+        vm_class="M6", pool_size=1, vm_idle_seconds=1800, home=tmp_path / "home", vm_load_max_percent=85,
         cpu_load_max_percent=80, guest_operator_root=True, vm_disk_free_min_mib=4096,
     )  # fmt: skip
     ctx = context(fake_clock)
@@ -226,7 +226,7 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert isinstance(manager, VmManager)
     assert manager.env.lima.prefix == PREFIX
     assert manager.env.tokens.directory == tmp_path / "home" / "vm"
-    assert manager.env.settings.pool_size == POOL_SIZE == 1
+    assert manager.env.settings.pool_size == decided.PLATFORM["pool.session"] == 1
     assert manager.env.settings.operator_root is True  # the device's GUEST_OPERATOR_ROOT (ADR-465 addendum)
     assert manager.env.admission is admission.of(ctx)  # the device's one admission, shared with the work VMs
     assert manager.env.admission.cpu_load_max == 0.8
@@ -390,7 +390,7 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             pusher, ws = FakePusher(), FakeWs()
             ctx.pool = db
             ctx.config = SimpleNamespace(
-                vm_prefix=PREFIX, vm_pool_cpus=4, vm_pool_memory_mib=8192, vm_disk_gib=20, pool_size=POOL_SIZE,
+                vm_prefix=PREFIX, vm_pool_cpus=4, vm_pool_memory_mib=8192, vm_disk_gib=20, pool_size=1,
                 vm_class="M6",
                 memory_reserve_mib=32768, vm_idle_seconds=1800, home=tmp_path / "home",
                 vm_load_max_percent=85, cpu_load_max_percent=85, guest_operator_root=False, vm_disk_free_min_mib=4096,

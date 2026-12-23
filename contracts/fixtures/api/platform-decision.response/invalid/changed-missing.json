@@ -1,0 +1,7 @@
+{
+  "field": "idle.vm_s",
+  "scope": "platform",
+  "kind": null,
+  "device_id": null,
+  "value": 900
+}

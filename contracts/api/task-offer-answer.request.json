@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-offer-answer.request.json",
+  "title": "POST /v1/tasks/{task}/offers/{offer}/answer request",
+  "description": "Body of POST /v1/tasks/{task}/offers/{offer}/answer: taken (the person starts the agent with a prompt) or dismissed.",
+  "type": "object",
+  "properties": {
+    "answer": {
+      "type": "string",
+      "enum": [
+        "taken",
+        "dismissed"
+      ]
+    }
+  },
+  "required": [
+    "answer"
+  ],
+  "additionalProperties": false
+}

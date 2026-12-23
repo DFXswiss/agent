@@ -58,7 +58,10 @@ sent.
 `agent_hub.http.readlog` stores it in its own transaction, committed before the answer leaves, while the lock is
 held; its repeats are counted in its window and their `audit.repeat` row names it as `first_wait` like a read's. The
 check of the table admits such a row only with exactly that method and route, and a pass appends one only when it
-still names them (`_accepted`). Every other route's write log rows are appended as before.
+still names them (`_accepted`). The five routes of a placed CI check (ML-20, `CI_PLACEMENT_ROUTES`, migration
+`20261222210500_audit_wait_ci_placement`, whose check keeps everything the launcher's check admits) take the same way
+for their write log rows; they write no row of their own (their record is `hub.ci_placement`). Every other route's
+write log rows are appended as before.
 
 The orders of the minimal VM launcher take this way too (ADR-2020 section 4, ML-03; the check of the table widened in
 migration `20261222201830_launcher_orders`, the index in `20261222201831_audit_wait_open_target`): every row
@@ -69,6 +72,11 @@ migration `20261222201830_launcher_orders`, the index in `20261222201831_audit_w
 row is stored, never appended at once, while a row of the same action and the same target (the order's ID) still
 waits here, so the steps of one order reach the chain in the order of their commits (the partial index
 `audit_read_wait_open_target`).
+
+The write log's first rows of the two routes of placed work VMs (ML-18, second part; `WORK_PLACEMENT_ROUTES`:
+`POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel`, the check widened in migration
+`20261222222426_work_placement`) wait the same way; the routes write no audit row of their own (their record is
+`hub.work_placement` with its history).
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when.
@@ -121,9 +129,16 @@ TARGETED = ("device.launcher_order",)
 """The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03)."""
 LAUNCHER_ROUTES = (("POST", "/v1/device/launcher/orders/{id}/result"), ("POST", "/v1/device/launcher/report"))
 """The routes of the minimal VM launcher whose write log rows wait here (ADR-2020 section 4, ML-03)."""
-ROUTES = (ROUTE, HEAD_READ_ROUTE, *LAUNCHER_ROUTES)
+CI_PLACEMENT_ROUTES = tuple(
+    ("POST", "/v1/device/ci-placements" + suffix) for suffix in ("", "/room", "/poll", "/cancel", "/report")
+)
+"""The five routes of a placed CI check (ML-20, `agent_hub.ciplace.routes`, migration
+`20261222210500_audit_wait_ci_placement`): no row of their own, only their write log rows wait here."""
+WORK_PLACEMENT_ROUTES = (("POST", "/v1/device/work-placements/report"), ("POST", "/v1/device/work-placements/cancel"))
+"""The routes of placed work VMs whose write log rows wait here (ML-18, second part; `agent_hub.workplace.routes`)."""
+ROUTES = (ROUTE, HEAD_READ_ROUTE, *LAUNCHER_ROUTES, *CI_PLACEMENT_ROUTES, *WORK_PLACEMENT_ROUTES)
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
-and `TARGETED`)."""
+and `TARGETED`; the routes of a placed CI check write none)."""
 _ACTIONS = sorted(
     action
     for action in AUDIT_ACTIONS

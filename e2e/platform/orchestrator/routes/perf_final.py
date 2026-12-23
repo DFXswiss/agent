@@ -14,10 +14,11 @@
 - `POST /perf/quiesce` (`{"timeout_s"?: 900}`): stops the workgroup VMs the earlier specs of the iteration left
   running, so a measurement starts with the device's VM memory free (PERF-05; 05-runner.md sections 3.4 and 3.5:
   stopped VMs take no slot and give their RAM back). Every runner of the run is restarted (`capacity.restart_runner`:
-  same home, store and VMs) with `AGENT_RUNNER_SESSION_IDLE_SECONDS` and `AGENT_RUNNER_VM_IDLE_SECONDS` at their
-  minimum (60 s): idle sessions are suspended, then their VMs stop. Once the hub lists no running workgroup VM
-  (`hub.vm`), the runners are restarted with their earlier values. Answers `{running_before, seconds}`; 409 when the
-  VMs are still running at the timeout (the earlier values are restored in any case).
+  same home, store and VMs) with the device overrides `idle.session_s` and `idle.vm_s` at the hub (ADR-820,
+  `orchestrator.decisions`) at their minimum (60 s): idle sessions are suspended, then their VMs stop. Once the hub
+  lists no running workgroup VM (`hub.vm`), the runners are restarted with their earlier values. Answers
+  `{running_before, seconds}`; 409 when the VMs are still running at the timeout (the earlier values are restored in
+  any case).
 
 The terminal storage of AUD-01 B-19 went with the terminal recording (KONZEPT E-46).
 """
@@ -33,6 +34,7 @@ from typing import Any
 
 from perf import samples
 
+from orchestrator import decisions
 from orchestrator.context import Context
 from orchestrator.control import Route, RouteError
 from orchestrator.node import Node
@@ -41,8 +43,9 @@ from orchestrator.services import HUB_DATABASE
 from orchestrator.vms import VmError, default_budget, list_vms
 
 ALL_LINES = 10_000_000
-IDLE_VARIABLES = ("AGENT_RUNNER_SESSION_IDLE_SECONDS", "AGENT_RUNNER_VM_IDLE_SECONDS")
-IDLE_MINIMUM_S = "60"
+IDLE_FIELDS = ("idle.session_s", "idle.vm_s")
+"""The hub's idle decisions the quiesce sets per device (ADR-820, `orchestrator.decisions`)."""
+IDLE_MINIMUM_S = 60
 QUIESCE_TIMEOUT_S = 900
 QUIESCE_POLL_S = 5.0
 RUNNING_WG_VMS = "SELECT count(*)::int AS n FROM hub.vm WHERE state = 'running' AND wg_id IS NOT NULL"
@@ -136,10 +139,10 @@ def post_quiesce(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int,
         raise RouteError(400, "invalid", f'body must be {{"timeout_s"?: 1..{QUIESCE_TIMEOUT_S}}}')
     started = CLOCK()
     before = _hub_rows(ctx, RUNNING_WG_VMS)[0]["n"]
-    saved = {name: {key: runner.env.get(key) for key in IDLE_VARIABLES} for name, runner in ctx.runners.items()}
+    saved = {name: {key: runner.decisions.get(key) for key in IDLE_FIELDS} for name, runner in ctx.runners.items()}
     try:
         for runner in ctx.runners.values():
-            runner.env.update(dict.fromkeys(IDLE_VARIABLES, IDLE_MINIMUM_S))
+            decisions.override(ctx, runner, dict.fromkeys(IDLE_FIELDS, IDLE_MINIMUM_S))
             capacity.restart_runner(runner)
         while _hub_rows(ctx, RUNNING_WG_VMS)[0]["n"] > 0:
             if CLOCK() - started >= timeout:
@@ -147,11 +150,7 @@ def post_quiesce(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int,
             SLEEP(QUIESCE_POLL_S)
     finally:
         for name, runner in ctx.runners.items():
-            for key, value in saved[name].items():
-                if value is None:
-                    runner.env.pop(key, None)
-                else:
-                    runner.env[key] = value
+            decisions.override(ctx, runner, saved[name])
             capacity.restart_runner(runner)
     return 200, {"running_before": before, "seconds": round(CLOCK() - started, 1)}
 

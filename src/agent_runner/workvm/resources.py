@@ -180,7 +180,7 @@ class DeclarationError(Exception):
 
 
 class TooLarge(Exception):
-    """A number of cores above the largest work VM of the device (`WORKVM_MAX_CPUS`)."""
+    """A number of cores above the largest work VM of the device (`decisions.workvm.max_size`)."""
 
 
 @dataclass(frozen=True)

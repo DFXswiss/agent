@@ -48,6 +48,7 @@ from agent_runner.sync import outbox
 from agent_runner.vm import capacity as capacity_module
 from agent_runner.vm import golden as golden_module
 from agent_runner.workvm.records import GRANTED_KEY
+from tests.platform.runner import decided
 
 from ..assignments.orgkit import cluster_tools
 from ..conftest import ROOT_KEY, runner_env
@@ -1372,6 +1373,26 @@ def test_the_checked_settings_are_runner_settings() -> None:
 
 
 # --- status ---------------------------------------------------------------------------------------------------------
+
+
+def test_status_without_the_hubs_decisions_names_what_is_missing(case: Case) -> None:
+    """ADR-820 (WP-00): before the first device state the status works, names the missing decision, keeps no pool and
+    counts no slots in a size of the device's own."""
+    decided.install(None, base=None)
+    exists = cluster_tools(case.dsn, case.stops)
+    missing = type(exists)(ensure=exists.ensure, stop=exists.stop, create_database=exists.create_database,
+                           exists=lambda path: False)  # fmt: skip
+    captured = case.make_host(case.env, cluster=missing)
+    assert run_cli(["status"], captured.host) == 0
+    out = captured.stdout.getvalue()
+    assert lines(out, "runner.status.decisions") == [{"missing": "decisions"}]
+    assert lines(out, "runner.status.pool")[0]["size"] == "0"
+    (capacity,) = lines(out, "runner.capacity")
+    assert (capacity["slots_total"], capacity["slots_free"]) == ("unknown", "unknown")
+    decided.install()
+    captured = case.make_host(case.env, cluster=missing)
+    assert run_cli(["status"], captured.host) == 0
+    assert lines(captured.stdout.getvalue(), "runner.status.decisions") == []
 
 
 def test_status_of_a_device_without_store_and_identity(case: Case) -> None:

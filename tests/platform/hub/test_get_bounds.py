@@ -303,6 +303,18 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/watchers": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/worklogs": "paged",
+    # ADR-906 section 8 (WM-14), agent_hub.automation: the catalog's fixed lists (`catalog.described`: the triggers,
+    # actions and fields of the code and the three TEMPLATES); one rule; the rules of an organization, the runs of a
+    # rule in one workgroup, the runs and the offers of a task by `before` and `limit` (`store.LIST_MAX`, `RUNS_MAX`,
+    # `OFFERS_MAX`, 200 each, the statements' LIMIT)
+    "/v1/orgs/{org}/rule-catalog": (
+        "structural: the catalogs of triggers, actions and fields and the three ready rules (closed lists)"
+    ),
+    "/v1/orgs/{org}/rules": "paged",
+    "/v1/orgs/{org}/rules/{rule}": ONE,
+    "/v1/orgs/{org}/rules/{rule}/runs": "paged",
+    "/v1/tasks/{task}/rule-runs": "paged",
+    "/v1/tasks/{task}/offers": "paged",
     # ADR-906 section 5 (WM-09), agent_hub.dates.timeline: `cursor` and `limit` (PAGE_MAX 100), at most 1000 links
     "/v1/orgs/{org}/topics/{topic}/timeline": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source

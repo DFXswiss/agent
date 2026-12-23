@@ -79,6 +79,7 @@ HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "platform-runner.yml": {
         "plan": ("platform-runner (workflow_dispatch)", ("start", "cancel")),
         "runner": ("platform-runner (workflow_dispatch)", ("cancel",)),
+        "realhub": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "timing": ("platform-runner (workflow_dispatch)", ("cancel",)),
         "combine": ("platform-runner (workflow_dispatch)", ("final",)),
     },
