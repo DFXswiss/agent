@@ -26,6 +26,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import register
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.test_rare_audit_plan_timing import BOUND_MS, HISTORY, _generic_plan, _timed
 
@@ -51,6 +52,13 @@ FROM (SELECT coalesce(max(seq), 1) AS base FROM hub.audit) s, generate_series(1,
 """
 """`n` audit rows of one task, oldest first: of `target` when it is given, else of other operations, four rows each;
 the oldest row keeps `check` as its `local_check`, as the first audit row of a registration does."""
+
+
+def _publish(text: str) -> None:
+    """Print `text` and append it to the job summary of the heavy suite's job `timing` (`timing_links.job_summary`),
+    where pytest's capture keeps no print of a passing test: the figures A3 records come from there."""
+    print(f"\n{text}")
+    job_summary(text)
 
 
 def _seed(database: HubDatabase, org: str, task: str) -> None:
@@ -79,10 +87,10 @@ def test_the_replay_audit_lookup_reads_its_index_within_the_bound_in_its_generic
                 assert rows == expected, (name, rows)
                 assert connection.execute(BEFORE, (task, target)).fetchall() == expected, name
                 over += [(mode, name, round(value, 1)) for value in took if value >= BOUND_MS]
-                print(f"\nreplay audit {mode} {name}:", [round(value, 1) for value in took])
+                _publish(f"ADR-1191 replay audit {mode} {name}: every execution ms {[round(v, 1) for v in took]}")
             if mode == "force_generic_plan":
                 plan = _generic_plan(connection, register.REPLAY_AUDIT)
-    print(plan)
+    _publish(f"ADR-1191 replay audit generic plan:\n```\n{plan}\n```")
     assert INDEX in plan, plan
     assert "Seq Scan on audit" not in plan, plan
     assert over == [], f"executions at or over {BOUND_MS} ms: {over}"
@@ -107,6 +115,6 @@ def test_the_repetition_of_a_registration_answers_within_100_ms_beside_a_long_ta
         took.append((time.perf_counter() - started) * 1000)
         assert response.status_code == 200, response.text
         assert response.json()["replayed"] is True
-    print(f"\nADR-1191 POST /v1/device/operations repetition: every call ms {[round(value, 1) for value in took]}")
+    _publish(f"ADR-1191 POST /v1/device/operations repetition: every call ms {[round(value, 1) for value in took]}")
     over = [round(value, 1) for value in took if value >= BOUND_MS]
     assert over == [], f"repetitions at or over {BOUND_MS} ms: {over}"
