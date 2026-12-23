@@ -867,11 +867,12 @@ def comment_facts(link: str) -> dict[str, Any]:
 
 def ended_detail(ops: Ops, operation: object) -> list[tuple[Any, ...]]:
     """The `review_ended` detail of the decision's audit row of `operation` (null when the row names none)."""
-    return ops.desk.rows(
+    rows: list[tuple[Any, ...]] = ops.desk.rows(
         "SELECT detail->>'review_ended' FROM hub.audit WHERE target_kind = 'operation' AND target_id = %s"
         " AND action = 'operation.rejected'",
         str(operation),
     )
+    return rows
 
 
 def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces_it(ops: Ops) -> None:
