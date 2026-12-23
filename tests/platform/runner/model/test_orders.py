@@ -2839,3 +2839,16 @@ def test_a_withdrawal_that_fails_takes_its_mark_back_and_the_next_pass_withdraws
     assert (done, access.provisions(context).withdrawn) == ([], set())
     asyncio.run(one_pass())
     assert (done, access.provisions(context).withdrawn) == ([("s1", "credential_deleted")], {"s1"})
+
+
+def test_a_withdrawal_of_a_session_whose_row_is_gone_marks_it_and_reaches_no_guest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #2375 at 1c64733a: `withdraw` of a session whose row is deleted (`gateways._current` answers None)
+    marks it withdrawn at once and returns without an error; nothing reaches a guest (`gateways._withdraw`)."""
+    context, done = _purge_world(monkeypatch, None)  # its rows hold `s1` only
+    service = gateways.running_service(context)
+    assert service is not None
+    gone: Any = SimpleNamespace(id="gone", owner_id=OWNER, model_access="subscription", state="working")
+    asyncio.run(gateways.withdraw(service.env, gone, "credential_deleted"))
+    assert (done, access.provisions(context).withdrawn) == ([], {"gone"})
