@@ -48,8 +48,9 @@ the session for the pull request's creator (as its link is sealed as adopted, CI
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
-this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest at or before the push
-or rebase, else the first after it). While none does, the operation
+this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest; outside the core
+repositories while the hub keeps them the newest at or before the push or rebase, else the first after it). While none
+does, the operation
 waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
 an operation of another task counts, the one nearest in time to the push (a branch name used again for another pull
 request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is
@@ -105,9 +106,11 @@ def _number(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
 
 
-async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] | str:
+async def target(env: ContextEnv, touch: Touch, core: Core) -> tuple[str, int | None, str] | str:
     """`(repo, number, role)` of the operation (`number` None while a branch names no pull request yet), or the reason
-    it names none."""
+    it names none. A push or rebase names the task's newest pull request of its branch, as before; only a row outside
+    the core repositories while the hub keeps them (`core`, `all_repositories`) names the one of the push's own time
+    (`store.pull_of_branch` with `timed`), so the number and the sealed tag of every other row stay as they were."""
     params, result = touch.params, touch.result
     if touch.type == "github.create_pull_request":
         repo, number = _text(params.get("repo")), _number(result.get("number"))
@@ -123,8 +126,12 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
             return "params"
         # the task's own pull request first; another task's only once the wait is over, the one nearest the push
         others = env.now() - touch.created_at > RESOLVE_WINDOW
+        core_org, listed, every = core
+        timed = every and not (touch.org_id == core_org and repo.lower() in listed)
         async with env.sessions.transaction() as conn:
-            number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at, others=False)
+            number = await store.pull_of_branch(
+                conn, touch.task_id, repo, branch, at=touch.created_at, others=False, timed=timed
+            )
             if number is None and others:
                 number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at, others=True)
         return repo, number, role
@@ -196,7 +203,7 @@ async def register(env: ContextEnv, touch: Touch, core: Core) -> str:
     """`done`, `retry`, `skipped` or `refused`; `core` the hub's answer of `core_repos` (required: no default)."""
     if touch.type in UNMOVED and touch.result.get("up_to_date") is True:
         return await _state(env, touch, "skipped", "pr_involvement_skipped reason=up_to_date")
-    found = await target(env, touch)
+    found = await target(env, touch, core)
     if isinstance(found, str):
         return await _state(env, touch, "skipped", f"pr_involvement_skipped reason={found}")
     repo, number, role = found

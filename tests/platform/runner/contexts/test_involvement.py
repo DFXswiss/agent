@@ -372,7 +372,9 @@ def test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_h
     """Switch `pull_records_all_repositories`: while the hub's list names `all_repositories`, the creation of and the
     push to a pull request outside the list - also of another organization - carry `pull` with the head (the push's
     commit; for a creation the commit of the task's newest push to its branch before it); a creation without such a
-    push, every other role and a listed core repository stay as before. An older hub (no field) gets no head at all."""
+    push, every other role and a listed core repository stay as before. An older hub (no field) gets no head at all.
+    A first push to a new branch names the pull request opened after it; a push to a branch that has one names that
+    one, also when the task opened another on it before the round."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -384,16 +386,21 @@ def test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_h
         assert "pull" not in ck.store.involved[before]
         assert "pull" not in ck.store.involved[opened]
         ck.store.all_repositories = True
-        pushed = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": second}, {"sha": second})
-        created = await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH}, {"number": 545})
+        # a first push to a new branch before its pull request is opened names the one opened after it
+        fresh = "feature/fresh"
+        pushed = await op(ck, "github.push", {"repo": REPO, "branch": fresh, "commit_sha": second}, {"sha": second})
+        created = await op(ck, "github.create_pull_request", {"repo": REPO, "head": fresh}, {"number": 545})
         headless = await op(ck, "github.create_pull_request", {"repo": REPO, "head": "other"}, {"number": 546})
+        # a push to the branch of #544, registered only after the task opened #547 on it: it names #544, of its time
         foreign = await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "c" * 40}, org=OTHER_ORG)
+        reopened = await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH}, {"number": 547})
         commented = await op(ck, "github.comment", pull(body="x"))
         core = await op(ck, "github.comment", {"repo": "Owner/Core", "number": 3, "body": "x"})
-        assert await involvement.round(ck.contexts) == 6
+        assert await involvement.round(ck.contexts) == 7
         assert ck.store.involved[pushed]["pull"] == {"repo": REPO, "number": 545, "head_sha": "b" * 40}
         assert ck.store.involved[created]["pull"] == {"repo": REPO, "number": 545, "head_sha": "b" * 40}
-        assert ck.store.involved[foreign]["pull"] == {"repo": REPO, "number": 545, "head_sha": "c" * 40}
+        assert ck.store.involved[foreign]["pull"] == {"repo": REPO, "number": 544, "head_sha": "c" * 40}
+        assert ck.store.involved[reopened]["pull"] == {"repo": REPO, "number": 547, "head_sha": "c" * 40}
         assert "pull" not in ck.store.involved[headless]
         assert "pull" not in ck.store.involved[commented]
         assert ck.store.involved[core]["pull"] == {"repo": "Owner/Core", "number": 3}
@@ -425,6 +432,42 @@ def test_a_rebase_outside_the_core_repositories_names_its_new_head(rig: Rig) -> 
         assert ck.store.involved[rebased]["pull"] == {"repo": REPO, "number": 545, "head_sha": moved}
         assert ck.store.involved[reopened]["pull"] == {"repo": REPO, "number": 546, "head_sha": moved}
         assert "pull" not in ck.store.involved[unnamed]
+
+    run(rig, body)
+
+
+def test_a_reused_branch_keeps_the_newest_pull_request_but_outside_while_the_hub_asks(rig: Rig) -> None:
+    """A push to a branch between two pull requests of the task on it, registered after both: with the switch off (an
+    older hub as well) and for a listed core repository with it on, the push names the task's newest (#n + 1) as
+    before, in its sealed tag and, for the core repository, in `pull`; only outside the core repositories while the hub
+    asks (`all_repositories`) it names the one of its own time (#n, `store.pull_of_branch` with `timed`)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos = ORG, ["owner/core"]
+        sha = "e" * 40
+
+        async def sequence(repo: str, branch: str, number: int) -> list[str]:
+            older = await op(ck, "github.create_pull_request", {"repo": repo, "head": branch}, {"number": number})
+            pushed = await op(ck, "github.push", {"repo": repo, "branch": branch, "commit_sha": sha}, {"sha": sha})
+            newer = await op(ck, "github.create_pull_request", {"repo": repo, "head": branch}, {"number": number + 1})
+            assert await involvement.round(ck.contexts) == 3
+            return [older, pushed, newer]
+
+        def tags(ops: list[str]) -> list[str]:
+            return [str(ck.store.involved[item]["tag"]) for item in ops]
+
+        older, pushed, newer = tags(await sequence(REPO, "reused/off", 601))
+        assert pushed == newer != older
+        ck.store.all_repositories = True
+        outside = await sequence(REPO, "reused/on", 611)
+        older, pushed, newer = tags(outside)
+        assert pushed == older != newer
+        assert ck.store.involved[outside[1]]["pull"] == {"repo": REPO, "number": 611, "head_sha": sha}
+        core = await sequence("Owner/Core", "reused/core", 621)
+        older, pushed, newer = tags(core)
+        assert pushed == newer != older
+        assert ck.store.involved[core[1]]["pull"] == {"repo": "Owner/Core", "number": 622}
 
     run(rig, body)
 
