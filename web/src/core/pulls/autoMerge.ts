@@ -100,6 +100,8 @@ export const READ_DETAIL_CODES = [
   'not_configured',
   'not_installed',
   'alias_unmapped',
+  // the hub's own read of a closed task's named pull request whose answer had another form (ADR-1316 D-2)
+  'failed',
   // the watching device's client (`auto_merge_read_error`, `agent_runner.github.client.KINDS`)
   'server_error',
   'conflict',

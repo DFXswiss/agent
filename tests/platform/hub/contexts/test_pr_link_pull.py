@@ -8,6 +8,7 @@ Red on develop: no `agent_hub.pulls.linked`, no `hub.pr_link_pull`; such a link 
 
 from __future__ import annotations
 
+import itertools
 import re
 import threading
 import time
@@ -24,7 +25,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
 from agent_hub import github_access
-from agent_hub.contexts import watch
+from agent_hub.contexts import jobs, watch
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -33,7 +34,9 @@ from agent_hub.operations import limits
 from agent_hub.pulls import handoff, linked, tasks
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, GraphQLIssue, RateGuard
 from agent_hub.sessions.effects import Effects
+from agent_hub.stream import publish
 from tests.platform.hub.autofix.support import without_auto_fix
+from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.contexts.support import WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, REPO, TAG, done, involve
 from tests.platform.hub.device.support import Fleet
@@ -997,3 +1000,263 @@ def test_the_installations_list_keeps_the_times_of_githubs_answer_and_of_a_faile
     ops.hub.clock.advance(30)
     job(ops, GitHub(), scope)
     assert ops.desk.rows(kept, ops.scene.org) == [(sorted([NAME, "example-org/more"]), answered, failed)]
+
+
+def delivered(ops: Ops, number: int, state: str, github_at: datetime, now: datetime) -> int:
+    """A `pull_request` delivery of `number` in `state` (`open`, `closed` or `merged`), committed at `now`."""
+    pull = {
+        "number": number,
+        "state": "open" if state == "open" else "closed",
+        "merged": state == "merged",
+        "updated_at": github_at.isoformat(),
+    }
+    with transaction(ops.hub.pool) as connection:
+        return linked.from_delivery(connection, [ops.scene.org], REPO, {"pull_request": pull}, now)
+
+
+@pytest.mark.parametrize("failure", ["failed", "rate_limited"])
+def test_a_failure_or_a_hold_never_hides_an_answer_that_arrived_after_the_claim(
+    ops: Ops, core_org: CoreOrg, failure: str
+) -> None:
+    """Review 1 of 55cfb275, defect 1: a delivery that commits between the pass's claim and its read's result keeps its
+    answer when the read fails or the budget holds it, and the link settles - before, the failure overwrote the
+    delivered end with its code and the merged row was never read again."""
+    close(ops, scene(ops, core_org))
+    github = GitHub()
+    original = github.graphql
+
+    async def late(query: str, variables: dict[str, Any]) -> GraphQLAnswer:
+        # GitHub's delivery of the merge commits while the pass reads; then the read fails or is held
+        assert delivered(ops, 614, "merged", at(ops), at(ops, 1)) == 1
+        github.refusal = GitHubAppError("unavailable", 502) if failure == "failed" else GitHubAppError(failure, 403)
+        return await original(query, variables)
+
+    github.graphql = late  # type: ignore[method-assign]
+    assert job(ops, github, scope_of(ops.scene.org, NAME)) == 1
+    assert named(ops) == [(544, "device", None, failure), (614, "device", "merged", None)]
+    assert open_list(ops)[0] == [544]
+
+
+def test_a_slow_failure_never_hides_the_answer_of_a_later_claim(ops: Ops, core_org: CoreOrg) -> None:
+    """A failure or a hold belongs to its claim: a pass that claimed the pull request later and stored its answer -
+    also one that repeats the stored state - keeps that answer when the first pass's failure arrives after it."""
+    close(ops, scene(ops, core_org))
+    first = at(ops)
+    with transaction(ops.hub.pool) as connection:
+        assert linked.claim(connection, ops.scene.org, first) == [(NAME, [544, 614])]
+    later = at(ops, linked.RECHECK_CLOSED_S + 1)
+    with transaction(ops.hub.pool) as connection:
+        assert linked.claim(connection, ops.scene.org, later) == [(NAME, [544, 614])]
+        reads = [linked.Read(544, "open", first), linked.Read(614, "closed", first)]
+        assert linked.store_reads(connection, ops.scene.org, NAME, reads, later, claimed=later) == 2
+    again = at(ops, 2 * linked.RECHECK_CLOSED_S + 2)
+    with transaction(ops.hub.pool) as connection:
+        assert linked.claim(connection, ops.scene.org, again) == [(NAME, [544, 614])]
+        # the second answer repeats the stored state: its time is recorded all the same
+        assert linked.store_reads(connection, ops.scene.org, NAME, reads, again, claimed=again) == 0
+        slow = at(ops, linked.RECHECK_CLOSED_S + 2)  # the failures of the first claim arrive now
+        failed = [linked.Read(544, error="failed"), linked.Read(614, error="failed")]
+        linked.store_reads(connection, ops.scene.org, NAME, failed, slow, claimed=first)
+        held = [(NAME, [544, 614])]
+        linked.hold_reads(connection, ops.scene.org, held, GitHub(), slow, claimed=later)  # type: ignore[arg-type]
+    assert named(ops) == [(544, "device", "open", None), (614, "device", "closed", None)]
+    assert ops.desk.rows("SELECT read_at FROM hub.pr_link_pull ORDER BY number") == [(again,), (again,)]
+    # a delivery that only repeats the state after a claim records its time too
+    last = at(ops, 4 * linked.RECHECK_CLOSED_S)
+    with transaction(ops.hub.pool) as connection:
+        assert linked.claim(connection, ops.scene.org, last) == [(NAME, [544, 614])]
+    assert delivered(ops, 614, "closed", first, last + timedelta(seconds=1)) == 1
+    with transaction(ops.hub.pool) as connection:
+        failed = [linked.Read(614, error="failed")]
+        linked.store_reads(connection, ops.scene.org, NAME, failed, last + timedelta(seconds=2), claimed=last)
+    assert named(ops)[1] == (614, "device", "closed", None)
+
+
+def test_a_stored_end_whose_newest_read_failed_is_read_again_as_an_open_one(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of 55cfb275, defect 1: a stored `merged` whose newest read failed is due (it no longer counts, so it
+    must heal), and a stored `closed` whose newest read failed is due after `RECHECK_OPEN_S`, not `RECHECK_CLOSED_S`;
+    without the failure a `merged` one is never due and a `closed` one after `RECHECK_CLOSED_S`."""
+    close(ops, scene(ops, core_org))
+    now = at(ops)
+    ops.desk.execute(
+        "UPDATE hub.pr_link_pull SET state = CASE number WHEN 544 THEN 'closed' ELSE 'merged' END, github_at = %s,"
+        " read_at = %s, tried_at = %s, read_error = 'failed'",
+        now,
+        now,
+        now,
+    )
+
+    def due(seconds: int) -> list[tuple[str, list[int]]]:
+        with transaction(ops.hub.pool) as connection:
+            return linked.due(connection, ops.scene.org, at(ops, seconds))
+
+    assert due(linked.RECHECK_OPEN_S - 1) == []
+    assert due(linked.RECHECK_OPEN_S + 1) == [(NAME, [544, 614])]
+    ops.desk.execute("UPDATE hub.pr_link_pull SET read_error = NULL")
+    assert due(linked.RECHECK_OPEN_S + 1) == []
+    assert due(linked.RECHECK_CLOSED_S + 1) == [(NAME, [544])]
+
+
+def test_the_cause_of_a_closed_tasks_failed_read_is_audited_and_framed(
+    ops: Ops, core_org: CoreOrg, published: publish.MemoryPublisher
+) -> None:
+    """Review 1 of 55cfb275, defect 2: the cause of a failed read of a closed task's link reaches an open page and the
+    task's audit as a core link's reader cause does - the bound's pass audits it once (`pr.conflict {event: untold,
+    reason: reader}`) and sends its `pr_watch` frame; past the bound the job's pass sends the frame when the cause
+    changes or goes away, and none when a read only repeats it."""
+    close(ops, scene(ops, core_org))
+    context = SimpleNamespace(pool=ops.hub.pool, clock=ops.hub.clock, config=SimpleNamespace(device_online_seconds=120))
+    github, scope = GitHub(), scope_of(ops.scene.org, NAME)
+
+    def frames() -> list[tuple[str, str | None]]:
+        found = [item for item in published.items() if item.frame == watch.FRAME]
+        published.clear()
+        for item in found:
+            contracts_registry().validate("ws/sse/pr_watch.json", item.data)
+        return sorted((item.data["tag"], (item.data["untold"] or {}).get("read", {}).get("code")) for item in found)
+
+    def again(seconds: int = linked.RECHECK_OPEN_S + 1) -> None:
+        ops.hub.clock.advance(seconds)
+        assert job(ops, github, scope) == 0
+
+    published.clear()
+    github.refusal = REFUSALS["forbidden"]
+    again(0)
+    assert frames() == []  # within the bound: nothing shown yet
+    ops.hub.clock.advance(watch.BOUND_S + 1)
+    assert jobs.pr_watch_untold(context) == 2
+    assert frames() == sorted([(TAG, "forbidden"), (OTHER, "forbidden")])
+    assert sorted((row[2], row[3]) for row in audit_rows(ops.desk, watch.AUDIT)) == sorted(
+        (tag, {"epoch": 1, "event": "untold", "reason": "reader"}) for tag in (TAG, OTHER)
+    )
+    assert jobs.pr_watch_untold(context) == 0  # once per reason
+    assert frames() == []
+    github.refusal = REFUSALS["not_found"]
+    again()
+    assert frames() == sorted([(TAG, "not_found"), (OTHER, "not_found")])
+    again()  # the same cause again: nothing shown changes
+    assert frames() == []
+    github.refusal, github.answers = None, {544: ("OPEN", at(ops)), 614: ("OPEN", at(ops))}
+    again()
+    assert frames() == sorted([(TAG, None), (OTHER, None)])
+    assert len(audit_rows(ops.desk, watch.AUDIT)) == 2
+
+
+STEPS = (
+    "claim",
+    "delivery merged",
+    "delivery closed",
+    "delivery reopened",
+    "read open",
+    "read closed",
+    "read merged",
+    "read fails",
+    "budget hold",
+    "settle",
+)
+SEQUENCE_MAX = 3
+"""The longest sequence of `test_every_short_sequence_ends_as_github_says`: 1,110 sequences of up to three steps (the
+asked four would be 11,110 and take about a minute)."""
+
+
+class World:
+    """GitHub's true state of the pull request 614 and what the hub was told of it, for one sequence of steps."""
+
+    def __init__(self, start: datetime) -> None:
+        self.now = start
+        self.true, self.true_at = "open", start - timedelta(hours=1)
+        self.known: tuple[str, datetime] | None = None
+        self.claimed = start - timedelta(seconds=1)
+        """The claim the next read belongs to: before the sequence until a claim step claims."""
+        self.fresh = False
+        """Whether the newest answer arrived after that claim."""
+
+    def answer(self, state: str) -> datetime:
+        """GitHub's `updated_at` of an answer `state`: a change GitHub made now unless the pull request is merged (a
+        merge is final: then an answer of another state is an older one)."""
+        if self.true == "merged" and state != "merged":
+            return self.true_at - timedelta(seconds=1)
+        if state != self.true:
+            self.true, self.true_at = state, self.now
+        return self.true_at
+
+    def told(self, state: str, github_at: datetime) -> None:
+        if self.known is None or github_at >= self.known[1]:
+            self.known, self.fresh = (state, github_at), True
+
+
+def play(connection: psycopg.Connection[Any], org: str, sequence: tuple[str, ...], start: datetime) -> str | None:
+    """Play `sequence` on the pull request 614 with the real functions in `connection`; what went wrong, or None."""
+    world, app = World(start), GitHub()
+
+    def row() -> tuple[Any, ...]:
+        found = connection.execute(
+            "SELECT p.read_error, w.state FROM hub.pr_link_pull p LEFT JOIN hub.pr_link_watch w ON w.wg_id = p.wg_id"
+            " AND w.epoch = p.epoch AND w.tag = p.tag WHERE p.number = 614"
+        ).fetchone()
+        return tuple(found or ())
+
+    for step in sequence:
+        world.now += timedelta(seconds=1)
+        kind, _, what = step.partition(" ")
+        if step == "claim":
+            world.now += timedelta(seconds=linked.RECHECK_CLOSED_S)
+            if any(614 in numbers for _repo, numbers in linked.claim(connection, org, world.now)):
+                world.claimed, world.fresh = world.now, False  # else the next read belongs to the earlier claim
+        elif kind == "delivery":
+            state = "open" if what == "reopened" else what
+            github_at = world.answer(state)
+            pull = {
+                "number": 614,
+                "state": "open" if state == "open" else "closed",
+                "merged": state == "merged",
+                "updated_at": github_at.isoformat(),
+            }
+            linked.from_delivery(connection, [org], REPO, {"pull_request": pull}, world.now)
+            world.told(state, github_at)
+        elif step == "read fails":
+            failed = [linked.Read(614, error="failed")]
+            linked.store_reads(connection, org, NAME, failed, world.now, claimed=world.claimed)
+        elif step == "budget hold":
+            linked.hold_reads(connection, org, [(NAME, [614])], app, world.now, claimed=world.claimed)  # type: ignore[arg-type]
+        elif kind == "read":
+            github_at = world.answer(what)
+            read = [linked.Read(614, what, github_at)]
+            linked.store_reads(connection, org, NAME, read, world.now, claimed=world.claimed)
+            world.told(what, github_at)
+        else:
+            linked.settle(connection, world.now)
+            if row()[1] in ("merged", "closed") and world.known is not None and world.known[0] == "open":
+                return f"settled {row()[1]} while the newest known state is open"
+        if step in ("read fails", "budget hold") and world.fresh and row()[0] is not None:
+            return f"{step} hid the answer that arrived after the claim"
+    # one good read of the true state and a settling
+    world.now += timedelta(seconds=linked.RECHECK_CLOSED_S + 1)
+    linked.claim(connection, org, world.now)
+    read = [linked.Read(614, world.true, world.true_at)]
+    linked.store_reads(connection, org, NAME, read, world.now, claimed=world.now)
+    linked.settle(connection, world.now)
+    ended = row()[1] in ("merged", "closed")
+    if ended != (world.true in ("merged", "closed")):
+        return f"the link is {row()[1]} after a good read of {world.true}"
+    return None
+
+
+def test_every_short_sequence_ends_as_github_says(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of 55cfb275: every sequence of up to `SEQUENCE_MAX` steps of claims, deliveries, reads (answered,
+    failed or held by the budget) and settlings, played with the real functions on the database (each sequence in a
+    transaction rolled back after it, so they share one scene): no settling ends the link while the newest state the hub
+    was told is open, no failure or hold hides an answer that arrived after its claim, and one good read of GitHub's
+    true state and a settling leave the link off the open list exactly when the pull request is merged or closed."""
+    close(ops, scene(ops, core_org))
+    sequences = [sequence for size in range(1, SEQUENCE_MAX + 1) for sequence in itertools.product(STEPS, repeat=size)]
+    assert len(sequences) == 1110
+    wrong: list[tuple[tuple[str, ...], str]] = []
+    with ops.hub.pool.connection() as connection:
+        for sequence in sequences:
+            with connection.transaction(force_rollback=True):
+                found = play(connection, ops.scene.org, sequence, at(ops))
+            if found is not None:
+                wrong.append((sequence, found))
+    assert wrong == []
+    assert named(ops)[1] == (614, "device", None, None)  # every sequence was rolled back

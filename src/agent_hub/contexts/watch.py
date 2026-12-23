@@ -1756,16 +1756,36 @@ def untold(
         if shown is not None:
             found[(row[1], row[2])] = shown
     bound = now - timedelta(seconds=BOUND_S)
-    for epoch, tag, state, since, error, tried_at, reset_at in connection.execute(
-        _UNREAD.format(scope=scope), {**params, "bound": bound}
-    ).fetchall():
-        found[(epoch, tag)] = {
-            "since": format_time(since),
-            "basis": "conflict" if state == "conflict" else "read" if state is not None else "linked",
-            "reason": "reader",
-            "read": read_detail(error, tried_at, reset_at),
-        }
+    for row in connection.execute(_UNREAD.format(scope=scope), {**params, "bound": bound}).fetchall():
+        found[(row[1], row[2])] = _unread_shown(row)
     return found
+
+
+def _unread_shown(row: tuple[Any, ...]) -> dict[str, Any]:
+    """`untold` of an `_UNREAD` row: since `_since`, its basis, the reason `reader` and the cause as `read`."""
+    return {
+        "since": format_time(_since(row)),
+        "basis": _basis(row),
+        "reason": "reader",
+        "read": read_detail(row[16], row[17], row[18]),
+    }
+
+
+def unread_frames(
+    connection: Connection, effects: Effects, links: Sequence[tuple[UUID, int, str]], *, now: datetime
+) -> None:
+    """Queue the `pr_watch` frame of each closed task's link of `links` whose shown cause of a failed read of its named
+    pull request (`_UNREAD`) may have appeared, changed or gone (`agent_hub.pulls.linked`, after the commit of the
+    read's result): only for a link of a closed task no open task watches, not settled and past the bound - the links
+    whose `untold` the list shows from `_UNREAD` - with that `untold`, or none once the read answered."""
+    if not links:
+        return
+    keys = _keys(sorted(set(links)), now)
+    scope = f"(l.wg_id, l.epoch, l.tag) IN ({_SCANNED})"
+    bound = now - timedelta(seconds=BOUND_S)
+    for row in connection.execute(_UNREAD_ANY.format(scope=scope), {**keys, "bound": bound}).fetchall():
+        shown = None if row[16] is None else _unread_shown(row)
+        link_frame(connection, effects, cast(UUID, row[15]), (str(row[0]), row[1], row[2]), now=now, shown=shown)
 
 
 def read_detail(error: str, at: datetime | None, reset_at: datetime | None) -> dict[str, Any]:
@@ -1788,19 +1808,25 @@ _UNREAD_EXISTS = (
     " AND p.read_error IS NOT NULL)"
 )
 """The named pull request of the link `l` whose newest read by the hub failed or was held (`hub.pr_link_pull`)."""
-_UNREAD = (
-    f"SELECT l.epoch, l.tag, w.state, {_SINCE}, p.read_error, p.tried_at, p.read_reset_at"
+_UNREAD_ANY = (
+    f"SELECT l.wg_id, l.epoch, l.tag, w.state, {_CONFLICT_AT}, w.checked_at, NULL, NULL, l.created_at, NULL, NULL,"
+    " NULL, NULL, NULL, l.task_id, t.org_id, p.read_error, p.tried_at, p.read_reset_at"
     f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
-    " JOIN hub.pr_link_pull p ON p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag AND p.read_error IS NOT NULL"
+    " JOIN hub.pr_link_pull p ON p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     f" WHERE {{scope}} AND NOT ({_OPEN}) AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
     f" AND w.state IS DISTINCT FROM 'closed' AND {_SINCE} <= %(bound)s"
 )
-"""The links of a closed task that no open task watches (ADR-1316 D-2, `agent_hub.pulls.linked`) whose named pull
-request the hub's own newest read could not read (`hub.pr_link_pull.read_error`: GitHub refused it, the installation
-does not reach it, the answer had another form, or a hold of the budget kept it), not settled, past the bound: shown
-with `untold` as a core link whose reader does not keep its repository current is (`reason` `reader`, `read` its cause,
-`_reader`), since `_SINCE`; `{scope}` narrows the links."""
+"""The named links of a closed task that no open task watches (ADR-1316 D-2, `agent_hub.pulls.linked`), not settled,
+past the bound, in the columns of an `_UNTOLD` row that `_since`, `_basis` and `untold_link` read (the wait for a
+device's report is no fact of them: those columns are null), with the hub's newest read of the named pull request
+(`read_error`, `tried_at`, `read_reset_at`, the columns 16 to 18); `{scope}` narrows the links."""
+_UNREAD = _UNREAD_ANY + " AND p.read_error IS NOT NULL"
+"""The links of `_UNREAD_ANY` whose named pull request the hub's own newest read could not read
+(`hub.pr_link_pull.read_error`: GitHub refused it, the installation does not reach it, the answer had another form, or
+a hold of the budget kept it): shown with `untold` as a core link whose reader does not keep its repository current is
+(`reason` `reader`, `read` its cause, `_reader`), since `_SINCE`; audited and framed by the bound's pass
+(`untold_scan`, `untold_link`) as a core link is."""
 _UNTOLD_COUNT = (
     f"SELECT count(*) FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
@@ -1933,16 +1959,28 @@ def _reread(
     scope = f"(l.wg_id, l.epoch, l.tag) IN ({_SCANNED})"
     rows = connection.execute(_UNTOLD.format(scope=scope), keys).fetchall()
     fresh = [(row, shown) for row in rows if (shown := _untold(row, now)) is not None]
+    fresh += _unread_rows(connection, scope, keys, now)
     return sorted(fresh, key=lambda found: (str(found[0][0]), found[0][1], found[0][2]))
+
+
+def _unread_rows(
+    connection: Connection, scope: str, params: dict[str, Any], now: datetime
+) -> list[tuple[tuple[Any, ...], dict[str, Any]]]:
+    """`(row, untold)` of the `_UNREAD` links in `scope` (a closed task's link whose named pull request the hub's own
+    read could not read, past the bound): the bound's pass audits and frames them as a core link's reader cause."""
+    bound = now - timedelta(seconds=BOUND_S)
+    rows = connection.execute(_UNREAD.format(scope=scope), {**params, "bound": bound}).fetchall()
+    return [(row, _unread_shown(row)) for row in rows]
 
 
 def untold_scan(
     connection: Connection, *, now: datetime, online_seconds: int
 ) -> tuple[list[tuple[UUID, int, str]], list[UUID]]:
     """The scan of one pass of the job `contexts.pr_watch_untold` (module docstring, "Bound") over every link of an
-    open task, in a transaction of its own that locks nothing: the links past the bound in key order, each audited
-    then in a transaction of its own (`untold_link`), and the tasks whose attention record to derive again, chosen from
-    the stored state in every pass (`_refresh_tasks`), so a refresh that failed in an earlier pass is made up.
+    open task and every closed task's link of `_UNREAD`, in a transaction of its own that locks nothing: the links
+    past the bound in key order, each audited then in a transaction of its own (`untold_link`), and the tasks whose
+    attention record to derive again, chosen from the stored state in every pass (`_refresh_tasks`), so a refresh that
+    failed in an earlier pass is made up.
 
     A link whose reason the scan finds audited already since the time it counts from (`_audited`, one statement for
     all of them) is left out: `untold_link` would lock its row, find the same audit and write nothing, so each such
@@ -1958,6 +1996,9 @@ def untold_scan(
         if (shown := _untold(row, now)) is not None
     ]
     tasks = _refresh_tasks(connection, {cast(UUID, row[14]) for row, _shown in past if row[3] == "conflict"})
+    # a closed task's link whose named pull request the hub's own read could not read (ADR-1316 D-2): audited and
+    # framed as a core link's reader cause; it refreshes no task (a closed task has no attention record of it)
+    past += _unread_rows(connection, "TRUE", {}, now)
     audited = _audited(connection, past)
     links = {(row[0], row[1], row[2]) for n, (row, _shown) in enumerate(past, 1) if n not in audited}
     return sorted(links), tasks
