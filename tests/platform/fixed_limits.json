@@ -140,7 +140,8 @@
    "JUDGED_MAX": "answer",
    "LIMIT": "page",
    "PENDING_MAX": "answer",
-   "RETRY_MAX": "retry"
+   "RETRY_MAX": "retry",
+   "WINDOW_LIMIT": "page"
   },
   "src/agent_hub/supervision/jobs.py": {
    "SWEEP_LIMIT": "page"

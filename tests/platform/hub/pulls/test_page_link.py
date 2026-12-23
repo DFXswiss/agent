@@ -214,6 +214,14 @@ def run(pool: Pool, pending: page_link.Pending, writer: Writer, now: datetime = 
     return page_link.run_pass(pool, now, writer, on=True, origin=ORIGIN, pending=pending)
 
 
+def decided(pending: page_link.Pending, now: datetime) -> list[page_link.Noted]:
+    """The settled notes, taken and decided at once (`Pending.due`, `Pending.release`): their room is free again."""
+    found = pending.due(now)
+    for noted in found:
+        pending.release(noted)
+    return found
+
+
 # ------------------------------------------------------------------------------------------------- one read, one write
 
 
@@ -359,6 +367,7 @@ def test_a_note_never_decided_is_given_up_after_its_attempts(
     assert run(pool, pending, double) == {"unclear:timeout": 1}
     assert run(pool, pending, double, LATER + timedelta(seconds=page_link.SETTLE_SECONDS)) == {page_link.GIVEN_UP: 1}
     assert len(pending) == 0
+    assert pending.room() == page_link.PENDING_MAX  # given up: its room is free again
     assert len(double.reads) == 2
 
 
@@ -439,6 +448,73 @@ def test_a_newer_delivery_noted_while_its_pull_request_is_judged_is_kept_instead
     assert [(found.seq, found.tries, found.body) for found in pending.due(settled)] == [(6, 0, "EN:\nNewer.")]
 
 
+def test_the_bound_counts_a_pull_request_under_judgement_so_its_retry_never_overfills_it(
+    writer: Connection, pool: Pool
+) -> None:
+    """`PENDING_MAX` 1: the relay notes pull request 13 while the request of pull request 12 runs, and 12's answer is
+    unclear. Pull request 12 still holds its room, so 13 is left out for the bound and due for the sweep; 12 goes back
+    into its own room; the room never drops below zero, and the sweep notes 13 once 12 is decided."""
+    repo(writer)
+    stored(writer, 6, payload(number=13), LATER)
+    pending = page_link.Pending(limit=1)
+    pending.switch(True)
+    pending.started = True
+    rooms: list[int] = []
+
+    class Busy(Writer):
+        def read(self, target: Target) -> tuple[str | None, str]:
+            self.reads.append(target)
+            rooms.append(pending.room())
+            assert not pending.note("pull_request", payload(number=13), 6, LATER)  # left out for the bound
+            rooms.append(pending.room())
+            return "unclear:timeout", ""
+
+    assert pending.note("pull_request", payload(), 5, NOW)
+    assert run(pool, pending, Busy()) == {"unclear:timeout": 1}
+    assert rooms == [0, 0]
+    assert (pending.room(), len(pending), pending.left_out) == (0, 1, 1)
+    assert (pending.sweep_from, pending.sweep_until) == (6, 6)  # the stated path: left out for the bound -> sweep
+    settled = LATER + timedelta(seconds=page_link.SETTLE_SECONDS)
+    double = Writer()
+    assert run(pool, pending, double, settled) == {page_link.WRITTEN: 1}  # the sweep waits for room, 12 is retried
+    assert pending.room() == 1
+    assert run(pool, pending, double, settled + timedelta(seconds=1)) == {"swept": 1}
+    assert run(pool, pending, double, settled + timedelta(seconds=page_link.SETTLE_SECONDS + 1)) == {
+        page_link.WRITTEN: 1
+    }
+    assert [target.number for target, _ in double.texts] == [12, 13]
+    assert (pending.room(), pending.sweep_from) == (1, None)
+
+
+def test_a_newer_delivery_of_a_pull_request_under_judgement_takes_no_more_room() -> None:
+    pending = page_link.Pending(limit=1)
+    pending.switch(True)
+    assert pending.note("pull_request", payload(), 5, NOW)
+    [taken] = pending.due(LATER)
+    assert pending.room() == 0
+    assert pending.note("pull_request", payload("edited", "EN:\nNewer."), 6, LATER)  # in the room 12 holds
+    assert (pending.room(), pending.left_out) == (0, 0)
+    assert pending.keep(taken, LATER)  # the newer delivery stays instead of the retry
+    assert [(found.seq, found.tries) for found in pending.due(LATER + timedelta(seconds=10))] == [(6, 0)]
+    assert pending.room() == 0
+    pending.release(taken)
+    assert pending.room() == 1
+
+
+def test_a_note_whose_room_the_switch_dropped_is_not_kept() -> None:
+    """The switch went off and on while a pull request was judged: its room is gone and another note took it, so the
+    retry is not kept and the bound holds."""
+    pending = page_link.Pending(limit=1)
+    pending.switch(True)
+    assert pending.note("pull_request", payload(), 5, NOW)
+    [taken] = pending.due(LATER)
+    pending.switch(False)
+    pending.switch(True)
+    assert pending.note("pull_request", payload(number=13), 6, LATER)
+    assert pending.keep(taken, LATER)
+    assert (len(pending), pending.room()) == (1, 0)
+
+
 # ------------------------------------------------------------------------------------------------- noting
 
 
@@ -514,7 +590,8 @@ def test_only_opened_and_edited_deliveries_of_a_pull_request_are_noted() -> None
 
 def test_after_a_start_the_stored_deliveries_of_the_window_are_noted_again(writer: Connection, pool: Pool) -> None:
     repo(writer)
-    stored(writer, 1, payload(number=10), NOW - page_link.SWEEP_WINDOW - timedelta(minutes=1))  # before the window
+    before = NOW - page_link.SWEEP_WINDOW - page_link.WINDOW_MARGIN - timedelta(minutes=1)
+    stored(writer, 1, payload(number=10), before, event="issues")  # before the window and its margin: the bound
     stored(writer, 2, payload(number=12), NOW - timedelta(minutes=30))
     stored(writer, 3, payload("edited", "EN:\nNewer.", number=12), NOW - timedelta(minutes=20))
     stored(writer, 4, payload("edited", f"{ORIGIN}/github/{REPO}/pull/13\n\nx", number=13), NOW - timedelta(minutes=10))
@@ -611,7 +688,8 @@ def test_a_note_left_out_while_a_paused_sweep_waits_for_room_is_noted_afterwards
     pending.switch(True)
     assert pending.note("pull_request", payload(number=41), 41, NOW, received=NOW - timedelta(minutes=1))
     assert run(pool, pending, double, NOW) == {}  # the start sweep begins and waits for room
-    assert (pending.sweep_from, pending.sweep_until) == (41, 41)  # the window: the newest stored delivery then
+    # the window: none received before it, so from the first `seq` to the newest stored delivery then
+    assert (pending.sweep_from, pending.sweep_until) == (1, 41)
     arrived = NOW + timedelta(seconds=5)
     stored(writer, 42, payload(number=42), arrived)
     assert not pending.note("pull_request", payload(number=42), 42, arrived, received=arrived)
@@ -664,21 +742,63 @@ def test_a_stored_body_that_is_no_json_object_is_gone_past_and_never_noted(
     assert page_link._payload(raw) is None
 
 
-def test_a_start_without_a_delivery_in_its_window_sweeps_nothing(writer: Connection, pool: Pool) -> None:
+def test_a_start_without_a_delivery_it_notes_sweeps_nothing(writer: Connection, pool: Pool) -> None:
     pending = page_link.Pending()
     pending.switch(True)
     assert page_link.sweep(pool, NOW, pending) == 0  # nothing stored at all
     assert (pending.started, pending.sweep_from) == (True, None)
-    stored(writer, 1, payload(), NOW - page_link.SWEEP_WINDOW - timedelta(minutes=1))
+    stored(writer, 1, payload(), NOW - page_link.SWEEP_WINDOW - timedelta(minutes=1), event="issues")
     pending.switch(False)
     pending.switch(True)
-    assert page_link.sweep(pool, NOW, pending) == 0  # only a delivery before the window
+    assert page_link.sweep(pool, NOW, pending) == 0  # only a delivery the job does not note: read and gone past
     assert (pending.started, pending.sweep_from, len(pending)) == (True, None, 0)
 
 
+def test_a_start_sweep_whose_window_failed_reads_the_window_again_in_the_next_pass(
+    writer: Connection, pool: Pool
+) -> None:
+    """The connection, the statement or the commit of `WINDOW` fails: the start is not marked swept, so the next pass
+    reads `WINDOW` again and notes the deliveries of the window."""
+    repo(writer)
+    stored(writer, 1, payload(), NOW - timedelta(minutes=5))
+    pending = page_link.Pending()
+    pending.switch(True)
+
+    def lost() -> None:
+        raise psycopg.OperationalError("the connection was lost")
+
+    failing = Hooked(writer, page_link.WINDOW, lost)
+    with pytest.raises(psycopg.OperationalError):
+        page_link.sweep(failing, NOW, pending)
+    assert failing.called
+    assert (pending.started, pending.sweep_from, pending.sweep_until) == (False, None, None)
+    assert run(pool, pending, Writer(), NOW) == {"swept": 1}
+    assert (pending.started, pending.sweep_from, len(pending)) == (True, None, 1)
+
+
+@pytest.mark.parametrize("order", ["tie", "reversed"])
+def test_the_start_window_notes_a_delivery_whose_seq_is_below_the_earliest_received_one(
+    writer: Connection, pool: Pool, order: str
+) -> None:
+    """`store.store_raw` takes `seq` under `RAW_LOCK` after the route read its clock: two deliveries of the window may
+    arrive at the same moment (`tie`), or the one with the lower `seq` later (`reversed`). The window's bound comes
+    from the deliveries received before it, so the lower `seq` is noted in both cases."""
+    repo(writer)
+    stored(writer, 3, payload(), NOW - page_link.SWEEP_WINDOW - page_link.WINDOW_MARGIN - timedelta(minutes=1))
+    late = NOW - timedelta(minutes=10)
+    stored(writer, 10, payload(number=10), late if order == "tie" else late + timedelta(minutes=1))
+    stored(writer, 11, payload(number=11), late)
+    pending = page_link.Pending()
+    pending.switch(True)
+    assert page_link.sweep(pool, NOW, pending) == 3  # the bound's own delivery is read again with the window
+    assert pending.sweep_from is None  # read to its end
+    assert sorted(found.seq for found in pending.due(LATER)) == [3, 10, 11]
+
+
 def test_a_note_left_out_before_the_first_sweep_widens_the_start_window(writer: Connection, pool: Pool) -> None:
-    for seq, minutes in ((40, 5), (41, 4), (42, 3)):
-        stored(writer, seq, payload(number=seq), NOW - timedelta(minutes=minutes))
+    before = NOW - page_link.SWEEP_WINDOW - page_link.WINDOW_MARGIN - timedelta(minutes=1)
+    for seq, received in ((40, before), (41, NOW - timedelta(minutes=4)), (42, NOW - timedelta(minutes=3))):
+        stored(writer, seq, payload(number=seq), received)
     pending = page_link.Pending(limit=1)
     pending.switch(True)
     assert pending.note("pull_request", payload(number=41), 41, NOW)
@@ -710,7 +830,7 @@ def test_a_note_left_out_before_the_sweeps_position_while_a_page_is_read_sends_t
     assert page_link.sweep(hooked, NOW, pending) == 0
     assert hooked.called
     assert (pending.sweep_from, pending.sweep_until, pending.position) == (3, 8, None)
-    assert [found.number for found in pending.due(LATER)] == [90, 91]  # room again
+    assert [found.number for found in decided(pending, LATER)] == [90, 91]  # room again
     assert page_link.sweep(Pool(writer), LATER, pending) == 2
     assert sorted(found.number for found in pending.due(LATER + timedelta(minutes=1))) == [71, 92]
 
@@ -734,7 +854,7 @@ def test_a_note_left_out_after_the_sweeps_end_while_a_page_is_read_extends_the_s
     assert page_link.sweep(hooked, NOW, pending) == 0
     assert hooked.called
     assert (pending.sweep_from, pending.sweep_until, pending.position) == (1, 13, 2)
-    assert [found.number for found in pending.due(LATER)] == [81, 82]  # room again
+    assert [found.number for found in decided(pending, LATER)] == [81, 82]  # room again
     assert page_link.sweep(Pool(writer), LATER, pending) == 1
     assert pending.sweep_from is None  # read to its new end
     assert [found.number for found in pending.due(LATER + timedelta(minutes=1))] == [83]
@@ -779,14 +899,21 @@ def test_the_sweep_statement_scans_at_most_its_page_whatever_the_table_holds(wri
     assert all(body is None for _, body in rows)  # none the job notes: no body is fetched
 
 
-def test_the_window_statement_reads_one_row_of_each_index(writer: Connection) -> None:
-    many(writer, 0, 100)
-    found = scans(writer, page_link.WINDOW, {"start": NOW - page_link.SWEEP_WINDOW})
-    assert sorted(found) == [("github_delivery_raw_pkey", 1), ("github_delivery_raw_received", 1)]
-    row = writer.execute(page_link.WINDOW, {"start": NOW - page_link.SWEEP_WINDOW}).fetchone()
-    assert row is not None
-    assert row[1] == 100
-    assert 1 <= row[0] <= 100  # a delivery of the window (they arrived at the same moment here)
+def test_the_window_statement_reads_at_most_its_limit_of_the_received_index_and_one_row_of_the_key(
+    writer: Connection,
+) -> None:
+    """200 deliveries before the window and 100 in it: `WINDOW` reads `WINDOW_LIMIT` rows of the index
+    `github_delivery_raw_received`, backwards from the window's start less its margin, and one of the primary key."""
+    before = NOW - page_link.SWEEP_WINDOW - page_link.WINDOW_MARGIN
+    for seq in range(1, 201):
+        stored(writer, seq, payload(number=seq), before - timedelta(seconds=201 - seq), event="issues")
+    many(writer, 200, 100)
+    params = {"before": before, "limit": page_link.WINDOW_LIMIT}
+    found = scans(writer, page_link.WINDOW, params)
+    assert sorted(found) == [("github_delivery_raw_pkey", 1), ("github_delivery_raw_received", page_link.WINDOW_LIMIT)]
+    row = writer.execute(page_link.WINDOW, params).fetchone()
+    assert row == (201 - page_link.WINDOW_LIMIT, 300)  # the lowest `seq` of the latest `WINDOW_LIMIT` before it
+    assert writer.execute(page_link.WINDOW, {"before": NOW - timedelta(days=1), "limit": 50}).fetchone() == (None, 300)
 
 
 def test_the_coordinated_statement_reads_by_the_listed_name(writer: Connection) -> None:
@@ -964,6 +1091,10 @@ ERRORS = [
         (Source(404), "refused:http_404"),
         (Source(502), "unclear:http_502"),
         (Source(data=["not", "a", "pull", "request"]), "unclear:http_502"),
+        (Source(data={"number": 12, "state": "open"}), "unclear:invalid_answer"),
+        (Source(body=5), "unclear:invalid_answer"),
+        (Source(data={"number": 12, "body": "EN:\nNow."}), "unclear:invalid_answer"),
+        (Source(state="merged"), "unclear:invalid_answer"),
         *ERRORS,
     ],
 )
@@ -974,6 +1105,53 @@ def test_the_text_writer_reads_the_pull_request_once(source: Source | None, outc
     assert text == ("EN:\nNow." if outcome is None else "")
     if source is not None and source.error is None:
         assert source.sent == [("GET", f"/repos/{REPO}/pulls/12", None)]
+
+
+class Reading(page_link.TextWriter):
+    """The job's `TextWriter` over a provider double (`Source`), acting for `ORG` with its scope known."""
+
+    def available(self) -> bool:
+        return True
+
+    def known(self) -> bool:
+        return True
+
+    def organizations(self) -> frozenset[str]:
+        return frozenset({ORG})
+
+    def permits(self, org: str, repo: str) -> bool:
+        return True
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"number": 12, "state": "open"},  # no body
+        {"number": 12, "state": "open", "body": 5},
+        {"number": 12, "state": "open", "body": ["EN:\nNow."]},
+        {"number": 12, "body": "EN:\nNow."},  # no state
+        {"number": 12, "state": None, "body": "EN:\nNow."},
+        {"number": 12, "state": "merged", "body": "EN:\nNow."},  # an unknown state
+    ],
+)
+def test_a_read_without_an_explicit_state_and_text_writes_nothing_and_keeps_the_note(
+    writer: Connection, pool: Pool, data: dict[str, Any]
+) -> None:
+    """Through the judgement: an answer `200` that names no state `open` or `closed`, or names it open without a field
+    `body` that is a text or null, is no usable answer - no `PATCH`, the note stays and is judged again."""
+    repo(writer)
+    source = Source(data=data)
+    text_writer = Reading(source=lambda: source)  # type: ignore[arg-type,return-value]
+    pending = fresh()
+    pending.note("pull_request", payload(), 5, NOW)
+    assert page_link.run_pass(pool, LATER, text_writer, on=True, origin=ORIGIN, pending=pending) == {
+        "unclear:invalid_answer": 1
+    }
+    assert source.sent == [("GET", f"/repos/{REPO}/pulls/12", None)]  # no PATCH
+    assert len(pending) == 1
+    noted = page_link.Noted(TYPED, 12, "EN:\nOne.", 5, NOW)
+    assert page_link.judge(pool, noted, text_writer, ORIGIN) == "unclear:invalid_answer"
+    assert [method for method, _, _ in source.sent] == ["GET", "GET"]
 
 
 def test_the_text_writer_reads_an_empty_description_as_an_empty_text() -> None:

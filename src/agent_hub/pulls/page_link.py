@@ -10,7 +10,9 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
 - **Noted from the delivery.** The relay of the stored deliveries (`agent_hub.webhooks.relay`) hands every
   `pull_request` delivery of the actions `opened` and `edited` that it hands to the pull reader to `PENDING.note`.
   `PENDING` keeps, per pull request, the delivery with the highest `seq` only, in memory (`Pending`, at most
-  `PENDING_MAX` pull requests). While the switch is off nothing is noted, and the next pass drops what was noted.
+  `PENDING_MAX` pull requests, counting the ones a pass took and has not decided yet: a note the pass keeps for a retry
+  goes back into the room it held, so the bound holds while the relay notes during the pass). While the switch is off
+  nothing is noted, and the next pass drops what was noted.
 - **Settled first.** A noted delivery is taken only `SETTLE_SECONDS` after it was noted, and a later delivery of the
   same pull request - the runner's own second write of a creation, or a person's next edit - replaces it before it is
   judged.
@@ -18,7 +20,9 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
   in one statement whether its repository is a listed, coordinated repository of an organization the writer acts for
   (`COORDINATED`) and the name the hub keeps of it. When the delivery's text has the line first already, nothing is
   read or written (`present`). Otherwise the job reads the pull request's current text from GitHub
-  (`GET /repos/{owner}/{repo}/pulls/{number}`); when its first line is the address, nothing is written (`present`);
+  (`GET /repos/{owner}/{repo}/pulls/{number}`); an answer that names no state `open` or `closed`, or names it open
+  without a field `body` that is a text or null, is no usable answer (`unclear:invalid_answer`, nothing is written,
+  tried again with a fresh read); when its first line is the address, nothing is written (`present`);
   else it writes exactly that read text with the line first (`put_first`: every leading copy of the line and the
   blank lines after it taken off, then the line, a blank line and the rest) with one
   `PATCH /repos/{owner}/{repo}/pulls/{number} {body}`. Both requests run outside every transaction (ADR-1191 section
@@ -30,9 +34,12 @@ itself, get it from this job, while the switch `pull_page_link` (`src/agent_hub/
 - **Durable without a table of its own.** The hub keeps every delivery (`hub.github_delivery_raw`, E-66): after a
   start of the hub process or a switch-on, and after a note was left out for the bound `PENDING_MAX` (counted in
   `left_out` and logged `pulls.page_link left_out`), the job sweeps the stored `opened` and `edited` deliveries again
-  (`sweep`, `SWEEP`): after a start from the first delivery that arrived in the `SWEEP_WINDOW` before it to the newest
-  one stored then (`WINDOW`, one row of the index `github_delivery_raw_received` and one of the primary key), after a
-  note left out from the `seq` of the earliest delivery left out to the latest one, by `seq` in pages of at most
+  (`sweep`, `SWEEP`): after a start from the lowest `seq` of the `WINDOW_LIMIT` latest deliveries received more
+  than `WINDOW_MARGIN` before the `SWEEP_WINDOW` before it (from the first `seq` when there is none) to the newest
+  one stored then (`WINDOW`, at most `WINDOW_LIMIT` rows of the index `github_delivery_raw_received` and one of the
+  primary key; why no delivery of the window is skipped: `WINDOW`), marked done only once that statement's
+  transaction committed and its result is taken, so a failed one is read again by the next pass; after a note left
+  out from the `seq` of the earliest delivery left out to the latest one, by `seq` in pages of at most
   `SWEEP_PAGE` rows of the primary key - every stored delivery counts, so a statement scans no more rows whatever the
   table holds -, at most `SWEEP_PAGES` pages a pass, and only while `PENDING` has room. It never goes past a row it
   could not note for the switch or the bound (`Pending.noting`), and goes on in the next pass from the last `seq` it
@@ -122,13 +129,33 @@ NOTED_ROWS = (
 (`noted_kinds`); `SWEEP` reads exactly these rows, and `noted_of` and `noted_kinds` are the same definition in Python.
 It filters no row of the statement: it only says which rows carry their body (`CASE`), so the `LIMIT` of the statement
 bounds the rows it scans."""
+WINDOW_MARGIN = timedelta(minutes=5)
+"""How far before the start of the sweep's window (`SWEEP_WINDOW` before the start of the process) `WINDOW` takes
+its lower bound: far more than a delivery's route spends between reading its clock and taking `store.RAW_LOCK`
+(`WINDOW`)."""
+WINDOW_LIMIT = 50
+"""The latest deliveries received before the window and its margin whose lowest `seq` is the sweep's lower bound
+(`WINDOW`): the rows of the index `github_delivery_raw_received` the statement reads at most."""
 WINDOW = (
-    "SELECT (SELECT r.seq FROM hub.github_delivery_raw r WHERE r.received_at >= %(start)s ORDER BY r.received_at"
-    " LIMIT 1), (SELECT max(r.seq) FROM hub.github_delivery_raw r)"
+    "SELECT (SELECT min(w.seq) FROM (SELECT r.seq FROM hub.github_delivery_raw r WHERE r.received_at < %(before)s"
+    " ORDER BY r.received_at DESC LIMIT %(limit)s) w), (SELECT max(r.seq) FROM hub.github_delivery_raw r)"
 )
-"""The window of the sweep after a start of the process (module docstring, "Durable"): the `seq` of the first delivery
-that arrived at or after `start` (the first entry of the index `github_delivery_raw_received` from `start`) and the
-newest `seq` (the last entry of the primary key `github_delivery_raw_pkey`); one row each, whatever the table holds."""
+"""The window of the sweep after a start of the process (module docstring, "Durable"): the lowest `seq` of the at
+most `limit` (`WINDOW_LIMIT`) latest deliveries received before `before` (the start of the window less
+`WINDOW_MARGIN`; the entries of the index `github_delivery_raw_received` read backwards from `before`, cut by
+`LIMIT`), None when none was received before it, and the newest `seq` (the last entry of the primary key
+`github_delivery_raw_pkey`): at most `limit` rows and one row, whatever the table holds.
+
+Why no delivery of the window is skipped: the order of `received_at` and the order of `seq` need not agree - the
+route reads its clock before it takes `store.RAW_LOCK` and `store.store_raw` takes `seq` under it, and equal times
+have no order of their own - so the `seq` of the first delivery received in the window bounds nothing. A delivery R
+received at or after the window's start has a lower `seq` than a delivery F received before `before` only when F took
+its `seq` after R committed, so F's route spent more than `WINDOW_MARGIN` between its clock and the lock; R is left
+below the bound only when every one of the `limit` deliveries read did so, while in between a route only reads the
+active secrets, checks the signature and waits for the lock behind other short inserts
+(`webhooks.routes.post_delivery`). Ties and a reversed order inside the window
+change nothing, because the bound is taken from deliveries received before it. A few deliveries before the window are
+read again with it and judged like every other note (a judged one is never noted again)."""
 SWEEP = (
     f"SELECT r.seq, CASE WHEN {NOTED_ROWS} THEN r.body END {NOTED_FROM}"
     " WHERE r.seq > %(after)s AND r.seq <= %(until)s ORDER BY r.seq LIMIT %(limit)s"
@@ -152,6 +179,8 @@ NOTED, OFF, NOT_WANTED, LEFT_OUT = "noted", "off", "not_wanted", "left_out"
 """Why a delivery was or was not noted (`Pending.noting`): a sweep goes past a row only when it was noted or is not
 wanted, and stops before a row it could not note for the switch or the bound."""
 _CODE = re.compile(r"[^a-z0-9_]")
+INVALID = object()
+"""A field GitHub's answer does not carry (`TextWriter.read`): neither a text nor null."""
 
 
 def _code(kind: str, code: str) -> str:
@@ -204,6 +233,9 @@ class Pending:
         self._lock = threading.Lock()
         self._noted: dict[tuple[str, int], Noted] = {}
         self._judged: dict[tuple[str, int], int] = {}
+        self._taken: set[tuple[str, int]] = set()
+        """The pull requests `due` took and the pass has not decided yet (`keep`, `release`): they count against the
+        bound, so a note kept for a retry finds the room it held."""
         self._limit = limit
         self.on = False
         self.left_out = 0
@@ -223,6 +255,7 @@ class Pending:
             if not on:
                 self._noted.clear()
                 self._judged.clear()
+                self._taken.clear()
                 self.started, self.sweep_from, self.sweep_until, self.position = False, None, None, None
 
     def note(
@@ -236,9 +269,11 @@ class Pending:
     ) -> str:
         """Note a delivery at `now` while the switch is on, and why it was or was not (`NOTED`; `OFF` while the switch
         is off; `NOT_WANTED` for another delivery or one out of form, or a pull request noted or judged with a higher
-        `seq` already; `LEFT_OUT` for the bound). One left out for the bound is counted (logged with its arrival
-        `received`) and due for a sweep from its `seq`: a sweep under way goes back to it when its `seq` is not past the
-        sweep's position, and reads up to it when it is past the sweep's end (`sweep_until`)."""
+        `seq` already; `LEFT_OUT` for the bound, which counts the pull requests noted and the ones a pass took and has
+        not decided yet, `_held`; a newer delivery of a pull request the pass judges takes no more room). One left out
+        for the bound is counted (logged with its arrival `received`) and due for a sweep from its `seq`: a sweep under
+        way goes back to it when its `seq` is not past the sweep's position, and reads up to it when it is past the
+        sweep's end (`sweep_until`)."""
         if not self.on:
             return OFF
         found = noted_of(event, payload, seq, now)
@@ -248,7 +283,7 @@ class Pending:
             kept = self._noted.get(found.key)
             if (kept is not None and kept.seq >= found.seq) or self._judged.get(found.key, 0) >= found.seq:
                 return NOT_WANTED
-            if kept is None and len(self._noted) >= self._limit:
+            if kept is None and found.key not in self._taken and self._held() >= self._limit:
                 self.left_out += 1
                 self.sweep_from = seq if self.sweep_from is None else min(self.sweep_from, seq)
                 self.sweep_until = seq if self.sweep_until is None else max(self.sweep_until, seq)
@@ -270,18 +305,27 @@ class Pending:
         """Keep a note the job could not decide yet (`kept`) for a later pass, unless a newer delivery of its pull
         request was noted meanwhile: judged again - with a fresh read - `SETTLE_SECONDS` after `now`, then after twice
         as long each time, at most `RETRY_SECONDS` apart; False once it was judged `RETRY_MAX` times without a decision
-        (given up, logged: a later delivery of the pull request, or the sweep after a start, notes it again)."""
-        if noted.tries + 1 >= RETRY_MAX:
-            return False
-        wait = min(SETTLE_SECONDS * 2**noted.tries, RETRY_SECONDS)
+        (given up, logged: a later delivery of the pull request, or the sweep after a start, notes it again). It goes
+        back into the room `due` took for it; a note whose room the switch dropped meanwhile (`switch`) is not kept."""
         with self._lock:
-            if noted.key not in self._noted:
+            reserved = noted.key in self._taken
+            self._taken.discard(noted.key)
+            if noted.tries + 1 >= RETRY_MAX:
+                return False
+            if reserved and noted.key not in self._noted:
+                wait = min(SETTLE_SECONDS * 2**noted.tries, RETRY_SECONDS)
                 at = now + timedelta(seconds=wait - SETTLE_SECONDS)  # `due` takes it `SETTLE_SECONDS` after `at`
                 self._noted[noted.key] = replace(noted, tries=noted.tries + 1, at=at)
         return True
 
+    def release(self, noted: Noted) -> None:
+        """The pass decided `noted`: the room `due` took for it is free."""
+        with self._lock:
+            self._taken.discard(noted.key)
+
     def due(self, now: datetime, limit: int = LIMIT) -> list[Noted]:
-        """Take the noted deliveries noted at least `SETTLE_SECONDS` before `now`, oldest first, at most `limit`."""
+        """Take the noted deliveries noted at least `SETTLE_SECONDS` before `now`, oldest first, at most `limit`; each
+        holds its room until the pass decided it (`release`) or kept it (`keep`)."""
         with self._lock:
             ready = sorted(
                 (found for found in self._noted.values() if found.at <= now - timedelta(seconds=SETTLE_SECONDS)),
@@ -289,15 +333,23 @@ class Pending:
             )[:limit]
             for found in ready:
                 del self._noted[found.key]
+                self._taken.add(found.key)
                 self._judged.pop(found.key, None)
                 if len(self._judged) >= JUDGED_MAX:
                     del self._judged[next(iter(self._judged))]
                 self._judged[found.key] = found.seq
         return ready
 
+    def _held(self) -> int:
+        """The pull requests that count against the bound: the noted ones and the ones a pass took and has not decided
+        yet, each once (the caller holds the lock)."""
+        return len(self._noted) + sum(1 for key in self._taken if key not in self._noted)
+
     def room(self) -> int:
+        """The pull requests that may still be noted: never below zero, because a kept note goes back into its own
+        room (`keep`)."""
         with self._lock:
-            return self._limit - len(self._noted)
+            return self._limit - self._held()
 
     def __len__(self) -> int:
         with self._lock:
@@ -327,17 +379,20 @@ def _payload(body: bytes) -> dict[str, Any] | None:
 def sweep(pool: Any, now: datetime, pending: Pending) -> int:
     """Note the stored `opened` and `edited` deliveries again (module docstring, "Durable"), at most `SWEEP_PAGES`
     statements of at most `SWEEP_PAGE` rows each, only while `pending` has room; the deliveries noted. The first call
-    after the start of the process reads the window of `SWEEP_WINDOW` (`WINDOW`: from the first delivery that arrived in
-    it to the newest one); a sweep ends when it read its last `seq` (`sweep_until`) or a page comes back short."""
+    after the start of the process reads the window of `SWEEP_WINDOW` (`WINDOW`: from a bound below every delivery
+    received in it to the newest one); a sweep ends when it read its last `seq` (`sweep_until`) or a page comes back short. The start
+    counts as swept only once the transaction of `WINDOW` committed and its result is taken: a failure of it (the
+    connection, the statement, the commit) raises and leaves the start due, so the next pass reads `WINDOW` again."""
     with pending._lock:
         starting = not pending.started
-        pending.started = True
     if starting:
+        params = {"before": now - SWEEP_WINDOW - WINDOW_MARGIN, "limit": WINDOW_LIMIT}
         with transaction(pool) as connection:
-            first_seq, top = connection.execute(WINDOW, {"start": now - SWEEP_WINDOW}).fetchone()
-        if first_seq is not None and top is not None:
-            with pending._lock:
-                low, high = int(first_seq), int(top)
+            bound, top = connection.execute(WINDOW, params).fetchone()
+        with pending._lock:
+            pending.started = True
+            if top is not None:  # an empty table has nothing to sweep
+                low, high = 1 if bound is None else int(bound), int(top)  # none before the window: from the first
                 pending.sweep_from = low if pending.sweep_from is None else min(pending.sweep_from, low)
                 pending.sweep_until = high if pending.sweep_until is None else max(pending.sweep_until, high)
     noted = 0
@@ -423,16 +478,22 @@ class TextWriter(Coordination):
 
     def read(self, target: Target) -> tuple[str | None, str]:
         """`GET /repos/{repo}/pulls/{number}`: (None, the current text) for an open pull request; else the outcome
-        (`closed`, `refused:http_<status>`, `unclear:<code>`, `held:<code>`) and an empty text."""
+        (`closed`, `refused:http_<status>`, `unclear:<code>`, `held:<code>`) and an empty text. Only an explicit state
+        decides: `closed`, or `open` with a field `body` that is a text or null (GitHub's empty description); any other
+        answer - no state, another state, no `body`, a `body` of another type - is `unclear:invalid_answer`, so nothing
+        is written and the note is judged again with a fresh read."""
         answer = self._send(target, "GET")
         if isinstance(answer, str):
             return answer, ""
         if answer.status != 200 or not isinstance(answer.data, Mapping):
             return self._refused(answer.status if answer.status != 200 else 502), ""
-        if answer.data.get("state") != "open":
+        state = answer.data.get("state")
+        if state == "closed":
             return CLOSED, ""
-        text = answer.data.get("body")
-        return None, text if isinstance(text, str) else ""
+        text = answer.data.get("body", INVALID)
+        if state != "open" or not (text is None or isinstance(text, str)):
+            return _code("unclear", "invalid_answer"), ""
+        return None, text or ""
 
     def text(self, target: Target, body: str) -> str:
         """`PATCH /repos/{repo}/pulls/{number} {body}`: `machine.DONE_WRITE` for GitHub's `200`; else the outcome
@@ -526,7 +587,9 @@ def run_pass(
         except Exception:  # one pull request's failure is logged and never stops the others
             LOG.exception("pulls.page_link repo=%s pr=%d failed", noted.repo, noted.number)
             outcome = FAILED
-        if kept(outcome) and not found.keep(noted, now):
+        if not kept(outcome):
+            found.release(noted)
+        elif not found.keep(noted, now):
             LOG.warning(
                 "pulls.page_link repo=%s pr=%d seq=%d given_up=%s", noted.repo, noted.number, noted.seq, outcome
             )
