@@ -387,6 +387,11 @@ UNRESPONSIVE_SECONDS = 120
 """A running work VM whose control channel has not answered for this long raises the alarm (HOT-45)."""
 HEALTH_TIMEOUT = 20.0
 """How long the health pass waits for one VM's answer."""
+LINK_PHASE_SECONDS = 5.0
+"""How long the link phase of one health pass may take at most (ML-06): the asks for the guest links of the pass's new
+VMs, one after the other. It runs beside the asks of the VMs, and a VM that waits for its link waits no longer than
+this before it is asked the ordinary way, so the pass stays within its 30 seconds and the health of a VM never depends
+on the hub answering; what the phase did not reach is asked in the next pass."""
 LIVE_ASK_SECONDS = 600
 """How long the health pass takes a VM the hub reads `live` (ML-06) as answered before it asks the VM itself again
 through the job helper, as for every other VM: the guest's own reports never replace the device's own look at a VM for
@@ -4041,15 +4046,19 @@ class WorkVms:
         `live` (its guest reported within the hub's bound and its job helper answered, `Deps.guest_states`) answered
         through the hub, and this pass starts no process for it - until `LIVE_ASK_SECONDS` after the VM last
         answered an ask itself, when it is asked as before; a failed ask counts as before and the VM is asked at every
-        pass until it answers. Every other VM is asked as before. The first time a running VM is asked, the hub is
-        asked for its link (`Deps.guest_link`) - never while the hub names an enrolled link of the VM (it holds one,
-        also after a restart of the runner), and not in a pass whose read of the hub's state failed. The links of one
-        pass are asked for one after the other before the VMs are asked, as the hub makes a device's links one at a
-        time; a VM whose link the hub gave or has no route for (`404`) is not asked for one again, and one whose ask
-        was refused or failed (a `429` while another link is made, a transport failure) is asked for one in the next
-        pass again - once per pass. When the hub gives a link, the VM's one ask of the pass is `jobs.link_argv` with
-        the code on stdin instead of `list`: the VM's guest signs in and starts its reports, and the answer of its job
-        helper is the answer of the ask. Without a link (an older hub or image, no answer) nothing else changes."""
+        pass until it answers. Every other VM is asked as before.
+
+        The link phase (`_link_phase`): a running VM without a link is asked for one at the hub (`Deps.guest_link`) -
+        never while the hub names an enrolled link of the VM (it holds one, also after a restart of the runner), and
+        not in a pass whose read of the hub's state failed. The phase asks one link after the other, as the hub makes a
+        device's links one at a time, stops at the first refusal or failure (a `429` while another link is made, a
+        transport failure) and ends after `LINK_PHASE_SECONDS` at most; what it did not reach is asked in the next
+        pass. It runs beside the asks of the VMs: a VM that needs no link is asked at once, and only a VM that is to
+        carry a code waits for its own link, at most until the phase ends. A VM whose link the hub gave or has no route
+        for (`404`) is not asked for one again. When the hub gave a link, the VM's one ask of the pass is
+        `jobs.link_argv` with the code on stdin instead of `list`: the VM's guest signs in and starts its reports, and
+        the answer of its job helper is the answer of the ask; without one it is asked the ordinary way. The health of a
+        VM never depends on the hub answering."""
         running = await records.live(self.deps.db, "running")
         live = {vm.id for vm in running}
         for gone in set(self.silent) - live:
@@ -4061,20 +4070,18 @@ class WorkVms:
         linking = self.deps.guest_links()
         read = await self._guest_states() if running and linking else None
         states: Mapping[str, GuestState] = read or {}
-        grants: dict[str, bytes] = {}
-        # one after the other, as the hub makes a device's links in turn; none in a pass whose read failed
-        for vm in running if read is not None else ():
+        needing: list[WorkVm] = []
+        for vm in running if read is not None else ():  # none in a pass whose read of the hub's state failed
             found = states.get(vm.id)
             if vm.id in self.linked:
                 continue
             if found is not None and found.enrolled:
                 self.linked.add(vm.id)
                 continue
-            answered, stdin = await self._guest_link(vm)
-            if answered:
-                self.linked.add(vm.id)
-            if stdin is not None:
-                grants[vm.id] = stdin
+            needing.append(vm)
+        loop = asyncio.get_running_loop()
+        grants: dict[str, asyncio.Future[bytes | None]] = {vm.id: loop.create_future() for vm in needing}
+        phase = asyncio.create_task(self._link_phase(needing, grants))
 
         async def probe(vm: WorkVm) -> None:
             found = states.get(vm.id)
@@ -4087,7 +4094,8 @@ class WorkVms:
             ):
                 self.heard(vm)
                 return
-            stdin = grants.get(vm.id)
+            granted = grants.get(vm.id)
+            stdin = None if granted is None else await granted  # done at the latest when the link phase ends
             argv = jobs.list_argv() if stdin is None else jobs.link_argv()
             result = await self.deps.shell_for(vm)(argv, stdin=stdin, timeout=HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT)
             if result.returncode == 0:
@@ -4098,7 +4106,29 @@ class WorkVms:
                 await self.unheard(vm)
 
         # one VM whose probe fails (the shell cannot even be started) is logged; the others are still asked (HOT-59)
-        await asyncio.gather(*(self._step("health_pass", f"workvm_id={vm.id}", probe(vm)) for vm in running))
+        try:
+            await asyncio.gather(*(self._step("health_pass", f"workvm_id={vm.id}", probe(vm)) for vm in running))
+        finally:
+            await phase  # ends within `LINK_PHASE_SECONDS`; it never raises
+
+    async def _link_phase(self, needing: Sequence[WorkVm], grants: Mapping[str, asyncio.Future[bytes | None]]) -> None:
+        """The links of a pass, one after the other, ending at the first refusal or failure and after
+        `LINK_PHASE_SECONDS` at most (`health_pass`); every VM's future is done when it ends - with its link's stdin,
+        or None: no link in this pass."""
+        try:
+            async with asyncio.timeout(LINK_PHASE_SECONDS):
+                for vm in needing:
+                    answered, stdin = await self._guest_link(vm)
+                    grants[vm.id].set_result(stdin)
+                    if not answered:  # the rest waits for the next pass
+                        break
+                    self.linked.add(vm.id)
+        except TimeoutError:
+            self.deps.log(f"runner.workvm guest_link_phase_ended after_s={LINK_PHASE_SECONDS:g}")
+        finally:
+            for future in grants.values():
+                if not future.done():
+                    future.set_result(None)
 
     async def _end_guest_link(self, vm: WorkVm) -> None:
         """ML-06: the VM was deleted; while the hub's device state names `guest_links`, the hub ends its guest links

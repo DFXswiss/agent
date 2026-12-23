@@ -13,7 +13,7 @@ import pytest
 
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.workvm import manager, service
+from agent_runner.workvm import manager, service, tasks
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import LIVE_ASK_SECONDS, UNRESPONSIVE_SECONDS, GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -372,6 +372,130 @@ def test_the_links_of_one_pass_are_asked_for_one_after_the_other(world: World) -
     assert widest == [1]
     assert sorted(asked) == sorted([first, second])
     assert sorted(vm for vm, _code in world.guest_codes) == sorted([first, second])
+
+
+def test_the_link_phase_ends_well_within_the_pass_interval() -> None:
+    """Fix 1 of Review 1, fifth pass: one fixed deadline of the link phase, well below the pass interval, so a pass
+    whose phase runs to its end still asks every VM within `HEALTH_TIMEOUT` of its own and stays within its 30 s."""
+    assert manager.LINK_PHASE_SECONDS + manager.HEALTH_TIMEOUT < tasks.HEALTH_INTERVAL
+
+
+def test_a_hanging_hub_holds_up_no_vm_and_the_alarm_of_a_silent_vm_still_fires(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 1 of Review 1, fifth pass: the hub never answers the ask for a link. A VM that needs no link is asked at
+    once, beside the link phase; the VM whose link hangs is asked the ordinary way when the phase reaches its deadline,
+    the hanging ask is cancelled, and when that VM stops answering its alarm fires after two minutes as before."""
+    monkeypatch.setattr(manager, "LINK_PHASE_SECONDS", 0.2)
+    states: dict[str, GuestState] = {}
+    events: list[tuple[str, str]] = []
+
+    def ask(world: World) -> None:
+        vm_id, command = world.shell_calls[-1]
+        if command == "list":
+            events.append(("ask", vm_id))
+
+    async def body(vms: WorkVms) -> tuple[str, str, float, list[int]]:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            events.append(("link", vm.id))
+            try:
+                await asyncio.sleep(3600)  # the hub never answers
+            except asyncio.CancelledError:
+                events.append(("cancelled", vm.id))
+                raise
+            return GRANT
+
+        _linking(vms, states)
+        vms.deps.guest_link = guest_link
+        hanging = await vms.obtain(session(), scope="task", cpus=4)
+        other = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        states[other.id] = GuestState(state="pending", enrolled=True)  # it holds its link: no ask for one
+        world.shell_calls.clear()
+        world.on_shell = ask
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await vms.health_pass()
+        took = loop.time() - started
+        world.helper_fail["list"] = ShellResult(124, b"", False)
+        found = []
+        for _ in range(5):  # silent for 0, 30, ..., 120 seconds
+            await vms.health_pass()
+            found.append(vms.unresponsive())
+            world.now += timedelta(seconds=30)
+        return hanging.id, other.id, took, found
+
+    hanging, other, took, found = world.run(body)
+    first = events[: events.index(("ask", hanging)) + 1]
+    assert first.index(("ask", other)) < first.index(("cancelled", hanging))  # asked without waiting for the hub
+    assert first[-2:] == [("cancelled", hanging), ("ask", hanging)]  # asked the ordinary way at the phase's end
+    assert took < 5  # the phase's deadline, not the hub, ended the pass
+    assert found == [0, 0, 0, 0, 2]
+    assert sum(line.startswith(f"runner.alert workvm_unresponsive workvm_id={hanging}") for line in world.logs) == 1
+    assert sum("runner.workvm guest_link_phase_ended" in line for line in world.logs) == 6  # once per pass
+    assert world.guest_codes == []
+
+
+def test_a_link_that_misses_the_phases_deadline_is_asked_for_again_in_the_next_pass(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fix 1 of Review 1, fifth pass: the hub answers after the phase's deadline in one pass: the VM is asked the
+    ordinary way in that pass, and the next pass asks for its link again and hands the code."""
+    monkeypatch.setattr(manager, "LINK_PHASE_SECONDS", 0.2)
+    delays = [3600.0, 0.0]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            asked.append(vm.id)
+            await asyncio.sleep(delays.pop(0))
+            return GRANT
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        world.shell_calls.clear()
+        for _ in range(3):
+            await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == [vm_id, vm_id]  # the late one, then the one that came in time; none once linked
+    assert _asks(world, vm_id) == ["list", "guestlink.link", "list"]
+    assert world.guest_codes == [(vm_id, GRANT)]
+    assert sum("runner.workvm guest_link_phase_ended" in line for line in world.logs) == 1
+
+
+def test_the_link_phase_stops_at_the_first_refusal(world: World) -> None:
+    """Fix 1 of Review 1, fifth pass: a refusal (here the `429` of a link the hub is still making) ends the link phase
+    of the pass; the other new VM waits for the next pass, and both are asked the ordinary way meanwhile."""
+    answers: list[Any] = [HubRefusal(429, "rate_limited"), GRANT, GRANT]
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> tuple[str, str, list[int]]:
+        async def guest_link(vm: WorkVm) -> bytes | None:
+            asked.append(vm.id)
+            answer = answers.pop(0)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        _linking(vms, {})
+        vms.deps.guest_link = guest_link
+        first = await vms.obtain(session(), scope="task", cpus=4)
+        second = await vms.obtain(session(SECOND_SESSION, task_id=TASK_B), scope="task", cpus=4)
+        world.shell_calls.clear()
+        counts = []
+        for _ in range(2):
+            await vms.health_pass()
+            counts.append(len(asked))
+        return first.id, second.id, counts
+
+    first, second, counts = world.run(body)
+    assert counts == [1, 3]  # the first pass stopped at its refusal, the next one made both links
+    assert sorted(asked[1:]) == sorted([first, second])
+    assert _asks(world, first) == ["list", "guestlink.link"]
+    assert _asks(world, second) == ["list", "guestlink.link"]
+    assert sum("runner.workvm guest_link_unread" in line for line in world.logs) == 1
 
 
 def test_no_route_is_called_unless_the_device_state_names_the_links(world: World) -> None:
