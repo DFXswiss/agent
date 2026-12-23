@@ -802,14 +802,15 @@ def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organizat
     assert asked == [task.org_id, task.org_id]
 
 
-def test_the_organizations_subscription_never_serves_a_task_that_read_production_logs(
+def test_the_organizations_subscription_serves_a_task_that_read_production_logs(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-775 section 3 holds for the organization's subscription as for the owner's own record: no child of the
-    second program; the reviewer runs the base's model (ADR-1882 amendment of 2026-12-23, reason `logs_read`)."""
+    """ADR-775 section 3 as amended on 2026-12-23 holds for the organization's subscription as for the owner's own
+    record: the second program's family is a permitted provider family, so the reviewer of a task that read production
+    logs runs the second program on the organization's subscription, and no fallback is recorded."""
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
-    _org_record(keys)
+    record = _org_record(keys)
     _holds_key(keys)
     desk = _desk(keys)
     now = desk.hub.clock()
@@ -822,10 +823,13 @@ def test_the_organizations_subscription_never_serves_a_task_that_read_production
     )  # fmt: skip
     operation, answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("accepted", None)
-    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
     child = str(answer["child_session_id"])
-    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
-    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("logs_read",)]
+    assert keys.rows("SELECT agent_program, model_id FROM hub.session_combination WHERE session_id = %s", child) == [
+        (CODEX, ASTRA)
+    ]
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(ASTRA,)]
+    assert keys.rows("SELECT count(*) FROM hub.review2_fallback WHERE task_id = %s", task) == [(0,)]
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
 
 def test_an_organization_holds_at_most_one_record_of_the_kind(keys: Keys) -> None:

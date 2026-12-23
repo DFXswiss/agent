@@ -58,7 +58,10 @@ LOGS, CREDENTIAL, QUOTA = "logs_read", "credential", "quota"
 START_FAILED, NO_DEVICE = "start_failed", "no_device"
 REASONS = (LOGS, CREDENTIAL, QUOTA, START_FAILED, NO_DEVICE)
 """The reasons of a fallback (module docstring), in the order the hub checks them; the closed list of the column
-`hub.review2_fallback.reason`. `LOGS` is only read (rows from before 2026-12-23), never decided again."""
+`hub.review2_fallback.reason`. `LOGS` is only read (rows from before 2026-12-23), never decided again (`DECIDED`)."""
+DECIDED = tuple(reason for reason in REASONS if reason != LOGS)
+"""The reasons the hub decides (module docstring): every reason but `LOGS`, which ADR-775 section 3 as amended on
+2026-12-23 no longer gives."""
 
 
 def start_window() -> timedelta:

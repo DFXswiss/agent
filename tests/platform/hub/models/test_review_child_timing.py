@@ -184,7 +184,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
             lambda: access.facts_of(connection, session, now, keys.hub.config.platform_root_key)
         )
         figures["loki OUTSIDE (task of the main session)"] = _slowest(
-            lambda: loki_service.outside_anthropic(connection, UUID(task))
+            lambda: loki_service.outside_permitted(connection, UUID(task))
         )
     if not BEFORE:  # the calls of this change (module docstring)
         from agent_hub.agents import acceptance  # noqa: PLC0415 - a module of this change (module docstring)
@@ -212,7 +212,7 @@ def test_the_calls_of_a_review_child_answer_within_100_ms_at_production_volume(
                 lambda: access.facts_of(connection, child, now, keys.hub.config.platform_root_key)
             )
             figures["loki OUTSIDE (task with a review child)"] = _slowest(
-                lambda: loki_service.outside_anthropic(connection, UUID(task))
+                lambda: loki_service.outside_permitted(connection, UUID(task))
             )
     print(
         "".join(

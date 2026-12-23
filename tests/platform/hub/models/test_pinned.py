@@ -617,13 +617,14 @@ def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
 
 
 @pytest.mark.parametrize("body", [CODEX_KEY, CODEX_LOGIN], ids=["api_key", "subscription"])
-def test_the_second_programs_family_is_left_out_once_the_task_read_production_logs(
+def test_the_second_programs_family_keeps_its_access_once_the_task_read_production_logs(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str]
 ) -> None:
-    """Production logs stay with Anthropic (ADR-775 section 3, the rule of `walk` for the first program's steps): once
-    the task has read production logs the second program's family is outside, its own step is left out before any
-    record is read (fail closed), and the session gets no access with `model_quota_exhausted` - with a usable record
-    too, never a fallback."""
+    """ADR-775 section 3 as amended on 2026-12-23 (the owner's decision: the two programs are treated exactly alike):
+    once the task has read production logs the second program's family keeps its access - the same order as before the
+    read. A pinned family outside the permitted provider families (here: the list without `openai`) is left out before
+    any record is read (fail closed), and the session gets no access with `model_quota_exhausted` - with a usable
+    record too, never a fallback."""
     desk = _desk(keys)
     _obeying(keys, "agent.codex-app-server")
     assert _put(keys, body).status_code == 200
@@ -636,12 +637,22 @@ def test_the_second_programs_family_is_left_out_once_the_task_read_production_lo
         assert facts is not None
         assert not facts.logs
 
+        read = dataclasses.replace(facts, logs=True)
+        reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
+        kept = access_module._program_order(connection, read, reader)
+        assert kept is not None
+        assert (kept.kind, kept.source) == (body["access_kind"], "own")
+        assert not access_module._logs_bar(read)
+
         def never(*_args: Any) -> Any:
             raise AssertionError("no record is read once the task has read production logs")
 
+        # a family outside the closed list fails closed exactly as before the amendment
+        monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
         monkeypatch.setattr(access_module, "program_step", never)
-        read = dataclasses.replace(facts, logs=True)
+        monkeypatch.setattr(access_module, "org_program_step", never)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
+        assert access_module._logs_bar(read)
         assert access_module._program_order(connection, read, reader) == Order(reason=access_module.QUOTA)
         # no step was read (`Reader.program`), so the former access is judged fail closed (`Reader._former_program`)
         assert reader.program == {}
