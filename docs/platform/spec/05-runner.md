@@ -2310,6 +2310,7 @@ until a cause is fixed; while it holds, a waiting start is logged (`start_queued
   - Action: register initial prompt hash; start tmux window + unit (no prompt on the command line, §4.1)
   - Budget: 120 s without progress of the agent (its CPU time), at most 1800 s; then a main session is set up again once on another VM, after that `failed` `capacity_exhausted` (the hub's next attempt); a subagent `failed` `agent_start_failed` (reconcile step 56, counted from the first reconcile that saw the state; KOR-02, HOT-42)
     A start set up again whose new VM's golden lacks the guest change of the session's required model ends `failed` `agent_start_failed` with the details `step: model`, `model_guest_change` instead, and the checkpoint the first attempt restored is not refused for it (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
+    Amendment of 2026-12-23 (second review of #2229, L2): the same holds for a start set up again that fails with `decision_missing` at the step `model`.
 - Step: 6
   - State pushed (`session_transition`): `prompt_delivering`
   - Action: the agent listed the platform tools (`tools/list` on `/mcp`, journal `session.tools_ready`, runner start step `tools_ready` ≤ 2 s from step 5) **and** the Claude TUI is up (input box visible); then the initial prompt is typed or pasted (§6.2).
