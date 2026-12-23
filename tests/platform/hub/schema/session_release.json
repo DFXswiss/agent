@@ -19,6 +19,19 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "session_id": {"uuid": "new"},
+    "seq": 1,
+    "kind": "requested",
+    "at": {"time": "now"},
+    "requested_at": {"time": "now"},
+    "target": {"uuid": "new"},
+    "cut": false,
+    "event_id": null,
+    "need_mib": 4096,
+    "outcome": null,
+    "closed_at": null
+  },
   "notes": {
     "columns": [
       "ADR-631, migration 0103_task_move_marks: every release request and its answer, kept for good (E-66)"

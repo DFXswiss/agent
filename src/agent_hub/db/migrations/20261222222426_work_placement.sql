@@ -4,6 +4,7 @@
 -- requires: 20261218034512_work_start_reason
 -- requires: 20261219103000_run_placement
 -- requires: 20261222201830_launcher_orders
+-- requires: 20261222210500_audit_wait_ci_placement
 --
 -- ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13): behind
 -- the switch `work_vm_anywhere` a work start of kind `work` - the work VM and the browser VM of a session - is placed on
@@ -25,8 +26,8 @@
 -- No report and no cancel of a placement waits for the global audit lock (ADR-1191): the write log's first rows of
 -- `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` are appended at once while the
 -- lock is free, else stored in `hub.audit_read_wait` to wait for their place (`readwait.WORK_PLACEMENT_ROUTES`). The
--- check of that table admits them here: exactly the check of 20261222201830_launcher_orders plus these two routes,
--- added NOT VALID like the earlier widenings (it only widens).
+-- check of that table admits them here: exactly the check of 20261222210500_audit_wait_ci_placement (ML-20) plus
+-- these two routes, added NOT VALID like the earlier widenings (it only widens).
 --
 -- The previous hub code runs on this schema unchanged: it never names the table, writes grants on another device only
 -- for the kind `run`, which the relaxed check still admits, and no waiting row of these routes. Only metadata; the
@@ -86,8 +87,21 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
         (detail->>'method' = 'PUT'
           AND detail->>'route' IN ('/v1/orgs/{org}/pull-overview', '/v1/github-identities/{id}/head-read-installation'))
         OR (detail->>'method' = 'POST'
-          AND detail->>'route' IN ('/v1/device/launcher/orders/{id}/result', '/v1/device/launcher/report',
-            '/v1/device/work-placements/report', '/v1/device/work-placements/cancel'))
+          AND detail->>'route' IN ('/v1/device/launcher/orders/{id}/result', '/v1/device/launcher/report'))
+        OR (
+          detail->>'method' = 'POST'
+          AND detail->>'route' IN (
+            '/v1/device/ci-placements',
+            '/v1/device/ci-placements/room',
+            '/v1/device/ci-placements/poll',
+            '/v1/device/ci-placements/cancel',
+            '/v1/device/ci-placements/report'
+          )
+        )
+        OR (
+          detail->>'method' = 'POST'
+          AND detail->>'route' IN ('/v1/device/work-placements/report', '/v1/device/work-placements/cancel')
+        )
       )
     ) IS TRUE
   ) NOT VALID;

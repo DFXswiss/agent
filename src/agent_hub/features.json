@@ -393,6 +393,14 @@
         "local": true
       }
     },
+    "ci_check_anywhere": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "work_vm_anywhere": {
       "environments": {
         "dev": false,

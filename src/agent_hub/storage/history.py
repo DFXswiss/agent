@@ -423,6 +423,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
+        # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row
+        "ci_placement": (
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("target_id", "state", "cancel"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
         # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
         "session": (
@@ -670,7 +681,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
-        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at")),),
+        # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
+        # 20261222190503_core_pull_responsible_task): a change of them alone keeps no version
+        "core_pull": (
+            Kept(
+                ORG,
+                ("id",),
+                bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+            ),
+        ),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
@@ -839,7 +858,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "metric_latest": (
             "3c",
-            "the key, device, session and state of the newest sample of each entity, replaced only by a newer sample;"
+            "the key, device, session, state and six figures of the newest sample of each entity, replaced only by a"
+            " newer sample;"
             " every sample is in metric_sample and metric_sample_removed (outbox.handlers_metrics.LATEST)",
         ),
         "metric_rollup_2h": (

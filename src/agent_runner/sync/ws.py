@@ -114,7 +114,9 @@ and its `vnc.open` of that login count, which a runner of version 8 drops; 10 si
 reports the hub's state of a covered core pull request (`pull`, `unbound`, `core_repos` of `GET /v1/device/pr-watch`),
 which a runner of version 9 ignores and reads from GitHub; 11 since ADR-2054: the device state names the scope `run`
 among the capped scopes, which a runner of version 10 already caps but whose sentences still offer larger work VMs;
-later raises are the files of `RAISES_DIR`, each with its reason). The hub gives a
+later raises are the files of `RAISES_DIR`, each with its reason; one raise file since ML-20: the device state names
+`ci_placements`, the CI checks the hub placed on the device from another device's controller, and `ci_place`, whether
+the device may hand a check to the hub, which a runner without that raise file ignores). The hub gives a
 device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
 this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
 7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
@@ -152,6 +154,7 @@ FEATURES = (
     "capacity.move",
     "review.once",
     "subagent.retry",
+    "ready.hub",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -207,7 +210,10 @@ registration of every type that can write a review comment (ADR-1145), so the hu
 the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
 `subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
 (`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
-lists `retry_of` only for such a device."""
+lists `retry_of` only for such a device; `ready.hub` - it decides no Ready and writes none, and names `ready_target` in
+every registration of `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so
+the hub decides Ready for such a device and refuses its registration without the target, while an older runner's
+passes as before."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -228,6 +234,9 @@ def _ci_area(home: Any) -> bool:
 CENTRAL_BUILD = "ci.central_build"
 """Announced by a device with a CI area: it builds the central images the hub places on it (`features`;
 `agent_runner.ci.central_build.FEATURE`)."""
+PLACED_CHECK = "ci.placed_check"
+"""Announced by a device with a CI area: it runs the CI checks the hub places on it (ML-20, `features`;
+`agent_runner.ci.placed.FEATURE`)."""
 CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
 `agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
@@ -307,9 +316,9 @@ def features(context: Any) -> tuple[str, ...]:
     App or the GitHub App) has its client ID; `github.oauth_app` - the OAuth App's (its token reaches every
     repository of the account; the web sends the step "connect" of a held operation only to such a device);
     `github.operator` - the operator's GitHub account is configured (users approved for it connect without a device
-    flow, ADR-053); `ci.checks` - the device has a CI area that runs checks (a fact of the device; since the ADR-631
-    addendum of 2026-12-12 no check is handed to another device, so no choice of the hub reads it). While the login
-    program is missing
+    flow, ADR-053); `ci.checks` - the device has a CI area that runs checks (a fact of the device; no choice of the hub
+    reads it - the hub places a CI check on another device by `ci.placed_check` alone, ML-20, spec 16 section 18.1a,
+    `agent_hub.ciplace`). While the login program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
     program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
@@ -344,6 +353,9 @@ def features(context: Any) -> tuple[str, ...]:
         # VMs and the device's end of the archive channel, D-538-6); the hub places one only for a rule the root
         # signed and an executor that announced `central.builds`
         found.append(CENTRAL_BUILD)
+        # ML-20: it runs the CI checks the hub places on it from another device's controller (`ci.placed`), in its CI
+        # VMs as its own; the hub places one only while the switch `ci_check_anywhere` is on
+        found.append(PLACED_CHECK)
     from agent_runner.relay.tasks import configured  # noqa: PLC0415 - the relay's task imports the model area
 
     if configured(context):

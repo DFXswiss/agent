@@ -807,6 +807,15 @@ class Estate:
                 (new_id(), operation, device.id, device.id, now, now + timedelta(minutes=2), now, now, now),
             ),
             (
+                # a CI check of the session the hub placed on a device with room and that ended, kept with its sealed
+                # order and result (ML-20, migration 20261222190103_ci_placement, E-66)
+                "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib,"
+                " order_sealed, target_id, state, result_sealed, created_at, placed_at, started_at, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, 1, 2, 4096, 'c2VhbGVkLW9yZGVy', %s, 'ended', 'c2VhbGVkLXJlc3VsdA', %s,"
+                " %s, %s, %s)",
+                (new_id(), device.id, "0" * 31 + "1", self.session, wg, device.id, now, now, now, now),
+            ),
+            (
                 # the work VM of that start placed on the device and ended when the device deleted it, kept as its
                 # record (ML-18, migration 20261222222426_work_placement)
                 "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"

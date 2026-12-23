@@ -19,7 +19,7 @@ records (`agent_runner.workvm.remote`), never through a route of this module.
 ticket's row, a handful of statements, and neither takes the global placement lock. Neither waits for the global audit
 lock either: the write log's first row of a key of either route (`request.write`, `request.refused`) is appended at
 once while the lock is free, else stored to wait for its place (`agent_hub.audit.readwait.WORK_PLACEMENT_ROUTES`), and
-its repeats are counted. M74 of the hub call inventory names the figures, measured with the lock held for both: the
+its repeats are counted. M-PR2142 of the hub call inventory names the figures, measured with the lock held for both: the
 first row of a window and a repeat in it.
 
 **Audit.** Both are traced by the placement's row and its history (`hub.row_history`, the trigger

@@ -9133,6 +9133,91 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-849"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements/room",
+      "name": "device-ci-placements-room-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-room-post.request.json",
+      "response": "api/device-ci-placements-room-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements",
+      "name": "device-ci-placements-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-post.request.json",
+      "response": "api/device-ci-placements-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements/poll",
+      "name": "device-ci-placements-poll-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-poll-post.request.json",
+      "response": "api/device-ci-placements-poll-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements/cancel",
+      "name": "device-ci-placements-cancel-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-cancel-post.request.json",
+      "response": "api/device-ci-placements-cancel-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/ci-placements/report",
+      "name": "device-ci-placements-report-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-ci-placements-report-post.request.json",
+      "response": "api/device-ci-placements-report-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-2020"
     }
   ]
 }

@@ -4,8 +4,11 @@ Every table of 02-data-model.md section 2 has its own file `schema/<table>.json`
 their types in order, and every expectation keyed by the table - its composite primary key, unique constraints, named
 indexes and checks, closed value lists, defaults, the columns whose names may look like plaintext, the foreign keys of
 handed rows that never go with a device or session, the writer role's rights, and its flags (append-only, kept by its
-triggers, written by the owner only, unlogged, archived on removal, archive not copied). `notes` keeps, per aspect,
-the words that explained an entry. A pull request that adds a table adds one file, and one that changes a table
+triggers, written by the owner only, unlogged, archived on removal, archive not copied). An [AO] table also holds the
+one valid row `tests/platform/hub/db/test_append_only.py` inserts and then fails to change (`append_only_sample`), and
+a table with a trigger of its own the triggers `test_every_append_only_table_has_both_triggers_enabled_always` expects
+beside those its flags and the row history derive (`triggers`). `notes` keeps, per aspect, the words that explained an
+entry. A pull request that adds a table adds one file, and one that changes a table
 changes that table's file, so two pull requests never write the same line unless they change the same table.
 
 The file name is the table's name, so no table can be listed twice. A file is read strictly (`read_table`): an unknown
@@ -36,7 +39,17 @@ LISTS = ("primary_key", "unique", "indexes", "plaintext_allowed", "handed", "arc
 """The keys holding a list of texts."""
 PAIRS = ("checks", "defaults")
 """The keys holding a list of `[text, text]`."""
-KEYS = frozenset({"columns", "writer", "closed", "notes", *FLAGS, *LISTS, *PAIRS})
+KEYS = frozenset({"columns", "writer", "closed", "notes", "append_only_sample", "triggers", *FLAGS, *LISTS, *PAIRS})
+SAMPLE_FORMS = ("uuid", "time", "date", "bytes", "jsonb")
+"""The values of `append_only_sample` JSON has no literal for, each an object of one key (`SampleForm`): `{"uuid":
+"new"}` a fresh UUID, `{"time": "now"}` the test's fixed time, `{"date": "today"}` its day, `{"bytes": "<hex>"}` those
+bytes, `{"jsonb": <value>}` the value as `jsonb`. Every other value is the JSON value itself."""
+TRIGGER_ENABLED = ("O", "A", "R", "D")
+"""`pg_trigger.tgenabled`: origin and local, always, replica only, disabled."""
+TRIGGER_BITS = {"row": 1, "before": 2, "insert": 4, "delete": 8, "update": 16, "truncate": 32}
+"""The words of a trigger's `tgtype`, in the order a file names them: per row (else per statement), before (else after),
+and the events."""
+TRIGGER_EVENTS = ("insert", "delete", "update", "truncate")
 REMOVED_COLUMNS = [("removed_seq", "bigint"), ("removed_at", "timestamp with time zone")]
 """The first columns of an archive `<table>_removed` (rule E-66, migration 20261210092541_removed_archives)."""
 
@@ -64,6 +77,79 @@ class Table:
     """The named indexes of its derived archive `<table>_removed` (an archived table only)."""
     flags: frozenset[str] = frozenset()
     notes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    sample: Mapping[str, Any] = field(default_factory=dict)
+    """The [AO] table's one valid row, column by column in the order of the file, in the forms of `SAMPLE_FORMS`."""
+    triggers: tuple[Trigger, ...] = ()
+    """Its triggers beside those its flags and the row history derive."""
+
+
+@dataclass(frozen=True)
+class Trigger:
+    """A trigger as `pg_trigger` and `pg_proc` name it: its name, `tgenabled`, the words of `tgtype`, its function."""
+
+    name: str
+    enabled: str
+    kind: tuple[str, ...]
+    function: str
+
+    @property
+    def tgtype(self) -> int:
+        return sum(TRIGGER_BITS[word] for word in self.kind)
+
+
+def _sample_form(item: dict[str, Any]) -> bool:
+    """Whether an object of a sample row is one of `SAMPLE_FORMS` with its one allowed value form."""
+    if len(item) != 1:
+        return False
+    form, value = next(iter(item.items()))
+    if form == "bytes":
+        return isinstance(value, str) and re.fullmatch(r"(?:[0-9a-f]{2})*", value) is not None
+    return form == "jsonb" or {"uuid": "new", "time": "now", "date": "today"}.get(form, object()) == value
+
+
+def _sample(value: Any, where: str, columns: list[tuple[str, str]]) -> dict[str, Any]:
+    """The sample row of a file: an object of the table's columns, each value JSON or one of `SAMPLE_FORMS`."""
+    if not isinstance(value, dict) or not value:
+        raise TableFileError(f"{where}: an object of the table's columns")
+    unknown = sorted(set(value) - {name for name, _type in columns})
+    if unknown:
+        raise TableFileError(f"{where}: columns the table does not have {unknown}")
+    for column, item in value.items():
+        if isinstance(item, dict) and not _sample_form(item):
+            raise TableFileError(
+                f'{where} {column}: an object is one of {{"uuid": "new"}}, {{"time": "now"}}, {{"date": "today"}},'
+                ' {"bytes": "<hex>"} or {"jsonb": <value>}'
+            )
+    return value
+
+
+def _triggers(value: Any, where: str, table: str) -> tuple[Trigger, ...]:
+    """The triggers of a file: `[name, enabled, [words of tgtype], function]`, the name starting with the table's."""
+    form = f"{where}: a list of [<table>_<name>, one of {'/'.join(TRIGGER_ENABLED)}, [words of tgtype], function]"
+    if not isinstance(value, list) or not value:
+        raise TableFileError(form)
+    found: list[Trigger] = []
+    for item in value:
+        if not (
+            isinstance(item, list)
+            and len(item) == 4
+            and isinstance(item[0], str)
+            and item[0].startswith(f"{table}_")
+            and item[1] in TRIGGER_ENABLED
+            and isinstance(item[2], list)
+            and all(isinstance(word, str) for word in item[2])
+            and isinstance(item[3], str)
+            and item[3]
+        ):
+            raise TableFileError(form)
+        words = item[2]
+        if words != [word for word in TRIGGER_BITS if word in words] or not set(words) & set(TRIGGER_EVENTS):
+            raise TableFileError(f"{where} {item[0]}: words of {list(TRIGGER_BITS)} in that order, an event among them")
+        found.append(Trigger(item[0], item[1], tuple(words), item[3]))
+    names = [trigger.name for trigger in found]
+    if len(set(names)) != len(names):
+        raise TableFileError(f"{where}: a trigger twice")
+    return tuple(found)
 
 
 def _texts(value: Any, where: str) -> tuple[str, ...]:
@@ -86,7 +172,11 @@ def _check_form(file: str, data: Mapping[str, Any]) -> None:
     on an archived table, and the writer's rights the flags fix (section 1.4): a table kept by its triggers or written
     by the owner only is read by the writer and nothing else; an [AO] table the writer writes is read and appended to,
     nothing else."""
-    empty = sorted(key for key in (*LISTS, *PAIRS, "closed", "notes") if key in data and not data[key])
+    empty = sorted(
+        key
+        for key in (*LISTS, *PAIRS, "closed", "notes", "append_only_sample", "triggers")
+        if key in data and not data[key]
+    )
     if empty:
         raise TableFileError(f"{file}: {empty} empty (leave such a key out)")
     for flag in FLAGS:
@@ -99,6 +189,8 @@ def _check_form(file: str, data: Mapping[str, Any]) -> None:
         raise TableFileError(f'{file} writer: a kept or owner-written table is only read by the writer, ["SELECT"]')
     if "append_only" in data and "owner_written" not in data and writer != {"SELECT", "INSERT"}:
         raise TableFileError(f'{file} writer: the writer only reads and appends to an [AO] table, ["SELECT", "INSERT"]')
+    if ("append_only" in data) != ("append_only_sample" in data):
+        raise TableFileError(f"{file} append_only_sample: exactly an [AO] table holds one (its row the guard refuses)")
 
 
 def read_table(path: Path) -> Table:
@@ -167,6 +259,10 @@ def read_table(path: Path) -> Table:
         archive_indexes=lists["archive_indexes"],
         flags=frozenset(flag for flag in FLAGS if flag in data),
         notes={key: tuple(value) for key, value in notes.items()},
+        sample=_sample(data["append_only_sample"], f"{path.name} append_only_sample", columns)
+        if "append_only_sample" in data
+        else {},
+        triggers=_triggers(data["triggers"], f"{path.name} triggers", name) if "triggers" in data else (),
     )
 
 
@@ -220,6 +316,10 @@ CHECKS = [(name, check, definition) for name, table in TABLES.items() for check,
 CLOSED = [(name, column, list(values)) for name, table in TABLES.items() for column, values in table.closed]
 DEFAULTS = [(name, column, default) for name, table in TABLES.items() for column, default in table.defaults]
 HANDED = [(name, column) for name, table in TABLES.items() for column in table.handed]
+SAMPLES = {name: table.sample for name, table in TABLES.items() if table.sample}
+"""The one valid row of every [AO] table (`APPEND_ONLY`), in the file's forms (`SAMPLE_FORMS`)."""
+TRIGGERS = [(name, trigger) for name, table in TABLES.items() for trigger in table.triggers]
+"""The triggers of the tables beside those their flags and the row history derive."""
 WRITER: dict[str, frozenset[str]] = {
     **{name: table.writer for name, table in TABLES.items()},
     **{name: frozenset({"SELECT"}) for name in REMOVED},
