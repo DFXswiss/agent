@@ -34,5 +34,6 @@ The kinds (`KINDS`), each a module of this package with `listed` and `outcome`:
 - `early_stop` (`early_stop`): the continuations of the early-stop check to a main session that ended its turn with a
   question in plain text, an announced next step or open work it can do itself (pull request #2194, stored in
   `hub.early_stop_event` by `agent_hub.earlystop.store`), one prompt per case; listed only while the switch
-  `work_through` is on and only to a runner of `early_stop.EARLY_STOP_RUNNER` (22) or later.
+  `work_through` is on and only to a runner of `early_stop.EARLY_STOP_RUNNER` (the version the raise file
+  `ADR-2194.json` gives) or later.
 """

@@ -37,12 +37,12 @@ from agent_hub.notices import moved_target
 
 KIND = "early_stop"
 LINE = texts.LINE
-EARLY_STOP_RUNNER = 22
-"""The first runner version that hands notices of this kind: the version its raise file
-`runner_raises/ADR-2194.json` gives (ADR-1299, amendment of 2026-12-22), the eleventh raise file after the frozen 11 in
-merge order; 12 to 21 are the raise files develop merged before it, the last `PR-2029.json`. The guard's own merge order
-pins it (`tests/platform/test_runner_raises_guard.py`, `GATES`): should another raise file merge first, that test fails
-until this number and the texts that name 22 follow the position of this file."""
+EARLY_STOP_RUNNER = 24
+"""The first runner version that hands notices of this kind: the version the raise file `runner_raises/ADR-2194.json`
+gives in merge order (ADR-1299, amendment of 2026-12-22), the thirteenth after the frozen 11, after `PR-2227.json`.
+Only this line names the number: the guard's merge order pins it (`tests/platform/test_runner_raises_guard.py`,
+`GATES`), so should another raise file merge first, that test fails until this number follows; every other text names
+the raise file."""
 LIST_WINDOW = moved_target.LIST_WINDOW
 """How old an ordered continuation the devices are still listed, the moved-target answers' window of the same job: one
 that waited longer is stale."""

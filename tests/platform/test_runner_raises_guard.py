@@ -373,8 +373,8 @@ def merge_versions(root: Path) -> dict[str, int]:
 
 
 def test_each_gate_names_the_version_its_raise_file_gives_in_merge_order() -> None:
-    """Review 1 of #2194 at 9318e82: a gate written as a number goes stale when another raise file merges first (#2029
-    took 21, so ADR-2194.json gives 22). The guard's own merge order decides; a later shift fails here instead of
+    """Review 1 of #2194 at 9318e82: a gate written as a number goes stale when another raise file merges first, which
+    moves the version its raise file gives. The guard's own merge order decides; a later shift fails here instead of
     leaving an older runner a notice kind it drops. It needs develop's history, which the light check fetches before
     its tests (`scripts/light_consistency.py platform`, `runner_raises.py --fetch`); a checkout without it skips."""
     try:

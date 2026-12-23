@@ -4,9 +4,9 @@
 The guest of a main session reports a turn end that stopped early - a question in plain text, an announced next step or
 open work (`session.stopped_early`); the hub decides it from its own state - the session's place, the legitimate reasons
 to stop and the bound of continuations per instruction of a person - and continues the session through its notices,
-only while the switch `work_through` is on and only to a runner of `EARLY_STOP_RUNNER` (22) or later. Red on the old
-state: nothing continued a session that stopped early (`agent_guest.hooks` answered `Stop` with `{}` and nothing else
-looked at the turn end).
+only while the switch `work_through` is on and only to a runner of `EARLY_STOP_RUNNER` (the version the raise file
+`ADR-2194.json` gives) or later. Red on the old state: nothing continued a session that stopped early
+(`agent_guest.hooks` answered `Stop` with `{}` and nothing else looked at the turn end).
 """
 
 from __future__ import annotations
