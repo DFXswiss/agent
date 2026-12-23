@@ -72,15 +72,16 @@ test('route:/o/:org/pulls/repos/:owner/:name', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('open-pulls.repo.row').first(),
     also: ['list:open-pulls.repo'],
   });
-  // the hub's count and the newest open pull request first: of the seed's `core_pulls` every third one is merged
+  // the hub's count and the newest open pull request first: of the seed's `core_pulls` every third one is merged, and
+  // the seed's two open release pull requests after them (`develop` -> `staging` and `staging` -> `main`, numbered
+  // `core_pulls + 1` and `+ 2`) count as open too, the second one the newest
   const page = volume.page;
   const pulls = volume.data.counts.core_pulls ?? 0;
-  const open = pulls - Math.floor(pulls / 3);
-  const newest = pulls % 3 === 0 ? pulls - 1 : pulls;
+  const open = pulls - Math.floor(pulls / 3) + 2;
   await expect(page.getByTestId('open-pulls.repo.open')).toContainText(String(open));
-  await expect(page.getByTestId('open-pulls.repo.row').first()).toHaveAttribute('data-number', String(newest));
+  await expect(page.getByTestId('open-pulls.repo.row').first()).toHaveAttribute('data-number', String(pulls + 2));
   await expect(page.getByTestId('open-pulls.repo.row').first().getByTestId('open-pulls.repo.pull-title')).toHaveText(
-    `Volume pull request ${newest}`,
+    'Release: staging -> main',
   );
   await expect(page.getByTestId('open-pulls.repo.empty')).toHaveCount(0);
 });

@@ -223,10 +223,33 @@
           "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
           "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted and every device the hub gives gate work takes the decision (ADR-1932 section 2 as amended on 2026-12-22), else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
         },
+        "moved_target_rule_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "ADR-1316 P9b (contracts/changes/ADR-1316-P9b.md): the version of the hub's moved-target text rule; a runner that holds another version fetches the rule with GET /v1/device/moved-target-rule and hands it to the main sessions it starts on a guest that applies it; absent from an older hub, and then the runner hands no rule"
+        },
         "decisions": {
           "type": "object",
           "description": "ADR-820 (rule E-76, work package WP-00): what a device used to decide from its own settings, as the hub stores it per device (agent_hub.device.decisions: the platform default, a default per device kind, an override per device). A leaf the hub has no value for is left out, and the runner refuses the work that needs it visibly (decision_missing <group>.<leaf>) instead of a default of its own; a device state without the field (an older hub) leaves running work alone and refuses new work (decision_missing decisions). Older runners read past it and keep their own settings. Later work packages add their fields (<area>/decisions.py:FIELDS) and declare each here (a closed object)",
           "properties": {
+            "default_models": {
+              "type": "object",
+              "description": "decisions/CLI-355.md decision 9 (agent_hub.models.decisions): the models the first agent program takes for its own Opus and Sonnet choice, the catalog's first_program_defaults; the runner passes them to the guest of every start of that program on subscription or api_key access as the program's two default-model variables and refuses such a start without them (decision_missing default_models.opus); absent while the catalog names none",
+              "properties": {
+                "opus": {
+                  "$ref": "../common.json#/$defs/model_id"
+                },
+                "sonnet": {
+                  "$ref": "../common.json#/$defs/model_id"
+                }
+              },
+              "required": [
+                "opus",
+                "sonnet"
+              ],
+              "additionalProperties": false
+            },
             "vm_size": {
               "type": "object",
               "description": "the cores of the session-VM warm pool and of the golden image, with the RAM and disk of that size in the table of the device's class (agent_hub.vm_size); absent for a device without a class",
@@ -1810,6 +1833,60 @@
             "api"
           ],
           "additionalProperties": false
+        },
+        "work_placements": {
+          "type": "array",
+          "description": "ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1 and V4): the live placements the hub placed on this device - each the work VM of a session of another device or of this one, which the device obtains, reports (POST /v1/device/work-placements/report) and serves to the session's device; a placement the list no longer names is deleted. Sent, also empty, only to a runner that announced work.placed, whether the switch work_vm_anywhere is on or off (the switch gates only new placements, so a placement made while it was on is settled after it went off); absent otherwise and from older hubs. Never a command, a workspace or a credential",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "properties": {
+              "placement_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "source": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "accepted",
+                  "running"
+                ]
+              },
+              "expires_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "placement_id",
+              "session_id",
+              "task_id",
+              "org_id",
+              "wg_id",
+              "source",
+              "cpus",
+              "state",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
         },
         "queue_move": {
           "type": "object",

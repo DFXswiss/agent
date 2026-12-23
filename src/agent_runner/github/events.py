@@ -77,9 +77,10 @@ LIVE_S = 180.0
 REFUSED_S = 3600.0
 KEEPER_MIN_S = 15.0
 TICK_S = 120.0
-"""The tick of the daemon task `github_pr_watch` (`tasks.run_watch`: the conflict watch and the moved-target check;
-`keeper_pause` waits it, the name kept from the branch keeper, which left the runner with ADR-1316 P9a) and the
-fallback of the fetches that wait for a hint (`autofix.run`, `notices.delivery.run`)."""
+"""The tick of the daemon task `github_pr_watch` (`tasks.run_watch`: the conflict watch; the moved-target check that
+ran after it left with ADR-1316 P9b; `keeper_pause` waits it, the name kept from the branch keeper, which left the
+runner with ADR-1316 P9a) and the fallback of the fetches that wait for a hint (`autofix.run`,
+`notices.delivery.run`)."""
 DRAIN_CHECK_S = 30.0
 MAX_PAGES = 20
 GOOD_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})

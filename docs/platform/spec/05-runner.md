@@ -150,6 +150,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   so does the task `vm-class` (reason `vm_class`: the hub named another class of the device, §1.3 `decisions.vm_size.cpus`); it
   takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
   per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s).
+  The reconcile step `decisions` asks the same way when the hub's decisions change (reason `decisions`, `runner.decisions changed`), with the same log line, record, counter and bound.
   The restart counts once it is stored; one whose record failed (`runner.selfcheck
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
@@ -760,7 +761,7 @@ point 9).
   (`slim.yaml`: purge snapd and listed packages, disable timers, mask `systemd-networkd-wait-online`, GRUB timeout
   0; no automatic package update (HOT-60): `apt-daily`, `apt-daily-upgrade` and `unattended-upgrades` masked,
   `APT::Periodic` set to 0, `unattended-upgrades` and `needrestart` purged); install `tmux`, `nftables`, `acl`; Node LTS from a pinned tarball (sha256 verified); Claude Code
-  **2.1.330** from a pinned npm tarball (`npm install -g <file>` after sha256 check) installed to
+  **2.1.355** from a pinned npm tarball (`npm install -g <file>` after sha256 check) installed to
   `/opt/claude/claude` (real binary path recorded), auto-updater disabled (managed settings env + `DISABLE_AUTOUPDATER`);
   copy `agent_guest` to `/opt/agent-guest/` (root, 0755, files 0644); `/etc/claude-code/managed-settings.json`
   (§4.2); `/opt/agent-guest/mcp.json`; harness static text `/opt/agent-guest/harness/RULES.md`; nftables
@@ -3594,8 +3595,24 @@ Otherwise the runner provisions the direct form:
 ### 10.3 Session environment (allow-list; nothing inherited)
 
 `ANTHROPIC_BASE_URL=http://127.0.0.1:7700/model`, `ANTHROPIC_AUTH_TOKEN=<session token>`, `ANTHROPIC_API_KEY=`
-(empty), `CLAUDE_CODE_MAX_RETRIES=3`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1`,
-`DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
+(empty), `CLAUDE_CODE_MAX_RETRIES=3`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
+`CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1` (a request the provider's safety classifiers flag ends with the refusal
+instead of moving the session to another model, ADR-791), `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1` (a model the
+gateway or the provider refuses ends the request instead of Claude Code stepping down to an older model),
+`CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` (no model request for a terminal title, which nothing of the platform reads),
+`DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
+The guest fixes no model ID.
+For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
+`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-5` and
+`claude-sonnet-5-5`; decisions/CLI-355.md decision 9, owner decision of 2026-12-23), for every session of Claude Code:
+a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
+by ID is not touched by them.
+The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a guest with the change
+`CLI-355-default-models`; without the hub's values it refuses the start (`agent_start_failed`, details
+`decision_missing default_models.opus`, or `decisions` without any decisions), never with a model of its own, and it
+requires them first, so also on a VM of an older golden; with them, a guest of an older golden gets none
+(`default_models_unsupported`).
+The guest takes both or none on these accesses and sets nothing when none came.
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
@@ -4027,7 +4044,8 @@ what the runner does: it carries the order out and reports facts.
   `wg:write` on the session's workgroup - or a support person while the workgroup is released to support with
   `write` (ADR-096) - is kept; anybody else is stored as nobody (NULL).
   The same check applies to the conflict watch's
-  notice and its rounds, the instruction of a merge obligation, the moved-target check and the read of a pull request's outcome (`contexts.outcomes`), and to
+  notice and its rounds, the instruction of a merge obligation and the read of a pull request's outcome (`contexts.outcomes`) - the moved-target check no
+  longer runs on the runner, the hub runs it since ADR-1316 P9b (`agent_hub.movedtarget`, notice kind `moved_target`) -, and to
   the person who chose a working mode: its driver holds the mode - no step, no operation, no
   wake - until the hub switches it off (`chooser_left`).
   The sender line stays the platform's
@@ -4536,7 +4554,7 @@ No device reads the state of a pull request: the device request `github.pull_sta
 The hub keeps the state of the pull requests of the core repositories itself (ADR-1137), and the agent tool and the web client read it there (ADR-1316 work package P2; 11-agent-access.md §8.4, 06-web.md §5.6).
 
 The branch keeper (`github.keeper`, `keeper_migrations`, ADR-386 §3, HOT-43) left the runner with ADR-1316 work package P9a (pull request #1965): the device merges no base into a branch, renames no migration and writes no branch keeper notice; the hub detects a conflict and orders its fix (ADR-1088, decision D-4: the session makes every commit itself).
-The daemon task `github_branch_keeper` is replaced by `github_pr_watch`, which runs the conflict watch and then the moved-target check every `events.TICK_S` (120 s).
+The daemon task `github_branch_keeper` is replaced by `github_pr_watch`, which runs the conflict watch every `events.TICK_S` (120 s); the moved-target check that ran after it left the runner with ADR-1316 P9b (the hub decides, `agent_hub.movedtarget`).
 The text of `github.merge`'s migration refusal (ADR-855), formerly the keeper's note, is `github.migration_note.merge_refusal`; it reads nothing.
 The keeper's migration notice to an idle or suspended session (the base took its migration number, or its migrations must be renumbered) has no counterpart yet: no hub code tells it, and a session learns of such a finding only from the status `agent/migrations` and the refusal of `github.merge` (open, ADR-1316 status of P9a).
 An older runner keeps its keeper; its rows in `runner.branch_keeper` of another outcome than `conflict` are replaced by a newer runner's conflict on the same tip.
@@ -4942,8 +4960,9 @@ Pipeline for every `request_operation`:
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
    (the task's pull requests, the workflow file on the head, the comparisons with the default branch, the dispatch;
-   ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes and the moved-target
-   check, `pull_requests` read; `ops.READ_CONTENTS`: the conflict watch (`github_pr_watch`) of a linked pull
+   ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes,
+   `pull_requests` read - the moved-target check reads nothing of GitHub on the runner since ADR-1316 P9b, the hub
+   runs it, `agent_hub.movedtarget`; `ops.READ_CONTENTS`: the conflict watch (`github_pr_watch`) of a linked pull
    request the hub's reader does not cover (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
    an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a

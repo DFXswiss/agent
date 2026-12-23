@@ -36,7 +36,7 @@ from agent_doubles.model.server import ModelDouble
 
 pytestmark = pytest.mark.live
 
-PINNED_VERSION = "2.1.330"
+PINNED_VERSION = "2.1.355"
 TOKEN = "double-test-key"  # dummy credential: the double only compares it
 FIXTURES = Path(__file__).resolve().with_name("fixtures")
 REPO = Path(__file__).resolve().parents[4]

@@ -19,6 +19,7 @@
 // `?show=…` to the sub-page of that situation, `?by=person` to every person (`/o/:org/people`; C6: a deep link keeps
 // opening its target). While the hub has the start page of net free on (ADR-1189) the route shows `NetFreeScreen.tsx`
 // instead (`routes.tsx`), the same Home without the composer; the sub-pages stay.
+import '../../../core/i18n/lazy/home';
 import { useId, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { FIRST_TILE, isTile, type Tile, tileList } from '../../../core/attention/tiles';

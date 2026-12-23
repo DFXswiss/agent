@@ -21,11 +21,15 @@ transaction (`counts`):
   (`runplace.store.ACCEPTED`), so the device's one start at a time is free while the workspace streams.
 - every CI check the hub placed on the device that has not ended (`hub.ci_placement`, `placed` or `running`, ML-20,
   `agent_hub.ciplace`).
+- every work VM the hub placed on the device whose VM it holds while its lease lives (`hub.work_placement` `accepted`
+  or `running`, ML-18, `agent_hub.workplace.store`), as a placed test run: until the target accepts it its ticket's
+  open grant counts it there, which the ticket gives back with `accepted` (`workplace.store.ACCEPTED`).
 
-Work VMs and the CI VMs a session starts itself start on the session's device (ADR-059 decision 11, a required
-affinity): they are part of their session's unit and never placed by the hub on their own, so they count through it.
-The one exception is a CI check the hub placed on another device with room (ML-20, spec 16 section 18.1a): it counts
-on its target through `hub.ci_placement` (above), not through its session.
+Work VMs and the CI VMs a session starts itself on the session's device (ADR-059 decision 11) are part of their
+session's unit and count through it. The exceptions are the starts the hub places on another device with room: a CI
+check (ML-20, spec 16 section 18.1a) counts on its target through `hub.ci_placement`, and a work VM placed while the
+switch `work_vm_anywhere` is on (ML-18) through its ticket's grant and then `hub.work_placement` (above), not through
+its session.
 
 **Reserved work and herding.** A placement and the write of its device happen in one transaction; `counts` takes the
 global audit lock first (`LOCK` is `agent_hub.audit.chain.AUDIT_LOCK`, `pg_advisory_xact_lock`), so a second placement
@@ -107,6 +111,8 @@ COUNTS = (
     " AND w.closed_at IS NULL AND w.expires_at > transaction_timestamp()"
     " UNION ALL SELECT p.target FROM hub.run_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
     " AND p.state IN ('accepted', 'running') AND p.expires_at > transaction_timestamp()"
+    " UNION ALL SELECT p.target FROM hub.work_placement p WHERE p.target = ANY(%(devices)s::uuid[])"
+    " AND p.state IN ('accepted', 'running') AND p.expires_at > transaction_timestamp()"
     " UNION ALL SELECT b.device_id FROM hub.central_build b WHERE b.device_id = ANY(%(devices)s::uuid[])"
     f" AND b.state IN ({_literals(BUILD_STATES)})"
     " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq)"
@@ -119,7 +125,8 @@ COUNTS = (
 """The work units of the devices that have any (module docstring), in one read of each table for all devices: the
 sessions through `session_device_occupying`, the builds through `central_build_device` (both partial indexes of
 migration `20261216220500_central_build_device`, only the rows that count) with the primary key for a newer row of a
-build, the handed runs through `ci_handover_target`, the placed CI checks through `ci_placement_target`. The volume
+build, the handed runs through `ci_handover_target`, the placed CI checks through `ci_placement_target`, the placed
+work VMs through `work_placement_target` (the live placements of a target). The volume
 test measured the earlier form of one subquery per device and table at 9.4 ms in a placement of 42 devices
 (`docs/platform/hub-call-inventory.md`, V7)."""
 

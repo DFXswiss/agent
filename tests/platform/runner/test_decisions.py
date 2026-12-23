@@ -36,8 +36,10 @@ def section(leaves: dict[str, object]) -> dict[str, Any]:
 
 def test_the_device_reads_exactly_the_leaves_the_hub_sends_and_the_contract_declares() -> None:
     """One list of leaves on both sides: the hub's stored leaves and the device's, plus the RAM and disk of `vm_size`
-    that the hub computes from the class; each declared in the device state's contract."""
-    assert set(decisions.LEAVES) == set(hub_decisions.LEAVES) | {"vm_size.memory_mib", "vm_size.disk_gib"}
+    that the hub computes from the class and the first program's default models it takes from its catalog
+    (decisions/CLI-355.md decision 9); each declared in the device state's contract."""
+    computed = {"vm_size.memory_mib", "vm_size.disk_gib", "default_models.opus", "default_models.sonnet"}
+    assert set(decisions.LEAVES) == set(hub_decisions.LEAVES) | computed
     assert set(decided.PLATFORM) == set(decisions.LEAVES)
     contract = json.loads((REPO_ROOT / "contracts/api/device-state.response.json").read_text(encoding="utf-8"))
     (active,) = [entry for entry in contract["oneOf"] if entry["properties"]["state"].get("const") == "active"]
@@ -61,6 +63,15 @@ def test_parse_keeps_the_leaves_of_their_form() -> None:
     assert found == {"idle.browser_s": 600}
     # a size is its cores with their RAM and disk, never one of them alone
     assert decisions.parse({"vm_size": {"cpus": 4, "memory_mib": 8192}}) == {}
+    # the first program's default models: both or none, each a model ID (decisions/CLI-355.md decision 9)
+    models = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"}
+    assert decisions.parse({"default_models": models}) == {
+        "default_models.opus": "claude-opus-5-5",
+        "default_models.sonnet": "claude-sonnet-5-5",
+    }
+    assert decisions.parse({"default_models": {"opus": "claude-opus-5-5"}}) == {}
+    assert decisions.parse({"default_models": {**models, "sonnet": "not a model id"}}) == {}
+    assert decisions.parse({"default_models": {**models, "opus": 5}}) == {}
 
 
 @pytest.mark.parametrize(

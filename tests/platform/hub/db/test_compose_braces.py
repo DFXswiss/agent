@@ -34,6 +34,8 @@ OTHER_BRACES = {
     "20261218133619_central_build_external": "'^sha256:[0-9a-f]{64}$'",
     "20261218173012_audit_read_wait": "`GET /v1/orgs/{org}/audit/verify`",
     "20261219082502_core_pull_intent_org_recorded": "`GET /v1/orgs/{org}/pr-intents`",
+    # the closed form of the reason of a placed test VM (#1776)
+    "20261219103000_run_placement": "'^[a-z][a-z0-9_]{0,63}$'",
     "20261219114809_github_app_installation": "`PUT /v1/github-identities/{id}/installation`",
     "20261219165955_deploy_mailbox": "`GET /v1/workgroups/{wg}/deploy-targets`",
     "20261219171500_merge_request_blockers": "'^[a-z][a-z0-9_]{0,39}(,[a-z][a-z0-9_]{0,39})*$'",
@@ -49,11 +51,24 @@ OTHER_BRACES = {
     "20261221135740_merge_operation": "'^[a-z0-9._-]{1,100}/[a-z0-9._-]{1,100}$'",
     "20261221172108_core_review_model": "'^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$'",
     "20261221213000_github_delivery_raw": "'^[A-Za-z0-9-]{1,64}$'",
+    # the device's report of a watched link named in a comment (#1968), which the old way read as the placeholder
+    # `repo, number`
+    "20261221213001_pr_watch_pull": "`pull {repo, number}`",
+    # the closed form of GitHub's node ID of a pull request (#1939)
+    "20261221230824_core_pull_node_id": "'^[A-Za-z0-9_=+/-]{1,128}$'",
+    # a route named in a comment of the follow-up job of a moved parent (#1957)
+    "20261222125420_task_follow": "`PUT /v1/tasks/{task}/fields`",
+    # the closed form of the ticket of a placed CI check (ML-20, #2098)
+    "20261222190103_ci_placement": "'^[0-9a-f]{32}$'",
+    # the session prefix of a pull request's title the responsible task is matched by (#2094)
+    "20261222190503_core_pull_responsible_task": "'^[0-9a-f]{8} - '",
     # the closed form of a launcher order's fault and the routes of the launcher in the check of the waiting audit rows
     # (ADR-2020, ML-03)
     "20261222201830_launcher_orders": "'/v1/device/launcher/orders/{id}/result'",
     # the same check widened again for the routes of a placed CI check (ML-20), keeping the launcher's routes
     "20261222210500_audit_wait_ci_placement": "'/v1/device/launcher/orders/{id}/result'",
+    # the quantifiers of the head a pull request's count of changed files was read for (#2149)
+    "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

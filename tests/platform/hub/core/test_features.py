@@ -78,11 +78,16 @@ ALL = frozenset(
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "github_delivery_ledger",
         "placement_free_figure",
         "coordinator_default",
         "vm_launcher",
         "placed_test_runs",
         "ci_check_anywhere",
+        "work_vm_anywhere",
+        "github_hook_kinds",
+        "github_write_echo",
+        "pr_outcomes_compare",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -178,13 +183,22 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "pulls_one_page",
         "e93_agent_db_authority",
         "pulls_age_filter",
+        "github_delivery_ledger",
         "placement_free_figure",
         "coordinator_default",
         "vm_launcher",
         "placed_test_runs",
         "ci_check_anywhere",
+        "work_vm_anywhere",
+        "github_hook_kinds",
+        "github_write_echo",
+        "pr_outcomes_compare",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
+    assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
+    assert features.PR_OUTCOMES_COMPARE not in features.KIND_FEATURES.values()
+    assert features.WORK_VM_ANYWHERE == "work_vm_anywhere"
+    assert features.WORK_VM_ANYWHERE not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
     assert features.PULLS_STALE_BY_PERSON not in features.KIND_FEATURES.values()
     assert features.VM_CLASSES == "vm_classes"
@@ -231,6 +245,12 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
     assert features.E93_AGENT_DB_AUTHORITY == "e93_agent_db_authority"
     assert features.E93_AGENT_DB_AUTHORITY not in features.KIND_FEATURES.values()
+    assert features.GITHUB_DELIVERY_LEDGER == "github_delivery_ledger"
+    assert features.GITHUB_DELIVERY_LEDGER not in features.KIND_FEATURES.values()
+    assert features.GITHUB_HOOK_KINDS == "github_hook_kinds"
+    assert features.GITHUB_HOOK_KINDS not in features.KIND_FEATURES.values()
+    assert features.GITHUB_WRITE_ECHO == "github_write_echo"
+    assert features.GITHUB_WRITE_ECHO not in features.KIND_FEATURES.values()
     assert (features.STEP_CONFIRMATION, features.STEP_CONFIRMATION in features.KIND_FEATURES.values()) == (
         "step_confirmation",
         False,
@@ -344,13 +364,16 @@ def test_switches_of_an_environment() -> None:
             " coordinator_check_triage, coordinator_default, coordinator_light_on_push, coordinator_review1_scope,"
             " coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
-            " fleet_device_hardware, head_read_installation, hub_pr_live, hub_pr_merge_handoff,"
+            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_write_echo,"
+            " head_read_installation, hub_pr_live,"
+            " hub_pr_merge_handoff,"
             " hub_pr_orchestration, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
-            " org_subscriptions, placed_test_runs, placement_free_figure, pull_supervision,"
+            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare, pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, referral, repo_overview, run_vm_lifetime,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, tests_in_run_vm,"
-            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_vm_one_core,"
+            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_vm_anywhere,"
+            " work_vm_one_core,"
             " work_vm_one_core_all, workspace_usage",
         ),
         (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
@@ -528,11 +551,16 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "pulls_one_page",
                 "e93_agent_db_authority",
                 "pulls_age_filter",
+                "github_delivery_ledger",
                 "placement_free_figure",
                 "coordinator_default",
                 "vm_launcher",
                 "placed_test_runs",
                 "ci_check_anywhere",
+                "work_vm_anywhere",
+                "github_hook_kinds",
+                "github_write_echo",
+                "pr_outcomes_compare",
             }
         ),
     )

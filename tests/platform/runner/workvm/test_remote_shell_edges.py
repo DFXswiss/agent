@@ -1,0 +1,375 @@
+"""The edges of the calls of a placed work VM (ML-18, `agent_runner.workvm.remote`; Review 1 pass 3 and Review 2 pass 1
+of #2142): every kind of the closed list, an input from a file, the time-out and the end of the attempts, an opener that
+fails, a call that raises in the target's shell, a cancelled input, the target's checks of a call, its forgetting of the
+kept answers, and records the source or the target cannot read.
+
+`test_remote_shell.py` holds the acceptance (the same work on one device and on two); this file reuses its VM and its
+stream stand-in (`SimVm`, `Hub`, `placed`) and adds a scripted target (`scripted`) for answers a real target never
+sends.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import time
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any, BinaryIO
+
+import pytest
+
+from agent_runner.workvm import browser_helper, jobs, remote
+from agent_runner.workvm.jobs import ShellResult
+from tests.platform.runner.workvm.test_remote_shell import JOBS, SimVm, placed, seal
+
+HELPER = jobs.HELPER
+
+
+class Recorder:
+    """A VM's shell that answers every call with its argv and the input it got, and never writes `out` (the target
+    then keeps the returned output itself); `raises` names the commands that raise instead."""
+
+    def __init__(self, raises: tuple[str, ...] = ()) -> None:
+        self.calls: list[tuple[tuple[str, ...], bytes | None]] = []
+        self.raises = raises
+
+    async def __call__(
+        self, argv: Any, *, stdin: bytes | Path | None, timeout: float, limit: int, out: Path | BinaryIO | None = None
+    ) -> ShellResult:
+        data = stdin.read_bytes() if isinstance(stdin, Path) else stdin
+        self.calls.append((tuple(argv), data))
+        if argv[3] in self.raises:
+            raise OSError("limactl went away")
+        return ShellResult(0, " ".join(argv[2:]).encode() + b"|" + (data or b"")[:16], False)
+
+
+class Pipe:
+    """One end of a scripted stream: whole messages each way, `ConnectionError` once it ended."""
+
+    def __init__(self, inbox: asyncio.Queue[bytes | str | None], outbox: asyncio.Queue[bytes | str | None]) -> None:
+        self.inbox, self.outbox = inbox, outbox
+
+    async def send(self, message: bytes | str) -> None:
+        await self.outbox.put(message)
+
+    async def recv(self) -> bytes | str:
+        message = await self.inbox.get()
+        if message is None:
+            raise ConnectionError("ended")
+        return message
+
+
+Answer = Callable[[str], list[bytes | str]]
+"""The scripted target's records for the call it was sent (by its ID)."""
+
+
+def scripted(answer: Answer) -> tuple[remote.Opener, list[int]]:
+    """An opener of streams to a scripted target: on each stream it reads the source's first record and sends what
+    `answer` gives for its call, then nothing more. The list counts the streams opened."""
+    opened = [0]
+
+    @contextlib.asynccontextmanager
+    async def opener() -> AsyncIterator[remote.Link]:
+        opened[0] += 1
+        to_target: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+        to_source: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+
+        async def target() -> None:
+            message = await to_target.get()
+            assert isinstance(message, bytes)
+            call = message[:16].hex()
+            for reply in answer(call):
+                await to_source.put(reply)
+
+        task = asyncio.ensure_future(target())
+        try:
+            yield Pipe(to_source, to_target)
+        finally:
+            task.cancel()
+            to_source.put_nowait(None)
+
+    return opener, opened
+
+
+def argv_of(kind: str) -> list[str]:
+    return {
+        "memory": ["sudo", "-n", HELPER, "memory", JOBS[0]],
+        "crypt": ["sudo", "-n", HELPER, "crypt", "3"],
+        "packfile": ["sudo", "-n", HELPER, "packfile", "/workspace/out", "result.json"],
+        "browser.call": ["sudo", "-n", browser_helper.HELPER, "call"],
+        "browser.selftest": ["sudo", "-n", browser_helper.HELPER, "selftest"],
+    }[kind]
+
+
+def test_every_kind_of_the_list_reaches_the_vm_and_answers_alike(tmp_path: Path) -> None:
+    """The kinds `memory`, `crypt`, `packfile`, `browser.call` (with an input) and `browser.selftest` run in the VM once
+    each and answer what the VM's own shell answers; the VM writes no output file, so the target keeps the output the
+    shell returned (`RemoteServer._run`)."""
+
+    async def scene() -> None:
+        own, vm = Recorder(), Recorder()
+        shell, _hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        for kind in ("memory", "crypt", "packfile", "browser.call", "browser.selftest"):
+            stdin = b'{"tool": "navigate"}' if kind == "browser.call" else None
+            expected = await own(argv_of(kind), stdin=stdin, timeout=5.0, limit=4096)
+            assert remote.classify(argv_of(kind)) == kind
+            assert await shell(argv_of(kind), stdin=stdin, timeout=5.0, limit=4096) == expected, kind
+        assert vm.calls == own.calls
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+def test_an_input_from_a_file_arrives_whole(tmp_path: Path) -> None:
+    """An input given as a file (`_chunks`): several records of `CHUNK` and a short last one, and an empty file as one
+    empty record; the VM gets each input byte for byte."""
+    big = tmp_path / "big.in"
+    big.write_bytes(bytes(range(256)) * ((2 * remote.CHUNK) // 256 + 3))
+    empty = tmp_path / "empty.in"
+    empty.write_bytes(b"")
+
+    async def scene() -> None:
+        vm = Recorder()
+        shell, _hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        for path in (big, empty):
+            result = await shell(argv_of("browser.call"), stdin=path, timeout=5.0, limit=64)
+            assert result.returncode == 0
+        assert [data for _argv, data in vm.calls] == [big.read_bytes(), b""]
+        await shell.close()
+
+    asyncio.run(scene())
+
+
+def test_a_call_without_an_answer_times_out_after_its_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A target that never answers: each attempt waits the call's time-out and `MARGIN`, drops its stream and opens a
+    new one; after `ATTEMPTS` the call raises `TimeoutError`."""
+    monkeypatch.setattr(remote, "MARGIN", 0.05)
+    opener, opened = scripted(lambda _call: [])
+
+    async def scene() -> None:
+        shell = remote.RemoteShell(opener, seal())
+        with pytest.raises(TimeoutError):
+            await shell(jobs.version_argv(), stdin=None, timeout=0.05, limit=64)
+        await shell.close()
+
+    asyncio.run(scene())
+    assert opened[0] == remote.ATTEMPTS
+
+
+def test_an_unreadable_answer_ends_the_attempts_with_a_broken_stream() -> None:
+    """A `call.close` without a whole number as its code, a record that is no bytes, and a record sealed with another
+    key each count the stream as broken: every attempt opens a new stream, and after `ATTEMPTS` the call raises
+    `LinkBroken`."""
+    keys = seal()
+    other = seal()
+    answers: dict[str, Answer] = {
+        "close without a code": lambda call: [
+            remote.sealed(keys, "target", 0, remote.CLOSE, {"call": call, "returncode": "0", "truncated": False})
+        ],
+        "a text message": lambda _call: ["not a record"],
+        "another key": lambda call: [
+            remote.sealed(other, "target", 0, remote.CLOSE, {"call": call, "returncode": 0, "truncated": False})
+        ],
+    }
+
+    async def one(answer: Answer) -> int:
+        opener, opened = scripted(answer)
+        shell = remote.RemoteShell(opener, keys)
+        with pytest.raises(remote.LinkBroken):
+            await shell(jobs.version_argv(), stdin=None, timeout=5.0, limit=64)
+        await shell.close()
+        return opened[0]
+
+    for name, answer in answers.items():
+        assert asyncio.run(one(answer)) == remote.ATTEMPTS, name
+
+
+def test_a_refusal_of_the_target_reaches_the_caller_as_the_refused_code() -> None:
+    """A `call refused` record (`call_refused`, number 0) is answered as the source's own refusal: exit `refused`, no
+    output, one stream."""
+    keys = seal()
+    opener, opened = scripted(
+        lambda call: [remote.sealed(keys, "target", 0, remote.REFUSED, {"call": call, "error": "call_refused"})]
+    )
+
+    async def scene() -> ShellResult:
+        shell = remote.RemoteShell(opener, keys, refused=125)
+        try:
+            return await shell(jobs.version_argv(), stdin=None, timeout=5.0, limit=64)
+        finally:
+            await shell.close()
+
+    assert asyncio.run(scene()) == ShellResult(125, b"", False)
+    assert opened[0] == 1
+
+
+def test_an_opener_that_fails_drops_no_stream_of_another_call(tmp_path: Path) -> None:
+    """Two calls at once; the opener of the first fails (the device socket was down for a moment) while the second
+    opens a stream after it: the failed attempt drops nothing - the second call's stream stays and the second call is
+    not repeated -, and the first call's next attempt goes over that stream. Two opens, one stream, each call once."""
+    vm = SimVm(tmp_path / "vm")
+    shell, hub = placed(vm, tmp_path)
+    opens = [0]
+
+    @contextlib.asynccontextmanager
+    async def flaky() -> AsyncIterator[remote.Link]:
+        opens[0] += 1
+        if opens[0] == 1:
+            # the first open takes a moment and fails: the second call waits for the lock meanwhile and opens the
+            # stream before the failed attempt is handled, so dropping "the current stream" would end that one
+            await asyncio.sleep(0.05)
+            raise ConnectionError("device socket down")
+        async with hub.opener() as link:
+            yield link
+
+    shell.opener = flaky
+
+    async def scene() -> list[ShellResult]:
+        try:
+            return list(
+                await asyncio.gather(
+                    shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64),
+                    shell(jobs.list_argv(), stdin=None, timeout=10.0, limit=jobs.LIST_LIMIT),
+                )
+            )
+        finally:
+            await shell.close()
+
+    version, listed = asyncio.run(scene())
+    assert jobs.helper_version(version) == 7
+    assert jobs.parse_list(listed) == []
+    assert opens[0] == 2
+    assert hub.streams == 1
+    assert sorted(call[3] for call in vm.calls) == ["list", "version"]
+
+
+def test_a_call_that_raises_in_the_target_fails_at_once(tmp_path: Path) -> None:
+    """The target's shell raises: the source raises `CallFailed` at once (no wait for the call's time-out and
+    `MARGIN`, no `call_expired`), the VM saw the call once, and a repetition of the same call ID on a new stream gets
+    the same `call_failed` from the kept failure, not a second run."""
+    vm = Recorder(raises=("crypt",))
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        begun = time.monotonic()
+        with pytest.raises(remote.CallFailed, match="OSError"):
+            await shell(argv_of("crypt"), stdin=None, timeout=60.0, limit=64)
+        assert time.monotonic() - begun < 5.0
+        assert hub.streams == 1
+        keys = hub.server.seal
+        call = next(iter(hub.server.kept))
+        header = {"call": call, "kind": "crypt", "argv": argv_of("crypt"), "timeout": 5.0, "limit": 64, "input": False}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
+            message = await link.recv()
+            assert isinstance(message, bytes)
+            kind, answer, _body, number = remote.opened(keys, "target", message)
+        assert (kind, answer["error"], answer["detail"], number) == (remote.REFUSED, "call_failed", "OSError", 0)
+        await shell.close()
+
+    asyncio.run(scene())
+    assert len(vm.calls) == 1
+
+
+def test_an_input_cut_off_leaves_no_scratch_file(tmp_path: Path) -> None:
+    """The stream ends while a call's input comes: the call never runs, and its partial input and scratch directory are
+    removed (`_collect`)."""
+    vm = Recorder()
+    scratch = tmp_path / "kept"
+
+    async def scene() -> None:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        keys = hub.server.seal
+        call = "4" * 32
+        argv = argv_of("browser.call")
+        header = {"call": call, "kind": "browser.call", "argv": argv, "timeout": 5.0, "limit": 64, "input": True}
+        async with hub.opener() as link:
+            await link.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
+            await link.send(remote.sealed(keys, "source", 1, remote.DATA, {"call": call, "more": True}, body=b"x" * 99))
+            for _ in range(50):
+                await asyncio.sleep(0.01)
+                if any(scratch.rglob("in")):
+                    break
+            assert any(scratch.rglob("in")), "the partial input was being written"
+        await asyncio.sleep(0.05)
+        await shell.close()
+
+    asyncio.run(scene())
+    assert vm.calls == []
+    assert list(scratch.rglob("*")) == []
+
+
+def test_the_target_checks_every_call_before_the_vm(tmp_path: Path) -> None:
+    """`RemoteServer._checked`: an argv that is no list of texts, a kind that is not the argv's, a time-out of zero,
+    above `TIMEOUT_MAX` or a boolean, a limit below zero, above `LIMIT_MAX` or no whole number, and an input flag that
+    is no boolean are each refused `call_refused`; the VM sees none of them."""
+    vm = Recorder()
+    good = {"kind": "version", "argv": jobs.version_argv(), "timeout": 5.0, "limit": 64, "input": False}
+    bad: list[dict[str, Any]] = [
+        {**good, "argv": "sudo -n helper version"},
+        {**good, "argv": [*jobs.version_argv()[:3], 7]},
+        {**good, "kind": "list"},
+        {**good, "timeout": 0},
+        {**good, "timeout": remote.TIMEOUT_MAX + 1},
+        {**good, "timeout": True},
+        {**good, "limit": -1},
+        {**good, "limit": remote.LIMIT_MAX + 1},
+        {**good, "limit": 64.0},
+        {**good, "input": "no"},
+    ]
+
+    async def scene() -> list[str]:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        keys = hub.server.seal
+        errors: list[str] = []
+        for index, header in enumerate(bad):
+            call = f"{index + 1:032x}"
+            async with hub.opener() as link:
+                await link.send(remote.sealed(keys, "source", 0, remote.OPEN, {**header, "call": call}))
+                message = await link.recv()
+                assert isinstance(message, bytes)
+                kind, answer, _body, number = remote.opened(keys, "target", message)
+                assert (kind, number) == (remote.REFUSED, 0)
+                errors.append(str(answer["error"]))
+        await shell.close()
+        return errors
+
+    assert asyncio.run(scene()) == ["call_refused"] * len(bad)
+    assert vm.calls == []
+
+
+def test_the_target_ends_a_stream_on_a_message_that_is_no_record(tmp_path: Path) -> None:
+    """A text message instead of a record ends the target's stream at once (`RemoteServer.serve`), and nothing runs."""
+    vm = Recorder()
+    server = remote.RemoteServer(vm, seal(), scratch=tmp_path)
+    inbox: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+    outbox: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+
+    async def scene() -> None:
+        await inbox.put("not a record")
+        await asyncio.wait_for(server.serve(Pipe(inbox, outbox)), 5.0)
+
+    asyncio.run(scene())
+    assert vm.calls == []
+    assert outbox.empty()
+
+
+def test_forget_removes_every_kept_answer(tmp_path: Path) -> None:
+    """The placement ended (`RemoteServer.forget`): every kept output file and its scratch directory go, and no answer
+    is kept any more."""
+    vm = Recorder()
+
+    async def scene() -> remote.RemoteServer:
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        for kind in ("memory", "crypt", "browser.selftest"):
+            await shell(argv_of(kind), stdin=None, timeout=5.0, limit=64)
+        await shell.close()
+        return hub.server
+
+    server = asyncio.run(scene())
+    assert len(server.kept) == 3
+    assert len(list((tmp_path / "kept").rglob("out"))) == 3
+    server.forget()
+    assert server.kept == {}
+    assert list((tmp_path / "kept").rglob("*")) == []
