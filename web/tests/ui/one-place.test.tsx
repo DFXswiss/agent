@@ -40,6 +40,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the watchers of a task (work management, WM-17), below its task page: "Show all {n} watchers"',
   '/o/:org/t/:task/worklogs':
     'the full list of the work logs of a task (work management, WM-17), below its task page: "Show all work logs"',
+  '/o/:org/t/:task/todos':
+    'the full to-do list of a task (switch task_todos, pull-request-records.md), below its task page: "Show all {n}"',
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
@@ -202,6 +204,14 @@ const ROWS: Readonly<Record<string, string>> = {
 
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
+  // the to-do list of a task (switch task_todos, pull-request-records.md "The to-do list of a task")
+  TodoList: {
+    modules: ['src/ui/records/PullRecords.tsx', 'src/ui/records/TaskTodos.tsx'],
+    reason:
+      'the compact to-do list of one task: canonical on the task page (the card "To-dos" of the tab "Details"), and ' +
+      'on the page of a pull request the same list of each task that links it, presented with the to-dos that pull ' +
+      'request left marked; both show the first ten and lead to the one full list, the sub-page /o/:org/t/:task/todos',
+  },
   TaskTable: {
     modules: [
       'src/ui/screens/home/HomeCards.tsx',
@@ -621,6 +631,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
   ],
+  // the full to-do list of a task: "Show all" of the compact list, on the task page and on the page of a pull request
+  '/o/:org/t/:task/todos': ['src/ui/records/TodoList.tsx'],
   // the pull requests of a workgroup, a secondary page of that entry: from its landing page, and from the deep link of
   // one pull request to the list of its workgroup
   '/o/:org/w/:wg/pulls': [
@@ -810,6 +822,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/worklogs': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
+  },
+  // every to-do of a task, page by page (switch task_todos): the card "To-dos" and the page of a pull request show ten
+  '/o/:org/t/:task/todos': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/todos/TodosScreen.tsx',
   },
   // every topic of the organization by name (WM-18): the landing page and the sidebar show the first ones
   '/o/:org/topics/all': {

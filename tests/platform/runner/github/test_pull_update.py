@@ -87,7 +87,7 @@ def test_with_the_hubs_page_address_the_text_sent_has_it_first_and_nothing_more_
 ) -> None:
     """PR-2279 with ADR-2032 pull request B: the line is put first in the text the session sent - no read of the current
     text, no request more than without it, the PATCH answers the result; an update that sends no text leaves it as it
-    is (a job of the hub that restores a missing line follows as its own pull request)."""
+    is (the hub's job `pulls.page_link` of #2319 restores a missing line)."""
     checked = {"pull_page": PAGE_PREFIX}
 
     async def body(env: Env) -> None:

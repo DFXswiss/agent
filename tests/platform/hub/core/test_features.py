@@ -99,6 +99,7 @@ ALL = frozenset(
         "records_decide",
         "work_through",
         "github_mirror_checks_model",
+        "guest_hub_link",
         "org_kas",
     }
 )
@@ -216,6 +217,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "records_decide",
         "work_through",
         "github_mirror_checks_model",
+        "guest_hub_link",
         "org_kas",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -223,6 +225,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.HUB_PULL_FACTS not in features.KIND_FEATURES.values()
     assert features.WORK_THROUGH == "work_through"
     assert features.WORK_THROUGH not in features.KIND_FEATURES.values()
+    assert features.GUEST_HUB_LINK == "guest_hub_link"
+    assert features.GUEST_HUB_LINK not in features.KIND_FEATURES.values()
     assert features.ORG_KAS == "org_kas"
     assert features.ORG_KAS not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
@@ -429,7 +433,7 @@ def test_switches_of_an_environment() -> None:
             " finding_classes,"
             " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror,"
             " github_mirror_checks_model, github_write_echo,"
-            " head_read_installation, hub_pr_live,"
+            " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
@@ -641,6 +645,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "records_decide",
                 "work_through",
                 "github_mirror_checks_model",
+                "guest_hub_link",
                 "org_kas",
             }
         ),

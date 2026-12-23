@@ -73,7 +73,8 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
 - A later change of the text keeps the line: the same component puts it first whatever the session sent.
 - A pull request a person opened on GitHub directly gets the line by a job the hub starts when the `opened` delivery arrives.
 - A change of the text on GitHub itself gets the line back by a job the hub starts when the `edited` delivery arrives; it writes only when the line is not first.
-- That job must not lose a crossing update: when an update of a session or a person whose text already carries the line crosses the job's own write, the newer text stays on GitHub, never the job's older one.
+- That job reads the current text right before it writes and writes exactly that text with the line first.
+  An edit of a person that reaches GitHub between that read and that write is overwritten; this gap is accepted, and GitHub keeps the earlier text in the edit history of the description.
 - The rule for pull request texts ([pull request text sections](adr/702-pull-request-text-sections.md), `CONTRIBUTING.md` "Pull request text") is amended: the line stands before the summary and counts for no limit.
   Both copies of the rule, the device's and the hub's, change together, and their parity test covers the line.
 - The cost is one more write per created pull request; the measured hour had 14 creations.
@@ -85,6 +86,16 @@ How the line is built (pull request #2279, behind the switch `pull_page_link`):
 - A creation of the session found again after a lost answer gets the line; a pull request somebody else opened is left as it is.
 - A change through the platform that sends no text leaves the text as it is.
 - What this step leaves without the line gets it from the hub's job of the next step (section "Order of the work").
+
+How the hub's job works (pull request #2319, `agent_hub.pulls.page_link`, behind the same switch):
+
+- An `opened` or `edited` delivery the relay hands to the pull reader notes the pull request in memory, bounded; the job waits a few seconds after noting it so that a newer delivery of the same pull request replaces the older one.
+- When the delivery's text has the line first, nothing is read or written.
+- Otherwise the job reads the pull request's current text from GitHub right before it writes; when the line is first, nothing is written, else it writes exactly that read text with the line first, once.
+  Both requests go through the hub's coordination writer, DFX Agent's App with the operation `pull.text`, which writes nothing but the text, outside every request of the Agent API.
+- A request without a usable answer, or one GitHub's rate limit answered, is tried again later with a fresh read, a bounded number of times.
+- After a start of the hub, a switch-on or a note left out for its bound, the job reads the stored deliveries again in bounded pages.
+- The one gap: an edit of a person between the job's read and its write is overwritten by the write; it is accepted, and GitHub keeps the earlier text in the edit history of the description.
 
 ### What a record is
 
@@ -303,6 +314,14 @@ The details this concept left open, decided in its sense when the list was built
 - Each of these reads the kept count of the task row, never the rows of the list.
 - No migration: the tables, the kept count and their checks exist.
 - The to-dos a pull request left are listed in the agent tool without their texts, since they belong to tasks of several workgroups; the list of a task opens them.
+- A to-do is done only by a pull request of its own task at the head the hub knows: the row of `hub.core_pull` names the task as its responsible task (kept from `hub.core_pull_task`), and the head is that row's `head_sha`.
+  Another pull request is not found (`pull`); another head is refused (`head`: a conflict for a person, `params_invalid` for a session), also a newer head the hub has not read yet, until it has read the push.
+- A person's add, done and drop take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
+- A repetition reads the list only while the switch is on, refuses a clear field its type cannot have (`params_invalid`, `/task_todo`), and carries the first registration's field unchanged.
+  Its digest is kept in the detail of the operation's audit row `operation.accepted` (`task_todo`), the place where the hub already keeps what a repetition is checked against, so no table is added; another field is `id_conflict`.
+  The work runs before that audit row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
+  The same field answers the to-do as it stands now when its work was done (also when the to-do was opened again since), else the refusal the facts give now; when they hold now, the work was refused for facts that changed since, and the answer is `params_invalid` with `first_refused`: the to-do stays open, and a new operation does it.
+- The list of a task and its writes are for members of the organization: support under a workgroup release finds no list (not found), and the read leaves no first access.
 
 ### What a review does with the list
 
@@ -419,6 +438,29 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Then the earlier heads, folded, newest first, a page at a time.
 - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
 
+What the web client decides for the page and for the list of a task (behind `pull_records` and `task_todos`, [web specification](spec/06-web.md) sections 5.2b and 5.6b); the shapes of the answers are those of the routes' contracts:
+
+- The summary of a review record is opened from the sealed parameters of the `review.verdict` that gave it: the browser reads the `operation.params` events of the reviewing session from the workgroup's events and takes the one whose body names the record's repository, number, head and run.
+  The record names no operation, so an accepted verdict cannot be told from a refused one of the same session, head and run.
+  So the page reads the session's events to their start, whatever the store already holds, and opens the text only when they hold exactly one candidate; a walk that hit its bound or failed opens none.
+  An `operation_id` of the verdict in the record's answer would close this; the contract of the records does not carry it yet.
+- A finding is shown by its position, class, harm and to-do, because the sealed parameters hold no words of a finding.
+- The text of a to-do is read as "How the to-do list is built" names it: a person's to-do the event `task.todo` of the task's workgroup whose `ref` is the to-do, a session's the `operation.params` of its `task.todo_add`.
+  Only the writer that created the to-do counts: the author of the `task.todo` is the to-do's `created_by`, the `task.todo_add` is one of the to-do's session; of that writer's events the earliest counts, and when they carry different words the to-do has no text.
+  A session's to-do is named by the operation ID of its `task.todo_add`, so the event found is its text; a person's to-do names no event, so its text opens only after the walk read the task's events to their start.
+- A person who adds one in the web client seals the text, stores it through the event routes and then adds the to-do under the same ID.
+- The list shows the hub's count of open to-dos of the task, never a count of the rows it loaded.
+- The task's list is the canonical view: its card shows the first ten, and its full list is the sub-page `/o/:org/t/:task/todos`; the page of a pull request shows the same compact list of each linked task with the to-dos that pull request left marked.
+- A page read that a write ended during is read again before it is applied, so neither the count nor an added to-do is lost.
+- The stored decision is offered anew when its verdict, blockers or time of assessment change, also without a new head or record.
+- A text read walks back at most three pages of the workgroup's events and stops early only once every wanted text has an authoritative reference and is held; a text not found says that it cannot be opened here, and a record's text not found is not looked for again during the sign-in.
+  The browser's event store is bounded and evicts its oldest events first, so the walk keeps every event of its pages as it was read and decides from those; an event evicted before the walk took it leaves the walk incomplete, and nothing is opened that needs it.
+  An event the browser could not open (its key not held yet, or not verifiable) whose clear header matches a candidate - for a review record an `operation.params` of its session and task, for a person's to-do a `task.todo` of its task, to-do and creator - makes that text uncertain: it stays unopened and is looked for again, because the event may open later.
+  A session's to-do keeps its operation reference and opens with the event that operation names.
+- The stored decision is shown only while its `on_head` is true.
+- The page marks the to-dos a pull request left by their pull request of origin, so it needs no read of `…/pulls/{owner}/{name}/{number}/todos`.
+- The earlier heads show the records by their clear facts and hold at most 200 records; older ones stay at the hub.
+
 ## Shapes
 
 The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); no route and no operation uses them yet.
@@ -462,9 +504,10 @@ Each step is complete in itself and behind its own switch.
   The comment command keeps working until then.
   The link line comes in two steps.
   First the runner's write and the rule for pull request texts (pull request #2279).
-  Then the hub's job for pull requests opened or edited on GitHub, as its own pull request of the same task after #2279 is merged; its code waits on the branch `pull-page-link-job`.
-  That pull request carries the fix its review named: when a noted delivery is not the job's own echo and its text differs from the text the job wrote, the job writes that text with the line first (`put_first`) once.
-  Its test is "crossing text already carries the line": a crossing update whose text already carries the line is not lost.
+  Then the hub's job for pull requests opened or edited on GitHub (pull request #2319, `agent_hub.pulls.page_link`), which follows in this step after #2279 was merged.
+  It reads the current text right before it writes and writes exactly that text with the line first (`put_first`) once; a request without a decision is tried again with a fresh read, a bounded number of times.
+  Its one gap is accepted: an edit of a person between the read and the write is overwritten, and GitHub keeps the earlier text in the edit history of the description.
+  Its figures at production's volume are open ([F-PR2319](hub-call-inventory/F-PR2319.md)), and the switch `pull_page_link` stays off until they are recorded.
 - The other kinds of record follow the review, one kind at a time.
 - All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.

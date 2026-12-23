@@ -162,9 +162,9 @@ PULL_PAGE_LINK = "pull_page_link"
 """The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`
 "The link at the top of the pull request text"): on, the registration of a `github.create_pull_request` or of a
 `github.update_pull_request` that changes the text answers the address without its number for a coordinated repository
-(`agent_hub.operations.pullpage`), which the device puts first in the text it writes; a job of the hub for a text
-opened or edited on GitHub itself follows as its own pull request. Off, the registration answers nothing of it. No route
-is behind it."""
+(`agent_hub.operations.pullpage`), which the device puts first in the text it writes; the hub's job `pulls.page_link`
+puts it first in a text opened or edited on GitHub itself (PR-2319, `agent_hub.pulls.page_link`). Off, the registration
+answers nothing of it, and the job notes and writes nothing. No route is behind it."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
@@ -457,6 +457,18 @@ it on. The continuation of an early stop of a main session (`agent_hub.earlystop
 `earlystop.decide` and the notice kind `early_stop` (`agent_hub.notices.early_stop`). Off, the device state names
 `question_rule` null and leaves out `early_stop_rule_version`, the route does not exist (`404`), the job reads and
 writes nothing and no notice of the kind is listed: every question is passed and every turn end left as before."""
+GUEST_HUB_LINK = "guest_hub_link"
+"""The guest of a work VM speaks to the hub itself (ML-06 of docs/platform/runner-host-inventory.md, first part;
+ADR-2020 D-2020-7 and D-2020-9, contracts/changes/ML-06.md, `agent_hub.guestlink`): the routes
+`POST /v1/device/guest-links` (a device asks for a link of a work VM it started and gets a single-use enrollment code,
+valid for minutes), `GET /v1/device/guest-links` (the state of the device's recent links),
+`POST /v1/device/guest-links/end` (the device deleted the VM: its links end), `POST /v1/guest/enroll` (the VM signs in
+once with the code and its own new key) and `POST /v1/guest/health` (the VM's signed health report).
+A device that reads a link `live` takes it as the VM's answer instead of asking the VM through `limactl shell`, between
+its own asks as far apart as the hub's `own_ask_max_s` of the same answer allows. The device state names `guest_links`
+true to a platform device while the switch is on
+(`agent_hub.guestlink.device_state`), and a runner calls the routes only then. Off, none of the routes exists and the
+section is absent: a device calls none of them and asks every work VM itself as before; the table stays."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -524,6 +536,7 @@ FEATURES = (
     RECORDS_DECIDE,
     WORK_THROUGH,
     GITHUB_MIRROR_CHECKS_MODEL,
+    GUEST_HUB_LINK,
     ORG_KAS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
