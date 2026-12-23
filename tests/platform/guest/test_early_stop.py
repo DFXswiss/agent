@@ -13,6 +13,7 @@ import json
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -125,6 +126,11 @@ def cause(text: str) -> str | None:
         ("Remaining steps: update the docs and rerun the checks.", "open"),
         ("Noch offen: die Dokumentation.", "open"),
         ("Offene Punkte: die Doku und der Timing-Test.", "open"),
+        # Review 1 at 60c43da: beside a finished statement of the same words, the cause stays
+        ("Fixed two findings; the remaining steps are still open.", "open"),
+        ("Addressed the open points, but the timing test is still open.", "open"),
+        ("Ich werde die Doku noch anpassen.", "announced"),
+        ("As soon as the checks are green, I will merge develop.", "announced"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -193,6 +199,26 @@ def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
         "The pull request is not yet merged; the merge is the owner's.",
         "I won't wait for develop.",
         "If you want, I can also update the docs.",
+        # Review 1 at 60c43da: a negation in German word order, what the session can say after something, and open
+        # work named as finished
+        "Ich werde nicht auf develop warten.",
+        "Ich werde nichts weiter ändern.",
+        "Wir werden nichts mehr ändern.",
+        "I am not going to wait for develop.",
+        "We won't wait for develop.",
+        "We will not change the API.",
+        "After reading the logs, I can confirm the fix works.",
+        "When I compare both runs, I can see no difference.",
+        "Once it is merged, I can't change it any more.",
+        "Sobald es gemergt ist, kann ich es nicht mehr ändern.",
+        "Addressed the remaining points of Review 1.",
+        "I fixed the remaining items from the review.",
+        "The remaining steps are done.",
+        "Removed the obsolete TODO in the parser.",
+        "Die verbleibenden Punkte sind behoben.",
+        "Alle offenen Punkte behoben.",
+        "TODO entfernt.",
+        "Die offenen Punkte sind erledigt.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:
@@ -251,7 +277,26 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Implementiere es noch nicht, erstelle zuerst einen Plan.", True),
         ("Setze es noch nicht um.", True),
         ("Just answer: why does the build fail?", True),
-        ("Can you fix the login bug?", True),
+        # Review 1 at 60c43da: `only` is strict - any clause that asks for work makes the instruction one of work, a
+        # stop counts only where it ends its clause, a restriction that names a part is none
+        ("Can you fix the login bug?", False),
+        ("Stop waiting for develop and finish the pull request.", False),
+        ("No changes needed to the docs; implement the route.", False),
+        ("Write a plan, then start with part one.", False),
+        ("Make a plan, then implement it.", False),
+        ("Stop. Then fix the failing test.", False),
+        ("Fix the failing test, then stop.", False),
+        ("Do not change anything until I approve; then implement the route.", False),
+        ("Kannst du den Fehler beheben?", False),
+        ("Erstelle einen Plan und beginne dann mit Teil eins.", False),
+        ("Mach einen Plan, dann leg los.", False),
+        ("Stop here.", True),
+        ("Stopp jetzt.", True),
+        ("No changes needed.", True),
+        ("No code changes; just explain why the build fails.", True),
+        ("Why does the build fail?", True),
+        ("Kannst du mir den Fehler erklären?", True),
+        ("Ändere nichts und erkläre mir den Fehler.", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
@@ -431,6 +476,25 @@ def test_a_failing_check_never_holds_up_the_end_of_the_turn_or_the_prompt(
     put(context, "working")
     assert ended(context, QUESTION) == {"state": "idle"}
     assert "early-stop check failed" in capsys.readouterr().err
+
+
+def test_a_failing_read_of_the_sessions_meta_never_holds_up_the_prompt(
+    context: ControlContext,
+    manager: sessions.SessionManager,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`control_routes.prompts._note`: the session manager fails while the accepted prompt's scope is read - the prompt
+    is accepted all the same, the failure is written to the error output, and the session has no scope."""
+    write_rules(manager, 0, hub_rule.RULE)
+
+    def broken(_context: object) -> None:
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(prompts, "sessions", SimpleNamespace(manager=broken))
+    prompted(context, "Fix it.")  # asserts that the prompt is accepted
+    assert "agent-guest-control: early-stop scope failed" in capsys.readouterr().err
+    assert early_stop.scope_of(context, SESSION_ID) is None
 
 
 def test_the_stop_hook_passes_the_final_text_to_the_check(

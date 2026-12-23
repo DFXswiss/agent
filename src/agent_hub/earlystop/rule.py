@@ -17,18 +17,31 @@ expression. The guest's algorithm (`agent_guest.early_stop`) names what each one
 - `handed`: a line that hands a point to a person in the form of `HANDED_LINE`, or names other work worth doing that the
   task does not ask for in the form of `OTHER_LINE`, taken out of the text before it is read: such a point is reported
   as the rules ask, never an early stop;
-- `negated`: a negation bound to open work or a next step ("nothing is open", "no remaining steps", "I will not"), taken
-  out of a sentence before it is read;
+- `negated`: a negation bound to open work or a next step ("nothing is open", "no remaining steps", "I will not"), open
+  work named as finished, a status line whose value is none and a closing courtesy, taken out of a sentence before it
+  is read;
 - `question`, `announced`, `open`: the three causes - a question to the reader in the closing sentences, an announced
   next step of the session itself, and work the text names as still open;
 - `platform`: the sender line of a prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`), matched
   against the sender line the guest holds for an accepted prompt: such a prompt is no instruction of a person;
-- `only`: an instruction of a person that asks only for an answer, a plan or a stop (casefolded, white space collapsed):
-  the turns that follow it are never continued.
+- `only`: an instruction of a person that asks only for an answer, a plan or a stop (casefolded, white space collapsed),
+  and has no clause that asks for work: the turns that follow it are never continued.
 
 Beside the patterns the rule names how much of a final text is read (`CLOSING_SENTENCES`, `QUESTION_SENTENCES`): every
 policy value of the check is the hub's, and the guest holds only physical bounds (the characters and sentences it reads
 at most, `agent_guest.early_stop`), as the moved-target check's guest does (`agent_guest.moved_target.TEXT_MAX`).
+
+Which way the detection leans. The rule reads phrases, not meaning, so it errs; the two errors are not equal:
+
+- `only` is strict. Reading an instruction of work as answer-only silently switches the check off for that
+  instruction, which is the standstill the owner's order removes, while reading an answer-only instruction as work
+  costs at most two audited continuations (one after a turn that did nothing). So an instruction counts as
+  answer-only only when it is that as a whole: no clause of it asks for work (`_WORK_CLAUSE`), whatever else it says;
+  when unsure, it is work.
+- The three causes keep their precision and do not chase every phrasing: a cause is named only for the classes of
+  phrases listed with `question`, `announced` and `open`, a finished statement of the same words is taken out first
+  (`negated`), and any other wording is no early stop. A missed early stop leaves the session as before the rule; a
+  wrong one costs at most the bound's continuations.
 
 A change of any pattern or number raises `VERSION`, so every report names the rule it was matched with. How the patterns
 combine
@@ -68,6 +81,16 @@ _NEGATED = re.compile(
     r"(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\s+)?(?:still\s+|left\s+|mehr\s+|noch\s+)?"
     r"(?:open|outstanding|pending|left|remaining|unfinished|to\s+do|offen|übrig|aus)\b"
     r"|\b(?:i|we)\s+(?:will|shall)\s+not\b|\b(?:i|we)\s+won't\b|\bwerde\s+ich\s+nicht\b|\bwerden\s+wir\s+nicht\b"
+    r"|\b(?:ich\s+werde|wir\s+werden)\s+(?:nicht|nichts|kein\w*)\b|\b(?:i\s+am|i'm|we\s+are|we're)\s+not\s+going\s+to\b"
+    r"|\b(?:fixed|addressed|resolved|handled|finished|completed|closed|removed|implemented|done\s+with)\s+"
+    r"(?:\w+\s+){0,3}?(?:remaining|open|outstanding)\s+(?:\w+\s+){0,1}?"
+    r"(?:work|steps?|points?|items?|tasks?|todos?|findings?|issues?|comments?)\b"
+    r"|\b(?:remaining|open|outstanding)\s+(?:work|steps?|points?|items?|tasks?|todos?|findings?)"
+    r"\s+(?:is|are|was|were)\s+(?:now\s+|all\s+)?(?:done|fixed|addressed|resolved|handled|finished|completed|closed|implemented)\b"
+    r"|\b(?:removed|deleted|resolved|fixed|addressed|cleared|dropped)\s+(?:\w+\s+){0,3}?(?:todos?|to-dos?)\b"
+    r"|\b(?:verbleibenden|offenen|restlichen)\s+(?:punkte|schritte|aufgaben|todos|befunde)\s+"
+    r"(?:(?:sind|wurden)\s+)?(?:jetzt\s+|nun\s+|alle\s+)?(?:behoben|erledigt|umgesetzt|abgeschlossen|gefixt)\b"
+    r"|\btodos?\s+(?:entfernt|gelöscht|erledigt|behoben)\b"
     r"|^[^:\u2013\u2014]{1,60}(?::|\s[-\u2013\u2014])\s*(?:none|nothing|nichts|keine[nrs]?|n/a|n\.a\.|[-\u2013\u2014]+)"
     r"\s*[.!]?$"
     r"|\boffene\s+punkte\s+gibt\s+es\s+(?:keine|nicht\s+mehr)\b"
@@ -81,7 +104,9 @@ _NEGATED = re.compile(
     r"|\bkann\s+ich\s+(?:dir\s+|ihnen\s+|euch\s+)?(?:sonst\s+)?(?:noch\s+)?(?:bei\s+etwas\s+|etwas\s+)?helfen\s*\?"
 )
 """What is taken out of a sentence before it is read, as no early stop: a negation bound to open work or a next step
-("nothing is open", "no remaining steps", "I will not"); a status line whose value is none ("Remaining steps: none.",
+("nothing is open", "no remaining steps", "I will not", "I am not going to", "ich werde nicht", "wir werden nichts");
+open work named as finished ("addressed the remaining points", "the remaining steps are done", "removed the TODO",
+"die offenen Punkte sind behoben", "TODO entfernt"); a status line whose value is none ("Remaining steps: none.",
 "Next steps: -", "Offene Punkte: keine."); and a closing courtesy that asks the reader nothing about the task ("Let me
 know if you have any questions.", "Feel free to ...", "Gib Bescheid, wenn du noch etwas brauchst.", "Melde dich, falls
 ...", "Anything else I can help with?"). A real question stays one: "Let me know which option you prefer.", "Let me
@@ -100,16 +125,17 @@ _ANNOUNCED = re.compile(
     r"\b(?:i(?:'ll|\s+will|\s+am\s+going\s+to|'m\s+going\s+to)|we(?:'ll|\s+will|\s+are\s+going\s+to)|let\s+me)"
     r"\s+(?!(?:be|not|gladly|happily|know|summari[sz]e|recap|clarify|note|explain)\b)[a-z]"
     r"|\bnext(?:\s+steps?)?\s*(?::|,|\bi\b|\bwe\b|\bis\b|\bwill\b)"
-    r"|\b(?:once|when|after|as\s+soon\s+as)\b[^.;]{0,120}?\b(?:i(?:'ll|\s+will|\s+can)|we(?:'ll|\s+will))\b"
+    r"|\b(?:once|when|after|as\s+soon\s+as)\b[^.;]{0,120}?\b(?:i(?:'ll|\s+will)|we(?:'ll|\s+will))\b"
     r"|\bin\s+(?:the|my)\s+next\s+turn\b"
     r"|\bals\s+nächstes\b|\bich\s+werde\b|\bwir\s+werden\b|\bnächster\s+schritt\b|\bdanach\s+(?:werde|mache)\s+ich\b"
-    r"|\bsobald\b[^.;]{0,120}?\b(?:werde\s+ich|mache\s+ich|kann\s+ich)\b"
+    r"|\bsobald\b[^.;]{0,120}?\b(?:werde\s+ich|mache\s+ich)\b"
 )
 """An announced next step of the session itself: an action it says it will take ("I will implement the migration",
 "I'll continue once ...", "we are going to ...", "let me start ..."), "next I will ...", "next step: ...", "once the
 run finished I will ...", "in the next turn" (also in German). Not "I'll be ...", "I will not ...", "I'll gladly ...",
 "let me know ...", "let me summarize / recap / clarify / note / explain ...": no step of the task, but how the text
-goes on."""
+goes on; nor what the session can say or see after something ("after reading the logs, I can confirm ...", "sobald es
+gemergt ist, kann ich ..."): only "I will" / "I'll" / "werde ich" / "mache ich" there is a step."""
 _OPEN = re.compile(
     r"\b(?:still\s+(?:open|missing|to\s+do|pending|left|outstanding)"
     r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
@@ -124,32 +150,55 @@ is no open work: "the pull request is open and ready for review" names where a t
 "still" ("the timing test is still open")."""
 _PLATFORM = re.compile(r"^agent\.dfx\.swiss instruction from: the platform \(not a person\): ")
 """The start of the sender line of every prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`)."""
-_PART = r"(?!\s+(?:in|to|of|on|for|except|outside|apart\s+from|other\s+than|beyond|besides|but|else)\b)"
-"""After a restriction of change: it names a part ("do not change anything in the tests", "no changes to the API",
-"don't touch the code outside the parser", "fix the typo and do not change anything else"), so the instruction stays
-one of work."""
+_PART = (
+    r"(?!\s+(?:(?:needed|required|necessary)\s+)?"
+    r"(?:in|to|of|on|for|except|outside|apart\s+from|other\s+than|beyond|besides|but|else)\b)"
+)
+"""After a restriction of change: it names a part ("do not change anything in the tests", "no changes needed to the
+docs", "don't touch the code outside the parser", "fix the typo and do not change anything else"), so the instruction
+stays one of work."""
 _TEIL = r"(?!\s+(?:an|am|in|im|der|des|ausser|ausserhalb|bis\s+auf)\b)"
 """`_PART` in German ("ändere nichts an den Tests", "keine Änderungen an der API"; casefolded, so "außer" reads
 "ausser")."""
-_WORK_AFTER = (
-    r"(?![^.;!?]*\b(?:and|then)\s+(?:then\s+)?"
-    r"(?:implement|build|do|fix|write|execute|carry\s+out|apply|make|change|update|commit|push|open)\b)"
+_PLAN = r"(?!(?:\s(?:me|mir))?(?:\s(?:bitte|zuerst|erst|erstmal|einmal|first)){0,3}\s(?:a|the|einen|den)\splan\b)"
+"""After a verb of making or writing: its object is a plan ("make a plan", "erstelle zuerst einen Plan"), no work."""
+_NOT_YET = r"(?!\s(?:es|das|ihn|sie|dies)\snoch\snicht)"
+"""After a German verb of work: "noch nicht" bound to it ("implementiere es noch nicht"), no work."""
+_WORK_VERB = (
+    r"(?:implement|fix|build|change|update|add|remove|delete|refactor|rename|open|merge|push|commit|deploy|release"
+    r"|migrate|finish|complete|continue|proceed|resume|start|begin|run|apply|rewrite|resolve|address|install|upgrade"
+    r"|bump|go\sahead|go\son|carry\son|work\son|set\sup"
+    f"|write{_PLAN}|create{_PLAN}|make{_PLAN})\\b"
 )
-"""After a request for an answer, a review or a plan: work follows it in the same sentence ("make a plan and then
-implement it", "just check the build and fix it"), so the instruction stays one of work."""
-_DE_WORK_AFTER = (
-    r"(?![^.;!?]*\b(?:und|dann|danach)\b[^.;!?]*"
-    r"\b(?:umsetz\w*|setz\w*\s+(?:\w+\s+){0,3}?um|implementier\w*|bau\w*|beheb\w*|änder\w*|schreib\w*|fix\w*)\b)"
+"""A verb of work in English (casefolded): a plan is no work (`_PLAN`)."""
+_DE_WORK_VERB = (
+    r"(?:beheb\w*|ergänz\w*|entfern\w*|lösch\w*|fix\w*|aktualisier\w*|migrier\w*|merge\w*|push\w*|committe\w*"
+    r"|öffne\w*|beginn\w*|start\w*|leg\w*\slos|fahr\w*\sfort|änder(?:e|n|t)?\b(?!\snichts)"
+    f"|implementier\\w*\\b{_NOT_YET}|bau(?:e|t)?\\b{_NOT_YET}"
+    r"|setz\w*\s(?!(?:es|das|ihn|sie|dies)\snoch\snicht)(?:\w+\s){0,4}?um"
+    f"|schreib\\w*\\b{_PLAN}|erstell\\w*\\b{_PLAN}|mach\\w*\\b{_PLAN})\\b"
 )
-"""`_WORK_AFTER` in German ("mach einen Plan und setze ihn dann um", "prüfe nur den Build und behebe den Fehler")."""
+"""A verb of work in German: a plan is no work (`_PLAN`), nor a verb bound to "nichts" or "noch nicht"."""
+_WORK_CLAUSE = (
+    r"(?:(?:^|[.;:!?,]\s?|\b(?:and|then|but|also|plus|und|dann|danach|aber|sowie)\s"
+    r"|\b(?:can|could|would|will)\syou\s|\b(?:kannst|könntest|würdest)\sdu\s)"
+    r"(?:(?:please|just|also|now|then|first|bitte|nur|auch|jetzt|dann|zuerst|erst)\s){0,3}"
+    f"(?:{_WORK_VERB}|{_DE_WORK_VERB})"
+    r"|\b(?:kannst|könntest|würdest)\sdu\b[^.;!?]{0,200}?"
+    r"\b(?:beheb|implementier|bau|änder|schreib|fix|ergänz|entfern|lösch|umsetz|erstell)\w*)"
+)
+"""A clause of the instruction that asks for work: a verb of work at the start of the instruction or of a clause (after
+a punctuation mark, "and", "then", "but", "und", "dann", "aber", maybe after "please", "just", "bitte", "nur"), or
+asked for with "can you" / "kannst du". Its imperative position tells the verb from a noun ("why does the build
+fail?")."""
 _ONLY = re.compile(
-    r"\?$"
-    r"|^(?:(?:please|bitte)\s+)?(?:stop|halt|stopp|cancel|abbrechen|hör\s+(?:bitte\s+)?auf)\b"
-    r"(?!\s+(?:the|a|an|this|that|these|those|my|our|its|den|die|das|der|dem|diesen|diese|dieses|einen|eine)\b)"
+    r"^(?!.*?"
+    f"{_WORK_CLAUSE}"
+    r").*?(?:\?$"
+    r"|^(?:(?:please|bitte)\s)?(?:stop|halt|stopp|cancel|abbrechen|hör\s(?:bitte\s)?auf)"
+    r"(?:\s(?:now|here|please|immediately|bitte|jetzt|sofort|hier)){0,2}\s?(?:[.!,;]|$)"
     r"|\b(?:only|just)\s+(?:answer|explain|describe|plan|list|tell|report|read|look|check|review|analy[sz]e|summari[sz]e)\b"
-    f"{_WORK_AFTER}"
     r"|\b(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
-    f"{_WORK_AFTER}"
     r"|\b(?:do\s+not|don't)\s+(?:(?:change|modify|edit|touch)\s+(?:anything|any\s+(?:code|files?)|the\s+code(?:base)?)"
     r"|make\s+(?:any\s+)?changes|write\s+(?:any\s+)?code)\b"
     f"{_PART}"
@@ -158,14 +207,10 @@ _ONLY = re.compile(
     r"|\bno\s+(?:code\s+)?changes\b"
     f"{_PART}"
     r"|\b(?:make|write|create|draft)\s+(?:me\s+)?(?:a|the)\s+plan\b"
-    f"{_WORK_AFTER}"
-    r"|\b(?:erstell|mach|schreib|entwirf)\w*\s+(?:mir\s+)?(?:(?:bitte|zuerst|erst|erstmal|einmal)\s+)*"
+    r"|\b(?:erstell|mach|schreib|entwirf)\w*\s(?:mir\s)?(?:(?:bitte|zuerst|erst|erstmal|einmal)\s){0,3}"
     r"(?:einen|den)\s+plan\b"
-    f"{_DE_WORK_AFTER}"
     r"|\bnur\s+(?:antworten|erklären|beschreiben|planen|auflisten|lesen|prüfen|analysieren|zusammenfassen|einen\s+plan)\b"
-    f"{_DE_WORK_AFTER}"
     r"|\b(?:erklär|beschreib|analysier|prüf|lies|plan)\w*\s+(?:mir\s+)?nur\b"
-    f"{_DE_WORK_AFTER}"
     r"|\bändere\s+nichts\b"
     f"{_TEIL}"
     r"|\bkeine\s+änderungen?\b"
@@ -173,18 +218,17 @@ _ONLY = re.compile(
     r"|\bnichts\s+(?:ändern|umsetzen|committen)\b|\bnoch\s+nicht\s+(?:umsetzen|implementieren)\b"
     r"|\b(?:implementier\w*|bau\w*)\s+(?:es|das|ihn|sie|dies)\s+noch\s+nicht\b"
     r"|\bsetz\w*\s+(?:es|das|ihn|sie|dies)\s+noch\s+nicht\s+um\b"
-    r"|\bnicht\s+weitermachen\b"
+    r"|\bnicht\s+weitermachen\b)"
 )
-"""An instruction that asks only for an answer, a plan or a stop - a restriction of the whole task, never of a part of
-it: it ends with a question mark; opens with a stop that names no object ("stop", "please stop now", "bitte hör auf",
-not "stop the flaky job and fix it"); asks to answer, explain, plan, review or read only, and no work after it in the
-same sentence (`_WORK_AFTER`); asks for a plan and nothing after it ("make a plan", "bitte erstelle zuerst einen Plan",
-not "make a plan and then implement it"); or forbids all change or all work ("do not change anything", "don't
-implement it yet", "setze es noch nicht um", "no code changes", "ändere nichts", also in German). A restriction of a
-part ("fix the bug, but do not change anything in the tests", "no changes to the API", "ändere nichts an den Tests",
-`_PART`, `_TEIL`) leaves the instruction one of work, and so does "don't continue with the refactor; fix the test". An
-instruction phrased as a question ("can you fix it?") counts as one too: the session is then not continued, as before
-the rule."""
+"""An instruction that asks only for an answer, a plan or a stop - strict (module docstring, "Which way the detection
+leans"): no clause of the instruction asks for work (`_WORK_CLAUSE`, checked over the whole instruction first), and it
+ends with a question mark; is a stop that ends its clause ("stop", "please stop now", "bitte hör auf", not "stop
+waiting for develop and finish the pull request"); asks to answer, explain, plan, review or read only; asks for a plan
+("make a plan", "bitte erstelle zuerst einen Plan"); or forbids all change or all work ("do not change anything",
+"don't implement it yet", "setze es noch nicht um", "no code changes", "ändere nichts"). A restriction of a part ("no
+changes needed to the docs", "ändere nichts an den Tests", `_PART`, `_TEIL`) is no such instruction, and any clause
+with a verb of work makes the instruction one of work: "fix the bug, but do not change the tests", "write a plan, then
+start with part one", "can you fix the login bug?"."""
 
 CLOSING_SENTENCES = 4
 """The closing sentences of a final text the guest reads, from the last one backwards: where a turn says how it ends
