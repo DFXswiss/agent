@@ -17,7 +17,8 @@ the stored configuration at the step, so a step never moves a task by a configur
 
 **A step** (`step`), in one transaction, in the order of every configuration write: the organization's lock of the
 configuration (`store.CONFIG_LOCK`), the move's row, then at most `BATCH` tasks of the topic that hold the first of the
-move's statuses (`FOR NO KEY UPDATE`, in the order of their IDs, through the index `task_topic_status`), their update,
+move's statuses (`FOR NO KEY UPDATE SKIP LOCKED`, in the order of their IDs, through the index `task_topic_status`;
+a task another transaction holds is remembered in `skipped` and taken later), their update,
 one append of their audit rows `task.fields` (`status_id`, `from_status_id`, `cause` `status_archived` or
 `workflow_change`, under the person who made the change: who archived the status, or who gave the topic its workflow -
 as before). Their frames are read after the commit (`announce`), so the read of the rows and the tables beside them
@@ -64,8 +65,10 @@ M-PR2190 names the figures).
 
 **Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
 tasks, so it holds the organization's lock of the configuration and the task rows for the time of `BATCH` rows, and
-it waits for no other lock longer than `ROW_LOCK_WAIT_MS` - a task another transaction holds sends the move back for
-later (`busy`) instead of holding the organization's configuration writes for that transaction's length; the job
+it waits for no task's row at all - a task another transaction holds is passed over and taken later (`SKIP LOCKED`,
+`skipped`), so a person's long transaction on one task never holds the organization's configuration writes for its
+length - and for no other lock longer than `ROW_LOCK_WAIT_MS` (the move's row, the audit's), after which the move is
+given back for later (`busy`); the job
 pauses `PAUSE_SECONDS` after each step; a pass makes at most `PASS_STEPS` steps. The job runs whatever the feature
 `work_management` says: it finishes a write the hub already answered (ADR-1191 section 6; ADR-906 section 12, invariant
 10).
@@ -111,11 +114,15 @@ topic of 100,000 took the read up to 120.6 ms, and 1,000 of them read 93 uncache
 job (inventory M-PR2190) - so 100 (the coordinator's decision of 2026-12-23 under the owner's standing rule)."""
 ROW_LOCK_WAIT_MS = 50
 """The longest a step waits for a lock after it took the organization's lock of the configuration (`lock_timeout` for
-the rest of its transaction): a task's row another transaction holds, or the audit a request appends to. The step holds
-the organization's lock meanwhile, which every configuration write of the organization (workflows, boards, types and
-fields) waits for; without the bound a person's long transaction on one task held them all for its whole length."""
+the rest of its transaction): the move's row a request writes, or the audit a request appends to. A task's row it never
+waits for (`SKIP LOCKED`, `skipped`). The step holds the organization's lock meanwhile, which every configuration write
+of the organization (workflows, boards, types and fields) waits for."""
+SKIPPED_MAX = 100
+"""The tasks a move remembers at most as passed over (`hub.topic_move.skipped`, the CHECK holds the same value): a
+task another transaction held when a step came to it. With the list full a step takes its tasks `NOWAIT` and gives the
+move back for later (`busy`) when one is held, so it still never waits for a task's row."""
 BUSY_SECONDS = 1
-"""The pause after a step that found a row locked longer than `ROW_LOCK_WAIT_MS` (`busy`), counted as no failure."""
+"""The pause after a step that found nothing but held rows (`busy`), counted as no failure."""
 PROBES_MAX = 50
 """The statuses of a move a step finds empty at most, before it stores the shorter list and ends."""
 PASS_STEPS = 50
@@ -208,17 +215,20 @@ def record_archive(
 HOLDING_SQL = (
     "SELECT c FROM unnest(%s::uuid[]) c WHERE EXISTS (SELECT 1 FROM hub.task t WHERE t.topic_id = %s"
     " AND t.status_id = c AND t.id > coalesce((SELECT m.cursor FROM hub.topic_move m WHERE m.topic_id = %s"
-    " AND m.state <> 'done' AND m.cursor_status = c), %s::uuid)) ORDER BY c"
+    " AND m.state <> 'done' AND m.cursor_status = c), %s::uuid))"
+    " OR EXISTS (SELECT 1 FROM hub.topic_move m JOIN hub.task t ON t.id = ANY(m.skipped) WHERE m.topic_id = %s"
+    " AND m.state <> 'done' AND m.cursor_status = c AND t.topic_id = %s AND t.status_id = c) ORDER BY c"
 )
 
 
 def holding(connection: Connection, topic: UUID, statuses: Sequence[UUID]) -> list[UUID]:
     """The statuses of `statuses` a task of `topic` holds: one probe of the index `task_topic_status` each, whatever the
-    number of tasks; for the status the topic's move works on, above its cursor (`step`), so the probe skips the index
-    entries of the tasks the move took away, which stay until the table is vacuumed."""
+    number of tasks; for the status the topic's move works on, above its cursor (`step`) and the tasks a step passed
+    over below it (`skipped`, by their keys), so the probe skips the index entries of the tasks the move took away,
+    which stay until the table is vacuumed."""
     if not statuses:
         return []
-    found = connection.execute(HOLDING_SQL, (sorted(set(statuses)), topic, topic, FIRST_ID)).fetchall()
+    found = connection.execute(HOLDING_SQL, (sorted(set(statuses)), topic, topic, FIRST_ID, topic, topic)).fetchall()
     return [row[0] for row in found]
 
 
@@ -238,8 +248,8 @@ def forget_cursor(connection: Connection, topics: Sequence[UUID], statuses: Sequ
     a cursor on it is forgotten, so no probe skips a task a person gives that status from now on."""
     if topics and statuses:
         connection.execute(
-            "UPDATE hub.topic_move SET cursor_status = NULL, cursor = NULL WHERE topic_id = ANY(%s::uuid[])"
-            " AND cursor_status = ANY(%s::uuid[])",
+            "UPDATE hub.topic_move SET cursor_status = NULL, cursor = NULL, skipped = '{}'"
+            " WHERE topic_id = ANY(%s::uuid[]) AND cursor_status = ANY(%s::uuid[])",
             (list(topics), list(statuses)),
         )
 
@@ -312,25 +322,71 @@ Moved = list[tuple[UUID, UUID]]
 (`announce`)."""
 
 
+@dataclass(frozen=True)
+class Taken:
+    """What `_move` did for one status: the tasks it moved, the cursor after it, the tasks of the status passed over
+    below the cursor that still hold it (`skipped`), and whether it came to tasks above the cursor (`advanced`)."""
+
+    count: int
+    cursor: UUID | None
+    skipped: list[UUID]
+    advanced: bool
+
+
 def _move(
-    connection: Connection, topic: UUID, status: UUID, after: UUID | None, *, now: datetime, moved_tasks: Moved
-) -> tuple[int, UUID | None]:
+    connection: Connection,
+    topic: UUID,
+    status: UUID,
+    after: UUID | None,
+    skipped: Sequence[UUID],
+    *,
+    now: datetime,
+    moved_tasks: Moved,
+) -> Taken:
     """At most `BATCH` tasks of `topic` that hold `status` with an ID above `after` (the move's cursor, `step`), moved
     to their final status with their audit rows (one append); the tasks join `moved_tasks` for their frames after the
-    commit: how many, and the highest ID moved (None when none was left)."""
+    commit. A task another transaction holds is passed over (`SKIP LOCKED`) and remembered below the cursor; with the
+    list at `SKIPPED_MAX` the tasks are taken `NOWAIT` (`LockNotAvailable`, `busy`). With no task left above the
+    cursor, the tasks passed over before (`skipped`) are taken by their keys, again without waiting."""
     target, cause, person = _final(connection, topic, status)
     if target == status:
         # the status is a live one of the topic's workflow again: no task of it is to move
-        return 0, None
+        return Taken(0, None, [], advanced=False)
+    candidates = [
+        cast(UUID, row[0])
+        for row in connection.execute(
+            "SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s AND id > %s ORDER BY id LIMIT %s",
+            (topic, status, after or FIRST_ID, BATCH),
+        ).fetchall()
+    ]
+    taking = candidates or list(skipped)
+    if not taking:
+        return Taken(0, after, [], advanced=False)
+    wait = "NOWAIT" if candidates and len(skipped) + BATCH > SKIPPED_MAX else "SKIP LOCKED"
     moved = connection.execute(
-        "WITH held AS (SELECT id FROM hub.task WHERE topic_id = %s AND status_id = %s AND id > %s ORDER BY id LIMIT %s"
-        " FOR NO KEY UPDATE) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held WHERE t.id = held.id"
+        "WITH held AS (SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) AND topic_id = %s AND status_id = %s"
+        f" FOR NO KEY UPDATE {wait}) UPDATE hub.task t SET status_id = %s, status_at = %s FROM held"
+        " WHERE t.id = held.id"
         f" RETURNING {', '.join(f't.{name}' for name in _TASK_COLUMNS)}, t.status_id, t.created_at",
-        (topic, status, after or FIRST_ID, BATCH, target, now),
+        (taking, topic, status, target, now),
     ).fetchall()
+    done = {cast(UUID, row[0]) for row in moved}
+    passed = [task for task in taking if task not in done]
+    if passed:
+        # held by another transaction, or moved by it meanwhile: only those that still hold the status stay
+        passed = [
+            cast(UUID, row[0])
+            for row in connection.execute(
+                "SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) AND topic_id = %s AND status_id = %s ORDER BY id",
+                (passed, topic, status),
+            ).fetchall()
+        ]
+    if candidates:
+        taken = Taken(len(moved), max(candidates), [*skipped, *passed], advanced=True)
+    else:
+        taken = Taken(len(moved), after, passed, advanced=False)
     if not moved:
-        return 0, None
-    last = max(cast(UUID, row[0]) for row in moved)
+        return taken
     moved.sort(key=lambda row: (row[7], row[0]))
     actor = Actor("user", person)
     append_audits(
@@ -351,7 +407,7 @@ def _move(
         ],
     )
     moved_tasks.extend((cast(UUID, row[0]), cast(UUID, row[1])) for row in moved)
-    return len(moved), last
+    return taken
 
 
 def announce(connection: Connection, moved_tasks: Moved, effects: Effects) -> None:
@@ -376,14 +432,18 @@ def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) 
     The cursor (`cursor_status`, `cursor`) is the status the move works on and the highest task ID it moved of it: the
     next tasks of that status are those above it, so no step and no read walks the index entries of the tasks it moved
     before, which stay until the table is vacuumed. A task never comes to hold a status that went (the trigger
-    `task_workflow_status`), so no task of it below the cursor is left; a cursor of another status than the first of the
-    list is not used (a change may have put a status before it)."""
+    `task_workflow_status`), so no task of it below the cursor is left but those a step passed over because another
+    transaction held them (`skipped`, at most `SKIPPED_MAX`): they are taken by their keys once no task is left above
+    the cursor, and the status stays in the list until none of them holds it. A step whose status has nothing left but
+    held tasks gives the move back for `BUSY_SECONDS` without a failure. A cursor of another status than the first of
+    the list is not used, with its skipped tasks (a change may have put a status before it; that status is read from
+    its start again when its turn comes)."""
     _lock_org(connection, move.org_id)
-    # from here the step waits for no lock longer than ROW_LOCK_WAIT (a task's row, the audit's): it holds the
-    # organization's lock, which every configuration write of the organization waits for (`run`, `busy`)
+    # from here the step waits for no lock longer than ROW_LOCK_WAIT_MS (the move's row, the audit's) and for no task's
+    # row at all: it holds the organization's lock, which every configuration write of the organization waits for
     connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
     held = connection.execute(
-        "SELECT statuses, cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s AND state = 'running'"
+        "SELECT statuses, cursor_status, cursor, skipped FROM hub.topic_move WHERE topic_id = %s AND state = 'running'"
         " AND next_at <= %s FOR UPDATE",
         (move.topic_id, now),
     ).fetchone()
@@ -393,27 +453,46 @@ def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) 
     cursor_status, cursor = cast(UUID | None, held[1]), cast(UUID | None, held[2])
     probes = 0
     while statuses and probes < PROBES_MAX:
-        after = cursor if cursor_status == statuses[0] else None
-        count, last = _move(connection, move.topic_id, statuses[0], after, now=now, moved_tasks=moved_tasks)
-        if count:
-            # the move goes behind every move due before this step (`run`: fair to the other moves)
+        own = cursor_status == statuses[0]
+        taken = _move(
+            connection,
+            move.topic_id,
+            statuses[0],
+            cursor if own else None,
+            list(held[3]) if own else [],
+            now=now,
+            moved_tasks=moved_tasks,
+        )
+        if taken.count or taken.advanced or taken.skipped:
+            # the move goes behind every move due before this step (`run`: fair to the other moves); a status with
+            # nothing left but held tasks comes back after BUSY_SECONDS
+            later = not (taken.count or taken.advanced)
             connection.execute(
                 "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = %s, cursor = %s,"
-                " moved = moved + %s, attempts = 0, next_at = %s WHERE topic_id = %s",
-                (statuses, statuses[0], last, count, now, move.topic_id),
+                " skipped = %s::uuid[], moved = moved + %s, attempts = 0, next_at = %s WHERE topic_id = %s",
+                (
+                    statuses,
+                    statuses[0],
+                    taken.cursor,
+                    taken.skipped,
+                    taken.count,
+                    now + timedelta(seconds=BUSY_SECONDS) if later else now,
+                    move.topic_id,
+                ),
             )
-            return count
+            return taken.count
         statuses.pop(0)
         probes += 1
     if statuses:
         connection.execute(
-            "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = NULL, cursor = NULL WHERE topic_id = %s",
+            "UPDATE hub.topic_move SET statuses = %s::uuid[], cursor_status = NULL, cursor = NULL, skipped = '{}'"
+            " WHERE topic_id = %s",
             (statuses, move.topic_id),
         )
         return 0
     connection.execute(
-        "UPDATE hub.topic_move SET statuses = '{}', cursor_status = NULL, cursor = NULL, state = 'done', attempts = 0,"
-        " finished_at = %s WHERE topic_id = %s",
+        "UPDATE hub.topic_move SET statuses = '{}', cursor_status = NULL, cursor = NULL, skipped = '{}',"
+        " state = 'done', attempts = 0, finished_at = %s WHERE topic_id = %s",
         (now, move.topic_id),
     )
     return None
@@ -463,8 +542,9 @@ def _announce_committed(pool: Any, moved_tasks: Moved) -> None:
 
 
 def busy(connection: Connection, move: Move, now: datetime) -> None:
-    """A step of `move` found a row it needs locked by another transaction for longer than `ROW_LOCK_WAIT_MS` (a task a
-    person's transaction holds, the audit a request appends to): it was rolled back whole, and the move is taken again
+    """A step of `move` found a lock it needs held by another transaction for longer than `ROW_LOCK_WAIT_MS` (the move's
+    row, the audit a request appends to), or a held task while its skipped list was full (`SKIPPED_MAX`, `NOWAIT`): it
+    was rolled back whole, and the move is taken again
     after `BUSY_SECONDS` - no failure is counted, because the move is not broken, only waiting. Only the move `due` read
     is touched (`generation`)."""
     connection.execute(
@@ -563,6 +643,9 @@ def answer(connection: Connection, topic: UUID, *, figures: bool) -> dict[str, A
         # the status the move works on: only above its cursor (`step`), never the entries of the tasks it moved
         "SELECT 1 FROM hub.task t WHERE m.cursor_status = ANY(m.statuses) AND t.topic_id = m.topic_id"
         " AND t.status_id = m.cursor_status AND t.id > m.cursor"
+        # and the tasks of it a step passed over below the cursor (`skipped`), by their keys
+        " UNION ALL SELECT 1 FROM hub.task t WHERE m.cursor_status = ANY(m.statuses) AND t.id = ANY(m.skipped)"
+        " AND t.topic_id = m.topic_id AND t.status_id = m.cursor_status"
         " UNION ALL SELECT 1 FROM hub.task t WHERE t.topic_id = m.topic_id"
         " AND t.status_id = ANY(array_remove(m.statuses, m.cursor_status)) LIMIT %s) p)"
         " FROM hub.topic_move m WHERE m.topic_id = %s",

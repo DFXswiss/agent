@@ -359,9 +359,14 @@ the contract changes `contracts/changes/WM-02.md`).
      the owner's decision still open for the read log (ADR-063 section 3), which this job does not take ahead of it.
      The job is fair: a pass goes in rounds of one step of every due move, and a step that moved tasks puts its move
      behind the others, so a small move of another organization is not held behind a large one.
-     After it took the organization's lock a step waits for no other lock longer than 50 ms (`lock_timeout`): a task
-     another transaction holds sends the move back for a second, counting no failure, instead of holding every
-     configuration write of the organization for that transaction's length.
+     After it took the organization's lock a step waits for no task's row: a task another transaction holds is passed
+     over (`SKIP LOCKED`) and remembered below the cursor (`skipped`, at most 100; with the list full the tasks are
+     taken `NOWAIT`), the other tasks move, and the passed-over ones are taken by their keys once no task is left above
+     the cursor, so a person's long transaction on one task never holds every configuration write of the organization
+     for its length, and no task is lost - the status stays in the move's list, and the read and the probes count it,
+     until none of them holds it; a step that finds nothing but held tasks gives the move back for a second, counting no
+     failure.
+     For the move's row and the audit lock it waits at most 50 ms (`lock_timeout`), then the same.
   3. **A second change** while the move runs is taken: it adds its statuses to the one move of the topic under the
      next `generation`, and every step moves by the configuration as it is then, which is where a move of both changes
      in one go ends.

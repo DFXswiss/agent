@@ -16,7 +16,10 @@
 -- since the move was taken up last. `generation` counts the moves of the topic (1, then one more with each change and
 -- each retry): the exact identity the job's failures are checked against. `cursor_status` and `cursor` are the status
 -- the job works on and the highest task ID it moved of it: its next step and the read of the tasks still to move start
--- above it, never on the index entries of the tasks moved before, which stay until the table is vacuumed. A new change adds its statuses to the row
+-- above it, never on the index entries of the tasks moved before, which stay until the table is vacuumed. `skipped`
+-- are the tasks of `cursor_status` below the cursor a step passed over because another transaction held their rows
+-- (`SKIP LOCKED`, at most 100): the job takes them by their keys later, and the reads count them.
+-- A new change adds its statuses to the row
 -- (one running move per topic); every overwritten value is kept in `hub.row_history` (`topic_move_history`), and
 -- nothing is deleted (rule E-66). IDs, codes, numbers and times only.
 --
@@ -50,7 +53,9 @@ CREATE TABLE hub.topic_move (
   generation   bigint      NOT NULL DEFAULT 1 CHECK (generation >= 1),
   cursor_status uuid       NULL,
   cursor       uuid        NULL,
+  skipped      uuid[]      NOT NULL DEFAULT '{}' CHECK (cardinality(skipped) <= 100),
   CONSTRAINT topic_move_cursor CHECK ((cursor_status IS NULL) = (cursor IS NULL)),
+  CONSTRAINT topic_move_skipped CHECK (cursor IS NOT NULL OR cardinality(skipped) = 0),
   CONSTRAINT topic_move_end CHECK ((state = 'running') = (finished_at IS NULL)),
   CONSTRAINT topic_move_reason CHECK ((state = 'failed') = (reason IS NOT NULL)),
   CONSTRAINT topic_move_done CHECK (state <> 'done' OR cardinality(statuses) = 0)

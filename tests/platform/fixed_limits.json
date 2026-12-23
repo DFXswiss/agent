@@ -2261,7 +2261,8 @@
   "src/agent_hub/workflows/moves.py": {
    "ATTEMPTS_MAX": "retry",
    "PENDING_MAX": "page",
-   "PROBES_MAX": "answer"
+   "PROBES_MAX": "answer",
+   "SKIPPED_MAX": "answer"
   },
   "src/agent_runner/github/budgets.py": {
    "MAX_APPS": "answer",

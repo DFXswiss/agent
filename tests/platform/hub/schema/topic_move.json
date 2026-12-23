@@ -13,7 +13,8 @@
     ["moved", "bigint"],
     ["generation", "bigint"],
     ["cursor_status", "uuid"],
-    ["cursor", "uuid"]
+    ["cursor", "uuid"],
+    ["skipped", "ARRAY"]
   ],
   "indexes": [
     "(next_at, topic_id) WHERE (state = 'running'::text)"
