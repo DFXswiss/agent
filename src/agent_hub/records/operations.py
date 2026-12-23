@@ -27,8 +27,13 @@ repository `owner/name` of the organization, reason `repo`), `limit_exceeded` (`
 one audit row of the task with the session as actor (`task.todo_add`, `task.todo_done`).
 
 A repeated registration (`replayed`) writes nothing: `task.todo_list` reads again, `task.todo_add` answers the to-do of
-the operation as it stands now, `task.todo_done` the to-do it names as it stands now (`not_found` when there is none),
-`task.complete` the count as of now.
+the operation as it stands now, `task.todo_done` the to-do it names as it stands now when the first registration did it
+(`not_found` when there is none, else the refusal of the hub's facts or `id_conflict`), `task.complete` the count as of
+now. A repetition reads nothing while the switch `task_todos` is off, and one whose field does not fit its type is
+refused `params_invalid` (`replay_refusal`; `agent_hub.operations.register`).
+
+A done to-do names a pull request of the task at the head the hub keeps for it (`todos.done_pull`): another pull
+request is `not_found` (reason `pull`), another head `params_invalid` (reason `head`).
 """
 
 from __future__ import annotations
@@ -152,15 +157,15 @@ def perform(
                 )
                 action = todos.ADD
             else:
-                repo = todos.listed_repo(connection, task.org_id, str(field.repo))
+                number, head = int(str(field.number)), str(field.head_sha)
                 todo = store.finish_todo(
                     connection,
                     task.org_id,
                     task.id,
                     UUID(str(field.todo_id)),
-                    repo=repo,
-                    number=int(str(field.number)),
-                    head=str(field.head_sha),
+                    repo=todos.done_pull(connection, task, str(field.repo), number, head),
+                    number=number,
+                    head=head,
                     now=now,
                     session=session.session_id,
                 )
@@ -180,10 +185,36 @@ def perform(
         return _error(error)
 
 
+def replay_refusal(kind: str, field: TaskTodo) -> HubError | None:
+    """The refusal of a repetition whose clear field does not fit its type (`refusal`), as a protocol error of the
+    registration (`400 params_invalid` naming `/task_todo`), so no repetition reaches the work with a field the first
+    registration could not have had; None for a field that fits. A field of the right form that names another target
+    is refused by `replayed`."""
+    if refusal(kind, field) is None:
+        return None
+    return HubError("params_invalid", detail={"pointers": ["/task_todo"]})
+
+
+def _bound(connection: Connection, todo: store.Todo, field: TaskTodo, session: UUID) -> bool:
+    """Whether the first registration of a `task.todo_done` did the to-do as `field` names it: done by this session
+    with this pull request and head, the facts that registration wrote (one read of the repository's name)."""
+    if todo.state != "done" or todo.done_session != session or todo.done_repo is None:
+        return False
+    if (todo.done_number, todo.done_head) != (field.number, field.head_sha):
+        return False
+    return todos.repo_names(connection, [todo.done_repo]).get(todo.done_repo) == str(field.repo).lower()
+
+
 def replayed(
-    connection: Connection, kind: str, task: TaskRow, field: TaskTodo, *, operation: UUID
+    connection: Connection, kind: str, task: TaskRow, field: TaskTodo, *, operation: UUID, session: UUID
 ) -> dict[str, Any] | None:
-    """The answer of a repeated registration of an accepted type (module docstring), writing nothing."""
+    """The answer of a repeated registration of an accepted type (module docstring), writing nothing; the caller
+    checked the switch and the field's form (`replay_refusal`). The repetition is bound to the first registration's
+    target: `task.todo_add` to the to-do of the operation, `task.todo_done` to the to-do the session marked done with
+    the named pull request and head. A `task.todo_done` whose to-do was not done so answers the refusal the hub's facts
+    give now (`not_found`, `pull`, `head`, `todo_state`), and `409 id_conflict` when they give none - an open to-do the
+    field could be done by: the first registration named another target (or the to-do was opened again since, which
+    the hub cannot tell apart)."""
     if kind == LIST:
         return listed(connection, task, field.after or 0)
     if kind == COMPLETE:
@@ -192,7 +223,15 @@ def replayed(
     todo = store.todo(connection, task.org_id, todo_id)
     if todo is None or todo.task != task.id:
         return {"error": "not_found"}
-    return _one(connection, task, todo)
+    if kind == ADD or _bound(connection, todo, field, session):
+        return _one(connection, task, todo)
+    try:
+        todos.done_pull(connection, task, str(field.repo), int(str(field.number)), str(field.head_sha))
+    except HubError as error:
+        return _error(error)
+    if todo.state != "open":
+        return {"error": PARAMS_INVALID, "reason": "todo_state"}
+    raise HubError("id_conflict")
 
 
 def held(connection: Connection, task: TaskRow) -> dict[str, Any] | None:

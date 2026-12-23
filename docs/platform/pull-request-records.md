@@ -285,6 +285,11 @@ The details this concept left open, decided in its sense when the list was built
 - Each of these reads the kept count of the task row, never the rows of the list.
 - No migration: the tables, the kept count and their checks exist.
 - The to-dos a pull request left are listed in the agent tool without their texts, since they belong to tasks of several workgroups; the list of a task opens them.
+- A to-do is done only by a pull request of its own task at the head the hub knows: the row of `hub.core_pull` names the task as its responsible task (kept from `hub.core_pull_task`), and the head is that row's `head_sha`.
+  Another pull request is not found (`pull`); another head is refused (`head`: a conflict for a person, `params_invalid` for a session), also a newer head the hub has not read yet, until it has read the push.
+- A person's add, done and drop take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
+- A repetition reads the list only while the switch is on, refuses a clear field its type cannot have (`params_invalid`, `/task_todo`), and is bound to what the first registration did: a `task.todo_done` that now names another open to-do is `id_conflict`.
+- The list of a task and its writes are for members of the organization: support under a workgroup release finds no list (not found), and the read leaves no first access.
 
 ### What a review does with the list
 

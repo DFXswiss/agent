@@ -115,6 +115,10 @@ async def milestone_answer(ctx: OperationContext) -> dict[str, Any]:
 
 
 TODO_MESSAGES = {
+    "pull": "The pull request is not one of this task as the hub knows it: a to-do is done only by a pull request of"
+    " its own task.",
+    "head": "The head is not the pull request's head the hub knows: name its current head, or ask again once the hub"
+    " has read the push.",
     "todo_state": "The to-do is not open: it is done or dropped already.",
     "repo": "The repository is no listed core repository of the organization: a to-do is done only by a pull request"
     " of one.",

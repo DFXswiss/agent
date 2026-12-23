@@ -926,13 +926,20 @@ def _milestone_work(
 def _replayed_todo(
     connection: Connection, request: RegistrationRequest, task_id: UUID, switches: Switches
 ) -> dict[str, Any] | None:
-    """The `todo` answer of a repeated accepted registration, writing nothing (`agent_hub.records.operations`)."""
+    """The `todo` answer of a repeated accepted registration, writing nothing (`agent_hub.records.operations`). Like the
+    type gate (H3), it reads nothing while the switch `task_todos` is off: the types are unknown then, and so is the
+    field of `task.complete`. A field that does not fit the type is refused before any read (`replay_refusal`)."""
     field = cast(todo_ops.TaskTodo, request.task_todo)
     kind = request.type
-    if kind not in todo_ops.WORK and not (kind == todo_ops.COMPLETE and switches.enabled(TASK_TODOS)):
+    if not switches.enabled(TASK_TODOS) or (kind not in todo_ops.WORK and kind != todo_ops.COMPLETE):
         return None
+    refused = todo_ops.replay_refusal(kind, field)
+    if refused is not None:
+        raise refused
     task = cast(TaskRow, lock_task(connection, task_id))
-    return todo_ops.replayed(connection, kind, task, field, operation=UUID(request.operation_id))
+    return todo_ops.replayed(
+        connection, kind, task, field, operation=UUID(request.operation_id), session=UUID(request.session_id)
+    )
 
 
 def _answer_todo(
