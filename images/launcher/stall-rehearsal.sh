@@ -28,6 +28,12 @@
 # exit code other than 78. A missing record or a failed inspection fails. A `pkill -STOP` that fails in any other way
 # than finding no opendirectoryd keeps the resume armed, since the signal may have been sent.
 #
+# Before the freeze it checks what the launcher's group end after a finished limactl call (lima/run.go of launcher/)
+# assumes from Lima's source and no device has shown yet: after `limactl start` returned through the launcher, the
+# VM's host agent (ha.pid of Lima's instance directory) leads a process group of its own, and its driver (vz.pid, in the
+# host agent under vz, or qemu.pid) lives in that group or its own, so neither is in the call's group. Each is reported;
+# one that is not fails the rehearsal, and then no device is activated (runbooks/launcher.md section 5).
+#
 # LAUNCHER_TEST_ROOT (tests only, tests/platform/launcher/test_script_scenarios.py) puts the launcher's files below a
 # scratch directory.
 set -u
@@ -130,6 +136,15 @@ report_gap() {
 # would test the script's own group
 agent_pid() { sed -n '1{/^[1-9][0-9]*$/p;}' "$home/lima/${1:-$vm}/ha.pid" 2>/dev/null; }
 host_agent_alive() { [ "$(agent_pid)" = "$agent" ] && kill -0 "$agent" 2>/dev/null; }
+# the driver's process ID of the rehearsal's VM: vz.pid (the host agent's own under vz) or qemu.pid, as Lima documents
+# its instance directory; only a positive number
+driver_pid() {
+	for file in vz.pid qemu.pid; do
+		sed -n '1{/^[1-9][0-9]*$/p;}' "$home/lima/$vm/$file" 2>/dev/null
+	done | head -n 1
+}
+# group_of PID: the process group ID of PID, empty when it cannot be read
+group_of() { bounded 20 ps -o pgid= -p "$1" | tr -d ' '; }
 # scratch_begun: `<kind> <target>` of the scratch order's `order_begun` record written since the freeze, empty without
 scratch_begun() {
 	grep -a -- "\"event\":\"order_begun\".*\"order_id\":\"$order\"" "$log" 2>/dev/null | awk -v since="$start" '{
@@ -237,6 +252,24 @@ trap interrupted INT TERM
 
 agent=$(agent_pid)
 [ -n "$agent" ] && kill -0 "$agent" 2>/dev/null || { echo "stall-rehearsal: $vm runs no host agent" >&2; exit 2; }
+# the process group of the host agent and of the driver after the launcher's start returned: a group whose leader
+# lives (its own or the host agent's) is no group of a finished call, whose leader, limactl, ended
+agent_group=$(group_of "$agent")
+if [ "$agent_group" = "$agent" ]; then
+	say "the host agent $agent of $vm leads its own process group"
+else
+	fail "the host agent $agent of $vm is in the process group ${agent_group:-unknown}, not its own"
+fi
+driver=$(driver_pid)
+if [ -z "$driver" ] || ! kill -0 "$driver" 2>/dev/null; then
+	fail "$vm has no living driver (vz.pid or qemu.pid of its instance directory)"
+else
+	driver_group=$(group_of "$driver")
+	case $driver_group in
+	"$agent" | "$driver") say "the driver $driver of $vm lives in the process group $driver_group" ;;
+	*) fail "the driver $driver of $vm is in the process group ${driver_group:-unknown}, not its own nor the agent's" ;;
+	esac
+fi
 first=$(launcher_pid)
 [ -n "$first" ] || { echo "stall-rehearsal: the launcher does not run" >&2; exit 2; }
 # the scratch VMs before the freeze (every instance but the rehearsal's) and those of them whose host agent lives: the

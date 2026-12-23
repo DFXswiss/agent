@@ -167,6 +167,12 @@ exit 0
 """,
     "ps": r"""
 [ -f "$STANDIN_STATE/ps-fails" ] && exit 1
+if [ "$2" = pgid= ]; then
+  # the process group of a VM's process: its own, as Lima's host agent leads one, unless `groups-of` names another
+  group=$(awk -v pid="$4" '$1 == pid { print $2 }' "$STANDIN_STATE/groups-of" 2> /dev/null)
+  echo "  ${group:-$4}"
+  exit 0
+fi
 if [ -f "$STANDIN_STATE/still-stopped" ]; then echo T; else echo Ss; fi
 """,
     "find": r"""
@@ -601,7 +607,10 @@ def rehearsal(device: Device, *, limactl_answers: bool = True, limactl_script: s
     (settings / "config.json").write_text(config, encoding="utf-8")
     vm = device.root / LAUNCHER_HOME / "lima" / "vm-0000abcd"
     vm.mkdir(parents=True)
-    (vm / "ha.pid").write_text(f"{device.spawn()}\n", encoding="utf-8")
+    agent = device.spawn()
+    (vm / "ha.pid").write_text(f"{agent}\n", encoding="utf-8")
+    # the vz driver runs in the host agent: Lima's vz.pid holds the host agent's process ID
+    (vm / "vz.pid").write_text(f"{agent}\n", encoding="utf-8")
     # the stopped scratch VM the operator's scratch order deletes
     (device.root / LAUNCHER_HOME / "lima" / SCRATCH_VM).mkdir()
     device.flag("launcher", f"{device.spawn()}\n")
@@ -620,6 +629,8 @@ def test_the_rehearsal_passes_on_fresh_evidence_of_every_step(device: Device) ->
     result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS" in result.stdout
+    assert "leads its own process group" in result.stdout
+    assert "of vm-0000abcd lives in the process group" in result.stdout
     calls = device.calls()
     assert calls.index("pkill -STOP -x opendirectoryd") < calls.index("pkill -CONT -x opendirectoryd")
     assert "launchctl kickstart -k system/swiss.dfx.agent-launcher" in calls
@@ -745,6 +756,65 @@ def test_the_rehearsal_refuses_a_host_agent_without_a_positive_process_id(device
     assert result.returncode == 2, result
     assert "runs no host agent" in result.stderr
     assert "pkill -STOP -x opendirectoryd" not in device.calls()
+
+
+def _vm_pid(device: Device, name: str) -> str:
+    return (device.root / LAUNCHER_HOME / "lima" / "vm-0000abcd" / name).read_text(encoding="utf-8").strip()
+
+
+def test_a_host_agent_outside_a_group_of_its_own_fails_the_rehearsal(device: Device) -> None:
+    """The group end after a finished call would end a host agent in the call's group: the rehearsal fails on it."""
+    rehearsal(device)
+    for name, text in DONE.items():
+        device.flag(name, text)
+    agent = _vm_pid(device, "ha.pid")
+    device.flag("groups-of", f"{agent} 1\n")
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"the host agent {agent} of vm-0000abcd is in the process group 1, not its own" in result.stdout
+    assert "PASS" not in result.stdout
+
+
+def _qemu(device: Device) -> int:
+    """The rehearsal's device with a driver of its own process (qemu.pid) instead of vz.pid; its process ID."""
+    vm = device.root / LAUNCHER_HOME / "lima" / "vm-0000abcd"
+    rehearsal(device)
+    for name, text in DONE.items():
+        device.flag(name, text)
+    (vm / "vz.pid").unlink()
+    driver = device.spawn()
+    (vm / "qemu.pid").write_text(f"{driver}\n", encoding="utf-8")
+    return driver
+
+
+@pytest.mark.parametrize("group", ["own", "agent"])
+def test_a_qemu_driver_in_its_own_group_or_the_host_agents_passes(device: Device, group: str) -> None:
+    driver = _qemu(device)
+    expected = str(driver) if group == "own" else _vm_pid(device, "ha.pid")
+    device.flag("groups-of", f"{driver} {expected}\n")
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"the driver {driver} of vm-0000abcd lives in the process group {expected}" in result.stdout
+
+
+def test_a_qemu_driver_in_another_group_fails_the_rehearsal(device: Device) -> None:
+    driver = _qemu(device)
+    device.flag("groups-of", f"{driver} 1\n")
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"the driver {driver} of vm-0000abcd is in the process group 1, not its own" in result.stdout
+    assert "PASS" not in result.stdout
+
+
+def test_a_vm_without_a_living_driver_fails_the_rehearsal(device: Device) -> None:
+    rehearsal(device)
+    for name, text in DONE.items():
+        device.flag(name, text)
+    (device.root / LAUNCHER_HOME / "lima" / "vm-0000abcd" / "vz.pid").unlink()
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "vm-0000abcd has no living driver" in result.stdout
+    assert "PASS" not in result.stdout
 
 
 def test_an_interrupted_rehearsal_resumes_the_directory_service_and_ends(device: Device) -> None:

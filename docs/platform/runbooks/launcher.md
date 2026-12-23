@@ -40,7 +40,9 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - L4: every `limactl` call runs in its own process group and is killed with it at its deadline; each order has at most 840 seconds, below the hub's grace of 900 seconds for a result.
 - A call's deadline begins before its start and covers the start, its record, its run and the end of its group; a call whose order's deadline ended already starts nothing and fails `deadline`.
 - While a call runs, its record `<home>/run/call-<group>.group` holds its group's ID and the start time of its leader; it goes once the group is gone.
-- When a call's leader ends, whatever it left in its group is killed (Lima's host agent leads a group of its own); a group whose kill fails keeps its record for the next start.
+- When a call's leader ends, whatever it left in its group is killed; a group whose kill fails keeps its record for the next start.
+- That a VM survives this rests on an assumption read from Lima's source (`executil.BackgroundSysProcAttr`), not yet observed on a device: that Lima's host agent and its driver lead a process group of their own before `limactl start` returns.
+- The stall rehearsal checks it (section 7), and no device is activated before it passed (section 5).
 - A killed call whose leader does not end within 5 seconds fails `deadline` all the same; its record stays and its place of the 4 calls at once stays taken until the leader ends.
 - A call whose record cannot be written is ended at once with its group, and its order fails `disk`: no call runs that a restart could not end.
 - At its start, before its first round, a launcher kills every recorded group whose leader still has the recorded start time, or whose leader ended while its group lives on (the kernel gives no new process that ID while the group lives), and removes those records.
@@ -108,6 +110,8 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - The device's identity goes to `<home>/identity/device.json` and `<home>/identity/keys/device.key` in the runner's format, 0600, owned by UID 470; ML-08 decides whether it is the runner's identity.
 - The launcher checks owner and mode on the opened file before it reads it: an identity file not owned by its account or readable or writable by group or others, or a `keys` that is no directory, ends it with exit 76; a configuration or pinned roots writable by group or others, or owned by an account other than root or its own, ends it with exit 70.
 - Check: `launchctl print system/swiss.dfx.agent-launcher` shows the job running; the log shows `start` and then `reported` every 15 seconds.
+- Before any device is activated, the first VM the launcher started must keep a living host agent and driver after its start returned, each outside the call's process group: the stall rehearsal checks this first (section 7).
+- If it does not, do not activate any device: the launcher's end of what a finished call left in its group must first be limited to the processes the launcher started itself, in a new pull request.
 - Way back: `images/launcher/uninstall.sh` ends the job and removes the program, the job, the configuration and the pinned roots; running VMs keep running, and the account with its home stays, because the VMs, their host agents and the images belong to it.
 - `uninstall.sh --vms` first checks, before it ends the job or removes anything, that UID 470 is the account `_agentlauncher` alone, that its primary group is GID 470, that GID 470 is no other account's primary group and held by no other group, and that a group `_agentlauncher`, where there is one, has GID 470.
   Otherwise, or when the directory cannot be read or a listing names no ID 0, it ends and removes nothing.
@@ -124,6 +128,8 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - Run once per macOS release and Lima version, before a release that changes either, on a test device only.
 - From a root shell opened before (`sudo -i`): `images/launcher/stall-rehearsal.sh <running VM> <scratch order ID> 10`.
 - Before it, create a scratch VM through the hub besides the rehearsal's VM; right after the freeze starts, queue one stop or delete of that scratch VM on the hub and pass that order's ID as the second argument.
+- Before the freeze it checks that the rehearsal's VM, started through the launcher, has a host agent (`ha.pid`) that leads its own process group and a living driver (`vz.pid`, the host agent itself under vz, or `qemu.pid`) in that group or its own.
+- It reports both, and either one outside such a group, or a driver that does not live, fails the rehearsal.
 - During the freeze the script names no account to any program: the launcher's process ID comes from `launchctl print`, and `launchctl`, `pgrep`, `pkill`, `ps` and `limactl` run under a bound of at most 20 seconds.
 - It passes only on records written during the rehearsal: a host agent with a positive process ID that lives to the end, a restarted launcher after `launchctl kickstart -k` and after `kill -9`, no 30 seconds without a report over the whole freeze (the measurement and both restarts included), the scratch order's result, and a last exit code that launchd names and that is not 78.
 - The scratch order must be a stop or delete of a scratch VM that existed when the freeze began (a stop: one whose host agent ran), begun by the launcher during the freeze; when `limactl` answers it must end `done` with that VM stopped or gone, so its result shows that a `limactl` call ran.

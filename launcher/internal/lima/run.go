@@ -3,8 +3,12 @@
 // Every call takes a place of the spawn budget (at most 4 at once, 60 a minute), starts limactl by its absolute path
 // with a fixed environment in a process group of its own and has a deadline: at the deadline the whole group is
 // killed and the call fails that one order visibly (`deadline`), never the launcher; the next call runs as before.
-// Lima's host agent starts in a process group of its own (Lima's executil.BackgroundSysProcAttr), so the kill of a
-// stalled short call never ends a running VM, and a restart of the launcher neither (AbandonProcessGroup, L7).
+// Once a call's leader ended, what it left in its group is ended too (settle). That is safe for `limactl start` only
+// because Lima's host agent, with its driver, leads a process group of its own before start returns: an assumption read
+// from Lima's source (executil.BackgroundSysProcAttr), not yet observed on a device. The stall rehearsal checks it
+// (images/launcher/stall-rehearsal.sh), and no device is activated before it passed (runbooks/launcher.md section 5).
+// The same group of its own keeps the kill of a stalled short call and a restart of the launcher from ending a running
+// VM (AbandonProcessGroup, L7).
 package lima
 
 import (
