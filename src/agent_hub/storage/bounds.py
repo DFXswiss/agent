@@ -788,7 +788,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " agent_hub.health.restarts), append-only",
         ),
         # the mirror of ADR-2032 S3a: one row per GitHub object, replaced by its newer fact (the facts of every
-        # repository whose deliveries the hub stores; open decision O-2)
+        # repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
         "gh_repo": ("latest", "one row per GitHub repository, replaced by its newer fact (ADR-2032)"),
         "gh_pull": ("latest", "one row per GitHub pull request, replaced by its newer fact (ADR-2032)"),
         "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),

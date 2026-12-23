@@ -695,9 +695,8 @@ RULES: tuple[TableRule, ...] = (
 )
 
 _MIRROR_EXCLUDED = (
-    "the mirror of GitHub's facts of every hooked owner (ADR-2032 S3a), which no org's export carries while who may"
-    " read them is open (decision O-2 and the owner mapping of S3b); the projector writes it again from"
-    " github_delivery_raw"
+    "the mirror of GitHub's facts of every hooked owner (ADR-2032 S3a), which no org's export carries until S3b binds"
+    " each row to its owner (O-2 decided yes on 2026-12-23); the projector writes it again from github_delivery_raw"
 )
 
 EXCLUDED: Mapping[str, str] = {
