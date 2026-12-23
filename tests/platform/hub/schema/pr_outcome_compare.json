@@ -17,13 +17,13 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the hub's own outcome of a covered link beside the booked one and the kind of their difference (ADR-1316 P8, M-PR2178, 20261223040233_pr_outcome_compare)"
+      "the hub's own outcome of a covered link beside the booked one and the kind of their difference (ADR-1316 P8, F-PR2178, 20261223040233_pr_outcome_compare)"
     ],
     "primary_key": [
-      "one row per link (M-PR2178)"
+      "one row per link (F-PR2178)"
     ],
     "writer": [
-      "a row is written only when its kind, an outcome or a time changed; none is deleted (E-66, M-PR2178)"
+      "a row is written only when its kind, an outcome or a time changed; none is deleted (E-66, F-PR2178)"
     ]
   }
 }
