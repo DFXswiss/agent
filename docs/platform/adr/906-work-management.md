@@ -1973,9 +1973,12 @@ turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; 
   repairs the order; this is the open part of WM-25 with the group counts (§5a), the new fields' columns, groups,
   history entries and import columns, and the agent tool's list.
 - **No hub call is added or changed**; the ranges were measured through the served hub (hub-call-inventory `V16`):
-  at 5,000 tasks in a workgroup every cell answers within 100 ms; at 100,000 tasks a narrow range does, while a range
-  that leaves most tasks is over 100 ms, as the same list without any range is, because its own order of the latest
-  activity has no index over a whole workgroup - a finding of the list, open with V16.
+  at 5,000 tasks in a workgroup every cell answers within 100 ms; at 100,000 tasks a range that leaves most tasks was
+  over 100 ms, as the same list without any range was, because its own order of the latest activity had no index over
+  a whole workgroup.
+  The index `task_wg_activity` of #2186 repairs that: measured on top of it, every cell of the list and of the counters,
+  eleven kinds of range at 5,000 and at 100,000 tasks, answers within 100 ms (V16), so this package is merged after
+  #2186.
 - **Design acceptance.** [design-acceptance/WM-25a](../design-acceptance/WM-25a/README.md).
 
 ### 7. Reports and dashboards
