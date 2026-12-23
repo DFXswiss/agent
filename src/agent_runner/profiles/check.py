@@ -30,7 +30,7 @@ from psycopg import AsyncConnection
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import model, state
-from agent_runner.queries.rights import REACH_SENTENCE
+from agent_runner.queries.rights import REACH_SENTENCE, refused_next
 from agent_runner.subagents.extensions import QueryOutcome, failure
 
 CHILD_PROFILE = "child_profile"
@@ -39,9 +39,12 @@ WORKGROUP_WIDE = frozenset({"list_tasks", "get_usage", "list_audit", "list_workg
 
 
 def refusal(profile: model.Profile, what: str, depth: int) -> str:
-    """The sentence of a refusal by the profile."""
-    who = "Ask the session that started you." if depth > 0 else "A person can change the task's profile."
-    return f"This session works with the profile {profile.name}, which does not allow {what}. {who}"
+    """The sentence of a refusal by the profile: what the session of `depth` does next (`queries.rights.refused_next`,
+    #2310): a subagent reports to the session that started it, a main session asks a person last."""
+    who = "" if depth > 0 else " A person can change the task's profile."
+    step = refused_next(depth)
+    step = step[:1].upper() + step[1:]
+    return f"This session works with the profile {profile.name}, which does not allow {what}.{who} {step}."
 
 
 async def operation(db: Any, op: Any, session: Any) -> dict[str, Any]:
