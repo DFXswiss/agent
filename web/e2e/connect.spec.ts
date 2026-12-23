@@ -4,9 +4,9 @@
 // (r never in a URL), the agent's claim, "Connected agents" in the settings; an agent cannot pair another one; a second
 // pairing confirmed with the passkey is added next to the first, which stays connected (ADR-432); the agent never
 // receives the user's identity, only the user's public keys and its certificate, and is an agent of the user in the
-// org's log (ADR-082); both stay agents of the user in the log, nothing is rotated, and the second's own disconnect is
-// cleaned up by the user's browser; the audit marker of an
-// agent's action, the disconnect dialogs and the account-level notification; a forged fingerprint, an unknown
+// org's log (ADR-082); both stay agents of the user in the log, nothing is rotated, and the second's own disconnect,
+// taken after the person's step confirmation (ADR-1750 gap G1), is cleaned up by the user's browser; the audit marker
+// of an agent's action, the disconnect dialogs and the account-level notification; a forged fingerprint, an unknown
 // pairing, a malformed link and the repeated gesture after `pairing_gesture_required`; the unlock without PRF; the
 // agent's personal message (rule E-28) quoted as plain text, and nothing of it without one; a member without admin
 // right adds a second orchestrator next to the first one (ADR-432).
@@ -182,16 +182,32 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   );
   await page.getByTestId('agents.dialog.cancel').click();
 
-  // no orchestrator revokes an agent of the account, also not itself: the account's security stays with the person
-  // (#1528, `ORCHESTRATOR_EXCEPTIONS` of agents/scope.py); the person disconnects it in the settings, the other one stays
-  expect((await second.request('DELETE', `/v1/me/agents/${second.id}`)).status).toBe(403);
+  // one orchestrator disconnects itself: revoking an agent is a step of the person, so while the switch
+  // `step_confirmation` is on (ADR-1750 gap G1, #1840) the hub refuses the agent's request until the person confirmed
+  // exactly that request with the passkey in the settings ("Confirmations"); the agent repeats it, the user is notified
+  // (account-level notification), the other one stays
+  const own = `/v1/me/agents/${second.id}`;
+  const refused = await second.request('DELETE', own);
+  expect(refused.status).toBe(403);
+  const asked = refused.body as { error: string; detail: { confirmation_id: string } };
+  expect(asked.error).toBe('confirmation_required');
   expect((await second.request('GET', '/v1/agent/me')).status).toBe(200);
-  await helper.getByTestId('agents.item.menu.more').click();
-  await helper.getByTestId('agents.item.disconnect').click();
-  await page.getByTestId('agents.dialog.confirm').click();
-  await expect(helper).toHaveAttribute('data-state', 'revoked');
-  await expect.poll(async () => (await second.request('GET', '/v1/agent/me')).status).toBe(401);
+  const confirmation = page.locator(
+    `[data-testid="confirmations.item"][data-confirmation="${asked.detail.confirmation_id}"]`,
+  );
+  await expect(confirmation).toContainText('Disconnect an agent');
+  await confirmation.getByTestId('confirmations.confirm').click();
+  await expect(confirmation).toHaveCount(0);
+  expect((await second.request('DELETE', own)).status).toBe(200);
+  expect((await second.request('GET', '/v1/agent/me')).status).toBe(401);
   expect((await agent.request('GET', '/v1/agent/me')).status).toBe(200);
+  await page.goto('/notifications');
+  await page.getByTestId('login.submit').click();
+  const notice = page.locator('[data-testid="notifications.item"][data-kind="agent.account_change"]').first();
+  await expect(notice).toHaveText(/Agent “Helper” disconnected an agent/);
+  await notice.click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(helper).toHaveAttribute('data-state', 'revoked');
   await expect(page.getByTestId('agents.main').locator('[data-testid="agents.item"]')).toHaveAttribute(
     'data-agent',
     agent.id,
