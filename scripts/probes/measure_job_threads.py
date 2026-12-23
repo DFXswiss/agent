@@ -141,7 +141,7 @@ DIAG = (
     "_configure = _timing.configure\n"
     "_timing.configure = lambda *, slow_seconds: _configure(slow_seconds=1e-6)\n"
     "_active = [0]\n"
-    "_submitted = [0]\n"
+    "_waiting = [0]\n"
     "_holding = [0]\n"
     "_pool = [None]\n"
     "_count = threading.Lock()\n"
@@ -158,7 +158,7 @@ DIAG = (
     "        text = str(record.msg)\n"
     "        if text.startswith('hub.slow'):\n"
     "            with _count:\n"
-    "                active, queued, holding = _active[0], _submitted[0] - _active[0], _holding[0]\n"
+    "                active, queued, holding = _active[0], _waiting[0], _holding[0]\n"
     "            print(f'diag.slow at={record.created:.3f} jobs={active} queued={queued} holding={holding}'\n"
     "                  f' lent={_lent()} ' + (text % record.args), file=sys.stderr, flush=True)\n"
     "    except Exception:\n"
@@ -167,11 +167,14 @@ DIAG = (
     "logging.setLogRecordFactory(_record)\n"
     f"_HOLD = {str(HOLD_FLAG)!r}\n"
     f"_HOLD_SECONDS = {HOLD_MS / 1000!r}\n"
-    "def _held(run, name, submitted):\n"
+    "def _held(run, name, submitted, state):\n"
     "    def held(context):\n"
     "        entered, clock = time.time(), time.perf_counter()\n"
     "        _pool[0] = context.pool\n"
     "        with _count:\n"
+    "            if state[0] == 'waiting':\n"
+    "                _waiting[0] -= 1\n"
+    "            state[0] = 'active'\n"
     "            _active[0] += 1\n"
     "            active = _active[0]\n"
     "        hold_ms = 0.0\n"
@@ -198,22 +201,28 @@ DIAG = (
     "import agent_hub.jobs.runner as _runner\n"
     "_threads = getattr(_runner, 'job_workers', _timing.default_workers)()\n"
     "print(f'diag.threads n={_threads}', file=sys.stderr, flush=True)\n"
-    "_run_once = _runner.JobRunner.run_once\n"
-    "async def _timed_run_once(self, job):\n"
-    "    submitted = time.time()\n"
+    "_entry = '_pass' if hasattr(_runner.JobRunner, '_pass') else 'run_once'\n"
+    "_run_once = getattr(_runner.JobRunner, _entry)\n"
+    "async def _timed_run_once(self, job, **options):\n"
+    "    submitted, state = time.time(), ['waiting']\n"
     "    with _count:\n"
-    "        _submitted[0] += 1\n"
+    "        _waiting[0] += 1\n"
     "    try:\n"
-    "        return await _run_once(self, dataclasses.replace(job, run=_held(job.run, job.name, submitted)))\n"
+    "        run = _held(job.run, job.name, submitted, state)\n"
+    "        return await _run_once(self, dataclasses.replace(job, run=run), **options)\n"
     "    finally:\n"
     "        with _count:\n"
-    "            _submitted[0] -= 1\n"
-    "_runner.JobRunner.run_once = _timed_run_once\n"
+    "            if state[0] == 'waiting':\n"
+    "                _waiting[0] -= 1\n"
+    "            state[0] = 'gone'\n"
+    "setattr(_runner.JobRunner, _entry, _timed_run_once)\n"
 )
 """Probes of the measuring process only. Every request's `hub.slow` line with, at that moment, the passes on a thread
 (`jobs`, counted on the worker thread when the pass enters it), the passes handed over and still waiting for a thread
-(`queued`), the connections the passes hold for the hold (`holding`) and the connections the general pool has lent to
-anyone (`lent`). Every pass with the time it was handed over (`submitted`) and entered its thread (`entered`), its wait
+(`queued`: a count of its own, moved to `jobs` in one step under the lock when the pass enters its thread, and dropped
+for a pass cancelled before it entered; with the runner's admission (`JobRunner._pass`) also a pass not yet admitted),
+the connections the passes hold for the hold (`holding`) and the connections the general pool has lent to anyone
+(`lent`). Every pass with the time it was handed over (`submitted`) and entered its thread (`entered`), its wait
 for a thread (`queue_ms`), its hold (`hold_ms`) and its own work (`work_ms`) apart, and the passes on a thread when it
 entered (`active`). The hold of a connection by every pass while `HOLD_FLAG` exists. The threads the passes run on
 (`diag.threads`): `job_workers()` of the runner where it exists, else the general threads (`default_workers()`)."""
@@ -289,34 +298,66 @@ def _figures(values: list[float]) -> dict[str, Any]:
     }
 
 
+LATE_WAIT_SECONDS = 150.0
+"""How long `_cell` waits after its last request for the server-side records of requests the client gave up on."""
+
+
 def _cell(served: Served, client: httpx.Client, path: str, count: int, seconds: float = 3600.0) -> dict[str, Any]:
-    """`count` sequential requests, or as many as `seconds` allow; a request without an answer within the client's
-    timeout is counted (`unanswered`), not retried."""
+    """`count` sequential requests, or as many as `seconds` allow. The client side is counted in the request loop:
+    every attempted request, every answer (`answered`, with its time at the client) and every request without an
+    answer within the client's timeout (`unanswered_after_s`, not retried). The server-side `hub.slow` records are
+    matched to the client's requests by the time the request began on the server (its record's time minus its `ms`):
+    the figures of the server side are those of the answered requests; the record of a request the client gave up on
+    is reported apart (`late_server_completions`), and a record within no request's window (`unmatched`)."""
     start = len(served.lines)
     began = time.perf_counter()
+    attempts: list[tuple[float, float, bool]] = []  # (sent, ended) wall-clock seconds and whether it was answered
+    client_ms: list[float] = []
     unanswered: list[float] = []
     for _ in range(count):
-        sent = time.perf_counter()
+        sent, clock = time.time(), time.perf_counter()
         try:
             response = client.get(path)
             assert response.status_code == 200, (path, response.status_code, response.text[:300])
+            client_ms.append((time.perf_counter() - clock) * 1000)
+            attempts.append((sent, time.time(), True))
         except httpx.TimeoutException:
-            unanswered.append(round(time.perf_counter() - sent, 1))
+            unanswered.append(round(time.perf_counter() - clock, 1))
+            attempts.append((sent, time.time(), False))
         if time.perf_counter() - began > seconds:
             break
         time.sleep(PACE_SECONDS)
+    deadline = time.perf_counter() + (LATE_WAIT_SECONDS if unanswered else 0.5)
+    while time.perf_counter() < deadline:
+        records = sum(1 for line in served.lines[start:] if SLOW_RE.search(line))
+        if records >= len(attempts):
+            break
+        time.sleep(0.5)
     time.sleep(0.5)
     rows = []
+    late: list[float] = []
+    unmatched = 0
     for line in served.lines[start:]:
         if (match := SLOW_RE.search(line)) and match.group(6) == path_template(path):
             fields = dict(part.split("=", 1) for part in match.group(8).split(" "))
             moment = {name: int(match.group(index)) for index, name in enumerate(MOMENT, start=2)}
-            rows.append((moment, fields))
-    rows = rows[:count]
+            begun = float(match.group(1)) - float(fields["ms"]) / 1000
+            owner = next((a for a in attempts if a[0] - 0.05 <= begun <= a[1] + 0.05), None)
+            if owner is None:
+                unmatched += 1
+            elif owner[2]:
+                rows.append((moment, fields))
+            else:
+                late.append(round(float(fields["ms"]) / 1000, 1))
     threads = served.threads()
     busy = [fields for moment, fields in rows if moment["jobs"] >= threads]
     return {
+        "attempted": len(attempts),
+        "answered": len(client_ms),
+        "client_ms": _figures(client_ms),
         "unanswered_after_s": unanswered,
+        "late_server_completions": {"n": len(late), "answered_on_the_server_after_s": late},
+        "unmatched_server_records": unmatched,
         "requests": len(rows),
         "ms": _figures([float(fields["ms"]) for _, fields in rows]),
         "thread_wait_ms": _figures([float(fields["thread_wait_ms"]) for _, fields in rows]),
