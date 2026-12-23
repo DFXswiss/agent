@@ -82,6 +82,8 @@ FROM generate_series(1, %(count)s) i
 """
 ROTATIONS = 3
 """Rotations of the organization's key, each a single request measured on its own (a rotation is no repeat)."""
+HISTORY = 100_000
+"""Finished transfer items of the moved login itself (`_transfer`): the reservation's lookup reads none of them."""
 
 
 def _central_executor(studio: Studio) -> Actor:
@@ -245,6 +247,52 @@ def _rotations(
     return worst
 
 
+HOLD = 0.02
+"""How long another transaction keeps holding the person's lock once a request is seen waiting on it
+(`_while_held`)."""
+
+
+def _while_held(studio: Studio, person: str, call: Callable[[], Any]) -> tuple[float, float]:
+    """`call` (one request) while another transaction holds the person's row (`records.lock_owner`, the first lock
+    of every transfer write, `orgowned._lock_owners`): that transaction waits until a backend waits behind the row
+    (`pg_locks` of the kind `tuple` on `hub.principal`, `pg_stat_activity` `Lock`), holds it `HOLD` longer and
+    commits. The request's whole time from its start, the lock wait included, and the time the row was held after the
+    request began to wait - both in seconds."""
+    import threading  # noqa: PLC0415
+
+    locked, seen, held = threading.Event(), threading.Event(), []
+
+    def holder() -> None:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (person,))
+            mine = connection.info.backend_pid
+            locked.set()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not seen.is_set():
+                with studio.hub.pool.connection() as watch:
+                    row = watch.execute(
+                        "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                        " JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'tuple'"
+                        " AND c.relname = 'principal' AND l.pid <> %s AND a.wait_event_type = 'Lock'",
+                        (mine,),
+                    ).fetchone()
+                if row is not None and int(row[0]) > 0:
+                    seen.set()
+                else:
+                    time.sleep(0.002)
+            began = time.perf_counter()
+            time.sleep(HOLD)
+            held.append(time.perf_counter() - began)
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    assert locked.wait(10)
+    total = slowest_once(call)
+    thread.join(10)
+    assert seen.is_set(), "the request never waited on the person's lock"
+    return total, held[0]
+
+
 def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[str, float]:
     """The move of the admin's own login of the second program (`agent-platform subscriptions transfer --program`) at
     the volume: first refused while the organization holds its record (`409 conflict` `exists`, the probe
@@ -268,6 +316,21 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
     job("to_org", "program", 409, " exists")
     with owner.transaction():
         owner.execute("DELETE FROM hub.credential WHERE id = %s", (record_id,))
+        # a long finished history of the same login (`HISTORY` jobs, each with its one done or failed item), which
+        # the reservation's lookup never reads (`orgowned._PENDING_PROGRAM`, its partial index)
+        owner.execute(
+            "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+            " created_at, updated_at) SELECT gen_random_uuid(), %s, %s, 'to_org', 'history', 1, g %% 2, 1 - g %% 2,"
+            " now(), now() FROM generate_series(1, %s) g",
+            (studio.org, admin.id, HISTORY),
+        )
+        owner.execute(
+            "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+            " updated_at) SELECT id, %s, %s, %s, CASE WHEN done = 1 THEN 'done' ELSE 'failed' END, now()"
+            " FROM hub.subscription_transfer WHERE filter = 'history'",
+            (moved_id, admin.id, studio.org),
+        )
+        owner.execute("ANALYZE hub.subscription_transfer_item")
     left = job("to_org", "program", 200)
     # a second job of the same login while the first one's item is pending: `duplicate` (`orgowned._reserve_program`)
     job("to_org", "program", 409, " duplicate")
@@ -280,6 +343,12 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
             (left,),
         )
     forth = job("to_org", "program", 200, " releasing an hour-old reservation")
+    # contended: a start of the login while another transaction holds the person's lock (`_while_held`), the whole
+    # request from its start, the lock wait included; the hub's own figure of the route takes the same request
+    again = {"id": str(uuid7()), "direction": "to_org", "filter": "program", "subscriptions": [moved_id]}
+    total, held = _while_held(studio, admin.id, lambda: status(admin.browser.post(base, json=again), 409))
+    found["POST /v1/orgs/{org}/subscription-transfers (to_org, 409 duplicate, contended)"] = total
+    found["held: the person's lock after that start began to wait"] = held
     sealed = studio.desk.record(
         studio.org_actor, KIND, record_id=moved_id, version=2, epoch=epoch, author=admin, key=studio.org_key(epoch),
         body=PROGRAM_LOGIN,
@@ -290,11 +359,13 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
     )
     back = job("to_user", f"back={forth}", 200)
     returned = {"record": studio.desk.record(admin, KIND, record_id=moved_id, version=3, body=PROGRAM_LOGIN)}
-    found["PUT .../items/{id} (the program's login back to the person)"] = slowest_once(
-        lambda: status(
-            admin.browser.put(f"{base}/{back}/items/{moved_id}", json={**returned, "expected_version": 2}), 200
-        )
+    url = f"{base}/{back}/items/{moved_id}"
+    # contended: the item back while another transaction holds the person's lock, the lock wait included
+    total, held = _while_held(
+        studio, admin.id, lambda: status(admin.browser.put(url, json={**returned, "expected_version": 2}), 200)
     )
+    found["PUT .../items/{id} (the program's login back to the person, contended)"] = total
+    found["held: the person's lock after that item began to wait"] = held
     return found
 
 

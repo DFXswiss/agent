@@ -692,6 +692,51 @@ class _Live:
     model_access: str | None = "subscription"
 
 
+@pytest.mark.parametrize("own_version", [5, 6])  # equal versions, and a newer own record
+def test_a_failed_switch_from_the_organizations_record_to_the_own_one_keeps_nothing(
+    cached: dict[str, Any], org_cache: dict[str, Any], monkeypatch: pytest.MonkeyPatch, own_version: int
+) -> None:
+    """Review 2 of #2266 at 64ec091: the gateway holds the organization's record and the order names the owner's own
+    record, which is cached here but does not open. A change of the installed owner goes through the ordered
+    provisioning (`ordered.provide`), not the renewal of the same owner's record (`owner_target`, whose `KEEP` would
+    leave the organization's token in place): `target` refuses the order (`REFUSED`, reported `unreadable`), and
+    `refresh` withdraws the organization's credential - nothing of it is retained."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    env, session = _switch_env(monkeypatch)
+    reported: list[str] = []
+
+    async def report(_env: Any, _session_id: str, _given: orders.Order, reason: str) -> None:
+        reported.append(reason)
+
+    async def unreadable(_env: Any, _owner: str, _kind: str) -> str:
+        return access.UNUSABLE
+
+    monkeypatch.setattr(ordered, "report", report)
+    monkeypatch.setattr(access, "owner_opened", unreadable)
+    cached["rows"]["openai_subscription"] = (own_version, {})
+    org_stamp = access.Stamp(access="subscription", owner_id=desired().org_id, version=5)
+    access.provisions(env.context).stamps[session.id] = org_stamp
+    own_order = orders.Order(seq=4, kind="subscription", source=orders.OWN)
+    assert asyncio.run(gateways.target(env, session, (desired(), own_order))) == gateways.REFUSED
+    assert reported == [orders.UNREADABLE]
+    # the renewal itself: the refused order withdraws the organization's credential at once
+    withdrawn: list[tuple[str, str]] = []
+
+    async def withdraw(_env: Any, found: Any, cause: str) -> None:
+        withdrawn.append((found.id, cause))
+
+    async def misbound(_env: Any, _session: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(gateways, "_withdraw", withdraw)
+    monkeypatch.setattr(gateways, "_ended_misbound", misbound)
+    monkeypatch.setattr(gateways, "read_order", lambda _env, _session: (desired(), own_order))
+    asyncio.run(gateways.refresh(env, session))
+    assert withdrawn == [("s1", gateways.REFUSED)]
+    assert "s1" in access.provisions(env.context).withdrawn
+
+
 def _purge_world(
     monkeypatch: pytest.MonkeyPatch,
     stamp: access.Stamp | None,

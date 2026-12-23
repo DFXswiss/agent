@@ -416,9 +416,13 @@ async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, or
         found = await ordered.provide(env, wanted, order, start=False)
         return found.stamp, None if known == found.stamp else found.credential
     if order.label != orders.OPERATOR:
-        if await operator.bound(env.context, session.id) is None:
+        # the gateway holds a credential of another owner (the organization's record of a further family): a move to
+        # the owner's own record is a change of the installed owner, never a renewal of the same owner's record
+        foreign = known is not None and known.operator is None and known.owner_id != (session.owner_id or "")
+        if not foreign and await operator.bound(env.context, session.id) is None:
             return None
-        # from a subscription of the organization to the owner's own record: opened as a start opens it
+        # from a subscription of the organization to the owner's own record: opened as a start opens it, and refused
+        # (`ordered.Refused`, the old credential withdrawn) when it does not open - the gateway keeps nothing
         found = await ordered.provide(env, wanted, order, start=False)
         await operator.unbind(env.context, session.id)
         return found.stamp, found.credential

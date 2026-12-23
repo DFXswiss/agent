@@ -820,6 +820,54 @@ def test_a_reservation_nobody_can_finish_is_released_by_a_new_start(desk: Any) -
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
 
 
+def test_a_reservation_towards_another_organization_is_released_by_a_start_in_this_one(desk: Any) -> None:
+    """A person who administers two organizations starts the move of the own login to the second one and then to
+    this one: the second job's pending item can never finish once the person moves the login here, so the start here
+    releases it (`released`) and reserves the login for its own job; the login is still the person's one record. The
+    second organization is the projection of its log (its row and the person's active admin membership)."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    admin = scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    other = str(uuid7())
+    studio.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, now(), 0, 'h')",
+        other,
+        scene.wg,
+        admin.id,
+    )
+    studio.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq, consented)"
+        " VALUES (%s, %s, 'user', 'admin', 0, true)",
+        other,
+        admin.id,
+    )
+    elsewhere = UUID(uuid7())
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        orgowned.start_transfer(
+            connection,
+            org=UUID(other),
+            user=UUID(admin.id),
+            transfer_id=elsewhere,
+            direction="to_org",
+            filter_text="program",
+            subscriptions=[UUID(record_id)],
+            now=studio.hub.clock(),
+        )
+    here = _job(studio, admin, "to_org", record_id)
+    rows = studio.rows(
+        "SELECT transfer_id::text, state, reason FROM hub.subscription_transfer_item WHERE credential_id = %s"
+        " ORDER BY transfer_id",
+        record_id,
+    )
+    assert sorted(rows) == sorted([(str(elsewhere), "failed", "released"), (here, "pending", None)])
+    assert _owner(studio, record_id) == [(admin.id, "user", True, 1)]
+
+
 def test_an_item_of_a_record_that_is_gone_is_refused_as_moved(desk: Any) -> None:
     """The record of a pending item was deleted (`DELETE /v1/subscriptions/{id}`): `orgowned._kind_of` reads it as a
     further subscription, and its write is `409 conflict` `transfer_item_moved`; nothing is stored."""
@@ -996,6 +1044,103 @@ def _rotation(studio: Studio, epoch: int, record_list: list[Json]) -> Any:
         )
 
     return rotate
+
+
+def _demotion(studio: Studio, person: Any) -> Any:
+    """The demotion of `person` as the organization's log writes it: the org row locked (`orgs.append.append_batch`)
+    and the member's role changed by the projection (`orgs.projection`), in one transaction."""
+
+    def demote(connection: Any) -> None:
+        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
+        connection.execute(
+            "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", (studio.org, person.id)
+        )
+
+    return demote
+
+
+def _fail_item(studio: Studio, person: Any, job: str, record_id: str) -> Any:
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    def fail(connection: Any) -> Any:
+        return orgowned.fail_item(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(person.id),
+            transfer_id=UUID(job),
+            record_id=UUID(record_id),
+            reason="stopped",
+            now=studio.hub.clock(),
+        )
+
+    return fail
+
+
+@pytest.mark.parametrize("write", ["start", "item", "failure"])
+def test_a_demotion_committed_while_a_transfer_write_waited_refuses_it(desk: Any, write: str) -> None:
+    """Review 2 of #2266 at 64ec091: the admin right is checked again under the owners' locks
+    (`orgowned._lock_owners`). A demotion of the job's starter holds the organization's row and commits while the
+    start, the item's write or its failure waits on it (shown in `pg_locks`): the write is refused, and the record's
+    owner and the item's state are as before."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    record_id = _own(studio, second)
+    job = None if write == "start" else _job(studio, second, "to_org", record_id)
+    if job is None:
+        waiting = _start(studio, second, UUID(uuid7()), record_id)
+    elif write == "item":
+        waiting = _put_item(studio, second, job, _record(studio, second, version=2, record_id=record_id), 1)
+    else:
+        waiting = _fail_item(studio, second, job, record_id)
+    result = _concurrent(studio, _demotion(studio, second), waiting, waits_on=OWNER_RELATIONS)
+    assert isinstance(result, HubError)
+    assert result.code in ("forbidden", "not_found")
+    assert _owner(studio, record_id) == [(second.id, "user", True, 1)]
+    items = studio.rows("SELECT state FROM hub.subscription_transfer_item WHERE credential_id = %s", record_id)
+    assert items == ([] if job is None else [("pending",)])
+
+
+def test_a_deletion_that_waited_for_a_transfer_of_its_record_is_refused(desk: Any) -> None:
+    """Review 2 of #2266 at 64ec091 (a risk before this pull request): `DELETE /v1/subscriptions/{id}` authorizes the
+    deletion for the owner it read (`orgowned.manageable`) before the owner's lock. A transfer that moves the record to
+    the organization commits while the deletion waits on that lock (shown in `pg_locks`): the deletion finds the record
+    under another owner and is `404 not_found` (`records.delete_identity` deletes only for the authorized owner) - the
+    moved record stays."""
+    from agent_hub.credentials import records  # noqa: PLC0415
+    from agent_hub.errors import HubError  # noqa: PLC0415
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _further(studio, admin)
+    job = _job(studio, admin, "to_org", record_id, "domain=example.com")
+    moved = studio.desk.record(
+        studio.org_actor,
+        "claude_subscription",
+        version=2,
+        epoch=1,
+        author=admin,
+        key=studio.org_key(1),
+        body={"kind": "oauth_login"},
+        record_id=record_id,
+    )
+
+    def delete(connection: Any) -> Any:
+        identity = orgowned.manageable(connection, UUID(record_id), UUID(admin.id), enabled=True)
+        actor = records.Author(id=UUID(admin.id), kind="user", sig_public=b"")
+        return records.delete_identity(
+            connection, identity, actor=actor, now=studio.hub.clock(), root_key=studio.hub.config.platform_root_key
+        )
+
+    result = _concurrent(studio, _put_item(studio, admin, job, moved, 1), delete, waits_on=OWNER_RELATIONS)
+    assert isinstance(result, HubError)
+    assert result.code == "not_found"
+    assert studio.rows("SELECT owner_kind, version FROM hub.credential WHERE id = %s", record_id) == [("org", 2)]
 
 
 @pytest.mark.parametrize("first", ["renewal", "item"])

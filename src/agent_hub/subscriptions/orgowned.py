@@ -134,13 +134,14 @@ class Item:
 
 
 _MOVED_BY = (
-    "SELECT DISTINCT i.credential_id FROM hub.subscription_transfer_item i"
+    "SELECT r.id FROM unnest(%s::uuid[]) AS r(id) WHERE EXISTS (SELECT 1 FROM hub.subscription_transfer_item i"
     " JOIN hub.subscription_transfer t ON t.id = i.transfer_id"
-    " WHERE i.credential_id = ANY(%s::uuid[]) AND i.from_owner = %s AND i.to_owner = %s AND i.state = 'done'"
-    " AND t.direction = 'to_org'"
+    " WHERE i.credential_id = r.id AND i.from_owner = %s AND i.to_owner = %s AND i.state = 'done'"
+    " AND t.direction = 'to_org')"
 )
 """The records among some that were moved from the user to the organization by a job item that is done (the
-rollback's condition), one probe of `subscription_transfer_item_credential` per record in one statement."""
+rollback's condition): one probe of `subscription_transfer_item_credential` per record that stops at its first such
+item (`EXISTS`), so a long finished history of a record is never read in full."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
 second agent program's family, which a person holds as its one primary record of the kind and an organization holds as
@@ -219,18 +220,23 @@ def _lock_owners(connection: Connection, user: UUID, org: UUID) -> None:
     pairs = sorted([(user, records.USER), (org, records.ORG)], key=lambda pair: str(pair[0]))
     for owner, kind in pairs:
         records.lock_owner(connection, owner, kind)
+    # the admin right again under the organization's lock: a change of the organization's log (a demotion) holds the
+    # same row (`orgs.append`) and may have committed while this write waited; the early check before the locks only
+    # keeps a caller from locking an organization it is no admin of
+    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
 
 
 _PENDING_PROGRAM = (
     "SELECT i.transfer_id, i.credential_id,"
     " (SELECT t.org_id FROM hub.subscription_transfer t WHERE t.id = i.transfer_id),"
-    " (SELECT t.started_by FROM hub.subscription_transfer t WHERE t.id = i.transfer_id), i.updated_at, i.state"
-    " FROM hub.subscription_transfer_item i WHERE i.credential_id = ANY(%s::uuid[]) ORDER BY i.transfer_id"
+    " (SELECT t.started_by FROM hub.subscription_transfer t WHERE t.id = i.transfer_id), i.updated_at"
+    " FROM hub.subscription_transfer_item i WHERE i.credential_id = ANY(%s::uuid[]) AND i.state = 'pending'"
+    " ORDER BY i.transfer_id"
 )
-"""The items of program logins with their job's organization, starter and state: the items by
-`subscription_transfer_item_credential` and each job by its primary key (scalar subqueries, never a join that reads
-every job); the pending ones are kept in `_reserve_program`, so the plan never reads the index of every pending item
-(`subscription_transfer_item_pending`)."""
+"""The pending items of program logins with their job's organization and starter: the items by their own partial
+index (`subscription_transfer_item_credential_pending`, the migration
+`20261223152632_subscription_transfer_item_reservation`), which holds only pending items, so a long finished history
+of the record is never read; each job by its primary key (scalar subqueries, never a join that reads every job)."""
 RESERVATION_S = 3600
 """How long a pending item reserves its program login (`_reserve_program`): longer than the tool waits for a renewal
 before it goes on with the job (`agent_platform.orgsubs`, `RENEW_BEFORE_S` plus `MOVE_MARGIN_S`); after it a new start
@@ -253,9 +259,7 @@ def _reserve_program(connection: Connection, *, org: UUID, user: UUID, logins: S
     if not logins:
         return
     ids = sorted(str(item) for item in logins)
-    for job, record_id, job_org, starter, updated, state in connection.execute(_PENDING_PROGRAM, (ids,)).fetchall():
-        if state != "pending":
-            continue
+    for job, record_id, job_org, starter, updated in connection.execute(_PENDING_PROGRAM, (ids,)).fetchall():
         obsolete = (
             UUID(str(job_org)) != org
             or updated.timestamp() + RESERVATION_S <= now.timestamp()
