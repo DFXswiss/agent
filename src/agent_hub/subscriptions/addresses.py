@@ -33,8 +33,9 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
 The missing reasons the hub names (`MISSING`): `admins` - an organization's record no admin stored an address of yet;
 `owner` - a person's record its owner stored none of yet in the row's organization; `admins_login`, `owner_login` - the
 same after a login with a new account cleared it (Limit 1); `outside` - a record of the operator's pool whose owner is
-no member of the row's organization (Limit 2). A client adds the reasons it finds itself (an address that does not
-open, records it has not loaded).
+no member of the row's organization (Limit 2), also when the owner left after storing one: only that owner can store
+it; `absent` - the writer's verified record names no address (a setup token). A client adds the reasons it finds
+itself (an address that does not open, records it has not loaded).
 """
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ from agent_hub.orgs.logs import member_orgs
 Connection = psycopg.Connection[Any]
 KINDS = ("claude_subscription", "openai_subscription")
 """The kinds of subscription records an address is sealed for (`hub.credential.kind`)."""
-MISSING = ("admins", "owner", "admins_login", "owner_login", "outside")
+MISSING = ("admins", "owner", "admins_login", "owner_login", "outside", "absent")
 """The missing reasons the hub names (module docstring)."""
 MAX_WRITE = 50
 """The most addresses one write names: one per organization of the owner (the contracts' bound of the organizations of
@@ -163,24 +164,32 @@ class Wanted:
 
 def annotate(connection: Connection, wanted: Sequence[Wanted]) -> list[dict[str, Any]]:
     """The object `address` of each row (module docstring): `sealed` the current address sealed for the first of the
-    row's organizations that holds one, else `missing` the reason. Three statements for every row at once."""
+    row's organizations that holds one and where its writer still is - the owning organization itself, or one the owning
+    person is an active member of -, else `missing` the reason. An address stored while a pool's owner was a member of
+    an organization the owner left is never shown: nobody there could replace it. Three statements for every row at
+    once."""
     orgs = {org for item in wanted for org in item.orgs}
     held = current(connection, (item.record for item in wanted), orgs)
     members = _members(connection, (item.owner for item in wanted), orgs)
     found: list[dict[str, Any]] = []
     for item in wanted:
+        owner = str(item.owner)
+        # the organizations of the row whose address the record's writer can keep current
+        writable = [org for org in item.orgs if org == owner or (org, owner) in members]
         stored = held.get(str(item.record), {})
-        sealed = next((stored[org] for org in item.orgs if org in stored and stored[org].sealed is not None), None)
+        sealed = next((stored[org] for org in writable if org in stored and stored[org].sealed is not None), None)
         if sealed is not None:
             found.append({"sealed": sealed.body(), "missing": None})
             continue
-        cleared = any(org in stored for org in item.orgs)
-        if str(item.owner) in item.orgs:
-            reason = "admins_login" if cleared else "admins"
-        elif any((org, str(item.owner)) in members for org in item.orgs):
-            reason = "owner_login" if cleared else "owner"
-        else:
+        ended = next((stored[org] for org in writable if org in stored), None)
+        if not writable:
             reason = "outside"
+        elif ended is not None and ended.reason == "absent":
+            reason = "absent"
+        elif owner in writable:
+            reason = "admins_login" if ended is not None else "admins"
+        else:
+            reason = "owner_login" if ended is not None else "owner"
         found.append({"sealed": None, "missing": reason})
     return found
 

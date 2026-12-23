@@ -29,7 +29,7 @@ from .seeding import default_wg, new_task
 WEB = Path(__file__).resolve().parents[3] / "web"
 I18N = WEB / "src" / "core" / "i18n"
 SERVED: dict[str, Any] = {"access": "subscription", "current": None, "served": [], "unattributed_tokens": 0}
-TOOL_STEPS = {"admins", "owner", "admins_login", "owner_login", "outside", "unopened", "unloaded"}
+TOOL_STEPS = {"admins", "owner", "admins_login", "owner_login", "outside", "absent", "unopened", "unloaded"}
 """The reasons of a missing address whose repair the tool names with its own command instead of the page's step."""
 NOT_SAID = {"decision.others", "decision.decided"}
 """The sentences of the page's line the tool does not say: it shows the candidates and `decided_at` themselves. The

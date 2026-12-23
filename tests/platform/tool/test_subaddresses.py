@@ -126,6 +126,10 @@ def test_the_hubs_reason_with_the_id_and_the_repair(reason: str) -> None:
     assert "agent-platform subscriptions addresses" in found["title"]
     if reason.startswith("admins"):
         assert f"--org {ORG}" in found["title"]
+    # finding 4 of the second review of #2312: the pool's repair names the operator who owns the subscription, never
+    # any operator
+    if reason == "outside":
+        assert "only the platform operator who owns this subscription" in found["title"]
 
 
 def test_an_address_that_does_not_open_or_has_no_key_is_never_called_not_stored() -> None:

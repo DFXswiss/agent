@@ -451,6 +451,61 @@ def test_the_reasons_without_an_address(desk: Any) -> None:
     assert cleared == {"sealed": None, "missing": "owner_login"}
 
 
+def test_a_pool_owner_who_left_shows_no_stored_address_and_another_operator_does_not_repair_it(desk: Any) -> None:
+    # finding 4 of the second review of #2312: a stored address no longer wins once its writer left the organization
+    studio = Studio(desk)
+    scene = studio.scene
+    owner = str(scene.reader.id)
+    pooled = _record(studio, owner, "user")
+    _released(studio, pooled, owner, pool=True, orgs=[])
+    item = _sealed(studio, pooled, "pool@example.com")
+    _wrote(_write(scene.reader, pooled, item))
+
+    def annotated() -> dict[str, Any]:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            [found] = addresses.annotate(connection, [addresses.Wanted(pooled, owner, (studio.org,))])
+        return found
+
+    # while the pool's owner is a member, the address it stored is the row's
+    assert annotated() == {"sealed": item, "missing": None}
+    # the owner leaves: nobody of the organization can replace that address any more, so it is never shown
+    studio.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1000 WHERE org_id = %s AND principal_id = %s",
+        studio.org,
+        owner,
+    )
+    assert annotated() == {"sealed": None, "missing": "outside"}
+    # another member - an operator joining or any other - does not repair it: only the subscription's own owner can
+    # store it, so the reason stays and its step names that owner
+    other = str(scene.admin.id)
+    assert studio.rows(
+        "SELECT 1 FROM hub.org_member WHERE org_id = %s AND principal_id = %s AND removed_seq IS NULL",
+        studio.org,
+        other,
+    ) == [(1,)]
+    assert annotated() == {"sealed": None, "missing": "outside"}
+
+
+def test_an_ended_address_names_the_record_without_one(desk: Any) -> None:
+    # finding 5 of the second review of #2312: a verified record that names no address is told apart from a login's
+    # clear
+    studio = Studio(desk)
+    scene = studio.scene
+    person = str(scene.admin.id)
+    mine = _record(studio, person, "user")
+    _wrote(_write(scene.admin, mine, _sealed(studio, mine)))
+    _wrote(_write(scene.admin, mine, {"org_id": studio.org, "epoch": _epoch(studio), "sealed": None}))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        [ended] = addresses.annotate(connection, [addresses.Wanted(mine, person, (studio.org,))])
+    assert ended == {"sealed": None, "missing": "absent"}
+    # a new address of the record replaces the end
+    item = _sealed(studio, mine, "again@example.com")
+    _wrote(_write(scene.admin, mine, item))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        [found] = addresses.annotate(connection, [addresses.Wanted(mine, person, (studio.org,))])
+    assert found == {"sealed": item, "missing": None}
+
+
 def test_the_removed_event_kind_is_refused(desk: Any) -> None:
     # the event kind `subscription.address` of #2260 is gone (ADR-1892 section 6c as amended): a client that still
     # writes it or names it in a read gets the answer of a kind the matrix does not have; the fixture

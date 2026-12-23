@@ -15,9 +15,9 @@ Every subscription is named by its e-mail address, never by its owner's member n
   its organization, epoch and record.
 
 Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
-(`missing`: the reason of the hub - `admins`, `owner`, `admins_login`, `owner_login`, `outside` - or of the reader -
-`unopened`, `unloaded`, `none`, `unverifiable`, `program`, `file`, `gone`) and carries `address_missing` with the
-reason. The steps name the tool's own command where the page names a visit of “My subscriptions”.
+(`missing`: the reason of the hub - `admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent` - or of the
+reader - `unopened`, `unloaded`, `none`, `unverifiable`, `program`, `file`, `gone`) and carries `address_missing` with
+the reason. The steps name the tool's own command where the page names a visit of “My subscriptions”.
 
 `subscriptions addresses [--org <org_id>]` (`store`) stores the addresses that are due: without `--org` those of the
 caller's own records (`own_addresses` of `GET /v1/me/subscriptions`), opened with the caller's `CK`; with `--org` those
@@ -52,7 +52,7 @@ PROGRAM_KIND = "openai_subscription"
 PROFILE_CLAIM = "https://api.openai.com/profile"
 """The claim of the second program's access token that names the account's profile (`PROFILE_CLAIM` of the web)."""
 TOKEN_PART_MAX = 16384
-HUB_MISSING = ("admins", "owner", "admins_login", "owner_login", "outside")
+HUB_MISSING = ("admins", "owner", "admins_login", "owner_login", "outside", "absent")
 """The reasons the hub names for a row without an address (`agent_hub.subscriptions.addresses.MISSING`)."""
 
 MISSING = {
@@ -74,10 +74,16 @@ MISSING = {
         " `" + COMMAND + "` or opens “My subscriptions”, which stores the new one for the members."
     ),
     "outside": (
-        "Address not stored (pool subscription {id}) - nobody can store it for an organization without a platform"
-        " operator as a member; an admin of this organization adds a platform operator as a member, whose next `"
+        "Address not stored (pool subscription {id}) - only the platform operator who owns this subscription can store"
+        " it, and that operator is no member of this organization; an admin of this organization asks the platform's"
+        " support, naming the subscription's ID, to add that operator as a member, whose next `"
         + COMMAND
         + "` or visit to “My subscriptions” stores it."
+    ),
+    "absent": (
+        "No address (subscription {id}) - its login names no e-mail address, for example a setup token; its owner logs"
+        " it in again with the account's login, then runs `" + COMMAND + "` or opens “My subscriptions”, which stores"
+        " the account's address."
     ),
     "unopened": (
         "Address cannot be opened (subscription {id}) - run the command again; if it stays, whoever stores it (an admin"

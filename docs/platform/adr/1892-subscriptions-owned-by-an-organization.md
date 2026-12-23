@@ -244,6 +244,11 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
 - The reasons a row names, each with the subscription's ID and a repair that works, in German, English and the agent tool (`subscriptions.address.missing.*`, `agent_platform/subaddresses.MISSING`): the hub's `admins`, `owner`, `admins_login`, `owner_login`, `outside`.
   The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program`, `file` (a token file) and `gone` (no longer in the reader's list).
   The agent tool names its own command where the page names a visit or a reload.
+  The hub also names `absent`: the record's verified login names no address, for example a setup token, and the owner's next login with the account's login stores one.
+  The hub decides the reason over the organizations the record's owner may write for: an address stored while a pool's owner was a member of an organization the owner left is never shown there, and the row says `outside`, also while another operator is a member.
+  Such a row's step is a support request naming the ID, so that the owning operator becomes a member, because only that operator opens the record.
+  A row never names both an address and a reason: `subscription_address` holds exactly one of `sealed` and `missing`.
+  The summary rows of the agent tool and of its history carry the reason as `address_missing` beside `title`.
 - Visible ID, a justified deviation from C9 of [ADR-796](796-calm-pages.md) (also on its sub-pages of C4): a row without an address shows its subscription's ID in the sentence, because the ID is the one fact that tells two such rows apart and the repair (an admin's or the owner's command, a support request) names it; the copy control stays beside the title.
   `web/tests/core/names-class.test.ts` lists each of these sentences in `ID_MESSAGES`.
 - Removed: the event kind `subscription.address` and everything around it - the hub's writer check and bound (`agent_hub.events.addresses`), the paged reads and the address book of the web (`web/src/ui/subscriptions/addressBook.ts`) and of the agent tool (`Account.subscription_addresses`).

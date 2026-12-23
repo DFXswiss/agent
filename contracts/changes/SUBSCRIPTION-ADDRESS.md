@@ -14,8 +14,10 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
   `admins_login`, `owner_login`, `outside` - why the hub holds no address for the reader's organization.
 - New `own_subscription_address`: `{id, kind, sealed, due}` - the addresses stored for one of the reader's own records
   (`sealed`, one per organization) and the organizations where one is due (`due`).
-- `address` (a `subscription_address`) is added to the shared rows of `GET /v1/me/subscriptions`, to the served entries
-  of a session (not to `current`) and to the rows of `GET /v1/orgs/{org}/subscriptions`.
+- `address` (a `subscription_address`) is added to the shared rows of `GET /v1/me/subscriptions` and to the served
+  entries of a session (not to `current`).
+  The rows of `GET /v1/orgs/{org}/subscriptions` carry none: its admins read the addresses of the separate array
+  `addresses` (with `records=sealed`, below).
 
 ## Endpoints
 
@@ -57,6 +59,13 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
 - Hub migration `20261223202432_subscription_address_head` adds `record_version`, the reason `absent` and the
   projection `hub.subscription_address_head`; migration `20261223200000_subscription_address` is unchanged.
 - An older client that sends no `version` is refused `400 request_invalid` at `/version`; it never stores an address.
+- `subscription_address.missing` adds `absent`: the record's login names no address, so the newest stored row ended it.
+- `subscription_address` states its exclusivity in the schema (`oneOf`): `sealed` set and `missing` null, or `sealed`
+  null and `missing` set (fixtures `api/subscriptions-list.response/{valid/address-absent,invalid/address-neither,
+  invalid/address-both}.json`).
+- `missing` is decided over the organizations the owner may write for (the owning organization, or each of the owner's
+  organizations for a person's record): a row of an organization the owner left counts no more and the reason is
+  `outside`, also when another operator is still a member.
 
 ## Events
 

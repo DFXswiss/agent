@@ -26,7 +26,9 @@
 // - Limit 1: a login with a new account runs on a platform device that holds no member key; the hub clears the stored
 //   addresses with the record's write (`admins_login`, `owner_login`) and the next visit of the writer stores new ones.
 // - Limit 2: the operator's pool reaches organizations the operator is no member of; nobody can seal an address for
-//   such an organization (`outside`).
+//   such an organization (`outside`), and the hub shows none stored before the operator left: only the operator who
+//   owns the subscription can store it, once a member again.
+// - `absent`: the writer's verified record names no address (a setup token), so the stored one ended.
 import { isAddress, openAddress, sealAddress } from '../crypto/subaddress';
 import { fetchRecord, openRecord, ownKeys } from '../credentials/records';
 import { epochKey, ORG } from '../log/state';
@@ -69,7 +71,7 @@ export function tokenAddress(token: unknown): string | null {
 }
 
 /** The reasons the hub names for a row without an address (`agent_hub.subscriptions.addresses.MISSING`). */
-export const HUB_MISSING = ['admins', 'owner', 'admins_login', 'owner_login', 'outside'] as const;
+export const HUB_MISSING = ['admins', 'owner', 'admins_login', 'owner_login', 'outside', 'absent'] as const;
 export type HubMissing = (typeof HUB_MISSING)[number];
 
 /** Why a subscription shows no address (`subscriptions.address.missing.*`): the hub's reasons (`HubMissing`),

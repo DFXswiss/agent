@@ -6271,7 +6271,7 @@
     },
     "subscription_address": {
       "type": "object",
-      "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login with a new account cleared it, Limit 1), outside (a record of the operator's pool whose owner is no member of the reader's organization, Limit 2)",
+      "description": "ADR-1892 section 6c: the address of a row a member sees - sealed for one of the reader's organizations, or null and missing names why: admins (an organization's record no admin stored an address of yet), owner (a person's record its owner stored none of yet in the row's organization), admins_login and owner_login (a login with a new account cleared it, Limit 1), outside (a record of the operator's pool whose owner is no member of the reader's organization, also after the owner left it, Limit 2), absent (the writer's verified record names no address); exactly one of sealed and missing is set",
       "properties": {
         "sealed": {
           "anyOf": [
@@ -6292,7 +6292,8 @@
                 "owner",
                 "admins_login",
                 "owner_login",
-                "outside"
+                "outside",
+                "absent"
               ]
             },
             {
@@ -6304,6 +6305,28 @@
       "required": [
         "sealed",
         "missing"
+      ],
+      "oneOf": [
+        {
+          "properties": {
+            "sealed": {
+              "$ref": "#/$defs/sealed_subscription_address"
+            },
+            "missing": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "sealed": {
+              "type": "null"
+            },
+            "missing": {
+              "type": "string"
+            }
+          }
+        }
       ],
       "additionalProperties": false
     },

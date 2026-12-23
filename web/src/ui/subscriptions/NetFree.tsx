@@ -35,7 +35,7 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   // at once for the holder of the role `operator`, whose figures need the names of the opened records
   const named = useNamedSummary();
   const [figured, setFigured] = useState(false);
-  const { rows, error, reload } = useSubscriptions(!named && !figured);
+  const { rows, error, reload, addresses } = useSubscriptions(!named && !figured);
   const now = useNow(true, TICK_MS);
   // only the variant shown is read (SUB-VARIANT, 06-web.md section 12.2a): half the answer of both
   const read = useSummary(rows, rangeId, fable ? 'fable' : 'general');
@@ -68,6 +68,8 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
       reload: error !== null ? reload : read.reload,
     },
     reload,
+    /** The members' addresses of the own records the load could not store (`AddressOutcomes`). */
+    addresses,
   };
 }
 

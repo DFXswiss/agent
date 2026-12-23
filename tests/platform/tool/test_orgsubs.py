@@ -5,6 +5,7 @@ opens with the organization's key only, a rotated record with the new epoch only
 
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 from collections.abc import Callable
@@ -13,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import orgsubs
+from agent_platform import orgsubs, subaddresses
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json
@@ -412,6 +413,51 @@ def _program(
     return seal_credential(key, fields, body, v.identity(author).sig)
 
 
+def _jwt(claims: Json) -> str:
+    """An access token as the provider issues it: a JWT whose payload carries `claims` (its signature is not read)."""
+
+    def part(value: object) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'RS256'})}.{part(claims)}.c2ln"
+
+
+@pytest.mark.parametrize("case", ["address", "no_address", "not_logged_in", "author", "epoch"])
+def test_the_organizations_program_login_is_opened_and_titled_in_the_list(account: Account, case: str) -> None:
+    # finding 7 of the second review of #2312: the same opener, token reader and naming as every other row; `bob` is a
+    # member who reads no credential key of the organization
+    _with_key(account)
+    bodies = {
+        "address": {"token": _jwt({"email": "org-gpt@example.com"}), "kind": "oauth_login"},
+        "no_address": {"token": "pasted-token", "kind": "oauth_login"},
+        "not_logged_in": {"kind": "oauth_login"},
+    }
+    plain = body_json(bodies[case]) if case in bodies else None
+    record = _program(
+        account,
+        author="bob" if case == "author" else "alice",
+        epoch=2 if case == "epoch" else 1,
+        plain=plain,
+    )
+    rid = record["header"]["id"]
+    account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
+    listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    [found] = listed["program_subscriptions"]
+    expected: Json = {"kind": PROGRAM, "id": rid, "version": 1}
+    if case == "address":
+        expected.update(status="logged_in", title="org-gpt@example.com", email="org-gpt@example.com")
+    elif case == "no_address":
+        expected.update(status="logged_in", **subaddresses.missing("program", rid))
+    elif case == "not_logged_in":
+        expected.update(status="not_logged_in", **subaddresses.missing("program", rid))
+    else:
+        code = "author_not_writer" if case == "author" else "epoch_stale"
+        expected.update(unverifiable=code, **subaddresses.missing("unverifiable", rid))
+    assert found == expected
+    # never a secret of the record
+    assert "pasted-token" not in json.dumps(found)
+
+
 def _with_key(account: Account) -> None:
     """The organization's key of epoch 1, held by the account and the hub."""
     account.ok = {1: secrets.token_bytes(32)}
@@ -423,22 +469,32 @@ def _rotate(account: Account) -> Json:
 
 
 def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_second_program(account: Account) -> None:
-    """`subscriptions org` shows the organization's record of the second program by kind, ID and version, never its
-    secret; `subscriptions org-rotate` seals it again with the next version under the new epoch. A hub without the
-    field `program_records` (before ADR-1882 as amended) is read as before."""
+    """`subscriptions org` shows the organization's record of the second program by kind, ID and version, opened and
+    titled by the address its token names, never its secret; `subscriptions org-rotate` seals it again with the next
+    version under the new epoch. A hub without the field `program_records` (before ADR-1882 as amended) is read as
+    before."""
     _with_key(account)
     record = _program(account)
     rid = record["header"]["id"]
     account.hub.program[rid] = record
     account.hub.program_rows = [{"kind": PROGRAM, "record": record}, {"kind": PROGRAM, "record": "sealed"}]
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    # finding 7 of the second review of #2312: opened and titled, a malformed record never reported as logged in
     assert listed["program_subscriptions"] == [
-        {"kind": PROGRAM, "id": rid, "version": 1, "status": "logged_in"},
-        {"kind": PROGRAM, "id": None, "version": None, "status": "logged_in"},
+        {"kind": PROGRAM, "id": rid, "version": 1, "status": "logged_in", **subaddresses.missing("program", rid)},
+        {
+            "kind": PROGRAM,
+            "id": None,
+            "version": None,
+            "unverifiable": "header_invalid",
+            **subaddresses.missing("unverifiable", "unknown"),
+        },
     ]
     account.hub.program_rows = [{"kind": PROGRAM, "record": {"header": "sealed"}}]
     shown = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
-    assert shown["program_subscriptions"] == [{"kind": PROGRAM, "id": None, "version": None, "status": "logged_in"}]
+    [broken] = shown["program_subscriptions"]
+    assert (broken["unverifiable"], broken["address_missing"]) == ("header_invalid", "unverifiable")
+    assert "status" not in broken
     account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
     assert _rotate(account) == {"org_id": account.org, "epoch": 2, "records": 1}
     sealed = account.hub.program[rid]
@@ -596,7 +652,14 @@ def test_the_program_login_moves_to_the_organization_without_a_new_login_and_bac
     assert (record["header"]["owner"], record["header"]["id"], record["header"]["version"]) == (account.org, rid, 2)
     assert _open_org(account, record)["refresh_token"] == "r1"
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
-    assert listed["program_subscriptions"] == [{"kind": PROGRAM, "id": rid, "version": 2, "status": "logged_in"}]
+    [moved_login] = listed["program_subscriptions"]
+    assert {key: moved_login[key] for key in ("kind", "id", "version", "status")} == {
+        "kind": PROGRAM,
+        "id": rid,
+        "version": 2,
+        "status": "logged_in",
+    }
+    assert "unverifiable" not in moved_login
     # the way back: the same record under the person's own key again
     back = _program_args(account, program=False, back=True, job=moved["transfer"]["id"])
     returned = orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
