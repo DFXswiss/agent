@@ -145,9 +145,9 @@ def test_a_named_core_pull_request_is_kept_and_the_hubs_state_of_it_assigned(
     assert report(checkpoints, item("checking", key=None, reason="pending", pull=named()))[0] == 200
     assert kept(checkpoints) == [(repo_id, NUMBER)]
     (entry,) = watched(checkpoints)["items"]
-    # the test hub's switch `rounds_from_hub` is on: the mark leaves out the base tip, and the item names the end's time
-    # (none while open); `test_rounds_from_hub_off.py` holds the switched-off item
-    mark = hub_watch.text_mark(HEAD, "develop", updated, None)
+    # the test hub's switch `rounds_from_hub` is on: the item of a current row names `ended_at` (none while open);
+    # `test_rounds_from_hub_off.py` holds the switched-off item
+    mark = hub_watch.text_mark(HEAD, "develop", updated, BASE)
     # the hub's own state: GitHub's conflict for exactly the current head and base tip, the tip named for it, and the
     # title and text due (never judged)
     assert entry["pull"] == {
@@ -210,45 +210,46 @@ def test_the_hub_derives_the_links_state_from_its_readers_row(
     assert (entry["pull"]["state"], entry["pull"]["base_sha"]) == (expected, None)
     # an ended pull request asks for no judgement of its text
     assert entry["pull"]["text_due"] is (expected not in ("merged", "closed"))
-    # switch `rounds_from_hub` on: GitHub's time of the end as the reader keeps it, none while open
+    # switch `rounds_from_hub` on: GitHub's time of a merge as the reader keeps it; null for every other state, a close
+    # included (a pull request may be reopened, so the device reads a close itself)
     (read_at,) = checkpoints.outbox.desk.rows("SELECT read_at FROM hub.core_pull WHERE repo_id = %s", repo_id)[0]
-    assert entry["pull"]["ended_at"] == (format_time(read_at) if expected in ("merged", "closed") else None)
+    assert entry["pull"]["ended_at"] == (format_time(read_at) if expected == "merged" else None)
 
 
-@pytest.mark.parametrize("ended", ["merged", "closed"])
-def test_an_end_without_githubs_time_names_none(checkpoints: Checkpoints, core_org: CoreOrg, ended: str) -> None:
-    """An end the reader holds no time of is served with `ended_at` null: the device's outcome round then reads the
+def test_a_merge_without_githubs_time_names_none(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    """A merge the reader holds no time of is served with `ended_at` null: the device's outcome round then reads the
     pull request itself and never takes the end without its time (`agent_runner.github.watch.served_outcome`)."""
     repo_id, _updated = bound(checkpoints, core_org)
-    checkpoints.outbox.desk.execute(f"UPDATE hub.core_pull SET state = '{ended}' WHERE repo_id = %s", repo_id)
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE repo_id = %s", repo_id)
     (entry,) = watched(checkpoints)["items"]
-    assert (entry["pull"]["state"], entry["pull"]["ended_at"]) == (ended, None)
+    assert (entry["pull"]["state"], entry["pull"]["ended_at"]) == ("merged", None)
 
 
-def test_a_moved_base_tip_asks_no_new_judgement_of_the_text(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
-    """Switch `rounds_from_hub` on (the test hub's): the mark leaves out the base tip, so a base that moves - GitHub's
-    merge state computed anew for its new tip - asks the device for no new read of the title and text at GitHub; a new
-    head still does. Red before: every move of the base made every open covered pull request's text due again."""
-    repo_id, updated = bound(checkpoints, core_org)
-    mark = watched(checkpoints)["items"][0]["pull"]["text_mark"]
-    assert mark == hub_watch.text_mark(HEAD, "develop", updated, None)
-    assert report(checkpoints, item(text=[], pull=named(text_mark=mark)))[0] == 200
+@pytest.mark.parametrize("state", ["open", "merged"])
+def test_an_outdated_row_names_no_end(checkpoints: Checkpoints, core_org: CoreOrg, state: str) -> None:
+    """The hub names `ended_at` only from a current row (ADR-1490's `GREATEST(read_at, reconciled_at)`, as
+    `agent_hub.pulls.device_pull` takes it, at most `SERVED_FRESH_S` old by the hub's clock), for an open and a merged
+    pull request alike: a reader that stops reconciling while it still counts as `ok` never renews a served state, and
+    the device reads GitHub instead. A repository reconciled lately makes an older read current again."""
+    repo_id, _updated = bound(checkpoints, core_org)
+    old = checkpoints.outbox.hub.clock() - timedelta(seconds=hub_watch.SERVED_FRESH_S + 60)
+    merged = ", merged_at = read_at" if state == "merged" else ""
     checkpoints.outbox.desk.execute(
-        f"UPDATE hub.core_pull SET mergeable_base_sha = '{'e' * 40}' WHERE repo_id = %s", repo_id
+        f"UPDATE hub.core_pull SET state = '{state}', read_at = %s{merged} WHERE repo_id = %s", old, repo_id
     )
     (entry,) = watched(checkpoints)["items"]
-    assert (entry["pull"]["base_sha"], entry["pull"]["text_mark"], entry["pull"]["text_due"]) == ("e" * 40, mark, False)
+    assert (entry["pull"]["state"] in ("merged", "conflict"), "ended_at" in entry["pull"]) == (True, False)
     checkpoints.outbox.desk.execute(
-        f"UPDATE hub.core_pull SET head_sha = '{'f' * 40}', mergeable_head_sha = '{'f' * 40}' WHERE repo_id = %s",
-        repo_id,
+        "UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s", checkpoints.outbox.hub.clock(), repo_id
     )
-    assert watched(checkpoints)["items"][0]["pull"]["text_due"] is True
+    (entry,) = watched(checkpoints)["items"]
+    assert entry["pull"]["ended_at"] == (format_time(old) if state == "merged" else None)
 
 
 def test_the_hub_decides_when_the_title_and_text_are_judged_again(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
     repo_id, updated = bound(checkpoints, core_org)
     mark = watched(checkpoints)["items"][0]["pull"]["text_mark"]
-    assert mark == hub_watch.text_mark(HEAD, "develop", updated, None)  # the switch `rounds_from_hub` is on
+    assert mark == hub_watch.text_mark(HEAD, "develop", updated, BASE)
     # the device judged them under the hub's mark: not due again while the reader's state stays
     assert report(checkpoints, item(text=["title_prefix"], pull=named(text_mark=mark)))[0] == 200
     assert watched(checkpoints)["items"][0]["pull"]["text_due"] is False

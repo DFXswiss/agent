@@ -269,6 +269,35 @@ def test_a_hub_that_lists_no_core_repositories_is_named_no_pull_request(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
+def test_a_round_keeps_the_merge_the_hub_names_for_the_outcome_round(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-2032 (the hub's switch `rounds_from_hub`): `run_once` keeps the merge an item's `pull` names with `ended_at`
+    (`_keep_served`), so the outcome round of the same daemon takes it with GitHub's time and reads nothing
+    (`served_outcome`); an item without `ended_at` (an older hub, the switch off) leaves nothing for it."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)  # type: ignore[arg-type]
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)  # type: ignore[arg-type]
+        item = hub.items[0]
+        key = (str(item["wg_id"]), int(item["epoch"]), str(item["tag"]))
+        core(hub, hub_pull(github, state="merged", text_due=False))
+        await watch.run_once(deliverer)
+        now = datetime.fromtimestamp(deliverer.env.wall(), UTC)
+        assert watch.served_outcome(deliverer.env.context, key, now) is None
+        core(hub, hub_pull(github, state="merged", text_due=False, ended_at="2026-12-23T09:00:00.000Z"))
+        await watch.run_once(deliverer)
+        now = datetime.fromtimestamp(deliverer.env.wall(), UTC)
+        at = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
+        assert watch.served_outcome(deliverer.env.context, key, now) == ("merged", at)
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
 # -- the functions of step 2, branch by branch -------------------------------------------------------------------------
 
 SHA = "c" * 40

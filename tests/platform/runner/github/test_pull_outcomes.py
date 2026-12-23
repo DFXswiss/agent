@@ -274,11 +274,10 @@ def served(r: R10, state: str, at: datetime | None, *, age_s: float = 0.0) -> No
     watch.memory(env.context).served[(WG, 1, TAG)] = (state, at, seen)
 
 
-@pytest.mark.parametrize(("state", "outcome"), [("merged", "merged"), ("closed", "closed")])
-def test_an_end_the_hub_served_is_reported_without_a_read_of_github(
-    store_dsn: str, start_github: Any, tmp_path: Path, state: str, outcome: str
+def test_a_merge_the_hub_served_is_reported_without_a_read_of_github(
+    store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """ADR-2032 (switch `rounds_from_hub` on): the end the hub served for a covered link is the outcome, at GitHub's
+    """ADR-2032 (switch `rounds_from_hub` on): the merge the hub served for a covered link is the outcome, at GitHub's
     time as the hub's reader keeps it - the round sends no request to GitHub (B-032). The double still shows the pull
     request open, so a read would have reported nothing."""
     github = start_github(world=world())
@@ -288,13 +287,13 @@ def test_an_end_the_hub_served_is_reported_without_a_read_of_github(
         sid = await r.session()
         await session_state(r, sid, "idle")
         await opened(r, sid)
-        served(r, state, SERVED_AT)
+        served(r, "merged", SERVED_AT)
         env = contexts(r, hub, tmp_path)
         before = len(github.paths())
         assert await outcomes.round(env) == 1
         assert len(github.paths()) == before  # no request of any kind reached GitHub
         [item] = hub.sent[0]["items"]
-        assert (item["outcome"], item["at"]) == (outcome, "2026-12-23T10:00:00.000Z")
+        assert (item["outcome"], item["at"]) == ("merged", "2026-12-23T10:00:00.000Z")
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -323,16 +322,16 @@ def test_an_open_state_the_hub_served_lately_spares_the_read(store_dsn: str, sta
     "case",
     [
         ("clean", None, watch.SERVED_FRESH_S + 60),  # an open state served too long ago: outdated
-        ("merged", None, 0.0),  # an end without GitHub's time: never taken
-        ("closed", None, 0.0),
+        ("merged", None, 0.0),  # a merge without GitHub's time: never taken
+        ("closed", SERVED_AT, 0.0),  # a close, even with its time: a pull request may be reopened
     ],
 )
 def test_outdated_or_incomplete_served_state_is_never_taken(
     store_dsn: str, start_github: Any, tmp_path: Path, case: tuple[str, datetime | None, float]
 ) -> None:
-    """What the hub served is taken only while it is current and whole: an outdated open state or an end without its
-    time is never the outcome - the round reads the pull request at GitHub as before the switch, and books what GitHub
-    answers."""
+    """What the hub served is taken only while it is current, whole and final: an outdated open state, a merge without
+    its time or a close is never the outcome - the round reads the pull request at GitHub as before the switch, and
+    books what GitHub answers."""
     state, at, age_s = case
     github = start_github(world=world())
     merge(github)

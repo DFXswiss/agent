@@ -381,7 +381,7 @@
         },
         "rounds_from_hub": {
           "type": "boolean",
-          "description": "ADR-2032: the devices' background rounds take a covered link from the hub's state - the conflict watch's mark of a pull request's title and text leaves out the base tip, and the pull of an assignment item of GET /v1/device/pr-watch names GitHub's time of its end (ended_at), which a device's outcome round takes instead of reading the pull request at GitHub; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2032: the devices' outcome round takes a covered link from the hub's state - the pull of an assignment item of GET /v1/device/pr-watch whose reader's row is current names ended_at (GitHub's time of a merge, else null), which a device's outcome round takes instead of reading the pull request at GitHub; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

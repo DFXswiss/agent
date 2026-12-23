@@ -21,9 +21,9 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
    fails `rate_limited` and is retried). `merged` with `merged_at`, `closed` with `closed_at`, else `open`; a refused or
    failed read is retried after `RECHECK` (logged with its kind, never with repository or number). A due pull request
    whose state the hub served to this daemon's conflict watch (ADR-2032, the hub's switch `rounds_from_hub`;
-   `agent_runner.github.watch.served_outcome`: an end with GitHub's time, or an open state of a recent round) is taken
-   from there with no read (`_served`); without it - an older hub, the switch off, a link the hub does not cover or
-   whose reader is not current - it is read as above;
+   `agent_runner.github.watch.served_outcome`: a merge with GitHub's time, or an open state of a recent round) is taken
+   from there with no read (`_served`); a close (a pull request may be reopened) and every pull request without it -
+   an older hub, the switch off, a link the hub does not cover or whose reader's row is not current - is read as above;
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every

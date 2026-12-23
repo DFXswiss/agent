@@ -156,9 +156,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub only
   for what the hub asks it to - the title and text while `text_due` (P7; an older runner also its keeper's merge for a
   conflict's files, which ADR-1316 P9a removed: a newer one tells a conflict with no read), whose judgement it reports
-  with the mark (`Item.text_mark`). While the switch `rounds_from_hub` is on (ADR-2032), the mark leaves out the base
-  tip and `pull` names GitHub's time of the end (`ended_at`, null while open), which the device's outcome round takes
-  instead of its own read (`_pull_state`). Every item
+  with the mark (`Item.text_mark`). While the switch `rounds_from_hub` is on (ADR-2032) and the reader's row is at most
+  `SERVED_FRESH_S` old (ADR-1490's `GREATEST(read_at, reconciled_at)`), `pull` names `ended_at` (GitHub's `merged_at`
+  of a merge, else null), which the device's outcome round takes instead of its own read (`_pull_state`). Every item
   carries `core`; a link of a listed repository whose item carries no `pull` (before its first report named it, while
   the reader does not keep the repository current, or while the hub's records do not tie its named pull request to
   the watching task) is reported `checking` and read by no device (ADR-1316 section 5: no device fallback); past the
@@ -383,10 +383,15 @@ outcome comparison of ADR-1316 P8 (`agent_hub.tasks.hub_outcomes`), so it covers
 reader's state for, with no second copy of the conditions."""
 PULL_COLUMNS = (
     "cr.full_name, cp.number, cp.state, cp.head, cp.head_sha, cp.base, cp.mergeable, cp.mergeable_head_sha,"
-    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark, cp.merged_at, cp.closed_at"
+    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark, cp.merged_at,"
+    " GREATEST(cp.read_at, cr.reconciled_at)"
 )
 """The columns of `_PULL_STATE` an assignment item's `pull` is made of (`_pull_state`), in this order: the reader's row,
-the mark of the last judgement of the title and text (`text_mark`) and GitHub's times of a merge and a close."""
+the mark of the last judgement of the title and text (`text_mark`), GitHub's time of a merge and how current the row is
+(the newer of its read and the repository's last complete reconciliation, ADR-1490, as `pulls.device_pull` takes it)."""
+SERVED_FRESH_S = 600
+"""How old the reader's row of a pull request may be (`PULL_COLUMNS`' last column, by the hub's clock) for its item to
+name `ended_at` (`_pull_state`): an older row names none, so the device's outcome round reads GitHub itself."""
 _ASSIGNED = (
     f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
     " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
@@ -474,37 +479,29 @@ def _derived(
 def text_mark(head_sha: str, base: str, updated: datetime, base_sha: str | None) -> str:
     """What a judgement of the title and text of a pull request the hub's reader keeps depends on, as the hub sees it:
     the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it) and the base tip (a rule
-    changed on the base; None while the switch `rounds_from_hub` is on, `_pull_state`), as one SHA-256 in hex (module
-    docstring, "The state from the hub's reader")."""
+    changed on the base), as one SHA-256 in hex (module docstring, "The state from the hub's reader")."""
     seen = "\n".join((head_sha, base, format_time(updated), base_sha or ""))
     return hashlib.sha256(seen.encode()).hexdigest()
 
 
-def _ended_at(derived: str, merged_at: datetime | None, closed_at: datetime | None) -> str | None:
-    """GitHub's time of the end of a pull request the reader keeps (`ended_at` of `_pull_state`): `merged_at` of a
-    merged one, `closed_at` of a closed one, None while it is open or the reader holds no such time - a device then
-    reads the pull request itself, never taking an end without its time."""
-    at = merged_at if derived == "merged" else closed_at if derived == "closed" else None
-    return None if at is None else format_time(at)
-
-
-def _pull_state(row: Sequence[Any], *, rounds: bool = False) -> dict[str, Any] | None:
+def _pull_state(row: Sequence[Any], *, rounds: bool = False, now: datetime | None = None) -> dict[str, Any] | None:
     """`pull` of an assignment item (`PULL_COLUMNS`, the last fourteen columns of `row`), None while the hub keeps no
     current state of a pull request its records tie to the link (module docstring, "The state from the hub's reader"):
     the hub's own state of the link (`_derived`), the branches, the head, the base tip of a conflict, and whether the
     title and text are due to be judged again (`text_due`: the reader's state moved since the mark of the last
-    judgement, `text_mark`). While the switch `rounds_from_hub` is on (`rounds`) the mark leaves out the base tip, so a
-    base that moves asks no new judgement (the rule's change on the base is judged at the next head, title or text, and
-    every merge judges the text itself), and the item names GitHub's time of the end (`ended_at`, `_ended_at`), which a
-    device's outcome round takes instead of reading the pull request (`agent_runner.contexts.outcomes`)."""
+    judgement, `text_mark`). While the switch `rounds_from_hub` is on (`rounds`) and the row is at most
+    `SERVED_FRESH_S` old at `now`, the item names `ended_at`: GitHub's `merged_at` of a merged pull request (a merge is
+    final), else null - the device's outcome round takes a merge with its time, or the open state, instead of reading
+    the pull request (`agent_runner.contexts.outcomes`), and reads a close at GitHub itself. A row older than that names
+    no `ended_at`, so the device reads GitHub as before."""
     repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = row[-14:-2]
-    merged_at, closed_at = row[-2:]
+    merged_at, as_of = row[-2:]
     if repo is None or number is None:
         return None
     derived = _derived(
         state, mergeable, head_sha=head_sha, merge_head=merge_head, merge_base=merge_base, current=bool(current)
     )
-    mark = text_mark(head_sha, base, updated, None if rounds else merge_base)
+    mark = text_mark(head_sha, base, updated, merge_base)
     found: dict[str, Any] = {
         "repo": repo,
         "number": number,
@@ -516,8 +513,9 @@ def _pull_state(row: Sequence[Any], *, rounds: bool = False) -> dict[str, Any] |
         "text_due": derived not in ENDED_STATES and kept != mark,
         "text_mark": mark,
     }
-    if rounds:
-        found["ended_at"] = _ended_at(derived, merged_at, closed_at)
+    fresh = now is not None and as_of is not None and now - as_of <= timedelta(seconds=SERVED_FRESH_S)
+    if rounds and fresh:
+        found["ended_at"] = format_time(merged_at) if derived == "merged" and merged_at is not None else None
     return found
 
 
@@ -581,7 +579,7 @@ def assigned(
     ]
     rounds = switches is not None and switches.enabled(ROUNDS_FROM_HUB)
     for item, row in zip(items, rows, strict=True):
-        pull = _pull_state(row, rounds=rounds)
+        pull = _pull_state(row, rounds=rounds, now=now)
         if pull is not None:
             item["pull"] = pull
     for item in items:

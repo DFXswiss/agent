@@ -55,6 +55,10 @@ def test_the_hubs_end_is_parsed_only_where_the_hub_names_it() -> None:
     opened = watch._hub_pull(pull("clean", ended_at="2026-12-23T09:00:00.000Z"), REPO, NUMBER)
     assert opened is not None
     assert (opened.ends, opened.ended_at) == (True, None)
+    # nor a close: only a merge is final
+    closed = watch._hub_pull(pull("closed", ended_at="2026-12-23T09:00:00.000Z"), REPO, NUMBER)
+    assert closed is not None
+    assert (closed.ends, closed.ended_at) == (True, None)
 
 
 def test_only_a_named_end_is_kept_and_an_open_state_only_while_served() -> None:
@@ -64,11 +68,14 @@ def test_only_a_named_end_is_kept_and_an_open_state_only_while_served() -> None:
     assert kept.served == {}  # the hub named no `ended_at`: nothing for the outcome round
     watch._keep_served(kept, [link(watch._hub_pull(pull("clean", ended_at=None), REPO, NUMBER))], NOW)
     assert kept.served == {KEY: ("clean", None, NOW)}
-    watch._keep_served(kept, [link(None)], NOW)  # the hub serves no state now (its reader is not current)
+    watch._keep_served(kept, [link(None)], NOW)  # the hub serves no state now (its reader's row is not current)
+    assert kept.served == {}
+    watch._keep_served(kept, [link(watch._hub_pull(pull("closed", ended_at=None), REPO, NUMBER))], NOW)
+    watch._keep_served(kept, [link(None)], NOW)  # a close is no merge: dropped like an open state
     assert kept.served == {}
     at = datetime(2026, 12, 23, 9, 0, tzinfo=UTC)
     watch._keep_served(kept, [link(watch._hub_pull(pull(ended_at="2026-12-23T09:00:00.000Z"), REPO, NUMBER))], NOW)
-    watch._keep_served(kept, [link(None)], NOW)  # an end stays: the merged link leaves the assignment after its report
+    watch._keep_served(kept, [link(None)], NOW)  # a merge stays: the merged link leaves the assignment after its report
     assert kept.served == {KEY: ("merged", at, NOW)}
     later = NOW + timedelta(seconds=watch.SERVED_KEEP_S + 1)
     watch._keep_served(kept, [], later)
@@ -79,7 +86,8 @@ def test_only_a_named_end_is_kept_and_an_open_state_only_while_served() -> None:
     ("entry", "age_s", "expected"),
     [
         (("merged", NOW, NOW), 0.0, ("merged", NOW)),
-        (("closed", NOW, NOW), watch.SERVED_FRESH_S * 10, ("closed", NOW)),  # an end does not age within the keep
+        (("merged", NOW, NOW), watch.SERVED_FRESH_S * 10, ("merged", NOW)),  # a merge does not age within the keep
+        (("closed", NOW, NOW), 0.0, None),  # never a close: a pull request may be reopened, one read as before
         (("merged", None, NOW), 0.0, None),  # never an end without GitHub's time
         (("clean", None, NOW), watch.SERVED_FRESH_S, ("open", None)),
         (("conflict", None, NOW), watch.SERVED_FRESH_S + 1, None),  # outdated: the round reads it itself

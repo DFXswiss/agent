@@ -362,11 +362,10 @@ and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with th
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
 ROUNDS_FROM_HUB = "rounds_from_hub"
-"""The devices' background rounds take a covered link from the hub's state (ADR-2032, `agent_hub.contexts.watch`): on,
-the conflict watch's mark of a pull request's title and text leaves out the base tip, so a base that moves asks no new
-judgement of the title and text at GitHub, and the `pull` of an assignment item of `GET /v1/device/pr-watch` names
-GitHub's time of its end (`ended_at`), which a device's outcome round takes instead of reading the pull request at
-GitHub. Off, the mark and the item are as before and every device reads as before."""
+"""The devices' outcome round takes a covered link from the hub's state (ADR-2032, `agent_hub.contexts.watch`): on, the
+`pull` of an assignment item of `GET /v1/device/pr-watch` whose reader's row is current names `ended_at` (GitHub's time
+of a merge, else null), which a device's outcome round takes instead of reading the pull request at GitHub. Off, the
+item is as before and every device reads as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

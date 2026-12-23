@@ -177,11 +177,12 @@ every watching session in every live state itself, and computes nothing of a con
    For a link with the hub's state the hub decides when the pull request is read for it (step 2, `text_due`); while it
    asks for none, the notice of a broken text is handed again from the last judgement with no read (`_hub_retell`).
 11. **Served for the outcome round** (ADR-2032, the hub's switch `rounds_from_hub`): a `pull` that names `ended_at`
-   (GitHub's time of a merge or close the hub's reader keeps, null while open) is kept per link with the round's time
-   (`Memory.served`, `_keep_served`), and the outcome round of this daemon takes it instead of reading the pull request
-   at GitHub (`served_outcome`, `agent_runner.contexts.outcomes`): an end with its time, or an open state at most
-   `SERVED_FRESH_S` old. Without it - an older hub, the switch off, a link the hub does not cover or whose reader is
-   not current - the outcome round reads as before.
+   (GitHub's time of a merge the hub's reader keeps, null otherwise; named only from a current row of the reader) is
+   kept per link with the round's time (`Memory.served`, `_keep_served`), and the outcome round of this daemon takes it
+   instead of reading the pull request at GitHub (`served_outcome`, `agent_runner.contexts.outcomes`): a merge with its
+   time, or an open state at most `SERVED_FRESH_S` old. A close costs one read as before (a pull request may be
+   reopened), and so does every link without it - an older hub, the switch off, a link the hub does not cover or whose
+   reader's row is not current.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -288,10 +289,10 @@ class HubPull:
     text_mark: str
     """The hub's mark of its reader's state, named with a judgement made now (`Found.text_mark`)."""
     ends: bool = False
-    """The hub names GitHub's time of the end (`ended_at`, its switch `rounds_from_hub`): the outcome round may take
+    """The hub names `ended_at` (its switch `rounds_from_hub`, a current row of its reader): the outcome round may take
     this state instead of its own read (step 11, `served_outcome`)."""
     ended_at: datetime | None = None
-    """GitHub's time of the merge or close the hub's reader keeps; None while open or without such a time."""
+    """GitHub's time of the merge the hub's reader keeps; None for any other state or without such a time."""
 
     def as_pull(self) -> dict[str, Any]:
         """The fields of a GitHub answer the round reads of a pull request (`_deliver`)."""
@@ -330,7 +331,7 @@ def _hub_pull(value: object, repo: str, number: int) -> HubPull | None:
     if not valid:
         return None
     ends = "ended_at" in value  # a hub with the switch `rounds_from_hub` on names it, null while open
-    ended_at = _time(value["ended_at"]) if ends and state in (MERGED, CLOSED) else None
+    ended_at = _time(value["ended_at"]) if ends and state == MERGED else None
     return HubPull(str(state), str(head), head_sha, str(base), base_sha, due, mark, ends, ended_at)
 
 
@@ -1827,14 +1828,15 @@ def _prune_rules(kept: Memory) -> None:
 
 
 def _keep_served(kept: Memory, links: list[Link], now: datetime) -> None:
-    """Step 11: the state of every link whose `pull` names `ended_at` is kept with this round's time; an open one the
-    hub no longer serves is dropped (an end stays: it does not change back without a new read), and so is every entry
-    no round took for `SERVED_KEEP_S`, so the map never grows with the links the daemon ever watched."""
+    """Step 11: the state of every link whose `pull` names `ended_at` is kept with this round's time; any other state
+    the hub no longer serves so is dropped (a merge stays: it is final, and the merged link leaves the assignment after
+    its report), and so is every entry no round took for `SERVED_KEEP_S`, so the map never grows with the links the
+    daemon ever watched."""
     for link in links:
         key = link.report_key
         if link.hub is not None and link.hub.ends:
             kept.served[key] = (link.hub.state, link.hub.ended_at, now)
-        elif key in kept.served and kept.served[key][0] not in (MERGED, CLOSED):
+        elif key in kept.served and kept.served[key][0] != MERGED:
             del kept.served[key]
     for key in [key for key, entry in kept.served.items() if (now - entry[2]).total_seconds() > SERVED_KEEP_S]:
         del kept.served[key]
@@ -1842,16 +1844,19 @@ def _keep_served(kept: Memory, links: list[Link], now: datetime) -> None:
 
 def served_outcome(context: Any, link: tuple[str, int, str], now: datetime) -> tuple[str, datetime | None] | None:
     """Step 11, for the outcome round (`agent_runner.contexts.outcomes`): the outcome of the link `(wg, epoch, tag)` as
-    the hub served it to this daemon's watch - `merged` or `closed` at GitHub's time, `open` while an open state is at
-    most `SERVED_FRESH_S` old -, None when the round must read the pull request itself: nothing served (an older hub,
-    the switch off, a link the hub does not cover or whose reader is not current, a link watched on another device), an
-    open state served too long ago, or an end without its time. Nothing is ever taken without the hub's word."""
+    the hub served it to this daemon's watch - `merged` at GitHub's time (a merge is final), `open` while an open state
+    is at most `SERVED_FRESH_S` old -, None when the round must read the pull request itself: nothing served (an older
+    hub, the switch off, a link the hub does not cover or whose reader's row is not current, a link watched on another
+    device), an open state served too long ago, a merge without its time, or a close (a pull request may be reopened,
+    so a close costs one read as before). Nothing is ever taken without the hub's word."""
     found = memory(context).served.get(link)
     if found is None:
         return None
     state, at, seen = found
-    if state in (MERGED, CLOSED):
+    if state == MERGED:
         return None if at is None else (state, at)
+    if state == CLOSED:
+        return None
     return ("open", None) if (now - seen).total_seconds() <= SERVED_FRESH_S else None
 
 
