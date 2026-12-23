@@ -63,7 +63,9 @@ this job does not take ahead of it; a stall of the disk at a step's `COMMIT` cou
 M-PR2190 names the figures).
 
 **Bounds** (ADR-1191 section 3: a job holds no lock a call waits for beyond the bound). A step moves at most `BATCH`
-tasks, so it holds the organization's lock of the configuration and the task rows for the time of `BATCH` rows; the job
+tasks, so it holds the organization's lock of the configuration and the task rows for the time of `BATCH` rows, and
+it waits for no other lock longer than `ROW_LOCK_WAIT_MS` - a task another transaction holds sends the move back for
+later (`busy`) instead of holding the organization's configuration writes for that transaction's length; the job
 pauses `PAUSE_SECONDS` after each step; a pass makes at most `PASS_STEPS` steps. The job runs whatever the feature
 `work_management` says: it finishes a write the hub already answered (ADR-1191 section 6; ADR-906 section 12, invariant
 10).
@@ -106,6 +108,13 @@ PENDING_MAX = 100
 (`pending_more`). The count reads the index `task_topic_status` and the rows' pages, one entry per task: every task of a
 topic of 100,000 took the read up to 120.6 ms, and 1,000 of them read 93 uncached pages in 109.7 ms beside the running
 job (inventory M-PR2190) - so 100 (the owner's decision of 2026-12-23)."""
+ROW_LOCK_WAIT_MS = 50
+"""The longest a step waits for a lock after it took the organization's lock of the configuration (`lock_timeout` for
+the rest of its transaction): a task's row another transaction holds, or the audit a request appends to. The step holds
+the organization's lock meanwhile, which every configuration write of the organization (workflows, boards, types and
+fields) waits for; without the bound a person's long transaction on one task held them all for its whole length."""
+BUSY_SECONDS = 1
+"""The pause after a step that found a row locked longer than `ROW_LOCK_WAIT_MS` (`busy`), counted as no failure."""
 PROBES_MAX = 50
 """The statuses of a move a step finds empty at most, before it stores the shorter list and ends."""
 PASS_STEPS = 50
@@ -369,6 +378,9 @@ def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) 
     `task_workflow_status`), so no task of it below the cursor is left; a cursor of another status than the first of the
     list is not used (a change may have put a status before it)."""
     _lock_org(connection, move.org_id)
+    # from here the step waits for no lock longer than ROW_LOCK_WAIT (a task's row, the audit's): it holds the
+    # organization's lock, which every configuration write of the organization waits for (`run`, `busy`)
+    connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
     held = connection.execute(
         "SELECT statuses, cursor_status, cursor FROM hub.topic_move WHERE topic_id = %s AND state = 'running'"
         " AND next_at <= %s FOR UPDATE",
@@ -449,13 +461,29 @@ def _announce_committed(pool: Any, moved_tasks: Moved) -> None:
     effects.flush()
 
 
+def busy(connection: Connection, move: Move, now: datetime) -> None:
+    """A step of `move` found a row it needs locked by another transaction for longer than `ROW_LOCK_WAIT_MS` (a task a
+    person's transaction holds, the audit a request appends to): it was rolled back whole, and the move is taken again
+    after `BUSY_SECONDS` - no failure is counted, because the move is not broken, only waiting. Only the move `due` read
+    is touched (`generation`)."""
+    connection.execute(
+        "UPDATE hub.topic_move SET next_at = %s WHERE topic_id = %s AND state = 'running' AND generation = %s",
+        (now + timedelta(seconds=BUSY_SECONDS), move.topic_id, move.generation),
+    )
+
+
 def _one_step(context: Any, move: Move) -> int:
-    """One step of `move` in a transaction of its own, its frames after the commit; a failed step is counted against
-    its move (`failed`). The tasks it moved."""
+    """One step of `move` in a transaction of its own, its frames after the commit; a step that found a row locked too
+    long gives the move back for later (`busy`), any other failed step is counted against its move (`failed`). The tasks
+    it moved."""
     moved_tasks: Moved = []
     try:
         with transaction(context.pool) as connection:
             count = step(connection, move, context.clock(), moved_tasks)
+    except psycopg.errors.LockNotAvailable:
+        with transaction(context.pool) as connection:
+            busy(connection, move, context.clock())
+        return 0
     except Exception as error:
         if not isinstance(error, _TRANSIENT):
             # no failure a step expects: logged without its text, and counted like a transient one
