@@ -888,7 +888,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "review.verdict": (
         "repo number head_sha outcome summary evidence record",
-        "verdict_id repo number head_sha outcome profile",
+        "verdict_id repo number head_sha outcome profile review_record",
         "repo number head_sha session",
         2592000,
     ),
