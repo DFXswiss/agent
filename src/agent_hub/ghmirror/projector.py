@@ -47,7 +47,8 @@ PASS_LIMIT = 500
 """Deliveries one pass projects at most; the measured peak was 6 417 deliveries an hour (plan section 9)."""
 LOCK = "SELECT pg_try_advisory_xact_lock(hashtext('hub.gh_position'))"
 NEXT = (
-    "SELECT r.seq, r.event, r.body, r.received_at, h.owner FROM hub.github_delivery_raw r"
+    "SELECT r.seq, r.event, r.body, r.received_at, CASE WHEN h.kind = 'owner' THEN h.owner END"
+    " FROM hub.github_delivery_raw r"
     " LEFT JOIN hub.github_hook h ON h.id = r.hook_id"
     " WHERE r.seq > (SELECT seq FROM hub.gh_position WHERE name = 'projector') ORDER BY r.seq LIMIT 1"
 )

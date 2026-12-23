@@ -34,8 +34,9 @@ would write a row is refused, with a reason for its object instead of the row, w
   `repository_id`);
 - it names another owner of a stored repository and the delivery is no `repository` `transferred` (cause `foreign`,
   detail `owner_id`);
-- it deletes and the delivery came through a hook of another owner than the row's repository's (`hub.github_hook`;
-  cause `foreign`, detail `hook`).
+- it deletes and the delivery came through no `owner` hook of the row's repository's owner (`hub.github_hook`; an
+  `app` hook speaks for every owner that installed its App, and its `owner` names the App's account; cause `foreign`,
+  detail `hook`).
 
 The first fact of an object the mirror does not hold yet has no stored row to be compared with and is taken as it
 comes; the labels a pull request names are inserted only when its fact is not refused.
@@ -77,7 +78,8 @@ class Found:
 @dataclass(frozen=True)
 class Delivery:
     """The stored delivery whose facts are applied: its `seq`, its arrival (`received_at`, the rows' `written_at`) and
-    the owner of the hook it came through (`hub.github_hook.owner`, None for a hook the hub does not hold)."""
+    the owner of the `owner` hook it came through (`hub.github_hook.owner`; None for an `app` hook or a hook the hub
+    does not hold)."""
 
     seq: int
     received_at: datetime
