@@ -116,12 +116,11 @@ export function addressIn(state: StoreState, org: string, ref: string, writer: W
   return null;
 }
 
-/** The organizations of the signed-in person whose sealed events it opens, sorted (`orgSealed`). */
+/** The organizations whose sealed events the signed-in person opens by their verified logs, sorted (`orgSealed`): its
+ *  own organizations and every one the browser verified the log of. */
 export function readableOrgs(state: StoreState): string[] {
-  return meOrgs(state.me.profile)
-    .map((item) => item.org_id)
-    .filter((org) => orgSealed(org)(state))
-    .sort();
+  const known = new Set([...meOrgs(state.me.profile).map((item) => item.org_id), ...Object.keys(state.orgs.byId)]);
+  return [...known].filter((org) => orgSealed(org)(state)).sort();
 }
 
 /**
@@ -223,7 +222,11 @@ export function orgAddressesMissing(state: StoreState, org: string, keys: readon
  * Seals and sends the addresses of one organization (`writes` all of `org`), at most `EVENTS_PER_POST` per request,
  * and reads them into the store at once (not after a sign-out); returns the number written.
  */
-export async function writeAddresses(context: TasksContext, org: string, writes: readonly AddressWrite[]): Promise<number> {
+export async function writeAddresses(
+  context: TasksContext,
+  org: string,
+  writes: readonly AddressWrite[],
+): Promise<number> {
   let written = 0;
   for (let start = 0; start < writes.length; start += EVENTS_PER_POST) {
     const part = writes.slice(start, start + EVENTS_PER_POST);
@@ -250,7 +253,9 @@ export async function writeAddresses(context: TasksContext, org: string, writes:
         return sealEvent(orgKey, header, bodyJson({ email: item.email }), actor.identity.sig.privateKey);
       }),
     );
-    const answer = await context.client.request('POST', '/v1/events', { body: { events: events.map((event) => ({ event })) } });
+    const answer = await context.client.request('POST', '/v1/events', {
+      body: { events: events.map((event) => ({ event })) },
+    });
     const results = isRecord(answer) && Array.isArray(answer.results) ? answer.results : [];
     if (results.length !== events.length) throw new HubError('unavailable', 200);
     const stored = results.map((result, index) => {

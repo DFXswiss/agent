@@ -103,7 +103,8 @@ function Row({ row, now, open, onOpen, onChanged }: Entry) {
   const toggleMailbox = () => onOpen(row.key, 'mailbox');
   // titled with its e-mail address like every subscription (owner order of 2026-12-23), its own name as second line;
   // one that did not open or names none says so with its ID
-  const title = row.email ?? missingText(row.code !== null ? 'unverifiable' : 'none', row.key, { code: row.code ?? '' });
+  const title =
+    row.email ?? missingText(row.code !== null ? 'unverifiable' : 'none', row.key, { code: row.code ?? '' });
   return (
     <div className="flex flex-col gap-2 px-4 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">

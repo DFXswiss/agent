@@ -34,6 +34,7 @@ import {
   unchecked,
   variant,
 } from '../core/subscriptions/answer';
+import { addresses } from './addresses-world';
 import { mount } from './chat-world';
 
 const NOW = T0 + 10 * 60_000;
@@ -129,8 +130,25 @@ async function manyWorld(): Promise<CredWorld> {
     ),
   );
   await assertServedOrder(t.client);
+  // the operator sealed the address of its pool's subscription for the members (`subscription.address`): an author the
+  // verified platform log names a holder of the role `operator`
+  t.store.update('orgs', (orgs) => {
+    const platform = orgs.platform!;
+    const state = new Proxy(platform.state, {
+      get(target, key) {
+        if (key === 'hasRole')
+          return (user: string, role: string) => user === OPERATOR_ID || target.hasRole(user, role);
+        const value: unknown = Reflect.get(target, key);
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    return { ...orgs, platform: { ...platform, state } };
+  });
+  addresses(t.store, t.org, { [SHARED]: ['pool-seat@example.com', OPERATOR_ID] });
   return t;
 }
+
+const OPERATOR_ID = '0190f000-0000-7000-8000-0000000008ff';
 
 /** Waits until the records of the list are opened: the page stands before (owner rule 2026-12-12: within 100 ms), the
  *  names follow (`subscriptions.opening`). */
@@ -291,7 +309,7 @@ describe('My subscriptions: the landing page', () => {
     expect(used.getByTestId('subscriptions.row.state')).toHaveTextContent(/^not usable$/);
     expect(used.getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'bad');
     // the share left as the design's meter, its figure named
-    expect(used.getByTestId('subscriptions.row.bar')).toHaveAccessibleName('Net free of Seat 01: 0 %');
+    expect(used.getByTestId('subscriptions.row.bar')).toHaveAccessibleName('Net free of claude@example.com: 0 %');
     expect(used.getByTestId('subscriptions.row.free')).toHaveTextContent(/net 0% free$/);
     expect(used.getByTestId('subscriptions.row.when')).toHaveTextContent('usable again in 1 hr 30 min');
     expect(used.queryByTestId('subscriptions.row.login')).toBeNull();
@@ -300,10 +318,11 @@ describe('My subscriptions: the landing page', () => {
     expect(free.getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'good');
     expect(free.getByTestId('subscriptions.row.free')).toHaveTextContent('net 45% free');
     expect(free.getByTestId('subscriptions.row.when')).toHaveTextContent('Reset in 9 hr');
-    // another owner's subscription: a sentence, its ID copied in the row's menu only
+    // another owner's subscription (the operator's pool): by the address the operator sealed for the members, its ID
+    // copied in the row's menu only
     const shared = within(row(SHARED));
-    expect(row(SHARED)).toHaveTextContent('Shared subscription');
-    expect(shared.queryByRole('button', { name: 'Copy the ID of Shared subscription' })).toBeNull();
+    expect(shared.getByTestId('subscriptions.row.name')).toHaveTextContent(/^pool-seat@example\.com$/);
+    expect(shared.queryByRole('button', { name: 'Copy the ID of pool-seat@example.com' })).toBeNull();
     openMenu(SHARED);
     expect(shared.getByTestId('subscriptions.row.copy-id')).toHaveTextContent('Copy ID');
     expect(shared.getByTestId('subscriptions.row.free')).toHaveTextContent('net 23.5% free');
@@ -458,7 +477,9 @@ describe('My subscriptions: the landing page', () => {
     expect(state(7)).toHaveTextContent(/^not measured yet$/);
     expect(state(8)).toHaveTextContent(/^not verifiable$/);
     expect(state(8)).toHaveAttribute('data-tone', 'bad');
-    expect(row(id(8))).toHaveTextContent('Subscription (not verifiable)');
+    expect(row(id(8))).toHaveTextContent(
+      `Address cannot be read: the subscription does not verify (subscription ${id(8)})`,
+    );
     // no usable one of six; no head figure without the hub's headline
     expect(figureOf('usable')).toHaveTextContent('0 of 6 subscriptions usable');
     expect(figureOf('free')).toHaveTextContent(/^Net free \(DFX Workspace\): –$/);
@@ -674,7 +695,8 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     const shown = programRow()!;
     const details = shown.querySelector<HTMLButtonElement>('[aria-expanded]')!;
     if (details.getAttribute('aria-expanded') !== 'true') fireEvent.click(details);
-    expect(shown).toHaveTextContent('Subscription (not verifiable)');
+    const unreadable = `Address cannot be read: the subscription does not verify (subscription ${PROGRAM}) – log it in again.`;
+    expect(shown).toHaveTextContent(unreadable);
     expect(within(shown).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not verifiable$/);
     expect(within(shown).getByTestId('subscriptions.unverifiable')).not.toHaveAttribute('data-code');
     expect(within(shown).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
@@ -686,7 +708,7 @@ describe("My subscriptions: the second agent program's own subscription", () => 
       expect(text).not.toContain('()');
       expect(text).not.toMatch(/error code/i);
     }
-    expect(document.body).toHaveTextContent('Subscription (not verifiable) – not verifiable: never usable');
+    expect(document.body).toHaveTextContent(`${unreadable} – not verifiable: never usable`);
   });
 
   it('shows no such row while the hub names none (the switch off)', async () => {

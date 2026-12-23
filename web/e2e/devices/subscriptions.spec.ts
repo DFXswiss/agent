@@ -27,6 +27,9 @@ import { onboard } from '../helpers/onboard.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 
+/** An invented address long enough to wrap on a phone (local part 55 characters, `body_subscription_address`). */
+const LONG_ADDRESS = 'a-very-long-team-seat-address-for-the-organization-test@subscriptions.mail.example.com';
+
 test('who used how much: the person, the tokens and the estimated share per period', async ({
   page,
   baseURL,
@@ -738,14 +741,16 @@ test('the readings show once, in their category on three levels, sorted, with an
   }
 });
 
-test('a member sees the subscription another member released for the organization, with its owner, until it is withdrawn', async ({
+test('a member sees the subscription another member released for the organization, titled with its address, until it is withdrawn', async ({
   page,
   baseURL,
   newContext,
 }) => {
   // ADR-754: the owner releases a further subscription for the organization; a member of that organization sees it on
-  // "My subscriptions" under the organization, named by the owner's member name, without anything to change
-  test.setTimeout(180_000); // two users with passkeys, a login started and withdrawn
+  // "My subscriptions" under the organization, without anything to change. Owner order of 2026-12-23 (ADR-1892
+  // amendment): titled with its e-mail address, which the owner's browser seals for the members once it opened the
+  // record - before that the row says so with the ID and who stores it, never a name; a long address wraps.
+  test.setTimeout(240_000); // two users with passkeys, a login finished and withdrawn
   const origin = baseURL!;
   await addAuthenticator(page);
   const device = await newDevice();
@@ -789,12 +794,41 @@ test('a member sees the subscription another member released for the organizatio
   await expect(group.getByTestId('subscriptions.shared.group.title')).toContainText('Shared with the organization');
   const shared = group.getByTestId('subscriptions.account');
   await expect(shared).toHaveAttribute('data-key', record);
-  await expect(shared.getByTestId('subscriptions.account.shared')).toContainText('Subscription of Owner Example');
-  // its ID is not on the page: the copy control beside the name hands it out (ADR-796, C9)
-  await expect(shared.getByTestId('subscriptions.account.shared')).not.toContainText(record);
-  await expect(shared.getByRole('button', { name: 'Copy the ID of Subscription of Owner Example' })).toBeVisible();
+  // the login is not done, its record names no address yet: the row says exactly that, with its ID and who stores it
+  await expect(shared.getByTestId('subscriptions.account.title')).toContainText(
+    `Address not stored yet (subscription ${record}) – the person who owns the subscription opens “My subscriptions”`,
+  );
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Subscription of');
+  await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
+  expect(await layoutProblems(memberPage)).toEqual([]);
+
+  // the device finishes the login with the account's address; the owner's next visit of the page opens the record and
+  // seals its address for the organization's members (one event of the organization's scope)
+  await answer(device, [{ body: { step: 'done', email: LONG_ADDRESS }, final: true, store: { kind: 'claude_subscription', email: LONG_ADDRESS } }]); // prettier-ignore
+  await page.goto('/subscriptions/all');
+  await page.getByTestId('login.submit').click();
+  await expect
+    .poll(async () => {
+      const found = (await api.request(
+        'GET',
+        `/v1/scopes/${owner.org}/events?kinds=subscription.address&limit=10`,
+      )) as { events: unknown[] };
+      return found.events.length;
+    })
+    .toBeGreaterThan(0);
+
+  await memberPage.goto('/subscriptions/all');
+  await memberPage.getByTestId('login.submit').click();
+  await memberPage.getByTestId('subscriptions.section').getByTestId('subscriptions.section.toggle').click();
+  const titled = memberPage.getByTestId('subscriptions.shared.group').getByTestId('subscriptions.account');
+  await expect(titled.getByTestId('subscriptions.account.title')).toHaveText(LONG_ADDRESS);
+  // its ID is not on the page: the copy control beside the title hands it out (ADR-796, C9)
+  await expect(titled.getByTestId('subscriptions.account.shared')).not.toContainText(record);
+  await expect(titled.getByRole('button', { name: `Copy the ID of ${LONG_ADDRESS}` })).toBeVisible();
   // its own name stays sealed: the member never reads it
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Team seat');
+  // the long address wraps within the row on every viewport of the run (desktop and both phones)
+  expect(await layoutProblems(memberPage)).toEqual([]);
   await shared.getByTestId('subscriptions.account.toggle').click();
   await expect(shared.getByTestId('subscriptions.account.fact.listed')).toHaveText('shared with you');
   await expect(shared.getByTestId('subscriptions.account.manage')).toHaveCount(0);

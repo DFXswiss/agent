@@ -73,17 +73,25 @@ export function servedText(
   return lines.join(' · ');
 }
 
+/** The rows of "My subscriptions" by record ID (`useSubscriptionRows`): null until they are read, `failed` when the read
+ *  failed. */
+export type RowsRead = ReadonlyMap<string, SubscriptionRow> | null | 'failed';
+
+/** The title of a subscription of the reader that `rows` do not hold: still read, not loaded, or no longer listed. */
+export const absentReason = (rows: RowsRead): 'loading' | 'unloaded' | 'gone' =>
+  rows === null ? 'loading' : rows === 'failed' ? 'unloaded' : 'gone';
+
 /** The rows of "My subscriptions" by record ID, read once and only when `wanted` (a record of the reader is to be
- *  named); null until they are read, empty when the read failed. */
-export function useSubscriptionRows(wanted: boolean): ReadonlyMap<string, SubscriptionRow> | null {
+ *  named). */
+export function useSubscriptionRows(wanted: boolean): RowsRead {
   const { app } = useAppEnv();
-  const [rows, setRows] = useState<ReadonlyMap<string, SubscriptionRow> | null>(null);
+  const [rows, setRows] = useState<RowsRead>(null);
   useEffect(() => {
     if (!wanted || rows !== null) return undefined;
     let live = true;
     loadSubscriptions(app.tasks).then(
       (found) => live && setRows(new Map(found.map((row) => [row.key, row]))),
-      () => live && setRows(new Map()),
+      () => live && setRows('failed'),
     );
     return () => {
       live = false;
@@ -106,10 +114,10 @@ export function useServedName(blocks: readonly (SessionSubscriptions | null)[]):
       // the reader's organizations (`titleById`; another person's own one is shared with nobody: it says so with its
       // ID), never its owner's name
       if (served.ownerId !== me) return titleById(served.subscriptionId, served.ownerId, served.primary);
-      const row = rows?.get(served.subscriptionId);
-      // an own record with its second line (`fullName`); one no longer in the list says so with its ID
+      const row = rows === null || rows === 'failed' ? undefined : rows.get(served.subscriptionId);
+      // an own record with its second line (`fullName`); one the list does not hold says why with its ID
       if (row !== undefined) return fullName(row);
-      return missingText(rows === null ? 'loading' : 'gone', served.subscriptionId);
+      return missingText(absentReason(rows), served.subscriptionId);
     },
     [me, rows, fullName, titleById, missingText],
   );

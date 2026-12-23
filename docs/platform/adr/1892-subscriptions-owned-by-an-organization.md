@@ -1,6 +1,6 @@
 # ADR-1892: A subscription can be owned by an organization, and every admin has the owner's full access
 
-Status: Proposed (2026-12-21); amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
+Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members; amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row); amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 
 - [KONZEPT](../KONZEPT.md): [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -150,6 +150,24 @@ After the device choice (section 3) an admitted admin still could not take a wai
 - The own mailbox: the tool set it already (`subscriptions mailbox --id`), and the web now sets, removes and checks it under the organization's key as well.
 - `rotation_due` refuses nothing by itself: a login, a write-back and a renewal need a central executor that holds the current epoch of the organization's key and reads it by the verified log, whatever former holders remain.
   Only while no such executor holds it does no device serve the organization's login; the web then names no device and the rotation (`agent-platform subscriptions org-rotate`), which the owner's gate of central-executor.md section 13 decides.
+
+### 6b. Amended 2026-12-23: every subscription is titled with its address, sealed for the members
+
+The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email addresse des abos stehen. 'name nocht nicht bekannt' ist nicht erlaubt".
+
+- Defect: "My subscriptions" named a subscription of another owner by its owner's member name (ADR-754), and for a subscription of the organization - whose owner is no person - it showed "Subscription of Name not known yet".
+  The address of such a subscription stands only in its sealed record, which only an admin opens (section 2); a member who may only use it saw nothing of it.
+- Decision: the client that opens a record writes its address once more as the org-scope event `subscription.address` (`ref` the record ID, body `{email}`, `contracts/changes/SUBSCRIPTION-ADDRESS.md`), sealed with the organization's scope key like every sealed name of the organization (`member.name` of ADR-073, the names of ADR-906).
+  Every member opens it in the browser; the hub stores ciphertext and never sees the address (KM-36 holds); a member of another organization holds no key of that scope and receives none of its events.
+  No new cryptography, no new endpoint, no migration: `POST /v1/events` and the event reads take one more kind.
+- Writers: an active admin's browser for the organization's subscriptions (it lists them, opens only the records without an address with the organization's credential key and sends the addresses in one request, once per sign-in, `web/src/core/subscriptions/orgs.ts` `syncOrgAddresses`);
+  the owner's browser for its own records whose use shares them, into each organization the use names and, for a holder of the platform role `operator`, each organization its pool reaches, whenever the address is missing or changed (`web/src/core/subscriptions/addresses.ts`).
+- Readers trust an author, not the hub: the hub takes the kind from every member (right `org_member`, so a person who shares a record needs no admin), and a reader takes the newest verified event of a `ref` only from an author who may open the record - an active admin of the scope's organization by its verified log for a subscription the organization owns (`owner_id` the organization), the owner or an agent of the owner for a person's share, a holder of the platform role `operator` by the verified platform log for one of the pool whose owner the hub does not name.
+  Every other author is ignored, so no member can rename another's subscription.
+- Display: every place that names a subscription uses one function (`subscriptionNames` of `web/src/ui/subscriptions/texts.ts`): the address is the title, an own name, "own sessions" or the second program is its second line; never a person's name.
+  Where no address can be shown the title says exactly that with the subscription's ID and the step that repairs it (which admin, owner or operator opens "My subscriptions", a new login of a record that names none, a reload).
+- Open: the record of the second program's login (`openai_subscription`) has no address field, so its row says that its login stores no address; storing one is a change of that contract and of the runner's login.
+  Another person's own subscription that is shared with nobody keeps its address private and is named as such with its ID.
 
 ### 7. Performance
 

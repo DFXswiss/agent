@@ -33,7 +33,7 @@
 // Nothing missing is shown as 0 %. Used by the full list `/subscriptions/all` only (`SectionList`; rule E-61, ADR-642:
 // the card of the home page that repeated it is a link now). The search of that page (`Shown.query`) narrows the lines
 // of level 2 by the name they show and holds the levels open; no total and no (i) changes with it.
-import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
+import { type ReactNode, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   asksOwner,

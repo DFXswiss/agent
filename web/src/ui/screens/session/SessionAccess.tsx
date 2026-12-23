@@ -24,7 +24,7 @@ import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useSubscriptionRows } from '../../subscriptions/served';
+import { absentReason, useSubscriptionRows } from '../../subscriptions/served';
 import { useTexts } from '../../subscriptions/texts';
 
 /** The reasons a session waits on the subscription its order names that have a sentence of their own (the hub's
@@ -81,10 +81,10 @@ export function SessionAccess({ session }: { readonly session: string }) {
   const name = (chosen: AccessCandidate): string => {
     if (chosen.label !== null) return chosen.label;
     if (chosen.subscriptionId === null) return t('consumption.decision.unnamed');
-    const row = rows?.get(chosen.subscriptionId);
+    const row = rows === null || rows === 'failed' ? undefined : rows.get(chosen.subscriptionId);
     if (row !== undefined) return fullName(row);
-    // still read, or no longer in the reader's list (removed, or no longer shared with the reader)
-    return missingText(rows === null ? 'loading' : 'gone', chosen.subscriptionId);
+    // still read, not loaded, or no longer in the reader's list (removed, or no longer shared with the reader)
+    return missingText(absentReason(rows), chosen.subscriptionId);
   };
   const eligible = found.candidates.filter((candidate) => candidate.eligible).length;
   const lines = [accessText(texts, error, found, name)];

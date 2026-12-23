@@ -8,6 +8,7 @@ import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { addresses } from './addresses-world';
 import { MAIN, mount, TASK } from './chat-world';
 
 const SUB = '0190f000-0000-7000-8000-000000000801';
@@ -37,6 +38,8 @@ async function page(subscriptions: unknown): Promise<TaskWorld> {
     session: sessionRow(t, { session_id: MAIN, state: 'working' }),
     ...(subscriptions === undefined ? {} : { subscriptions }),
   }));
+  // the owner of the shared subscription sealed its address for the organization's members
+  addresses(t.store, t.org, { [SUB]: ['team-801@example.com', OWNER] });
   mount(t, [{ path: '/o/:org/s/:session', element: <SessionScreen /> }], `/o/${t.org}/s/${MAIN}`);
   return t;
 }
@@ -73,17 +76,19 @@ describe('the subscriptions of a session', () => {
       '(in use now): 100 tokens (100%; input 70, output 10, cache read 15, cache write 5)',
     );
     expect(line).toHaveTextContent('requests: 2');
-    // another owner's further subscription: by its ID, never by its owner (ADR-703)
-    expect(line).toHaveTextContent(`Shared subscription (ID: ${SUB}) (in use now)`);
+    // another owner's subscription: by the address its owner sealed for the members, never by its owner
+    await waitFor(() => expect(line).toHaveTextContent('team-801@example.com (in use now)'));
     expect(line).not.toHaveTextContent('Subscription of');
   });
 
-  it('names another person’s own subscription by them', async () => {
-    const own = { ...served, primary: true };
+  it('names another person’s own subscription, shared with nobody, as such with its ID', async () => {
+    const PRIVATE = '0190f000-0000-7000-8000-000000000802';
+    const own = { ...served, subscription_id: PRIVATE, primary: true };
     await page({ access: 'subscription', current: null, served: [own], unattributed_tokens: 0 });
     const line = await screen.findByTestId('session.subscriptions');
-    await waitFor(() => expect(line).toHaveTextContent('Subscription of'));
-    expect(line).not.toHaveTextContent(SUB);
+    await waitFor(() => expect(line).toHaveTextContent(`A member's own subscription (subscription ${PRIVATE})`));
+    expect(line).not.toHaveTextContent('Subscription of');
+    expect(line).not.toHaveTextContent('Name not known yet');
   });
 
   it('says that a session on an API key runs on no subscription', async () => {

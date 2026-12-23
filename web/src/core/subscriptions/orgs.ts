@@ -143,7 +143,13 @@ export async function syncOrgAddresses(context: TasksContext, org: string): Prom
     }
   };
   await Promise.all(Array.from({ length: Math.min(ADDRESS_READS, missing.length) }, lane));
-  return found.length === 0 ? 0 : writeAddresses(context, org, found.sort((a, b) => a.ref.localeCompare(b.ref)));
+  return found.length === 0
+    ? 0
+    : writeAddresses(
+        context,
+        org,
+        found.sort((a, b) => a.ref.localeCompare(b.ref)),
+      );
 }
 
 /** The rows that ask an admin to act (module comment) - the only ones `loadOrgSubscriptions` opens -, the longest
