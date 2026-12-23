@@ -405,10 +405,11 @@ def test_the_check_of_every_workgroup_does_not_grow_with_the_workgroups(
         return reading, len(statements) - reading, read is None, work
 
     actors = (desk.scene.reader, desk.scene.admin)
-    few = [sent_by(actor) for actor in actors]
+    # each read twice, the second counted: a first request of an account sends a few statements once (its session)
+    few = [[sent_by(actor) for _ in range(2)][-1] for actor in actors]
     for _ in range(10):
         second_wg(desk)
-    many = [sent_by(actor) for actor in actors]
+    many = [[sent_by(actor) for _ in range(2)][-1] for actor in actors]
     assert few == many
     assert [found[2:] for found in few] == [(True, None), (False, "running")]
 

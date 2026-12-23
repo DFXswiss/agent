@@ -779,11 +779,11 @@ def run(context: Any) -> int:
 
 
 def reads_every_workgroup(connection: Connection, user: UUID, org: UUID) -> bool:
-    """Whether `user` reads every workgroup of `org` (`rights.readable_wgs`: the own access, else the support release):
-    only then the move tells of no task the user cannot read (`answer`, `visible_state`). Bounded by the organization's
-    workgroups, never by its tasks."""
-    found = [row[0] for row in connection.execute("SELECT id FROM hub.wg WHERE org_id = %s", (org,)).fetchall()]
-    return len(rights.readable_wgs(connection, user, found)) == len(found)
+    """Whether `user` reads every workgroup of `org` (`rights.reads_every_wg`: the own access, else the support release,
+    one statement that stops at the first workgroup the user does not read): only then the move tells of no task the
+    user cannot read (`answer`, `visible_state`). Never bounded by the organization's tasks, and no statement per
+    workgroup."""
+    return rights.reads_every_wg(connection, user, org)
 
 
 def visible_state(connection: Connection, user: UUID, org: UUID, topic: UUID) -> str | None:
