@@ -294,6 +294,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`), "Load more" and "Load all" over pages of 50
     - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, every row with its actions, "Load more" and "Load all"; the merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request; `/o/:org/pulls/repos` leads to `#repos`, query kept
+    - volume: the page stacks heavy rows, so each of its four lists of pull requests (the feature and the release list of `#open`, `#list` and `#obligations`) renders at most two pages of 25 at once, its window moved by the list's controls
+    - `ONE_PAGE_MAX_ROWS` = 50 (`onePage.ts`; ADR-086 §1 "Weight, not only rows"): with windows of 200 and 100 (`PULLS_MAX_ROWS`) the volume gate measured 7 976 elements on `/o/:org/pulls`, over the page budget of 6 000 (KOR-35); with 50, 5 089
     - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
     - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
     - the list of every open pull request (`#open`) takes the chosen age for its rows and totals, and its own filter "Age" (`oage`) is not shown while the feature is on
@@ -3477,7 +3479,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
 - **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   rows added per move; only rendered rows read their state) over the hub's cursor pages
   ("Load more"); the landing page renders ten.
-  The tab renders at most 200 rows, and the full list at most 100, since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
+  The tab renders at most 200 rows, and the full list on a page of its own (`.../pulls/all` while the feature `pulls_one_page` is off) at most 100, since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
+  On the one page `/o/:org/pulls` the list stands with the other heavy lists of the page, so there it renders at most 50 rows, as does the list of the merged ones (`ONE_PAGE_MAX_ROWS`, route `/o/:org/pulls` above): with 100 the volume gate measured 7 976 elements, with 50 it measured 5 089.
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
 - Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
