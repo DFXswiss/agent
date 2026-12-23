@@ -3781,7 +3781,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `TopicKey`, `keysOf`, `topicKey`, `prefixHolders`, `checkedPrefix`, `nextKeyBody`, `writeTopicKey` (`web/src/core/work/topic-settings.ts:175`, `:184`, `:206`, `:214`, `:225`, `:233`, `:247`)
   - For: one reader of the topics' keys - the newest body in form, a key that cannot be opened locked - for the view, the prefixes other topics hold or held and the next key written
 - Added: `BUILT_IN_TYPES`, `defaultEntries`, `baseEntries`, `sameType`, `offersCounted`, `offersLikeNoList`, `withHidden`, `withMoved`, `addable`, `withAdded` (`web/src/core/work/topic-settings.ts:256`, `:260`, `:273`, `:278`, `:283`, `:290`, `:296`, `:307`, `:322`, `:327`)
-- Added: `TypesAction`, `AppliedAction`, `applyAction`, `applyToHeld` (`web/src/core/work/topic-settings.ts:333`, `:340`, `:346`, `:376`)
+- Added: `TypesAction`, `AppliedAction`, `applyAction`, `applyToHeld` (`web/src/core/work/topic-settings.ts:333`, `:340`, `:347`, `:377`)
   - For: an action on the list applied by its type to the list the hub holds right before the write
 - Added: `typesPath`, `SettingsRead`, `readTopicSettings`, `EntryRow`, `useTopicSettings` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:76`, `:79`, `:88`, `:119`, `:158`)
 - Added: `KeyDialog`, `AddDialog`, `TopicSettingsScreen`, `TopicTypesAllScreen` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:273`, `:391`, `:446`, `:574`)
