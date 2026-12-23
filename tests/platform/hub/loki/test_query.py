@@ -615,18 +615,18 @@ def test_an_admission_checks_outside_sessions_under_the_audit_lock(
     from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
 
     held: list[bool] = []
-    real = service.outside_kind
+    real = service.gate
 
-    def checked(connection: Any, task_id: Any) -> bool | None:
+    def checked(connection: Any, values: Any) -> tuple[bool, bool]:
         row = connection.execute(
             "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid()"
             " AND granted AND classid = 0 AND objid = %s)",
             (AUDIT_LOCK,),
         ).fetchone()
         held.append(bool(row and row[0]))
-        return real(connection, task_id)
+        return real(connection, values)
 
-    monkeypatch.setattr(service, "outside_kind", checked)
+    monkeypatch.setattr(service, "gate", checked)
     _task, session, operation = ready(logs)
     logs.desk.execute(
         "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"

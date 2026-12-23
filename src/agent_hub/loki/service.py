@@ -16,9 +16,9 @@ hub with the operation, the session, the attempt and the parameters. **Admission
    session's reports reach the hub through the device's outbox, the query by its own request, so a query sent right
    after a start can arrive before the report that names the access, and the runner's next attempt checks this step
    again, passing it only when the reported access is a permitted one. The retryable refusal comes only after steps 5
-   to 8 passed, since no report can change them. The old check runs first and alone when no session is outside;
-   only after it found one does `REALLY_OUTSIDE` tell them apart: a session really outside keeps the refusal final
-   (`NOT_ANTHROPIC`), also next to one whose access is not known;
+   to 8 passed, since no report can change them. `GATE` reads step 3 with the old check; only after it found a
+   session outside does `NOT_KNOWN_FACTS` tell them apart (`REALLY_OUTSIDE`), reading steps 7 and 8 with it: a
+   session really outside keeps the refusal final (`NOT_ANTHROPIC`), also next to one whose access is not known;
 5. the hub holds a login at the log store (`config.LokiLogin`);
 6. the parameters pass the rules of `params`;
 7. this attempt of the operation has not run yet;
@@ -168,9 +168,8 @@ REALLY_OUTSIDE = (
     f"{_OUTSIDE_ROW} AND ((s.state <> %(resuming)s AND s.model_access IS NOT NULL) OR {CLAIM_OPEN} OR {OTHER_PROGRAM})"
     " LIMIT 1"
 )
-"""The second part of the check of the task's sessions (step 4 of the module docstring, `outside_kind`), run only when
-the first, `_OUTSIDE_ROW` with `LIMIT 1`, found a session outside: whether one is outside in a way a later report
-cannot lift - a known access outside, an open claim or another program. It stops at its first row."""
+"""Whether a session of the task is outside in a way a later report cannot lift - a known access outside, an open claim
+or another program; it stops at its first row."""
 COUNTS = (
     "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s),"
     " count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s AND owner_id = %(owner)s),"
@@ -178,6 +177,17 @@ COUNTS = (
     " count(*) FILTER (WHERE started_at > %(window)s AND task_id = %(task)s)"
     " FROM hub.log_query WHERE started_at > %(oldest)s"
 )
+RAN = "SELECT 1 FROM hub.log_query WHERE operation_id = %(operation)s AND attempt = %(attempt)s"
+_RELEASED = "SELECT 1 FROM hub.logs_release WHERE wg_id = %(wg)s AND enabled"
+GATE = f"SELECT EXISTS ({_RELEASED}), EXISTS ({_OUTSIDE_ROW} LIMIT 1)"
+"""Steps 3 and 4 of the module docstring in one statement: the workgroup is released, and a session of the task that
+has not ended is outside (`_OUTSIDE_ROW`, the scan of `outside_anthropic`, stopping at its first row)."""
+NOT_KNOWN_FACTS = (
+    f"SELECT r.*, a.*, c.* FROM (SELECT EXISTS ({REALLY_OUTSIDE})) r, (SELECT EXISTS ({RAN})) a, ({COUNTS}) c"
+)
+"""Read only after `GATE` found a session outside, in one statement: whether one is really outside (`REALLY_OUTSIDE`,
+step 4), whether this attempt ran (step 7) and the counts of the bounds (step 8, under `LOCK`), so the refusal for an
+access not reported yet costs no more statements than the base's final refusal."""
 STORE = (
     "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, triggered_by,"
     " device_id, logql, range_start, range_end, row_limit, direction, started_at)"
@@ -213,37 +223,40 @@ def released(connection: Connection, wg_id: UUID) -> bool:
 
 def outside_anthropic(connection: Connection, task_id: UUID) -> bool:
     """A session of the task that has not ended runs outside Anthropic, on no known access, is resuming or holds an
-    open claim of a start outside (`CLAIM_OPEN`): the first part of the admission's check (`outside_kind`), the shared
-    `_OUTSIDE_ROW`, alone; it stops at its first row, and the check before a result is relayed needs no more."""
+    open claim of a start outside (`CLAIM_OPEN`): the shared `_OUTSIDE_ROW` of the admission's `GATE`; it stops at its
+    first row."""
     values = {"task": task_id, "ended": list(ENDED), "resuming": RESUMING, "anthropic": list(ANTHROPIC)}
     return connection.execute(f"{_OUTSIDE_ROW} LIMIT 1", values).fetchone() is not None
 
 
-def outside_kind(connection: Connection, task_id: UUID) -> bool | None:
-    """None when no session of the task is outside (`outside_anthropic`, the only statement of an admitted query),
-    False when the only ones are those whose access is not known yet, True when one is really outside
-    (`REALLY_OUTSIDE`, run only after the first found a session outside)."""
-    if not outside_anthropic(connection, task_id):
-        return None
-    values = {"task": task_id, "ended": list(ENDED), "resuming": RESUMING, "anthropic": list(ANTHROPIC)}
-    return connection.execute(REALLY_OUTSIDE, values).fetchone() is not None
+Counts = tuple[int, int, int, int]
 
 
-def _bounds(connection: Connection, operation: Operation, now: datetime) -> None:
-    """Step 8 of the module docstring (the caller holds `LOCK`)."""
-    found = cast(
-        tuple[int, int, int, int],
-        connection.execute(
-            COUNTS,
-            {
-                "stale": now - STALE,
-                "window": now - WINDOW,
-                "oldest": now - max(STALE, WINDOW),
-                "owner": operation.owner_id,
-                "task": operation.task_id,
-            },
-        ).fetchone(),
-    )
+def _values(operation: Operation, request: Request, now: datetime) -> dict[str, Any]:
+    """The parameters of the admission's statements."""
+    return {
+        "wg": operation.wg_id,
+        "task": operation.task_id,
+        "owner": operation.owner_id,
+        "ended": list(ENDED),
+        "resuming": RESUMING,
+        "anthropic": list(ANTHROPIC),
+        "operation": request.operation_id,
+        "attempt": request.attempt,
+        "stale": now - STALE,
+        "window": now - WINDOW,
+        "oldest": now - max(STALE, WINDOW),
+    }
+
+
+def gate(connection: Connection, values: dict[str, Any]) -> tuple[bool, bool]:
+    """`GATE`: whether the workgroup is released, and whether a session of the task is outside."""
+    released_, outside = cast(tuple[bool, bool], connection.execute(GATE, values).fetchone())
+    return bool(released_), bool(outside)
+
+
+def _bounds(found: Counts) -> None:
+    """Step 8 of the module docstring, on counts read under `LOCK`."""
     open_all, open_owner, owner_minute, task_minute = (int(value) for value in found)
     if open_all >= MAX_OPEN:
         raise Refused("limit_exceeded", BUSY, retryable=True)
@@ -254,33 +267,44 @@ def _bounds(connection: Connection, operation: Operation, now: datetime) -> None
 
 
 def _checked(
-    connection: Connection, operation: Operation, request: Request, now: datetime, configured: bool
-) -> tuple[Query, bool]:
-    """Steps 2 to 7 of the module docstring: the query, and whether the only sessions against it are ones whose access
-    is not known yet (the caller refuses that retryable once step 8 passed too)."""
+    connection: Connection,
+    operation: Operation,
+    request: Request,
+    now: datetime,
+    *,
+    values: dict[str, Any],
+    configured: bool,
+) -> tuple[Query, Counts | None]:
+    """Steps 2 to 7 of the module docstring: the query, and, when the only sessions against it are ones whose access is
+    not known yet, the counts of step 8 read with them (`NOT_KNOWN_FACTS`; the caller refuses that retryable once step
+    8 passed too)."""
     if operation.state not in OPEN_STATES:
         raise Refused("rights_denied", NOT_OPEN)
     if not operation.open:
         raise Refused("rights_denied", ENDED_TEXT)
-    if not released(connection, operation.wg_id):
+    is_released, outside = gate(connection, values)
+    if not is_released:
         raise Refused("rights_denied", NOT_RELEASED)
-    outside = outside_kind(connection, operation.task_id)
+    not_known: Counts | None = None
+    ran = False
     if outside:
-        raise Refused("rights_denied", NOT_ANTHROPIC)
+        really, ran, *found = cast(tuple[Any, ...], connection.execute(NOT_KNOWN_FACTS, values).fetchone())
+        if really:
+            raise Refused("rights_denied", NOT_ANTHROPIC)
+        not_known = cast(Counts, tuple(int(value) for value in found))
     if not configured:
         raise Refused("upstream_error", UNCONFIGURED)
     try:
         query = query_params.parse(request.params, now)
     except query_params.Invalid:
         raise Refused("params_invalid", INVALID) from None
-    ran = connection.execute(
-        "SELECT 1 FROM hub.log_query WHERE operation_id = %s AND attempt = %s", (request.operation_id, request.attempt)
-    ).fetchone()
-    if ran is not None:
+    if not outside:
+        ran = connection.execute(RAN, values).fetchone() is not None
+    if ran:
         # retryable: the device's client sends an identical body once more after a broken reused connection
         # (`agent_runner.sync.http`), so a repeat must leave the operation its next attempt (a new number)
         raise Refused("upstream_error", REPEATED, retryable=True)
-    return query, outside is not None
+    return query, not_known
 
 
 def _audit(
@@ -324,9 +348,10 @@ def admit(connection: Connection, device: UUID, request: Request, now: datetime,
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     connection.execute(LOCK)
     try:
-        query, not_known = _checked(connection, operation, request, now, configured)
-        _bounds(connection, operation, now)
-        if not_known:
+        values = _values(operation, request, now)
+        query, not_known = _checked(connection, operation, request, now, values=values, configured=configured)
+        _bounds(not_known if not_known is not None else cast(Counts, connection.execute(COUNTS, values).fetchone()))
+        if not_known is not None:
             # only an access not reported yet, and nothing a report cannot change: the runner's next attempt asks again
             # (module docstring, step 4)
             raise Refused("rights_denied", NOT_KNOWN, retryable=True)
