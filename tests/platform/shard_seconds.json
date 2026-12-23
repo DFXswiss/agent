@@ -382,6 +382,7 @@
   "hub/capacity/test_rebalance_lock_timing.py": 0.0,
   "hub/capacity/test_run_placement.py": 5.3,
   "hub/capacity/test_run_placement_switch.py": 0.9,
+  "hub/capacity/test_run_placement_switched_off.py": 4.3,
   "hub/capacity/test_run_placement_timing.py": 0.0,
   "hub/capacity/test_stuck.py": 36.7,
   "hub/capacity/test_work_start.py": 4.6,

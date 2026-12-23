@@ -263,7 +263,12 @@ def test_the_job_of_a_switched_off_hub_ends_the_live_runs_in_short_steps_at_prod
 
     monkeypatch.setattr(jobs, "step", timed)
     monkeypatch.setattr(jobs, "PASS_STEPS", RUNNING // jobs.STEP + 2)
-    waiting = "SELECT count(*) FROM hub.work_start WHERE closed_at IS NULL"
+    # the open tickets by the partial indexes of the waiting and the granted ones (`work_start_waiting`,
+    # `work_start_granted`), never the million closed tickets of the estate
+    waiting = (
+        "SELECT (SELECT count(*) FROM hub.work_start WHERE closed_at IS NULL AND target IS NULL)"
+        " + (SELECT count(*) FROM hub.work_start WHERE closed_at IS NULL AND target IS NOT NULL)"
+    )
     with hub.pool.connection() as connection:
         open_before = connection.execute(waiting).fetchone()
     context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=_OFF))
