@@ -197,6 +197,7 @@ def test_the_committed_tables_are_directories_of_one_file_per_test_file() -> Non
         ("a/test_a.py", "1", "no file of seconds"),
         ("a/.test_a.json", "1", "no file of seconds"),
         ("a\\test_a.json", "1", "no file of seconds"),
+        ("a.json/test_a.json", "1", "no file of seconds"),
         # Review 2 of #2201 at 50bef042: infinity and an integer without a float are no seconds
         ("a/test_a.json", "1e400", "as one number"),
         ("a/test_a.json", "Infinity", "as one number"),
@@ -230,6 +231,7 @@ def test_the_table_directory_is_written_one_file_per_test_file(tmp_path: Path) -
         ("a//test_a.py", 1.0),
         ("a/test_a.py/", 1.0),
         ("a/.py", 1.0),
+        ("a.json/test_a.py", 1.0),
         ("test_a.py\0", 1.0),
         ("test_a.py", -1.0),
         ("test_a.py", float("inf")),
@@ -514,6 +516,62 @@ def test_a_malformed_report_leaves_the_table_as_it_was(
         "a.json",
         "hub/test_a.json",
     ]
+
+
+@pytest.mark.parametrize(
+    ("on_disk", "files"),
+    [
+        # both names in one report, in either order: `x.py` is the file `x.json`, `x.json/test_y.py` needs a directory
+        ({}, {"x.py": 1.0, "x.json/test_y.py": 2.0}),
+        ({}, {"x.json/test_y.py": 2.0, "x.py": 1.0}),
+        # a report name against a file of the table, in either order (Review 1 of #2201 at 6e8b886b: a.json was
+        # written, then an uncaught FileExistsError)
+        ({"x.json": "5\n"}, {"a.py": 1.0, "x.json/test_y.py": 2.0}),
+        ({"x.json/test_y.json": "5\n"}, {"a.py": 1.0, "x.py": 2.0}),
+        # an empty directory of the table where a report's file goes
+        ({"x.json/": ""}, {"a.py": 1.0, "x.py": 2.0}),
+    ],
+)
+def test_a_name_that_clashes_with_the_table_leaves_it_as_it_was(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], on_disk: dict[str, str], files: dict[str, float]
+) -> None:
+    """Review 1 of #2201 at 6e8b886b: the table holds `x.py` as the file `x.json`, so `x.json/test_y.py` (a directory
+    segment ending in `SUFFIX`) is no test file (`_is_test_file`), in a report and in the table, and a name whose file
+    clashes with a file or directory on disk is refused before the first write: `main` prints the refusal, no
+    traceback, and the table stays as it was."""
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"a.py": 100.0})
+    for name, content in on_disk.items():
+        if name.endswith("/"):
+            (table / name).mkdir(parents=True)
+        else:
+            (table / name).parent.mkdir(parents=True, exist_ok=True)
+            (table / name).write_text(content, encoding="utf-8")
+    before = sorted((path.relative_to(table).as_posix(), path.is_dir()) for path in table.rglob("*"))
+    report = tmp_path / "report.json"
+    report.write_text(json.dumps({"files": files, "shard": "1/1", "complete": True}), encoding="utf-8")
+    assert shard.main([str(table), str(report)]) == 1
+    out, err = capsys.readouterr()
+    assert err
+    assert "Traceback" not in err
+    assert out == ""
+    assert (table / "a.json").read_text(encoding="utf-8") == "100.0\n"
+    assert sorted((path.relative_to(table).as_posix(), path.is_dir()) for path in table.rglob("*")) == before
+
+
+def test_writing_a_name_that_clashes_with_the_table_is_refused(tmp_path: Path) -> None:
+    """`write_seconds` refuses a name whose file needs a directory where the table has a file (also the table itself),
+    or whose file is a directory, before the first file is written."""
+    table = tmp_path / "seconds"
+    shard.write_seconds(table, {"test_a.py": 1.0})
+    (table / "b").write_text("", encoding="utf-8")
+    (table / "c.json").mkdir()
+    for name, message in (("b/test_b.py", "clashes"), ("c.py", "clashes"), ("x.json/test_y.py", "no test file")):
+        with pytest.raises(shard.ShardError, match=message):
+            shard.write_seconds(table, {"test_a.py": 9.0, name: 2.0})
+    assert (table / "test_a.json").read_text(encoding="utf-8") == "1.0\n"
+    with pytest.raises(shard.ShardError, match="clashes"):
+        shard.write_seconds(table / "test_a.json", {"test_z.py": 2.0})
 
 
 def finished(exitstatus: int = 0, shouldfail: object = False, shouldstop: object = False) -> dict[str, Any]:

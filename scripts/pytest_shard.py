@@ -126,11 +126,17 @@ def _is_test_file(name: str) -> bool:
     relative POSIX path of segments that are neither empty nor start with a dot (no `//`, `./`, `..`, leading or
     trailing slash, no hidden directory, which the table directory refuses), without a backslash or NUL, ending in a
     name with `.py`. `_renewed` compares the names of the reports with the table and with each other as text, while
-    `write_seconds` writes them as paths: two spellings of one file would escape its refusals."""
+    `write_seconds` writes them as paths: two spellings of one file would escape its refusals. No directory segment
+    ends in `SUFFIX` (no test directory of `tests/platform` does): the table holds `x.py` as the file `x.json`, so a
+    directory `x.json/` of `x.json/test_y.py` could not stand beside it (Review 1 of #2201 at 6e8b886b)."""
     if "\\" in name or "\0" in name:
         return False
     segments = name.split("/")
-    return all(segment and not segment.startswith(".") for segment in segments) and segments[-1].endswith(".py")
+    return (
+        all(segment and not segment.startswith(".") for segment in segments)
+        and not any(segment.endswith(SUFFIX) for segment in segments[:-1])
+        and segments[-1].endswith(".py")
+    )
 
 
 def _load_directory(path: Path) -> dict[str, float]:
@@ -186,11 +192,17 @@ def _files(path: Path, payload: Mapping[str, Any]) -> dict[str, float]:
 def write_seconds(path: Path, files: Mapping[str, float]) -> None:
     """Write `files` into the table directory `path`, one file per test file (module docstring), each replaced if it
     is there; the files of other test files stay. A name that is no test file in its canonical form (`_is_test_file`)
-    or a value that is no finite seconds >= 0 is refused before the first file is written, so the table stays as it
-    was."""
+    or a value that is no finite seconds >= 0 is refused before the first file is written, and so is a name whose file
+    clashes with the table on disk (a directory where its file goes, or a file where one of its directories goes, such
+    as an empty directory `x.json/` for `x.py`), so the table stays as it was."""
     for name, seconds in files.items():
         if not _is_test_file(name) or not _is_seconds(seconds):
             raise ShardError(f"{path}: {name!r}: no test file with finite seconds >= 0")
+    for name in files:
+        parts = Path(name.removesuffix(".py") + SUFFIX).parts
+        blocked = [path.joinpath(*parts[:depth]) for depth in range(len(parts))]
+        if path.joinpath(*parts).is_dir() or any(place.exists() and not place.is_dir() for place in blocked):
+            raise ShardError(f"{path}: {name!r}: its file clashes with a file or directory of the table")
     for name, seconds in files.items():
         file = path / (name.removesuffix(".py") + SUFFIX)
         file.parent.mkdir(parents=True, exist_ok=True)
