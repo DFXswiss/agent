@@ -7,7 +7,8 @@ section 4) and answers
 - an unknown device: None (the gate answers `401 key_unknown`);
 - a decertified or removed device, a disabled principal and an org device that is no longer an active member of its
   org (removed by a `remove` entry): `401 key_revoked`;
-- otherwise the principal (kind `device`, `attributes["state"]` = `active` or `pending_certification`) with the
+- otherwise the principal (kind `device`, `attributes["state"]` = `active` or `pending_certification`, and
+  `attributes["kind"]` the device's kind, `platform` or `org`, read in the same statement) with the
   verifier of its registered signing key.
 
 The gate admits a pending device everywhere a device key is accepted; the routes ask for the right themselves:
@@ -45,7 +46,7 @@ def resolve_device(context: KeyContext, key_id: str) -> ResolvedKey | None:
     signals.bind(context)
     with context.pool.connection() as connection:
         row = connection.execute(
-            "SELECT d.state, d.sig_pub, p.disabled_at IS NOT NULL,"
+            "SELECT d.state, d.sig_pub, p.disabled_at IS NOT NULL, d.kind,"
             " d.kind = 'org' AND NOT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = d.owner_org"
             " AND m.principal_id = d.id AND m.removed_seq IS NULL)"
             " FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = %s",
@@ -53,14 +54,14 @@ def resolve_device(context: KeyContext, key_id: str) -> ResolvedKey | None:
         ).fetchone()
     if row is None:
         return None
-    state, sig_pub, disabled, left_org = row
+    state, sig_pub, disabled, kind, left_org = row
     revoked = state in REVOKED_STATES or disabled or left_org
     principal = Principal(
         kind="device",
         key_id=key_id,
         principal_id=device_id,
         actor_kind="device",
-        attributes=MappingProxyType({"state": state}),
+        attributes=MappingProxyType({"state": state, "kind": kind}),
     )
     return ResolvedKey(
         principal=principal, verify=ed25519_verifier(bytes(sig_pub)), refusal="key_revoked" if revoked else None

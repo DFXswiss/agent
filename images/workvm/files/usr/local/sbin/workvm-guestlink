@@ -14,7 +14,10 @@ Then it starts the unit, and answers like `workvm-job list`, so the device's ask
 link did: a failed sign-in is one line on stderr, never the answer of the ask. A VM that signed in once keeps its link:
 a second `link` signs in no more.
 
-`_report` reports every `report_s` seconds (the hub's figure): whether the job helper answers (`workvm-job list`), how
+`_report` reports every `report_s` seconds (the hub's figure); when the hub answers that the link ended (`401
+key_revoked`: the device deleted the VM, a newer link superseded it, or it is older than the hub allows) it stops and
+the unit ends without failure.
+It reports: whether the job helper answers (`workvm-job list`), how
 many of its jobs run and the VM's uptime, numbered by `seq` (kept in `STATE`, so it rises across restarts) and signed
 with the VM's key over the text of `agent_hub.guestlink.store.health_text` (`POST /v1/guest/health`). It reports no
 log, no command and no output of a job (rule E-67). A report the hub does not take is one line on stderr; the next
@@ -203,9 +206,24 @@ def cmd_report() -> None:
     while True:
         try:
             period = report(link)
-        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, urllib.error.URLError) as error:
+        except urllib.error.HTTPError as error:
+            if error.code == 401 and _code_of(error) == "key_revoked":
+                note("link_ended")  # the hub ended the link with its VM: reports stop, the unit ends without failure
+                return
+            note(f"report_failed status={error.code}")
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             note(f"report_failed error={type(error).__name__}")
         time.sleep(period)
+
+
+def _code_of(error: urllib.error.HTTPError) -> str | None:
+    """The hub's error code of a refused request (`{"error": <code>}`), None when its body names none."""
+    try:
+        found = json.loads(error.read(4096) or b"{}")
+    except (OSError, ValueError):
+        return None
+    code = found.get("error") if isinstance(found, dict) else None
+    return code if isinstance(code, str) else None
 
 
 def main(argv: list[str]) -> None:

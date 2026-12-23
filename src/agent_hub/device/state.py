@@ -114,6 +114,9 @@ class StateRequest:
     view: DeviceView
     now: datetime
     config: HubConfig
+    device_kind: str | None = None
+    """The device's kind (`platform` or `org`) as the signature gate read it with the device's key
+    (`keys.resolve_device`), so a section needs no statement for it; None where the caller did not pass it."""
 
 
 @dataclass(frozen=True)
@@ -170,7 +173,9 @@ def pending_state(now: datetime) -> dict[str, Any]:
     return {"state": "pending_certification", "hub_time": format_time(now)}
 
 
-def active_state(connection: Connection, device: UUID, config: HubConfig, now: datetime) -> dict[str, Any]:
+def active_state(
+    connection: Connection, device: UUID, config: HubConfig, now: datetime, *, device_kind: str | None = None
+) -> dict[str, Any]:
     """The desired state of an active device (module docstring)."""
     view = device_view(connection, device, config.platform_root_key)
     answer: dict[str, Any] = {
@@ -184,7 +189,9 @@ def active_state(connection: Connection, device: UUID, config: HubConfig, now: d
         "rotation_pending": sorted({scope_id for item in view.orgs for scope_id in item.rotation_pending()}),
     }
     answer.update({name: empty() for name, empty in SECTION_FIELDS.items()})
-    request = StateRequest(connection=connection, device_id=device, view=view, now=now, config=config)
+    request = StateRequest(
+        connection=connection, device_id=device, view=view, now=now, config=config, device_kind=device_kind
+    )
     for section in sections():
         provided = dict(section.provide(request))
         if set(provided) != set(section.fields):

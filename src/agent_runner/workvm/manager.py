@@ -726,6 +726,9 @@ class Deps:
     """The hub's link of the VM's guest (`POST /v1/device/guest-links`, ML-06): the stdin of `jobs.link_argv`, the
     single-use code and the hub's address the device hands to the VM once and keeps nothing of (`service.HubLink`);
     None: the hub gives none (switch `guest_hub_link` off, an older hub, no answer). Default: none."""
+    guest_end: Callable[[WorkVm], Awaitable[None]] = field(default_factory=lambda: _no_guest_end)
+    """Tells the hub that the VM was deleted, so its guest links end with it (`POST /v1/device/guest-links/end`, ML-06,
+    D-2020-9: the key ends with the VM); called only while `guest_links` is named. Default: nothing."""
     guest_states: Callable[[], Awaitable[Mapping[str, GuestState]]] = field(default_factory=lambda: _no_guest_states)
     """The hub's state of the device's guest links per work VM ID (`GET /v1/device/guest-links`, ML-06): `live`,
     `pending` or `silent`, and whether the VM's guest signed in (`enrolled`); empty when the hub names none. Default:
@@ -801,6 +804,10 @@ def _no_guest_links() -> bool:
 
 
 async def _no_guest_link(_vm: WorkVm) -> bytes | None:
+    return None
+
+
+async def _no_guest_end(_vm: WorkVm) -> None:
     return None
 
 
@@ -3233,6 +3240,7 @@ class WorkVms:
         self.enlarged.pop(vm.id, None)  # a replacement VM that ended before its first job
         self.silent.pop(vm.id, None)
         self.allocated.pop(vm.id, None)
+        await self._end_guest_link(vm)
         if vm.scope in OWNED_SCOPES:  # no `workvm.state` follows that would drop the time of its request
             self.requested.pop(vm.id, None)
         self.alerted.discard(vm.id)
@@ -4077,6 +4085,19 @@ class WorkVms:
 
         # one VM whose probe fails (the shell cannot even be started) is logged; the others are still asked (HOT-59)
         await asyncio.gather(*(self._step("health_pass", f"workvm_id={vm.id}", probe(vm)) for vm in running))
+
+    async def _end_guest_link(self, vm: WorkVm) -> None:
+        """ML-06: the VM was deleted; while the hub's device state names `guest_links`, the hub ends its guest links
+        (`Deps.guest_end`), so a key copied out of the VM reports no more. A failure is logged and changes nothing of
+        the deletion; the hub's age bound of a link (`store.LINK_AGE_MAX`) is the backstop."""
+        self.linked.discard(vm.id)
+        self.asked.pop(vm.id, None)
+        if not self.deps.guest_links():
+            return
+        try:
+            await self.deps.guest_end(vm)
+        except Exception as error:  # the deletion stands; the hub's age bound ends the link
+            self.deps.log(f"runner.workvm guest_end_unsent workvm_id={vm.id} {describe(error)}")
 
     async def _guest_states(self) -> Mapping[str, GuestState]:
         """The hub's state of the device's guest links (`Deps.guest_states`); a read that fails is logged and names

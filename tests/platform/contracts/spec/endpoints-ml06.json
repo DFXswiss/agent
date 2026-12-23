@@ -27,6 +27,14 @@
     },
     {
       "method": "POST",
+      "path": "/v1/device/guest-links/end",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
       "path": "/v1/guest/enroll",
       "rights": [
         "anon"

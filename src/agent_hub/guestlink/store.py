@@ -27,6 +27,10 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    one, else its newest one, so a code a restarted device asked for again and that is never used (a VM that holds a
    link signs in no more) never hides the VM's live link; `enrolled` tells the device that the VM holds a link, and it
    asks for no new one then.
+5. **End.** A link ends with its VM (D-2020-9): the device that deletes a work VM ends its live links (`end`,
+   `POST /v1/device/guest-links/end`), a link that signs in ends every other live link of its VM (`_SUPERSEDE`), and a
+   link older than `LINK_AGE_MAX` counts as ended. A report of an ended link is `401 key_revoked` and refreshes nothing;
+   `states` names it no more. The row stays (E-66).
 
 Each request is one short transaction of at most three statements, each one probe of an index (the primary key,
 `guest_link_enroll`, `guest_link_made` or `guest_link_seen`); no statement waits for the global audit lock, and the
@@ -68,6 +72,12 @@ RECENT = timedelta(minutes=10)
 LINKS_MAX = 128
 """Links `states` answers and a device makes within `RECENT` at most: more than the work VMs of the largest class
 table (E-84) start in that time."""
+LINK_AGE_MAX = timedelta(days=7)
+"""The longest life of a link: a link made longer ago counts as ended (a report is refused, `states` names it no more),
+whether or not its VM still runs. A backstop of the end the device reports (`end`), never the rule: no existing rule
+bounds the life of a task's work VM below its task's, so a VM older than this only loses its link and is asked by its
+device itself as before (13-work-vm.md section 7) - the bound costs no VM its health, and it bounds how long a key that
+was copied out of a VM whose end the hub never learned can report."""
 TIME_WINDOW = timedelta(seconds=120)
 """How far a report's `sent_at` may be from the hub's time: the window of the signature gate (03-api.md section 1)."""
 CODE_BYTES = 32
@@ -78,23 +88,42 @@ _INSERT = (
     "INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_expires_at, created_at, seen_at)"
     " VALUES (%(id)s, %(device)s, %(kind)s, %(vm)s, %(hash)s, %(expires)s, %(now)s, %(now)s)"
 )
+_LOCK = "SELECT pg_try_advisory_xact_lock(hashtextextended('guest_link:' || %s::text, 0))"
+"""The device's issuance lock, taken with `try`: two links of one device are made one after the other, so the count and
+the insert of `issue` hold together; a request that finds it held is answered `429` at once and never waits."""
 _RECENT_COUNT = (
     "SELECT count(*) FROM (SELECT 1 FROM hub.guest_link WHERE device_id = %s AND created_at > %s LIMIT %s) AS recent"
 )
 _ENROLL = (
     "UPDATE hub.guest_link SET public_key = %(key)s, enrolled_at = %(now)s, seen_at = %(now)s"
-    " WHERE enroll_hash = %(hash)s AND enrolled_at IS NULL AND enroll_expires_at > %(now)s RETURNING id"
+    " WHERE enroll_hash = %(hash)s AND enrolled_at IS NULL AND enroll_expires_at > %(now)s AND ended_at IS NULL"
+    " RETURNING id, device_id, vm_id"
 )
-_KEY = "SELECT public_key FROM hub.guest_link WHERE id = %s"
+_SUPERSEDE = (
+    "UPDATE hub.guest_link SET ended_at = %(now)s, end_reason = 'superseded'"
+    " WHERE device_id = %(device)s AND vm_id = %(vm)s AND id <> %(id)s AND ended_at IS NULL"
+)
+"""A link that signed in ends every other live link of its VM (index `guest_link_vm`, the few live links of one VM)."""
+_END = (
+    "UPDATE hub.guest_link SET ended_at = %(now)s, end_reason = 'deleted'"
+    " WHERE device_id = %(device)s AND vm_id = %(vm)s AND ended_at IS NULL RETURNING id"
+)
+_KEY = "SELECT public_key, ended_at IS NOT NULL OR created_at <= %s FROM hub.guest_link WHERE id = %s"
 _HEALTH = (
     "UPDATE hub.guest_link SET seq = %(seq)s, heard_at = %(now)s, seen_at = %(now)s, uptime_s = %(uptime)s,"
     " jobs_running = %(jobs)s, helper_ok = %(helper)s WHERE id = %(id)s AND public_key IS NOT NULL AND seq < %(seq)s"
-    " RETURNING id"
+    " AND ended_at IS NULL AND created_at > %(oldest)s RETURNING id"
 )
 _STATES = (
-    "SELECT id, vm_id, created_at, enrolled_at, heard_at, helper_ok FROM hub.guest_link"
-    " WHERE device_id = %s AND seen_at > %s ORDER BY seen_at DESC, id DESC LIMIT %s"
+    "SELECT id, vm_id, created_at, enrolled_at, heard_at, helper_ok FROM ("
+    " SELECT DISTINCT ON (vm_id) id, vm_id, created_at, enrolled_at, heard_at, helper_ok FROM hub.guest_link"
+    " WHERE device_id = %(device)s AND seen_at > %(recent)s AND ended_at IS NULL AND created_at > %(oldest)s"
+    " ORDER BY vm_id, enrolled_at IS NOT NULL DESC, created_at DESC, id DESC) AS per_vm"
+    " ORDER BY created_at DESC, id DESC LIMIT %(limit)s"
 )
+"""One link per work VM - its newest live enrolled link, else its newest live link - chosen in the statement before the
+limit, over the device's rows of `guest_link_seen` within `RECENT`: at most the `LINKS_MAX` links it made then and one
+reporting link per VM it runs, so the read is bounded by the issuance bound and the device's VMs."""
 
 
 def enroll_text(code: str, public_key: str) -> bytes:
@@ -122,7 +151,11 @@ def _verified(public_key: bytes, signature: str, text: bytes) -> bool:
 
 
 def issue(connection: Connection, device: UUID, body: LinkRequest, *, now: datetime, hub: str) -> dict[str, Any]:
-    """A new link of the device's work VM with its single-use code (module docstring, point 1)."""
+    """A new link of the device's work VM with its single-use code (module docstring, point 1); the count and the
+    insert under the device's issuance lock, never waited for (`_LOCK`)."""
+    locked = connection.execute(_LOCK, (device,)).fetchone()
+    if locked is None or not locked[0]:
+        raise HubError("rate_limited", headers={"Retry-After": "1"})
     found = connection.execute(_RECENT_COUNT, (device, now - RECENT, LINKS_MAX)).fetchone()
     if found is not None and int(found[0]) >= LINKS_MAX:
         raise HubError("rate_limited", headers={"Retry-After": str(int(RECENT.total_seconds()))})
@@ -152,18 +185,35 @@ def enroll(connection: Connection, body: EnrollRequest, *, now: datetime) -> dic
     row = connection.execute(_ENROLL, {"key": public_key, "now": now, "hash": code_hash}).fetchone()
     if row is None:
         raise HubError("not_found")
+    connection.execute(_SUPERSEDE, {"now": now, "device": row[1], "vm": row[2], "id": row[0]})
     return {"link": str(row[0]), "report_s": REPORT_S}
+
+
+def end(connection: Connection, device: UUID, vm_id: str, *, now: datetime) -> dict[str, Any]:
+    """The device deleted the work VM `vm_id`: every live link of it ends (`deleted`), so a key copied out of the VM
+    reports no more (D-2020-9: the key ends with the VM); the rows stay. Answers how many ended (0 for a VM without a
+    live link, also on a repeat)."""
+    rows = connection.execute(_END, {"now": now, "device": device, "vm": vm_id}).fetchall()
+    return {"ended": len(rows)}
 
 
 def health(connection: Connection, body: HealthRequest, *, now: datetime) -> dict[str, Any]:
     """The guest's signed health report (module docstring, point 3)."""
-    link = UUID(body.link)
-    row = connection.execute(_KEY, (link,)).fetchone()
+    link, oldest = UUID(body.link), now - LINK_AGE_MAX
+    row = connection.execute(_KEY, (oldest, link)).fetchone()
     if row is None or row[0] is None:
         raise HubError("key_unknown")
     if not _verified(bytes(row[0]), body.sig, health_text(body)):
         raise HubError("signature_invalid")
-    if abs(parse_time(body.sent_at) - now) > TIME_WINDOW:
+    if row[1]:  # ended with its VM, superseded or too old: the key speaks for no VM any more
+        raise HubError("key_revoked")
+    try:
+        sent_at = parse_time(body.sent_at)
+    except CryptoError:  # a time of the contract's form that is no date, such as February 31
+        sent_at = None
+    if sent_at is None:
+        raise HubError("request_invalid")
+    if abs(sent_at - now) > TIME_WINDOW:
         raise HubError("time_skew")
     taken = connection.execute(
         _HEALTH,
@@ -174,6 +224,7 @@ def health(connection: Connection, body: HealthRequest, *, now: datetime) -> dic
             "jobs": body.jobs_running,
             "helper": body.helper_ok,
             "id": link,
+            "oldest": oldest,
         },
     ).fetchone()
     if taken is None:
@@ -192,11 +243,6 @@ class LinkState:
     heard_at: datetime | None
     helper_ok: bool | None
 
-    @property
-    def rank(self) -> tuple[bool, datetime]:
-        """The order of the links of one VM in `states`: an enrolled one before any other, then the newest."""
-        return (self.enrolled_at is not None, self.created_at)
-
     def state(self, now: datetime) -> str:
         """`live`, `pending` or `silent` (module docstring, point 4)."""
         if self.heard_at is not None and now - self.heard_at <= LIVE and self.helper_ok:
@@ -208,16 +254,10 @@ class LinkState:
 
 
 def states(connection: Connection, device: UUID, *, now: datetime) -> dict[str, Any]:
-    """The device's links made or heard within `RECENT`, newest first, one per work VM: its newest enrolled link, else
-    its newest link (module docstring, point 4)."""
-    rows = connection.execute(_STATES, (device, now - RECENT, LINKS_MAX)).fetchall()
-    newest: dict[str, LinkState] = {}
-    for row in rows:
-        found = LinkState(*row)
-        kept = newest.get(found.vm_id)
-        if kept is None or found.rank > kept.rank:
-            newest[found.vm_id] = found
-    links = sorted(newest.values(), key=lambda item: (item.created_at, item.link), reverse=True)
+    """The device's live links made or heard within `RECENT`, newest first, one per work VM: its newest enrolled link,
+    else its newest link, chosen in the statement (`_STATES`, module docstring, point 4)."""
+    values = {"device": device, "recent": now - RECENT, "oldest": now - LINK_AGE_MAX, "limit": LINKS_MAX}
+    links = [LinkState(*row) for row in connection.execute(_STATES, values).fetchall()]
     return {
         "links": [
             {

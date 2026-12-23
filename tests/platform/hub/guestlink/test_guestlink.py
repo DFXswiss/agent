@@ -19,14 +19,20 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import uuid
+from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from agent_hub import features
 from agent_hub.crypto.ids import uuid7
-from agent_hub.guestlink import store
-from agent_hub.guestlink.models import EnrollRequest, HealthRequest, LinkRequest
+from agent_hub.device.state import OMIT, StateRequest
+from agent_hub.guestlink import device_state, store
+from agent_hub.guestlink.models import EndRequest, EnrollRequest, HealthRequest, LinkRequest
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -34,6 +40,7 @@ from tests.platform.hub.guestlink.support import ENROLL, HEALTH, LINKS, VM, Benc
 from tests.platform.hub.orgs.support import World
 
 INVALID = {"contract": False}
+END = LINKS + "/end"
 
 
 def _b64u_decode(text: str) -> bytes:
@@ -210,6 +217,104 @@ def test_the_device_state_names_the_links_to_a_platform_device(world: World, fle
     assert "guest_links" not in fleet.client(scene.device).get("/v1/device/state").json()
 
 
+# --- the end of a link (Review 2, fix 1) ---------------------------------------------------------------------------
+
+
+def test_a_deleted_vm_ends_its_links_and_a_copied_key_reports_no_more(bench: Bench) -> None:
+    guest = bench.enrolled()
+    assert bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub)).status_code == 200
+    [(seen,)] = bench.rows("SELECT seen_at FROM hub.guest_link WHERE id = %s::uuid", guest.link)
+    assert bench.client.post(END, json={"vm_id": VM}).json() == {"ended": 1}
+    bench.hub.clock.advance(5)
+    copied = Guest(code=guest.code, key=guest.key, link=guest.link, seq=guest.seq)  # the key, copied out of the VM
+    refused = bench.guest_client.post(HEALTH, json=copied.health_body(bench.hub))
+    assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")
+    assert bench.rows(
+        "SELECT seen_at, seq, end_reason FROM hub.guest_link WHERE id = %s::uuid", guest.link
+    ) == [(seen, 1, "deleted")]
+    assert bench.states() == {}  # an ended link is no VM's answer
+    assert bench.client.post(END, json={"vm_id": VM}).json() == {"ended": 0}  # a repeat ends nothing more
+    assert bench.other_client.post(END, json={"vm_id": VM}).json() == {"ended": 0}  # another device's VM of the name
+
+
+def test_a_newer_enrolled_link_of_the_vm_supersedes_the_older(bench: Bench) -> None:
+    older = bench.enrolled()
+    bench.hub.clock.advance(1)
+    newer = bench.enrolled()  # the same VM of the device signed in again
+    refused = bench.guest_client.post(HEALTH, json=older.health_body(bench.hub))
+    assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")
+    assert bench.guest_client.post(HEALTH, json=newer.health_body(bench.hub)).status_code == 200
+    assert bench.rows("SELECT end_reason FROM hub.guest_link WHERE id = %s::uuid", older.link) == [("superseded",)]
+    found = bench.client.get(LINKS).json()["links"]
+    assert [(item["link"], item["state"]) for item in found] == [(newer.link, "live")]
+
+
+def test_a_link_older_than_its_age_bound_reports_no_more(bench: Bench) -> None:
+    guest = bench.enrolled()
+    bench.hub.clock.advance(store.LINK_AGE_MAX.total_seconds() - 1)
+    assert bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub)).status_code == 200
+    bench.hub.clock.advance(2)
+    refused = bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub))
+    assert (refused.status_code, refused.json()["error"]) == (401, "key_revoked")
+    assert bench.states() == {}
+
+
+def test_a_report_of_an_impossible_date_is_a_client_error(bench: Bench) -> None:
+    """Fix 4 of Review 2: a time of the contract's form that is no date (February 31), correctly signed."""
+    guest = bench.enrolled()
+    refused = bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub, sent_at="2026-02-31T12:00:00.000Z"))
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert bench.rows("SELECT seq FROM hub.guest_link WHERE id = %s::uuid", guest.link) == [(0,)]
+
+
+# --- the issuance bound under concurrency (Review 2, fix 2) -------------------------------------------------------
+
+
+def test_two_issuances_at_the_bound_make_one_link(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The count and the insert hold together under the device's issuance lock: while another transaction makes the
+    device's last link within the bound, a second request is answered `429` at once (never waits), and after that
+    transaction the bound is full."""
+    monkeypatch.setattr(store, "LINKS_MAX", 3)
+    bench.linked("wvm-00000021")
+    bench.linked("wvm-00000022")
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        store.issue(
+            connection,
+            uuid.UUID(bench.device.id),
+            LinkRequest(vm_kind="work", vm_id="wvm-00000023"),
+            now=bench.hub.clock(),
+            hub="https://agent.example.org",
+        )
+        busy = bench.client.post(LINKS, json={"vm_kind": "work", "vm_id": "wvm-00000024"})
+        assert (busy.status_code, busy.json()["error"], busy.headers["Retry-After"]) == (429, "rate_limited", "1")
+    full = bench.client.post(LINKS, json={"vm_kind": "work", "vm_id": "wvm-00000025"})
+    assert (full.status_code, full.json()["error"]) == (429, "rate_limited")
+    assert bench.rows("SELECT count(*) FROM hub.guest_link WHERE device_id = %s::uuid", bench.device.id) == [(3,)]
+
+
+# --- one link per VM before the limit (Review 2, fix 3) -----------------------------------------------------------
+
+
+def test_more_than_the_limit_of_recent_rows_never_hide_a_vms_enrolled_link(bench: Bench) -> None:
+    """The statement chooses one link per VM before its limit: 140 newer unused codes of the same VM do not crowd out
+    its enrolled link, nor the other VMs."""
+    guest = bench.enrolled()
+    bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub))
+    bench.hub.clock.advance(1)
+    now = bench.hub.clock()
+    with bench.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_expires_at, created_at,"
+            " seen_at) SELECT gen_random_uuid(), %s::uuid, 'work', CASE WHEN n <= 140 THEN %s"
+            " ELSE 'wvm-e' || lpad(to_hex(n), 7, '0') END, sha256(int8send(n::bigint)), %s, %s + n * interval '1 ms',"
+            " %s + n * interval '1 ms' FROM generate_series(1, 150) n",
+            (bench.device.id, VM, now + timedelta(minutes=10), now, now),
+        )
+    found = {item["vm_id"]: (item["link"], item["state"]) for item in bench.client.get(LINKS).json()["links"]}
+    assert found[VM] == (guest.link, "live")
+    assert len(found) == 11  # the VM and the ten others, each once
+
+
 # --- who may call, and the switch -------------------------------------------------------------------------------------
 
 
@@ -218,7 +323,31 @@ def test_an_organizations_own_device_is_forbidden(world: World, fleet: Fleet, be
     client = fleet.client(scene.device)
     assert client.post(LINKS, json={"vm_kind": "work", "vm_id": VM}).status_code == 403
     assert client.get(LINKS).status_code == 403
+    assert client.post(END, json={"vm_id": VM}).status_code == 403
     assert bench.rows("SELECT count(*) FROM hub.guest_link") == [(0,)]
+
+
+def test_the_device_state_section_runs_no_statement(bench: Bench) -> None:
+    """Fix 6 of Review 2: the section takes the device's kind the signature gate read with its key and the switch from
+    the configuration, so it runs no statement on any branch."""
+
+    class NoStatement:
+        def execute(self, *_args: Any, **_kwargs: Any) -> None:
+            raise AssertionError("the section ran a statement")
+
+    platform = StateRequest(
+        connection=cast(Any, NoStatement()),
+        device_id=uuid.UUID(bench.device.id),
+        view=cast(Any, None),
+        now=bench.hub.clock(),
+        config=bench.hub.config,
+        device_kind="platform",
+    )
+    assert device_state.provide(platform) == {"guest_links": True}
+    assert device_state.provide(replace(platform, device_kind="org")) == {"guest_links": OMIT}
+    assert device_state.provide(replace(platform, device_kind=None)) == {"guest_links": OMIT}
+    off = replace(platform, config=replace(bench.hub.config, features=features.Switches("prd")))
+    assert device_state.provide(off) == {"guest_links": OMIT}
 
 
 @switched_off
@@ -226,6 +355,7 @@ def test_no_route_exists_while_the_switch_is_off(bench: Bench) -> None:
     guest = Guest(code=b64u(bytes(32)), link=uuid7())
     assert bench.client.post(LINKS, json={"vm_kind": "work", "vm_id": VM}, extensions=INVALID).status_code == 404
     assert bench.client.get(LINKS, extensions=INVALID).status_code == 404
+    assert bench.client.post(END, json={"vm_id": VM}, extensions=INVALID).status_code == 404
     assert bench.guest_client.post(ENROLL, json=guest.enroll_body(), extensions=INVALID).status_code == 404
     assert bench.guest_client.post(HEALTH, json=guest.health_body(bench.hub), extensions=INVALID).status_code == 404
     assert bench.rows("SELECT count(*) FROM hub.guest_link") == [(0,)]
@@ -237,6 +367,7 @@ def test_no_route_exists_while_the_switch_is_off(bench: Bench) -> None:
 
 MODELS: dict[str, type[BaseModel]] = {
     "api/device-guest-link.request": LinkRequest,
+    "api/device-guest-link-end.request": EndRequest,
     "api/guest-enroll.request": EnrollRequest,
     "api/guest-health.request": HealthRequest,
 }

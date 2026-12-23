@@ -14,17 +14,21 @@
     ["heard_at", "timestamp with time zone"],
     ["uptime_s", "bigint"],
     ["jobs_running", "integer"],
-    ["helper_ok", "boolean"]
+    ["helper_ok", "boolean"],
+    ["ended_at", "timestamp with time zone"],
+    ["end_reason", "text"]
   ],
   "unique": [
     "enroll_hash"
   ],
   "indexes": [
     "(device_id, seen_at)",
-    "(device_id, created_at)"
+    "(device_id, created_at)",
+    "(device_id, vm_id) WHERE (ended_at IS NULL)"
   ],
   "closed": [
-    ["vm_kind", ["work"]]
+    ["vm_kind", ["work"]],
+    ["end_reason", ["deleted", "superseded"]]
   ],
   "defaults": [
     ["seq", "0"]
@@ -32,18 +36,18 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the guest's own link to the hub of a work VM: the hash of its single-use enrollment code, its own key and its",
-      "newest health report (ML-06, first part; migration 20261223113814_guest_link)"
+      "the guest's own link to the hub of a work VM: the hash of its single-use enrollment code, its own key, its",
+      "newest health report and its end with the VM (ML-06, first part; migration 20261223113814_guest_link)"
     ],
     "unique": [
       "a code signs in once, found by its hash (ML-06, 20261223113814_guest_link)"
     ],
     "indexes": [
-      "ML-06, migration 20261223113814_guest_link: the recent links of one device and the links it made lately, each",
-      "one probe"
+      "ML-06, migration 20261223113814_guest_link: the recent links of one device, the links it made lately and the",
+      "live links of one VM of a device, each one probe"
     ],
     "writer": [
-      "a link stays (E-66, migration 20261223113814_guest_link)"
+      "a link stays, also after its end (E-66, migration 20261223113814_guest_link)"
     ]
   }
 }

@@ -426,11 +426,18 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
-        # the guest's own link to the hub (ML-06, 20261223113814_guest_link): its enrollment happens once and is kept,
-        # the hash of the single-use code never; the newest health report is a moving figure the next one carries
-        # again, so a report calls no trigger function; the hub deletes no row
+        # the guest's own link to the hub (ML-06, 20261223113814_guest_link): its enrollment and its end happen once and
+        # are kept, the hash of the single-use code never; the newest health report is a moving figure the next one
+        # carries again, so a report calls no trigger function; the hub deletes no row
         "guest_link": (
-            Kept(DEVICE, ("id",), excluded=("enroll_hash",), watched=("enrolled_at",), events="UPDATE", changed=True),
+            Kept(
+                DEVICE,
+                ("id",),
+                excluded=("enroll_hash",),
+                watched=("enrolled_at", "ended_at", "end_reason"),
+                events="UPDATE",
+                changed=True,
+            ),
         ),
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
         # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's

@@ -35,6 +35,7 @@ class Guest:
     key: Ed25519PrivateKey = field(default_factory=Ed25519PrivateKey.generate)
     link: str | None = None
     seq: int = 0
+    vm: str | None = None
 
     @property
     def public_key(self) -> str:
@@ -46,14 +47,21 @@ class Guest:
         return {"schema": "guest-enroll/v1", "code": sent, "public_key": self.public_key, "proof": b64u(proof)}
 
     def health_body(
-        self, hub: HubHarness, *, helper_ok: bool = True, jobs: int = 0, seq: int | None = None
+        self,
+        hub: HubHarness,
+        *,
+        helper_ok: bool = True,
+        jobs: int = 0,
+        seq: int | None = None,
+        sent_at: str | None = None,
     ) -> dict[str, Any]:
-        """A signed report over the text of `store.health_text`, the next number unless `seq` names one."""
+        """A signed report over the text of `store.health_text`, the next number unless `seq` names one, sent now
+        unless `sent_at` names another time."""
         assert self.link is not None
         if seq is None:
             self.seq += 1
             seq = self.seq
-        sent_at = format_time(hub.clock())
+        sent_at = sent_at or format_time(hub.clock())
         helper = "true" if helper_ok else "false"
         text = "\n".join((store.HEALTH_CONTEXT, self.link, str(seq), sent_at, "120", helper, str(jobs)))
         return {

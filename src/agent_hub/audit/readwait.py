@@ -78,8 +78,8 @@ The write log's first rows of the two routes of placed work VMs (ML-18, second p
 `20261222222426_work_placement`) wait the same way; the routes write no audit row of their own (their record is
 `hub.work_placement` with its history).
 
-So do the write log's first rows of the three `POST` routes of the guest's own link to the hub (ML-06, first part;
-`GUEST_LINK_ROUTES`: `POST /v1/device/guest-links`, `POST /v1/guest/enroll` and `POST /v1/guest/health`, the check
+So do the write log's first rows of the four `POST` routes of the guest's own link to the hub (ML-06, first part;
+`GUEST_LINK_ROUTES`: `POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll` and `/health`, the check
 widened in migration `20261223113814_guest_link`); the routes write no audit row of their own (their record is
 `hub.guest_link` with the history of its enrollment).
 
@@ -141,7 +141,12 @@ CI_PLACEMENT_ROUTES = tuple(
 `20261222210500_audit_wait_ci_placement`): no row of their own, only their write log rows wait here."""
 WORK_PLACEMENT_ROUTES = (("POST", "/v1/device/work-placements/report"), ("POST", "/v1/device/work-placements/cancel"))
 """The routes of placed work VMs whose write log rows wait here (ML-18, second part; `agent_hub.workplace.routes`)."""
-GUEST_LINK_ROUTES = (("POST", "/v1/device/guest-links"), ("POST", "/v1/guest/enroll"), ("POST", "/v1/guest/health"))
+GUEST_LINK_ROUTES = (
+    ("POST", "/v1/device/guest-links"),
+    ("POST", "/v1/device/guest-links/end"),
+    ("POST", "/v1/guest/enroll"),
+    ("POST", "/v1/guest/health"),
+)
 """The routes of the guest's own link to the hub whose write log rows wait here (ML-06, first part;
 `agent_hub.guestlink.routes`, migration `20261223113814_guest_link`)."""
 ROUTES = (

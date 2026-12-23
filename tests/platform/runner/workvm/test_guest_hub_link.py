@@ -1,0 +1,149 @@
+"""U-RUN-guestlink (ML-06, first part; Review 2 of #2235, fix 7): the runner's real calls of the hub's guest link routes
+(`agent_runner.workvm.service.HubLink.guest_link`, `guest_states`, `guest_end`) and the health pass's end of a deleted
+VM's links. Only the device's signed hub client is replaced, at its `request` (`Hub`): the bodies the runner sends, the
+answers it parses, malformed answers, `404` and other refusals and transport failures run through the real code."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.store.migrate import migrate
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.workvm import service
+from agent_runner.workvm.manager import GuestState, WorkVms
+from agent_runner.workvm.records import WorkVm
+
+from .kit import World, session
+
+VM = SimpleNamespace(id="wvm-0a1b2c3d")
+
+
+class Hub:
+    """The device's signed hub client at its `request`: records each request and answers from `answers` per method
+    and target - an object, or an exception raised."""
+
+    def __init__(self, **answers: Any) -> None:
+        self.answers = answers
+        self.requests: list[tuple[str, str, Any]] = []
+
+    async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
+        self.requests.append((method, target, body))
+        found = self.answers[f"{method} {target}"]
+        if isinstance(found, BaseException):
+            raise found
+        return found
+
+
+def _link(hub: Hub) -> service.HubLink:
+    link = service.HubLink(SimpleNamespace())
+    link._env = lambda: SimpleNamespace(hub=hub)  # type: ignore[method-assign]
+    return link
+
+
+def _run(coroutine: Any) -> Any:
+    return asyncio.run(coroutine)
+
+
+POST = "POST /v1/device/guest-links"
+GET = "GET /v1/device/guest-links"
+END = "POST /v1/device/guest-links/end"
+
+
+def test_a_link_is_asked_for_with_the_vm_and_answered_as_the_stdin_of_the_ask() -> None:
+    hub = Hub(**{POST: {"link": "x", "code": "C0de", "expires_at": "t", "hub": "https://agent.example.org"}})
+    found = _run(_link(hub).guest_link(VM))
+    assert hub.requests == [("POST", "/v1/device/guest-links", {"vm_kind": "work", "vm_id": VM.id})]
+    assert found == b'{"hub":"https://agent.example.org","code":"C0de"}'
+    assert json.loads(found) == {"hub": "https://agent.example.org", "code": "C0de"}  # nothing else reaches the VM
+
+
+def test_a_hub_without_the_route_gives_no_link_and_any_other_refusal_raises() -> None:
+    assert _run(_link(Hub(**{POST: HubRefusal(404, "not_found")})).guest_link(VM)) is None
+    with pytest.raises(HubRefusal):
+        _run(_link(Hub(**{POST: HubRefusal(403, "forbidden")})).guest_link(VM))
+    with pytest.raises(HubTransportError):
+        _run(_link(Hub(**{POST: HubTransportError("hub_unreachable")})).guest_link(VM))
+    with pytest.raises(KeyError):  # an answer without the code is no link
+        _run(_link(Hub(**{POST: {"link": "x"}})).guest_link(VM))
+
+
+def test_the_states_are_read_per_vm_with_their_enrollment() -> None:
+    answer = {
+        "links": [
+            {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True},
+            {"vm_id": "wvm-1b2c3d4e", "link": "b", "state": "pending", "enrolled": False},
+            {"vm_id": "wvm-2c3d4e5f", "link": "c", "state": "silent"},  # an older hub's answer: not enrolled
+            {"vm_id": 7, "state": "live"},  # malformed entries are left out
+            "live",
+        ],
+        "report_s": 30,
+    }
+    hub = Hub(**{GET: answer})
+    assert _run(_link(hub).guest_states()) == {
+        "wvm-0a1b2c3d": GuestState(state="live", enrolled=True),
+        "wvm-1b2c3d4e": GuestState(state="pending", enrolled=False),
+        "wvm-2c3d4e5f": GuestState(state="silent", enrolled=False),
+    }
+    assert hub.requests == [("GET", "/v1/device/guest-links", None)]
+
+
+def test_states_without_the_route_are_none_and_a_malformed_answer_raises() -> None:
+    assert _run(_link(Hub(**{GET: HubRefusal(404, "not_found")})).guest_states()) == {}
+    with pytest.raises(HubTransportError):
+        _run(_link(Hub(**{GET: {"links": "live"}})).guest_states())
+    with pytest.raises(HubRefusal):
+        _run(_link(Hub(**{GET: HubRefusal(500, "internal")})).guest_states())
+
+
+def test_the_end_of_a_vm_is_sent_and_a_hub_without_the_route_is_no_failure() -> None:
+    hub = Hub(**{END: {"ended": 1}})
+    _run(_link(hub).guest_end(VM))
+    assert hub.requests == [("POST", "/v1/device/guest-links/end", {"vm_id": VM.id})]
+    _run(_link(Hub(**{END: HubRefusal(404, "not_found")})).guest_end(VM))
+    with pytest.raises(HubRefusal):
+        _run(_link(Hub(**{END: HubRefusal(403, "forbidden")})).guest_end(VM))
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path) -> World:
+    assert migrate(runner_dsn).status == "applied"
+    return World(dsn=runner_dsn, tmp=tmp_path)
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["named", "not-named"])
+def test_a_deleted_vm_ends_its_links_only_while_the_device_state_names_them(world: World, named: bool) -> None:
+    ended: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_end(vm: WorkVm) -> None:
+            ended.append(vm.id)
+
+        vms.deps.guest_links = lambda: named
+        vms.deps.guest_end = guest_end
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        await vms.delete(vm, reason="released")
+        return vm.id
+
+    vm_id = world.run(body)
+    assert ended == ([vm_id] if named else [])
+
+
+def test_a_failed_end_is_logged_and_the_deletion_stands(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[str, bool]:
+        async def broken(vm: WorkVm) -> None:
+            raise HubTransportError("hub_unreachable")
+
+        vms.deps.guest_links = lambda: True
+        vms.deps.guest_end = broken
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        return vm.id, await vms.delete(vm, reason="released")
+
+    vm_id, deleted = world.run(body)
+    assert deleted is True
+    assert any(line.startswith(f"runner.workvm guest_end_unsent workvm_id={vm_id}") for line in world.logs)

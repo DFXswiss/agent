@@ -39,7 +39,8 @@
    "JOBS_MAX": "answer"
   },
   "src/agent_hub/guestlink/store.py": {
-   "LINKS_MAX": "page"
+   "LINKS_MAX": "page",
+   "LINK_AGE_MAX": "time"
   },
   "src/agent_hub/movedtarget/jobs.py": {
    "DECIDE_LIMIT": "page"

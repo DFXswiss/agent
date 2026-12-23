@@ -1181,6 +1181,7 @@ machine-id at first boot (cloud-init new instance-id).
   So a guest that reports while its VM hangs, or a copy of the VM's key that the session (root in the VM) made, keeps the VM out of the alarm for at most `LIVE_ASK_SECONDS` plus the alarm's delay of 2 minutes.
   Every other VM is asked as above, so the alarm stays as it is.
   Without a link - an older hub or work image, no answer of the hub - nothing changes; a link is asked for once per running VM, and a VM that resumes reports again because the unit starts at its boot.
+  The link ends with the VM (D-2020-9): when the device deletes the VM it ends the VM's links at the hub (`POST /v1/device/guest-links/end`), and the hub refuses every later report of them (`401 key_revoked`), also of a copied key; a link older than 7 days ends as well, and the unit stops without failure when the hub answers that its link ended.
 
 ## 8. Data and events
 - Runner migration 0012: `runner.workvm (id PK, lima_name UNIQUE, slot, scope, task_id, session_id NULL, org_id,

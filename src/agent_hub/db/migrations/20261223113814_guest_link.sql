@@ -19,12 +19,18 @@
 -- a device's recent links are read by `guest_link_seen`, the links it made lately are counted by `guest_link_made`, a
 -- code is found by its unique index, a report by the primary key.
 --
+-- A link ends with its VM (D-2020-9): `ended_at` and `end_reason` are set once - `deleted` when the device deleted the
+-- VM (`POST /v1/device/guest-links/end`), `superseded` when a newer link of the same VM of the device signed in. A link
+-- older than the longest life the hub allows a link (`store.LINK_AGE_MAX`) counts as ended by its age, which needs no
+-- write. The row stays; a report of an ended link is refused and refreshes nothing. The live links of one VM of a device
+-- are read by `guest_link_vm`. The history keeps the enrollment and the end.
+--
 -- No request waits for the global audit lock (ADR-1191): the routes write no audit row of their own (their record is
 -- this table, `agent_hub.audit.generic_routes`), and the write log's first rows of the three `POST` routes are
 -- appended at once while the lock is free, else stored in `hub.audit_read_wait` to wait for their place
--- (`readwait.GUEST_LINK_ROUTES`). The check of that table admits them here: exactly the check of
--- 20261222222426_work_placement (ML-18) plus these three routes, added NOT VALID like the earlier widenings (it only
--- widens).
+-- (`readwait.GUEST_LINK_ROUTES`), and so does the end route's. The check of that table admits them here: exactly the
+-- check of 20261222222426_work_placement (ML-18) plus these four routes, added NOT VALID like the earlier widenings (it
+-- only widens).
 --
 -- The previous hub code runs on this schema unchanged: it never names the table and writes no such waiting row; after
 -- a rollback such a row waits for a release that knows it.
@@ -45,7 +51,10 @@ CREATE TABLE hub.guest_link (
   uptime_s bigint CHECK (uptime_s >= 0),
   jobs_running integer CHECK (jobs_running BETWEEN 0 AND 50),
   helper_ok boolean,
+  ended_at timestamptz,
+  end_reason text CHECK (end_reason IN ('deleted', 'superseded')),
   CHECK (enroll_expires_at > created_at),
+  CHECK ((ended_at IS NULL) = (end_reason IS NULL)),
   CHECK ((public_key IS NULL) = (enrolled_at IS NULL)),
   CHECK (heard_at IS NULL OR enrolled_at IS NOT NULL),
   CHECK ((heard_at IS NULL) = (uptime_s IS NULL) AND (heard_at IS NULL) = (jobs_running IS NULL)
@@ -55,12 +64,13 @@ CREATE TABLE hub.guest_link (
 CREATE UNIQUE INDEX guest_link_enroll ON hub.guest_link (enroll_hash);
 CREATE INDEX guest_link_seen ON hub.guest_link (device_id, seen_at);
 CREATE INDEX guest_link_made ON hub.guest_link (device_id, created_at);
+CREATE INDEX guest_link_vm ON hub.guest_link (device_id, vm_id) WHERE ended_at IS NULL;
 REVOKE ALL ON hub.guest_link FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.guest_link TO {writer};
 
 CREATE TRIGGER guest_link_history AFTER UPDATE ON hub.guest_link
-  FOR EACH ROW WHEN (OLD.enrolled_at IS DISTINCT FROM NEW.enrolled_at)
-  EXECUTE FUNCTION hub.keep_row('device', 'device_id', 'id', 'enroll_hash', 'enrolled_at', '');
+  FOR EACH ROW WHEN ((OLD.enrolled_at IS DISTINCT FROM NEW.enrolled_at) OR (OLD.ended_at IS DISTINCT FROM NEW.ended_at))
+  EXECUTE FUNCTION hub.keep_row('device', 'device_id', 'id', 'enroll_hash', 'enrolled_at,ended_at,end_reason', '');
 
 ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
 ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
@@ -90,7 +100,12 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
         )
         OR (
           detail->>'method' = 'POST'
-          AND detail->>'route' IN ('/v1/device/guest-links', '/v1/guest/enroll', '/v1/guest/health')
+          AND detail->>'route' IN (
+            '/v1/device/guest-links',
+            '/v1/device/guest-links/end',
+            '/v1/guest/enroll',
+            '/v1/guest/health'
+          )
         )
       )
     ) IS TRUE

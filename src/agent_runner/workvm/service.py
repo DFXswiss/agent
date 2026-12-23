@@ -204,6 +204,8 @@ GUEST_LINKS_FIELD = "guest_links"
 """The field of the hub's device state that names the switch `guest_hub_link` for this device (ML-06)."""
 GUEST_LINKS = "/v1/device/guest-links"
 """The hub's route of the guests' own links (ML-06, first part): `POST` asks for one, `GET` reads their state."""
+GUEST_LINKS_END = "/v1/device/guest-links/end"
+"""The hub's route that ends the links of a work VM the device deleted (ML-06, D-2020-9)."""
 IMPOSSIBLE = "impossible"
 """The hub's final answer to a work start that no device of its session can ever hold (WORK-DISK.md)."""
 IMPOSSIBLE_TEXT = "No device this session may use can ever hold the disk of this VM size. Ask for fewer cores."
@@ -282,6 +284,16 @@ class HubLink:
                 return None
             raise
         return json.dumps({"hub": found["hub"], "code": found["code"]}, separators=(",", ":")).encode("ascii")
+
+    async def guest_end(self, vm: WorkVm) -> None:
+        """The device deleted `vm`: the hub ends its guest links (ML-06, `POST /v1/device/guest-links/end`). A hub
+        without the route (`404`) has no link to end; any other refusal or failure raises, and the caller logs it
+        (`WorkVms._end_guest_link`)."""
+        try:
+            await self.post(GUEST_LINKS_END, {"vm_id": vm.id})
+        except HubRefusal as exc:
+            if exc.status != 404:
+                raise
 
     async def guest_states(self) -> Mapping[str, GuestState]:
         """The hub's state of the device's guest links per work VM ID (ML-06, `GET /v1/device/guest-links`): the state
@@ -1200,6 +1212,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         start_request=HubLink(context).start_request,
         guest_links=lambda: guest_links_named(service.env.desired),
         guest_link=HubLink(context).guest_link,
+        guest_end=HubLink(context).guest_end,
         guest_states=HubLink(context).guest_states,
         db=db,
         settings=settings,

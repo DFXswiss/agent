@@ -52,6 +52,13 @@ class LinkRequest(BaseModel):
     vm_id: VmId
 
 
+class EndRequest(BaseModel):
+    """`POST /v1/device/guest-links/end`: the device deleted a work VM; its links end with it (D-2020-9)."""
+
+    model_config = STRICT
+    vm_id: VmId
+
+
 class EnrollRequest(BaseModel):
     """`POST /v1/guest/enroll`: the guest signs in once with its code and its own new key."""
 

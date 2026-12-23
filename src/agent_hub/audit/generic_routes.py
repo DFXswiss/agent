@@ -61,9 +61,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   place in the chain while another transaction holds the audit lock (`agent_hub.audit.readwait.CI_PLACEMENT_ROUTES`), so
   no request of them waits;
 * it is a step of the guest's own link to the hub (ML-06, switch `guest_hub_link`, `agent_hub.guestlink`): a device's
-  request for the link of a work VM it started, the guest's one sign-in with its single-use code and its health report
-  (`POST /v1/device/guest-links`, `POST /v1/guest/enroll`, `POST /v1/guest/health`) are kept in `hub.guest_link` (its
-  own record, never deleted, the enrollment kept in `hub.row_history`), and every work VM reports every 30 seconds, so
+  request for the link of a work VM it started and its end of the links of a VM it deleted, the guest's one sign-in
+  with its single-use code and its health report (`POST /v1/device/guest-links`, `.../end`, `POST /v1/guest/enroll`,
+  `POST /v1/guest/health`) are kept in `hub.guest_link` (its own record, never deleted, the enrollment and the end
+  kept in `hub.row_history`), and every work VM reports every 30 seconds, so
   an audit row each would only repeat that table. Their write log rows wait for their place in the chain while another
   transaction holds the audit lock (`agent_hub.audit.readwait.GUEST_LINK_ROUTES`), so no request of them waits.
 
@@ -85,6 +86,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/work-placements/report"),
         ("POST", "/v1/device/work-placements/cancel"),
         ("POST", "/v1/device/guest-links"),
+        ("POST", "/v1/device/guest-links/end"),
         ("POST", "/v1/guest/enroll"),
         ("POST", "/v1/guest/health"),
         ("POST", "/v1/device/requests/{id}/responses"),

@@ -11,11 +11,12 @@ Calls, each measured by the auto-fix timing test's timer around the hub app's wh
 section 2), `CALLS` after `WARM` (the launcher's figures, `tests/platform/hub/launcher/timing.py`): `GET` of the
 measured device with the largest answer; `POST /v1/device/guest-links` of the other device (its clock moved on before
 each call, so its recent links stay below the bound); the guest's enrollment with a new code each time; and its report
-with the next number each time. Statements, each on a new connection (`timing.statement_figures`): the recent count,
-the insert, the enrollment, the key, the report, the read, and the one statement of the section `guest_links` of
-`GET /v1/device/state` (`launcher.orders._PLATFORM`, the device's kind among the `DEVICES` seeded platform devices). The
-whole request `GET /v1/device/state` is not timed here: it is the open violation V1 of the hub call inventory, and this
-test shows only the figure of the statement the section adds to it.
+with the next number each time; and the end of a VM's link with a new link each time. Statements, each on a new
+connection (`timing.statement_figures`), measured first, while the measured device's `LINKS_MAX - 1` seeded recent
+links are still recent (the calls move the clock on): the issuance lock, the recent count, the insert, the enrollment
+of a real code that has not signed in (its row found and updated in every rolled back execution, asserted), the
+supersession, the end, the key, the report and the read. The section `guest_links` of `GET /v1/device/state` runs no
+statement; its share of that request is `test_guestlink_state_timing.py`.
 """
 
 from __future__ import annotations
@@ -33,12 +34,13 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.guestlink import store
 from agent_hub.guestlink.models import LinkRequest
 from agent_hub.http import limits
-from agent_hub.launcher import orders
 from tests.platform.hub.autofix.test_autofix_timing import Timer
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.guestlink.support import ENROLL, HEALTH, LINKS, Bench, Guest
 from tests.platform.hub.launcher import timing
 from tests.platform.hub.quiet import quiet
+
+END = LINKS + "/end"
 
 DEVICES = 200
 LINKS_SEEDED, OWN_LINKS = 1_000_000, 20_000
@@ -124,15 +126,16 @@ class Run:
 
         def new_code() -> None:
             self.hub.clock.advance(store.RECENT.total_seconds() / 100)  # its device's recent links stay below the bound
+            name = next(vm)
             with self.hub.pool.connection() as connection, connection.transaction():
                 answer = store.issue(
                     connection,
                     uuid.UUID(bench.other.id),
-                    LinkRequest(vm_kind="work", vm_id=next(vm)),
+                    LinkRequest(vm_kind="work", vm_id=name),
                     now=self.hub.clock(),
                     hub="https://agent.example.org",
                 )
-            fresh.append(Guest(code=answer["code"]))
+            fresh.append(Guest(code=answer["code"], vm=name))
 
         found["POST enroll"] = self.measure(
             lambda: _ok(bench.guest_client.post(ENROLL, json=fresh[-1].enroll_body())), new_code
@@ -140,20 +143,45 @@ class Run:
         found["POST health"] = self.measure(
             lambda: _ok(bench.guest_client.post(HEALTH, json=guest.health_body(self.hub)))
         )
+        found["POST end"] = self.measure(
+            lambda: _ok(bench.other_client.post(END, json={"vm_id": fresh[-1].vm})), new_code
+        )
         return found
 
     def statements(self) -> dict[str, list[float]]:
+        """Every statement of the routes on the seeded volume, measured before the calls move the clock on, so the
+        measured device's recent links are still recent; the enrollment on a real code that has not signed in (its row
+        found and updated in every execution, each rolled back), the report on a recent enrolled link."""
         pool, now = self.hub.pool, self.hub.clock()
 
         def connect() -> psycopg.Connection[Any]:
             return psycopg.connect(pool.conninfo, **(pool.kwargs or {}))
 
         device = uuid.UUID(self.bench.device.id)
-        [(link,)] = self.bench.rows(
-            "SELECT id FROM hub.guest_link WHERE device_id = %s::uuid ORDER BY seen_at DESC LIMIT 1", str(device)
+        [(link, vm_id)] = self.bench.rows(
+            "SELECT id, vm_id FROM hub.guest_link WHERE device_id = %s::uuid AND enrolled_at IS NOT NULL"
+            " ORDER BY seen_at DESC LIMIT 1",
+            str(device),
         )
+        recent = self.bench.rows(
+            "SELECT count(*) FROM hub.guest_link WHERE device_id = %s::uuid AND seen_at > %s",
+            str(device),
+            now - store.RECENT,
+        )
+        assert recent == [(store.LINKS_MAX - 1,)]  # the intended recent volume of the measured device
         code = secrets.token_bytes(store.CODE_BYTES)
+        unused = hashlib.sha256(b"an unused code of the timing").digest()
+        with pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.guest_link (id, device_id, vm_kind, vm_id, enroll_hash, enroll_expires_at, created_at,"
+                " seen_at) VALUES (%s, %s, 'work', 'wvm-cccccccc', %s, %s, %s, %s)",
+                (uuid.UUID(uuid7()), device, unused, now + store.ENROLL_TTL, now, now),
+            )
+        enroll_values = {"key": bytes(range(32)), "now": now, "hash": unused}
+        with pool.connection() as connection, connection.transaction(force_rollback=True):
+            assert connection.execute(store._ENROLL, enroll_values).fetchone() is not None
         return {
+            "lock": timing.statement_figures(connect, store._LOCK, (device,)),
             "recent count": timing.statement_figures(connect, store._RECENT_COUNT, (device, now - store.RECENT, 128)),
             "insert": timing.statement_figures(
                 connect,
@@ -168,19 +196,35 @@ class Run:
                     "now": now,
                 },
             ),
-            "enroll": timing.statement_figures(
-                connect, store._ENROLL, {"key": bytes(32), "now": now, "hash": hashlib.sha256(b"seeded").digest()}
+            "enroll": timing.statement_figures(connect, store._ENROLL, enroll_values),
+            "supersede": timing.statement_figures(
+                connect, store._SUPERSEDE, {"now": now, "device": device, "vm": vm_id, "id": uuid.UUID(uuid7())}
             ),
-            "key": timing.statement_figures(connect, store._KEY, (link,)),
+            "end": timing.statement_figures(connect, store._END, {"now": now, "device": device, "vm": vm_id}),
+            "key": timing.statement_figures(connect, store._KEY, (now - store.LINK_AGE_MAX, link)),
             "report": timing.statement_figures(
                 connect,
                 store._HEALTH,
-                {"seq": 2**40, "now": now, "uptime": 1, "jobs": 0, "helper": True, "id": link},
+                {
+                    "seq": 2**40,
+                    "now": now,
+                    "uptime": 1,
+                    "jobs": 0,
+                    "helper": True,
+                    "id": link,
+                    "oldest": now - store.LINK_AGE_MAX,
+                },
             ),
-            "read": timing.statement_figures(connect, store._STATES, (device, now - store.RECENT, store.LINKS_MAX)),
-            # the one statement of the section `guest_links` of `GET /v1/device/state` while the switch is on: the
-            # device's kind by its primary key, among the seeded platform devices (`guestlink.device_state`)
-            "device state section": timing.statement_figures(connect, orders._PLATFORM, (device,)),
+            "read": timing.statement_figures(
+                connect,
+                store._STATES,
+                {
+                    "device": device,
+                    "recent": now - store.RECENT,
+                    "oldest": now - store.LINK_AGE_MAX,
+                    "limit": store.LINKS_MAX,
+                },
+            ),
         }
 
 
@@ -193,8 +237,8 @@ def test_every_guest_link_route_and_statement_stays_below_100_ms(
     seed(owner, bench.device.id, bench.hub.clock())
     quiet(migrated_db, *SEEDED)
     run = Run(bench)
+    statements = run.statements()  # first: the calls move the clock on, and the recent links would age out
     calls = run.calls()
-    statements = run.statements()
     for line in timing.lines(calls):
         print("ms max/p99/median", line)
     for line in timing.statement_lines(statements):

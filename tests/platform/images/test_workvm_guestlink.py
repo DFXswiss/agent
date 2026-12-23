@@ -1,24 +1,32 @@
 """U-IMG-guestlink (ML-06, first part): the guest's own link to the hub in the work image
 (`images/workvm/files/usr/local/sbin/workvm-guestlink`) signs exactly what the hub checks, answers the device's ask like
-`workvm-job list` whatever its sign-in did, signs in once, and the image installs it with a unit that starts only in
-a VM that holds a link.
+`workvm-job list` whatever its sign-in did, signs in once, reports in a loop that survives failures and ends when the
+hub ended the link, and the image installs it with a unit that starts only in a VM that holds a link.
 
-The program is imported from its path; `openssl`, the hub and the job helper are replaced (`Calls`), so the tests run
-as a normal user without a VM.
+The program is imported from its path and runs its real code: its key is made and used by the real `openssl`
+(`genpkey`, `pkey`, `pkeyutl -rawin`), every program runs through its real `run`, the job helper is a real script, and
+the requests are built and parsed by its real `post` with `urllib`. Only the outer boundary is replaced (Review 2 of
+#2235, fix 7): the HTTP transport (`urllib.request.urlopen`, `Transport`), `systemctl`, the process replacement of
+`os.execv` and the sleep of the report loop; the signatures are checked with the hub's own texts and an Ed25519
+verification of the public key the program sent.
 """
 
 from __future__ import annotations
 
+import base64
 import importlib.machinery
 import importlib.util
 import io
 import json
+import shutil
+import urllib.error
+from collections.abc import Callable
+from email.message import Message
 from pathlib import Path
 from typing import Any
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from agent_hub.guestlink import store
 from agent_hub.guestlink.models import EnrollRequest, HealthRequest
@@ -28,6 +36,13 @@ PROGRAM = WORKVM / "files" / "usr" / "local" / "sbin" / "workvm-guestlink"
 UNIT = WORKVM / "files" / "etc" / "systemd" / "system" / "workvm-guestlink.service"
 CODE = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 LINK = "01930028-0000-7000-8000-0000000000e1"
+HUB = "https://agent.example.org"
+OPENSSL = shutil.which("openssl")
+needs_openssl = pytest.mark.skipif(OPENSSL is None, reason="the work image's openssl is not installed here")
+
+
+def _b64u_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
 def load() -> Any:
@@ -39,17 +54,52 @@ def load() -> Any:
     return module
 
 
-class Calls:
-    """The program's key, its requests to the hub and its calls of the job helper, in memory."""
+class Answer:
+    """One answer of the transport: its body, read as `urlopen`'s answer is."""
 
-    def __init__(self, program: Any, tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.key = Ed25519PrivateKey.generate()
-        self.posted: list[tuple[str, str, dict[str, Any]]] = []
-        self.signed: list[bytes] = []
-        self.answers: dict[str, dict[str, Any]] = {
-            "/v1/guest/enroll": {"link": LINK, "report_s": 30},
-            "/v1/guest/health": {"report_s": 30},
-        }
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    def __enter__(self) -> Answer:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        return None
+
+    def read(self, limit: int = -1) -> bytes:
+        return self.body if limit < 0 else self.body[:limit]
+
+
+class Transport:
+    """`urllib.request.urlopen` at the outer boundary: records every request and answers from `answers` per path - a
+    dict as JSON, bytes as they are, an exception raised."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[str, str, dict[str, str], bytes]] = []
+        self.answers: dict[str, list[Any]] = {}
+
+    def __call__(self, request: Any, timeout: float) -> Answer:
+        assert timeout == 10  # every request has its bound (`CALL_SECONDS`)
+        self.requests.append((request.get_method(), request.full_url, dict(request.header_items()), request.data))
+        path = request.full_url.removeprefix(HUB)
+        answer = self.answers[path].pop(0) if len(self.answers[path]) > 1 else self.answers[path][0]
+        if isinstance(answer, BaseException):
+            raise answer
+        return Answer(answer if isinstance(answer, bytes) else json.dumps(answer).encode("utf-8"))
+
+    def bodies(self, path: str) -> list[dict[str, Any]]:
+        return [json.loads(data) for _method, url, _headers, data in self.requests if url == HUB + path]
+
+
+def refusal(status: int, code: str) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(HUB, status, code, Message(), io.BytesIO(json.dumps({"error": code}).encode()))
+
+
+class Guest:
+    """The program with its state in a temporary directory, a real job helper script and the replaced boundary."""
+
+    def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch, helper: str = "[]") -> None:
+        program = load()
         state = tmp / "state"
         for name, value in (
             ("STATE", str(state)),
@@ -58,65 +108,82 @@ class Calls:
             ("SEQ", str(state / "seq")),
         ):
             monkeypatch.setattr(program, name, value)
-        monkeypatch.setattr(program, "post", self.post)
-        monkeypatch.setattr(program, "sign", self.sign)
-        monkeypatch.setattr(program, "public_key", self.public_key)
-        monkeypatch.setattr(program, "run", self.run)
-        self.program, self.state = program, state
+        self.helper = tmp / "workvm-job"
+        self.set_helper(helper)
+        monkeypatch.setattr(program, "HELPER", str(self.helper))
+        self.transport = Transport()
+        self.transport.answers = {
+            "/v1/guest/enroll": [{"link": LINK, "report_s": 30}],
+            "/v1/guest/health": [{"report_s": 30}],
+        }
+        monkeypatch.setattr(program.urllib.request, "urlopen", self.transport)
+        self.started: list[list[str]] = []
+        real_run: Callable[..., Any] = program.run
 
-    def post(self, hub: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        self.posted.append((hub, path, body))
-        return self.answers[path]
+        def run(argv: list[str], data: bytes | None = None, seconds: int = program.CALL_SECONDS) -> Any:
+            if argv[0] == "systemctl":  # systemd at the outer boundary
+                self.started.append(argv)
+                return program.subprocess.CompletedProcess(argv, 0, b"", b"")
+            return real_run(argv, data, seconds)
 
-    def sign(self, text: bytes) -> bytes:
-        self.signed.append(text)
-        return self.key.sign(text)
+        monkeypatch.setattr(program, "run", run)
+        self.executed: list[list[str]] = []
+        monkeypatch.setattr(program.os, "execv", lambda _path, argv: self.executed.append(argv))
+        self.program, self.state, self.monkeypatch = program, state, monkeypatch
 
-    def public_key(self) -> bytes:
-        return self.key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    def set_helper(self, script: str, code: int = 0) -> None:
+        """The job helper as a real program: prints `script` and ends with `code`."""
+        self.helper.write_text(f"#!/bin/sh\nprintf '%s' '{script}'\nexit {code}\n", encoding="ascii")
+        self.helper.chmod(0o755)
 
-    def run(self, argv: list[str], data: bytes | None = None, seconds: int = 10) -> Any:
-        class Done:
-            returncode = 0
-            stdout = json.dumps([{"state": "running"}, {"state": "exited"}]).encode()
+    def ask(self, stdin: bytes) -> None:
+        """The device's one ask `workvm-guestlink link` with `stdin`."""
+        self.monkeypatch.setattr(self.program.sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin)))
+        self.program.cmd_link()
 
-        if argv[:2] == ["openssl", "genpkey"]:
-            Path(argv[-1]).write_text("key", encoding="ascii")
-        return Done()
+    def public_key(self) -> Ed25519PublicKey:
+        [body] = self.transport.bodies("/v1/guest/enroll")
+        return Ed25519PublicKey.from_public_bytes(_b64u_decode(body["public_key"]))
 
 
 @pytest.fixture
-def calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Calls:
-    return Calls(load(), tmp_path, monkeypatch)
+def guest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Guest:
+    return Guest(tmp_path, monkeypatch)
 
 
-def test_the_sign_in_is_the_body_the_hub_checks(calls: Calls) -> None:
-    calls.program.enroll({"hub": "https://agent.example.org", "code": CODE})
-    [(hub, path, body)] = calls.posted
-    assert (hub, path) == ("https://agent.example.org", "/v1/guest/enroll")
-    request = EnrollRequest.model_validate(body)
-    assert calls.signed == [store.enroll_text(request.code, request.public_key)]
-    assert json.loads((calls.state / "link.json").read_text(encoding="utf-8")) == {
-        "hub": "https://agent.example.org",
-        "link": LINK,
-        "report_s": 30,
-    }
-    calls.program.enroll({"hub": "https://agent.example.org", "code": CODE})  # a VM that holds a link signs in no more
-    assert len(calls.posted) == 1
+GRANT = json.dumps({"hub": HUB, "code": CODE}).encode()
 
 
-def test_a_report_is_the_body_and_the_text_the_hub_checks(calls: Calls) -> None:
-    calls.program.enroll({"hub": "https://agent.example.org", "code": CODE})
-    link = json.loads((calls.state / "link.json").read_text(encoding="utf-8"))
-    assert calls.program.report(link) == 30
-    assert calls.program.report(link) == 30
-    reports = [body for _hub, path, body in calls.posted if path == "/v1/guest/health"]
-    assert [body["seq"] for body in reports] == [1, 2]  # kept in the state, so it rises across restarts
-    for body, text in zip(reports, calls.signed[1:], strict=True):
-        request = HealthRequest.model_validate(body)
-        assert text == store.health_text(request)
-        assert (request.helper_ok, request.jobs_running) == (True, 1)
-    assert set(reports[0]) == set(HealthRequest.model_fields) - {"schema_"} | {"schema"}
+@needs_openssl
+def test_the_ask_signs_in_with_a_real_key_starts_the_unit_and_answers_like_the_helper(guest: Guest) -> None:
+    guest.ask(GRANT)
+    [(method, url, headers, data)] = guest.transport.requests
+    assert (method, url, headers["Content-type"]) == ("POST", HUB + "/v1/guest/enroll", "application/json")
+    assert b" " not in data  # compact JSON, as the hub's contract shows it
+    request = EnrollRequest.model_validate(json.loads(data))
+    guest.public_key().verify(_b64u_decode(request.proof), store.enroll_text(request.code, request.public_key))
+    kept = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
+    assert kept == {"hub": HUB, "link": LINK, "report_s": 30}
+    assert (guest.state / "key.pem").stat().st_mode & 0o077 == 0  # the key is the VM's root's alone
+    assert guest.started == [["systemctl", "start", "--no-block", "workvm-guestlink.service"]]
+    assert guest.executed == [[str(guest.helper), "list"]]
+    guest.ask(GRANT)  # a VM that holds a link signs in no more
+    assert len(guest.transport.requests) == 1
+    assert guest.executed == [[str(guest.helper), "list"]] * 2
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    "answer",
+    [b"[]", b"not json", {"link": LINK}, {"link": LINK, "report_s": 0}, refusal(404, "not_found")],
+    ids=["no-object", "no-json", "no-period", "zero-period", "refused"],
+)
+def test_a_sign_in_the_hub_does_not_answer_right_still_answers_the_ask(guest: Guest, answer: Any) -> None:
+    guest.transport.answers["/v1/guest/enroll"] = [answer]
+    guest.ask(GRANT)
+    assert not (guest.state / "link.json").exists()
+    assert guest.started == []
+    assert guest.executed == [[str(guest.helper), "list"]]
 
 
 @pytest.mark.parametrize(
@@ -124,34 +191,94 @@ def test_a_report_is_the_body_and_the_text_the_hub_checks(calls: Calls) -> None:
     [b'{"hub": "https://agent.example.org/path", "code": "x"}', b"not json", b"", b"[]"],
     ids=["hub-with-path", "no-json", "empty", "no-object"],
 )
-def test_the_ask_is_answered_like_the_job_helper_whatever_the_link_did(
-    calls: Calls, monkeypatch: pytest.MonkeyPatch, stdin: bytes
+def test_an_ask_without_a_valid_grant_signs_in_nothing(guest: Guest, stdin: bytes) -> None:
+    guest.ask(stdin)
+    assert guest.transport.requests == []
+    assert guest.executed == [[str(guest.helper), "list"]]
+
+
+@needs_openssl
+def test_a_report_is_signed_over_the_hubs_text_and_numbered_across_restarts(guest: Guest) -> None:
+    guest.set_helper('[{"state":"running"},{"state":"exited"},{"state":"running"}]')
+    guest.ask(GRANT)
+    link = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
+    assert guest.program.report(link) == 30
+    restarted = load()  # a new process of the unit reads the number kept in the state
+    for name in ("STATE", "KEY", "LINK", "SEQ", "HELPER", "run", "sign", "public_key"):
+        guest.monkeypatch.setattr(restarted, name, getattr(guest.program, name))
+    guest.monkeypatch.setattr(restarted.urllib.request, "urlopen", guest.transport)
+    guest.transport.answers["/v1/guest/health"] = [{"report_s": 45}]
+    assert restarted.report(link) == 45  # the hub's period
+    reports = guest.transport.bodies("/v1/guest/health")
+    assert [body["seq"] for body in reports] == [1, 2]
+    for body in reports:
+        request = HealthRequest.model_validate(body)
+        guest.public_key().verify(_b64u_decode(request.sig), store.health_text(request))
+        assert (request.helper_ok, request.jobs_running) == (True, 2)
+
+
+@needs_openssl
+@pytest.mark.parametrize(
+    ("script", "code"),
+    [("[]", 1), ("not json", 0), ('{"state":"running"}', 0)],
+    ids=["helper-fails", "helper-no-json", "helper-no-list"],
+)
+def test_a_helper_that_does_not_answer_is_reported_so(guest: Guest, script: str, code: int) -> None:
+    guest.ask(GRANT)
+    guest.set_helper(script, code)
+    link = json.loads((guest.state / "link.json").read_text(encoding="utf-8"))
+    guest.program.report(link)
+    [body] = guest.transport.bodies("/v1/guest/health")
+    assert (body["helper_ok"], body["jobs_running"]) == (False, 0)
+
+
+@needs_openssl
+def test_the_report_loop_survives_failures_and_ends_when_the_hub_ended_the_link(
+    guest: Guest, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    executed: list[list[str]] = []
+    guest.ask(GRANT)
+    guest.transport.answers["/v1/guest/health"] = [
+        urllib.error.URLError("unreachable"),
+        refusal(503, "unavailable"),
+        b"not json",
+        {"report_s": 20},
+        refusal(401, "signature_invalid"),
+        refusal(401, "key_revoked"),
+    ]
+    slept: list[int] = []
+    guest.monkeypatch.setattr(guest.program.time, "sleep", slept.append)
+    guest.program.cmd_report()  # returns: the hub ended the link
+    assert len(guest.transport.bodies("/v1/guest/health")) == 6
+    assert slept == [30, 30, 30, 20, 20]  # the period the hub named last, also after a failure
+    errors = capsys.readouterr().err
+    assert "report_failed error=URLError" in errors
+    assert "report_failed status=503" in errors
+    assert "report_failed error=JSONDecodeError" in errors
+    assert "report_failed status=401" in errors
+    assert errors.strip().endswith("workvm-guestlink: link_ended")
 
-    def execv(path: str, argv: list[str]) -> None:
-        executed.append(argv)
 
-    monkeypatch.setattr(calls.program.os, "execv", execv)
-    monkeypatch.setattr(calls.program.sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin)))
-    calls.program.cmd_link()
-    assert executed == [["/usr/local/sbin/workvm-job", "list"]]
-    assert calls.posted == []
+@needs_openssl
+def test_a_signing_failure_is_one_failed_report(guest: Guest) -> None:
+    """Without a key (`openssl` refuses), `sign` fails and the report is not sent."""
+    guest.state.mkdir()
+    link = {"hub": HUB, "link": LINK, "report_s": 30}
+    with pytest.raises(RuntimeError, match="sign"):
+        guest.program.report(link)
+    assert guest.transport.requests == []
 
 
-def test_a_failed_sign_in_still_answers_the_ask(calls: Calls, monkeypatch: pytest.MonkeyPatch) -> None:
-    executed: list[list[str]] = []
-
-    def refused(hub: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        raise OSError("hub unreachable")
-
-    monkeypatch.setattr(calls.program, "post", refused)
-    monkeypatch.setattr(calls.program.os, "execv", lambda path, argv: executed.append(argv))
-    stdin = json.dumps({"hub": "https://agent.example.org", "code": CODE}).encode()
-    monkeypatch.setattr(calls.program.sys, "stdin", io.TextIOWrapper(io.BytesIO(stdin)))
-    calls.program.cmd_link()
-    assert executed == [["/usr/local/sbin/workvm-job", "list"]]
-    assert not (calls.state / "link.json").exists()
+def test_the_commands_are_dispatched_and_an_unknown_one_refused(guest: Guest, monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[str] = []
+    monkeypatch.setattr(guest.program, "cmd_link", lambda: called.append("link"))
+    monkeypatch.setattr(guest.program, "cmd_report", lambda: called.append("_report"))
+    guest.program.main(["link"])
+    guest.program.main(["_report"])
+    assert called == ["link", "_report"]
+    for argv in ([], ["report"], ["link", "x"]):
+        with pytest.raises(SystemExit) as ended:
+            guest.program.main(argv)
+        assert ended.value.code == 2
 
 
 def test_the_image_installs_the_program_and_a_unit_that_starts_only_with_a_link() -> None:
