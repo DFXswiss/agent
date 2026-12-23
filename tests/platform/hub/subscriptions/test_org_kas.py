@@ -22,9 +22,14 @@ from tests.platform.hub.agents.own import add_batch, paired, submitted, user_uui
 from tests.platform.hub.agents.support import gesture_client, handover
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.support import database_dump
+from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _opened
+from tests.platform.hub.subscriptions.test_org_program_subscription import _executor
+from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _program_login
+from tests.platform.hub.subscriptions.test_org_program_subscription import _record as _program_record
+from tests.platform.hub.subscriptions.test_org_program_subscription import _store as _program_store
 
 KAS = "kas"
 PASSWORD = "CANARY-kas-password-5d1e"
@@ -93,7 +98,7 @@ def _owners(studio: Studio) -> list[tuple[Any, ...]]:
     )
 
 
-def test_every_admin_reads_and_changes_the_organizations_kas_login(desk: Any) -> None:
+def test_every_admin_reads_and_changes_the_organizations_kas_login(desk: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     studio = Studio(desk)
     admin = studio.scene.admin
     second = studio.promote(studio.scene.writer)  # an admin who never stored the record
@@ -130,9 +135,17 @@ def test_every_admin_reads_and_changes_the_organizations_kas_login(desk: Any) ->
     assert studio.rows(
         "SELECT org_id::text FROM hub.audit WHERE action = 'credential.put' AND target_id = %s", record_id
     ) == [(studio.org,), (studio.org,)]
-    # no device holds a notice of it, and no device reads it
+    # no device holds a notice of it, and no device reads it - not even the valid central executor that holds the
+    # organization's key and is served the organization's primary record of the second program
     assert studio.rows("SELECT count(*) FROM hub.credential_notice WHERE kind = 'kas'") == [(0,)]
+    _executor(studio, monkeypatch)
+    program_device(desk, studio.scene.device)
+    program = _program_record(studio, studio.scene.device)
+    stored = _program_store(studio, program, 0, request_id=_program_login(studio, admin))
+    assert (stored.status_code, stored.json()) == (200, {"version": 1})
     device = desk.client(studio.scene.device)
+    served = device.get(f"/v1/device/credentials/{studio.org}/openai_subscription")
+    assert (served.status_code, served.json()) == (200, {"record": program})
     assert device.get(f"/v1/device/credentials/{studio.org}/kas").status_code == 404
     # the second admin removes it
     assert second.browser.delete(_url(studio)).status_code == 200

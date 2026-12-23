@@ -186,8 +186,9 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - A further subscription of the user's own is no candidate then (`--id` of one is `kas_not_org`): the owner decided "the organization's login only", so it moves to the organization first (`subscriptions transfer`).
   Its mailbox still counts as `in_use`.
 - Every safety rule of section 2 stays: the dry run, the exact match, `in_use`, `shared`, `records_unverifiable`, `autologin_unknown`, the flood delay, the order of the writes and the person's own identity.
-- Against a concurrent transfer (`subscriptions transfer`, either direction): right before the provider's password changes, the subscription is read once more and must still belong to the owner it was selected for and have no own mailbox (else `unchanged` `candidate_changed`, nothing sent).
-  The own mailbox is then written only to a record of that owner, in every attempt of the write (`subscriptions.change` with the owner pinned); a record that changed owner or got a mailbox in between is `failed` `store_failed` with `password_replaced` true, and nothing is written into a record of another owner.
+- Against a concurrent transfer (`subscriptions transfer`, either direction): right before the provider's password changes, the subscription is read once more and must still be the organization's and have no own mailbox (else `unchanged` `candidate_changed`, nothing sent).
+  The own mailbox is then written only to a record of the organization, in every attempt of the write (`subscriptions.change` with the owner pinned); a record that changed owner or got a mailbox in between is `failed` `store_failed` with `password_replaced` true, and nothing is written into a record of another owner.
+  Both checks belong to the organization's path only: while `org_kas` is off the takeover of the user's own subscriptions is the one of before, without the second read and without a pinned owner.
 - The key the remaining admins need: if the admin who made the current epoch of `OCK` leaves, every wrap of that epoch is refused and no admin opens the KAS login any more; see ADR-1892, "Open questions", for the finding and the safe order (rotate before the removal).
 
 ### Private organizations

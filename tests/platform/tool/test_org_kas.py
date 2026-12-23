@@ -984,6 +984,62 @@ def test_a_transfer_back_after_the_password_changed_writes_nothing_into_the_user
     assert "mailbox" not in json.loads(open_credential(carol.ck[1], record, carol.signer.sig_public()))
 
 
+def test_switched_off_the_takeover_of_the_users_own_subscription_is_the_one_of_before(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With `org_kas` off the user's own KAS login takes the user's own subscriptions over as before: no second read of
+    the record before the provider's password changes, the write under the record's current owner without a pinned
+    owner, a mailbox another writer set meanwhile replaced as before, and the answer without any organization field."""
+    hub.features = {}
+    alice = person(hub, "alice")
+    _own_record(alice, PASSWORD)
+    rid = _own_subscription(alice, "cy@example.org")
+    kas_api.accounts = [mail_account("m0000003", "cy@example.org")]
+    path = f"/v1/subscriptions/{rid}"
+
+    def reads() -> int:
+        return sum(call == ("alice", "GET", path) for call in hub.calls)
+
+    kas_mailbox.from_kas(cast(Any, alice), _dry(), cast(Any, None))
+    selection = reads()  # the reads of the selection alone
+    hub.calls.clear()
+    original = kas.Kas.set_password
+    at_provider: list[int] = []
+
+    def set_then_written_meanwhile(self: Any, mail: Any, password: str) -> None:
+        at_provider.append(reads())
+        original(self, mail, password)
+        # another writer gives the record a mailbox in between: the write of before replaces it
+        owner, record = hub.own_subs[rid]
+        body = json.loads(open_credential(alice.ck[1], record, alice.signer.sig_public()))
+        body["mailbox"] = {
+            "imap_host": f"{KAS_LOGIN}.kasserver.com",
+            "imap_port": 993,
+            "imap_user": "other",
+            "imap_password": "other-writer",
+            "email": "cy@example.org",
+        }
+        version = int(record["header"]["version"]) + 1
+        fields = new_header(id=rid, owner=owner, kind=SUB, version=version, epoch=1, author=alice.actor, ts=TS)
+        hub.own_subs[rid] = (owner, seal_credential(alice.ck[1], fields, body_json(body), alice.signer.sig))
+
+    monkeypatch.setattr(kas.Kas, "set_password", set_then_written_meanwhile)
+    done = kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    (row,) = done["subscriptions"]
+    assert sorted(done) == ["dry_run", "kas_login", "subscriptions"]  # no `org_id`, no `own_kas`
+    assert (row["subscription_id"], row["result"]) == (rid, "set_checked")
+    assert at_provider == [selection]  # no read of the record between the selection and the provider
+    assert reads() == selection + 1  # the one read of the write
+    assert hub.events == ["provider", "store", "check"]
+    assert hub.chosen == [None]  # the user's own device choice
+    assert boundary == [("mailbox.check", {"subscription_id": rid}, None)]
+    assert hub.sub_puts == [("alice", rid, alice.user_id)]
+    owner, record = hub.own_subs[rid]
+    stored = json.loads(open_credential(alice.ck[1], record, alice.signer.sig_public()))
+    assert (owner, stored["mailbox"]["imap_user"]) == (alice.user_id, "m0000003")
+    assert stored["mailbox"]["imap_password"] == kas_api.passwords["m0000003"]
+
+
 def _org_mailbox(hub: Hub, rid: str, author: Person) -> None:
     """The organization's subscription gets an own mailbox by another writer (its next version)."""
     record = hub.subs[rid]

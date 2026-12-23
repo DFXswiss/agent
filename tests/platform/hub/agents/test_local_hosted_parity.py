@@ -83,12 +83,17 @@ confirmation decides these routes for both sides alike), the built gap G1 while 
 TOOL_GAPS: dict[tuple[str, ...], str] = {
     ("recovery", "new"): G1,
     ("vnc",): G1,
+    ("credentials", "reveal-kas"): G1,
+    ("credentials", "move-kas"): G1,
 }
 """The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1. The other commands of G1
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
 in a session since G1 was closed behind the switch: their hub route decides, as for a local agent. `recovery new` draws
 a new code each run and shows it on the agent's terminal, so the person's confirmation of one exact request cannot
-bind it and the person would never see the code; `vnc` takes over a screen with the user's own identity (ADR-106)."""
+bind it and the person would never see the code; `vnc` takes over a screen with the user's own identity (ADR-106).
+`credentials reveal-kas` shows the password of the organization's KAS login to the person only, and `credentials
+move-kas` opens the person's own KAS record with the person's own key (ADR-418 as amended on 2026-12-23): both need
+the user's own identity, which a session never holds."""
 
 OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
@@ -182,6 +187,12 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         1,
         "a session rule (E-72): a session never approves a release (ADR-1821); the gate refuses every agent alike "
         "(`agents.scope.EXCEPTIONS`)",
+    ),
+    "credentials/routes.py": (
+        1,
+        "the person's own identity only: the audit of a shown password of the organization's KAS login "
+        "(`POST /v1/orgs/{org}/kas/reveal`, ADR-418 as amended on 2026-12-23) refuses every agent alike, a local one "
+        "and the hosted orchestrator (`human_only`); the tool's `credentials reveal-kas` is G1 (`TOOL_GAPS`)",
     ),
 }
 """Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason

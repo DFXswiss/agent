@@ -33,8 +33,8 @@ kas_missing`.
    the records are repaired or removed first. Nothing of an unmatched mail account is ever sent back to the provider.
 3. `--dry-run` stops here: each match is `planned` with the mail account's login and the IMAP host, nothing changes.
 4. Otherwise a device that checks mailboxes is chosen first (none: `no_device` before anything changed), then one
-   subscription at a time: it is read once more and must still belong to the owner it was selected for and still have
-   no own mailbox (else `unchanged` `candidate_changed`, nothing sent to the provider); a new password
+   subscription at a time: on the organization's path it is read once more and must still be the organization's and
+   still have no own mailbox (else `unchanged` `candidate_changed`, nothing sent to the provider); a new password
    (`new_password`, `PASSWORD_LENGTH` characters of `secrets`) is set on that
    mail account (`update_mailaccount` with the login, the password and the mail account's `webmail_autologin` as
    read, `kas.Kas.set_password`), the subscription's own mailbox is stored (`subscriptions.change`: IMAP host
@@ -45,8 +45,9 @@ kas_missing`.
    answer did not arrive, did not read or was a fault the client does not know (`unreachable`, `response_invalid`,
    `fault`: the provider may have replaced the password already; run the command again for this subscription, which
    sets a new one) -, `store_failed` (the password was replaced at the provider but not
-   stored: `password_replaced` true; also when the record changed owner or got a mailbox meanwhile - the write is
-   pinned to the owner it was selected for, never to the new one; run the command again for this subscription),
+   stored: `password_replaced` true; on the organization's path also when the record changed owner or got a mailbox
+   meanwhile - the write is pinned to the organization, never to a new owner; run the command again for this
+   subscription; while the switch `org_kas` is off neither check exists, as before),
    `check_failed` (the device could
    not sign in: `valid` false, or the request's `failure`) or `check_unfinished` (no answer within `--wait`;
    `request_id` names the check). A failure never stops the next subscription.
@@ -254,12 +255,13 @@ def _take_over(
     seconds: int,
     org: str | None = None,
 ) -> dict[str, Any]:
-    """Point 4 of the module docstring for one subscription: the candidate is checked once more right before the
-    provider's password changes (`_still_candidate`: `unchanged` `candidate_changed` otherwise, nothing sent), and the
-    own mailbox is written only to the record of the owner it was selected for (`subscriptions.change` with `owner`
-    pinned in every attempt; a record that changed owner or got a mailbox meanwhile is `store_failed` with
-    `password_replaced` true, since the provider's password was replaced already)."""
-    if not _still_candidate(account, entry["id"], org):
+    """Point 4 of the module docstring for one subscription. On the organization's path (`org`) the candidate is
+    checked once more right before the provider's password changes (`_still_candidate`: `unchanged`
+    `candidate_changed` otherwise, nothing sent), and the own mailbox is written only to the organization's record
+    (`subscriptions.change` with `owner` pinned in every attempt; a record that changed owner or got a mailbox
+    meanwhile is `store_failed` with `password_replaced` true, since the provider's password was replaced already).
+    Without `org` (the switch `org_kas` off) the takeover is the one of before: no second check, no pinned owner."""
+    if org is not None and not _still_candidate(account, entry["id"], org):
         return {"result": "unchanged", "reason": "candidate_changed"}
     password = new_password()
     try:
@@ -277,12 +279,12 @@ def _take_over(
     password = ""
 
     def edit(body: dict[str, Any]) -> None:
-        if "mailbox" in body:  # set meanwhile by another writer: never overwritten
+        if org is not None and "mailbox" in body:  # the organization's: set meanwhile by another admin, never overwritten
             raise PlatformError("hub_refused", reason="mailbox_present")
         body["mailbox"] = dict(box)
 
     try:
-        subscriptions.change(account, entry["id"], edit, owner=org)
+        subscriptions.change(account, entry["id"], edit, owner=org if org is not None else subscriptions.PINNED_ANY)
     except PlatformError as error:
         return {"result": "failed", "reason": "store_failed", "error": error.code, "password_replaced": True}
     finally:
