@@ -1003,6 +1003,22 @@ def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyP
     assert lines == ["purge_failed session_id=s1 error=RuntimeError"]
     assert access.provisions(context).later == set()
 
+    # the task starts in a fresh context: it inherits none of the listener's held locks (`gateways._HELD`)
+    seen: list[frozenset[str]] = []
+
+    async def record(*_args: Any) -> None:
+        seen.append(gateways._HELD.get())
+
+    monkeypatch.setattr(gateways, "_purge_one", record)
+
+    async def inside() -> None:
+        async with gateways.session_lock(context, "s0"):
+            gateways._later(context, service.env, _Live("s1", OWNER), OWNER, (provision.OPENAI, "subscription"))  # type: ignore[arg-type]
+        await asyncio.gather(*access.provisions(context).later)
+
+    asyncio.run(inside())
+    assert seen == [frozenset()]
+
 
 def test_a_purge_outside_a_renewal_waits_for_no_session_that_cannot_hold_the_credential(
     monkeypatch: pytest.MonkeyPatch,

@@ -434,3 +434,73 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     report(figures)
     assert "at the hub: POST /v1/orgs/{org}/credentials/rotate" in figures, figures
     assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(300)
+def test_a_write_that_waited_for_an_owners_lock_ends_within_100_ms_after_it(desk: Any) -> None:
+    """ADR-1191 for the contended writes of a transfer (`orgowned._lock_owners`): each write below waits on an owner's
+    row while another one's transaction holds it (`test_org_program_subscription._concurrent` shows the wait in
+    `pg_locks` before the first one commits), and ends within 100 ms after that commit - a second start of the login,
+    an item after a renewal of the login, a rotation of the organization's key after an item, and an item back after
+    an item forth of another record of the same person."""
+    from tests.platform.hub.subscriptions import test_org_program_subscription as moves  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    first_program._first_key(studio)
+    record_id = moves._own(studio, admin)
+    figures: dict[str, float] = {}
+
+    def contended(label: str, first: Any, second: Any) -> Any:
+        measured: list[float] = []
+        result = moves._concurrent(studio, first, second, waits_on=moves.OWNER_RELATIONS, measured=measured)
+        figures[f"contended: {label}, after the first one committed"] = measured[0]
+        return result
+
+    job = UUID(uuid7())
+    contended(
+        "a second start of the login",
+        moves._start(studio, admin, job, record_id),
+        moves._start(studio, admin, UUID(uuid7()), record_id),
+    )
+    _online(studio, studio.scene.device)
+    renewed = studio.desk.record(admin, KIND, author=studio.scene.device, version=2, record_id=record_id)
+    item = moves._put_item(studio, admin, str(job), moves._record(studio, admin, version=2, record_id=record_id), 1)
+    contended("an item after a renewal of the login", moves._renewal(studio, renewed, 1), item)
+    sealed = moves._record(studio, admin, version=3, record_id=record_id)
+    assert moves._item(studio, admin, str(job), sealed, 2).json() == {"state": "done", "version": 3}
+    back = moves._job(studio, admin, "to_user", record_id, f"back={job}")
+    returned = studio.desk.record(admin, KIND, record_id=record_id, version=4, body=PROGRAM_LOGIN)
+    contended(
+        "a rotation of the organization's key after an item",
+        moves._put_item(studio, admin, back, returned, 3),
+        moves._rotation(studio, 2, []),
+    )
+    forth, other = moves._further(studio, admin), moves._further(studio, admin)
+    first = moves._job(studio, admin, "to_org", other, "domain=example.com")
+
+    def org_sealed(rid: str, version: int) -> dict[str, Any]:
+        return studio.desk.record(
+            studio.org_actor,
+            "claude_subscription",
+            version=version,
+            epoch=2,
+            author=admin,
+            key=studio.org_key(2),
+            body={"kind": "oauth_login"},
+            record_id=rid,
+        )
+
+    assert moves._item(studio, admin, first, org_sealed(other, 2), 1).json() == {"state": "done", "version": 2}
+    to_org = moves._job(studio, admin, "to_org", forth, "domain=example.com")
+    to_user = moves._job(studio, admin, "to_user", other, f"back={first}")
+    home = studio.desk.record(admin, "claude_subscription", record_id=other, version=3, body={"kind": "oauth_login"})
+    contended(
+        "an item back after an item forth",
+        moves._put_item(studio, admin, to_org, org_sealed(forth, 2), 1),
+        moves._put_item(studio, admin, to_user, home, 2),
+    )
+    report(figures)
+    assert len(figures) == 4
+    assert all(seconds < BOUND for seconds in figures.values()), figures

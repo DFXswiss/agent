@@ -101,6 +101,7 @@ platform key, never a secret.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -815,9 +816,11 @@ async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
 
 
 def _later(context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str]) -> None:
-    """The purge of `session`, left by a listener that holds another session's lock, to a task of its own."""
+    """The purge of `session`, left by a listener that holds another session's lock, to a task of its own - started
+    in a fresh context, so it does not inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself."""
     held = provisions(context)
-    task = asyncio.get_running_loop().create_task(_purge_one(context, env, session, owner, found))
+    loop = asyncio.get_running_loop()
+    task = loop.create_task(_purge_one(context, env, session, owner, found), context=contextvars.Context())
     held.later.add(task)
 
     def done(finished: asyncio.Task[None]) -> None:

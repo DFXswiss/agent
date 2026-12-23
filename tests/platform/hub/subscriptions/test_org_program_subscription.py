@@ -531,38 +531,73 @@ def _start(studio: Studio, person: Any, transfer_id: UUID, record_id: str, filte
     return start
 
 
-def _concurrent(studio: Studio, first: Any, second: Any) -> Any:
-    """`second` runs in a transaction of its own while `first`'s transaction is open: it waits for it (a row lock or the
-    job's primary key), and its answer (or `HubError`) once `first` committed."""
+OWNER_RELATIONS = frozenset({"hub.principal", "hub.org"})
+"""The relations of the owners' locks (`records.lock_owner`, `orgowned._lock_owners`)."""
+
+
+def _lock_wait(studio: Studio, backend: list[int], timeout: float = 10.0) -> set[str]:
+    """Wait until the backend in `backend` (filled by the second transaction) waits on a lock
+    (`pg_stat_activity.wait_event_type` `Lock`), and the relations of the row locks it holds while it waits
+    (`pg_locks` of the kind `tuple`: the row it waits for). Fails when it never waits within `timeout`."""
+    import time  # noqa: PLC0415
+
+    deadline = time.monotonic() + timeout
+    while True:
+        if backend:
+            with studio.hub.pool.connection() as watch:
+                row = watch.execute(
+                    "SELECT wait_event_type FROM pg_stat_activity WHERE pid = %s", (backend[0],)
+                ).fetchone()
+                if row is not None and row[0] == "Lock":
+                    rows = watch.execute(
+                        "SELECT n.nspname || '.' || c.relname FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                        " JOIN pg_namespace n ON n.oid = c.relnamespace WHERE l.pid = %s AND l.locktype = 'tuple'",
+                        (backend[0],),
+                    ).fetchall()
+                    return {str(found[0]) for found in rows}
+        assert time.monotonic() < deadline, "the second transaction never waited on a lock"
+        time.sleep(0.005)
+
+
+def _concurrent(
+    studio: Studio,
+    first: Any,
+    second: Any,
+    *,
+    waits_on: frozenset[str] | None = None,
+    measured: list[float] | None = None,
+) -> Any:
+    """`second` runs in a transaction of its own while `first`'s transaction is open: it is shown waiting on a lock
+    (`_lock_wait`, with `waits_on`: on a row of one of those relations) before `first` commits, and its answer (or
+    `HubError`) is returned once it ended. `measured` (a test marked `timing` only) gets the seconds from the first
+    one's commit to the second one's end."""
     import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
 
     from agent_hub.errors import HubError  # noqa: PLC0415
 
-    pool, found = studio.hub.pool, []
+    pool, found, backend = studio.hub.pool, [], []
 
     def other() -> None:
         with pool.connection() as connection, connection.transaction():
+            backend.append(connection.info.backend_pid)
             try:
                 found.append(second(connection))
             except HubError as error:
                 found.append(error)
 
-    import time  # noqa: PLC0415
-
     with pool.connection() as connection, connection.transaction():
         first(connection)
         waiting = threading.Thread(target=other)
         waiting.start()
-        # it waits for the first transaction, which ends well within the statement budget of the wait
-        waiting.join(timeout=0.05)
-        assert waiting.is_alive()
+        held = _lock_wait(studio, backend)
         assert found == []
+        if waits_on is not None:
+            assert held & waits_on, held
     released = time.perf_counter()
     waiting.join(timeout=10.0)
-    # ADR-1191 for the contended case: once the first transaction committed, the waiting one ends within the budget
-    after = (time.perf_counter() - released) * 1000
-    print(f"E-87 contended {getattr(second, '__qualname__', 'write')}: {after:.1f} ms after the first one committed")
-    assert after < 100
+    if measured is not None:
+        measured.append(time.perf_counter() - released)
     [result] = found
     return result
 
@@ -578,9 +613,8 @@ def test_two_concurrent_starts_of_the_same_login_reserve_it_once(desk: Any) -> N
     _first_key(studio)
     record_id = _own(studio, admin)
     first = UUID(uuid7())
-    result = _concurrent(
-        studio, _start(studio, admin, first, record_id), _start(studio, admin, UUID(uuid7()), record_id)
-    )
+    again = _start(studio, admin, UUID(uuid7()), record_id)
+    result = _concurrent(studio, _start(studio, admin, first, record_id), again, waits_on=OWNER_RELATIONS)
     assert isinstance(result, HubError)
     assert (result.code, result.detail) == ("conflict", {"reason": "duplicate", "transfer_id": str(first)})
 
@@ -981,14 +1015,14 @@ def test_an_item_and_a_renewal_of_its_login_wait_for_each_other_and_check_again(
     renewed = studio.desk.record(admin, KIND, author=studio.scene.device, version=2, record_id=record_id)
     item = _put_item(studio, admin, job, _record(studio, admin, version=2, record_id=record_id), 1)
     if first == "renewal":
-        result = _concurrent(studio, _renewal(studio, renewed, 1), item)
+        result = _concurrent(studio, _renewal(studio, renewed, 1), item, waits_on=OWNER_RELATIONS)
         assert isinstance(result, HubError)
         assert (result.code, result.detail) == ("version_conflict", {"expected": 2})
         assert _owner(studio, record_id) == [(admin.id, "user", True, 2)]
         sealed = _record(studio, admin, version=3, record_id=record_id)
         assert _item(studio, admin, job, sealed, 2).json() == {"state": "done", "version": 3}
     else:
-        result = _concurrent(studio, item, _renewal(studio, renewed, 1))
+        result = _concurrent(studio, item, _renewal(studio, renewed, 1), waits_on=OWNER_RELATIONS)
         assert isinstance(result, HubError)
         assert result.code == "version_conflict"
         assert _owner(studio, record_id) == [(studio.org, "org", True, 2)]
@@ -1012,13 +1046,13 @@ def test_an_item_and_a_rotation_of_the_organizations_key_wait_for_each_other_and
     job = _job(studio, admin, "to_org", record_id)
     item = _put_item(studio, admin, job, _record(studio, admin, version=2, record_id=record_id), 1)
     if first == "rotation":
-        result = _concurrent(studio, _rotation(studio, 2, []), item)
+        result = _concurrent(studio, _rotation(studio, 2, []), item, waits_on=OWNER_RELATIONS)
         assert isinstance(result, HubError)
         assert _owner(studio, record_id) == [(admin.id, "user", True, 1)]
         sealed = _record(studio, admin, version=2, record_id=record_id, epoch=2)
         assert _item(studio, admin, job, sealed, 1).json() == {"state": "done", "version": 2}
     else:
-        result = _concurrent(studio, item, _rotation(studio, 2, []))
+        result = _concurrent(studio, item, _rotation(studio, 2, []), waits_on=OWNER_RELATIONS)
         assert isinstance(result, HubError)
         assert result.code == "version_conflict"
         from agent_hub.wraps.rules import cred_epoch  # noqa: PLC0415
@@ -1055,7 +1089,8 @@ def test_items_of_both_directions_take_the_owners_in_one_order(desk: Any) -> Non
     to_user = _job(studio, admin, "to_user", back, f"back={first}")
     returned = studio.desk.record(admin, "claude_subscription", record_id=back, version=3, body={"kind": "oauth_login"})
     towards = _put_item(studio, admin, to_org, org_sealed(forth, 2), 1)
-    result = _concurrent(studio, towards, _put_item(studio, admin, to_user, returned, 2))
+    # the second item waits on an owner's row (`hub.principal` or `hub.org`), never on the other item's record
+    result = _concurrent(studio, towards, _put_item(studio, admin, to_user, returned, 2), waits_on=OWNER_RELATIONS)
     assert result.version == 3
     owners = studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE id = ANY(%s::uuid[])", [forth, back])
     assert sorted(owners) == sorted([(forth, "org"), (back, "user")])

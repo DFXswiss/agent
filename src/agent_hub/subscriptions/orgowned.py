@@ -240,14 +240,16 @@ RELEASED = "released"
 
 
 def _reserve_program(connection: Connection, *, org: UUID, user: UUID, logins: Sequence[UUID], now: datetime) -> None:
-    """At most one outstanding item per program login (`PROGRAM_KINDS`): the caller locked the records
-    (`_lock_owners`, so concurrent starts of the same login run one after the other). A pending item of another job
+    """At most one outstanding item per program login (`PROGRAM_KINDS`): the caller holds both owners' locks
+    (`_lock_owners`; the person's lock, which every start, item and renewal of the login takes, so concurrent starts of
+    the same login run one after the other). A pending item of another job
     that can still finish is `409 conflict` with the reason `duplicate` and the job's `transfer_id`, which the person
     resumes (`--job`). One that cannot is obsolete, and this start releases it (`failed` with the reason `released`,
     as `fail_item` ends an item): its job's starter is no active admin of that job's organization any more, so nobody
     can finish it; its job moves the login to another organization (the login is still the caller's, the record never
     left it: the person moves it elsewhere now); or it is older than `RESERVATION_S`. The record is one row, and its
-    owner changes only in `put_item` under the same record lock, so no release can make a second copy of the login."""
+    owner changes only in `put_item`, which holds the person's lock as this start does, so no release can make a second
+    copy of the login."""
     if not logins:
         return
     ids = sorted(str(item) for item in logins)
