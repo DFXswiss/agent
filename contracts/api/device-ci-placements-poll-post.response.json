@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-poll-post.response.json",
+  "title": "POST /v1/device/ci-placements/poll response",
+  "description": "The caller's placements with their states, read only: requested until the job ciplace.place placed it (target_id null), gone with no_room when no device had room, gone with unplaced when the job could not place it within 30 s or the switch ci_check_anywhere is off (its source runs it then); served whatever the switch; the job places a placed check whose target is offline for 120 s anew (or gone with lost) and ends a running one whose target is offline for 900 s (gone with vm_lost); result_sealed only with ended.",
+  "type": "object",
+  "properties": {
+    "placements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "placed",
+              "running",
+              "ended",
+              "gone"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result_sealed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "reason",
+          "target_id",
+          "result_sealed"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 50
+    }
+  },
+  "required": [
+    "placements"
+  ],
+  "additionalProperties": false
+}

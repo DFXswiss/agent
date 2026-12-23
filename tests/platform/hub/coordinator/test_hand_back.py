@@ -97,6 +97,13 @@ def _read(ops: Ops, repo: str) -> None:
     ops.desk.execute(
         "UPDATE hub.core_pull SET changed_files = 1, changed_files_head = %s WHERE repo_id = %s", HEAD, repo
     )
+    # and GitHub's merge state is current and clean for the head (ADR-1417 point 4a, as `test_coordinator._pull`)
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET mergeable = 'clean', mergeable_head_sha = %s, mergeable_current = true"
+        " WHERE repo_id = %s",
+        HEAD,
+        repo,
+    )
 
 
 OPERATIONS = {
@@ -202,6 +209,7 @@ NEVER: dict[str, str] = {
     "rerun_pending": "a wait of a pull request the machine drives",
     "turn_open": "a wait while the session's turn runs",
     "no_change_yet": "a head without change waits for the session's own push (ADR-1417 addendum of #2149)",
+    "merge_unknown": "a wait of a pull request the machine drives for GitHub's merge state (addendum of 2026-12-23)",
     "undelivered": "the reason of a job's own audit row",
     "session_ended": "the reason of a job's own audit row",
 }
