@@ -37,10 +37,11 @@ with ``--email``) and "Paste code here if prompted >", then "Finishing sign-in�
 `REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does - a missing code,
 a code without its state, a wrong state, or a grant the token endpoint refuses (``invalid_grant``); a technical
 failure of the exchange (the endpoint not reached, another error answer, an answer that cannot be read or parsed,
-also one nested too deep, no valid token, no valid ``expires_in``) ends with `FAILED_PREFIX` and the double's own
-reason and exit 1, never with the refusal text or a text of the endpoint, and nothing is stored (assumed, see
-`FAILED_PREFIX`); no code before ``--code-timeout`` or the end of the input shows "OAuth error: …" and stays open
-until then.
+also one nested too deep, no valid token, an ``expires_in`` that is missing, malformed or too large, a
+``refresh_token``, ``scope`` or ``account.email_address`` that is neither text nor null) ends with `FAILED_PREFIX`
+and the double's own reason and exit 1, before the keychain is asked, never with the refusal text or a text of the
+endpoint, and nothing is stored (assumed, see `FAILED_PREFIX`); no code before ``--code-timeout`` or the end of the
+input shows "OAuth error: …" and stays open until then.
 After the code exchange it asks the keychain whether it can be used - ``security find-generic-password
 -s "Claude Code-credentials-double" -w`` through ``PATH``, a read only. A result other than 0 or 44 (found or not found)
 shows "Couldn't log in: Couldn't save your login. If your Mac's keychain is locked, unlock it and log in again." and
@@ -108,7 +109,7 @@ REFUSED = (
 FAILED_PREFIX = "Couldn't log in: "
 """The start of the full login's answer to a technical failure of the code exchange (the token endpoint not
 reached, an answer other than a refused grant, an answer that cannot be read or parsed, no valid token, no valid
-expiry).
+expiry, a malformed field it stores).
 Measured: the real program ends a refused code with `REFUSED` and exit 1, with 2.1.330 and 2.1.355 (CLI-355
 decision 7); it ends a failed keychain lookup, a failure to save the login, with ``Couldn't log in: Couldn't
 save your login …`` and exit 1, with 2.1.330 only (KOR-71).
@@ -131,10 +132,10 @@ class LoginError(Exception):
 class ExchangeFailed(LoginError):
     """A technical failure of the code exchange, not a refused code, state or grant: the token endpoint could not
     be reached, answered other than with a refused grant, gave an answer that cannot be read or parsed, or gave no
-    valid token or no valid expiry. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21
-    decision 6), with the endpoint's description where it gave one; the full login shows `FAILED_PREFIX` and
-    `reason`, the double's own text, which names no text of the endpoint (a description could hold a label the
-    relay reads)."""
+    valid token, no valid expiry or a malformed field the full login stores. ``setup-token`` shows its message as
+    every other ``OAuth error`` (KOR-21 decision 6), with the endpoint's description where it gave one; the full
+    login shows `FAILED_PREFIX` and `reason`, the double's own text, which names no text of the endpoint (a
+    description could hold a label the relay reads)."""
 
     def __init__(self, message: str, reason: str) -> None:
         super().__init__(message)
@@ -263,16 +264,33 @@ def exchange_answer(
     if not isinstance(token, str) or not codes.TOKEN_PATTERN.fullmatch(token):
         raise ExchangeFailed(NO_TOKEN, NO_TOKEN)
     lifetime = answer.get("expires_in")
-    if isinstance(lifetime, bool) or not isinstance(lifetime, int) or lifetime <= 0:
+    if isinstance(lifetime, bool) or not isinstance(lifetime, int) or not 0 < lifetime <= codes.TOKEN_LIFETIME:
         raise ExchangeFailed(NO_EXPIRY, NO_EXPIRY)
+    if not _stored_fields_valid(answer):
+        raise ExchangeFailed(FIELD_INVALID, FIELD_INVALID)
     return dict(answer)
 
 
 NO_TOKEN = "the token response holds no valid token"
 """The reason of a token answer without a valid token."""
 NO_EXPIRY = "the token response holds no valid expiry"
-"""The reason of a token answer whose ``expires_in`` is missing, not a whole number, a boolean or not positive:
-checked before anything is stored (`Flow.store` reads it)."""
+"""The reason of a token answer whose ``expires_in`` is missing, not a whole number, a boolean, not positive or too
+large (above `codes.TOKEN_LIFETIME`, the longest lifetime the auth-page double gives): checked before anything is
+stored (`Flow.store` computes the expiry time from it)."""
+FIELD_INVALID = "the token response holds a malformed field"
+"""The reason of a token answer whose ``refresh_token``, ``scope`` or ``account.email_address`` is neither text nor
+null: `Flow.store` writes them, and only text or null can be written whatever its content (a list nested near the
+decoder's limit could fail to be written again)."""
+
+
+def _stored_fields_valid(answer: Mapping[str, Any]) -> bool:
+    """Whether the fields `Flow.store` reads besides the token and its expiry are absent or of the expected type."""
+    for name in ("refresh_token", "scope"):
+        if answer.get(name) is not None and not isinstance(answer[name], str):
+            return False
+    account = answer.get("account")
+    email = account.get("email_address") if isinstance(account, dict) else None
+    return email is None or isinstance(email, str)
 
 
 def _transport_failure(exc: BaseException) -> ExchangeFailed:

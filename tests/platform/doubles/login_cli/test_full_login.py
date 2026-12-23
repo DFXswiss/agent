@@ -350,17 +350,9 @@ def _token_answer(**fields: Any) -> bytes:
     return json.dumps(body).encode()
 
 
-@pytest.mark.parametrize(
-    "fields",
-    [{}, {"expires_in": "3600"}, {"expires_in": 3600.5}, {"expires_in": True}, {"expires_in": 0}, {"expires_in": -1}],
-    ids=["missing", "text", "fraction", "boolean", "zero", "negative"],
-)
-def test_a_token_answer_without_a_valid_expiry_stores_nothing(
-    login: Login, tmp_path: Path, fields: dict[str, Any]
-) -> None:
-    """A token answer whose ``expires_in`` is missing, not a whole number, a boolean or not positive is a technical
-    failure of the exchange: the full login ends with exit 1 and the double's own reason before the keychain is
-    asked, and nothing is stored."""
+def _stores_nothing(login: Login, tmp_path: Path, fields: dict[str, Any], reason: str) -> None:
+    """The full login with a token answer of `fields` ends with exit 1 and `reason` before the keychain is asked and
+    stores nothing; the exchange raises `cli.ExchangeFailed` with that reason."""
     urlopen = _answering(_token_answer(**fields))
     code, lines, calls = _run(
         _argv(login),
@@ -369,13 +361,58 @@ def test_a_token_answer_without_a_valid_expiry_stores_nothing(
         urlopen=urlopen,
         CLAUDE_CONFIG_DIR=str(tmp_path),
     )
-    assert (code, lines[-1]) == (1, f"{cli.FAILED_PREFIX}{cli.NO_EXPIRY}")
+    assert (code, lines[-1]) == (1, f"{cli.FAILED_PREFIX}{reason}")
     assert not any(argv[0] == "security" for argv, _ in calls)
     assert not (tmp_path / ".credentials.json").exists()
     assert "oauthAccount" not in json.loads((tmp_path / ".claude.json").read_text(encoding="utf-8"))
     with pytest.raises(cli.ExchangeFailed) as failed:
         cli.exchange("https://127.0.0.1:1", "s", _state_code().decode().strip(), None, urlopen)
-    assert failed.value.reason == cli.NO_EXPIRY
+    assert failed.value.reason == reason
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {},
+        {"expires_in": "3600"},
+        {"expires_in": 3600.5},
+        {"expires_in": True},
+        {"expires_in": 0},
+        {"expires_in": -1},
+        {"expires_in": codes.TOKEN_LIFETIME + 1},
+        {"expires_in": 10**400},
+    ],
+    ids=["missing", "text", "fraction", "boolean", "zero", "negative", "above-the-bound", "too-large"],
+)
+def test_a_token_answer_without_a_valid_expiry_stores_nothing(
+    login: Login, tmp_path: Path, fields: dict[str, Any]
+) -> None:
+    """A token answer whose ``expires_in`` is missing, not a whole number, a boolean, not positive or too large (above
+    `codes.TOKEN_LIFETIME`, also one too large for the expiry time `Flow.store` computes) is a technical failure of
+    the exchange: the full login ends with exit 1 and the double's own reason before the keychain is asked, and
+    nothing is stored."""
+    _stores_nothing(login, tmp_path, fields, cli.NO_EXPIRY)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"refresh_token": ["refresh"]},
+        {"refresh_token": 7},
+        {"scope": ["user:inference"]},
+        {"scope": 7},
+        {"account": {"email_address": {"address": "a@example.test"}}},
+        {"account": {"email_address": ["a@example.test"]}},
+    ],
+    ids=["refresh-list", "refresh-number", "scope-list", "scope-number", "email-object", "email-list"],
+)
+def test_a_malformed_field_the_full_login_stores_stores_nothing(
+    login: Login, tmp_path: Path, fields: dict[str, Any]
+) -> None:
+    """A token answer with a valid token and expiry whose ``refresh_token``, ``scope`` or ``account.email_address`` is
+    neither text nor null is a technical failure of the exchange (`Flow.store` writes these fields): exit 1 and the
+    double's own reason before the keychain is asked, nothing stored."""
+    _stores_nothing(login, tmp_path, {"expires_in": codes.FULL_LIFETIME, **fields}, cli.FIELD_INVALID)
 
 
 def test_a_failed_lookup_stops_login_without_a_store(login: Login, tmp_path: Path) -> None:
