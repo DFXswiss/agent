@@ -310,7 +310,7 @@ def test_measure(desk: Desk, migrated_db: HubDatabase) -> None:
     large.seed(desk, source, N)
     scene: dict[str, Any] = dict(_side_tables(migrated_db, source))
     scene["seed_s"] = round(time.perf_counter() - seeded, 1)
-    result: dict[str, Any] = {"tasks": N, "scene": scene,"cpus": os.cpu_count(), "job_threads": JOB_THREADS}
+    result: dict[str, Any] = {"tasks": N, "scene": scene, "cpus": os.cpu_count(), "job_threads": JOB_THREADS}
     HOLD_FLAG.unlink(missing_ok=True)
     served = Served(migrated_db)
     try:
