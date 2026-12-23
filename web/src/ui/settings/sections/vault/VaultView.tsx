@@ -191,9 +191,11 @@ export function VaultSection() {
   const byOrg = [...new Set(found.flatMap((item) => (item.org === null ? [] : [item.org])))];
   return (
     // the design's vault page: the card "Add an item" with the form inline (writers of the collection), then the card
-    // "Agent vault" with the collection to show in its head and its items
+    // "Agent vault" with the collection to show in its head and its items; from `lg` the two cards stand side by side
+    // (one below the other in the full width they made the page 1 488 px high, over the 1 385 of ADR-796 C2), the items
+    // alone take the whole width
     <div
-      className="flex min-w-0 flex-col gap-6"
+      className={`flex min-w-0 flex-col gap-6 ${current.writable ? 'lg:grid lg:grid-cols-2 lg:items-start' : ''}`}
       data-testid="vault.section"
       data-collection={current.scope}
       data-state={state.kind}

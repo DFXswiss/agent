@@ -1048,8 +1048,10 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   return (
     <>
       <Truncated fleet={fleet} />
+      {/* from `lg` every tile in one row (as many columns as the hub sends figures): six tiles of 180 px did not fit the
+          card and broke into a second row, which made the page higher than ADR-796 C2 allows */}
       <Card title={t('platform-fleet.devices')} testId="platform-fleet.tiles">
-        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
           <Tile id="devices" label={t('platform-fleet.figure.devices')} value={counts.devices} />
           <Tile id="online" label={t('platform-fleet.presence.online')} value={counts.online} />
           {/* a paused device may well be online, it only takes no new sessions; an older hub sends no figure */}
@@ -1205,21 +1207,24 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           }
           testId="platform-fleet.devices"
         />
-        {/* the hub's sums of the listed devices: no row of the prototype's table, a quiet line below it */}
-        {footer !== undefined && (
-          <div
-            className="border-t border-gray-200 px-4 py-2 text-sm text-gray-600"
-            aria-label={footer.label}
-            data-testid="platform-fleet.total"
-          >
-            {footer.cells.name}
-          </div>
-        )}
-        {rows.length > OVERVIEW_LIMIT && (
-          <div className="px-4 py-2">
-            <Link className={LINK} to={`${FLEET}/all`} data-testid="platform-fleet.show-all">
-              {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
-            </Link>
+        {/* the hub's sums of the listed devices (no row of the prototype's table, a quiet line below it) and "Show all"
+            share one line where both fit, so the card keeps the page within its height (ADR-796 C2) */}
+        {(footer !== undefined || rows.length > OVERVIEW_LIMIT) && (
+          <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 border-t border-gray-200 px-4 py-2">
+            {footer !== undefined && (
+              <div
+                className="min-w-0 text-sm text-gray-600"
+                aria-label={footer.label}
+                data-testid="platform-fleet.total"
+              >
+                {footer.cells.name}
+              </div>
+            )}
+            {rows.length > OVERVIEW_LIMIT && (
+              <Link className={LINK} to={`${FLEET}/all`} data-testid="platform-fleet.show-all">
+                {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
+              </Link>
+            )}
           </div>
         )}
       </Card>
@@ -1730,7 +1735,7 @@ function Group(props: {
   const attention = groupNeedsAttention(entry);
   return (
     <div
-      className="rounded-lg border border-gray-200 bg-white px-4"
+      className="min-w-0 rounded-lg border border-gray-200 bg-white px-4 lg:has-[[data-open=true]]:col-span-2"
       data-testid="platform-fleet.group"
       data-group={entry.group}
       data-count={entry.count}
@@ -2096,7 +2101,10 @@ function DeviceDetail({
         onReset={reset}
         testId="platform-fleet.vms.filter"
       />
-      <div className="flex min-w-0 flex-col gap-2" data-testid="platform-fleet.groups">
+      {/* from `lg` the closed groups stand two by two and an opened one takes the whole width below its row, in the order
+          of the hub (no dense packing: the order on screen is the order of reading); one below the other the closed
+          groups made the page higher than ADR-796 C2 allows */}
+      <div className="grid min-w-0 gap-2 lg:grid-cols-2 lg:items-start" data-testid="platform-fleet.groups">
         {groups.map((entry) => (
           <Group
             key={entry.group}

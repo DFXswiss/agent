@@ -65,7 +65,7 @@ import type { Tone } from '../../calm/tone';
 import { useTableSort } from '../../calm/useTableSort';
 import { BUTTON } from '../members/ActionDialog';
 import { Dialog } from '../members/Dialog';
-import { useRowWindow } from '../members/lists';
+import { PAGE, useRowWindow } from '../members/lists';
 import { WindowMoves } from '../members/WindowMoves';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { knownPersonName, NoName, personName } from '../../names/names';
@@ -483,8 +483,13 @@ interface AuditItem {
   readonly agent: string | null | undefined;
 }
 
-/** The most rows the card table renders (ADR-086 section 1, `useRowWindow`). */
-export { MAX_ROWS } from '../members/lists';
+/** The most rows the card table renders (ADR-086 section 1, `useRowWindow`): two pages. An audit row is a heavy row
+ *  (the action, the result with its ring, the time with its exact-time control, the actor with the agent marker, the
+ *  target with its short ID and copy control, the task link, the device, the workgroup and "Details": about 30
+ *  elements), so the list sets its window from that weight, below the 200 of a plain table (ADR-086 section 1, "Weight,
+ *  not only rows"; 06-web.md: heavy rows fewer): with the window of 200 the volume gate measured 6 718 to 7 133 elements
+ *  on `/o/:org/audit` and the task's tab "Audit", over the page budget of 6 000 (KOR-35). */
+export const MAX_ROWS = 2 * PAGE;
 
 const keyOf = (item: AuditItem): string => String(item.row.seq);
 
@@ -805,7 +810,7 @@ function AuditRows(props: {
   // the local day of the hub clock at this render (`useAuditColumns`)
   const columns = useAuditColumns(org, now, new Date(app.tasks.now()).toDateString());
   const sorted = useTableSort(columns, items, { locale });
-  const window = useRowWindow(sorted.rows);
+  const window = useRowWindow(sorted.rows, MAX_ROWS);
   return (
     <>
       {items.length > 0 && (

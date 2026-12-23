@@ -1,6 +1,6 @@
 // One conversation of direct messages (ADR-1050), a calm page (ADR-796) in the DFX Work design's layout: the landing
 // page `/o/:org/messages/:member` is the card "Conversation with <name>" (the hub's unread count in its head), the
-// composer at its top and below it the newest ten messages, newest first as the design's feed, each with the sender's
+// composer at its top and below it the newest `MESSAGES_SHOWN` messages, newest first as the design's feed, each with the sender's
 // initials beside its bubble, then "Show all {n}"; the whole conversation is the
 // sub-page `/o/:org/messages/:member/all`, newest first, with a search in the texts, the order and "Load more".
 //
@@ -8,9 +8,10 @@
 // while the signed-in person has not read it, its time (a chat shows the clock, the date in front when not today), the
 // message it answers and its text; one that failed a check shows "Message could not be verified", never content. On the
 // landing page a text longer than one short line shows its beginning (`previewOf`) in the line of its sender, and the
-// whole text opens below that line on request (closed by default), so ten long messages keep the page short (ADR-796
-// C2, C6); the full list shows every text whole. While the page is visible, the read position moves to the newest unread
-// message from the other person among the ten shown: the hub marks it and every older message of that person as read
+// whole text opens below that line on request (closed by default), so long messages keep the page short (ADR-796 C2,
+// C6); the preview breaks into lines on a narrow phone instead of widening the page (C12). The full list shows every
+// text whole. While the page is visible, the read position moves to the newest unread
+// message from the other person among those shown: the hub marks it and every older message of that person as read
 // (`until`, ADR-1050), also older ones the page does not show, and counts again. The composer (the shared `TextComposer`) sends to the other person while both are members
 // (Enter sends, Shift+Enter breaks the line, a counter near the limit, "Reply" on a message answers it); a refused send
 // keeps the text, and the same text after a failure whose outcome is unknown sends the same sealed message again.
@@ -27,7 +28,7 @@ import { USER } from '../../../core/log/state';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
-import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Overview, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { type ComposerTexts, TextComposer } from '../../composer/TextComposer';
 import { useI18n } from '../../i18n';
@@ -50,6 +51,11 @@ const length = (text: string): number => [...text].length;
 
 /** The most characters of the preview of a long text on the landing page: it fits the line of its sender and time. */
 export const PREVIEW_CHARS = 48;
+
+/** The newest messages the landing page shows (ADR-796 C2, C3): a message is a card with its sender line, so ten of them
+ *  made the page 1 493 px high on the desktop and 2 711 px on the phone in the volume gate, over its 1 385 and 2 532;
+ *  every message is on the full list one link away ("Show all {n}"). */
+export const MESSAGES_SHOWN = 5;
 
 /** The first `chars` characters of a text, on one line. */
 export function quote(text: string, chars = QUOTE_CHARS): string {
@@ -275,7 +281,7 @@ function Composer(props: {
 
 /**
  * The read position: while the page is visible, the newest unread message from `other` among the `shown` ones (the
- * newest ten of the landing page) is sent once as `until`; the hub marks it and every older message of that person as
+ * newest `MESSAGES_SHOWN` of the landing page) is sent once as `until`; the hub marks it and every older message of that person as
  * read (a read position, not a set of messages), and the hub's figures follow. Without an unread message from `other`
  * among the shown ones the position does not move. A message is sent once; a mark that failed is tried again with the
  * next answer of the hub (a live frame, a reconnect, "Try again") that still names the message unread - never twice
@@ -314,7 +320,7 @@ function perConversation(Page: () => ReactElement) {
   };
 }
 
-/** The card "Conversation with <name>" of the design's two-pane page: the composer on top, the newest ten messages,
+/** The card "Conversation with <name>" of the design's two-pane page: the composer on top, the newest messages,
  *  newest first, and "Show all {n}". The landing page shows it for the newest conversation, a conversation's page for
  *  its person; mounted anew per conversation (its key), so nothing of one reaches another. */
 export function ConversationPane({
@@ -332,8 +338,8 @@ export function ConversationPane({
   const [replyTo, setReplyTo] = useState<DirectMessage | null>(null);
   const { load, reload } = thread;
   const messages = useMemo(() => (load.status === 'ready' ? load.data.messages : []), [load]);
-  // the newest ten, newest first as the hub pages them and as the design's feed shows them
-  const shown = useMemo(() => messages.slice(0, OVERVIEW_LIMIT), [messages]);
+  // the newest `MESSAGES_SHOWN`, newest first as the hub pages them and as the design's feed shows them
+  const shown = useMemo(() => messages.slice(0, MESSAGES_SHOWN), [messages]);
   useMarkRead(org, member, shown, reload);
   const loaded = useMemo(() => byId(messages), [messages]);
   const items = useMemo(
@@ -389,7 +395,12 @@ export function ConversationPane({
         <LoadState load={load} retry={reload} />
         {load.status === 'ready' && (
           // the number of messages of the whole conversation is the hub's (`total`)
-          <Overview total={load.data.total} allTo={`${conversationPath(org, member)}/all`} testId="direct.thread">
+          <Overview
+            total={load.data.total}
+            limit={MESSAGES_SHOWN}
+            allTo={`${conversationPath(org, member)}/all`}
+            testId="direct.thread"
+          >
             {items.length === 0 ? (
               <p className="text-sm text-gray-600" data-testid="direct.conversation.empty">
                 {t('direct.conversation.empty')}
@@ -399,6 +410,7 @@ export function ConversationPane({
                 items={items}
                 getKey={keyOf}
                 Row={MessageRow}
+                limit={MESSAGES_SHOWN}
                 label={t('direct.messages.label')}
                 rowAttributes={rowAttributes}
                 testId="direct.messages"

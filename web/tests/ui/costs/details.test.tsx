@@ -8,6 +8,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { OVERVIEW_ROWS } from '../../../src/ui/screens/costs/CostsScreen';
 import { ADA, ORG, overview, personAnswer } from '../../core/costs/fixtures';
 import { open, paramsOf } from './world';
 
@@ -128,7 +129,7 @@ describe('a period the hub refuses', () => {
 });
 
 describe('the tokens by model', () => {
-  it('shows the first five on the overview and "Show all {n}" (the hub\'s models_count) to the full list', async () => {
+  it('shows the first three on the overview and "Show all {n}" (the hub\'s models_count) to the full list', async () => {
     // the hub counts the models before its cut: n is its count, not the rows it sent
     open(`${COSTS}?period=7d&types=1&models=1`, () => ({
       ...overview(),
@@ -137,11 +138,12 @@ describe('the tokens by model', () => {
       models_truncated: true,
     }));
     const table = await screen.findByTestId('costs.models.table');
-    expect(within(table).getAllByTestId('costs.models.table.row')).toHaveLength(5);
+    expect(within(table).getAllByTestId('costs.models.table.row')).toHaveLength(OVERVIEW_ROWS);
+    expect(OVERVIEW_ROWS).toBe(3);
     const all = screen.getByTestId('costs.models.overview.show-all');
     expect(all).toHaveTextContent('Show all 1,234');
     expect(all).toHaveAttribute('href', `${COSTS}/models?period=7d`);
-    // the overview's first five need no hint of the cut: the full list says it
+    // the overview's first rows need no hint of the cut: the full list says it
     expect(screen.queryByTestId('costs.models.truncated')).toBeNull();
   });
 

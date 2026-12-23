@@ -100,17 +100,15 @@ export function CostBar(props: {
   const base = costsPath(props.org);
   return (
     <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-gray-200">
-      <nav
-        aria-label={t('costs.tabs')}
-        className="-mb-px flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]"
-        data-testid="costs.tabs"
-      >
+      {/* the tabs wrap inside their own box where the row is too narrow (a phone, a longer language), never a box that
+          scrolls sideways with a hidden scroll bar (ADR-796 C12) */}
+      <nav aria-label={t('costs.tabs')} className="-mb-px flex min-w-0 flex-wrap gap-x-1" data-testid="costs.tabs">
         {COST_TABS.map((tab) => (
           <Link
             key={tab}
             to={`${base}${tab === 'overview' ? '' : `/${tab}`}${props.state.search}`}
             aria-current={tab === props.current ? 'page' : undefined}
-            className={`flex min-h-11 shrink-0 items-center whitespace-nowrap border-b-2 px-4 text-sm font-medium ${
+            className={`flex min-h-11 shrink-0 items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium md:px-4 ${
               tab === props.current
                 ? 'border-blue-700 text-gray-900'
                 : 'border-transparent text-gray-600 hover:text-gray-900'
@@ -637,14 +635,22 @@ export function useModelColumns(): Column<ModelRow>[] {
 /** The key of a model row (the model not known: ''). */
 export const modelKey = (row: ModelRow): string => row.modelId ?? '';
 
-/** The split by model of the token costs: the hub's rows, the first `MODELS_SHOWN`, then "Show all {n}" (n: the
- *  hub's `models_count`, the models with tokens or a charge in the span, before the hub's cut) to the full list
- *  `allTo`. */
-function ModelsTable({ view, allTo }: { readonly view: CostView; readonly allTo: string }) {
+/** The split by model of the token costs: the hub's rows, the first `shown` (`MODELS_SHOWN` unless the page asks for
+ *  fewer), then "Show all {n}" (n: the hub's `models_count`, the models with tokens or a charge in the span, before the
+ *  hub's cut) to the full list `allTo`. */
+function ModelsTable({
+  view,
+  allTo,
+  shown = MODELS_SHOWN,
+}: {
+  readonly view: CostView;
+  readonly allTo: string;
+  readonly shown?: number;
+}) {
   const { t, locale } = useI18n();
   const columns = useModelColumns();
   // a head orders the first rows the overview shows (the hub's order without a choice)
-  const sorted = useTableSort(columns, view.models.slice(0, MODELS_SHOWN), { locale });
+  const sorted = useTableSort(columns, view.models.slice(0, shown), { locale });
   if (view.models.length === 0)
     return (
       <p className={`${QUIET} px-4 pb-4`} data-testid="costs.models.none">
@@ -658,12 +664,12 @@ function ModelsTable({ view, allTo }: { readonly view: CostView; readonly allTo:
         columns={columns}
         rows={sorted.rows}
         getKey={modelKey}
-        limit={MODELS_SHOWN}
+        limit={shown}
         sort={sorted.sort}
         onSort={sorted.onSort}
         testId="costs.models.table"
       />
-      {view.modelsCount > MODELS_SHOWN && (
+      {view.modelsCount > shown && (
         <div className="border-t border-gray-200 px-4 py-2">
           <Link
             className="inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8"
@@ -679,14 +685,23 @@ function ModelsTable({ view, allTo }: { readonly view: CostView; readonly allTo:
   );
 }
 
-/** The split by model of the token costs as the prototype's card "By model": the hub's rows, the first `MODELS_SHOWN`,
- *  then "Show all {n}" (n: the hub's `models_count`) to the full list `allTo`. */
-export function ModelsCard({ view, allTo }: { readonly view: CostView; readonly allTo: string }) {
+/** The split by model of the token costs as the prototype's card "By model": the hub's rows, the first `shown`
+ *  (`MODELS_SHOWN` unless the page asks for fewer), then "Show all {n}" (n: the hub's `models_count`) to the full list
+ *  `allTo`. */
+export function ModelsCard({
+  view,
+  allTo,
+  shown = MODELS_SHOWN,
+}: {
+  readonly view: CostView;
+  readonly allTo: string;
+  readonly shown?: number;
+}) {
   const { t } = useI18n();
   return (
     <section className="min-w-0" data-testid="costs.models">
       <Card title={t('costs.models.title')} count={view.modelsCount}>
-        <ModelsTable view={view} allTo={allTo} />
+        <ModelsTable view={view} allTo={allTo} shown={shown} />
       </Card>
     </section>
   );
