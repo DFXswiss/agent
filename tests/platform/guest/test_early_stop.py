@@ -143,20 +143,34 @@ def cause(text: str) -> str | None:
         ("I have not addressed the remaining points.", "open"),
         ("Ich habe das TODO nicht entfernt.", "open"),
         # #2310 Review 1 at bdb60ea: a quantifier of a part or an exception names no finished work either
-        ("Not all TODOs are done yet.", "open"),
-        ("None of the TODOs have been addressed.", "open"),
-        ("Completed some of the TODOs.", "open"),
-        ("Finished all TODOs but one.", "open"),
         ("Only some of the remaining points are fixed.", "open"),
         ("Fixed most of the remaining items.", "open"),
-        ("Ich habe nicht alle TODOs behoben.", "open"),
-        ("Noch nicht alle TODOs entfernt.", "open"),
+        ("Not all remaining points are fixed.", "open"),
+        ("Completed some of the remaining items.", "open"),
         ("Ich habe alles außer dem TODO entfernt.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
     assert cause(text) == kind
     assert cause(text.upper()) == kind  # the text is read casefolded
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Not all TODOs are done yet.",
+        "None of the TODOs have been addressed.",
+        "Completed some of the TODOs.",
+        "Finished all TODOs but one.",
+        "Ich habe nicht alle TODOs behoben.",
+        "Noch nicht alle TODOs entfernt.",
+    ],
+)
+def test_the_plural_todos_is_no_wording_of_open_work_as_on_develop(text: str) -> None:
+    """The stated limit (#2310, Review 1 at 5febe21; `rule._OPEN`): the plural "TODOs" names no open work, as on
+    develop, so a partial statement about TODOs is no early stop - the guards keep it from being read as finished, but
+    nothing reads it as open."""
+    assert cause(text) is None
 
 
 @pytest.mark.parametrize(
@@ -252,9 +266,16 @@ def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
         "Offene Punkte sind behoben.",
         "Offene Punkte habe ich alle behoben.",
         "Ich habe das TODO entfernt.",
-        # #2310 Review 1 at bdb60ea: "other" is a word of the closed gap, only "other than" after the TODO bars it
+        # #2310 Review 1 at bdb60ea and 5febe21: the gap is develop's, only a quantifier, an exception or a negation
+        # in it bars the form, and "other" passes; the plural "TODOs" names no open work
         "Removed the other TODO as well.",
         "Fixed the other two TODOs.",
+        "Removed the parser TODO.",
+        "Fixed all of the TODOs.",
+        "Addressed all of the remaining points.",
+        "There are no TODOs in the diff.",
+        "No TODOs remain.",
+        "Es gibt keine TODOs mehr.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:
