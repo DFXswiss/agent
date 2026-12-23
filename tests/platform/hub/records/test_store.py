@@ -42,7 +42,7 @@ class Scene:
 
 @pytest.fixture
 def scene(writer: psycopg.Connection[Any]) -> Scene:
-    """A listed core repository with an open pull request at `HEAD`, and a task with a session."""
+    """A listed and coordinated core repository with an open pull request at `HEAD`, and a task with a session."""
     return make_scene(writer)
 
 

@@ -210,6 +210,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "question_rule": question_rule.rule(fleet.hub.config.features),
         # ADR-1824: the warm reserve VMs follow the hub's switch `warm_vm_pool`
         "warm_pool": fleet.hub.config.features.enabled(features.WARM_VM_POOL),
+        # ML-06: a platform device may link its work VMs' guests while `guest_hub_link` is on (the test hub's state)
+        "guest_links": True,
         # ADR-1836: the cores of an ordinary work VM, and that this hub takes a work VM's purpose
         "work_max_cpus": work_cap.work_max_cpus(fleet.hub.config.features),
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
