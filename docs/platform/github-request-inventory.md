@@ -901,7 +901,7 @@ This section replaces the order of "Order and dependencies" above for the calend
 What each package needs before its comparison starts in production, and what its switch needs:
 
 - S1c (#2187): merged, released, its switch's activation released; the redelivery of the App's webhook needs no permission, that of the owners' webhooks the permission "Webhooks" of O-3 (runbook section 2.4, step 8).
-  It moves no reader; the ledger's activation beyond the development hub follows it (section 8, S1).
+  It moves no reader; the activation pull request of the ledger's switch `github_delivery_ledger` follows it (section 8, S1).
 - S3a (#2110): its comparison starts with the release of the activation of `github_mirror` (#2247); its seven clean days are those of `gh_compare` for `pull` and `review`.
 - S3b (#2243): merged and released behind `github_mirror`; review threads arrive only through the organization webhooks of the runbook's steps 4 and 6, because the App is not subscribed to `pull_request_review_thread`; each owner mapping is created by its organization's administrator.
   Its seven clean days are those of its own comparison of reviews and issues; it makes rows servable, and no reader moves before S7.
@@ -941,7 +941,7 @@ The chain and the dates:
 
 - The hub packages are released by 2026-12-27, the import ends by 2026-12-28, their comparisons settle by 2026-12-29 and are clean from 2026-12-29 to 2027-01-04.
 - D1 is out by 2026-12-30; the comparisons of S9, S10 and S11 settle by 2026-12-31 and are clean from 2026-12-31 to 2027-01-06, after their inputs of S3 to S6 and P8, which are clean by 2027-01-04.
-- The earliest date of S10 and of S11, each with its switch on in production: 2027-01-07, the release of their activations after the seventh clean day.
+- The earliest date of S10 and of S11: 2027-01-07, the release that carries their activation pull requests after the seventh clean day.
 - S7's switch can follow on 2027-01-05, and S12 not before 2027-01-13, seven clean days of the anchor's comparison after S7.
 - What moves the date: every unexplained difference in S9, S10 or S11 or in an input they need restarts that count, and a later D1 moves it one for one.
   So do slower releases over the holidays, a later owner's step at GitHub (no review thread, `workflow_job`, `create` or `delete` before it), an import that the budget holds back, and P3 or P9b not being live.
