@@ -886,6 +886,30 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the totals of an organization's members, passkeys, agents, sessions and devices, counted from those tables"
             " and replaced only by the job's own steps (orgs.access_totals, ADR-1811); never deleted, not exported",
         ),
+        "task_count": (
+            "3c",
+            "the kept counts per workgroup and key, raised and lowered only by the job tasks.counts; every "
+            "task is in hub.task (20261223094944_task_counts_kept)",
+        ),
+        "task_count_closed": (
+            "3c",
+            "the kept counts of the closed tasks per quarter hour, written only by the job tasks.counts "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_key": (
+            "3c",
+            "the key each task was last counted under, replaced only by the job tasks.counts "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_wg": (
+            "3c",
+            "the state of each workgroup's kept counts, written only by the job tasks.counts "
+            "(20261223094944_task_counts_kept)",
+        ),
+        "task_count_job": (
+            "3c",
+            "the one row of the job tasks.counts: its watermark and failures (20261223094944_task_counts_kept)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"

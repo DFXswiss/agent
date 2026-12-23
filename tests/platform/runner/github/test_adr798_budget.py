@@ -190,11 +190,18 @@ def test_a_repository_answer_is_fresh_only_while_it_grants_push() -> None:
     """Review 2 of ADR-798: after `repo_read_only` a person grants the right; the next pre-check must see it."""
     path = f"/repos/{REPO}"
     assert quota.keeps(f"{path}/pulls/1", b"not even JSON")
-    assert quota.keeps(path, b'{"permissions": {"push": true}}')
-    assert not quota.keeps(path, b'{"permissions": {"push": false}}')
-    assert not quota.keeps(path, b'{"permissions": "push"}')
+    assert quota.keeps(path, b'{"size": 1, "permissions": {"push": true}}')
+    assert not quota.keeps(path, b'{"size": 1, "permissions": {"push": false}}')
+    assert not quota.keeps(path, b'{"size": 1, "permissions": "push"}')
     assert not quota.keeps(path, b"[]")
     assert not quota.keeps(path, b"not JSON")
+    # an empty repository (`size` no int above 0) is never fresh, for an App neither
+    for size in (b"0", b"-1", b'"1"', b"true", b"1.5", b"null"):
+        assert not quota.keeps(path, b'{"size": ' + size + b', "permissions": {"push": true}}')
+        assert not quota.keeps(path, b'{"size": ' + size + b', "permissions": {"push": true}}', app=True)
+    assert not quota.keeps(path, b'{"permissions": {"push": true}}', app=True)
+    assert quota.keeps(path, b'{"size": 1, "permissions": {"push": false}}', app=True)
+    assert not quota.keeps(path, b"[]", app=True)
 
     async def body() -> None:
         sent: list[str] = []
@@ -305,7 +312,7 @@ def fresh_settings(github: GitHub, *, fresh: bool = True) -> GitHubSettings:
     )
 
 
-def test_a_fresh_repository_is_not_asked_again_until_a_write_or_its_window_ends(github: GitHub) -> None:
+def test_a_fresh_repository_is_not_asked_again_until_its_window_ends(github: GitHub) -> None:
     async def body() -> None:
         settings = fresh_settings(github)
         for _ in range(3):
@@ -317,10 +324,187 @@ def test_a_fresh_repository_is_not_asked_again_until_a_write_or_its_window_ends(
             await client.request("GET", f"/repos/{REPO}")
             await client.request("GET", f"/repos/{REPO}")  # the `304` made it fresh again
             await client.request("PATCH", f"/repos/{REPO}/issues/1", body={"title": "Feature"})
-            await client.request("GET", f"/repos/{REPO}")  # the write ended the fresh answer
-        assert github.paths()[1:] == [f"GET /repos/{REPO}", f"PATCH /repos/{REPO}/issues/1", f"GET /repos/{REPO}"]
+            await client.request("GET", f"/repos/{REPO}")  # a write of content leaves it fresh
+        assert github.paths()[1:] == [f"GET /repos/{REPO}", f"PATCH /repos/{REPO}/issues/1"]
         outcomes = {key[2]: value for key, value in settings.meter.calls.items() if key[1] == "GET /repos/{r}"}
-        assert outcomes == {"counted": 1, "fresh": 3, "not_modified": 2}
+        assert outcomes == {"counted": 1, "fresh": 4, "not_modified": 1}
+
+    run(body)
+
+
+def counting_settings(sent: list[str], *, push: bool = True, size: object = 1) -> GitHubSettings:
+    """A daemon's settings against a GitHub whose repository answer changes with every request (`ETag`, as after
+    every push), grants `push` and has the `size` as named (0: an empty repository); every request sent is in `sent`."""
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(f"{request.method} {request.url.path}")
+        if request.method != "GET":
+            return httpx.Response(201, json={})
+        answer = {"full_name": REPO, "default_branch": "main", "size": size, "permissions": {"push": push}}
+        return httpx.Response(200, json=answer, headers={"etag": f'"{len(sent)}"'})
+
+    return writing_settings(handle)
+
+
+CONTENT: tuple[tuple[str, str, dict[str, object]], ...] = (
+    ("POST", f"/repos/{REPO}/git/blobs", {}),
+    ("POST", f"/repos/{REPO}/git/trees", {}),
+    ("POST", f"/repos/{REPO}/git/commits", {}),
+    ("PATCH", f"/repos/{REPO}/git/refs/heads/feature", {}),
+    ("POST", f"/repos/{REPO}/pulls", {"title": "t", "head": "feature", "base": "main", "draft": True}),
+    ("PATCH", f"/repos/{REPO}/pulls/1", {"title": "t"}),
+    ("POST", f"/repos/{REPO}/issues/1/comments", {"body": "Fine."}),
+    ("POST", f"/repos/{REPO}/merge-upstream", {"branch": "main"}),
+    ("POST", f"/repos/{REPO}/statuses/{SHA}", {"state": "success"}),
+    ("POST", f"/repos/{REPO}/check-runs", {}),
+    ("POST", f"/repos/{REPO}/actions/workflows/ci.yml/dispatches", {"ref": "feature"}),
+    ("POST", f"/repos/{REPO}/actions/runs/1/rerun", {}),
+)
+"""The writes of content a task sends (`quota.CONTENT_WRITES`): none changes a field of the repository's answer."""
+
+
+def test_a_push_and_a_write_of_content_leave_the_repository_answer_fresh() -> None:
+    """Measured on 2026-12-23: 1 672 counted `GET /repos/{r}` in three hours, each after a push or a write of the
+    daemon ended the fresh answer. Its readers take only what neither changes (`quota` module docstring, "Fresh
+    answers"): the answer stays fresh within its window, no request is sent. Red on the old state: every push and every
+    write asked GitHub again."""
+
+    async def body() -> None:
+        sent: list[str] = []
+        settings = counting_settings(sent)
+        repo = quota.repo_of(f"/repos/{REPO}")
+        assert repo is not None
+        async with settings.client(TOKEN, "a") as client:
+            await client.request("GET", f"/repos/{REPO}")
+            settings.cache.touch(repo)  # a push to any branch (`events.apply`)
+            for method, path, written in CONTENT:
+                await client.request(method, path, body=written)
+            assert (await client.request("GET", f"/repos/{REPO}")).data["default_branch"] == "main"
+        assert sent == [f"GET /repos/{REPO}", *(f"{method} {path}" for method, path, _written in CONTENT)]
+        assert settings.meter.calls[("other", "GET /repos/{r}", "fresh")] == 1
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        ("PATCH", f"/repos/{REPO}"),  # settings, name, visibility, default branch
+        ("DELETE", f"/repos/{REPO}"),
+        ("POST", f"/repos/{REPO}/forks"),  # a fork the task creates
+        ("POST", f"/repos/{REPO}/transfer"),
+        ("PUT", f"/repos/{REPO}/collaborators/someone"),
+        ("POST", f"/repos/{REPO}/branches/main/rename"),  # the default branch's name
+        ("PUT", f"/repos/{REPO}/topics"),
+    ],
+)
+def test_a_write_that_may_change_the_repository_answer_still_ends_it(write: tuple[str, str]) -> None:
+    async def body() -> None:
+        sent: list[str] = []
+        settings = counting_settings(sent)
+        async with settings.client(TOKEN, "a") as client:
+            await client.request("GET", f"/repos/{REPO}")
+            await client.request(*write, body={})
+            await client.request("GET", f"/repos/{REPO}")
+        assert sent == [f"GET /repos/{REPO}", f"{write[0]} {write[1]}", f"GET /repos/{REPO}"]
+
+    run(body)
+
+
+def test_an_event_about_the_settings_ends_the_repository_answer_and_the_checks_end_as_before() -> None:
+    """An event about the repository's settings (`events.SETTINGS_EVENTS`) ends its answer; the answers about the
+    checks of a commit end exactly as before - with a push and with every write of this daemon to the repository."""
+
+    async def body() -> None:
+        sent: list[str] = []
+        settings = counting_settings(sent)
+        repo = quota.repo_of(f"/repos/{REPO}")
+        assert repo is not None
+        checks = f"/repos/{REPO}/commits/{SHA}/check-runs"
+        async with settings.client(TOKEN, "a") as client:
+            await client.request("GET", f"/repos/{REPO}")
+            settings.cache.touch(repo, quota.REPO_SCOPE)
+            await client.request("GET", f"/repos/{REPO}")
+            await client.request("GET", checks)
+            await client.request("GET", checks)  # fresh
+            settings.cache.touch(repo)  # a push ends the checks' answers, as before
+            await client.request("GET", checks)
+            await client.request("POST", f"/repos/{REPO}/issues/1/comments", body={})  # so does a write of content
+            await client.request("GET", checks)
+        assert [line for line in sent if line.startswith("GET")] == [
+            f"GET /repos/{REPO}",
+            f"GET /repos/{REPO}",
+            f"GET {checks}",
+            f"GET {checks}",
+            f"GET {checks}",
+        ]
+
+    run(body)
+
+
+def test_a_personal_tokens_answer_without_push_is_never_fresh_and_with_it_outlives_a_push() -> None:
+    """A personal token (or an account's token: the cache key is the token's digest, `quota.keeps` without `app`)
+    keeps the repository answer fresh only while it grants `push` - a right granted after `repo_read_only` is seen at
+    once -, and then a push leaves it fresh like any other answer; an App's installation answer is kept regardless."""
+
+    async def body() -> None:
+        for push, asked in ((False, 3), (True, 1)):
+            sent: list[str] = []
+            settings = counting_settings(sent, push=push)
+            repo = quota.repo_of(f"/repos/{REPO}")
+            assert repo is not None
+            async with settings.client(TOKEN, "a") as client:
+                await client.request("GET", f"/repos/{REPO}")
+                await client.request("GET", f"/repos/{REPO}")
+                settings.cache.touch(repo)  # a push
+                await client.request("GET", f"/repos/{REPO}")
+            assert len(sent) == asked
+
+    run(body)
+
+
+def test_which_writes_are_writes_of_content() -> None:
+    for _method, path, _written in CONTENT:
+        assert quota.content_write(path)
+    assert quota.content_write(f"/repos/{REPO}/contents/README.md?ref=main")
+    assert not quota.content_write(f"/repos/{REPO}")
+    assert not quota.content_write(f"/repos/{REPO}/forks")
+    assert not quota.content_write(f"/repos/{REPO}/collaborators/someone")
+    assert not quota.content_write("/graphql")
+    assert not quota.content_write("/user/repos")
+    cache = quota.ResponseCache()
+    cache.written("/repos/o/r", "/repos/o/r/pulls/1")
+    assert (cache.generation("/repos/o/r"), cache.generation("/repos/o/r", quota.REPO_SCOPE)) == (1, 0)
+    cache.written("/repos/o/r", "/repos/o/r/forks")
+    assert (cache.generation("/repos/o/r"), cache.generation("/repos/o/r", quota.REPO_SCOPE)) == (2, 1)
+    cache.written("/repos/o/r")  # a write without its path: ends both
+    assert (cache.generation("/repos/o/r"), cache.generation("/repos/o/r", quota.REPO_SCOPE)) == (3, 2)
+
+
+@pytest.mark.parametrize("company_app", [None, "octo-agent"])
+def test_the_answer_of_an_empty_repository_is_asked_again_after_a_push_and_a_branch(company_app: str | None) -> None:
+    """Review 1: in an empty repository GitHub makes the first branch pushed its default branch - by the task's own
+    `POST .../git/refs` or by a person's push -, and the pre-check of `github.push` under the merge rules refuses a
+    push onto `default_branch` (`merge.guarded_push`). A kept answer with the old name would let such a push pass, so
+    the answer of an empty repository (`size` 0) is never fresh, for an App neither; with `size` 1 it stays fresh."""
+
+    async def body() -> None:
+        for size, asked in ((0, 4), (1, 1)):
+            sent: list[str] = []
+            settings = counting_settings(sent, size=size)
+            repo = quota.repo_of(f"/repos/{REPO}")
+            assert repo is not None
+            async with settings.client(TOKEN, "a") as client:
+                client.company_app = company_app
+                await client.request("GET", f"/repos/{REPO}")
+                settings.cache.touch(repo)  # a person's first push
+                await client.request("GET", f"/repos/{REPO}")
+                ref = {"ref": "refs/heads/main", "sha": SHA}
+                await client.request("POST", f"/repos/{REPO}/git/refs", body=ref)  # the task's own first branch
+                await client.request("GET", f"/repos/{REPO}")
+                await client.request("GET", f"/repos/{REPO}")
+            assert [line for line in sent if line.startswith("GET")] == [f"GET /repos/{REPO}"] * asked
+            assert f"POST /repos/{REPO}/git/refs" in sent
 
     run(body)
 

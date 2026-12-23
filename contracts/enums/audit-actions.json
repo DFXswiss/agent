@@ -954,6 +954,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks.counts.status",
+      "group": "read"
+    },
+    {
       "action": "read.org.audit",
       "group": "read"
     },

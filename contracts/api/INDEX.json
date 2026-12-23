@@ -4544,6 +4544,25 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/tasks/counts/status",
+      "name": "orgs-tasks-counts-status",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-tasks-counts-status.request.json",
+      "response": "api/orgs-tasks-counts-status.response.json",
+      "read_resource": "org.tasks.counts.status",
+      "streaming": false,
+      "owner": "KEPT-COUNTS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/attention/summary",
       "name": "me-attention-summary",
       "section": "4.6",

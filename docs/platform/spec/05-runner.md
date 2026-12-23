@@ -5205,6 +5205,7 @@ of the kept answers is the token's digest, for a GitHub App's installation token
 repository and the permission set every token of that key shares (ADR-809 section 1) - for the reads of every
 operation type the one permission set of the read token, so they share one key per installation and repository
 (ADR-1052 section 1).
+Since 2026-12-23 (#2272) a write of content (`quota.CONTENT_WRITES`) leaves the repository's own answer kept, every other write of the daemon to the repository still ends it, and the answer of an empty repository (`size` no int above 0) is never answered from the kept answer, a GitHub App's neither.
 The conflict watch's rounds (`github_pr_watch`) read their pull requests and the tips of their branches with one GraphQL query
 per repository and key on the `graphql` budget, REST for whatever it cannot answer (`github.pullbatch`, ADR-809
 section 3).
@@ -5212,7 +5213,7 @@ GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) add
 daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute, opens each
 event's routed fields with the platform key of its `epoch` it holds (`04-crypto.md` §4.15; an event that does not open
 here changes nothing and is logged `open_failed`, the slow fallback covers it); each event ends
-exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
+exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository but its own answer) and wakes the
 waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
 (three minutes after its last answer, and only while the device holds the key of the epoch the answer names and every
 event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
