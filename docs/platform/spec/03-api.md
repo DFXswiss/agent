@@ -4615,6 +4615,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     `on_head` is true only when `head_sha` is the `head_sha` of the same answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; `assessed_at` gives the time of the assessment.
     `covers` is always `pull_request_rules`: the decision covers the pull request's own rules and the hub-wide gates.
     A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it.
+  - `reviews` holds the review comments only (rows of `hub.core_review` with a comment ID); a row whose source is a review record (pull request records) is served as a record, never in `reviews`.
   - While the switch `pull_records` is on (docs/platform/pull-request-records.md, "The Agent API") the answer adds
     `counts:{open_blockers, todos_left, contained_open_todos, agreement:{agreed, differed}}` and `head_records`: the
     review record of each run and the newest record of every other kind at the head (`pull_record`,

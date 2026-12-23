@@ -182,6 +182,34 @@ def test_a_page_boundary_inside_one_millisecond_skips_no_record(
     assert pages(desk, path) == [[str(item.id)] for item in reversed(written)]
 
 
+REVIEW_ROW = (
+    "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, record_id, run, head_sha, result, defects,"
+    " author, at, read_at) VALUES (%(id)s, %(org)s, %(repo)s, 1, %(comment)s, %(record)s, %(run)s, %(head)s,"
+    " 'defects', 1, %(author)s, %(at)s, %(at)s)"
+)
+
+
+def test_the_reviews_of_the_pull_request_are_its_comments_only(desk: Desk, seed: Seed) -> None:
+    """`reviews` serves the review comments only (rows with a comment ID): a row whose source is a review record is
+    no comment; the record itself is served as a record (`head_records`)."""
+    _comments_only(desk, seed)
+
+
+@records_off
+def test_with_the_switch_off_the_reviews_are_the_comments_only_too(desk: Desk, seed: Seed) -> None:
+    _comments_only(desk, seed)
+
+
+def _comments_only(desk: Desk, seed: Seed) -> None:
+    world = World(desk, seed)
+    record = world.review(1, Finding("hint"), seconds=1)
+    row = {"org": world.org, "repo": world.repo, "run": 1, "head": SHA_A, "at": seed.now}
+    seed.run(REVIEW_ROW, {**row, "id": uuid7(), "comment": 71, "record": None, "author": "reviewer"})
+    seed.run(REVIEW_ROW, {**row, "id": uuid7(), "comment": None, "record": record.id, "author": "record"})
+    answer = get(desk, pull_path(desk))
+    assert [(item["comment_id"], item["author"]) for item in answer["reviews"]] == [(71, "reviewer")]
+
+
 def test_the_records_are_those_of_the_head_the_answer_names(
     desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
