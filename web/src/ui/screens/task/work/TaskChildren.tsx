@@ -160,9 +160,11 @@ function HeldLine({
   readonly children: ReactNode;
 }) {
   useLayoutEffect(() => {
+    // both are mounted: the line now, the section with the page, before the follow's first answer shows a line
     const node = line.current!;
+    const stays = keep.current;
     return () => {
-      if (node.contains(document.activeElement)) setTimeout(() => focusBack(keep.current));
+      if (node.contains(document.activeElement)) setTimeout(() => focusBack(stays));
     };
   }, [line, keep]);
   return (
