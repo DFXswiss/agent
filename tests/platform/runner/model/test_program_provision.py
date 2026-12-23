@@ -178,16 +178,17 @@ def test_the_direct_path_has_no_device_setting(tmp_path: Path) -> None:
             config.load_config(changed, platform="darwin", require=frozenset())
 
 
-def test_the_anthropic_access_kinds_stay_the_first_programs() -> None:
-    claude = provision.CLAUDE
-    assert access.anthropic("api_key", claude)
-    assert access.anthropic("subscription", claude)
-    assert access.anthropic("operator", claude)
-    assert not access.anthropic("platform", claude)
-    # the second program's kinds have the same names but are not Anthropic's; an unknown family fails closed
-    for family in (provision.OPENAI, None, "google"):
-        assert not access.anthropic("api_key", family)
-        assert not access.anthropic("subscription", family)
+def test_the_first_and_the_second_programs_access_kinds_are_permitted_alike() -> None:
+    """ADR-775 section 3 as amended on 2026-12-23: the second program's own kinds are permitted like the first's; DFX
+    access and every other or unknown family fail closed."""
+    for family in (provision.CLAUDE, provision.OPENAI):
+        assert access.logs_permitted("api_key", family)
+        assert access.logs_permitted("subscription", family)
+        assert access.logs_permitted("operator", family)
+        assert not access.logs_permitted("platform", family)
+    for other in (None, "google", "openrouter", "unknown"):
+        assert not access.logs_permitted("api_key", other)
+        assert not access.logs_permitted("subscription", other)
 
 
 # --- `model.ordered`: the direct path of the second program -----------------------------------------------------
@@ -200,7 +201,7 @@ class Env:
         self.context: Any = None  # no daemon: `_resolved` keeps nothing (tested below on its own)
         self.catalog = load_catalog(None)
         self.device_kind = "org"
-        self.desired = None
+        self.desired: Any = None
         self.opened = opened
         self.asked: list[str] = []
         self.outside: list[str] = []
@@ -232,6 +233,47 @@ def provide(monkeypatch: pytest.MonkeyPatch) -> Any:
     return run
 
 
+@pytest.mark.parametrize("kind", ["api_key", "subscription"])
+@pytest.mark.parametrize("read", [False, True], ids=["no-logs", "logs-read"])
+def test_a_family_outside_the_permitted_list_is_checked_on_the_direct_path(
+    monkeypatch: pytest.MonkeyPatch, kind: str, *, read: bool
+) -> None:
+    """`ordered._program_own` with a closed list that does not name the session's family (here: without `openai`):
+    a start makes the real check of production logs (`ordered.outside`, ADR-775 section 3) - with the hub's mark of a
+    read the order is refused `logs_read` and nothing is opened; without it (and with no `outside_claims`) the start
+    provisions the family's own record as before."""
+
+    async def opened(_env: Any, _owner: str, credential: str) -> access.Opened | str:
+        env.asked.append(credential)
+        return env.opened
+
+    async def relayed(_env: Any, _desired: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(provision, "LOG_PROVIDERS", frozenset({provision.CLAUDE}))
+    monkeypatch.setattr(provision, "LOG_PROGRAMS", frozenset({provision.FIRST_PROGRAM}))
+    monkeypatch.setattr(access, "owner_opened", opened)
+    monkeypatch.setattr(ordered, "_relayed", relayed)
+    env = Env(access.Opened(TOKEN, 7, ACCOUNT))
+    wanted = desired()
+    entry = {"session_id": wanted.session_id, "task_id": wanted.task_id, "logs_read": True}
+    env.desired = {"sessions": [entry] if read else []}
+    if read:
+        with pytest.raises(ordered.Refused) as refused:
+            asyncio.run(ordered.provide(env, wanted, order(kind)))
+        assert refused.value.reason == orders.LOGS_READ
+        assert env.asked == []
+    else:
+        found = asyncio.run(ordered.provide(env, wanted, order(kind)))
+        assert found.label == kind
+        assert env.asked == [f"openai_{kind}"]
+    # the permitted list makes no check at all: the same start provisions whatever the mark
+    monkeypatch.undo()
+    monkeypatch.setattr(access, "owner_opened", opened)
+    monkeypatch.setattr(ordered, "_relayed", relayed)
+    assert asyncio.run(ordered.provide(env, wanted, order(kind))).label == kind
+
+
 @pytest.mark.parametrize(
     ("kind", "credential"), [("api_key", "openai_api_key"), ("subscription", "openai_subscription")]
 )
@@ -239,7 +281,7 @@ def test_the_program_runs_on_the_owners_record_of_its_family(provide: Any, kind:
     env = Env(access.Opened(TOKEN, 7, ACCOUNT))
     found = provide(env, desired(), order(kind))
     assert env.asked == [credential]  # the record of the program's family, never the first program's
-    assert env.outside == [desired().session_id]  # not Anthropic's models: the check of production logs runs
+    assert env.outside == []  # a permitted provider family: no check of production logs (ADR-775 section 3)
     assert found.stamp == access.Stamp(access=kind, owner_id=OWNER, version=7)
     assert found.label == kind
     assert found.key is None
@@ -257,18 +299,19 @@ def test_the_program_runs_on_the_owners_record_of_its_family(provide: Any, kind:
 @pytest.mark.parametrize(
     ("program", "kind", "checked"),
     [
-        ("codex-app-server", "api_key", True),  # the second program's own key: not Anthropic's
-        ("codex-app-server", "subscription", True),
-        ("antigravity-cli", "api_key", True),  # an unknown family fails closed
-        (None, "api_key", False),  # the first program's own access is Anthropic's
+        ("codex-app-server", "api_key", False),  # the second program's own key: a permitted family
+        ("codex-app-server", "subscription", False),
+        ("antigravity-cli", "api_key", True),  # a family outside the list (no direct path) fails closed
+        (None, "api_key", False),  # the first program's own access is permitted
         (None, "subscription", False),
     ],
 )
-def test_a_start_in_the_relay_form_checks_production_logs_outside_anthropic(
+def test_a_start_in_the_relay_form_checks_production_logs_outside_the_permitted_families(
     monkeypatch: pytest.MonkeyPatch, program: str | None, kind: str, checked: bool
 ) -> None:
-    """Parity with the direct path: the relay form of an own access of the second program's family makes the check of
-    production logs at a start (ADR-775 section 3), as DFX access does; the first program's own access does not."""
+    """Parity with the direct path: the relay form of an own access of a family outside the permitted provider families
+    makes the check of production logs at a start (ADR-775 section 3), as DFX access does; the own access of the first
+    and of the second program does not (ADR-775 section 3)."""
     seen: list[str] = []
 
     async def outside(_env: Any, found: Desired) -> None:
@@ -376,7 +419,7 @@ def test_the_direct_path_opens_the_organizations_subscription_with_its_key(
     found = provide(env, desired(), given)
     assert org_cache["asked"] == [(desired().org_id, "openai_subscription")]
     assert env.asked == []  # the owner's own record is not opened
-    assert env.outside == [desired().session_id]  # not Anthropic's models: the check of production logs runs
+    assert env.outside == []  # a permitted provider family: no check of production logs (ADR-775 section 3)
     assert found.stamp == access.Stamp(access="subscription", owner_id=desired().org_id, version=5)
     assert (found.label, found.key) == ("subscription", None)
     assert found.credential["wire"] == "openai-responses"
@@ -482,7 +525,7 @@ def test_a_further_programs_decision_for_the_first_program_is_refused(provide: A
 def test_a_provisioning_keeps_the_program_of_the_session(
     monkeypatch: pytest.MonkeyPatch, program: str | None, kept: str
 ) -> None:
-    """The Anthropic-only rule of production logs reads the program the session was provisioned for
+    """The rule of production logs reads the program the session was provisioned for
     (`runner.session.agent_program`, `loki.reads.task_outside`): `_resolved` hands it to `access.remember`."""
     from agent_runner.model import operator  # noqa: PLC0415
 
