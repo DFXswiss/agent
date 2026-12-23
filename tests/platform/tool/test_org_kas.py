@@ -773,10 +773,12 @@ def _mixed(hub: Hub) -> tuple[Person, Person]:
     epoch 1 (her own wraps), not epoch 2 (carol's wraps count for nobody now), while every record lies under epoch 2."""
     alice, carol = person(hub, "alice"), person(hub, "carol")
     store(alice)
+    seat = _org_subscription(hub, alice, "seat@example.com")  # sealed again by carol's rotation, like the login
     orgsubs.org_rotate(cast(Any, carol), SimpleNamespace(org=hub.org), cast(Any, None))
     hub.demote("carol")
     assert set(alice.org_cred_keys(hub.org)) == {1}
     assert (hub.epoch, hub.org_record is not None and hub.org_record["header"]["epoch"]) == (2, 2)
+    assert (hub.subs[seat]["header"]["epoch"], hub.subs[seat]["header"]["author"]) == (2, carol.actor)
     return alice, carol
 
 
@@ -815,9 +817,44 @@ def test_a_remaining_admin_without_the_current_epoch_gets_org_key_missing_everyw
     assert alice.user_id in hub.own
     assert hub.org_record is None
     # an organization without any record: the rotation learns the current epoch from the hub's refusal
+    hub.subs.clear()
     assert _reason(lambda: orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None))) == "org_key_missing"
     assert hub.epoch == 2
     assert "subscriptions org-rotate" in str(error["next"])
+
+
+def test_switched_off_only_the_key_case_of_the_subscription_commands_answers_otherwise(hub: Hub) -> None:
+    """The one change of existing answers whatever `org_kas` says (`agent_platform.orgsubs`, module docstring): with the
+    switch off, in the mixed case, `subscriptions org` names the subscription sealed again by the admin who left
+    `org_key_missing` (before: `author_not_writer`), and `org-rotate` answers `org_key_missing`; a subscription of a
+    foreign author stays `author_not_writer`, the KAS commands answer `org_kas_off` and `set-kas` stores the user's own
+    record, as before."""
+    alice, carol = _mixed(hub)
+    hub.features["org_kas"] = False
+    bob = person(hub, "bob", role="member")
+    foreign = _org_subscription(hub, bob, "foreign@example.com", epoch=2)
+    # a record that names the admin who left as its author but is signed by somebody else
+    forged = uuid7()
+    fields = new_header(id=forged, owner=hub.org, kind=SUB, version=1, epoch=2, author=carol.actor, ts=TS)
+    plain = body_json({"email": "forged@example.com", "kind": "oauth_login", "name": "forged"})
+    hub.subs[forged] = seal_credential(hub.keys[2][0], fields, plain, bob.signer.sig)
+    listed = orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    codes = {row["id"]: row.get("unverifiable") for row in listed["subscriptions"]}
+    assert (codes.pop(foreign), codes.pop(forged)) == ("author_not_writer", "author_not_writer")
+    assert list(codes.values()) == ["org_key_missing"]
+    # the same record as any other record of the organization the rotation opens (its program and GitHub records)
+    [seat] = codes
+    readers = cred_readers([hub.log.state], hub.org, frozenset())
+    with pytest.raises(subscriptions.Unverifiable) as missing:
+        orgsubs.opened_org_record(hub.log, readers, alice.org_cred_keys(hub.org), hub.subs[seat])
+    assert missing.value.code == "org_key_missing"
+    hub.subs.pop(foreign)
+    hub.subs.pop(forged)
+    rotate = SimpleNamespace(org=hub.org)
+    assert _reason(lambda: orgsubs.org_rotate(cast(Any, alice), rotate, cast(Any, None))) == "org_key_missing"
+    assert _reason(lambda: orgkas.show(cast(Any, alice), _args())) == "org_kas_off"
+    assert store(alice)["kind"] == "kas"
+    assert alice.user_id in hub.own
 
 
 def test_a_newer_epoch_from_an_admin_who_stays_is_a_concurrent_change_not_a_missing_key(hub: Hub) -> None:

@@ -390,6 +390,14 @@ def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | N
     return key
 
 
+def _left_above(account: Account, org: str, header: dict[str, Any], record: Any, keys: dict[int, bytes]) -> bool:
+    """An organization's record whose author left (no reader now) under an epoch above every one in `keys`: the key
+    case of `agent_platform.orgsubs` (`orgsubs.above_held`), not a foreign author."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs imports this module
+
+    return orgsubs.above_held(account.org_log(org), org, header.get("author"), record, keys)
+
+
 def open_own(
     account: Account,
     record_id: str,
@@ -402,7 +410,8 @@ def open_own(
     """The checked header and body of an own subscription record (module docstring), or with `org` of one of that
     organization (ADR-1892); `Unverifiable` otherwise. Only the re-seal after a rotation (`resign_replaced`) passes
     `resigner`. A record of an organization under an epoch above every one in `keys` is `org_key_missing`
-    (`agent_platform.orgsubs`, module docstring); every other epoch the caller lacks is `epoch_stale`."""
+    (`agent_platform.orgsubs`, module docstring), also when its author left (`_left_above`); every other epoch the
+    caller lacks is `epoch_stale`, every other author `author_not_writer`."""
     owner = account.user_id if org is None else org
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
@@ -412,7 +421,12 @@ def open_own(
         or (header.get("id"), header.get("owner"), header.get("kind")) != (record_id, owner, KIND)
     ):
         raise Unverifiable("header_invalid")
-    key = _author_key(account, header, resigner, org)
+    try:
+        key = _author_key(account, header, resigner, org)
+    except Unverifiable as error:
+        if org is not None and error.code == "author_not_writer" and _left_above(account, org, header, record, keys):
+            raise Unverifiable(KEY_MISSING) from None
+        raise
     try:
         checked = verify_credential(record, key)
         epoch = int(str(checked["epoch"]))

@@ -45,9 +45,17 @@ epoch the caller holds, the caller's wraps are read once more (an epoch an admin
 caller then, which is a real concurrent change and keeps its answer), and if it is still above, the answer is
 `hub_refused` `org_key_missing`: in `org-rotate` before anything is sent, in `credentials show-kas`, `reveal-kas`,
 `set-kas`, `move-kas` and `subscriptions mailbox --from-kas` (`agent_platform.orgkas`). The same holds when the caller
-holds no epoch at all. Every other command that opens an organization's subscription (`subscriptions org`, and the
-commands that take one by `--id`) names such a record `org_key_missing` instead of `epoch_stale`, without the second
-read; `subscriptions transfer` keeps the hub's `epoch_stale` for an item written under an epoch the caller lacks.
+holds no epoch at all. A record counts so also when its author left and is no reader now, checked with the key the
+author had (`above_held`): the admin who made the epoch sealed every record again under it.
+
+The one change of the answers of existing commands, whatever the switch `org_kas` says (everything else is as before):
+in that key case `subscriptions org-rotate` answers `hub_refused` `org_key_missing` instead of `epoch_stale` or
+`author_not_writer` (a record it opens) or `version_conflict` (the hub's current epoch), and an organization's
+subscription is named `org_key_missing` instead of `epoch_stale` or `author_not_writer`, without the second read, by
+`subscriptions org` (the row's `unverifiable`), by `subscriptions login`, `mailbox`, `rename`, `note`, `logout` and
+`use` with `--id` of such a subscription (`hub_refused`) and by `subscriptions transfer --back` (the item's `failed`
+reason). `subscriptions transfer` to the organization keeps the hub's `epoch_stale` for an item written under an
+epoch the caller lacks.
 """
 
 from __future__ import annotations
@@ -538,6 +546,20 @@ def former_reader_key(log: Any, org: str, author: object, skip: frozenset[str] =
     return None
 
 
+def above_held(log: Any, org: str, author: object, record: Any, keys: dict[int, bytes]) -> bool:
+    """Whether `record` was written by an author who left the organization (`former_reader_key`: an admin or admin's
+    agent of an earlier state) under an epoch above every one in `keys`, checked with that author's key: the key case of
+    the module docstring, since the admin who made an epoch sealed every record again under it, not a foreign author."""
+    sig = former_reader_key(log, org, author)
+    if sig is None:
+        return False
+    try:
+        checked = verify_credential(record, b64u_decode(sig, 32))
+    except CryptoError:
+        return False
+    return int(str(checked["epoch"])) > max(keys, default=0)
+
+
 def opened_org_record(
     log: Any,
     readers: frozenset[str],
@@ -553,7 +575,8 @@ def opened_org_record(
     the newest epoch the caller holds (`max(keys)`, else `author_not_writer`): so the remaining admins read and rotate
     the KAS login when its author left, and nothing a former admin signs under an older epoch opens. With `former` no
     device is an author at all, also not a current reader: no device writes the `kas` record (ADR-418 as amended).
-    A record under an epoch above every one in `keys` is `org_key_missing` (module docstring)."""
+    A record under an epoch above every one in `keys` is `org_key_missing` (module docstring), also one whose author
+    left and is no reader now (`above_held`)."""
     header = record.get("header") if isinstance(record, dict) else None
     author = header.get("author") if isinstance(header, dict) else None
     member = log.state.principals.get(author) if isinstance(author, str) else None
@@ -565,6 +588,8 @@ def opened_org_record(
         sig = former_reader_key(log, former[0], author, former[1])
         newest_only = True
     if sig is None:
+        if above_held(log, former[0] if former is not None else log.state.org, author, record, keys):
+            raise subscriptions.Unverifiable(KEY_MISSING)
         raise subscriptions.Unverifiable("author_not_writer")
     try:
         checked = verify_credential(record, b64u_decode(sig, 32))

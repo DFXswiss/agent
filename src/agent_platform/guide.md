@@ -2616,6 +2616,11 @@ and `failed` `store_failed` (`hub_refused`: `owner_changed` or `mailbox_present`
 came first.
 On a hub without `org_kas` the KAS login is your user's own as before (`credentials set-kas`, `credentials list`
 shows the login only).
+One answer changed whatever the hub's switch says: when an epoch of an organization's key lies above every epoch your
+user holds, `subscriptions org-rotate` answers `org_key_missing` (before: `epoch_stale`, `author_not_writer` or
+`version_conflict`), and `subscriptions org`, `login`, `mailbox`, `rename`, `note`, `logout` and `use` with `--id` and
+`transfer --back` name such a subscription `org_key_missing` (before: `epoch_stale` or `author_not_writer`); every
+other answer is as before.
 The command lists the provider's mail accounts
 and matches every subscription without an own mailbox by its address, exactly and ignoring case; one that matches no
 mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox

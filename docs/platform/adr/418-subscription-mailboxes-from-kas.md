@@ -134,6 +134,8 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
 The owner decided on 2026-12-23: an active admin of an organization has access to everything of that organization, the KAS login of the mail provider included, without a grant per person; the KAS login is a login of the company, not of a person, so an organization is the only owner of a `kas` record.
 This answers the open question of ADR-1892 with yes.
 Everything below is behind the switch `org_kas` (`src/agent_hub/features.json`, contracts change ORG-KAS); while it is off, sections 1 and 2 hold as written.
+One exception holds whatever the switch says ("The key the remaining admins need" below): when an epoch of the organization's key lies above every epoch the admin holds, `subscriptions org-rotate` answers `org_key_missing` instead of `epoch_stale`, `author_not_writer` or `version_conflict`.
+In that case `subscriptions org`, `subscriptions login`, `mailbox`, `rename`, `note`, `logout` and `use` with `--id` and `subscriptions transfer --back` name such a subscription `org_key_missing` instead of `epoch_stale` or `author_not_writer` (`agent_platform.orgsubs`); every other answer is as before, and the web's views of the organization's subscriptions are unchanged.
 No new ADR is needed: the decision changes the owner of the record of this ADR within the key and rights model of ADR-1892, as ADR-1882 amended ADR-1892 for the second program's subscription.
 
 ### The record
