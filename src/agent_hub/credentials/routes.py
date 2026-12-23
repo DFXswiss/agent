@@ -575,7 +575,7 @@ async def reveal_org_kas(context: Context, principal: CurrentPrincipal, org: str
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         if not person:
             raise HubError("forbidden", detail={"reason": "human_only"})
-        orgkas.reveal(connection, org=found, user=user, actor=shown_to, version=body.version, now=now)
+        orgkas.reveal(connection, org=found, actor=shown_to, version=body.version, now=now)
 
     await _in_transaction(context, work)
     return {}

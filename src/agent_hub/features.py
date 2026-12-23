@@ -426,11 +426,9 @@ routes do not exist and a user stores a `kas` record as before; a record of an o
 stays stored, is listed in `program_records` and sealed again by every rotation of the organization's key, is kept from
 sessions (the list leaves it out for an agent paired to a session, and such an agent's rotation stays refused while it
 is held), refuses a company write of a new epoch while its author left (`org_rotate_first`, `records._new_org_epoch`),
-and no device reads it. On in `dev` and `local` at the merge (`features.json`), as new switches of this repository are,
-and off in `stg` and `prd`. Condition of switching it on in `stg` and `prd` (ADR-418 as amended), a later pull request
-of a person: every admin's agent tool and the web client are updated first - a tool from before knows only the rule of
-the current readers, so its rotation of the organization's key is blocked once the admin who stored the record has
-left."""
+and no device reads it. A person switches it on for an environment in `features.json` only once every admin's agent
+tool and the web client carry this change (ADR-418 as amended) - a tool from before knows only the rule of the current
+readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,

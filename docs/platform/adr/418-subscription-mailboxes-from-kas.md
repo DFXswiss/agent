@@ -198,6 +198,10 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - Every route of `/v1/orgs/{org}/kas` answers an agent paired to a session, after the `404` rule, `403 forbidden` with reason `human_only`.
 - `GET /v1/orgs/{org}/subscriptions` leaves the `kas` item out of `program_records` for such an agent.
 - `POST /v1/orgs/{org}/credentials/rotate` is `403 forbidden` `human_only` for such an agent while the organization holds its `kas` record: the rotation must carry every record, all or nothing, and a session never holds this one; without a `kas` record its rotation is the one of before.
+- The hub's list of routes refused to an agent paired to a session, `agents.scope.ORCHESTRATOR_EXCEPTIONS`, is not used for this, for three reasons.
+  Its gate (`agent_hub.http.pipeline.check_auth`) refuses before the handler runs, so before the `404` rule of `rights.require`, while this order needs the `404` first and `403 human_only` after it.
+  While `step_confirmation` is on, the person's step confirmation lifts that gate for the hosted orchestrator (`scope.steps_confirmable`, `pipeline.step_gated`), which would break "never to a session".
+  And the list and the rotation are refused only while the `kas` record is there, which a gate keyed on method and path cannot express.
 - The tool in a session refuses `credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas` and `subscriptions mailbox --from-kas` (`not_in_session`), `credentials set-kas` while `org_kas` is on, and `subscriptions org-rotate` of an organization that holds its KAS login (the hub's `human_only`, nothing changes); ADR-1750 gap G1 names them.
 - While `org_kas` is off nothing new is stored, moved or shown, and `set-kas` stores the user's own record in a session as before.
   A `kas` record of the organization stored while the switch was on stays stored: it is listed in `program_records`, sealed again by every rotation and kept from sessions.
@@ -238,7 +242,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - An agent tool or web client from before against the new hub: `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; a user's record stays as it is.
   `subscriptions org-rotate` of a tool from before seals the organization's `kas` record again from `program_records` by its header, but it knows only the rule of the current readers: it rotates only while the record's author is still a reader, and once that admin has left, its all-or-nothing rotation is blocked by the record.
 - **Condition of switching `org_kas` on**: every admin's agent tool (and the web client) has the version that knows the rule of a former admin above; the switch is turned on only after the tools are updated.
-  At the merge `org_kas` is on in the environments `dev` and `local` (`src/agent_hub/features.json`), as the repository's new switches are, and off in `stg` and `prd`; the condition concerns `stg` and `prd`, which a person switches on in a later pull request.
+  A person switches `org_kas` on for an environment in `src/agent_hub/features.json` only once every admin's tool and the web client carry this change.
 - A new tool against a hub from before: the hub names no `org_kas` in `GET /v1/config`, so the tool keeps the user's record as before and the organization's commands answer `hub_refused` (`org_kas_off`); a route the hub does not have answers `404`, which the tool reports as `org_kas_missing`.
 
 ## Alternatives considered

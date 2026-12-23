@@ -1,7 +1,7 @@
 // The organization's KAS login of the mail provider in the section "Credentials" (ADR-418 and ADR-1892 as amended on
 // 2026-12-23, behind the hub's switch `org_kas`; `core/credentials/orgkas.ts`). For every organization the user is an
 // active admin of (`kasAdminOrgs`) one card: whether a login is stored (its login name and the time of its last change,
-// never the password), "Store" or "Replace" (a form of login and password), "Reveal password" and "Delete" with a
+// never the password), "Store" or "Replace" (a form of login and password), "Show password" and "Delete" with a
 // confirmation. Nobody but an active admin sees anything of it, and with the switch off nothing is shown. A key this
 // admin does not hold (`ORG_KEY_MISSING`) is said in words; the command that rotates the key is offered only behind its
 // copy control (`RotateCommand`, calm rules C9 and C11), as "My subscriptions" offers it.

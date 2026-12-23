@@ -230,11 +230,12 @@ def delete(
     return records.Change(version=version, devices=())
 
 
-def reveal(
-    connection: Connection, *, org: UUID, user: UUID, actor: records.Author, version: int, now: datetime
-) -> None:
-    """Record that an active admin's client shows the password of the stored version (module docstring)."""
-    found = read(connection, org=org, user=user)
+def reveal(connection: Connection, *, org: UUID, actor: records.Author, version: int, now: datetime) -> None:
+    """Record that an active admin's client shows the password of the stored version (module docstring); the caller
+    checked the admin right and the person (`routes.reveal_org_kas`), so neither is read again here."""
+    found = stored(connection, org)
+    if found is None:
+        raise HubError("not_found")
     if version != found.version:
         raise HubError("version_conflict", detail={"expected": found.version})
     _audit(connection, "credential.reveal", actor, now, record_id=found.id, version=version, owner_kind="org", org=org)
