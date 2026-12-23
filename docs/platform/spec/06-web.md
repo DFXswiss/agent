@@ -2055,7 +2055,8 @@ table (`TableView`) or the board as further modes of the same view:
   typed year) is a problem of its bound, marked and sent as no clause, and a view with it is refused (`range_invalid`);
   a range the browser applies - every one while the switch is off - takes any calendar day, as before.
   Ranges that would push a query field at the bounds of a hub tree (8192 characters, 8 levels, 50 clauses) past them
-  stay the browser's over the loaded rows, and the query is sent alone.
+  stay the browser's over the loaded rows, and the query is sent alone; the bounds count the tree as it is sent, with
+  the clause of "only open tasks".
   A range compares only a
   value of its bounds' type (a number with integer bounds, a day with day bounds); a text filter compares in the one
   rule of the agent tool (NFKC, lower case, stripped: `searchText`).

@@ -391,9 +391,10 @@ export function OverviewScreen() {
   const rangeMode = useRangeMode();
   const key = withQuery(
     withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
-    withTableQuery(query.hub, table.filters, rangeMode),
+    withTableQuery(query.hub, table.filters, rangeMode, openOnly),
   );
-  const rangesSent = hubRangesFit(query.hub, table.filters, rangeMode);
+  // the fit counts what the list and the counters send: the open clause the key adds is part of the hub's tree
+  const rangesSent = hubRangesFit(query.hub, table.filters, rangeMode, openOnly);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the filter bar
   // shows each as a chip that clears it

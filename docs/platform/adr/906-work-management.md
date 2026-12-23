@@ -1978,7 +1978,8 @@ turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; 
   browser took; a view or a link that carries such a bound opens with its rows and the marked problem.
   The number takes what the hub's query takes as well (a safe integer of 1 or more within `NUMBER_MAX`).
   A query field at the bounds of a hub tree (8192 characters, 8 levels, 50 clauses) that the ranges would push past
-  them is sent alone, and the ranges then stay the browser's over the loaded rows (`hubRangesFit`).
+  them is sent alone, and the ranges then stay the browser's over the loaded rows (`hubRangesFit`); the bounds are
+  measured on the tree the list and the counters send, with the clause of "only open tasks" the list key adds.
   A range over a sealed value - a date or integer custom field - stays the browser's (D-906-11).
   Off, every range filters the loaded rows as before and takes any calendar day (invariant 11); so does a day range the
   browser keeps.

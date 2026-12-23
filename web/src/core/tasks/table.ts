@@ -32,6 +32,7 @@ import { selectMeta, STATUSES, taskAssignee, taskStatus, taskTopic, taskUrgency,
 import { HANDLING_COLUMN, taskHandling } from './handling';
 import { selectWorkState, STATE_COLUMN } from './workStates';
 import { isDay } from '../work/days';
+import { hubQueryOf, OPEN } from './filters';
 
 export const BUILTIN_COLUMNS = [
   'number',
@@ -374,14 +375,15 @@ export function hubRangeClauses(
 /**
  * The hub part of a query (the JSON text of its tree) of the query field's hub part `query` (or null) joined with the
  * table's ranges (module comment): the conditions under one `AND`, the query's own order kept; `query` itself when no
- * range applies.
+ * range applies or the ranges do not fit (`hubRangesFit`; `open`: the list key also has "only open tasks").
  */
 export function withTableQuery(
   query: string | null,
   filters: readonly ColumnFilter[],
   mode: HubRangeMode = 'all',
+  open = false,
 ): string | null {
-  return joined(query, filters, mode) ?? query;
+  return joined(query, filters, mode, open) ?? query;
 }
 
 /** The bounds of a tree of the hub's parameter `query` (`agent_hub.tasks.query.MAX_TEXT`, `MAX_DEPTH`, `MAX_LEAVES`). */
@@ -402,30 +404,41 @@ function measure(node: unknown): { depth: number; leaves: number } {
   };
 }
 
-/** The joined text (`withTableQuery`), null when no range is sent or the joined tree breaks a bound of the hub's. */
-function joined(query: string | null, filters: readonly ColumnFilter[], mode: HubRangeMode): string | null {
+/**
+ * The joined text (`withTableQuery`), null when no range is sent or the tree the hub gets breaks one of its bounds:
+ * measured as the list and the counters send it - the hub's parameter `query` of the list key (`hubQueryOf`), with the
+ * clause of "only open tasks" (`open`) beside the joined parts.
+ */
+function joined(
+  query: string | null,
+  filters: readonly ColumnFilter[],
+  mode: HubRangeMode,
+  open: boolean,
+): string | null {
   const ranges = hubRangeClauses(filters, mode);
   if (ranges.length === 0) return null;
   const tree = query === null ? {} : (JSON.parse(query) as { where?: Record<string, unknown>; order?: unknown });
   const given = tree.where === undefined ? [] : Array.isArray(tree.where.and) ? tree.where.and : [tree.where];
   const parts = [...(given as unknown[]), ...ranges];
-  const where = parts.length === 1 ? parts[0] : { and: parts };
-  const text = JSON.stringify({ ...tree, where });
-  const { depth, leaves } = measure(where);
-  return text.length > TREE_TEXT_MAX || depth > TREE_DEPTH_MAX || leaves > TREE_LEAVES_MAX ? null : text;
+  const text = JSON.stringify({ ...tree, where: parts.length === 1 ? parts[0] : { and: parts } });
+  const sent = hubQueryOf({ query: text, ...(open && { open: OPEN }) })!;
+  const { depth, leaves } = measure((JSON.parse(sent) as { where: unknown }).where);
+  return sent.length > TREE_TEXT_MAX || depth > TREE_DEPTH_MAX || leaves > TREE_LEAVES_MAX ? null : text;
 }
 
 /**
  * Whether the hub's ranges among `filters` join the query field's hub part `query` within the hub's bounds of a tree
- * (characters, depth, clauses) - or there is no range to send. When they do not, the table sends the query alone and the
- * ranges stay the browser's over the loaded rows, as while the switch is off: the hub never gets a tree it refuses.
+ * (characters, depth, clauses) as the list and the counters send it, with "only open tasks" when `open` - or there is
+ * no range to send. When they do not, the table sends the query alone and the ranges stay the browser's over the loaded
+ * rows, as while the switch is off: the hub never gets a tree it refuses.
  */
 export function hubRangesFit(
   query: string | null,
   filters: readonly ColumnFilter[],
   mode: HubRangeMode = 'all',
+  open = false,
 ): boolean {
-  return hubRangeClauses(filters, mode).length === 0 || joined(query, filters, mode) !== null;
+  return hubRangeClauses(filters, mode).length === 0 || joined(query, filters, mode, open) !== null;
 }
 
 /**
