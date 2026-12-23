@@ -28,6 +28,15 @@ unknown or malformed organization get `404 not_found`, the rule of ADR-1892 (`ri
   holds a `kas` record already is `409 conflict` with reason `exists` (nothing changes: the user's record stays, its
   owner may delete it). A repeat of a finished move is answered with the stored version.
 
+Never to a session (the owner decision of 2026-12-23): no agent paired to a platform session - the hosted
+orchestrator's agent or an agent of a session (`agents.scope.session_paired`) - gets or changes the record. The key
+cannot enforce it, because an admin's agent is a reader of the organization's key; the hub's routes do (`admit`): every
+route of `/v1/orgs/{org}/kas` answers such a caller after the 404 rule `403 forbidden` with reason `human_only`,
+`GET /v1/orgs/{org}/subscriptions` leaves the `kas` item out of its `program_records`, and its rotation of the
+organization's key (`orgowned.rotate_org` with `session`) is `403 forbidden` `human_only` while the organization holds
+its `kas` record (a rotation must carry every record, so it could not leave the record out). The reveal route admits
+only the person's own identity.
+
 No device reads the organization's record: the device routes serve an organization only its records of
 `records.ORG_PRIMARY_KINDS` (`agent_hub.credentials.routes.get_device_credential`), so a write of it notes no change
 for a device. The move notes the change of the user's record for the devices that hold the user's `CK`, as a delete
@@ -62,6 +71,8 @@ _STORED = (
     " AND is_primary"
 )
 """The owner's one `kas` record: a probe of the unique index `credential_owner_primary`."""
+_HELD = "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND owner_kind = 'org' AND is_primary"
+"""Whether the organization holds its `kas` record: the same probe without the record's columns."""
 _MOVE = (
     "UPDATE hub.credential SET owner_id = %s, owner_kind = 'org', version = %s, epoch = %s, header_text = %s, ct = %s,"
     " sig = %s, updated_at = %s WHERE id = %s AND owner_kind = 'user'"
@@ -86,9 +97,24 @@ def answer(identity: records.Identity) -> dict[str, Any]:
     }
 
 
-def read(connection: Connection, *, org: UUID, user: UUID) -> records.Identity:
-    """The organization's record for an active admin, `404 not_found` otherwise and without one."""
+def admit(connection: Connection, *, org: UUID, user: UUID, session: bool) -> None:
+    """The caller may use the organization's KAS login (module docstring, "Never to a session"): the 404 rule of
+    ADR-1892 first (`rights.require` with `rights.ORG_ADMIN`), then an agent paired to a platform session (`session`,
+    `agents.scope.session_paired`) is `403 forbidden` with reason `human_only`."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    if session:
+        raise HubError("forbidden", detail={"reason": "human_only"})
+
+
+def held(connection: Connection, org: UUID) -> bool:
+    """Whether the organization holds its `kas` record (one probe of `credential_owner_primary`)."""
+    return connection.execute(_HELD, (org, KIND)).fetchone() is not None
+
+
+def read(connection: Connection, *, org: UUID, user: UUID, session: bool = False) -> records.Identity:
+    """The organization's record for an active admin, `404 not_found` otherwise and without one; `403 forbidden`
+    `human_only` for an admin's agent paired to a session (`admit`)."""
+    admit(connection, org=org, user=user, session=session)
     found = stored(connection, org)
     if found is None:
         raise HubError("not_found")
@@ -147,9 +173,10 @@ def put(
     record: Mapping[str, Any],
     expected_version: int,
     now: datetime,
+    session: bool = False,
 ) -> records.Change:
     """Store a version of the organization's record (module docstring)."""
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    admit(connection, org=org, user=user, session=session)
     records.lock_owner(connection, org, records.ORG)
     header = _checked(connection, org, record, author)
     content = _content(record, header, expected_version)
@@ -185,9 +212,11 @@ def put(
     return records.Change(version=version, devices=())
 
 
-def delete(connection: Connection, *, org: UUID, user: UUID, actor: records.Author, now: datetime) -> records.Change:
+def delete(
+    connection: Connection, *, org: UUID, user: UUID, actor: records.Author, now: datetime, session: bool = False
+) -> records.Change:
     """Remove the organization's record (module docstring)."""
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    admit(connection, org=org, user=user, session=session)
     records.lock_owner(connection, org, records.ORG)
     row = connection.execute(
         "DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s AND owner_kind = 'org' AND is_primary"
@@ -221,9 +250,10 @@ def move(
     expected_version: int,
     now: datetime,
     root_key: bytes,
+    session: bool = False,
 ) -> records.Change:
     """Move the caller's own `kas` record to the organization in one statement (module docstring)."""
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    admit(connection, org=org, user=user, session=session)
     # the order of the transfer of subscriptions (`orgowned.put_item`): the former owner first, then the new one
     records.lock_owner(connection, user, records.USER)
     records.lock_owner(connection, org, records.ORG)

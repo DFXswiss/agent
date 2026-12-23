@@ -2130,9 +2130,9 @@ Every request is audited with its agent for its user.
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
-- Actions: org-kas-reveal, org-kas-move (`credentials reveal-kas`, `credentials move-kas`)
-  - Hosted orchestrator: refused (`not_in_session`); the hub refuses the reveal's audit route to every agent (`403 forbidden`, `human_only`)
-  - Reason: ADR-418 as amended on 2026-12-23: the password of the organization's KAS login is shown to the person only, and an own login moves with the person's own key
+- Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while `org_kas` is on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
+  - Hosted orchestrator: refused (`not_in_session`); the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of `/v1/orgs/{org}/kas` and on the rotation while the organization holds the KAS login, and lists no `kas` item for it; the reveal's audit route refuses every agent
+  - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1)
 - Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
   - Hosted orchestrator: refused (`not_in_session`)
   - Reason: ADR-1528 §3: in a session that computer is the guest's account that holds the agent's keys

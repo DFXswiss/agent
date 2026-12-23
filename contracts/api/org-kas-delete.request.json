@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-kas-delete.request.json",
   "title": "DELETE /v1/orgs/{org}/kas request",
-  "description": "No query parameters.",
+  "description": "No query parameters. An admin's agent paired to a platform session (the hosted orchestrator's or a session's agent) gets 403 forbidden with reason human_only after the 404 rule: the KAS login never reaches a session (the owner's order of 2026-12-23).",
   "type": "object",
   "properties": {},
   "required": [],

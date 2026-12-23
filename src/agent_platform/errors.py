@@ -459,8 +459,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "on stdin) and move an own one with `agent-platform credentials move-kas`."
     ),
     ("hub_refused", "human_only"): (
-        "Only the person's own identity is shown the password of the organization's KAS login, never an agent or a "
-        "session: the user runs `agent-platform credentials reveal-kas` with this tool signed in as the user."
+        "The organization's KAS login stays with the person: the hub never gives it to a session, nor rotates an "
+        "organization that holds it for one, and shows its password only to the person's own identity, never to an "
+        "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
+        "credentials reveal-kas`)."
     ),
     ("hub_refused", "owner_changed"): (
         "The subscription changed owner meanwhile (a transfer to or from the organization), so nothing was written to "

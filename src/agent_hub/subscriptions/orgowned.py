@@ -34,7 +34,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices, records
+from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -442,12 +442,15 @@ def rotate_org(
     record_list: Sequence[Mapping[str, Any]],
     now: datetime,
     root_key: bytes,
+    session: bool = False,
 ) -> records.Rotation:
     """A new epoch of the organization's credential key and every record of the organization sealed again under it
     (module docstring): the wraps reach every reader of the hub's verified log (devices, active admins and their
     agents), every record of the organization comes once with the next version, signed by the caller; anything missing,
     extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`. The worker's checks of
-    the stored records (`verdict.prepare`) start once the rotation's own work is done (`verdict.held`)."""
+    the stored records (`verdict.prepare`) start once the rotation's own work is done (`verdict.held`). An admin's
+    agent paired to a platform session (`session`) is `403 forbidden` `human_only` while the organization holds its KAS
+    login, which never reaches a session (`agent_hub.credentials.orgkas`); a rotation without it would be incomplete."""
     with verdict.held():
         return _rotate_org(
             connection,
@@ -459,6 +462,7 @@ def rotate_org(
             record_list=record_list,
             now=now,
             root_key=root_key,
+            session=session,
         )
 
 
@@ -473,9 +477,12 @@ def _rotate_org(
     record_list: Sequence[Mapping[str, Any]],
     now: datetime,
     root_key: bytes,
+    session: bool,
 ) -> records.Rotation:
     """`rotate_org` inside its `verdict.held` block."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
+    if session and orgkas.held(connection, org):
+        raise HubError("forbidden", detail={"reason": "human_only"})
     records.lock_owner(connection, org, records.ORG)
     current = cred_epoch(connection, str(org)) or 0
     if epoch != current + 1:

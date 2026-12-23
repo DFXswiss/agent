@@ -35,6 +35,14 @@ A private organization is taken only when `--org` names it; the hub treats it li
   `set-kas`, `show-kas` and `subscriptions mailbox --from-kas` (the dry run and a run without a failure) carry
   `own_kas: {version, next}` with the same command. While the switch is off none of them carries either.
 
+Never in a session (the owner's order of 2026-12-23): no session reads, stores, reveals, moves or removes the
+organization's KAS login. `agent_platform.relay` refuses `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` in a
+session (`not_in_session`); `set-kas` there is refused only while the switch is on (with it off it stores the user's
+own record as before), and `subscriptions org-rotate` of an organization that holds the KAS login is refused there too
+(`orgsubs.org_rotate`). The key cannot enforce this, because an admin's agent reads the organization's key; the hub's
+routes do: they answer an agent paired to a session `403 forbidden` `human_only` after the 404 rule and never send it
+the sealed record.
+
 A `404 not_found` of the organization's routes means no record, or that the caller is no active admin of the
 organization (the hub answers both alike), or a hub before the routes.
 """
@@ -44,7 +52,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import orgsubs, subscriptions, vnc
+from agent_platform import orgsubs, relay, subscriptions, vnc
 from agent_platform.account import Account, unverified
 from agent_platform.credentials import read_record, valid_kas
 from agent_platform.errors import PlatformError
@@ -186,6 +194,9 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
         if getattr(args, "org", None) is not None:
             raise PlatformError("hub_refused", reason="org_kas_off")
         return creds.set_kas(account, args, password)
+    if relay.relay_path() is not None:
+        # the organization's KAS login never in a session (module docstring; `relay.ORG_KAS_IN_SESSION`)
+        raise PlatformError("not_in_session")
     org = resolve_org(account, getattr(args, "org", None))
     body = {"login": args.login.strip(), "password": password.removesuffix("\n")}
     if not valid_kas(body):

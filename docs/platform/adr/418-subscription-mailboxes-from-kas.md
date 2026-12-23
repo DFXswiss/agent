@@ -180,11 +180,27 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
   The password never appears in a list, a log, an audit detail, an error or a test output.
 - An admin's agent is technically a reader of `OCK` (ADR-1892 section 2) and can open the record; the rule is enforced where it can be: the hub's reveal route, the tool's refusal of an agent, the session's refusal of the command, and `subscriptions mailbox --from-kas`, which runs only as the person's own identity.
 
+### Never to a session
+
+- The owner's order of 2026-12-23: the KAS login never reaches a session - neither the hosted orchestrator's agent nor an agent of a platform session reads, stores, reveals, moves or removes it.
+- The key cannot enforce this: an admin's agent is a reader of `OCK`, so it could open the record once it had it.
+  The hub's routes enforce it, so such an agent never receives the sealed record (`agent_hub.credentials.orgkas.admit`, `agents.scope.session_paired`).
+- Every route of `/v1/orgs/{org}/kas` answers an agent paired to a session, after the `404` rule, `403 forbidden` with reason `human_only`.
+- `GET /v1/orgs/{org}/subscriptions` leaves the `kas` item out of `program_records` for such an agent.
+- `POST /v1/orgs/{org}/credentials/rotate` is `403 forbidden` `human_only` for such an agent while the organization holds its `kas` record: the rotation must carry every record, all or nothing, and a session never holds this one; without a `kas` record its rotation is the one of before.
+- The tool in a session refuses `credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas` and `subscriptions mailbox --from-kas` (`not_in_session`), `credentials set-kas` while `org_kas` is on, and `subscriptions org-rotate` of an organization that holds its KAS login (the hub's `human_only`, nothing changes); ADR-1750 gap G1 names them.
+- While `org_kas` is off nothing of this changes: the organization holds no `kas` record, and `set-kas` stores the user's own record in a session as before.
+
 ### `subscriptions mailbox --from-kas`
 
 - While the switch is on it takes the organization's KAS login only (`--org`, else the caller's only team organization), for every active admin alike, and the organization's subscriptions only, each opened with `OCK`; their mailboxes are stored and checked as the organization's.
 - A further subscription of the user's own is no candidate then (`--id` of one is `kas_not_org`): the owner decided "the organization's login only", so it moves to the organization first (`subscriptions transfer`).
   Its mailbox still counts as `in_use`.
+- Without the organization's KAS login the command is `invalid_argument` with reason `org_kas_login_missing` (its `next` names `credentials set-kas` and `credentials move-kas`); on the user's own path of before it stays `kas_missing`.
+- `--org` belongs to `--from-kas`: without it `--org` is `invalid_argument` `kas_org_option`, and while `org_kas` is off `--org` is `hub_refused` `org_kas_off`.
+- The other reasons of the tool for the KAS login: `kas_org_missing` and `kas_org_ambiguous` (no organization, or several: name one with `--org`), `org_kas_missing` (no record, or no active admin), `org_kas_exists` (a move while the organization holds one).
+  Also `kas_unverifiable` (the own record does not open on this computer, so it is not moved), `org_owned` (the hub refuses an own record while `org_kas` is on).
+  In a run of `--from-kas` a write refused for a changed owner or a mailbox set meanwhile is `store_failed` with the error `hub_refused` (`owner_changed`, `mailbox_present`).
 - Every safety rule of section 2 stays: the dry run, the exact match, `in_use`, `shared`, `records_unverifiable`, `autologin_unknown`, the flood delay, the order of the writes and the person's own identity.
 - Against a concurrent transfer (`subscriptions transfer`, either direction): right before the provider's password changes, the subscription is read once more and must still be the organization's and have no own mailbox (else `unchanged` `candidate_changed`, nothing sent).
   The own mailbox is then written only to a record of the organization, in every attempt of the write (`subscriptions.change` with the owner pinned); a record that changed owner or got a mailbox in between is `failed` `store_failed` with `password_replaced` true, and nothing is written into a record of another owner.

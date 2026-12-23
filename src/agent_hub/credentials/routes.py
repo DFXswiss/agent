@@ -521,8 +521,10 @@ def _org_kas(context: HubContext, org: str) -> UUID:
 @router.get("/v1/orgs/{org}/kas", auth="browser", right="org:admin", read_resource="org.kas", feature=ORG_KAS)
 async def get_org_kas(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     """The organization's sealed KAS login for every active admin; its client opens it with the organization's key."""
-    user, found = user_id(principal), _org_kas(context, org)
-    return await _in_transaction(context, lambda c: orgkas.answer(orgkas.read(c, org=found, user=user)))
+    user, found, session = user_id(principal), _org_kas(context, org), session_paired(principal)
+    return await _in_transaction(
+        context, lambda c: orgkas.answer(orgkas.read(c, org=found, user=user, session=session))
+    )
 
 
 @router.put("/v1/orgs/{org}/kas", auth="browser", right="org:admin", feature=ORG_KAS)
@@ -539,6 +541,7 @@ async def put_org_kas(context: Context, principal: CurrentPrincipal, org: str, b
             record=body.record,
             expected_version=body.expected_version,
             now=now,
+            session=session_paired(principal),
         )
         return change, account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
 
@@ -554,7 +557,7 @@ async def delete_org_kas(context: Context, principal: CurrentPrincipal, org: str
     removed_by = records.Author(id=user, kind="user", sig_public=b"")
 
     def work(connection: Any) -> list[Notification]:
-        orgkas.delete(connection, org=found, user=user, actor=removed_by, now=now)
+        orgkas.delete(connection, org=found, user=user, actor=removed_by, now=now, session=session_paired(principal))
         return account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
 
     await publish_rows_async(context, await _in_transaction(context, work))
@@ -595,6 +598,7 @@ async def move_org_kas(context: Context, principal: CurrentPrincipal, org: str, 
             expected_version=body.expected_version,
             now=now,
             root_key=context.config.platform_root_key,
+            session=session_paired(principal),
         )
         return change, account_change(connection, user, "credential_changed", now, target=orgkas.KIND)
 

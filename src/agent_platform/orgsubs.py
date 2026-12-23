@@ -24,7 +24,10 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
   again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
   records, all or nothing; only when the KAS login is among them does the answer count them by kind (`kinds`). Run it
-  when `subscriptions org` says `rotation_due` (an admin was removed or demoted).
+  when `subscriptions org` says `rotation_due` (an admin was removed or demoted). In a session the hub sends no KAS
+  login of the organization (the owner's order "never to a session", `agent_platform.orgkas`) and refuses a rotation
+  of an organization that holds one (`403 forbidden` `human_only`): the command answers `not_in_session`, nothing
+  changes, and the person rotates; without a KAS login it runs in a session as before.
 """
 
 from __future__ import annotations
@@ -33,7 +36,7 @@ import secrets
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_platform import subscriptions
+from agent_platform import relay, subscriptions
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -399,6 +402,12 @@ def org_rotate(account: Account, args: Any, _context: Context) -> dict[str, Any]
         kinds[kind] = kinds.get(kind, 0) + 1
     try:
         epoch, _key = _rotate(account, org, max(keys) + 1, opened)
+    except PlatformError as error:
+        if relay.relay_path() is not None and error.detail.get("reason") == "human_only":
+            # in a session the hub sends no KAS login of the organization and refuses a rotation without it (the
+            # owner's order "never to a session", `relay.ORG_KAS_IN_SESSION`); nothing changed
+            raise PlatformError("not_in_session") from None
+        raise
     finally:
         for _kind, _version, body in opened:
             body.pop("mailbox", {}).clear()

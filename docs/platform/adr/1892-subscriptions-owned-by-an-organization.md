@@ -192,6 +192,9 @@ What follows (the details in [ADR-418](418-subscription-mailboxes-from-kas.md), 
 - A user's `kas` record from before moves to the organization without the password being typed again (`POST /v1/orgs/{org}/kas/move`, one statement); until it is moved it stays readable, deletable and rotated with the user's `CK`.
 - The rotation of `OCK` (section 2) seals the organization's `kas` record again with every other record, all or nothing: `GET /v1/orgs/{org}/subscriptions` lists it among `program_records`, and `POST /v1/orgs/{org}/credentials/rotate` takes one record more.
   A `kas` record whose author left the organization still opens for the remaining admins under the newest epoch (the rule of a former admin, ADR-418), so it does not block the rotation of an updated tool; a tool from before blocks on it, so `org_kas` is switched on only after the tools are updated.
+- Never to a session (the owner's order of 2026-12-23): an admin's agent is a reader of `OCK` (section 2), so the key cannot keep the KAS login from the hosted orchestrator or a session's agent; the hub's routes do, and such an agent never receives the sealed record.
+  Every route of `/v1/orgs/{org}/kas` answers an agent paired to a session (`agents.scope.session_paired`), after the `404` rule, `403 forbidden` `human_only`; `GET /v1/orgs/{org}/subscriptions` leaves the `kas` item out of `program_records` for it.
+  Its rotation of `OCK` is `403 forbidden` `human_only` while the organization holds its `kas` record, since a rotation must carry every record; without one it rotates as before (ADR-418, "Never to a session").
 - Behind the switch `org_kas` (`src/agent_hub/features.json`), which works together with `org_subscriptions`; the key rule needs no switch, as in section 2.
 
 ## Open questions for the owner

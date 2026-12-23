@@ -241,6 +241,79 @@ def test_a_reveal_is_audited_without_the_value_and_only_for_the_person(desk: Any
     assert len(studio.audit("credential.reveal")) == 1
 
 
+HUMAN_ONLY = {"error": "forbidden", "detail": {"reason": "human_only"}}
+
+
+def _in_session(studio: Studio, agent: Actor) -> Actor:
+    """`agent` paired to a platform session, as a session's device pairs one (`hub.agent.session_id` with the device
+    and its signature; `agents.scope.session_paired`)."""
+    studio.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        uuid7(),
+        studio.scene.device.id,
+        bytes(64),
+        agent.id,
+    )
+    return agent
+
+
+def _rotate_as(studio: Studio, caller: Actor, epoch: int, recipients: list[Actor], records: list[Json]) -> Any:
+    body = {"epoch": epoch, "wraps": [studio.wrap(caller, epoch, item) for item in recipients], "records": records}
+    return caller.browser.post(f"/v1/orgs/{studio.org}/credentials/rotate", json=body)
+
+
+def test_an_agent_paired_to_a_session_never_gets_or_changes_the_kas_login(desk: Any) -> None:
+    """The owner's order "never to a session": an admin's agent paired to a platform session reads the organization's
+    key, so the hub's routes refuse it - after the 404 rule `403 forbidden` `human_only` on every route of the KAS
+    login, no `kas` item in `program_records`, and no rotation of the organization's key while the organization holds
+    its KAS login (a rotation must carry it); without the KAS login its rotation is the one of before. The same agent
+    paired to no session reads it, and a session's agent of a member that is no admin gets the 404 of the rule."""
+    studio = Studio(desk)
+    scene, admin = studio.scene, studio.scene.admin
+    _first_key(studio)
+    agent = admin_agent(desk).actor
+    readers = [scene.device, scene.other_device, admin, agent]
+    session = _in_session(studio, agent)
+    # without a KAS login of the organization its rotation is the one of before
+    before = _rotate_as(studio, session, 2, readers, [])
+    assert (before.status_code, before.json()) == (200, {"epoch": 2, "records": 0})
+    record_id = _stored(studio)
+    stored = admin.browser.get(_url(studio)).json()
+    refused = [
+        session.browser.get(_url(studio)),
+        _put(session, studio, _org_record(studio, record_id, 2, session), 1),
+        session.browser.delete(_url(studio)),
+        session.browser.post(_url(studio, "/reveal"), json={"version": 1}),
+        session.browser.post(
+            _url(studio, "/move"), json={"record": _org_record(studio, record_id, 2, session), "expected_version": 1}
+        ),
+        _rotate_as(studio, session, 3, readers, []),
+    ]
+    assert [(response.status_code, response.json()) for response in refused] == [(403, HUMAN_ONLY)] * len(refused)
+    # the list of the organization's subscriptions leaves the KAS login out for it, and only for it
+    path = f"/v1/orgs/{studio.org}/subscriptions"
+    assert [item["kind"] for item in admin.browser.get(path).json()["program_records"]] == [KAS]
+    listed = session.browser.get(path)
+    assert (listed.status_code, listed.json()["program_records"]) == (200, [])
+    # nothing changed: the record, its version and the key's epoch
+    assert admin.browser.get(_url(studio)).json() == stored
+    assert studio.org_epoch() == 2
+    assert studio.audit("credential.reveal") == []
+    # the session's agent of a member that is no admin gets the 404 of the rule first
+    member = _in_session(studio, _member_agent(desk, scene.reader))
+    for response in (
+        member.browser.get(_url(studio)),
+        member.browser.delete(_url(studio)),
+        member.browser.post(_url(studio, "/reveal"), json={"version": 1}),
+        member.browser.get(path),
+        _rotate_as(studio, member, 3, readers, []),
+    ):
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    # paired to no session again, the admin's agent reads it as before
+    studio.execute("UPDATE hub.agent SET session_id = NULL, device_id = NULL, device_sig = NULL WHERE id = %s", agent.id)
+    assert agent.browser.get(_url(studio)).json() == stored
+
+
 def test_a_user_moves_its_own_record_to_the_organization(desk: Any) -> None:
     """The same row and ID: the user's record disappears exactly when the organization's is stored; a repeat is
     answered with the stored version; while the organization holds a record another move changes nothing."""

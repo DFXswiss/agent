@@ -100,6 +100,9 @@ class Hub:
         """The device's answers of `mailbox.check` by request ID (`boundary`; default valid)."""
         self.chosen: list[object] = []
         """The organization each device choice of the takeover named (`boundary`)."""
+        self.session = False
+        """The caller is an agent paired to a session: the hub's refusals of `agent_hub.credentials.orgkas` (`403
+        human_only` on the routes of the KAS login and on the rotation while it is held, no `kas` item listed)."""
 
     @property
     def epoch(self) -> int:
@@ -130,12 +133,17 @@ class Hub:
         if path.startswith("/v1/orgs/") and not (path.startswith(base) and caller.user_id in self.admins):
             raise refused("not_found")
         if path.startswith(f"{base}/kas"):
+            if self.session:
+                raise refused("forbidden", reason="human_only")
             return self._kas(caller, method, path.removeprefix(f"{base}/kas"), body)
         if (method, path) == ("GET", f"{base}/subscriptions"):
             rows = [self._meta(rid, self.subs[rid], self.org) for rid in self.subs]
-            records = [] if self.org_record is None else [{"kind": "kas", "record": self.org_record}]
+            held = self.org_record is not None and not self.session
+            records = [{"kind": "kas", "record": self.org_record}] if held else []
             return {"subscriptions": rows, "program_records": records, "rotation_due": False}
         if (method, path) == ("POST", f"{base}/credentials/rotate"):
+            if self.session and self.org_record is not None:
+                raise refused("forbidden", reason="human_only")
             return self._rotate(caller, body)
         if (method, path) == ("GET", "/v1/wraps"):
             return {"wraps": [dict(item) for item in self.wraps if item["recipient_id"] == caller.actor]}
@@ -435,7 +443,57 @@ def test_the_reveal_is_only_for_the_persons_own_identity(hub: Hub) -> None:
     # a session never runs the reveal or the move (`agent_platform.relay`)
     for words in (["credentials", "reveal-kas"], ["credentials", "move-kas", "--org", hub.org]):
         assert relay.refused_in_session(words)
-    assert not relay.refused_in_session(["credentials", "show-kas"])
+
+
+SOCKET = "/run/agent/orch.sock"
+"""The relay socket of session mode (`relay.relay_path`)."""
+
+
+def test_a_session_never_reads_stores_or_removes_the_kas_login(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The owner's order "never to a session": in a session the tool refuses every command of the organization's KAS
+    login (`not_in_session`) - `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` by the relay's deny-list,
+    `set-kas` with the switch on in the command itself, `subscriptions mailbox --from-kas` by its option - and
+    `subscriptions org-rotate` of an organization that holds it, since the hub sends a session no KAS login and refuses
+    the rotation without it; nothing changes. With the switch off `set-kas` stores the user's own login there as before,
+    and without a KAS login the rotation runs there as before."""
+    alice = person(hub, "alice")
+    store(alice)
+    stored = hub.org_record
+    for words in (
+        ["credentials", "show-kas"],
+        ["credentials", "reveal-kas", "--org", hub.org],
+        ["credentials", "move-kas"],
+        ["credentials", "delete-kas", "--org", hub.org],
+        ["subscriptions", "mailbox", "--from-kas", "--all-missing"],
+    ):
+        assert relay.refused_in_session(words), words
+    # refused in part, in the command itself (`relay.ORG_KAS_IN_SESSION`, named in the `next` of the refusal)
+    for words in (["credentials", "set-kas", "--login", KAS_LOGIN], ["subscriptions", "org-rotate", "--org", hub.org]):
+        assert not relay.refused_in_session(words), words
+    monkeypatch.setattr(relay, "relay_path", lambda: SOCKET)
+    hub.session = True  # the hub's rule for an agent paired to a session (`agent_hub.credentials.orgkas.admit`)
+    with pytest.raises(PlatformError) as set_kas:
+        store(alice, "another-password")
+    with pytest.raises(PlatformError) as rotation:
+        orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    for refusal in (set_kas.value, rotation.value):
+        assert refusal.code == "not_in_session"
+        assert relay.ORG_KAS_IN_SESSION in str(refusal.to_json()["next"])
+    assert (hub.org_record, hub.epoch) == (stored, 1)
+    # the hub alone keeps it from a session too: no `kas` item in the list, and its routes refuse it
+    listed = orgsubs.org_list(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert "kas" not in listed
+    with pytest.raises(PlatformError) as read:
+        orgkas.fetch(cast(Any, alice), hub.org)
+    assert (read.value.fields["hub_error"], read.value.detail) == ("forbidden", {"reason": "human_only"})
+    # without the organization's KAS login the rotation runs in a session as before
+    hub.org_record = None
+    rotated = orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert rotated == {"org_id": hub.org, "epoch": 2, "records": 0}
+    # with the switch off `set-kas` stores the user's own login in a session as before
+    hub.features = {}
+    assert store(alice)["kind"] == "kas"
+    assert alice.user_id in hub.own
 
 
 def test_a_member_a_former_admin_and_an_admin_of_another_organization_get_nothing(hub: Hub, kas_api: KasFake) -> None:

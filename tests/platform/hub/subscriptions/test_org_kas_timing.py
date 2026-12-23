@@ -11,7 +11,11 @@ Each route is measured through the hub's application from the request to the las
 single call of `TRIES`); a write that cannot be repeated with the same body is measured once per call (`slowest_once`):
 `TRIES` new versions, `TRIES` moves of an admin's own record from before, each followed by the removal of the
 organization's record, and `ROTATIONS` rotations of the organization's key with the `kas` record and the 200
-subscriptions sealed again. Every route is also taken from the hub's own figures (`agent_hub.http.timing`, the measure
+subscriptions sealed again. The paths the KAS login adds to existing routes are measured as well: a user's
+`PUT /v1/me/credentials/kas` refused with `org_owned`, a device's read of the organization's `kas` record (`404`), and
+every refusal of an admin's agent paired to a platform session (`403 human_only` on each route of the KAS login and on
+the rotation while the organization holds it, the list of its subscriptions without the `kas` item). Every route is
+also taken from the hub's own figures (`agent_hub.http.timing`, the measure
 of ADR-1191 section 2) with the longest statement of its requests; the bound holds for both figures of every route."""
 
 from __future__ import annotations
@@ -27,7 +31,8 @@ from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, sl
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.subscriptions import test_org_owned as first_program
-from tests.platform.hub.subscriptions.test_org_kas import KAS, _body, _org_record, _url
+from tests.platform.hub.agents.test_own_identity_areas import admin_agent
+from tests.platform.hub.subscriptions.test_org_kas import KAS, _body, _in_session, _org_record, _url
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed, slowest_once
 from tests.platform.hub.subscriptions.test_org_program_subscription_timing import _OTHER_RECORDS, _at_hub
@@ -109,6 +114,54 @@ def _rotations(studio: Studio, recipients: list[Actor], record_id: str, version:
     return worst
 
 
+def _session_refusals(session: Actor, studio: Studio, record_id: str, version: int) -> dict[str, float]:
+    """The refusals of an admin's agent paired to a platform session (`orgkas.admit`, "Never to a session"): `403
+    human_only` on every route of the KAS login and on the rotation while the organization holds it, and the list of
+    the organization's subscriptions without the `kas` item; none of them changes anything, so each is repeated."""
+    record = {"record": _org_record(studio, record_id, version + 1, session), "expected_version": version}
+    rotation = {"epoch": studio.org_epoch() + 1, "wraps": [studio.wrap(session, 2, session)], "records": []}
+    org, path = studio.org, f"/v1/orgs/{studio.org}"
+
+    def listed() -> None:
+        answer = session.browser.get(f"{path}/subscriptions")
+        status(answer, 200)
+        assert all(item["kind"] != KAS for item in answer.json()["program_records"])
+
+    return {
+        "GET /v1/orgs/{org}/kas (session: 403)": slowest(lambda: status(session.browser.get(_url(studio)), 403)),
+        "PUT /v1/orgs/{org}/kas (session: 403)": slowest(
+            lambda: status(session.browser.put(_url(studio), json=record), 403)
+        ),
+        "DELETE /v1/orgs/{org}/kas (session: 403)": slowest(lambda: status(session.browser.delete(_url(studio)), 403)),
+        "POST /v1/orgs/{org}/kas/reveal (session: 403)": slowest(
+            lambda: status(session.browser.post(_url(studio, "/reveal"), json={"version": version}), 403)
+        ),
+        "POST /v1/orgs/{org}/kas/move (session: 403)": slowest(
+            lambda: status(session.browser.post(_url(studio, "/move"), json=record), 403)
+        ),
+        "GET /v1/orgs/{org}/subscriptions (session: without the kas item)": slowest(listed),
+        "POST /v1/orgs/{org}/credentials/rotate (session: 403 while the kas record is held)": slowest(
+            lambda: status(session.browser.post(f"/v1/orgs/{org}/credentials/rotate", json=rotation), 403)
+        ),
+    }
+
+
+def _other_kas_paths(studio: Studio) -> dict[str, float]:
+    """The two paths of existing routes the KAS login adds: a user's `PUT /v1/me/credentials/kas` refused with
+    `org_owned` while `org_kas` is on, and a device's read of the organization's `kas` record, which no device reads
+    (the kind condition of `get_device_credential`: `404`)."""
+    writer, device = studio.scene.writer, studio.desk.client(studio.scene.device)
+    record = studio.desk.record(writer, KAS, body=_body("-user"))
+    return {
+        "PUT /v1/me/credentials/{kind} (kas: 403 org_owned)": slowest(
+            lambda: status(studio.desk.put(writer, record, 0), 403)
+        ),
+        "GET /v1/device/credentials/{owner}/{kind} (the organization's kas: 404)": slowest(
+            lambda: status(device.get(f"/v1/device/credentials/{studio.org}/kas"), 404)
+        ),
+    }
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
@@ -116,7 +169,9 @@ def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
 ) -> None:
     studio = Studio(desk)
     scene, admin = studio.scene, studio.scene.admin
-    recipients = [scene.device, scene.other_device, admin]
+    # an admin's agent paired to a platform session: a reader of the organization's key like its admin
+    session = _in_session(studio, admin_agent(desk).actor)
+    recipients = [scene.device, scene.other_device, admin, session]
     status(_key_epoch(studio, 1, recipients), 200)
     _job, ids = _seed(studio)
     first = _org_record(studio, uuid7(), 1, admin)
@@ -143,6 +198,8 @@ def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
     figures["POST /v1/orgs/{org}/credentials/rotate (the kas record and 200 subscriptions)"] = _rotations(
         studio, recipients, record_id, 1 + TRIES, ids
     )
+    figures.update(_other_kas_paths(studio))
+    figures.update(_session_refusals(session, studio, record_id, 1 + TRIES + ROTATIONS))
     status(admin.browser.delete(_url(studio)), 200)
     figures.update(_moves(studio))
     figures.update(_at_hub(at_hub))

@@ -2400,10 +2400,10 @@ agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the organization's KAS login (admins; --org <org_id> among several)
-agent-platform credentials show-kas   # the organization's KAS login: login, version, last change (never the password)
+agent-platform credentials show-kas   # the organization's KAS login: login, version, last change (never the password; never a session)
 agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
 agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
-agent-platform credentials delete-kas   # removes the organization's KAS login
+agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
 agent-platform subscriptions mailbox --from-kas --all-missing --dry-run   # which subscription takes which mail account
 agent-platform subscriptions mailbox --from-kas --all-missing   # REPLACES each matched mailbox password at the provider
 agent-platform subscriptions mailbox --from-kas --id <subscription_id>   # one subscription only
@@ -2544,6 +2544,8 @@ interruption; `--back --job` moves them back to you).
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`; it seals every record of the organization again - its KAS login too, and then the
 answer counts them by kind (`kinds`).
+In a session the rotation of an organization that holds its KAS login is refused (`not_in_session`): the hub never
+gives a session that login, so your user rotates.
 A KAS login whose author was an admin who left still opens, only under the newest key epoch (ADR-418 as amended), so it
 does not block the rotation; a tool from before blocks on it, which is why `org_kas` is switched on only after every
 admin's tool is updated.
@@ -2561,11 +2563,21 @@ key; `--org <org_id>` when your user is in several team organizations), and ever
 `credentials show-kas` shows the login, `credentials reveal-kas` prints the password to sign in to the provider's web
 panel (only with this tool signed in as your user, never as an agent of its own or in a session; each reveal is in the
 organization's audit, never the value), `credentials delete-kas` removes it.
+None of it runs in a session: the hub never gives an agent paired to a session the organization's KAS login (`403
+forbidden`, `human_only`), and the tool refuses `show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `--from-kas` and,
+with `org_kas` on, `set-kas` there (`not_in_session`).
 A KAS login your user stored for itself before stays until it is moved: `credentials list` marks it (`must_move`,
 `next`), the answers of `set-kas`, `show-kas` and `--from-kas` name it (`own_kas`), and `credentials move-kas` moves it to the organization without the password being typed again
 (`org_kas_exists` when the organization holds one already: compare, then delete one of them).
 With the organization's login `--from-kas` takes the organization's subscriptions only (`--org`, else your only team
 organization); move an own subscription there first (`subscriptions transfer`), else it is `kas_not_org`.
+Without the organization's login it is `org_kas_login_missing`, and `--org` without `--from-kas` is `kas_org_option`.
+The other answers of the KAS login: `kas_org_missing` or `kas_org_ambiguous` - name the organization with `--org`;
+`org_kas_missing` - no login stored, or your user is no active admin; `org_kas_off` - the hub's switch is off and the
+login is your user's own as before; `org_owned` - a tool from before tried to store an own login; `kas_unverifiable` -
+your user's own login does not open here, so it was not moved; in a `--from-kas` run `unchanged` `candidate_changed`
+and `failed` `store_failed` (`hub_refused`: `owner_changed` or `mailbox_present`) when a transfer or another admin
+came first.
 On a hub without `org_kas` the KAS login is your user's own as before (`credentials set-kas`, `credentials list`
 shows the login only).
 The command lists the provider's mail accounts

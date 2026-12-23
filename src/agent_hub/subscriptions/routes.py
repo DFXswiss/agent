@@ -64,6 +64,7 @@ from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
+from agent_hub.agents.scope import session_paired
 from agent_hub.credentials import notices, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
@@ -520,15 +521,19 @@ async def get_org_subscriptions(context: Context, principal: CurrentPrincipal, o
     admin's client opens with the organization's key and seals again with every rotation of it), whether its credential
     key waits for a rotation (`rotation_due`) and which of them wait for an admin's login or check (`owner_requests`,
     the rule of the tile "Needs a decision", `summary.org_owner_keys`, so the page lists exactly the cases the tile
-    counts): every active admin reads the same; anybody else `404 not_found`."""
+    counts): every active admin reads the same; anybody else `404 not_found`. An admin's agent paired to a platform
+    session never gets the KAS login (`agent_hub.credentials.orgkas`, "Never to a session"): its `kas` item is left
+    out of `program_records`."""
     user, found, now = user_id(principal), path_id(org), context.clock()
-    root = context.config.platform_root_key
+    root, session = context.config.platform_root_key, session_paired(principal)
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
         rows = store.rows_for(connection, found, now, orgowned.org_records(connection, found))
         due = orgowned.rotation_due(connection, found, root)
         program = records.org_program_records(connection, found)
+        if session:
+            program = [item for item in program if item["kind"] != records.KAS]
         asking = summary.org_owner_keys(connection, found, platform_state(connection, root), now)
         return {
             "subscriptions": rows,
@@ -694,8 +699,9 @@ async def put_subscription_transfer_item(
 )
 async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: str, body: RotateBody) -> dict[str, Any]:
     """Rotate the organization's credential key (`orgowned.rotate_org`): an active admin's client after an admin
-    left."""
+    left; an admin's agent paired to a platform session not while the organization holds its KAS login (`session`)."""
     user, found, now = user_id(principal), path_id(org), context.clock()
+    session = session_paired(principal)
 
     def work(connection: Any) -> records.Rotation:
         return orgowned.rotate_org(
@@ -708,6 +714,7 @@ async def post_org_rotate(context: Context, principal: CurrentPrincipal, org: st
             record_list=body.records,
             now=now,
             root_key=context.config.platform_root_key,
+            session=session,
         )
 
     rotation = await _in_transaction(context, work)
