@@ -926,6 +926,12 @@ class Estate:
                 (company, writer.id, now),
             ),
             (
+                # a GitHub owner the org asked to map, confirmed by an operator (ADR-2032 S3b)
+                "INSERT INTO hub.gh_owner_map (id, owner, org_id, requested_by, requested_at, confirmed_by,"
+                " confirmed_at) VALUES (%s, 'acme-github', %s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, now, writer.id, now),
+            ),
+            (
                 # the workgroup released for production logs and one log query a session ran (ADR-775)
                 "INSERT INTO hub.logs_release (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
                 (wg, org, writer.id, now),

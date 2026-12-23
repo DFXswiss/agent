@@ -131,7 +131,8 @@ def test_a_replayed_fact_writes_its_rows_and_its_event_once_and_opens_no_reason(
     with writer.transaction():
         for payload in (one_way, gh.through_app(one_way, 1), other, future):
             found = facts.read("pull_request", payload)
-            assert store.apply(writer, found, store.Delivery(1, NOW), NOW, record=False).ties == []
+            delivery = store.Delivery(1, NOW, "invented-org")
+            assert store.apply(writer, found, delivery, NOW, record=False).ties == []
     assert one(writer, "SELECT count(*) FROM hub.gh_pull") == (1,)
     events = "SELECT action, at FROM hub.gh_pull_event ORDER BY at, action"
     assert [row[0] for row in writer.execute(events).fetchall()] == ["labeled", "edited"]  # one copy over two hooks
@@ -351,7 +352,7 @@ def test_a_replayed_older_fact_repairs_its_object_though_it_writes_nothing(
 def test_a_later_failure_supersedes_the_open_reason_and_an_earlier_one_keeps_it(writer: Connection) -> None:
     """The open reason names the newest failing delivery: a later failure supersedes it (closed by that delivery, one at
     it opened, the total unchanged), an earlier one - a replay's - leaves it."""
-    subject = store.Subject("pull", 77, 7)
+    subject = store.Subject("pull", 77, 7, "invented-org")
     store.note_reason(writer, subject, "failed", 3, NOW, detail="RuntimeError")
     store.note_reason(writer, subject, "failed", 5, NOW, detail="KeyError")
     store.note_reason(writer, subject, "failed", 4, NOW, detail="ValueError")
@@ -423,8 +424,8 @@ def test_a_step_of_the_clearing_deletes_forward_from_its_table_s_last_id_and_the
     digest = b"\x00" * 32
     for number in range(1, 6):
         owner.execute(
-            "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
-            " VALUES (%s, 7, %s, %s, 1, now(), 'delivery')",
+            "INSERT INTO hub.gh_label (id, owner, repository_id, name, fact_digest, seq, written_at, source)"
+            " VALUES (%s, 'invented-org', 7, %s, %s, 1, now(), 'delivery')",
             (number, f"l{number}", digest),
         )
     deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(labels=[]), "opened", 2000))], NOW)
@@ -493,13 +494,14 @@ def test_a_rebuild_repairs_a_damaged_mirror(writer: Connection, owner: Connectio
     owner.execute("UPDATE hub.gh_pull SET draft = NOT draft")
     owner.execute("DELETE FROM hub.gh_label")
     owner.execute(
-        "INSERT INTO hub.gh_label (id, repository_id, name, fact_digest, seq, written_at, source)"
-        " VALUES (77, 7, 'stale', %s, 1, now(), 'delivery')",
+        "INSERT INTO hub.gh_label (id, owner, repository_id, name, fact_digest, seq, written_at, source)"
+        " VALUES (77, 'invented-org', 7, 'stale', %s, 1, now(), 'delivery')",
         (b"\x00" * 32,),
     )
     owner.execute(
-        "INSERT INTO hub.gh_comment (id, repository_id, number, target, created_at, text_digest, fact_digest, seq,"
-        " as_of, written_at, source) VALUES (99, 7, 1, 'issue', now(), %s, %s, 1, now(), now(), 'delivery')",
+        "INSERT INTO hub.gh_comment (id, owner, repository_id, number, target, created_at, text_digest, fact_digest,"
+        " seq, as_of, written_at, source) VALUES (99, 'invented-org', 7, 1, 'issue', now(), %s, %s, 1, now(), now(),"
+        " 'delivery')",
         (b"\x00" * 32, b"\x00" * 32),
     )
     owner.execute("UPDATE hub.gh_repo SET written_at = now()")

@@ -156,11 +156,15 @@ def test_the_check_names_each_drift_in_pages(writer: Connection) -> None:
 
 def test_a_close_moves_the_total_by_every_reason_it_closes(writer: Connection) -> None:
     """The total moves by the rows a statement closed, not by one per kind and cause."""
+    subject = store.Subject("comment", 41, 7, "invented-org")
     for _ in range(2):  # two open reasons of one cause, which the projector never opens but a total must follow
-        store.open_reason(writer, store.Subject("comment", 41, 7), "failed", 1, NOW)
-    store.open_reason(writer, store.Subject("comment", 41, 7), "tie", 1, NOW)
+        store.open_reason(writer, subject, "failed", 1, NOW)
+    store.open_reason(writer, subject, "tie", 1, NOW)
+    store.open_reason(writer, store.Subject("comment", 41, 7, "other-owner"), "tie", 1, NOW)  # another owner's row
     assert total(writer, "reason", "comment", "failed") == 2
-    writer.execute(store.CLOSE, (NOW, 2, "comment", 41))
+    writer.execute(store.CLOSE, (NOW, 2, "comment", 41, "invented-org"))
+    assert (total(writer, "reason", "comment", "failed"), total(writer, "reason", "comment", "tie")) == (0, 1)
+    writer.execute(store.CLOSE, (NOW, 2, "comment", 41, "other-owner"))
     assert (total(writer, "reason", "comment", "failed"), total(writer, "reason", "comment", "tie")) == (0, 0)
 
 

@@ -45,10 +45,11 @@ webhook route stored with the delivery after it checked it against the hook, `hu
 the owner is part of every key: each statement reads and writes only the rows of the delivery's owner, also the
 reasons (`gh_sync_reason.owner`) and the events. A fact one owner's hook sends about another owner's object so lands
 in a row of its own owner and never changes, ends or blocks the other's; the order rules above hold per owner.
-A repository a delivery inserts for its owner while another owner's row of the same ID exists (`OTHERS`) marks the
-older of the two rows with the reason `moved` (`MOVED`): a transfer, or a hook that names a foreign object - the hub
-cannot tell them apart without a read, so that row is no longer current until a newer fact of its own owner closes
-the reason or a read decides (S3c). A delivery whose owner is unknown writes nothing (`agent_hub.ghmirror.projector`).
+A repository fact a delivery writes as new or newer for its owner while other owners hold rows of the same ID
+(`OTHERS`) marks each row older than it with the reason `moved` (`MOVED`), and its own row when another owner's is as
+new or newer: by GitHub's time only the newest row of a repository ID is current. Such a pair is a transfer, or a hook
+that names a foreign object - the hub cannot tell them apart without a read -, so a marked row is no longer current
+until a newer fact of its own owner closes the reason (`CLOSE`) or a read decides (S3c). A delivery whose owner is unknown writes nothing (`agent_hub.ghmirror.projector`).
 """
 
 from __future__ import annotations
@@ -205,13 +206,10 @@ REPAIR = (
 """A replay's close of the `failed` and `field_missing` reasons of an object whose replayed delivery applied without
 error (`_Step.repair`): of that delivery and of earlier ones. A reason names the newest delivery that failed for its
 object and cause (`SUPERSEDE`), so a later delivery that still fails keeps its reason open, and the replay opens one for
-a delivery that fails again (`note_reason`). A repository's fact written as new or newer in the replay also closes its
-`moved` reasons up to its delivery, as `CLOSE` did when the delivery was first projected (`REPAIRED_BY_WRITE`)."""
+a delivery that fails again (`note_reason`). A `moved` reason is neither opened nor closed by a replay, like a `tie`:
+the reasons outlive a rebuild, so it ends in the open reasons the first projection left."""
 REPAIRED = ("failed", "field_missing")
 """The causes a replayed delivery that applies without error closes for its object (`REPAIR`)."""
-REPAIRED_BY_WRITE = (*REPAIRED, "moved")
-"""... and when it writes the object's fact as new or newer: the `moved` reason a newer fact of the row's own owner
-closed at its first projection (`CLOSE`), so a replay ends in the open reasons the first projection left."""
 OPEN = (
     "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq,"
     " opened_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)"
@@ -378,12 +376,11 @@ class _Step:
         """The object of a fact this delivery writes, in the rows of its owner (module docstring, "The binding")."""
         return Subject(kind, object_id, repository_id, self.delivery.owner)
 
-    def repair(self, subject: Subject, causes: tuple[str, ...] = REPAIRED) -> None:
-        """A replay's close of the object's reasons of `causes` up to this delivery (`REPAIR`): the `failed` and
-        `field_missing` ones, and `moved` too when it writes the object's fact (`REPAIRED_BY_WRITE`)."""
+    def repair(self, subject: Subject) -> None:
+        """A replay's close of the object's `failed` and `field_missing` reasons up to this delivery (`REPAIR`)."""
         seq = self.delivery.seq
         found = (subject.kind, subject.object_id, subject.owner)
-        self.connection.execute(REPAIR, (self.now, seq, *found, list(causes), seq))
+        self.connection.execute(REPAIR, (self.now, seq, *found, list(REPAIRED), seq))
 
     def open_once(self, subject: Subject, cause: str, detail: str | None = None) -> bool:
         """Open a reason of `cause` unless the object has an open one; whether it opened one."""
@@ -400,7 +397,7 @@ class _Step:
         an open `tie` stays open, and so does a `failed` reason a tie's delivery did not cause."""
         if not self.record:
             if decision in (INSERT, REPLACE):
-                self.repair(subject, REPAIRED_BY_WRITE)
+                self.repair(subject)
             return
         if decision in TIES:
             if self.open_once(subject, "tie"):
@@ -430,9 +427,13 @@ def _guarded(step: _Step, subject: Subject, decision: str, as_of: datetime | Non
 
 
 def _moved(step: _Step, repo: RepoFact) -> None:
-    """After a repository's first row of this delivery's owner (module docstring, "The binding"): the reason `moved`
-    of each other owner's row of the same ID whose fact is older, and of this row when another owner's is as new or
-    newer (`OTHERS`, `MOVED`); in a replay as well, where a row with an open one is not marked again."""
+    """After a repository's fact written as new or newer for this delivery's owner (module docstring, "The binding"):
+    the reason `moved` of each other owner's row of the same ID whose fact is older, and of this row when another
+    owner's is as new or newer (`OTHERS`, `MOVED`); a row with an open one is not marked again. Only a written fact
+    reads the other rows, so a delivery whose repository is unchanged costs no statement; a replay marks nothing (the
+    reasons outlive a rebuild, `REPAIR`)."""
+    if not step.record:
+        return
     owner = step.delivery.owner
     others = step.connection.execute(OTHERS, (repo.id, owner, MOVED_MAX)).fetchall()
     if not others:
@@ -478,7 +479,7 @@ def _repo(step: _Step, repo: RepoFact) -> None:
             ),
         )
     step.settle(subject, decision)
-    if decision == INSERT:
+    if decision in (INSERT, REPLACE):
         _moved(step, repo)
 
 

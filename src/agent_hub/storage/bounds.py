@@ -787,13 +787,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per start and per orderly stop of the hub process, a few a day, kept by decision (E-66,"
             " agent_hub.health.restarts), append-only",
         ),
-        # the mirror of ADR-2032 S3a: one row per GitHub object, replaced by its newer fact (the facts of every
-        # repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
-        "gh_repo": ("latest", "one row per GitHub repository, replaced by its newer fact (ADR-2032)"),
-        "gh_pull": ("latest", "one row per GitHub pull request, replaced by its newer fact (ADR-2032)"),
-        "gh_label": ("latest", "one row per GitHub label, replaced by its newer fact (ADR-2032)"),
-        "gh_comment": ("latest", "one row per GitHub issue comment, replaced by its newer fact (ADR-2032)"),
-        "gh_a38_review": ("latest", "one row per A38 review comment, following its comment (ADR-2032)"),
+        # the mirror of ADR-2032 S3a: one row per GitHub object and owner whose hook spoke for it (S3b), replaced by its
+        # newer fact (the facts of every repository whose deliveries the hub stores; O-2 decided yes on 2026-12-23)
+        "gh_repo": ("latest", "one row per GitHub repository and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_pull": ("latest", "one row per GitHub pull request and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_label": ("latest", "one row per GitHub label and bound owner, replaced by its newer fact (ADR-2032)"),
+        "gh_comment": (
+            "latest",
+            "one row per GitHub issue comment and bound owner, replaced by its newer fact (ADR-2032)",
+        ),
+        "gh_a38_review": ("latest", "one row per A38 review comment and bound owner, following its comment (ADR-2032)"),
+        "gh_owner_map": (
+            "entity",
+            "one per GitHub owner an organization asked to map, confirmed or ended once and kept (ADR-2032 S3b, E-66)",
+        ),
         "gh_pull_event": (
             "record",
             "one row per action of a pull request GitHub delivered, appended only (ADR-2032; the timeline of the"
