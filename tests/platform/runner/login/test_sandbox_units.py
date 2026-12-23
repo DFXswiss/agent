@@ -1211,8 +1211,15 @@ def test_with_a_recipient_only_a_mail_addressed_to_it_counts() -> None:
     assert found(mine, alias) == link  # the newer mail is the alias's: skipped
     assert found(alias) is None
     assert found(mine, alias, recipient=None) == "https://claude.example/magic-link#theirs"  # without: as before
-    for header in ("Cc", "Delivered-To", "X-Original-To"):
+    for header in ("Cc", "X-Original-To"):
         assert found(addressed(f"Sign in: {link}", header, "tessa@example.test")) == link
+    # the receiving server names the mailbox's own address in `Delivered-To` also for a mail to an alias: a login of
+    # that own address does not take the alias's mail
+    delivered = addressed("Sign in: https://claude.example/magic-link#theirs", "To", "hugo@example.test")
+    delivered = delivered.replace(b"To: hugo@example.test", b"To: hugo@example.test\nDelivered-To: tessa@example.test")
+    assert b"Delivered-To: tessa@example.test" in delivered
+    assert found(delivered) is None
+    assert found(addressed(f"Sign in: {link}", "Delivered-To", "tessa@example.test")) is None
     code = addressed("Your login code is 123456.", "To", "hugo@example.test")
     assert (
         mailcode.newest_code(

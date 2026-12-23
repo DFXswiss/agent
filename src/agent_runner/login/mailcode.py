@@ -93,8 +93,9 @@ def sender_domain(message: Message) -> str | None:
     return found[0][1].rsplit("@", 1)[1].casefold()
 
 
-RECIPIENT_HEADERS = ("To", "Cc", "Delivered-To", "X-Original-To")
-"""The headers that name a mail's recipient (`addressed_to`)."""
+RECIPIENT_HEADERS = ("To", "Cc", "X-Original-To")
+"""The headers that name the address a mail was sent to (`addressed_to`); never `Delivered-To`, which the receiving
+server writes with the mailbox's own address also for a mail to one of its aliases."""
 
 
 def addressed_to(message: Message, recipient: str) -> bool:

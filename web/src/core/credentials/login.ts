@@ -17,10 +17,10 @@
 //   `PreparedRequest.org`) passes its organization to every follow-up (`prepareRequest` takes the root's), so an
 //   active admin's code, click and relay reach the device of the organization's key; the device takes the admin's
 //   own identity as the person of the check.
-// - The relay's mail (fall-back of 2026-12-22): when the subscription has its own mailbox, the device reads the sign-in
-//   mail the person asks for in their own browser: it answers `mail {watching}` at once, then `mail {link}` (else
-//   `mail {code}`); `loginProgress` adds
-//   it to `authorize` (`mail`), so the person opens the link in the same browser and needs no mailbox or password.
+// - The relay's mail (fall-back of 2026-12-22): when an automatic login falls back to the relay, the device reads the
+//   sign-in mail the person asks for in their own browser from the login's mailbox: it answers `mail {watching}` once
+//   it holds the mailbox's turn, then `mail {link}` (else `mail {code}`); `loginProgress` adds it to `authorize`
+//   (`mail`), so the person opens the link in the same browser and needs no mailbox or password.
 // - `loginProgress`: the flow's state from the original request and its follow-up: the newest verified response of
 //   either (follow-up last) decides; a hub state that ended the active request without an answer is `timeout`
 //   (`expired`) or `request_failed` (`failed`).
