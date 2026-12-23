@@ -12,6 +12,7 @@ from agent_cli import a38
 from agent_cli.a38_errors import RateLimitError
 from agent_cli.a38_head_class import (
     AHEAD,
+    CLASSES_REDUCED,
     FULL,
     MARKDOWN,
     MAX_STEPS,
@@ -571,3 +572,55 @@ def test_review_scope_command_without_prompt_or_diff(
     prompt = tmp_path / "p.txt"
     assert a38.main([*args, "--head", history["merged"], "--base-sha", history["base"], "--prompt", str(prompt)]) == 0
     assert "```diff" not in prompt.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("classes", [False, True])
+@pytest.mark.parametrize("kind", [MERGE, MARKDOWN])
+def test_the_reduced_start_text_carries_the_finding_classes_only_with_the_switch(
+    history: dict, kind: str, classes: bool
+) -> None:
+    """Review 2 of #2294 (D2): with the switch `finding_classes` (`classes`) the reduced review of a merge or Markdown
+    head ends with the finding classes - the classes and harms, the to-do list first, the to-dos claimed done, the
+    class of each finding and the harm of each merge blocker - and keeps its reduced scope; off, it is exactly as
+    before."""
+    repo = history["repo"]
+    if kind == MARKDOWN:
+        head = _commit(repo, {"docs/a.md": "Text.\n"}, "Docs.")
+        scope = scope_of(repo, reviewed=history["merged"], head=head, base=history["base"])
+    else:
+        scope = scope_of(repo, reviewed=history["reviewed"], head=history["merged"], base=history["base"])
+    assert scope.head_class == kind
+    before = start_text(scope, compliance=COMPLIANCE_PROMPT, number=7)
+    text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=7, classes=classes)
+    assert "reduced review of head" in text
+    if not classes:
+        assert text == before
+        assert "task.todo_list" not in text
+        return
+    assert text == before + "\n".join(CLASSES_REDUCED) + "\n"  # the reduced scope stays, the classes follow it
+    for word in ("task.todo_list", "claim as done", "merge_blocker", "task_todo", "hint", "false_rule"):
+        assert word in text
+    assert "the harm of every merge blocker" in text
+
+
+def test_a_full_head_keeps_the_full_start_text_with_the_switch(history: dict) -> None:
+    """A head that needs the full review gets the job's own prompt, which names the classes itself: `--classes`
+    changes nothing of its start text."""
+    repo = history["repo"]
+    head = _commit(repo, {"pkg/app.py": "VALUE = 3\n"}, "Code.")
+    scope = scope_of(repo, reviewed=history["merged"], head=head, base=history["base"])
+    assert scope.head_class not in (MERGE, MARKDOWN)
+    off = start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+    assert start_text(scope, compliance=COMPLIANCE_PROMPT, number=None, classes=True) == off
+
+
+@pytest.mark.parametrize("classes", [False, True])
+def test_review_scope_command_with_classes(
+    history: dict, tmp_path: Path, capsys: pytest.CaptureFixture[str], classes: bool
+) -> None:
+    prompt = tmp_path / "prompt.txt"
+    args = ["review-scope", "--repo", str(history["repo"]), "--reviewed", history["reviewed"]]
+    args += ["--head", history["merged"], "--base-sha", history["base"], "--prompt", str(prompt)]
+    assert a38.main([*args, *(["--classes"] if classes else [])]) == 0
+    assert json.loads(capsys.readouterr().out)["class"] == MERGE
+    assert (CLASSES_REDUCED[0] in prompt.read_text(encoding="utf-8")) is classes

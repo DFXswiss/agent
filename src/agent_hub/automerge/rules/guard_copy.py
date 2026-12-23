@@ -135,6 +135,11 @@ _OBJECT_KEYS = frozenset({"schema", "head", "passes", "defects", "lanes"})
 _OBJECT_KEYS_V2 = _OBJECT_KEYS | {"set_aside", "blocks_merge"}
 
 
+# With the switch finding_classes of the hub on (ADR-2294), the count
+# merge_blockers takes the place of blocks_merge in a v2 block.
+_OBJECT_KEYS_V2_CLASSES = _OBJECT_KEYS | {"set_aside", "merge_blockers"}
+
+
 _SCHEMA_V2 = "a38-review/v2"
 
 
@@ -275,12 +280,19 @@ def _prefix_matches(lines: list[str], expected: tuple[str, ...]) -> bool:
 
 
 def _second_sentences(
-    payload: Mapping[str, Any],
+    payload: Mapping[str, Any], *, classes: bool = False
 ) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
     """The one sentence each language must show for this second-run payload."""
     defects = payload.get("defects")
     if not _is_int(defects):
         return None
+    # With the switch finding_classes on, a v2 second run names the count
+    # merge_blockers, equal to defects, and no blocks_merge (ADR-2294).
+    if classes and payload.get("schema") == _SCHEMA_V2:
+        count = payload.get("merge_blockers")
+        if "blocks_merge" in payload or not _is_int(count) or count < 0 or count != defects:
+            return None
+        return _BLOCKING if count >= 1 else _NO_DEFECTS
     # A v1 second run can only say that it found no defects. v2 must name
     # the boolean; a missing or non-boolean flag is not one of the sentences.
     if payload.get("schema") != _SCHEMA_V2:
@@ -435,7 +447,7 @@ def _stated_title_model(lines: list[str], kind: str) -> str | None:
     return en_model
 
 
-def validate_visible(body: str, passes: int) -> list[str]:
+def validate_visible(body: str, passes: int, *, classes: bool = False) -> list[str]:
     if not isinstance(body, str) or not _is_int(passes) or passes < 1:
         return ["review visible text missing"]
     lines = _visible_lines(body)
@@ -463,7 +475,7 @@ def validate_visible(body: str, passes: int) -> list[str]:
             second_payload = parse_review_block(body)
         except ReviewError:  # unreachable: `_lane_ids_of` parsed the same body
             return fail()
-        pair = _second_sentences(second_payload)
+        pair = _second_sentences(second_payload, classes=classes)
         if pair is None:
             return fail()
         en_lines, de_lines = pair
@@ -632,8 +644,14 @@ def _payload_is_second_run(payload: Mapping[str, Any]) -> bool:
     return ids == set(RUNS[1])
 
 
-def _defect_reasons(payload: Mapping[str, Any]) -> list[str]:
-    """First run: zero defects. Second run: blocks_merge decides the count."""
+def _defect_reasons(payload: Mapping[str, Any], *, classes: bool = False) -> list[str]:
+    """First run: zero defects. Second run: blocks_merge decides the count.
+
+    With the switch finding_classes on (``classes``), a v2 block's
+    ``merge_blockers`` takes the place of ``blocks_merge`` (ADR-2294).
+    """
+    if classes and payload.get("schema") == _SCHEMA_V2:
+        return _blocker_reasons(payload)
     reasons: list[str] = []
     defects = payload.get("defects")
     second = _payload_is_second_run(payload)
@@ -657,6 +675,35 @@ def _defect_reasons(payload: Mapping[str, Any]) -> list[str]:
     return reasons
 
 
+def _blocker_reasons(payload: Mapping[str, Any]) -> list[str]:
+    """A v2 block with the switch finding_classes on (ADR-2294).
+
+    ``merge_blockers``, an integer >= 0, takes the place of ``blocks_merge``.
+    A second run names it and its ``defects`` equal it; a first run names
+    none and counts no defect.
+    """
+    reasons: list[str] = []
+    defects = payload.get("defects")
+    second = _payload_is_second_run(payload)
+    has_count = "merge_blockers" in payload
+    count = payload.get("merge_blockers")
+    if "blocks_merge" in payload:
+        _add(reasons, "review blocks_merge is replaced by merge_blockers")
+    if has_count and (not _is_int(count) or count < 0):
+        _add(reasons, "review merge_blockers must be an integer >= 0")
+    if second:
+        if not has_count:
+            _add(reasons, "review merge_blockers missing")
+        elif _is_int(count) and count >= 0 and (not _is_int(defects) or defects != count):
+            _add(reasons, "review merge_blockers do not match the defects")
+    else:
+        if not _is_int(defects) or defects != 0:
+            _add(reasons, "review defects must be 0")
+        if has_count:
+            _add(reasons, "review merge_blockers is only for the second run")
+    return reasons
+
+
 def validate_declaration(
     payload: Mapping[str, Any],
     *,
@@ -664,12 +711,13 @@ def validate_declaration(
     markdown_only: bool,
     rules_bound: bool = True,
     covered_heads: Collection[str] | None = None,
+    classes: bool = False,
 ) -> list[str]:
     if not isinstance(payload, Mapping):
         return ["review declaration is not an object"]
     reasons: list[str] = []
     complete = payload.get("schema") == _SCHEMA_V2
-    allowed = _OBJECT_KEYS_V2 if complete else _OBJECT_KEYS
+    allowed = (_OBJECT_KEYS_V2_CLASSES if classes else _OBJECT_KEYS_V2) if complete else _OBJECT_KEYS
     if set(payload) - allowed:
         _add(reasons, "review declaration has unknown keys")
     if payload.get("schema") not in {"a38-review/v1", _SCHEMA_V2}:
@@ -692,7 +740,7 @@ def validate_declaration(
     passes = payload.get("passes")
     if not _is_int(passes) or passes < 1:
         _add(reasons, "review passes must be an integer >= 1")
-    reasons.extend(_defect_reasons(payload))
+    reasons.extend(_defect_reasons(payload, classes=classes))
     lanes = payload.get("lanes")
     if not isinstance(lanes, list):
         _add(reasons, "review lanes missing")
@@ -1318,6 +1366,7 @@ def _declaration_reasons(
     markdown_only: bool,
     rules_bound: bool,
     covered_heads: Collection[str] | None = None,
+    classes: bool = False,
 ) -> list[str]:
     reasons: list[str] = []
     try:
@@ -1331,11 +1380,12 @@ def _declaration_reasons(
         markdown_only=markdown_only,
         rules_bound=rules_bound,
         covered_heads=covered_heads,
+        classes=classes,
     )
     reasons.extend(declaration)
     passes = payload.get("passes")
     if _is_int(passes) and passes >= 1:
-        reasons.extend(validate_visible(body, passes))
+        reasons.extend(validate_visible(body, passes, classes=classes))
     else:
         _add(reasons, "review visible text missing")
     # A half run fails on the lane rules. Do not also demand a finished record.
@@ -1415,18 +1465,26 @@ def _review_candidates(
     return candidates, mixed_after_head
 
 
-def _second_run_merge_signal(payload: Mapping[str, Any]) -> bool | None:
+def _second_run_merge_signal(payload: Mapping[str, Any], *, classes: bool = False) -> bool | None:
     """True drafts, False clears, None is not a signal.
 
     Only a JSON boolean counts. The string ``"true"`` does not. A true flag
     without a counted defect does not draft and does not clear an older
-    signal. A v1 second run with ``defects`` 0 and no flag clears.
+    signal. A v1 second run with ``defects`` 0 and no flag clears. With the
+    switch finding_classes on (``classes``), a v2 second run signals by its
+    count ``merge_blockers``, equal to ``defects``: one or more drafts, 0
+    clears (ADR-2294).
     """
     if not _payload_is_second_run(payload):
         return None
     defects = payload.get("defects")
     if payload.get("schema") == "a38-review/v1" and "blocks_merge" not in payload and defects == 0:
         return False
+    if classes and payload.get("schema") == _SCHEMA_V2:
+        count = payload.get("merge_blockers")
+        if "blocks_merge" in payload or not _is_int(count) or count < 0 or count != defects:
+            return None
+        return count >= 1
     if payload.get("schema") != _SCHEMA_V2 or type(payload.get("blocks_merge")) is not bool:
         return None
     if payload.get("blocks_merge") is True and _is_int(defects) and defects >= 1:
@@ -1448,6 +1506,7 @@ def _second_run_selection(
     covered_at: Mapping[str, str] | None = None,
     ancestry_unavailable: Collection[str] | None = None,
     stale_heads: Collection[str] | None = None,
+    classes: bool = False,
 ) -> tuple[str, Mapping[str, Any] | None]:
     """Status and the comment that carries it, if a second run covers the head."""
     committed = _utc(committed_at)
@@ -1488,7 +1547,7 @@ def _second_run_selection(
             payload = parse_review_block(text)
         except ReviewError:  # unreachable: `_lane_ids_of` parsed the same body
             continue
-        signal = _second_run_merge_signal(payload)
+        signal = _second_run_merge_signal(payload, classes=classes)
         if signal is None:
             continue
         # Same declaration and record as the first run. A missing prompt
@@ -1500,6 +1559,7 @@ def _second_run_selection(
             markdown_only=markdown_only,
             rules_bound=rules_bound,
             covered_heads=None if covered_at is None else covered_at.keys(),
+            classes=classes,
         ):
             continue
         return ("blocking" if signal else "clear"), comment
@@ -1524,6 +1584,7 @@ def select_review_comment(
     covered_at: Mapping[str, str] | None = None,
     ancestry_unavailable: Collection[str] | None = None,
     stale_heads: Collection[str] | None = None,
+    classes: bool = False,
 ) -> tuple[Mapping[str, Any] | None, list[str]]:
     """Newest valid first-run author declaration that still covers this head.
 
@@ -1597,6 +1658,7 @@ def select_review_comment(
                 markdown_only=markdown_only,
                 rules_bound=rules_bound,
                 covered_heads=covered_heads,
+                classes=classes,
             )
         if not reasons:
             return comment, []
