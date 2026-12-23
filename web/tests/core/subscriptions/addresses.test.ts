@@ -5,7 +5,7 @@
 // organizations its use names and, as the operator, those its pool reaches; a reader takes it only from an author who
 // may open the record (an admin for the organization's, the owner for a person's, the operator for the pool's), the
 // newest one first; a member of another organization holds none of it. No page calls the writers while the writes are
-// stopped (stop of 2026-12-23, `subscriptions-overview.test.tsx`); they are tested here as functions. Every address is
+// stopped (`subscriptions-overview.test.tsx`); they are tested here as functions, each one directly. Every address is
 // invented (example.com).
 import { describe, expect, it } from 'vitest';
 import { parseJson } from '../../../src/core/encoding/json';
@@ -26,6 +26,7 @@ import {
   orgAddressesMissing,
   ownProgramRecord,
   PROFILE_CLAIM,
+  syncOwnAddresses,
   tokenAddress,
   trustedAuthor,
   writeAddresses,
@@ -357,6 +358,30 @@ describe('the address of a subscription sealed for the members', () => {
     expect(addressWrites(t.store.getState(), records, [t.org])).toEqual([]);
     // a new address of the record is written again
     const changed = [{ ...records[0]!, email: 'renamed@example.com' }];
+    expect(addressWrites(t.store.getState(), changed, [])).toEqual([
+      { org: t.org, ref: A, email: 'renamed@example.com' },
+    ]);
+  });
+
+  it("writes the owner's addresses one organization at a time and counts a refused write as none", async () => {
+    const { t } = await orgWorld();
+    const hub = eventsHub(t);
+    const records = [
+      { key: A, email: 'mine@example.com', use: { pool: false, orgs: [t.org] } },
+      { key: C, email: 'own@example.com', use: 'own' as const },
+    ];
+    expect(await syncOwnAddresses(t.context, records, [])).toBe(2);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    await hub.read();
+    // nothing left to write once the addresses are read
+    expect(await syncOwnAddresses(t.context, records, [])).toBe(0);
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    // a write the hub refuses leaves that organization out: none is counted, nothing is read
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('unavailable', 503);
+    });
+    const changed = [{ ...records[0]!, email: 'renamed@example.com' }];
+    expect(await syncOwnAddresses(t.context, changed, [])).toBe(0);
     expect(addressWrites(t.store.getState(), changed, [])).toEqual([
       { org: t.org, ref: A, email: 'renamed@example.com' },
     ]);

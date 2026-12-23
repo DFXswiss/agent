@@ -689,7 +689,7 @@ commands and options as `agent-platform <group> --help` lists them):
     without an address to show `title` says so with the ID, and `address_missing` names the reason;
     for `none`, `unverifiable` and `unloaded` (an organization whose addresses could not be read) the title also names the step that repairs it;
     for `gone` it says that the subscription was removed or is no longer shared, which no step repairs;
-    for `admins`, `person`, `operators`, `outside` (one of the pool where the operator is a member of none of the user's organizations) and `program` it says that the address is not stored yet and a coming change stores it (ADR-1892 section 6b, stop of 2026-12-23)
+    for `admins`, `person`, `operators`, `outside` (one of the pool where the operator is a member of none of the user's organizations) and `program` it says that the address is not stored yet and a coming change stores it (ADR-1892 section 6b, the stop of the writes)
 - Command: `subscriptions org --org`, `subscriptions transfer --org (--domain [--dry-run] | --program [--dry-run] | --job [--back])`, `subscriptions org-rotate --org` (ADR-1892)
   - Effect: `org` lists the organization's subscriptions opened with its credential key, `rotation_due`, and the organization's subscription of the second program (`program_subscriptions`: kind, ID and version, never a secret; ADR-1882 as amended on 2026-12-21, logged in with `program login --org`);
     `transfer` moves the caller's own further subscriptions of an address domain to the organization item by item and back;

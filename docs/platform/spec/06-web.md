@@ -958,9 +958,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   two categories, the three levels, every (i), the order ("Sort by", in the address, `?sort=`; until ADR-796 "Sorted
   by") and the facts of the third level.
   It stands in the shell of every full list (`FullListPage` with a body of
-  its own, §12.3c: way back, heading, the marker of a full list) and has a search over the names of the subscriptions,
-  whose text stays in the state of the page only (`localSearch`, never in the address: the names are e-mail addresses,
-  C4): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
+  its own, §12.3c: way back, heading, the marker of a full list) and has a search over the names of the subscriptions
+  (`localSearch`, see C4): the search narrows the lines of the subscriptions on the second level and holds the levels open, so what
   it finds is seen without a click on each; the totals of the first level and every (i) stay the hub's figures of all
   their subscriptions.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
@@ -6149,8 +6148,7 @@ A **sub-page** is a route below it that a person opens on purpose.
   - Criterion: A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a window, more only on request) and filters as in C5.
     Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4).
     Exception: the subscription pages (the full list, usage, limits, the manager and the costs page's search by owner) keep the search text in the state of the page only (`localSearch` of `FullListPage`).
-    It never stands in the address, its fragment or the history, so the search does not survive a reload there.
-    The reason: the names they search are e-mail addresses, which must stay out of the whole URL (second review of #2260, ADR-796 D-796-4).
+    It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
 - #: C5
   - Criterion: At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters.

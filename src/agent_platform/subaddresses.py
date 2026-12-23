@@ -163,14 +163,15 @@ def read_book(account: Any) -> Book:
 
 
 def missing(reason: str, record_id: str) -> dict[str, Any]:
-    """The title of a subscription without an address to show: the sentence with its ID and repair, and the reason."""
+    """The title of a subscription without an address to show: the sentence with its ID (and its repair where one
+    works), and the reason."""
     text = MISSING.get(reason) or TOOL_MISSING[reason]
     return {"title": text.format(id=record_id), "address_missing": reason}
 
 
 def named(book: Book, record_id: str, owner: str | None) -> dict[str, Any]:
     """The title of a subscription of another owner known by its ID and owner (module docstring): `{title}` with its
-    address, else `missing` with who stores it - `unloaded` while an organization it would stand in could not be
+    address, else `missing` with why it is missing - `unloaded` while an organization it would stand in could not be
     read, `outside` for one of the pool the operator cannot reach."""
     email = book.address(record_id, owner)
     if email is not None:

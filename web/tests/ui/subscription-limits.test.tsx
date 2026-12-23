@@ -131,9 +131,10 @@ describe('refusals and limits of a subscription', () => {
     open(t);
     // the title of a subscription is its address; without one it is the sentence why, never a name in its place
     // (ADR-1892 §6b), and the own name stays the second part
+    const title = `Refusals and limits: No address stored (subscription ${SUB}) – log the subscription in again, which stores its account's address. (Team)`;
     await waitFor(() =>
       expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent(
-        `Refusals and limits: No address stored (subscription ${SUB}) – log the subscription in again, which stores its account's address. (Team)`,
+        new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`),
       ),
     );
   });

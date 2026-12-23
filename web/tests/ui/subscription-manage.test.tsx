@@ -173,7 +173,8 @@ describe('Manage subscriptions: the landing page', () => {
     expect(screen.getByTestId('subscription-logins.section')).not.toHaveTextContent(/Sitzung|Ihre|Sie /);
     const team = screen.getByTestId(`subcard.${id(1)}`);
     expect(within(team).getByTestId('subcard.use-kind')).toHaveTextContent('für Sessions freigegeben');
-    expect(within(team).getByRole('button', { name: 'Aktionen für Team' })).toBeInTheDocument();
+    // the actions are named by the card's title, the address
+    expect(within(team).getByRole('button', { name: 'Aktionen für team@example.com' })).toBeInTheDocument();
     expect(figure('all')).toHaveTextContent('Abos2');
     expect(figure('login_needed')).toHaveTextContent('Anmeldung nötig0');
   });
