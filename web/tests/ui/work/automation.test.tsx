@@ -1089,6 +1089,8 @@ describe('the page of a rule', () => {
     mount(t, rulePage(t));
     await ready('automation.rule.page');
     const tools = screen.getByTestId('automation.rule.tools');
+    // the head's group stands at the page's left edge on a phone: its menu opens from the group's start there
+    expect(tools).toHaveAttribute('data-flips-start', 'true');
     // the switch is the one action beside the menu; neither the archive nor the name stands beside it
     expect(within(tools).getByTestId('automation.rule.switch')).toHaveAttribute('data-action', 'switch');
     expect(within(tools).queryByTestId('automation.rule.archive')).toBeNull();

@@ -236,6 +236,11 @@ test('a ready rule saved, run by the hub on a completed sub-task, renamed, switc
     menu.getByTestId('automation.rule.tools.destructive').getByTestId('automation.rule.archive'),
   ).toBeVisible();
   await expect(menu.getByTestId('automation.rule.rename')).toHaveAttribute('data-destructive', 'false');
+  // the whole menu lies inside the viewport, also on a phone where the head's actions stand at its left edge
+  const box = (await menu.boundingBox())!;
+  const width = page.viewportSize()!.width;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width);
   await checks(page);
   await picture(page, info, '08-rule-actions');
   await menu.getByTestId('automation.rule.archive').click();
