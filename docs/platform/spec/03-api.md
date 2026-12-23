@@ -5121,8 +5121,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `404 not_found` for a placement that is not the caller's; served whatever the feature `ci_check_anywhere`.
 - Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
   - Right: device
-  - Request → Response: `{id, state, result_sealed?}` → `{state, cancel, claimed}`: the target's report - `running` (the claim, sent before the target obtains the VM), `ended` with the sealed result (at most 32 KiB, only with `ended`), or `refused`.
-    `refused`: its VM was refused before it existed, also after the claim (ADR-1774 §1.4); the check is `requested` again and the job places it on the next eligible device, else it is `gone` with `refused` and runs on its controller's device.
+  - Request → Response: `{id, state, result_sealed?}` → `{state, cancel, claimed}`: the target's report - `running` (the claim, sent before the target obtains the VM), `ended` with the sealed result (at most 32 KiB, only with `ended`; the target bounds it), `refused`, or `gone`.
+    `refused`: its VM was refused before it existed, also after the claim (ADR-1774 §1.4), or the target holds no workgroup key of the order's epoch (before its claim); the check is `requested` again and the job places it on the next eligible device, else it is `gone` with `refused` and runs on its controller's device.
+    `gone` (no `result_sealed`): the target cannot seal the result of the check (it holds the key of the order's epoch no longer); the check ends `gone` with `unsealed`, is never placed anew, and its controller ends it `error` with that reason.
     `claimed` is true while the check is `running` on the caller: the acknowledgement of the claim, without which the target obtains no VM and starts nothing (spec 16 §18.1a, D-14); a repeated claim of its own row is acknowledged again, a claim of a row no longer placed on the caller is not.
     A report that does not fit the placement's state changes nothing; `404 not_found` for a check never placed on the caller (`agent_hub.ciplace.store.report`).
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**

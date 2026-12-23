@@ -23,6 +23,11 @@ ends every `requested` row `gone` with `unplaced` at once, so no placement is st
   acknowledgement without which the target starts nothing; after `refused` (also after the claim) the check is
   `requested` again until the job places it on the next device; a check the controller cancelled ends `ended` with
   `cancelled` instead, and the job never places a request that carries a cancel.
+  A target without the workgroup key of the order's epoch reports `refused` before its claim (nothing ran); `gone`
+  (without `result_sealed`) is a target's report that it cannot seal the result of a claimed check: the check ends
+  `gone` with the reason `unsealed`, is never placed anew, and its source ends it `error` with that reason.
+  The target bounds the sealed result to 32,768 characters itself: it cuts the failure tail from its start until the
+  result fits, else it reports `error` `result_too_large` without a tail.
 
 All with the right `device`; `403 forbidden` for a session the caller may not ask for, `404 not_found` for a placement
 that is not the caller's. No route takes or waits for the global audit lock; their write log rows wait for their place
@@ -34,6 +39,8 @@ in the audit chain while another transaction holds it (`agent_hub.audit.readwait
 - `api/device-state.response.json`, active device: the optional array `ci_placements` (at most 1000) of
   `{id, wg_id, epoch, ticket, cpus, state, cancel, order_sealed}`, only for a device that announced `ci.placed_check`
   while the feature is on or, with it off, while checks placed on the device have not ended; absent otherwise, so an older runner's parser never sees it.
+  The runner reads an absent list as empty while it still keeps a placed check or its end, so it stops and forgets
+  them once the hub omits the list.
 - The optional boolean `ci_place`, sent with `ci_placements` and only with it: true only while the feature is on.
   The controller's device asks `room` and hands a check to the hub only while it is true, never on the presence of
   `ci_placements` alone.

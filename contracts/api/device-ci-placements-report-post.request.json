@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-report-post.request.json",
   "title": "POST /v1/device/ci-placements/report request",
-  "description": "ML-20: the device a check is placed on reports running, ended with the result sealed under the workgroup key (at most 32 KiB), or refused (its VM was refused before it existed, ADR-1774 section 1.4: the hub places it on the next eligible device). result_sealed comes with ended and only with it; 404 not_found for a check never placed on the caller.",
+  "description": "ML-20: the device a check is placed on reports running, ended with the result sealed under the workgroup key (at most 32 KiB), refused (its VM was refused before it existed, ADR-1774 section 1.4, or it holds no workgroup key of the order's epoch: the hub places it on the next eligible device), or gone (its result cannot be sealed: the check ends gone with the reason unsealed). result_sealed comes with ended and only with it; 404 not_found for a check never placed on the caller.",
   "type": "object",
   "properties": {
     "id": {
@@ -13,7 +13,8 @@
       "enum": [
         "running",
         "ended",
-        "refused"
+        "refused",
+        "gone"
       ]
     },
     "result_sealed": {

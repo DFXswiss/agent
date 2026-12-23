@@ -135,6 +135,9 @@ REQUESTED = "requested"
 REFUSED, LOST, VM_LOST, NO_ROOM, CANCELLED = "refused", "lost", "vm_lost", "no_room", "cancelled"
 UNPLACED = "unplaced"
 """The reason of a request the job did not place: not within `UNPLACED_AFTER`, or the switch is off (`decide`)."""
+UNSEALED = "unsealed"
+"""The reason of a placement its target reported `gone` (`report`): the target could not seal its result (it holds the
+workgroup key of the order's epoch no longer); the source ends the check `error` with it (Review 2 pass 2, defect 1)."""
 UNPLACED_AFTER = timedelta(seconds=30)
 """How long a request may stay `requested` while the job cannot take the placement lock before it ends `gone`
 `unplaced` and its source runs it (module docstring, "Lifecycle"): fifteen rounds of the job."""
@@ -537,7 +540,9 @@ def cancel(db: Connection, source: UUID, ident: str, reason: str, now: datetime)
 
 def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime) -> tuple[dict[str, Any], list[str]]:
     """The target's report of a check placed on it: `running` (the claim, module docstring "Lifecycle": made before
-    the target obtains the VM), `ended` with the sealed result, or `refused` (its VM was refused before it existed,
+    the target obtains the VM), `ended` with the sealed result, `gone` (its result could not be sealed: the row ends
+    `gone` with `UNSEALED` and its source is told, which ends the check `error`), or `refused` (its VM was refused
+    before it existed, or it holds no key of the order's epoch,
     also after the claim: the row is `requested` again with the caller among `refused`, and the job places it on the
     next device, module docstring; a `refused` check the controller cancelled ends `ended` with `cancelled` instead
     and its source is told). A report that does not fit the placement's state - a late or repeated one, or one of
@@ -561,6 +566,14 @@ def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime)
             db.execute(
                 "UPDATE hub.ci_placement SET state = 'ended', result_sealed = %s, ended_at = %s WHERE id = %s",
                 (body["result_sealed"], now, ident),
+            )
+            told.append(found.source)
+        elif state == "gone":
+            # no result can be sealed (Review 2 pass 2, defect 1): the check may have run, so it is never placed anew;
+            # it ends here and its source ends it `error` `unsealed` (`agent_runner.ci.area.Area._followed`)
+            db.execute(
+                "UPDATE hub.ci_placement SET state = 'gone', reason = %s, ended_at = %s WHERE id = %s",
+                (UNSEALED, now, ident),
             )
             told.append(found.source)
         elif state == REFUSED and found.cancel is not None:

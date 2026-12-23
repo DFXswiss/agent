@@ -33,10 +33,16 @@ fresh CI VM of scope `ci` exactly as the controller's device would (`Area.placed
 environment, limits and end states) - except that the CI VM downloads the head's archive from that link itself, from
 inside the VM (`agent_runner.ci.area.FETCH_SCRIPT`, at most `ARCHIVE_MAX` bytes, no redirect followed). It reports
 `ended` with the sealed result (state, reason, exit code, times, summary, the log reference and the masked failure tail
-of a red check). A VM the device refused before it existed is reported `refused` (ADR-1774 section 1.4): nothing ran,
-and the hub places the check on the next device. A cancel of the controller reaches it through the order and cancels
-the check like the controller's own cancel. An end is reported again every pass until the hub no longer lists the
-order; a check the hub no longer lists is cancelled in its area first (its VM is deleted) and then forgotten.
+of a red check), at most `RESULT_MAX` characters (`bounded`: the tail is cut from its start until it fits, else the
+result is `error` `result_too_large` without a tail). A VM the device refused before it existed is reported `refused`
+(ADR-1774 section 1.4): nothing ran, and the hub places the check on the next device. An order whose workgroup key of
+its epoch the device does not hold is reported `refused` the same way, before its claim (Review 2 pass 2, defect 1):
+nothing ran. A claimed check whose result cannot be sealed (the key is gone meanwhile) is reported `gone`, without a
+result: the hub ends it `gone` `unsealed` and its source ends the check `error` with that reason. A cancel of the
+controller reaches it through the order and cancels the check like the controller's own cancel. An end is reported
+again every pass until the hub no longer lists the order; a check the hub no longer lists is cancelled in its area first
+(its VM is deleted) and then forgotten - also when the hub sends no list at all any more while the device still keeps
+one (the switch off and no open placement left, Review 2 pass 2, defect 3).
 
 **The claim** (decision D-14, spec 16 section 18.1a; Review 1 pass 3, defect 1): before it obtains the VM the target
 claims the check at the hub (`running`, `_claim`) and waits for the acknowledgement (`claimed`); only then does it
@@ -100,6 +106,14 @@ CODELOAD = "codeload.github.com"
 URL_MAX = 4096
 STOPPED = "stopped"
 """The reason a target cancels a check with when the hub no longer lists its order (`agent_runner.ci.area.STOPPED`)."""
+RESULT_MAX = 32768
+"""The longest sealed result the hub takes (`agent_hub.ciplace.store.RESULT_MAX`): a longer one it refuses, so the
+target bounds it before it reports (`bounded`)."""
+TOO_LARGE = "result_too_large"
+"""The reason of the `error` result a target reports when even the result without its tail exceeds `RESULT_MAX`."""
+UNSEALED = "unsealed"
+"""The reason the hub ends a placement with on a target's report `gone`: its result could not be sealed
+(`agent_hub.ciplace.store.UNSEALED`)."""
 CLAIM_RETRY_S = 2.0
 """How long a target waits before it asks again for a claim whose answer was lost (`_claim`): transport, the claim
 itself and its answer are the hub's (`tests/platform/runner_decisions/not-decisions.json`)."""
@@ -316,13 +330,50 @@ def result_of(found: Any) -> dict[str, Any]:
     }
 
 
-async def _report(hub: Hub, body: Mapping[str, Any]) -> dict[str, Any] | None:
+async def _report(hub: Hub, body: Mapping[str, Any], log: Callable[[str], None] | None = None) -> dict[str, Any] | None:
+    """Send a report; None when the hub refused it or was not reached (sent again on the next pass). A refusal is
+    logged with its status and code (Review 2 pass 2, defect 2), never silently resent."""
     from agent_runner.sync.http import HubRefusal, HubTransportError  # noqa: PLC0415 - the sync area imports ci
 
     try:
         return dict(await hub.request("POST", REPORT, dict(body)))
-    except (HubRefusal, HubTransportError):
+    except HubRefusal as refused:
+        if log is not None:
+            log(
+                f"runner.ci placed_report_refused placement={body.get('id')} state={body.get('state')}"
+                f" status={refused.status} code={refused.code}"
+            )
         return None
+    except HubTransportError:
+        return None
+
+
+def _cost(text: str) -> int:
+    """The bytes one character takes in the canonical JSON of `seal`."""
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8")) - 2
+
+
+def bounded(workgroup_key: bytes, epoch: int, outcome: Mapping[str, Any], *, wg_id: str, ref: str) -> str:
+    """The sealed result of `outcome`, at most `RESULT_MAX` characters (module docstring, **The target**): as it is
+    when it fits; else with the longest end of its tail that fits (the end of a failure tail is its most telling part);
+    else, when even the result without a tail does not fit, `error` `TOO_LARGE` without a tail."""
+    sealed = seal(workgroup_key, epoch, dict(outcome), kind=RESULT, wg_id=wg_id, ref=ref)
+    if len(sealed) <= RESULT_MAX:
+        return sealed
+    tail = outcome.get("tail")
+    if isinstance(tail, str) and tail:
+        bare = {**outcome, "tail": ""}
+        plain = len(json.dumps(bare, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        # base64url of MAGIC, epoch, nonce, ciphertext and tag: 4 characters per 3 bytes
+        room = RESULT_MAX * 3 // 4 - (_HEAD + 12 + 16) - plain
+        start, used = len(tail), 0
+        while start > 0 and used + _cost(tail[start - 1]) <= room:
+            start -= 1
+            used += _cost(tail[start])
+        sealed = seal(workgroup_key, epoch, {**outcome, "tail": tail[start:]}, kind=RESULT, wg_id=wg_id, ref=ref)
+        if len(sealed) <= RESULT_MAX:
+            return sealed
+    return seal(workgroup_key, epoch, {**ERROR_RESULT, "reason": TOO_LARGE}, kind=RESULT, wg_id=wg_id, ref=ref)
 
 
 ERROR_RESULT: dict[str, Any] = {
@@ -370,10 +421,16 @@ async def carry(hub: Hub, keys: Keys, order: Mapping[str, Any], kept: TargetStat
 
     area = kept.area
     ident = str(order["id"])
+    found_key = await keys(str(order["wg_id"]), int(order["epoch"]))
+    if found_key is None:
+        # no key of the order's epoch here: nothing ran and nothing can be sealed, so the check is refused before its
+        # claim and the hub places it on the next device or sends it back (Review 2 pass 2, defect 1)
+        area.log(f"runner.ci placed_key_missing placement={ident} epoch={int(order['epoch'])}")
+        if ident not in kept.dropped:
+            kept.outcomes[ident] = {"id": ident, "state": "refused"}
+            await _report(hub, kept.outcomes[ident], area.log)
+        return
     try:
-        found_key = await keys(str(order["wg_id"]), int(order["epoch"]))
-        if found_key is None:
-            raise SealError("key_missing")
         body = open_order(found_key[1], order)
         url = body.get("url")
         if not allowed(url):
@@ -405,7 +462,7 @@ async def carry(hub: Hub, keys: Keys, order: Mapping[str, Any], kept: TargetStat
     if refused_before_start(found):  # no VM, no command: the hub places it on the next device (ADR-1774 section 1.4)
         area.log(f"runner.ci placed_refused placement={ident}")
         kept.outcomes[ident] = {"id": ident, "state": "refused"}
-        await _report(hub, kept.outcomes[ident])
+        await _report(hub, kept.outcomes[ident], area.log)
         return
     await _ended(hub, keys, order, result_of(found), kept)
 
@@ -432,14 +489,21 @@ async def _claim(hub: Hub, ident: str, kept: TargetState) -> dict[str, Any] | No
 
 
 async def _ended(hub: Hub, keys: Keys, order: Mapping[str, Any], outcome: Mapping[str, Any], kept: TargetState) -> None:
-    """Seal and report the end; kept, so the next passes send it again until the hub no longer lists the order."""
+    """Seal and report the end (at most `RESULT_MAX` characters, `bounded`); kept, so the next passes send it again
+    until the hub no longer lists the order. Without the key of the order's epoch nothing can be sealed: the end is
+    reported `gone` without a result, which the hub ends `gone` `UNSEALED` (Review 2 pass 2, defect 1) - never a
+    silence that would keep the row `running`."""
     ident, wg_id = str(order["id"]), str(order["wg_id"])
+    log = None if kept.area is None else kept.area.log
     found_key = await keys(wg_id, int(order["epoch"]))
     if found_key is None:
-        return  # nothing can be sealed: the hub ends the check `vm_lost` once it stops hearing of it
-    sealed = seal(found_key[1], found_key[0], dict(outcome), kind=RESULT, wg_id=wg_id, ref=ident)
-    kept.outcomes[ident] = {"id": ident, "state": "ended", "result_sealed": sealed}
-    await _report(hub, kept.outcomes[ident])
+        if log is not None:
+            log(f"runner.ci placed_unsealed placement={ident} epoch={int(order['epoch'])}")
+        kept.outcomes[ident] = {"id": ident, "state": "gone"}
+    else:
+        sealed = bounded(found_key[1], found_key[0], outcome, wg_id=wg_id, ref=ident)
+        kept.outcomes[ident] = {"id": ident, "state": "ended", "result_sealed": sealed}
+    await _report(hub, kept.outcomes[ident], log)
 
 
 def _settled(kept: TargetState) -> None:
@@ -489,7 +553,8 @@ async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: 
         if isinstance(cancel, str) and found is not None and found.cancel is None:
             await kept.area.cancel({"check_id": found.check_id, "reason": cancel})
         if ident in kept.outcomes:
-            await _report(hub, kept.outcomes[ident])  # again, until the hub no longer lists it
+            # again, until the hub no longer lists it
+            await _report(hub, kept.outcomes[ident], None if kept.area is None else kept.area.log)
         elif ident in kept.tasks:
             continue
         elif order.get("state") == "placed":
@@ -505,12 +570,20 @@ async def step(hub: Hub, keys: Keys, orders: Sequence[Mapping[str, Any]], kept: 
 
 
 async def device_step(run: Any) -> None:
-    """The reconcile step (module docstring, **The target**): only while the hub names `ci_placements`, whatever
-    `ci_place` says (a placement made before the switch went off still finishes)."""
+    """The reconcile step (module docstring, **The target**): while the hub names `ci_placements`, whatever `ci_place`
+    says (a placement made before the switch went off still finishes). A desired state without the list while this
+    device still keeps checks or ends of placements counts as an empty list (Review 2 pass 2, defect 3): the hub omits
+    it once the switch is off and no placement on the device is open, so a check it no longer lists is stopped and its
+    data go (spec 16 section 18.1a step 4). Without a desired state (none read yet) the pass changes nothing."""
     context, desired = run.context, run.desired
-    orders = None if desired is None else desired.get("ci_placements")
-    if not isinstance(orders, list):
+    if desired is None:
         return
+    orders = desired.get("ci_placements")
+    if not isinstance(orders, list):
+        found = _state.get(id(context))
+        if found is None or not (found.tasks or found.outcomes):
+            return
+        orders = []
     from agent_runner.ci.area import Area  # noqa: PLC0415 - the area imports this module
     from agent_runner.credentials import cache  # noqa: PLC0415 - the credentials area imports the service
     from agent_runner.sessions.service import service_for  # noqa: PLC0415 - the service imports the extension points

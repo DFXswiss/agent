@@ -594,7 +594,7 @@ class Hub:
             if row == "placed":
                 self.rows[ident] = row = "running"
             return {"state": row, "cancel": None, "claimed": row == "running"}
-        self.rows[ident] = {"ended": "ended", "refused": "requested"}[state]
+        self.rows[ident] = {"ended": "ended", "refused": "requested", "gone": "gone"}[state]
         return {"state": self.rows[ident], "cancel": None, "claimed": False}
 
     def listed(self, ident: str, base: dict[str, Any]) -> list[dict[str, Any]]:
@@ -712,15 +712,61 @@ def test_a_download_that_fails_in_the_vm_ends_the_check_transfer_failed(world: W
     assert world.started == []
 
 
-def test_an_order_whose_key_is_missing_reports_nothing_and_starts_no_vm(world: World) -> None:
-    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> list[dict[str, Any]]:
-        await _until_settled(hub, kept, [order()])
-        return hub.reports
+def test_an_order_whose_key_is_missing_is_refused_before_its_claim_and_starts_no_vm(world: World) -> None:
+    """Review 2 pass 2, defect 1: without the workgroup key of the order's epoch nothing can be opened or sealed. The
+    target reports `refused` without a claim (nothing ran: the hub places the check on the next device or sends it
+    back), keeps that end and sends it again while the order is listed - never a silence that leaves the row
+    `placed`."""
 
-    assert _target(world, body, keys=_no_keys) == []
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        await _until_settled(hub, kept, [order()])
+        await placed.step(hub, _no_keys, [order()], kept)  # still listed: the kept end again
+        return hub.reports, dict(kept.outcomes)
+
+    reports, outcomes = _target(world, body, keys=_no_keys)
+    assert len(reports) >= 2  # the end, then again on each pass while listed; never a claim
+    assert all(report == {"id": "p1", "state": "refused"} for report in reports)
+    assert outcomes == {"p1": {"id": "p1", "state": "refused"}}
     assert world.browser.fetched == []
     assert world.started == []
-    assert any(line.startswith("runner.ci placed_order_failed") for line in world.logs)
+    assert any(line == "runner.ci placed_key_missing placement=p1 epoch=1" for line in world.logs)
+
+
+def test_a_claimed_check_whose_result_cannot_be_sealed_is_reported_gone(world: World) -> None:
+    """Review 2 pass 2, defect 1: the key opened the order, the check was claimed and ran, and the key of its epoch is
+    gone before its end is sealed. The target reports `gone` without a result, which the hub ends `gone` `unsealed`
+    (`agent_hub.ciplace.store.report`) - the check may have run, so it is never refused or placed anew."""
+    world.browser.codeload[URL] = head_archive()
+    calls: list[int | None] = []
+
+    async def first_only(wg_id: str, epoch: int | None) -> tuple[int, bytes] | None:
+        calls.append(epoch)
+        return await _keys(wg_id, epoch) if len(calls) == 1 else None
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        await _until_settled(hub, kept, [order()])
+        return hub.reports, dict(kept.outcomes)
+
+    reports, outcomes = _target(world, body, keys=first_only)
+    assert reports[0] == {"id": "p1", "state": "running"}
+    assert len(reports) >= 2
+    assert all(report == {"id": "p1", "state": "gone"} for report in reports[1:])
+    assert outcomes == {"p1": {"id": "p1", "state": "gone"}}
+    assert calls == [1, 1]  # once to open the order, once to seal its end
+    assert len(world.browser.fetched) == 1  # it ran
+    assert any(line == "runner.ci placed_unsealed placement=p1 epoch=1" for line in world.logs)
+
+
+def test_a_listed_running_check_a_restarted_runner_cannot_seal_is_reported_gone(world: World) -> None:
+    """The restart path of D-14 without the key: `gone` instead of the sealed `runner_restarted`, no VM."""
+
+    async def body(area: Area, kept: placed.TargetState, hub: Hub) -> list[dict[str, Any]]:
+        running = {**order("p0"), "state": "running"}
+        await placed.step(hub, _no_keys, [running], kept)
+        return list(hub.reports)
+
+    assert _target(world, body, keys=_no_keys) == [{"id": "p0", "state": "gone"}]
+    assert world.started == []
 
 
 def test_an_order_with_a_link_off_github_s_archive_host_ends_error_without_a_vm(world: World) -> None:

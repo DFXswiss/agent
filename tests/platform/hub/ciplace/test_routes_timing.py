@@ -20,6 +20,7 @@ contract check and is printed only):
 - `poll`: the state of a placement (a read);
 - `report running`, `report ended`: the target's reports;
 - `report refused`: the target refused the VM (its row `requested` again);
+- `report gone`: a claimed check whose result its target cannot seal (its row `gone` `unsealed`, Review 2 pass 2);
 - `cancel`: the controller cancels a placed check;
 - `poll, lost targets`: `POLL_MAX` placements of one device that went offline an hour ago (`_lost`), read only.
 
@@ -248,6 +249,17 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     assert _job(hub, figures, "job unplaced", place=False) == TRIES
     ends = post("/poll", {"ids": waiting})["placements"]
     assert all((item["state"], item["reason"]) == ("gone", store.UNPLACED) for item in ends), ends
+    # a claimed check whose result its target cannot seal (Review 2 pass 2, defect 1): `gone` ends it `unsealed`
+    unsealed = [placed(index, 4000 + index)["id"] for index in range(TRIES)]
+    assert job("job place" + switched(closing)) == TRIES
+    third = post("/poll", {"ids": unsealed})["placements"]
+    for item in third:
+        post("/report", {"id": item["id"], "state": "running"}, roomy[item["target_id"]])
+    gone = at_hub(
+        "report gone",
+        lambda index: post("/report", {"id": third[index]["id"], "state": "gone"}, roomy[third[index]["target_id"]]),
+    )
+    assert all(answer["state"] == "gone" for answer in gone)
     _statements(hub, figures)
     _report(figures, client)
     assert all(max(found) < BOUND for found in figures.values()), figures

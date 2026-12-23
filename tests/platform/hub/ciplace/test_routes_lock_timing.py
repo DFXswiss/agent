@@ -205,6 +205,11 @@ def under_the_lock(  # noqa: PLR0915 - every path in turn, each sent into a hold
             for item in placed:
                 body = {"id": item["id"], "state": "ended", "result_sealed": RESULT}
                 assert post("/report", body, devices[item["target_id"]])["state"] == "ended"
+            # claimed checks whose results their targets cannot seal (Review 2 pass 2, defect 1): ended `gone`
+            for item in settled(requested(CALLS), lambda item: item["state"] == "placed"):
+                post("/report", {"id": item["id"], "state": "running"}, devices[item["target_id"]])
+                answer = post("/report", {"id": item["id"], "state": "gone"}, devices[item["target_id"]])
+                assert answer == {"state": "gone", "cancel": None, "claimed": False}
             second = settled(requested(CALLS), lambda item: item["state"] == "placed")
             refusing = {item["id"]: item["target_id"] for item in second}
             for item in second:

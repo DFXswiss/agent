@@ -734,6 +734,28 @@ def test_with_the_switch_off_only_the_routes_of_a_new_placement_are_gone(scene: 
     assert "ci_placements" not in scene.state(scene.room)
 
 
+def test_a_claimed_check_whose_result_its_target_cannot_seal_ends_gone_unsealed(scene: Moves) -> None:
+    """Review 2 pass 2, defect 1: the target claimed the check and holds the workgroup key of the order's epoch no
+    longer, so it reports `gone` without a result. The row ends `gone` `unsealed` (never placed anew: it may have run),
+    leaves its target's list and occupancy, and its source reads the end; `gone` with a result is refused."""
+    session = linked(scene)
+    scene.desk.online(scene.short, FULL)
+    answer = placed(scene, session)
+    assert answer["target_id"] == scene.room.id  # the one device with room
+    target = scene.room
+    assert report(scene, target, answer["id"], "gone", RESULT).status_code == 400
+    assert report(scene, target, answer["id"], "running").json()["claimed"] is True
+    ended = report(scene, target, answer["id"], "gone")
+    assert ended.status_code == 200, ended.text
+    assert ended.json() == {"state": "gone", "cancel": None, "claimed": False}
+    found = poll(scene, answer["id"])
+    assert (found["state"], found["reason"], found["result_sealed"]) == ("gone", store.UNSEALED, None)
+    assert answer["id"] not in [item["id"] for item in orders(scene, target)]
+    again = report(scene, target, answer["id"], "gone")  # a repeated report changes nothing
+    assert again.json()["state"] == "gone"
+    assert decided(scene) == 0  # the job never places it anew
+
+
 def test_a_device_reads_and_reports_only_its_own_placements(scene: Moves) -> None:
     session = linked(scene)
     scene.desk.online(scene.short, FULL)

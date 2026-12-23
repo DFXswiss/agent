@@ -12,8 +12,9 @@ after it was switched off (`store` "The switch", Review 2 defect 3):
   placements (`requested` until the job placed it); reads only.
 - `POST /v1/device/ci-placements/cancel` (the controller's device): `{id, reason}` -> the placement.
 - `POST /v1/device/ci-placements/report` (the device the check is placed on): `{id, state, result_sealed?}` with
-  `running` (the claim, before the target obtains the VM), `ended` (with the sealed result) or `refused` ->
-  `{state, cancel, claimed}`; the target starts the command only after `claimed` true.
+  `running` (the claim, before the target obtains the VM), `ended` (with the sealed result), `refused` or `gone` (its
+  result could not be sealed: ended `gone` `unsealed`) -> `{state, cancel, claimed}`; the target starts the command
+  only after `claimed` true.
 
 `403 forbidden` for a session the caller may not ask for, `404 not_found` for a placement that is not the caller's.
 Every device whose orders or answers changed is told to read its desired state (`reconcile`) after the commit. No
@@ -79,7 +80,7 @@ class Report(Closed):
     """`result_sealed` comes with `ended` and only with it."""
 
     id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
-    state: Literal["running", "ended", "refused"]
+    state: Literal["running", "ended", "refused", "gone"]
     result_sealed: (
         Annotated[StrictStr, Field(min_length=1, max_length=store.RESULT_MAX, pattern=SEALED_PATTERN)] | None
     ) = None
