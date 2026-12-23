@@ -281,6 +281,40 @@ describe('the issue types', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
   });
 
+  it('shows the level of a new type as fixed once its row is stored, also when its name failed', async () => {
+    const t = await world();
+    types(t, () => []);
+    prefixed(t, 'PUT', `/v1/orgs/${t.org}/issue-types/`, (body, target) => ({ type: ownType(last(target), body) }));
+    let fail = true;
+    t.client.on('POST /v1/events', () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { results: [{ scope_id: t.org, scope_seq: 9001 }] };
+    });
+    await mount(t, `/o/${t.org}/settings/issue-types`);
+    fireEvent.click(await screen.findByTestId('workconfig.types.new'));
+    const dialog = await screen.findByTestId('workconfig.type.dialog');
+    fireEvent.change(within(dialog).getByTestId('workconfig.type.name-field'), { target: { value: 'Chore' } });
+    fireEvent.change(within(dialog).getByTestId('workconfig.type.level'), { target: { value: 'subtask' } });
+    fireEvent.click(within(dialog).getByTestId('workconfig.type.save'));
+    expect(await within(dialog).findByTestId('workconfig.type.failed')).toHaveTextContent(
+      'The type is saved, but its name could not be stored',
+    );
+    // the row is stored with its level: the level is no longer a choice, it is said as fixed
+    expect(within(dialog).queryByTestId('workconfig.type.level')).toBeNull();
+    expect(within(dialog).getByTestId('workconfig.type.level-fixed')).toHaveTextContent('Sub-task level');
+    // a changed icon is stored with the stored level, never another one
+    const icons = within(dialog).getAllByTestId('workconfig.type.icon') as HTMLInputElement[];
+    fireEvent.click(icons.find((input) => input.value === 'spike')!);
+    fail = false;
+    fireEvent.click(within(dialog).getByTestId('workconfig.type.save'));
+    await waitFor(() => expect(screen.queryByTestId('workconfig.type.dialog')).toBeNull());
+    const puts = t.client.calls.filter((call) => call.method === 'PUT');
+    expect(puts.map((call) => call.body)).toEqual([
+      { level: 'subtask', icon: 'task', color: null },
+      { level: 'subtask', icon: 'spike', color: null },
+    ]);
+  });
+
   it('says a refused row, and Escape and Cancel close the dialog', async () => {
     const t = await world();
     types(t, () => []);
