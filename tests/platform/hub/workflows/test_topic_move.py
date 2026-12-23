@@ -818,6 +818,44 @@ def test_a_configuration_request_of_the_organization_waits_for_no_step(
     assert _unannounced(desk) == []
 
 
+def test_a_change_of_the_moving_topic_is_refused_and_holds_no_other_change_behind_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1191 section 3: a change of the moving topic's workflow or of the workflow it uses takes the rows a step
+    holds `FOR SHARE` with a short wait (`store.CONFIG_ROW_WAIT_MS`) and answers `409 conflict`, `moving` - the
+    refusal it gives for tasks that still wait - instead of queueing for the step's commit with the organization's lock
+    of the configuration held, behind which every other configuration change of the organization would queue."""
+    subject, tasks, new, own = _changed(desk, count=2)
+    third, (c1, _c2) = _flow(desk)
+    other, _other_own = _flow(desk)
+    gone = next(item for item in new.statuses if item["status_id"] == own[1])
+    gone["archived"], gone["move_to"] = True, own[0]
+    answers: list[Any] = []
+
+    def meanwhile() -> None:
+        def write() -> None:
+            answers.append(refusal(assign(desk, subject, third.id, {own[0]: c1})))
+            answers.append(refusal(new.put()))
+            other.statuses.append(status(new_id(), "todo"))
+            answers.append(other.put().status_code)
+
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(timeout=5.0)
+        assert not writer.is_alive(), "a change of the moving topic waited for the step"
+
+    _step_held_before_its_append(desk, monkeypatch, meanwhile)
+    moving = (409, "conflict", {"reason": "moving"})
+    assert answers == [moving, moving, 200]
+    assert _held(desk, tasks) == [own[0]] * 2
+    _drain(desk)
+    # the change is taken once the step committed
+    assert assign(desk, subject, third.id, {own[0]: c1}).status_code == 200
+    _drain(desk)
+    assert _held(desk, tasks) == [c1, c1]
+    assert _unannounced(desk) == []
+
+
 def test_a_step_with_its_skipped_list_full_waits_for_no_task(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The skipped tasks a move remembers are bounded (`SKIPPED_MAX`); with the list full a step takes its tasks
     `NOWAIT` and gives the move back for later when one is held - it still never waits."""
