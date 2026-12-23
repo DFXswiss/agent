@@ -16,7 +16,10 @@ made here:
   pending path an MCP ``request_operation`` takes (``operation.request`` with a new ``operation_id``,
   ``local_check:"passed"``; the runner checks, seals and registers it as usual, nobody waits for its answer), then
   the call is denied with ``question_passed`` and journaled as rule 1 (no ``hook.denied`` audit: the operation is the
-  record). A subagent's call is denied by rule 2 as before.
+  record). A subagent's call is denied by rule 2 as before. A main session whose current start held the hub's question
+  rule (``refuses_ask``, ``agent_guest.questions``, ADR-2194) asks nobody: ``AskUserQuestion`` carries no reason, so the
+  call is denied by rule 2 with ``question_needs_reason`` (audited as ``hook.denied``, counted with the session's hook
+  denies) and no operation is requested.
   Rule 1b (13-work-vm.md section 13.7): ``WebSearch`` is allowed when the model access of the session's current start
   (``session_access``, recorded in the session's meta file) is in ``WEB_SEARCH_ACCESS`` and the rights profile of that
   start (``session_profile``) does not withhold it (``profiles.disallowed_tools``: the profile ``analysis``, ADR-097
@@ -47,7 +50,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from agent_guest import profiles, sessions
+from agent_guest import profiles, questions, sessions
 from agent_guest.clock import iso_ms, uuid7
 from agent_guest.control import ControlContext
 from agent_guest.control_routes.prompts import answer_by
@@ -136,6 +139,12 @@ def session_profile(context: ControlContext, session_id: str) -> dict[str, Any] 
     return sessions.manager(context).profile(session_id)
 
 
+def refuses_ask(context: ControlContext, session_id: str) -> bool:
+    """Rule 1a does not pass ``AskUserQuestion`` on: the session's current start held the hub's question rule
+    (``agent_guest.questions``, ADR-2194)."""
+    return questions.refuses_ask(sessions.manager(context).meta_of(session_id))
+
+
 def _web_search(context: ControlContext, session_id: str) -> bool:
     """Rule 1b: the access offers ``WebSearch`` and the profile does not withhold it."""
     return session_access(context, session_id) in WEB_SEARCH_ACCESS and WEB_SEARCH_TOOL not in (
@@ -206,6 +215,10 @@ def pre_tool_use(context: ControlContext, args: dict[str, Any]) -> dict[str, Any
     if not own_sentence and tool_name in profiles.disallowed_tools(profile):
         # withheld by the profile (ADR-320 section 3): denied here as well, not only left out of the offer; rule 2
         ask, decision = False, Decision("deny", 2, deny_reason("tool_forbidden", tool_name))
+    elif question is not None and session_depth(context, session.id) == 0 and refuses_ask(context, session.id):
+        # ADR-2194: the start held the hub's question rule; AskUserQuestion carries no reason, so it is refused (rule 2,
+        # audited as `hook.denied`) and nobody is asked
+        ask, decision = False, Decision("deny", 2, deny_reason(questions.CODE))
     else:
         ask = question is not None and session_depth(context, session.id) == 0
         web_search = tool_name == WEB_SEARCH_TOOL and _web_search(context, session.id)

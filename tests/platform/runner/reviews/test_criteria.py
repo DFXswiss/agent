@@ -58,9 +58,10 @@ def test_checks_and_approvals() -> None:
     assert "checks are pending" in (criteria.refusal(green, False, facts(checks_state="pending")) or "")
     assert "none (the head has no check)" in (criteria.refusal(green, False, facts(checks_state="none")) or "")
     approved = MergeCriteria(github_approvals=2)
-    assert "2 approving GitHub review(s)" in (
-        criteria.refusal(approved, False, facts(approvals=frozenset({"x"}))) or ""
-    )
+    missing = criteria.refusal(approved, False, facts(approvals=frozenset({"x"}))) or ""
+    assert "2 approving GitHub review(s)" in missing
+    # ADR-2194: an approval at GitHub is reserved for a person, so the session asks with that reason
+    assert "human.question and the reason reserved_approval" in missing
     assert criteria.refusal(approved, False, facts(approvals=frozenset({"x", "y"}))) is None
 
 

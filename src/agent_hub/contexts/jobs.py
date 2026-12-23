@@ -119,6 +119,7 @@ def pulls_done(context: Any) -> int:
     each candidate in its own transaction (`completion.complete_if_done`, which locks the task first); the number of
     tasks it booked completed (logged when there were some)."""
     now = context.clock()
+    completion.bind(context.config.features)  # the switch `task_todos` of this process
     with transaction(context.pool) as connection:
         tasks = completion.pulls_ended(connection)
     completed = 0

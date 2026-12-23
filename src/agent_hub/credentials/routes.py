@@ -20,11 +20,11 @@ The rules live in `agent_hub.credentials.records`. A device read clears the devi
 kind, also when the answer is `404` (the record was deleted; a kind of the second program while the switch
 `multi_agent` is off, below; also for an organization whose credential key the device holds: of an organization these
 endpoints address only its primary record of the second program's subscription kind (`records.ORG_PRIMARY_KINDS`,
-ADR-1882 as amended on 2026-12-21), read and written only by a valid central executor that holds the organization's
-credential key (KONZEPT E-95), and never a company record, ADR-078, so an older runner that follows the notice of a
-company record gets `404` and the notice is cleared). After a committed change the eligible devices get the hint
-`credentials {owner_id}` and, after a rotation, the recipients of the new wraps the `wraps` frame/hint. Unknown kinds
-and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
+ADR-1882 as amended on 2026-12-21 and 2026-12-23), read and written by every device that holds the organization's
+credential key, as its first-program subscriptions, and never a company record, ADR-078, so an older runner that
+follows the notice of a company record gets `404` and the notice is cleared). After a committed change the eligible
+devices get the hint `credentials {owner_id}` and, after a rotation, the recipients of the new wraps the `wraps`
+frame/hint. Unknown kinds and foreign owners are `404 not_found` for reads and `403 forbidden` for device writes.
 
 **Renewal without a request** (the owner decision of 2026-12-14: the second agent program's credentials are handled
 exactly like the first program's). A device writes the owner's stored `openai_subscription` record (`RENEWABLE`) with
@@ -98,7 +98,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.store import agent_author_key
-from agent_hub.central import store as central
 from agent_hub.credentials import notices, personal_rules, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -371,12 +370,10 @@ async def get_device_credential(context: Context, principal: ActiveDevice, owner
         if not holds(connection, device, owner_id, context.config.platform_root_key):
             raise HubError("not_found")
         notices.clear(connection, device, owner_id, kind, now)
-        # an organization's primary record of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended), read only by a valid
-        # central executor (KONZEPT E-95, ADR-1892 section 6 as amended: its relay opens it); a company record of an
-        # organization is no primary record, so it stays `404` here as before
+        # an organization's primary record of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-23), read by
+        # every device that holds the organization's credential key (`holds`), as its first-program subscriptions; a
+        # company record of an organization is no primary record, so it stays `404` here as before
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
-        if owner_kind == records.ORG and not central.is_executor(connection, device, context.config.platform_root_key):
-            return None
         return records.get_record(connection, owner_id, kind, owner_kind) if served else None
 
     record = await _in_transaction(context, work)
@@ -411,28 +408,30 @@ async def put_device_credential(
 
     def writer(connection: Any, owner_kind: str) -> bool:
         """The device writes the owner's record: eligible for a user's `CK`, or - for an organization's primary record
-        of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended) - a valid central executor that holds the organization's
-        credential key (`writes_for`, ADR-1892; KONZEPT E-95: its login and renewal are a central executor's only)."""
+        of `records.ORG_PRIMARY_KINDS` (ADR-1882 as amended on 2026-12-23) - a device that holds the organization's
+        credential key (`writes_for`, ADR-1892), the rule of its first-program subscriptions."""
         if owner_kind == records.USER:
             return is_eligible(connection, device, owner_id)
         root = context.config.platform_root_key
-        return (
-            records.primary_kind(owner_kind, kind)
-            and central.is_executor(connection, device, root)
-            and writes_for(connection, device, owner_id, root)
-        )
+        return records.primary_kind(owner_kind, kind) and writes_for(connection, device, owner_id, root)
 
     def work(connection: Any) -> tuple[records.Change, Effects]:
         # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
         effects = Effects()
         owner_kind = records.ORG if is_org(connection, owner_id) else records.USER
+        # a device that may not write for the owner takes no lock of it: the writer is checked first, then the owner's
+        # lock is taken (the write takes it next as well, `records.put_record`) and the writer and the request checked
+        # again under it - a change of the owner's key holders, of a requesting admin's right (the organization's log
+        # holds the same row) or of the renewal's election that committed while this write waited is seen by them
+        if not writer(connection, owner_kind):
+            raise HubError("forbidden")
+        records.lock_owner(connection, owner_id, owner_kind)
         if not writer(connection, owner_kind) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
             telegram.require_stored(connection, owner_id, body.bot_id)
         # the time of the write is read once the owner's principal is held, as in `put_credential`
-        records.lock_owner(connection, owner_id, owner_kind)  # the write takes it next as well (`records.put_record`)
         written = context.clock()
         # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
         # login on the device may be another one and ends them with the write (`occasions.new_version`); a deadlock

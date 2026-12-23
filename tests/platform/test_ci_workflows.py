@@ -40,7 +40,8 @@ def test_the_table_matches_every_workflow_file_of_the_repository() -> None:
     assert cw.DEFAULT_BRANCH == "develop"
     for dispatcher, target, branch in cw.DISPATCHES:
         text = (WORKFLOW_DIR / dispatcher).read_text(encoding="utf-8")
-        assert "/dispatches" in text, dispatcher
+        # the REST call, or the CLI's dispatch of exactly that target
+        assert "/dispatches" in text or f"gh workflow run {target}" in text, dispatcher
         assert target in text, (dispatcher, target)
         assert branch in text, (dispatcher, branch)
 

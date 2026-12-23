@@ -20,11 +20,15 @@ NOW = 1_800_000_000.0
 ETAG = '"contributing"'
 TEXT = "# Contributing\n"
 PROBE = "/repos/o/r/contents/.github/CONTRIBUTING.md"
+LISTING = "/repos/o/r/contents/.github"
+"""The listing `pull_text._named` reads before `PROBE`: the probe of `.github/CONTRIBUTING.md` starts with it."""
 ROOT = "/repos/o/r/contents/CONTRIBUTING.md"
+LISTED = '"listing"'
 
 
 class GitHub:
-    """GitHub with the file at `path`: every request it saw (path, ref), a `304` for the file's `ETag`."""
+    """GitHub with the file at `path`: every request it saw (path, ref), a `304` for the file's `ETag`; a `.github`
+    directory (its listing naming the file) only when `path` is below it."""
 
     def __init__(self, path: str) -> None:
         self.path = path
@@ -32,6 +36,10 @@ class GitHub:
 
     def answer(self, request: httpx.Request) -> httpx.Response:
         self.seen.append((request.url.path, request.url.params.get("ref")))
+        if request.url.path == LISTING and self.path.startswith(".github/"):
+            if request.headers.get("If-None-Match") == LISTED:
+                return httpx.Response(304, headers={"ETag": LISTED})
+            return httpx.Response(200, json=[{"name": "CONTRIBUTING.md", "type": "file"}], headers={"ETag": LISTED})
         if request.url.path != f"/repos/o/r/contents/{self.path}":
             return httpx.Response(404, json={"message": "Not Found"})
         if request.headers.get("If-None-Match") == ETAG:
@@ -77,7 +85,8 @@ def test_the_second_read_sends_no_probe_of_the_missing_path() -> None:
     client = client_of(github, clock)
     assert read(client) == (TEXT, "CONTRIBUTING.md")
     assert read(client, "github.update_pull_request") == (TEXT, "CONTRIBUTING.md")
-    assert github.asked(PROBE) == 1
+    assert github.asked(LISTING) == 1
+    assert github.asked(PROBE) == 0  # no `.github`: the listing's `404` proves the path missing
     assert github.asked(ROOT) == 2  # the file keeps its `ETag`: the second read is a `304`
     calls = client.meter.calls
     assert calls[("github.update_pull_request", "GET /repos/{r}/*/*/*", "fresh")] == 1
@@ -90,11 +99,12 @@ def test_github_merge_always_probes_and_its_answer_ends_a_mark_the_file_proves_w
     read(client)
     read(client, "github.merge")
     read(client, "github.merge")
-    assert github.asked(PROBE) == 3
+    assert github.asked(LISTING) == 3
     github.path = ".github/CONTRIBUTING.md"  # added on the base
     assert read(client, "github.merge") == (TEXT, ".github/CONTRIBUTING.md")
     assert read(client) == (TEXT, ".github/CONTRIBUTING.md")  # the merge's answer ended the mark at once
-    assert github.asked(PROBE) == 5
+    assert github.asked(LISTING) == 5
+    assert github.asked(PROBE) == 2
 
 
 def test_the_window_ends_the_kept_404() -> None:
@@ -104,10 +114,10 @@ def test_the_window_ends_the_kept_404() -> None:
     github.path = ".github/CONTRIBUTING.md"  # added on the base: seen at most one window late
     clock[0] = NOW + quota.FRESH_REPO_S - 1
     assert read(client) is None  # the kept `404` holds, and the root has no file any more
-    assert github.asked(PROBE) == 1
+    assert github.asked(LISTING) == 1
     clock[0] = NOW + quota.FRESH_REPO_S
     assert read(client) == (TEXT, ".github/CONTRIBUTING.md")
-    assert github.asked(PROBE) == 2
+    assert github.asked(LISTING) == 2
 
 
 def test_a_file_under_github_is_read_as_before() -> None:
@@ -134,11 +144,11 @@ def test_another_ref_and_a_client_of_its_own_ask_again() -> None:
     read(client)
     read(client, ref="main")
     read(client, ref=None)
-    assert [ref for path, ref in github.seen if path == PROBE] == ["develop", "main", None]
+    assert [ref for path, ref in github.seen if path == LISTING] == ["develop", "main", None]
     alone = client_of(github, clock, fresh=False)
     read(alone)
     read(alone)
-    assert github.asked(PROBE) == 5
+    assert github.asked(LISTING) == 5
 
 
 def test_the_watch_reads_a_file_added_at_a_new_tip_at_once_despite_a_kept_404() -> None:
@@ -160,7 +170,7 @@ def test_the_watch_reads_a_file_added_at_a_new_tip_at_once_despite_a_kept_404() 
 
     assert read(client, "github.update_pull_request") == (TEXT, "CONTRIBUTING.md")  # the gate keeps the `404`
     assert asyncio.run(rule_at("1" * 40))[1] == digest("CONTRIBUTING.md")  # tip T1
-    assert github.asked(PROBE) == 2  # the watch asked the path despite the kept `404`
+    assert github.asked(LISTING) == 2  # the watch asked the path despite the kept `404`
     github.path = ".github/CONTRIBUTING.md"  # added on the base: tip T2, inside the window
     clock[0] = NOW + 1
     assert asyncio.run(rule_at("2" * 40))[1] == digest(".github/CONTRIBUTING.md")  # the new rule at once

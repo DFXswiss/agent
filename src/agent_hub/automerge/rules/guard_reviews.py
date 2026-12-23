@@ -316,10 +316,13 @@ def review2_of(
     head: str,
     model: str | None = None,
     carried: frozenset[str] = frozenset(),
+    *,
+    fallback: str | None = None,
 ) -> str:
     """`review2` of the guard's choice of the newest second run (`automerge.review2_of`): the review rule of every
-    merge, in the words of the facts - every word but `clean` and `defects` is `missing`."""
-    found = merge_review.review2_of(status, comment, model, head=head, carried=carried)
+    merge, in the words of the facts - every word but `clean` and `defects` is `missing`; `fallback` as
+    `merge_review.review2_of` takes it."""
+    found = merge_review.review2_of(status, comment, model, head=head, carried=carried, fallback=fallback)
     return found if found in ("clean", "defects") else "missing"
 
 
@@ -364,10 +367,12 @@ async def guard_reviews(
     files: Sequence[Mapping[str, Any]] | None,
     guard_user_id: int,
     model: str | None,
+    fallback: str | None = None,
 ) -> GuardReviews:
     """The review facts of `head` (`automerge.guard_sync` after the pull request was read; module docstring): the
-    comments of the pull request, its file list (`markdown_only`) and GitHub's answers through `get`. A failure of the
-    copied code fails closed (`GuardReviews()`); only `RateLimited` is raised."""
+    comments of the pull request, its file list (`markdown_only`) and GitHub's answers through `get`; `fallback` the
+    model a Review 2 may name instead of `model` for a pull request whose task fell back (ADR-1882 amendment of
+    2026-12-23). A failure of the copied code fails closed (`GuardReviews()`); only `RateLimited` is raised."""
     try:
         rules_bound = await review_rules_bound(get, repo, snap.base_sha)
         committed_at = await head_committed_at(get, repo, head)
@@ -404,7 +409,7 @@ async def guard_reviews(
             _record_review_comment(record, "first", first)
         return GuardReviews(
             judged(first, head, carried),
-            review2_of(status, second, head, model, carried),
+            review2_of(status, second, head, model, carried, fallback=fallback),
             people_of(snap.author_id, (first, second)),
             record.get("first_head", ""),
             record.get("first_created_at", ""),

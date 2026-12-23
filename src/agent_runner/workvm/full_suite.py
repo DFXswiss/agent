@@ -12,7 +12,7 @@ of the changed files stay allowed. Three places of the platform start a full sui
   the release pull request of a repository's release rule (spec 16 section 18.2, since 2026-12-06), which is not held.
 
 **Full suite** (`is_full_suite`): a command of the shell line runs `agent a38 run` (the local CI report) or
-`agent a38 job` (one job of the A38 manifest), in every form `public_ci.is_a38_run` recognises (`python -m
+`agent a38 job` (one job of the A38 manifest), in every form `a38_command.is_a38_run` recognises (`python -m
 agent_cli.a38 ...`, wrappers, `bash -c`, `eval`, command substitutions). Those are the commands that produce or
 reproduce the A38 evidence, and they are recognised by what they run, not by a file name. A CI script under any name
 (`scripts/ci.sh`, `ci/stage2.sh`, a copy of it) cannot be told apart from a targeted run in general (`pytest
@@ -22,7 +22,7 @@ evidence, because the A38 guard refuses a local CI report whose run started befo
 
 **Head** (`bundle_heads`): the run measures the head the task fetched with `github.bundle` (`docs/a38.md`, "Author
 procedure": the A38 run of a platform session runs in a clone of that bundle). The repository is the `--repository`
-of the run, else the repositories the command or its working directory names (`public_ci.concerned`) that the task
+of the run, else the repositories the command or its working directory names (`a38_command.concerned`) that the task
 fetched as a bundle, else the repository of the task's newest bundle. The head of a repository is the `head_sha` of
 the task's newest succeeded `github.bundle` of it. A run for which no head is known is refused with `NO_HEAD`: the
 platform never lets a full suite through on data it cannot read.
@@ -42,7 +42,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from agent_cli.a38_review import ReviewError, parse_review_block
-from agent_runner.workvm import public_ci
+from agent_runner.workvm import a38_command
 
 FULL_SUITE = frozenset({"run", "job"})
 """The A38 subcommands that run manifest jobs: the local CI report and a single job."""
@@ -58,13 +58,14 @@ NO_HEAD = (
     " start the full suite. Targeted tests of the changed files, named by file, stay allowed."
 )
 """The sentence of a refusal when the task fetched no bundle of the run's repository."""
-MESSAGE_LIMIT = public_ci.MESSAGE_LIMIT
+MESSAGE_LIMIT = 1024
+"""The longest message of an operation error or a tool error."""
 SHORT_HEAD = 12
 
 
 def is_full_suite(command: str) -> bool:
     """Whether the shell line runs a full suite (module docstring)."""
-    return public_ci.is_a38_run(command, subcommands=FULL_SUITE)
+    return a38_command.is_a38_run(command, subcommands=FULL_SUITE)
 
 
 async def bundle_heads(conn: Any, task_id: str) -> dict[str, str]:
@@ -109,10 +110,10 @@ def declared_head(body: object) -> str | None:
 
 def targets(command: str, cwd: str, heads: Mapping[str, str]) -> list[str]:
     """The repositories whose head the run measures (module docstring), in a stable order; empty when unknown."""
-    named = public_ci.a38_target(command)
+    named = a38_command.a38_target(command)
     if named is not None:
         return [named]
-    concerned = sorted(repo for repo in public_ci.concerned(command, cwd) if repo in heads)
+    concerned = sorted(repo for repo in a38_command.concerned(command, cwd) if repo in heads)
     if concerned:
         return concerned
     return list(heads)[:1]
