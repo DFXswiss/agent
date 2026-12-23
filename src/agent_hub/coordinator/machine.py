@@ -124,10 +124,14 @@ from . import light
 
 START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
 CHECKS, CLOSING, DONE, ASKED, CLOSED, RERUN = "checks", "closing", "done", "asked", "closed", "rerun"
-STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED)
-FIX_REVIEW, FIX_CHECKS, ASK, WRITE_BACK = "fix_review", "fix_checks", "ask", "write_back"
-KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK, WRITE_BACK)
-"""The kinds of job (`Order.kind`)."""
+HANDED_BACK = "handed_back"
+"""The step of a pull request the hub handed back to the session (`store.hand_backs`, the addendum "The hand-back"):
+the machine never decides it."""
+STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED, HANDED_BACK)
+FIX_REVIEW, FIX_CHECKS, ASK, WRITE_BACK, HAND_BACK = "fix_review", "fix_checks", "ask", "write_back", "hand_back"
+KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK, WRITE_BACK, HAND_BACK)
+"""The kinds of job (`Order.kind`); `hand_back` is the store's own, once per pull request the machine gives no job
+(`store.hand_backs`)."""
 STEP_OF = {
     REVIEW_1: REVIEW_1,
     REVIEW_2: REVIEW_2,
@@ -137,6 +141,7 @@ STEP_OF = {
     CONFLICT: CONFLICT,
     CLOSING: CLOSING,
     ASK: ASKED,
+    HAND_BACK: HANDED_BACK,
 }
 ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON = "rounds", "no_verdict", "no_push", "checks"
 REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
@@ -434,11 +439,15 @@ class Order:
     woken: UUID | None = None
     """The main session the hub started for this job because the task's newest main session had ended
     (`store.wake`); at most one per job."""
+    involved: tuple[tuple[str, str], ...] = ()
+    """The task's involvement rows of the pull request a `hand_back` job names, as `(row ID, role)`: the row ID of a
+    device's row is the ID of its operation, by which the session finds the pull request the hub cannot name."""
 
     def json(self) -> dict[str, Any]:
         return {
             **_overlap_json(self),
             **({"hub": True} if self.hub else {}),
+            **({"involved": [list(item) for item in self.involved]} if self.involved else {}),
             **({"outcome": self.outcome} if self.outcome is not None else {}),
             **({"write": self.write.json()} if self.write is not None else {}),
             "overdue": self.overdue,
@@ -479,6 +488,7 @@ class Order:
             hub=value.get("hub") is True,  # nor before the hub's own writes
             outcome=value.get("outcome"),
             write=None if value.get("write") is None else Write.of(value["write"]),
+            involved=tuple((str(item[0]), str(item[1])) for item in value.get("involved") or ()),  # `hand_back` only
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -622,7 +632,8 @@ class State:
     from there again, as if the review step had never been left."""
     start_reason: str | None = None
     """Why the machine stays in `start` while the hub keeps no pull request of the task: auto-merge's reason of a link
-    without facts (`agent_hub.automerge.reads.READ_REASONS`, `store.start_reason_of`); None in every other step."""
+    without facts (`agent_hub.automerge.reads.READ_REASONS`, `store.start_reason_of`); in `handed_back` the reason the
+    hand-back names (`store.hand_backs`); None in every other step."""
     start_code: str | None = None
     """The code of `start_reason` `read_failed` or `read_throttled` (for example `not_configured`, `rate_limited`), as
     auto-merge names it; else None."""

@@ -44,6 +44,7 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   A new hub check that needs a newer runner is gated on the feature that runner announces (the compatibility window, [platform-release.md §0.2](platform-release.md#02-release-order-and-the-compatibility-window)).
   A refusal of an outdated runner names `runner_outdated`, and an older device keeps reading its former code for it.
   Check H3b admits the review comments of older runners (gated on `review.once`); the checks H3a and H3c refuse every registration without their field, also from an older runner.
+  Check H3e refuses every `github.update_pull_request` without `ready_target` from a runner below version 7 or of an unknown version with `runner_outdated` (ADR-1932, `policy.GATE_WORK_MINIMUM`); a runner from 7 without `ready.hub` passes, and `MINIMUM` stays 6.
   Example (ADR-048): runners that push
   every 100 ms meet `429` at a hub that still admits one push per 250 ms. Roll out the hub first, then the runners.
   Exception: since the hub answers an org invitation lookup only with the proof of the code (`lookup_sig`, 03-api.md

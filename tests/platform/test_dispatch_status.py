@@ -35,7 +35,7 @@ JOBS = {
     "platform-pr-check.yml": ["check"],
     "platform-static.yml": ["static"],
     "test.yml": ["shard", "timing", "pytest"],
-    "platform-runner.yml": ["plan", "runner", "timing", "guest-linux", "combine"],
+    "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine"],
     "platform-guest-linux.yml": ["guest-linux"],
     "platform-web.yml": ["web", "vitest", "e2e-static"],
     "platform-web-e2e.yml": ["vitest", "shard", "merge"],

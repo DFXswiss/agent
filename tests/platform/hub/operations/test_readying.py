@@ -20,6 +20,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hub import compat
+from agent_hub.automerge.rules import policy as gate_policy
 from agent_hub.merging import policy
 from agent_hub.operations import readying
 from agent_hub.operations.device_state import API
@@ -79,14 +80,17 @@ def test_the_target_names_everything_or_nothing() -> None:
         readying.ReadyFacts.model_validate({"wanted": True, "extra": 1})
 
 
-def test_an_older_runner_is_never_refused_and_one_with_the_feature_must_name_the_target() -> None:
+def test_an_older_runner_from_gate_work_is_not_refused_and_one_with_the_feature_must_name_the_target() -> None:
     """The check is gated on `ready.hub` (ADR-1939, ADR-1932: a hub release never needs a runner release): a
     registration without `ready_target` from a runner that did not announce it - every release without the raise file
-    `ADR-1939.json` of this change, which still decides Ready with its own rule - is not decided here at all; from a
-    runner that announced it, it is refused with the check's own `params_invalid`, fail closed. Other types and a
-    target that wants nothing pass untouched, and whether the device announced the feature is read only for a
-    registration without the target."""
+    `ADR-1939.json`, which still decides Ready with its own rule - is not decided here when its runner is of version
+    `GATE_WORK_MINIMUM` or later (its rule takes the hub's Review 2 model), and refused with `runner_outdated`
+    when it is below it or of an unknown version (ADR-1932, amendment of 2026-12-22 point 3); from a runner that
+    announced it, it is refused with the check's own `params_invalid`, fail closed, whatever its version. Other types
+    and a target that wants nothing pass untouched, and the feature and the version are read only for a registration
+    without the target."""
     asked: list[bool] = []
+    versions: list[int | None] = []
 
     def announced(value: bool) -> Any:
         def read() -> bool:
@@ -95,13 +99,46 @@ def test_an_older_runner_is_never_refused_and_one_with_the_feature_must_name_the
 
         return read
 
-    older = readying.decide(None, readying.TYPE, None, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(False))  # type: ignore[arg-type]
-    assert older is None
-    assert readying.decide(None, readying.TYPE, None, org=ORG, wg_id=ORG, task_id=ORG) is None  # type: ignore[arg-type]
-    newer = readying.decide(None, readying.TYPE, None, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))  # type: ignore[arg-type]
-    assert newer == readying.Decision(code="params_invalid")
-    assert readying.refusal(newer) == ("rejected", "params_invalid")
-    assert asked == [False, True]
+    def version(value: int | None) -> Any:
+        def read() -> int | None:
+            versions.append(value)
+            return value
+
+        return read
+
+    def decided(feature: bool, running: int | None) -> readying.Decision | None:
+        return readying.decide(
+            None,  # type: ignore[arg-type]
+            readying.TYPE,
+            None,
+            org=ORG,
+            wg_id=ORG,
+            task_id=ORG,
+            announced=announced(feature),
+            version=version(running),
+        )
+
+    lowest = gate_policy.GATE_WORK_MINIMUM
+    assert lowest == 7
+    for passing in (lowest, lowest + 4, lowest + 10):
+        assert decided(False, passing) is None
+    for below in (None, lowest - 1, 1):
+        outdated = decided(False, below)
+        assert outdated == readying.Decision(code="runner_outdated")
+        assert readying.refusal(outdated) == ("rejected", compat.CODE)
+        assert readying.refused_field(outdated) == {}
+    assert readying.RUNNER_OUTDATED == compat.CODE
+    # the default reads no version: unknown, refused
+    assert readying.decide(None, readying.TYPE, None, org=ORG, wg_id=ORG, task_id=ORG) == readying.Decision(  # type: ignore[arg-type]
+        code="runner_outdated"
+    )
+    for any_version in (None, lowest - 1, lowest):
+        newer = decided(True, any_version)
+        assert newer == readying.Decision(code="params_invalid")
+        assert readying.refusal(newer) == ("rejected", "params_invalid")
+    assert asked == [False] * 6 + [True] * 3
+    assert versions == [lowest, lowest + 4, lowest + 10, None, lowest - 1, 1]  # never read for `ready.hub`
+    asked.clear()
     unwanted = readying.ReadyFacts(wanted=False)
     assert (
         readying.decide(None, readying.TYPE, unwanted, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))  # type: ignore[arg-type]
@@ -111,7 +148,7 @@ def test_an_older_runner_is_never_refused_and_one_with_the_feature_must_name_the
         readying.decide(None, "github.comment", None, org=ORG, wg_id=ORG, task_id=ORG, announced=announced(True))  # type: ignore[arg-type]
         is None
     )
-    assert asked == [False, True]
+    assert asked == []
     fact = compat.FACTS["ready_target"]
     assert (fact.when_missing, fact.feature, fact.types) == (compat.GATED, "ready.hub", frozenset())
     assert readying.FEATURE == "ready.hub"
@@ -356,23 +393,26 @@ class _State:
 
 
 def test_a_report_reads_whether_its_device_announced_ready_hub_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`automerge.store._knows_hub_ready` (ADR-1191, #1939): a report that tells `not_ready` for many links probes the
-    reporting device once (`Prefetched.hub_ready`), and the next report reads it again."""
+    """`automerge.store._knows_hub_ready` and `_runner` (ADR-1191, #1939): a report that tells `not_ready` or decides a
+    Ready for many links probes the reporting device once, its features and its runner version in one statement
+    (`Prefetched.runners`), and the next report reads it again; without a device nothing is read."""
     from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
     from agent_hub.device import features  # noqa: PLC0415
 
     probed: list[UUID] = []
 
-    def announced(_connection: Any, device: UUID, feature: str) -> bool:
-        assert feature == features.READY_HUB
+    def features_and_version(_connection: Any, device: UUID) -> tuple[frozenset[str], int | None]:
         probed.append(device)
-        return True
+        return frozenset({features.READY_HUB}), 17
 
-    monkeypatch.setattr(features, "announced", announced)
+    monkeypatch.setattr(features, "features_and_version", features_and_version)
     report = automerge_store.Prefetched({}, {})
     assert [automerge_store._knows_hub_ready(None, ORG, report) for _ in range(3)] == [True] * 3  # type: ignore[arg-type]
+    assert automerge_store._runner(None, ORG, report) == (True, 17)  # type: ignore[arg-type]
     assert probed == [ORG]
     assert automerge_store._knows_hub_ready(None, ORG, automerge_store.Prefetched({}, {})) is True  # type: ignore[arg-type]
+    assert probed == [ORG, ORG]
+    assert automerge_store._runner(None, None, report) == (False, None)  # type: ignore[arg-type]
     assert probed == [ORG, ORG]
 
 
@@ -420,6 +460,7 @@ def test_a_recorded_ready_makes_the_report_read_its_pull_request_again(
         kept,
         NOW,
         device=None,
+        prefetched=automerge_store.Prefetched({}, {}),
         looks=looks if registered else None,
     )
     assert forgotten == ([(REPO_ID, 7)] if registered else [])

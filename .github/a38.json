@@ -127,6 +127,11 @@
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
+      "job": "realhub",
+      "reason": "The tests of tests/platform/tool/realhub, which serve a hub, the agent tool and device doubles in one test process, in parts of their own beside the shards with two xdist workers each; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-runner.yml",
       "job": "plan",
       "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run and a run on the newest staging head of the release suites a person starts (ADR-1065 sections 9 and 11) select everything): a selection step, no test itself; not part of the author report."
     },

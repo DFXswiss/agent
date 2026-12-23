@@ -178,12 +178,15 @@ The hub's answer tells the device what to tell the task's live session, and the 
 - `refused` with GitHub's code, and `stopped` after three refusals of one head;
 - the reason that holds a head whose Review 1 and Review 2 are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
-  it cannot write for the organization by the order of before to a runner without `ready.hub` -, and `not_ready` when
+  it cannot write for the organization by the order of before to a runner of version 7 or later without `ready.hub`
+  (a runner below 7 or of an unknown version gets no `ready` order, ADR-1932 amendment of 2026-12-22 point 3) -, and
+  `not_ready` when
   the hub's own Ready of the head ended without the write (`merge_outdated` when the pull request or the hub's facts
   no longer allowed it, else `upstream_error`; the hub wants it again on its next report, at most three hub Ready
   intents per head, and the third failure is told with the reason `stopped`: a person marks it ready or pushes a new
   head), or with the reason `ready_writer_unavailable` once per head where the hub has no writer for the organization
-  and the device writes no Ready (a person marks it ready; the hub writes it itself once it has the writer); the
+  and the device writes no Ready (a person marks it ready; the hub writes it itself once it has the writer; for a
+  runner below 7, which would word it as its own failed call, it is only audited, not told); the
   hub's writer is the organization's pull request lifecycle writer of the coordinator role, never the merge
   executor's `merge` token; `not_ready` with the reason `ready_reverted` once when a push during the hub's Ready made
   a newer, unreviewed head ready and the hub set it back to draft (ADR-1939 section 2);
@@ -279,6 +282,13 @@ every pull request a person set `off`.
     section 7; the merge executor's `merge` token never writes Ready, ADR-1939 section 2)
   - Remedy: a person marks the draft ready (or pushes a new head); for the writer an operator registers the
     organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself
+- Audited, not told: `not_ready` with `ready_writer_unavailable` for a watching runner below version 7 or of an unknown
+  version
+  - Meaning: such a runner's own Ready rule would judge Review 2 with the base's `review2_model`, so the hub gives it no
+    `ready` order (ADR-1932, amendment of 2026-12-22 point 3), and the hub has no writer for the organization; the
+    runner's sessions get `runner_outdated` for every `github.update_pull_request`, while their VM work goes on
+  - Remedy: update the device to a runner of version 7 or later; meanwhile a person marks the draft ready, or the hub
+    writes it once the organization's coordinator-role writer is registered
 - Told: the hub set a newer head back to draft (`not_ready` with `ready_reverted`)
   - Meaning: a push reached the pull request while the hub wrote the Ready of the older head, so GitHub marked the
     unreviewed newer head ready; the hub converted it back to draft through the same writer (ADR-1939 section 2)

@@ -120,9 +120,9 @@ are their own tasks already and only referenced here.
 
 - Package: [WP-00](runner-logic-inventory/work-packages.md)
   - Title: Foundation: the `decisions` of the desired state, and the device settings that become its fields
-  - Items: 9
+  - Items: 8
   - Depends on: none
-  - State: planned
+  - State: in review (#1966)
 - Package: [WP-01](runner-logic-inventory/work-packages.md)
   - Title: The hub names the VM of a session and orders the life cycle of session VMs
   - Items: 19
@@ -130,7 +130,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-02](runner-logic-inventory/work-packages.md)
   - Title: The hub names the image version, orders golden switches and updates of the device
-  - Items: 11
+  - Items: 12
   - Depends on: WP-00, WP-01
   - State: planned
 - Package: [WP-03](runner-logic-inventory/work-packages.md)
@@ -1830,6 +1830,7 @@ covers that.
     Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`; `src/agent_runner/pings/note.py` `quiet`).
     The end of an operation the hub names in `quiet_operations` wakes nobody and its pending answer names no wake.
     With `wake_on_stopped_child` false the end of a child the session stopped itself wakes nobody.
+    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so every such end wakes it.
   - Package: WP-12
 - ID: EA-05
   - Risk: medium
@@ -2059,6 +2060,7 @@ covers that.
   - Where: `src/agent_runner/github/moved_target.py` `reason`, `_excuse`, `_held`, `legitimate`, `state_of`, `conflicted`, `_github`, `check`, `_new_case` (374-411, 512-725)
   - Decides: whether a session's turn end is a forbidden "waiting for the target branch" case that is counted, reported and answered.
     Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false a case is still counted and reported but not answered, as the hub decided.
+    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so its case is answered.
   - Package: WP-28
 - ID: GB-07
   - Risk: medium
@@ -5387,6 +5389,10 @@ covers that.
   - Items: none - test vectors only
 - Module: `src/agent_runner/crypto/wrap.py`
   - Items: none - wrap format only
+- Module: `src/agent_runner/decisions/__init__.py`
+  - Items: none - the one reader of the hub's decisions (ADR-820, WP-00): it holds and checks what the hub sent and keeps it in the home, deciding nothing
+- Module: `src/agent_runner/decisions/reconcile.py`
+  - Items: none - the reconcile step that takes the hub's decisions of each device state, deciding nothing
 - Module: `src/agent_runner/dfxdebug/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/dfxdebug/access.py`
@@ -6636,6 +6642,11 @@ covers that.
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`
   - Items: WV-05, WV-28
+- Module: `src/agent_runner/workvm/remote.py`
+  - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) as sealed, numbered records between the two devices and decides nothing: where the VM runs is the hub's placement (transport, format)
+  - `ATTEMPTS` (transport): the source reopens a broken stream for the same call under its ID, which the target runs at most once and answers again from its kept result, so a repetition never repeats an effect and is no retry policy
+  - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
+  - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/service.py`

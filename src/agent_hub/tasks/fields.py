@@ -366,7 +366,8 @@ def update(
         from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service imports this module
 
         stop_sessions(connection, task, now, actor, effects)
-        audit(connection, actor, "task.close", task, now, detail={"by": "user"})
+        # a person closed it, or a rule acting for the person who saved it (the hub, ADR-906 section 8)
+        audit(connection, actor, "task.close", task, now, detail={"by": "hub" if actor.kind == "hub" else "user"})
     elif status is not None:
         if task.state == CLOSED:
             task = write_state(connection, task, IDLE, None, now, actor=actor, effects=effects)
@@ -419,7 +420,6 @@ def put_fields(
     """The route's transaction: the answer `{task}` and the effects to send after the commit."""
     from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
     from agent_hub.tasks.service import writable  # noqa: PLC0415 - the service imports this module
-    from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 
     now = context.clock()
@@ -432,38 +432,68 @@ def put_fields(
     guard = ranks.concurrent() if rank_only else trees.concurrent()
     with guard, context.pool.connection() as connection, connection.transaction():
         # the right first, without a lock (the answers of `task_for_write`: `404` unknown, `403` without the right), so
-        # a caller who may not write the task takes no lock of its workgroup or organization; then steps 1, 2 and 2b of
-        # `agent_hub.workitems.store.LOCK_ORDER`, before the task's row and the audit lock - only a request that names
-        # a field of the hierarchy, the keys or the rank takes them -, then the task's row. The right is checked once:
-        # a second check before the row lock (as `task_for_write` would make it) guards nothing the first does not
+        # a caller who may not write the task takes no lock of its workgroup or organization; then the write
+        # (`write_checked`). The right is checked once: a second check before the row lock (as `task_for_write` would
+        # make it) guards nothing the first does not
         place = writable(connection, user, task_id)
-        trees.lock_fields(connection, changes, place)
-        # a move in the rank writes a key of the task (`task_rank_unique`): its row `FOR UPDATE` from the start
-        # (`taskstate.KEY_LOCK`), never a writer's lock that the update would upgrade while holding it
-        task = cast(TaskRow, lock_task(connection, task_id, key=trees.RANK_FIELD in named))
-        before = watched.snapshot(connection, switches, task_id)
-        on = switches.enabled(WORK_MANAGEMENT)
-        # the stored values the watchers' snapshot read under the row lock are the ones `update` starts from
-        current = stored(connection, task_id) if before is None else before[0]
-        actor = Actor("user", user)
-        # the task's own audit row joins the request's next append, or is appended at the end of the block: one append
-        # for it and a move's spread row (`agent_hub.audit.chain.held`)
-        with held(connection):
-            written = update(
-                connection, task, changes, now=now, actor=actor, effects=effects, workflows=on, current=current
-            )
-            # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9); they compare
-            # with the values `update` read with the frame's row
-            after = None if written is None else written[1]
-            watched.changed(connection, switches, task, before, user=user, now=now, effects=effects, after=after)
-            # the areas' last steps, after every other row of the request (`TASK_FINISH`)
-            for step in hooks("finish"):
-                step(connection, now, Actor("user", user))
+        written = write_checked(
+            connection, switches, task_id, place, changes, now=now, actor=Actor("user", user), effects=effects
+        )
         # the answer is the row of the frame: what runs after its read writes no column of the task - the areas' after
         # steps write other tasks (`TASK_AFTER`), the watchers their own rows, the finish steps audit rows - so a
         # second read would read the same row (ADR-1191); a request that changed nothing reads it here
         body = {"task": rows.task_json(connection, task_id) if written is None else written[0]}
     return body, effects
+
+
+def write_checked(
+    connection: Connection,
+    switches: Switches,
+    task_id: UUID,
+    place: tuple[UUID, UUID],
+    changes: Mapping[str, Any],
+    *,
+    now: datetime,
+    actor: Actor,
+    effects: Effects,
+) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """The write of `PUT /v1/tasks/{task}/fields` once the right of the actor was checked (`place`, the task's
+    `(workgroup, organization)` as that check read it): the fields route for a person, and the action of a rule for
+    the person who last saved it (`agent_hub.automation.engine`, ADR-906 section 8: a rule's change goes through the
+    same hub functions a person's change goes through). Steps 1, 2 and 2b of `agent_hub.workitems.store.LOCK_ORDER`
+    before the task's row and the audit lock - only a write that names a field of the hierarchy, the keys or the rank
+    takes them -, then the task's row, `update`, the watchers and the areas' last steps. The answer is that of
+    `update`. `actor` is the person of the request (`user`), or the hub for a rule's change, which leaves nobody out of
+    the watchers' notifications."""
+    from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
+    from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
+
+    named = set(changes)
+    trees.lock_fields(connection, changes, place)
+    # a move in the rank writes a key of the task (`task_rank_unique`): its row `FOR UPDATE` from the start
+    # (`taskstate.KEY_LOCK`), never a writer's lock that the update would upgrade while holding it
+    task = cast(TaskRow, lock_task(connection, task_id, key=trees.RANK_FIELD in named))
+    before = watched.snapshot(connection, switches, task_id)
+    on = switches.enabled(WORK_MANAGEMENT)
+    # the stored values the watchers' snapshot read under the row lock are the ones `update` starts from
+    current = stored(connection, task_id) if before is None else before[0]
+    # the task's own audit row joins the request's next append, or is appended at the end of the block: one append
+    # for it and a move's spread row (`agent_hub.audit.chain.held`)
+    with held(connection):
+        written = update(
+            connection, task, changes, now=now, actor=actor, effects=effects, workflows=on, current=current
+        )
+        # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9); they compare
+        # with the values `update` read with the frame's row
+        after = None if written is None else written[1]
+        person = actor.id if actor.kind == "user" else None
+        watched.changed(
+            connection, switches, task, before, user=person, now=now, effects=effects, after=after, actor=actor
+        )
+        # the areas' last steps, after every other row of the request (`TASK_FINISH`)
+        for step in hooks("finish"):
+            step(connection, now, actor)
+    return written
 
 
 def start_progress(connection: Connection, task_id: UUID) -> bool:

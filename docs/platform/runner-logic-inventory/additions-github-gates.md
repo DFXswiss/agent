@@ -43,9 +43,11 @@ RG-04 is removed since WP-29a (its section below names what went).
   outside the request path (`agent_hub.prflow.ready` with the organization's `pull.lifecycle` writer of the coordinator role, `prflow.live.GitHubWriter`, by the node ID the central reader keeps).
   `ready_rule.check`, `need_of`, `hold_of`, `own_accounts`, `refusal` and `permit` and `automerge.ready` are gone; the device names
   the target only (`ready_target.py`) and `ready_shapes` refuses every Ready write of a runner.
-  The check is gated on the runner feature `ready.hub`, so hub and runners may be released in any order: an older
-  runner registers as before and keeps its own old rule until it is updated; the hub's minimum runner version is
-  unchanged (ADR-1932).
+  The check is gated on the runner feature `ready.hub`, so hub and runners may be released in any order.
+  An older runner of version 7 or later registers as before and keeps its own old rule, which takes the hub's Review 2
+  model, until it is updated.
+  A runner below 7 or of an unknown version is refused `runner_outdated` in H3e and gets no `ready` order of auto-merge
+  (ADR-1932 as amended by #2104, `policy.GATE_WORK_MINIMUM`); the hub's minimum runner version stays 6.
 
 ### RG-02  Which reviews a merge needs into a base, and which model Review 2 must name
 - where: `src/agent_runner/github/review_rule.py` `requirement` (307), `facts` (326), `code` (249), `refusal` (338), `central_model` (267), `governed_model` (286), `review2_of` (151), `_counted` (174); `src/agent_runner/github/review2_decision.py` `take` (44), `model` (58); `src/agent_runner/github/approval-policy.json` (`bases.*.review2_model`, `review2_model_preferred`)

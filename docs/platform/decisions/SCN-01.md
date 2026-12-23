@@ -74,9 +74,9 @@ Findings reported, not changed here (see the SCN-01 report): pool VMs filled bef
    timed task the spec waits for the runner's pool *and* the hub's capacity report (`capacity.pool_ready`, sent with
    the 15 s heartbeat), so the scheduler's estimate is the warm-pool one.
 7. **Emptying the pool** (`POST /pool/drain {"size": n}`, `n` 0 or 1): the runner has no drain command; the route
-   stops the daemon, deletes the pool VMs it reports (`pool status`, own prefix only), sets
-   `AGENT_RUNNER_TEST_POOL_EMPTY=1` for `n` = 0 or removes it for `n` = 1 (`pool_env`; the pool size itself is not
-   configurable) and starts it again; the start-up reconciliation marks the vanished rows deleted (05 §3.5).
+   stops the daemon, deletes the pool VMs it reports (`pool status`, own prefix only), sets the device override
+   `pool.session` `n` at the hub (ADR-820, `orchestrator.decisions`; formerly `AGENT_RUNNER_TEST_POOL_EMPTY`) and
+   starts it again; the start-up reconciliation marks the vanished rows deleted (05 §3.5).
    `{"size": 1}` restores the pool.
 8. **The answer in the chat** (E2E-06/07/08): asserted in the chat of the task page (WEB-05, `chat.output`,
    `chat.prompt.text`); E2E-06 additionally opens the stored `session.output` with the user's own identity (opened

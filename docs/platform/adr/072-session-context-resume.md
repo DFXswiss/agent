@@ -6,6 +6,8 @@ Amended by the addendum of 2026-12-12 below (rule E-67, owner decision): a check
 Amended by [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (2026-12-07, rule E-62): §4: the local cache keeps the newest checkpoint of a task only while the task is open.
 Once the task is closed and the hub holds its newest checkpoint, the runner removes the task's cached checkpoints and logs with the rest of the task; a restore of a reopened task downloads from the hub like on any other device.
 A checkpoint the hub refused (quota, a hub without the route) stays the only copy: it holds the wipe, which fails loudly (`held_upload`) a day after the close and is retried, and is never deleted silently.
+Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): §4 and §6: the checkpoint interval, the size limits and the restore wait are the hub's `context` (`interval_s`, `workspace_mib`, `transcript_mib`, `wait_s`); the size cap of the local cache stays a bound of the device - the device state's `decisions`, which the hub stores per device;
+the device holds no default of its own.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no

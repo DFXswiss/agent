@@ -54,6 +54,7 @@ from agent_hub.auth.keys import (
     ed25519_verifier,
     session_verifier,
 )
+from agent_hub.automerge.rules import policy
 from agent_hub.config import HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE, WRITER_VARIABLE, run_migrate
 from agent_hub.db.pool import open_pool
@@ -78,9 +79,10 @@ CURRENT_RUNNER_FEATURES = ["log.trust", "log.agents_alongside", "capacity.move"]
 """What a device of the tests announces unless a test says otherwise: the runner of this release verifies `trust`
 (ADR-082 section 9.1 as amended) and agents added `alongside` (ADR-432), so an organization with devices accepts
 them, and takes part in the moves of ADR-631 (`capacity.move`, ADR-1284 decision 6)."""
-CURRENT_RUNNER_VERSION = runner_version.MINIMUM
-"""The runner version a device of the tests runs unless a test says otherwise: the runner of this release, which meets
-the minimum of the hub (KONZEPT E-89); a test of the rule sets another one."""
+CURRENT_RUNNER_VERSION = max(runner_version.MINIMUM, policy.GATE_WORK_MINIMUM)
+"""The runner version a device of the tests runs unless a test says otherwise: one that meets the minimum of the hub
+(KONZEPT E-89) and gets gate work (`policy.GATE_WORK_MINIMUM`, ADR-1932 amendment of 2026-12-22); a test of either rule
+sets another one."""
 MIN_SERVER_VERSION = 160000
 LOOPBACK_HOSTS = frozenset({"localhost", "::1"})
 ROLE_ATTRIBUTES = sql.SQL("LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")

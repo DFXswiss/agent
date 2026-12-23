@@ -58,14 +58,14 @@ Changed 2026-12-12 by the owner's decision "the hub stores no pictures" (ADR-085
    frame on both sides for no attacker the design does not already stop.
 10. **Bandwidth choice in the viewer, cap at the device.**
     Three steps (250/1000/3000 kbit/s) stored in the browser;
-    the device caps with `BROWSER_LIVE_MAX_KBPS`.
+    the device caps with `decisions.browser.live_max_kbps`.
     The device sends the largest wish of the viewers; the hub holds
     each viewer's stream to its own wish (one slot per stream, a newer frame replaces an unsent one).
 11. **Web search.**
     Claude Code's own `WebSearch` for Anthropic access (API key, subscription); refused for the
     platform access whose provider offers none.
     No paid search interface and no automated search engine query
-    before the client's answer to F9; the switch `BROWSER_SEARCH_URL` is empty by default.
+    before the client's answer to F9; the switch `decisions.browser.search_url` is empty by default.
 12. **Idle default 600 s.** A browser holds a standard VM (4 CPU, 8 GiB); ten minutes without a call frees it.
     A
     session may ask for 60–3600 s at open.

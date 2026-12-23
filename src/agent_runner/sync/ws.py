@@ -213,7 +213,8 @@ the facts only from such a device and lets the comments of an older runner pass 
 lists `retry_of` only for such a device; `ready.hub` - it decides no Ready and writes none, and names `ready_target` in
 every registration of `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so
 the hub decides Ready for such a device and refuses its registration without the target, while an older runner's
-passes as before."""
+passes as before from version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's
+`policy.GATE_WORK_MINIMUM`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
