@@ -2320,6 +2320,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The name of an own type and the key prefix of a topic are sealed events (`type.profile`, `topic.key`) and never reach the hub in clear
   - Purpose: enforcing the hierarchy, the progress of children, numbering keys for every writer, resolving a key to its task, filters
 - Data: Time logging and estimates (ADR-906 §9): per work log of a task (`hub.work_log`) whose work it is, from when and how many seconds, who wrote it when, who voided it when and which log it replaced; a task's original and remaining estimate in seconds (`task.estimate_seconds`, `task.remaining_seconds`);
+  a task's time spent in seconds, the sum of its live logs kept by the triggers `work_log_spent` and `work_log_spent_void` (`task.spent_seconds`);
   the audit rows `task.worklog` and `task.worklog_void` with the remaining estimate before and after.
   Never the note of a log: it stays sealed in the workgroup event `task.worklog`
   - Purpose: the time spent on a task and the sums over its children, the order and the query of a list by an estimate or the time spent, who may correct or void which log

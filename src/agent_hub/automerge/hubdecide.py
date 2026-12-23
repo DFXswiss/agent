@@ -25,8 +25,10 @@ Now the hub also decides a link whose pull request may be finished by its own re
 - **Only an order is kept**: the hub keeps the decision only when it handed an attempt to the executor and carries
   nothing a device must carry out or say - no Ready, no start of the light checks, no notice (`_ordered_only`). Any
   other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it alone
-  delivers is marked delivered. The draft's Ready stays with the device's report until WP-29b (#1939) moves it to the
-  hub. A link decided without an order is left alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
+  delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939) the hub
+  writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the task, while
+  this pass keeps no Ready (its intent is rolled back with the decision). A link decided without an order is left
+  alone on the same build of its facts for `TRIED_SECONDS` (`TRIED`).
 - **Bounds**: at most `SCAN_LIMIT` pull requests and links are read - of each pull request its `ROWS_PER_PULL` newest
   task links - and `DECIDE_PER_PASS` decided per pass, the newest build first, and
   at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
