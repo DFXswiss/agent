@@ -138,7 +138,7 @@
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "cancelled",
-      "reason": "The suite's commit status after a run cancelled before its aggregator started (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the run was cancelled, checks out nothing, tests nothing."
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-guest-linux.yml",
@@ -248,7 +248,7 @@
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "cancelled",
-      "reason": "The suite's commit status after a run cancelled before its aggregator started (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the run was cancelled, checks out nothing, tests nothing."
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/test.yml",
@@ -263,7 +263,7 @@
     {
       "workflow": ".github/workflows/test.yml",
       "job": "cancelled",
-      "reason": "The suite's commit status after a run cancelled before its aggregator started (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the run was cancelled, checks out nothing, tests nothing."
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/ci-after-review-1.yml",

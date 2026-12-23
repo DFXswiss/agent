@@ -716,7 +716,7 @@ jobs:
           exit 1
 
   # a run cancelled after the jobs before `combine` ended but before it started leaves no pending status (ADR-2111,
-  # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` when the aggregator was skipped
+  # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` when the aggregator did not run to its result
   cancelled:
     name: cancelled run
     needs: [combine]
@@ -728,7 +728,7 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Report the cancelled run as a commit status
-        if: needs.combine.result == 'skipped' && github.event_name == 'workflow_dispatch'
+        if: (needs.combine.result == 'skipped' || needs.combine.result == 'cancelled') && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)

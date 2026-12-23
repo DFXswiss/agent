@@ -129,9 +129,11 @@ def test_every_job_of_a_heavy_suite_takes_part_and_its_aggregator_decides(name: 
         # job ran
         others = set(ds.HEAVY_STEPS[name]) - {aggregator}
         assert all("cancel" in ds.HEAVY_STEPS[name][job][1] for job in others - {ds.CANCELLED_JOB})
-        assert ds.HEAVY_STEPS[name][ds.CANCELLED_JOB][1] == ("skipped",)
+        assert ds.HEAVY_STEPS[name][ds.CANCELLED_JOB][1] == ("not_run",)
         # the step reads the aggregator's result: `cancelled()` in a job that starts after the cancel is false
-        assert jobs[ds.CANCELLED_JOB]["steps"][0]["if"] == f"needs.{aggregator}.result == 'skipped' && {ds.DISPATCH}"
+        assert jobs[ds.CANCELLED_JOB]["steps"][0]["if"] == (
+            f"(needs.{aggregator}.result == 'skipped' || needs.{aggregator}.result == 'cancelled') && {ds.DISPATCH}"
+        )
         assert jobs[ds.CANCELLED_JOB]["steps"][0]["env"]["RESULT"] == "cancelled"
     else:
         # one context per job: each posts pending first and its own result last
@@ -168,7 +170,7 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
                 found += 1
                 assert step["run"] == ds.STATUS_RUN, path.name
                 conditions = {condition for _name, condition, _result in ds.STEPS.values()}
-                conditions |= {ds.skipped_condition(name) for name in ds.AGGREGATORS}
+                conditions |= {ds.not_run_condition(name) for name in ds.AGGREGATORS}
                 assert step["if"] in conditions, path.name
                 assert step["if"].endswith(ds.DISPATCH), path.name
     expected = 2 * len(ds.LIGHT_CONTEXTS) + sum(

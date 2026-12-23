@@ -99,14 +99,15 @@ Decision:
 
 1. Each heavy suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) gets one last job, `cancelled`, that needs the aggregator.
    It lives in the suite itself, so it covers the suite's own run and the run the release suites call alike.
-2. Its one step is the pinned `cancel` step of decision 4 above with another condition: `needs.<aggregator>.result == 'skipped' && github.event_name == 'workflow_dispatch'`.
-   The aggregator's one condition is `!cancelled()`, so it is skipped only when the run was cancelled before it started, and its result is set before this job starts.
+2. Its one step is the pinned `cancel` step of decision 4 above with another condition: `(needs.<aggregator>.result == 'skipped' || needs.<aggregator>.result == 'cancelled') && github.event_name == 'workflow_dispatch'`.
+   The aggregator's one condition is `!cancelled()`: it ends `skipped` when the run was cancelled before GitHub queued it, and `cancelled` when the run was cancelled while it waited for a runner (GitHub checks the condition again) or while it ran.
+   A running aggregator posts the same `error` (`cancelled`) itself, so the second post changes nothing; its result is set before this job starts.
    A job that starts after the cancel cannot use `cancelled()`: in its steps that function reads the job's own status, which was never cancelled.
    The step posts `error` (`cancelled`) with the run's link, so a person sees which run to start again.
    `error` is a final state that never counts as passed; `cancelled` stays no test failure, which is why the state is not `failure`.
-3. The job runs in every dispatched run (`always() && github.event_name == 'workflow_dispatch'`), and its step only when the aggregator was skipped.
+3. The job runs in every dispatched run (`always() && github.event_name == 'workflow_dispatch'`), and its step only when the aggregator did not run to its result.
    A skipped job would count against the suite: the release gate passes a suite only when every job of its run succeeded, and a skipped job did not.
    It costs one short job per dispatched run of these suites, which only a person starts (CONTRIBUTING.md, "Default CI budget").
 4. A newer run of the same group starts only after the cancelled run ended, its job `cancelled` included, so it never overwrites the newer run's `pending`.
 5. The job holds exactly `contents: read` and `statuses: write`, checks out nothing and runs no code of the commit.
-   `tests/platform/dispatch_status.py` pins it (`cancelled_job`, `heavy_step`, `skipped_condition`, `HEAVY_STEPS`), and `tests/platform/test_dispatch_status.py` checks it in each suite.
+   `tests/platform/dispatch_status.py` pins it (`cancelled_job`, `heavy_step`, `not_run_condition`, `HEAVY_STEPS`), and `tests/platform/test_dispatch_status.py` checks it in each suite.
