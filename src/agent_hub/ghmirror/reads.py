@@ -217,13 +217,12 @@ def fact_of(read: str, data: object) -> Fact | None:
 
 
 def _value(name: str, value: Any) -> object:
-    """A field in the form both sides are compared in: a set of labels sorted, a list as a tuple, bytes as bytes."""
+    """A field in the form both sides are compared in: labels as a sorted tuple, any other list as a tuple (the
+    database answers an array as a list, the reader of a delivery gives a tuple); a digest is `bytes` on both sides."""
     if name in UNORDERED:
         return tuple(sorted(value))
     if isinstance(value, list | tuple):
         return tuple(value)
-    if isinstance(value, memoryview):
-        return bytes(value)
     return value
 
 

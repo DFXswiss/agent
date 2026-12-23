@@ -115,6 +115,9 @@
    "MAX_OWNERS": "answer",
    "MAX_SEEN": "answer"
   },
+  "src/agent_hub/ghmirror/reads.py": {
+   "MAX_WAITING": "answer"
+  },
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
