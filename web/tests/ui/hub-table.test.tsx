@@ -1,7 +1,7 @@
 // U-WEB-hub-table (ADR-906 section 6, invariant 7; WM-25a): the task overview's table while the hub has work management
-// on sends its sort and its ranges over values the hub holds as the hub part of a query - the order in either
-// direction, the ranges of the number, the creation and the last activity as clauses, joined with the query field -
-// and shows the rows in the hub's order; while the switch is off it works as before.
+// on sends its ranges over values the hub holds - the number, the creation and the last activity - as clauses of the
+// hub part of a query, joined with the query field, and shows the hub's rows without a second filter; its sorts stay
+// the browser's (no order for the hub, hub-call-inventory V-PR2181); while the switch is off it works as before.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -133,40 +133,36 @@ async function table() {
   await waitFor(() => expect(numbers()).toHaveLength(3));
 }
 
-describe('the table with the hub order and ranges (WM-25a)', () => {
-  it('sends a sort over the number to the hub in either direction and shows the rows in its order', async () => {
+describe('the table with the hub ranges (WM-25a)', () => {
+  it('keeps every sort of the table in the browser: the hub gets no order', async () => {
     const t = await world(true);
     mount(t);
     await table();
     // by the latest activity at first, as before
     expect(numbers()).toEqual([B, C, A]);
     fireEvent.click(within(header('#')).getByTestId('table.sort'));
-    await waitFor(() => expect(lastQuery(t)).toEqual({ order: [{ field: 'number', dir: 'asc' }] }));
     await waitFor(() => expect(numbers()).toEqual([A, B, C]));
-    fireEvent.click(within(header('#')).getByTestId('table.sort'));
-    await waitFor(() => expect(lastQuery(t)).toEqual({ order: [{ field: 'number', dir: 'desc' }] }));
-    await waitFor(() => expect(numbers()).toEqual([C, B, A]));
-    // a sort over a sealed value stays the browser's: no order for the hub
-    fireEvent.click(within(header('Title')).getByTestId('table.sort'));
-    await waitFor(() => expect(lastQuery(t)).toBeNull());
-    await waitFor(() => expect(numbers()).toEqual([A, C, B]));
+    expect(lastQuery(t)).toBeNull();
   });
 
-  it('joins the query field and lets the table order by the hub before the query order over the loaded rows', async () => {
+  it('joins the range with the query field, and the query keeps its order over the loaded rows', async () => {
     const t = await world(true);
     mount(t, '#query=status%20%3D%20todo%20ORDER%20BY%20title%20ASC');
     await table();
     // the query's order of the titles over the loaded rows: One, Three, Two
     await waitFor(() => expect(numbers()).toEqual([A, C, B]));
-    fireEvent.click(within(header('#')).getByTestId('table.sort'));
-    fireEvent.click(within(header('#')).getByTestId('table.sort'));
+    fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
     await waitFor(() =>
       expect(lastQuery(t)).toEqual({
-        where: { field: 'status', op: '=', value: 'todo' },
-        order: [{ field: 'number', dir: 'desc' }],
+        where: {
+          and: [
+            { field: 'status', op: '=', value: 'todo' },
+            { field: 'number', op: '>=', value: 2 },
+          ],
+        },
       }),
     );
-    await waitFor(() => expect(numbers()).toEqual([C, B, A]));
+    await waitFor(() => expect(numbers()).toEqual([A, C, B]));
   });
 
   it('sends the range of the number as clauses, which the browser then applies no more', async () => {

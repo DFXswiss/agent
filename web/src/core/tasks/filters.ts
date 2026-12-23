@@ -192,8 +192,7 @@ export function filterParams(key: string | null, params: URLSearchParams, withOr
     if (name === 'open' || name === 'query') continue;
     if (value != null && (withOrder || name !== 'order')) params.set(hub, value);
   }
-  // a count has no order: the hub refuses a counter request whose query names one (`/query/order`)
-  const query = hubQueryOf(filter, withOrder);
+  const query = hubQueryOf(filter);
   if (query !== null) params.set('query', query);
 }
 
@@ -209,12 +208,10 @@ function jsonOf(text: string): unknown {
 /**
  * The hub's parameter `query` of a filter: "only open tasks" (`OPEN_QUERY`), the hub part of a query, or both as one
  * tree (`AND` of the two conditions); null for neither. A query part that is no tree of a condition is left out (the
- * key is the page's own writing, `core/query/search.ts`). With `withOrder` the query's order goes along (the list); a
- * counter takes none (WM-25).
+ * key is the page's own writing, `core/query/search.ts`).
  */
-export function hubQueryOf(filter: HubFilter, withOrder = true): string | null {
+export function hubQueryOf(filter: HubFilter): string | null {
   const parts: unknown[] = [];
-  let order: unknown = undefined;
   if (filter.open != null) parts.push(JSON.parse(OPEN_QUERY).where);
   if (filter.query != null) {
     const tree = jsonOf(filter.query);
@@ -223,24 +220,9 @@ export function hubQueryOf(filter: HubFilter, withOrder = true): string | null {
     const and = typeof where === 'object' && where !== null ? (where as { and?: unknown }).and : undefined;
     if (Array.isArray(and)) parts.push(...(and as unknown[]));
     else if (where !== undefined && where !== null) parts.push(where);
-    // the order of the table by values the hub holds (WM-25): the hub orders the list by it
-    order = withOrder && typeof tree === 'object' && tree !== null ? (tree as { order?: unknown }).order : undefined;
   }
-  const ordered = Array.isArray(order) && order.length > 0;
-  if (parts.length === 0 && !ordered) return null;
-  return JSON.stringify({
-    ...(parts.length > 0 && { where: parts.length === 1 ? parts[0] : { and: parts } }),
-    ...(ordered && { order }),
-  });
-}
-
-/** The order a list key's query names for the hub (`{"field", "dir"}` each; empty without one): the table's order
- *  by values the hub holds (WM-25), which replaces the list's `order` at the hub. */
-export function queryOrderOf(key: string | null): readonly { readonly field: string; readonly dir: string }[] {
-  const text = parseFilter(key).query;
-  const tree = text == null ? null : jsonOf(text);
-  const order = typeof tree === 'object' && tree !== null ? (tree as { order?: unknown }).order : undefined;
-  return Array.isArray(order) ? (order as { field: string; dir: string }[]) : [];
+  if (parts.length === 0) return null;
+  return JSON.stringify({ where: parts.length === 1 ? parts[0] : { and: parts } });
 }
 
 const URGENCY_RANK: Readonly<Record<string, number>> = { low: 0, normal: 1, high: 2, urgent: 3 };

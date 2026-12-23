@@ -280,15 +280,13 @@ The table:
   A hub order (activity, created, urgency) is used where it exists;
   every other column sorts the loaded rows in the client and offers "load all" (the bounded scan of ADR-086 with its
   count).
-  *Amended by [ADR-906](906-work-management.md) (work package WM-25a, invariant 7):* while the feature
-  `work_management` is on, a sort over a value the hub holds - the number, urgency, created and last activity - is the
-  hub's in both directions, sent as the order of the query's hub part; over a sealed value the client sorts as above.
-  The agent tool's list follows in WM-25b.
+  [ADR-906](906-work-management.md) (invariant 7, work package WM-25) makes a sort over a value the hub holds the hub's;
+  the web client sends it once the hub's order of a query part answers within 100 ms (hub-call-inventory `V-PR2181`).
 - **Filter per column**: codes and IDs go to the hub as today (status, urgency, person, topic); sealed columns (title,
   repository, labels, custom fields) filter the opened values in the client with the bounded scan; an integer or date
   field takes a range, a choice field one or more options, a yes/no field yes, no or empty.
-  *Amended by ADR-906 (WM-25a):* while `work_management` is on, the ranges of the number, created and last activity
-  are the hub's, sent as the condition of the query's hub part.
+  *Amended by ADR-906 (WM-25a):* while `work_management` is on, the web client sends the ranges of the number, created
+  and last activity to the hub as the condition of the query's hub part.
 - **Inline edit** of a cell where the user may write the task (`task:write`): status, urgency, person and topic through
   `PUT /v1/tasks/{task}/fields`, title and repository through a new `task.meta`, custom fields and labels through a new
   `task.fields`; a cell the user may not change is read-only.

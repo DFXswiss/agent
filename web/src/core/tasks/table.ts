@@ -307,22 +307,14 @@ export function sortRows<T>(rows: readonly T[], key: (row: T) => SortKey, direct
 export const hubOrder = (sort: TableSort | null): string | null =>
   sort !== null && sort.direction === 'desc' ? (HUB_ORDERS[sort.column] ?? null) : null;
 
-// --- the hub's sorts and ranges (ADR-906 section 6, invariant 7; work package WM-25a) ---
+// --- the hub's ranges (ADR-906 section 6, invariant 7; work package WM-25a) ---
 //
-// While the hub has work management on, a sort and a range over a value the hub holds are the hub's: the sort is the
-// order of the hub part of a query (`{"order": [{"field", "dir"}]}`), which replaces the list's order at the hub and is
-// kept by the merge of the workgroups' lists (`comesAfterInOrder`), and a range is the condition of that part, a day
-// range evaluated by the hub for the reader's zone that every list request names (`core/work/zone.ts`). Over a sealed
-// value - the title, labels, a custom field - they stay the browser's (D-906-11). While the switch is off the table
-// works as before: three descending hub orders, every other sort and every range over the loaded rows.
-
-/** The column → the hub field of the query language it is ordered by (`contracts/query/fields.json`, `order` true). */
-export const HUB_SORT_FIELDS: Readonly<Record<string, string>> = {
-  number: 'number',
-  urgency: 'priority',
-  created: 'created',
-  activity: 'updated',
-};
+// While the hub has work management on, a range over a value the hub holds - the number, the creation, the last
+// activity - is the hub's: a condition of the hub part of a query, a day range evaluated by the hub for the reader's
+// zone that every list request names (`core/work/zone.ts`), and counted by the counters as well. Over a sealed value - a
+// date or integer custom field - it stays the browser's (D-906-11). While the switch is off every range filters the
+// loaded rows as before. The sorts stay as they are: the hub's order of a query part does not answer within 100 ms on
+// a workgroup of 100,000 tasks (hub-call-inventory `V-PR2181`), so the table sends none until the hub's repair.
 
 /** The column → the hub field a range over it compares (`checkRange` decides the form of its bounds). */
 export const HUB_RANGE_FIELDS: Readonly<Record<string, string>> = {
@@ -330,19 +322,6 @@ export const HUB_RANGE_FIELDS: Readonly<Record<string, string>> = {
   created: 'created',
   activity: 'updated',
 };
-
-/** One order step of the hub part of a query. */
-export interface HubOrderStep {
-  readonly field: string;
-  readonly dir: SortDirection;
-}
-
-/** The hub order of the table's sort while the switch is on: a sort over a column the hub orders, in either
- *  direction; null for any other sort (the browser's) and without one. */
-export function hubSortOf(sort: TableSort | null): HubOrderStep | null {
-  const field = sort === null ? undefined : HUB_SORT_FIELDS[sort.column];
-  return field === undefined ? null : { field, dir: sort!.direction };
-}
 
 /** Whether a filter is a range the hub evaluates while the switch is on (over a value it holds). */
 export const hubRange = (filter: ColumnFilter): filter is RangeFilter =>
@@ -370,24 +349,16 @@ export function hubRangeClauses(filters: readonly ColumnFilter[]): Record<string
 
 /**
  * The hub part of a query (the JSON text of its tree) of the query field's hub part `query` (or null) joined with the
- * table's ranges and order (module comment): the conditions under one `AND`, the table's order as the tree's order;
- * null when there is nothing for the hub.
+ * table's ranges (module comment): the conditions under one `AND`, the query's own order kept; `query` itself when no
+ * range applies.
  */
-export function withTableQuery(
-  query: string | null,
-  filters: readonly ColumnFilter[],
-  sort: TableSort | null,
-): string | null {
+export function withTableQuery(query: string | null, filters: readonly ColumnFilter[]): string | null {
   const ranges = hubRangeClauses(filters);
-  const order = hubSortOf(sort);
-  if (ranges.length === 0 && order === null) return query;
-  const tree = query === null ? {} : (JSON.parse(query) as { where?: Record<string, unknown> });
+  if (ranges.length === 0) return query;
+  const tree = query === null ? {} : (JSON.parse(query) as { where?: Record<string, unknown>; order?: unknown });
   const given = tree.where === undefined ? [] : Array.isArray(tree.where.and) ? tree.where.and : [tree.where];
   const parts = [...(given as unknown[]), ...ranges];
-  return JSON.stringify({
-    ...(parts.length > 0 && { where: parts.length === 1 ? parts[0] : { and: parts } }),
-    ...(order !== null && { order: [order] }),
-  });
+  return JSON.stringify({ ...tree, where: parts.length === 1 ? parts[0] : { and: parts } });
 }
 
 // --- settings ---

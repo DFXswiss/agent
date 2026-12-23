@@ -25,7 +25,7 @@ import type { Store, StoreState } from '../store/store';
 import { type PagedList, pagesKey } from './paged-list';
 import type { TasksContext } from './pull';
 import { selectTitle, TITLE_KIND } from './directory';
-import { filterParams, queryOrderOf } from './filters';
+import { filterParams } from './filters';
 import { sendErrorCode } from './send';
 import { putListReaders } from '../work/reader';
 import { readWithZone } from '../work/zone';
@@ -61,10 +61,8 @@ export function listTarget(wg: string, filter: string | null, before: string | n
   filterParams(filter, params);
   if (before !== null) params.set('before', before);
   params.set('limit', String(PAGE_SIZE));
-  // the order of the key (ADR-108 section 2), else the latest activity (KOR-32); a query that orders the list (the
-  // table's order by values the hub holds, WM-25) replaces it, and the hub refuses a request that names both
-  if (queryOrderOf(filter).length > 0) params.delete('order');
-  else if (!params.has('order')) params.set('order', 'activity');
+  // the order of the key (ADR-108 section 2), else the latest activity (KOR-32)
+  if (!params.has('order')) params.set('order', 'activity');
   if (tz !== null) params.set('tz', tz);
   return `/v1/workgroups/${encodeURIComponent(wg)}/tasks?${params.toString()}`;
 }

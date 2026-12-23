@@ -56,7 +56,6 @@ import {
   HUB_COLUMNS,
   hubOrder,
   hubRange,
-  hubSortOf,
   withTableQuery,
   isColumn,
   type TableConfig,
@@ -371,20 +370,8 @@ export function OverviewScreen() {
   const picked = places.filter((item) => chosen.includes(item.wg));
   const wgs = (picked.length === 0 ? places : picked).map((item) => item.wg);
   const listOrgs = picked.length === 0 ? shown : [...new Set(picked.map((item) => item.org))];
-  // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity); while
-  // the hub has work management on, a sort over a value the hub holds is the order of the query's hub part in either
-  // direction (`withTableQuery`, WM-25), which replaces the list's order at the hub
-  const tableSort =
-    mode === 'table' && personOn && table.sort !== null && table.columns.includes(table.sort.column)
-      ? table.sort
-      : null;
-  const hubSorted = hubSortOf(tableSort) !== null;
-  const listOrder =
-    mode === 'table' && !hubSorted
-      ? ((hubOrder(table.sort) as Order | null) ?? 'activity')
-      : mode === 'table'
-        ? 'activity'
-        : order;
+  // the table orders by its sort (the hub's order where it has one, else the browser's over the latest activity)
+  const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
   // The board columns use each row's overview: suspend the stored situation filter so every column shows its tasks.
   const activeTickets = mode === 'board' ? { ...tickets, overview: '' } : tickets;
   const openOnly = open && personOn;
@@ -395,14 +382,12 @@ export function OverviewScreen() {
   // narrows the loaded rows (`useQuery`); a text that is no query applies nothing and says why
   const queryText = personOn ? address[QUERY]! : '';
   const query = useQuery(org, queryText, userId, personOn);
-  // the ranges over the number, the creation and the last activity, and the table's sort over a value the hub holds,
-  // join the query's hub part while the hub has work management on (WM-25): the hub lists and counts them
+  // the ranges over the number, the creation and the last activity join the query's hub part while the hub has work
+  // management on (WM-25a): the hub lists and counts them, for the reader's zone
   const key = withQuery(
     withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
-    personOn ? withTableQuery(query.hub, table.filters, tableSort) : query.hub,
+    personOn ? withTableQuery(query.hub, table.filters) : query.hub,
   );
-  // the query's own order (over the loaded rows) gives way to the table's order by the hub
-  const queryPart = hubSorted && query.part !== null ? { ...query.part, order: [] } : query.part;
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the filter bar
   // shows each as a chip that clears it
@@ -451,7 +436,7 @@ export function OverviewScreen() {
       githubOrg: tickets.githubOrg,
       githubRepo: tickets.githubRepo,
       columns: listFilters,
-      query: queryPart,
+      query: query.part,
     }) || table.notUnique;
   // the board's number per column is the hub's `by_work_state` of the counters above, only where they count exactly
   // the board's list: the same organizations, no filter of the browser, and none the counters leave out (the situation,
@@ -966,7 +951,7 @@ export function OverviewScreen() {
               githubOrg={tickets.githubOrg}
               githubRepo={tickets.githubRepo}
               columns={listFilters}
-              query={queryPart}
+              query={query.part}
               notUnique={table.notUnique}
               showWorkgroup
               group={mode === 'board' ? null : group}
@@ -988,7 +973,7 @@ export function OverviewScreen() {
               workgroupOptions={places.map((item) => ({ id: item.wg, label: placeName(item) }))}
               githubOrg={tickets.githubOrg}
               githubRepo={tickets.githubRepo}
-              query={queryPart}
+              query={query.part}
               labelFilter={labels}
               onLabelFilter={setLabels}
               config={table}

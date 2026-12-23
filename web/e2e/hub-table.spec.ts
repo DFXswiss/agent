@@ -1,9 +1,9 @@
-// The task overview's table with the hub's sorts and ranges (ADR-906 section 6, invariant 7; work package WM-25a)
-// against the suite's test hub, which runs with every feature on (`scripts/hub_test_server.py`), on the desktop and both
-// phones: a sort over the number, ascending and descending, is the order of the query's hub part (the request names no
-// list order, which the hub refuses beside it), a range of the number its condition - the hub answers the rows, and the
-// counters count the range; with the switch off the table sorts and filters the loaded rows as before. Every page
-// without an axe violation in both themes and without sideways scroll.
+// The task overview's table with the hub's ranges (ADR-906 section 6, invariant 7; work package WM-25a) against the
+// suite's test hub, which runs with every feature on (`scripts/hub_test_server.py`), on the desktop and both phones: a
+// range of the number and a range of days of the last activity are the condition of the query's hub part, with the reader's
+// zone - the hub answers the rows -, a reversed range is marked and narrows nothing, and the table's sorts stay the
+// browser's; with the switch off the table filters the loaded rows as before. Every page without an axe violation in
+// both themes and without sideways scroll.
 //
 // With `DESIGN_ACCEPTANCE=<dir>` the tests also take the pictures of the design acceptance (rule 8 of
 // work-management-work-packages.md) in the light and the dark theme into that directory, each after the spec saw the
@@ -84,28 +84,22 @@ async function openTable(page: Page, org: string): Promise<void> {
 
 const header = (page: Page, name: string) => page.getByTestId('table.header').filter({ hasText: name }).first();
 
-test('a sort over the number and its range are the hub part of a query, and the hub answers the rows', async ({
+test('the ranges of the number and of the last activity are the hub part of a query, and the hub answers the rows', async ({
   page,
   baseURL,
 }, info) => {
   const seed = await setUp(page, baseURL!);
   const queries = listQueries(page);
   await openTable(page, seed.org);
-  // the latest activity first, as before
+  // the latest activity first, as before; the table's sort over the number stays the browser's (no order for the hub)
   await expect.poll(() => titles(page)).toEqual(['Task 5', 'Task 4', 'Task 3', 'Task 2', 'Task 1']);
   await header(page, '#').getByTestId('table.sort').click();
   await expect.poll(() => titles(page)).toEqual(['Task 1', 'Task 2', 'Task 3', 'Task 4', 'Task 5']);
-  expect(queries.at(-1)).toEqual({ query: { order: [{ field: 'number', dir: 'asc' }] }, order: null });
-  await expect(header(page, '#')).toHaveAttribute('aria-sort', 'ascending');
-  await checks(page);
-  await picture(page, info, '01-sorted-by-the-hub');
-  await header(page, '#').getByTestId('table.sort').click();
-  await expect.poll(() => titles(page)).toEqual(['Task 5', 'Task 4', 'Task 3', 'Task 2', 'Task 1']);
-  expect(queries.at(-1)).toEqual({ query: { order: [{ field: 'number', dir: 'desc' }] }, order: null });
+  expect(queries.every((item) => (item as { query: unknown }).query === null)).toBe(true);
   // the range of the number: the hub's condition, and the hub's rows
   await page.getByTestId('table.filter.number.min').fill('2');
   await page.getByTestId('table.filter.number.max').fill('4');
-  await expect.poll(() => titles(page)).toEqual(['Task 4', 'Task 3', 'Task 2']);
+  await expect.poll(() => titles(page)).toEqual(['Task 2', 'Task 3', 'Task 4']);
   expect(queries.at(-1)).toEqual({
     query: {
       where: {
@@ -114,12 +108,30 @@ test('a sort over the number and its range are the hub part of a query, and the 
           { field: 'number', op: '<=', value: 4 },
         ],
       },
-      order: [{ field: 'number', dir: 'desc' }],
     },
-    order: null,
+    order: 'activity',
   });
+  await expect(page.getByTestId('table.filter.number.min')).toHaveValue('2');
   await checks(page);
-  await picture(page, info, '02-range-by-the-hub');
+  await picture(page, info, '01-number-range-by-the-hub');
+  // a range of days of the last activity: from today, in the reader's zone - every task was active today
+  const today = await page.evaluate(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  });
+  await page.getByTestId('table.filter.number.min').fill('');
+  await page.getByTestId('table.filter.number.max').fill('');
+  await page.getByTestId('table.filter.activity.min').fill(today);
+  await expect
+    .poll(() => (queries.at(-1) as { query: unknown }).query)
+    .toEqual({
+      where: { field: 'updated', op: '>=', value: today },
+    });
+  await expect.poll(() => titles(page)).toHaveLength(5);
+  await page.getByTestId('table.filter.activity.max').fill('2000-01-01');
+  await expect(page.getByTestId('table.filter.activity.invalid')).toBeVisible();
+  await checks(page);
+  await picture(page, info, '02-range-of-days-refused-order');
 });
 
 test('with the switch off the table sorts and filters the loaded rows as before', async ({ page, baseURL }) => {

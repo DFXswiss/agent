@@ -79,7 +79,6 @@ import {
   HUB_COLUMNS,
   hubOrder,
   hubRange,
-  hubSortOf,
   moveColumn,
   sealedColumn,
   type SortKey,
@@ -1030,9 +1029,9 @@ export function TableView(props: TableViewProps) {
   );
   const userId = useStore((state) => state.me.userId, app.store);
   const handlingOn = useStore(taskHandlingOn, app.store);
-  // while the hub has work management on, the ranges and sorts over values it holds are the hub's (WM-25): the parent
-  // put them into the list key (`withTableQuery`), so they are applied here no more
-  const hubTable = useStore(workManagementOn, app.store);
+  // while the hub has work management on, the ranges over values it holds are the hub's (WM-25a): the parent put them
+  // into the list key (`withTableQuery`), so they are applied here no more
+  const hubRanges = useStore(workManagementOn, app.store);
   const now = useNow(true, 30_000);
   const [editing, setEditing] = useState<{ readonly task: string; readonly column: string } | null>(null);
   // the dashboard's own filters stand in their headers (hub filters, the search of the title column, the chosen
@@ -1042,10 +1041,10 @@ export function TableView(props: TableViewProps) {
       ...labelFilters(props.labelFilter),
       ...config.filters.filter(
         (filter) =>
-          !HUB_COLUMNS.has(filter.column) && !DASHBOARD_COLUMNS.has(filter.column) && !(hubTable && hubRange(filter)),
+          !HUB_COLUMNS.has(filter.column) && !DASHBOARD_COLUMNS.has(filter.column) && !(hubRanges && hubRange(filter)),
       ),
     ],
-    [props.labelFilter, config.filters, hubTable],
+    [props.labelFilter, config.filters, hubRanges],
   );
   const filtersKey = JSON.stringify(filters);
   const wgsKey = JSON.stringify(wgs);
@@ -1140,18 +1139,16 @@ export function TableView(props: TableViewProps) {
     app.store,
   );
   const sort = config.sort;
-  // the hub orders the rows by this sort (`hubOrder`; while the switch is on every sort over a value it holds)
-  const hubSorted = sort !== null && (hubOrder(sort) !== null || (hubTable && hubSortOf(sort) !== null));
   const sorted = useMemo(() => {
     // the hub's order is the rows' order already
-    if (sort === null || !columns.includes(sort.column) || hubSorted) return view.rows;
+    if (sort === null || !columns.includes(sort.column) || hubOrder(sort) !== null) return view.rows;
     const index = columns.indexOf(sort.column);
     return sortRows(
       view.rows,
       (row) => sortKey(t, names, row, sort.column, cells.get(row.task_id)![index]!),
       sort.direction,
     );
-  }, [view.rows, sort, columns, cells, names, t, hubSorted]);
+  }, [view.rows, sort, columns, cells, names, t]);
   // "not unique" (ADR-455 section 2): a unique text column marks the loaded rows that hold one value (two writers at
   // the same moment); only while "Only not unique" is on or a unique field is being edited, the topic-wide scan runs
   // and marks as the agent tool counts – the same set as the list's (`useNotUnique`: per topic of the rows, every task
@@ -1354,7 +1351,7 @@ export function TableView(props: TableViewProps) {
       </tr>
     );
   };
-  const clientSort = sort !== null && !hubSorted;
+  const clientSort = sort !== null && hubOrder(sort) === null;
   const total = columns.reduce((sum, column) => sum + width(column), 0);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="table" aria-busy={view.busy || scan.loading}>
