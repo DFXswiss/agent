@@ -2,6 +2,7 @@
 -- requires: 20261210092540_row_history
 -- requires: 20261217193407_work_start_queue
 -- requires: 20261218034512_work_start_reason
+-- requires: 20261219103000_run_placement
 -- requires: 20261222201830_launcher_orders
 --
 -- ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13): behind
@@ -16,8 +17,10 @@
 -- every change of `state` (`hub.row_history`, selected by the session).
 --
 -- A grant of a work start of the kind `work` may now name another device than its caller: the placement's target,
--- whose RAM and disk the grant books there like every grant. The constraint admits every kind but `ci` there, so a
--- later kind that is placed the same way keeps it.
+-- whose RAM and disk the grant books there like every grant. The check of 20261219103000_run_placement admitted that
+-- only for the kind `run`; this one admits every kind but `ci`, so the placed test runs keep it and a later kind that
+-- is placed the same way does too. The reason check is the one of 20261219103000_run_placement again, unchanged: its
+-- `ineligible` now also names a work VM no device may take.
 --
 -- No report and no cancel of a placement waits for the global audit lock (ADR-1191): the write log's first rows of
 -- `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` are appended at once while the
@@ -25,9 +28,10 @@
 -- check of that table admits them here: exactly the check of 20261222201830_launcher_orders plus these two routes,
 -- added NOT VALID like the earlier widenings (it only widens).
 --
--- The previous hub code runs on this schema unchanged: it never names the table and writes only grants with
--- `target = caller`, which the relaxed check still admits, and no waiting row of these routes. Only metadata; the session's calls and its workspace pass
--- between the devices as sealed records on their sockets and are kept nowhere (rule E-67).
+-- The previous hub code runs on this schema unchanged: it never names the table, writes grants on another device only
+-- for the kind `run`, which the relaxed check still admits, and no waiting row of these routes. Only metadata; the
+-- session's calls and its workspace pass between the devices as sealed records on their sockets and are kept nowhere
+-- (rule E-67).
 
 CREATE TABLE hub.work_placement (
   id uuid PRIMARY KEY,

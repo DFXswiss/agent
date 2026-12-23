@@ -385,6 +385,14 @@
         "local": true
       }
     },
+    "placed_test_runs": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "work_vm_anywhere": {
       "environments": {
         "dev": false,

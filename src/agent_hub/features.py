@@ -293,6 +293,16 @@ docs/platform/runner-host-inventory.md, contracts/changes/ML-03.md): the three r
 (`GET /v1/device/launcher/orders`, `POST /v1/device/launcher/orders/{id}/result`, `POST /v1/device/launcher/report`)
 and the job `launcher.expire`. Off, none of the routes exists and the job reads and writes nothing; the tables stay.
 No producer queues an order yet (ML-09 and ML-10 will), and no launcher calls the routes yet (ML-04, ML-08)."""
+PLACED_TEST_RUNS = "placed_test_runs"
+"""Placed test runs (rule E-92, ADR-1776, the owner's decision A of 2026-12-22): the hub places the test VM of every
+`test.run` on the least loaded eligible device. On, `GET /v1/device/state` lists the section `run_placements` to every
+device that announced `run.placed` (`agent_hub.runplace.device_state`), `POST /v1/device/work-start` takes the kind
+`run`, the routes `POST /v1/device/run-placements/report` and `/cancel` exist and the device socket admits the frames
+of a run's stream. Off, nothing of the placement runs and the behaviour is develop's before it: no section, so every
+runner keeps its own test runs on its own path; a work start of the kind `run` is `request_invalid` (only a close of a
+ticket from before the switch went off is answered); no route (`404`); no stream end admitted. The physical acceptance
+run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
+V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
 WORK_VM_ANYWHERE = "work_vm_anywhere"
 """A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
 second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
@@ -355,6 +365,7 @@ FEATURES = (
     PLACEMENT_FREE_FIGURE,
     COORDINATOR_DEFAULT,
     VM_LAUNCHER,
+    PLACED_TEST_RUNS,
     WORK_VM_ANYWHERE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

@@ -244,6 +244,56 @@ def test_an_order_out_of_form_is_invalid(context: Any, access: Any, injection: f
     assert run(make(context), listed(access), injection) == orders.ORDER_INVALID
 
 
+PROGRAM_SUBSCRIPTION = families.FAMILIES["openai"].kinds["subscription"]
+"""The injection of the second program's subscription (`openai_subscription`)."""
+
+
+def org_header(monkeypatch: pytest.MonkeyPatch, outcome: tuple[str, dict[str, Any]] | Exception) -> list[Any]:
+    """The executor's cache of the organization's record: its header ID and body, or the refusal of opening it (the
+    organization's key not held, no record)."""
+    asked: list[Any] = []
+
+    @asynccontextmanager
+    async def fake(_context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
+        asked.append((owner, kind))
+        if isinstance(outcome, Exception):
+            raise outcome
+        record_id, body = outcome
+        yield {"id": record_id}, body
+
+    monkeypatch.setattr(cache, "opened_header", fake)
+    return asked
+
+
+def test_the_organizations_subscription_of_the_second_program(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1882 as amended on 2026-12-21, like the organization's first-program subscriptions: an order `shared` of
+    the second program's subscription opens the organization's `openai_subscription` record with the organization's
+    key and exactly the ordered ID - its token and account; another record, a key this executor does not hold, no
+    record or a login without a token is `unreadable`, never another record and never the owner's own."""
+    order = {"seq": 2, "kind": "subscription", "source": "shared", "subscription_id": RECORD}
+    token, account = "test-not-a-real-access-token", "test-account-1"
+    login = {"token": token, "refresh_token": "r", "account_id": account, "kind": "oauth_login"}
+    asked = org_header(monkeypatch, (RECORD, login))
+    found = run(make(context), listed(order), PROGRAM_SUBSCRIPTION)
+    assert isinstance(found, families.Secret)
+    assert found.value == token
+    assert found.fields == {"owner_id": ORG, "account_id": account}
+    assert asked == [(ORG, "openai_subscription")]  # the session's organization, never its owner
+    without_account = {key: value for key, value in login.items() if key != "account_id"}
+    for outcome in (
+        ("01a269d0-0000-7000-8000-00000000000c", login),  # another record of the organization
+        cache.CredentialUnavailable("key_missing"),  # the executor does not hold the organization's key
+        cache.CredentialUnavailable("missing"),
+        (RECORD, {"kind": "oauth_login"}),  # a login without a token
+        (RECORD, without_account),  # a login without its account cannot be sent
+    ):
+        org_header(monkeypatch, outcome)
+        assert run(make(context), listed(order), PROGRAM_SUBSCRIPTION) == orders.UNREADABLE, outcome
+    # an order without the record's ID is no order of it
+    no_id = {"seq": 2, "kind": "subscription", "source": "shared"}
+    assert run(make(context), listed(no_id), PROGRAM_SUBSCRIPTION) == orders.ORDER_INVALID
+
+
 def test_the_sealed_use(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     owner = "01a269d0-0000-7000-8000-00000000000b"
     sealed = sealing(monkeypatch, context, granted=False)
