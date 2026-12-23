@@ -2135,6 +2135,8 @@ What it settled beyond the decision above:
   saver and checks no person of the rule again, so a rule naming a person who left can be switched off; switched on,
   such a rule runs as the job runs it (a notice to that person reaches nobody, an assignment to that person skips the
   run, a condition whose actor is that person matches nothing).
+  A rule's version ends at 1000000 (the table's check): a save or switch that would change a rule there is
+  `409 conflict` `version_exhausted`, nothing audited or written.
   At every run the hub asks the saver's rights as they are then: an admin of the organization, read access to the
   task's workgroup as a member (else `no_access`, the condition not judged), write access for an action (an archived
   workgroup is read only).

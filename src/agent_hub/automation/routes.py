@@ -46,8 +46,8 @@ from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 
-VERSION_MAX = 2**31 - 1
-"""The highest `expected_version` a request names, as the workflows take it (`agent_hub.workflows.routes`)."""
+VERSION_MAX = store.VERSION_MAX
+"""The highest `expected_version` a request names: the highest version a rule holds (`store.VERSION_MAX`)."""
 
 
 class RuleRequest(Strict):
@@ -59,7 +59,7 @@ class RuleRequest(Strict):
     actions: list[Any] = Field(max_length=catalog.ACTIONS_MAX)
     enabled: bool
     # the version the caller read (0: a new rule), as the workflows and boards take it; absent: no check (module
-    # docstring of `agent_hub.automation.store`, "The version"); an explicit null is no version (`given_version`)
+    # docstring of `agent_hub.automation.store`, "The version"); an explicit null is no version (`not_null`)
     expected_version: StrictInt | None = Field(default=None, ge=0, le=VERSION_MAX)
 
     @field_validator("expected_version", mode="before")

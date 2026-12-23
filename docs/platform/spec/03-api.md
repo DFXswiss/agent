@@ -2907,17 +2907,17 @@ The contracts are `contracts/changes/WM-14.md`.
 - Endpoint: `PUT /v1/orgs/{org}/rules/{rule}`
   - Right: org:admin (write)
   - Body / response: `{topic_id, trigger, condition, actions, enabled, expected_version?}` → `{rule}`: created under a client-chosen UUIDv7 or replaced whole; the caller becomes `saved_by`, whose rights the rule acts with, and `version` counts the saves.
-    `expected_version` (0 to 2147483647), as the workflows and boards take theirs: the version the caller read, 0 for a new rule; another stored version is `409 version_conflict` with `detail.expected`, the stored one (0: no rule of that ID), and nothing is written - checked under the rule's row lock and the organization's configuration lock, before the state.
+    `expected_version` (0 to 1000000, the highest version a rule holds), as the workflows and boards take theirs: the version the caller read, 0 for a new rule; another stored version is `409 version_conflict` with `detail.expected`, the stored one (0: no rule of that ID), and nothing is written - checked under the rule's row lock and the organization's configuration lock, before the state.
     Absent, the rule is saved without this check (a client of before the version; the agent tool sends it, the web pages adopt it in their own follow-ups).
     The catalog of ADR-906 §8 decides what a rule takes (`400 request_invalid` with the pointer of the place otherwise): no function of a reader and nothing that names a task in the condition.
     The topic is one of the organization and every person the rule names an active member (`400`); a status is judged at run time.
-    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`); an archived rule is `409 conflict` `state`; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
+    At most 200 rules not archived and 2000 in all per organization (`413 quota_exceeded`, scope `object`); an archived rule is `409 conflict` `state`; a save that would change a rule at version 1000000 is `409 conflict` `version_exhausted`, nothing audited or written; an ID another organization holds is `409 id_conflict`; the same body again changes nothing
 - Endpoint: `POST /v1/orgs/{org}/rules/{rule}/archive`
   - Right: org:admin (write)
   - Body / response: `{}` → `{rule}`: the rule runs no more; a repetition changes nothing
 - Endpoint: `POST /v1/orgs/{org}/rules/{rule}/switch`
   - Right: org:admin (write)
-  - Body / response: `{enabled, expected_version}` → `{rule}`: the rule's switch alone, under the version the caller read (required, 1 to 2147483647); another stored version is `409 version_conflict` with `detail.expected`, an archived rule `409 conflict` `state`, an unknown one `404`, and nothing is written; the switch as it stands changes nothing and keeps the version.
+  - Body / response: `{enabled, expected_version}` → `{rule}`: the rule's switch alone, under the version the caller read (required, 1 to 1000000); another stored version is `409 version_conflict` with `detail.expected`, an archived rule `409 conflict` `state`, a change of a rule at version 1000000 `409 conflict` `version_exhausted`, an unknown one `404`, and nothing is written; the switch as it stands changes nothing and keeps the version.
     A change counts `version`, starts the rule on later events only (as a save) and keeps `saved_by`, whose rights the rule acts with; audit row `rule.switch` `{state, version}`.
     Nothing else of the rule is checked again, its people neither, so a rule naming a person who is no longer a member is switched off and on; switched on, it runs as the job runs it: a notice to that person reaches nobody, an assignment to that person is refused at its action (the run `skipped`), a condition whose actor is that person matches no later change
 - Endpoint: `GET /v1/orgs/{org}/rules/{rule}/runs`

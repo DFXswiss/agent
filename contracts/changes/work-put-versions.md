@@ -6,8 +6,9 @@ It follows the convention of the workflows and the boards (`PUT /v1/orgs/{org}/w
 `PUT /v1/orgs/{org}/boards/{board}`): the body names `expected_version`, 0 for an object that does not exist yet, and
 another stored version is `409 version_conflict` with `detail.expected`, the stored version; nothing is written then.
 
-- `api/org-rule-put.request.json`: optional `expected_version` (0 to 2147483647), compared with the rule's `version`
-  (`automation_rule.version`, which every changing save counts up).
+- `api/org-rule-put.request.json`: optional `expected_version` (0 to 1000000, the highest version the CHECK
+  `automation_rule_version` admits), compared with the rule's `version` (`automation_rule.version`, which every
+  changing save counts up).
 - `api/org-topic-types-put.request.json`: optional `expected_version`, compared with the list's version.
 - `api/objects.json` `topic_types`: required `version`, the version of the topic's list (`hub.topic_type_list`,
   migration `20261223132236_topic_type_list_version`), 0 for a topic without a list; the reads and the `PUT` answer it.
@@ -24,5 +25,8 @@ client of before sends it).
 It changes the state alone under the version check, counts the version, keeps the saver and checks no person of the
 rule again, so a rule naming a person who left the organization can be switched off; its audit row is `rule.switch`
 (`audit/rule.switch.json`, `enums/audit-actions.json`).
+A save or switch that would change a rule at version 1000000 is `409 conflict` with the new `detail.reason`
+`version_exhausted` (`common.json`), before anything is audited or written; one that changes nothing still answers.
+The save of before this change counted on unbounded and ran into the table's check there (`503`).
 An older client reads the answer's `version` as an unknown field it ignores; the web client's reads of the topic's
 types take only the fields they know.

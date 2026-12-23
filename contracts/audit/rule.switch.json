@@ -15,7 +15,7 @@
     "version": {
       "type": "integer",
       "minimum": 2,
-      "maximum": 2147483647
+      "maximum": 1000000
     }
   },
   "required": [

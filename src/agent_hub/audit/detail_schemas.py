@@ -3659,7 +3659,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "rule.switch": {
         "properties": {
             "state": [{"type": "string", "enum": ["enabled", "disabled"]}],
-            "version": [{"type": "integer", "minimum": 2, "maximum": 2147483647}],
+            "version": [{"type": "integer", "minimum": 2, "maximum": 1000000}],
         },
         "required": ["state", "version"],
     },

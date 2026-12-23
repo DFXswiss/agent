@@ -64,6 +64,19 @@ LIVE_MAX = 200
 """Rules of an organization that are not archived, at most."""
 STORED_MAX = 2000
 """Rules of an organization in all, the archived ones included (invariant 8)."""
+VERSION_MAX = 1_000_000
+"""A rule's version, at most: the table's check `automation_rule_version` (migration
+`20261219174512_automation_rules`). A rule at it is changed no more - a save or switch that would change it is `409
+conflict` `version_exhausted` before anything is audited or written; one that changes nothing still answers."""
+
+
+def _countable(held: Sequence[Any]) -> int:
+    """The version a change of the rule `held` stores, refused once the stored one is the highest."""
+    if int(held[8]) >= VERSION_MAX:
+        raise HubError("conflict", detail={"reason": "version_exhausted"})
+    return int(held[8]) + 1
+
+
 LIST_DEFAULT, LIST_MAX = 50, 200
 RUNS_DEFAULT, RUNS_MAX = 50, 200
 OFFERS_DEFAULT, OFFERS_MAX = 20, 200
@@ -304,7 +317,7 @@ def put_rule(
     if same:
         unchanged()
         return {"rule": rule_json(held)}
-    version = int(held[8]) + 1
+    version = _countable(held)
     since = _org_audit(connection, user, "rule.put", (org, rule), now, version=version, created=False, **detail)
     connection.execute(
         "UPDATE hub.automation_rule SET topic_id = %s, trigger = %s, trigger_field = %s, condition = %s, actions = %s,"
@@ -368,7 +381,7 @@ def switch_rule(
     if held[7] == state:
         unchanged()
         return {"rule": rule_json(held)}
-    version = int(held[8]) + 1
+    version = _countable(held)
     since = _org_audit(connection, user, "rule.switch", (org, rule), now, version=version, state=state)
     connection.execute(
         "UPDATE hub.automation_rule SET state = %s, version = %s, since_seq = %s WHERE id = %s",
