@@ -5,7 +5,7 @@
 //   description; the rule's page says it in words; a sub-task completed makes the hub's job run the rule, which moves
 //   the parent to done, and the run is listed with its task and outcome, also on the full list of the runs;
 // - the name changed, the rule switched off and on again, the full list of the rules, a topic's view with its rule,
-//   and the rule archived;
+//   and the rule archived from the destructive group of its action menu;
 // - every page calm (C2, C3, C7, C8, C9, C12), without an axe violation in both themes and without sideways scroll.
 //
 // With `DESIGN_ACCEPTANCE=<dir>` the tests also take the pictures of the design acceptance (rule 8 of
@@ -183,7 +183,8 @@ test('a ready rule saved, run by the hub on a completed sub-task, renamed, switc
   expect(await calmCheck(page, info, 'route:/o/:org/settings/automation/rules/:rule')).toEqual([]);
   await picture(page, info, '03-rule', page.getByTestId('automation.runs'));
 
-  // its name and description changed
+  // its name and description changed, from the menu of the rule's actions
+  await page.getByTestId('automation.rule.tools.more').click();
   await page.getByTestId('automation.rule.rename').click();
   const profile = page.getByTestId('automation.profile');
   await expect(profile).toBeVisible();
@@ -228,7 +229,16 @@ test('a ready rule saved, run by the hub on a completed sub-task, renamed, switc
   // archived after its confirmation; the full list keeps it
   await navigateInApp(page, ruleUrl);
   await readPage(page, 'automation.rule.page');
-  await page.getByTestId('automation.rule.archive').click();
+  // the archive stands apart from the harmless actions: in the destructive group of the menu (C13)
+  await page.getByTestId('automation.rule.tools.more').click();
+  const menu = page.getByTestId('automation.rule.tools.menu');
+  await expect(
+    menu.getByTestId('automation.rule.tools.destructive').getByTestId('automation.rule.archive'),
+  ).toBeVisible();
+  await expect(menu.getByTestId('automation.rule.rename')).toHaveAttribute('data-destructive', 'false');
+  await checks(page);
+  await picture(page, info, '08-rule-actions');
+  await menu.getByTestId('automation.rule.archive').click();
   const archive = page.getByTestId('automation.archive');
   await expect(archive).toBeVisible();
   await checks(page);

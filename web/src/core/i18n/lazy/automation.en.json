@@ -37,6 +37,7 @@
   "rule.switch-off": "Switch off",
   "rule.switch-on": "Switch on",
   "rule.archive": "Archive",
+  "rule.more": "More actions of the rule",
   "rule.archived-text": "This rule is archived: it runs no more, and its runs stay listed.",
   "rule.edit-later": "What a rule does is changed with the agent tool for now (\"automation save\").",
   "state.enabled": "Switched on",

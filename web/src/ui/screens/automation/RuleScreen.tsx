@@ -22,6 +22,7 @@ import {
   type Run,
   switchRule,
 } from '../../../core/work/automation';
+import { ActionGroup } from '../../calm/ActionGroup';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
@@ -340,36 +341,38 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
     page.reload();
   };
   const notFound = page.read.status === 'error' && page.read.code === 'not_found' && value === null;
+  // the switch beside the menu, the name and description in it, the archive - it cannot be undone - in its destructive
+  // group (calm pages C13, ADR-796: a destructive action never stands side by side with a harmless one)
   const tools =
     page.admin && readable && value !== null && value.state !== 'archived' ? (
-      <div className="flex flex-wrap gap-2" data-testid="automation.rule.tools">
-        <button
-          type="button"
-          className={BUTTON}
-          onClick={() => setDialog('profile')}
-          data-testid="automation.rule.rename"
-        >
-          {t('automation.rule.rename')}
-        </button>
-        <button
-          type="button"
-          className={BUTTON}
-          aria-disabled={held}
-          onClick={() => !held && void switchTo(value.state !== 'enabled')}
-          data-testid="automation.rule.switch"
-        >
-          {t(value.state === 'enabled' ? 'automation.rule.switch-off' : 'automation.rule.switch-on')}
-        </button>
-        <button
-          type="button"
-          className={BUTTON}
-          aria-disabled={held}
-          onClick={() => !held && setDialog('archive')}
-          data-testid="automation.rule.archive"
-        >
-          {t('automation.rule.archive')}
-        </button>
-      </div>
+      <ActionGroup
+        primary={{
+          id: 'switch',
+          label: t(value.state === 'enabled' ? 'automation.rule.switch-off' : 'automation.rule.switch-on'),
+          disabled: held,
+          onSelect: () => void switchTo(value.state !== 'enabled'),
+          testId: 'automation.rule.switch',
+        }}
+        more={[
+          {
+            id: 'rename',
+            label: t('automation.rule.rename'),
+            onSelect: () => setDialog('profile'),
+            testId: 'automation.rule.rename',
+          },
+        ]}
+        destructive={[
+          {
+            id: 'archive',
+            label: t('automation.rule.archive'),
+            disabled: held,
+            onSelect: () => setDialog('archive'),
+            testId: 'automation.rule.archive',
+          },
+        ]}
+        label={t('automation.rule.more')}
+        testId="automation.rule.tools"
+      />
     ) : undefined;
   return (
     <Page

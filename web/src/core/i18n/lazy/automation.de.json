@@ -37,6 +37,7 @@
   "rule.switch-off": "Ausschalten",
   "rule.switch-on": "Einschalten",
   "rule.archive": "Archivieren",
+  "rule.more": "Weitere Aktionen der Regel",
   "rule.archived-text": "Diese Regel ist archiviert: Sie läuft nicht mehr, und ihre Läufe bleiben aufgelistet.",
   "rule.edit-later": "Was eine Regel tut, wird vorerst mit dem Agent-Werkzeug geändert (\"automation save\").",
   "state.enabled": "Eingeschaltet",
