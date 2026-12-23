@@ -3334,7 +3334,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
   Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds the further subscriptions alone; metrics,
   `doctor` and `operator_quota` show the token files only.
 - **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (a child's requested model -
-  its own `model_id` or the executor model the hub chose for a subagent of an orchestrator task at any depth whose
+  its own `model_id`, or the base's `review2_model` the hub put in its place, ADR-1882 amendment of 2026-12-23, or
+  the executor model the hub chose for a subagent of an orchestrator task at any depth whose
   request named no model, ADR-1012 §4 -, else the
   task's model, else for a
   child whose parent runs on another device its parent's model (§13, ADR-631 §7), else the owner's `model_id`) if the
@@ -3880,13 +3881,16 @@ what the runner does: it carries the order out and reports facts.
   decision (the former stand-ins of HOT-31 ended).
   `sessions[].model_required` (optional, default false; anything
   but a boolean fails the step) marks `model_id_pref` as a model a person chose - the session's requested model that
-  its request named, or a person's model of the task (`agent_hub.models.access.REQUIRED_MODEL`): the runner never
+  its request named, or a person's model of the task (`agent_hub.models.access.REQUIRED_MODEL`) - or the base's
+  `review2_model` the hub put in place of a request's preferred Review 2 model (ADR-1882 amendment of 2026-12-23),
+  which a child placed here then runs over its request's `model_id` (`subagents.remote.decided_model`): the runner never
   replaces it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`).
   A role
   model or an executor model the hub chose (ADR-1012 §4) is a preference: named as `model_id_pref` without
   `model_required`, like the owner's default.
   A subagent's own `model_id` is required the same way; the registration
-  names it to the hub (`child_model`).
+  names it to the hub (`child_model`), and the child runs the model the answer's `child_model` names - that one, or the
+  base's `review2_model` the hub put in its place (ADR-1882 amendment of 2026-12-23).
   A subagent that names none runs the task's model - required only when a person
   chose it; in an orchestrator task the executor model, a preference - and the hub decides its access for that model
   and names it
@@ -5842,8 +5846,11 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   catalog of every access kind `model_not_allowed` (check H4b, ADR-1882 amendments of 2026-12-21 and 2026-12-22,
   rule E-76); the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
-  starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
-  it (`access_refused` `model_not_served`) and never replaces the model.
+  starts the child on the model the answer names (`child_model`) as a required model: its own check refuses an
+  ordered access whose catalog does not serve it (`access_refused` `model_not_served`) and never replaces the model.
+  The answer's model wins over the request's: the hub may decide another one in its place (the base's model of
+  Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order serves that one; only
+  an answer that names no model (an older hub, a forgotten answer) leaves the requested model to count.
   A child that names no model runs the model
   of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
   a required model (ADR-641 §2), else the model of the binding it takes over from its
@@ -5858,8 +5865,12 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   pre-check for a parent on platform access).
   The operation itself succeeds once the start ran; a child whose start
   failed is `failed` with that reason.
-  A resumed child keeps its requested model as a required model (HOT-31); one
-  without a requested model takes the model of its entry (the task's as a required model, or the model of its
+  A resumed child that requested a model keeps the model its start took as a required model (HOT-31): the start
+  keeps it with the child's first instruction (`subagents.instructions.requested_model`), so a resume, a stalled start
+  set up again and a new order of its gateway never go back to a requested model the hub replaced; a child placed
+  here for a parent on another device takes the required model its entry lists, the hub's decision, over its
+  request's (`remote.decided_model`).
+  One without a requested model takes the model of its entry (the task's as a required model, or the model of its
   binding).
   Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
   operation ID: the child's first instruction); harness adds "You are a subagent session of session <parent> for task
@@ -5969,15 +5980,18 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
   (a turn is closed before its ping, so a daemon that stopped between the two sent none).
   The child's device starts a child listed with `parent_elsewhere` from its listed
-  request: the `model_id` of its request, required (a listed `binding`, also one to that model, is dropped, as a
-  local child with a model of its own takes none, `prompts.resume.requested`; the hub binds the child to its
-  requested model's family with its first order, ADR-818 §11), else the task's model
+  request: for a request that named a `model_id`, the model the hub decided for it, required - towards a hub that
+  decides the model access (`subscriptions.api` 6) the required model its entry lists (`session.requested_model`:
+  the request's, or the one the hub put in its place, ADR-1882 amendment of 2026-12-23), else the request's own
+  (`subagents.remote.decided_model`); a listed `binding`, also one to that model, is dropped, as a
+  local child with a model of its own takes none, `prompts.resume.requested`; the hub binds the child to that
+  model's family with its first order, ADR-818 §11 -, else the task's model
   (its entry's `model_id_pref` with `model_required`), else its parent's binding (ADR-791 §2), which the hub lists as
   its `binding` (the parent's own, else that of the session the parent continues), with the model the parent's device
   reported for the parent as its `model_id_pref` (`agent_hub.sessions.device_state`) - the hub binds a local child
-  to its parent's binding with its first order (ADR-818 §11); it keeps the `model_id`
-  of the request with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
-  no operation row of the request), so the resumed child keeps its requested model and its model family's week counts
+  to its parent's binding with its first order (ADR-818 §11); it keeps the model it started a requesting child on
+  with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
+  no operation row of the request), so the resumed child keeps that model and its model family's week counts
   (HOT-31, ADR-641 §6) as a local child's, and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
   `operation.params` and answered with step `accepted`; an instruction it can never hand over - the hand-over fails for
   good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its

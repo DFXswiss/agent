@@ -312,7 +312,10 @@ Size limits from `04-crypto.md` E8.
     The trigger `session_active_at` sets it before every insert from the transitions the session has; the transition writer (`agent_hub.sessions.transitions._UPDATE_ALL`) sets it with the session's new state.
     The constraint trigger `session_transition_active_at` (deferred to the commit) moves it to the newest added transition for every other writer; both triggers are enabled always, and a restore (`agent_hub.restoring`) writes it as exported.
   - Partial indexes `session_wg_active` (`wg_id`,`active_at` DESC,`id` DESC) WHERE `ended_at` IS NULL (the newest open sessions of a workgroup) and `session_wg_ended` (`wg_id`,`ended_at`) WHERE `ended_at` IS NOT NULL (the sessions of a workgroup that ended since a time), the same migration.
-  - Partial index `session_origin_operation` (`origin_operation_id`) WHERE `origin_operation_id` IS NOT NULL (DFXswiss/intern#787, built concurrently, hub migration `20261223114939_session_origin_operation`): the child of a repeated registration of an accepted `subagent.request` (`agent_hub.operations.children.child_of`), one entry instead of a read of every session.
+  - Partial index `session_origin_first` (`origin_operation_id`) WHERE `origin_operation_id` IS NOT NULL AND `retry_of` IS NULL (ADR-1191, #2307, built concurrently, hub migration `20261223174512_session_origin_first`).
+    It replaces `session_origin_operation` of `20261223114939_session_origin_operation`, which the later migration `20261223174513_session_origin_operation_drop` drops once the new index exists.
+    It finds the first child of a repeated registration of an accepted `subagent.request` (`agent_hub.operations.children.child_of`), at most one entry instead of a read of every session.
+    The next attempts of a refused child (`agent_hub.sessions.child_retry`), which carry the same `origin_operation_id`, stay out of it.
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
   - Columns: (`wg_id`,`vm_id`) PK, `vm_id` text (`''`: the sessions without a VM), `sessions` integer: the folded number of open sessions (`ended_at` IS NULL) of the workgroup with that VM.
   - The number of open sessions is this total plus the rows of `session_open_delta` of the same workgroup and VM.
@@ -1545,6 +1548,9 @@ audit row.
     In that rollup a newer run supersedes an older one of the same name in the same workflow or where either run's workflow is unknown (empty), the workflow being the file of the run's check suite in `gh_workflow_run`.
     A GitHub Actions run whose workflow run the mirror does not hold makes the state `unknown` (`unsettled`), since its empty workflow could hide a failing run of another workflow.
     The state is `success`, `failure` or `pending` only while current, else `unknown` with its reasons (`switch_off`, `not_projected`, `rebuilding`, `projector_behind`, `not_held`, `unsettled`, `too_many`) and no rows: missing or outdated data never counts as green (E-93).
+    Since #2318 also the reason `moved`: the projector's position (`gh_position.seq`) is read before and after a commit's rows (`ci.POSITION`, `ci.AGAIN`), and a change of it visible between the two reads makes the commit `unknown`.
+    Under READ COMMITTED each statement reads a snapshot of its own, so a step of the projector committed between the reads is seen by the last read.
+    A caller already in a REPEATABLE READ transaction reads one snapshot, so its answer is of one state, without detecting a later commit.
     A failed delivery of S4's events names the commit of its payload (`gh_sync_reason.head_sha`) and makes only that commit `unsettled`: its open reason until a newer fact closes it, its closed record (kind `delivery`) for good where its object ID cannot be read, recorded also by a replay with the switch on when the delivery was taken with it off.
     A rebuild's replay is the first projection of the deliveries of S4's events stored while the switch was off, so for S4's kinds it opens the `tie` and `future` reasons once, as a first projection does, and a fact written as new or newer closes the object's open reasons of its own and earlier deliveries (`store.REPLAY_CLOSE`); S3a's kinds open none in a replay.
     Not covered: a failed delivery whose body is no JSON object or whose payload names no readable commit or repository ID makes no head `unknown`; the first consumer that gates on `head_checks` lists this gap in KONZEPT part D (E-93 point 9).
@@ -2436,7 +2442,8 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `audit_read_wait` (`chained_seq` set once when the row is appended to `audit`, no DELETE grant; `20261218173012_audit_read_wait`),
     `log_query` (`outcome`, `entries`, `finished_at` set once when the query ends, every attempt audited as `loki.read`; `0106_production_logs`), `job_memory` (the writer may only read and insert, a repeated item of the same job changes nothing, no job prunes a row;
     `20261210090918_cpu_health`), `access_decision` and `access_observation` (the writer may only read and insert; `20261210100509_access_decisions`, `20261210100510_access_limits`), `access_limit` (`ended_at` set once by a newer fact, a new limit adds a row; `20261210100510_access_limits`)
-  - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object, by a rebuild's replay that writes the object's fact for its `failed` and `field_missing` reasons (for S4's kinds for every reason of its own and earlier deliveries, ADR-2032 S4), or as it is recorded for a reason of kind `delivery`; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S3a): `gh_sync_reason` (`closed_at` and `closed_seq` set once by a newer fact of the object, by a rebuild's replay that writes the object's fact for its `failed` and `field_missing` reasons, or as it is recorded for a reason of kind `delivery`; `20261222201947_github_mirror`)
+  - Tables (ADR-2032 S4): `gh_sync_reason` of S4's kinds is closed too by a rebuild's replay that writes the object's fact, for every reason of its own and earlier deliveries (`store.REPLAY_CLOSE`; `20261223164829_github_mirror_checks`)
 
 Every other table is append-only ([AO]).
 The catalog test `tests/platform/hub/storage/test_history.py` compares
@@ -2661,9 +2668,14 @@ child kept like `session`, `remote_child_event` – the verified `session.output
 device names the instruction a turn began and ended with (`turn_end` for the end mark) of such a child, kept sealed
 as received and dropped an hour after the child ended, `child_params` – on the child's device the verified
 `operation.params` events of `subagent.request`/`subagent.instruct` of other devices, kept sealed as received, each
-dropped a day after it arrived, never while the hub lists its instruction, and `subagent_instruction.requested_model` – on the child's
-device the `model_id` of such a child's `subagent.request`, kept with its first instruction (no operation row of the
-request is there), so a resumed child keeps its requested model and its model family's week counts (HOT-31);
+dropped a day after it arrived, never while the hub lists its instruction, and `subagent_instruction.requested_model` – the model a
+child whose `subagent.request` named a `model_id` started on, kept with its first instruction: on the child's device
+for such a child the model `subagents.remote.decided_model` chose (no operation row of the request is there), and for
+a local child the model the hub decided for it (`child_model`, which may stand in place of the requested one,
+ADR-1882 amendment of 2026-12-23); it is read before the operation's `model_id`, also when no operation row is there,
+so a resumed child keeps the model it started on and its model family's week counts (HOT-31; a row of a local child
+written before 2026-12-23 holds none and falls back to the operation's `model_id`, while a row of a child placed here
+holds the request's model since migration `0079_remote_children`);
 HOT-28 (migration 0040): `platform_prompt` – the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the
 cause (`credit`, `model`; later `retry`, `branch`, `mode` and `wait`, the wake of an idle main session for a subagent
 or an operation it waits for, migration `20261210102738_wait_wake`) and when the guest accepted it, no text, and

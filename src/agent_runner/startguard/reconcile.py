@@ -156,7 +156,8 @@ async def _start_again(context: Any, service: SessionService, session: LocalSess
         await _end(context, env, session.id, REASON, None)
         return
     try:
-        # a child that asked for a model of its own keeps it as at its start (ADR-641 section 2)
+        # a child that asked for a model of its own keeps the model its start took, the hub's decision (ADR-641
+        # section 2, ADR-1882 amendment of 2026-12-23)
         restarted = await service.starter.restart(current, await child_model(env, desired_of(env, current)))
     except StartFailed as final:  # a reason a new attempt cannot help (`FINAL_REASONS`)
         await _end(context, env, session.id, final.reason, None)

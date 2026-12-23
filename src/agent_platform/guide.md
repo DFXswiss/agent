@@ -1536,6 +1536,8 @@ An open to-do keeps its task from being finished: `task.complete` is refused and
 one is open.
 A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
 `task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do.
+`done` takes only a pull request of the task at the head the hub knows (else `hub_refused` with `reason` `pull` or
+`head`); the list is for members of the task's organization.
 
 ```sh
 agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>

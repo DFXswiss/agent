@@ -357,7 +357,8 @@ async def _other_kind(env: SessionEnv, session: LocalSession, wanted: Any, order
     """`ordered_target` of a subagent whose order names another kind of the upstream its gateway reaches
     (`IN_PLACE`): the ordered access is provisioned in place, after the runner's own check, as a start provisions
     it (`ordered.provide`) - the session is bound to an ordered entry of the organization's subscriptions, or its
-    binding ends. The model stays: the subagent keeps the model it asked for (`child_model`), and an access that
+    binding ends. The model stays: the subagent keeps the model its start took (`child_model`: the one the hub decided
+    for it, also in place of the one it asked for), and an access that
     would run another one is refused (`ordered.Refused`), like every failed check. The model is checked first
     (`ordered.model_of`, the choice `provide` makes): `provide` binds the session to an ordered entry of the pool, and
     a refused order leaves no binding to an entry the session never runs on."""

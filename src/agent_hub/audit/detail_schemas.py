@@ -1935,6 +1935,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
+            "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+            "task_todo_refused": [{"type": "boolean"}],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
