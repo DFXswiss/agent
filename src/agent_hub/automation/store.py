@@ -347,13 +347,24 @@ def rule_runs(
         raise HubError("not_found")
     page, values = _before(before)
     rows = connection.execute(
-        f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = %(rule)s AND wg_id = %(wg)s{page}"
-        " ORDER BY id DESC LIMIT %(limit)s",
+        rule_runs_sql(page),
         {"rule": rule, "wg": workgroup, "limit": limit + 1, **values},
         prepare=False,
     ).fetchall()
     runs, after = _page(rows, limit, run_json)
     return {"runs": runs, "next_before": after}
+
+
+def rule_runs_sql(page: str) -> str:
+    """The statement of `rule_runs`. Its order names the index's columns (`rule_id`, `wg_id`, `id` DESC): with the rule
+    and the workgroup equal, the same order as `id DESC`, but one only `automation_run_rule` gives, so the planner reads
+    that range. Ordered by `id DESC` alone it took the primary key backwards and filtered, which reads every newer run
+    of the table for a workgroup whose runs are older than most (hub-call inventory V-PR2241: 204.5 ms at 500,000 runs,
+    WM-15a)."""
+    return (
+        f"SELECT {_RUN} FROM hub.automation_run WHERE rule_id = %(rule)s AND wg_id = %(wg)s{page}"
+        " ORDER BY rule_id, wg_id, id DESC LIMIT %(limit)s"
+    )
 
 
 def task_runs(connection: Connection, task: Any, *, before: UUID | None, limit: int) -> dict[str, Any]:

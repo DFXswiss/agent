@@ -178,7 +178,7 @@ test('a ready rule saved, run by the hub on a completed sub-task, renamed, switc
   await expect(run.getByTestId('automation.run.task')).toHaveAttribute('href', `/o/${seed.org}/t/${story}`);
   await checks(page);
   expect(await calmCheck(page, info, 'route:/o/:org/settings/automation/rules/:rule')).toEqual([]);
-  await picture(page, info, '03-rule');
+  await picture(page, info, '03-rule', page.getByTestId('automation.runs'));
 
   // its name and description changed
   await page.getByTestId('automation.rule.rename').click();

@@ -11,10 +11,12 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.automation import catalog, store
 from agent_hub.automation.notification_kinds import AUTOMATION_NOTICE, KINDS, TASK_AGENT_OFFER, reference
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.tasks import query
@@ -157,7 +159,37 @@ def test_the_runs_of_a_rule_name_one_workgroup_of_the_organization(desk: Desk) -
     assert ok(scene.writer.browser.get(path, params={"workgroup": own})) == {"runs": [], "next_before": None}
 
 
-def test_the_refusals_of_an_answer(desk: Desk) -> None:
+def test_the_runs_of_a_workgroup_whose_runs_are_older_read_their_own_range(
+    desk: Desk, owner: psycopg.Connection[Any]
+) -> None:
+    """V-PR2241 (WM-15a): the runs of a rule for a workgroup whose runs are older than most of the table are one range
+    of the index `automation_run_rule`, read in its order without a sort. The statement orders by the index's columns,
+    an order the primary key cannot give, so the planner never walks the primary key backwards with a filter, which at
+    500,000 runs read every newer run (204.5 ms, measured through the served hub; this scene is smaller and checks the
+    plan's shape)."""
+    rule_id, old, new, org, person = (str(uuid7()) for _ in range(5))
+    # the rule's 3,000 runs in `old` are the oldest, its 60,000 runs in `new` follow (IDs ordered as uuid7): the planner
+    # takes the workgroups as spread evenly over the table
+    owner.execute(
+        "INSERT INTO hub.automation_run (id, rule_id, rule_version, org_id, wg_id, task_id, trigger, seq, event_key,"
+        " chain_id, depth, outcome, acted_as, at)"
+        " SELECT format('00000000-0000-7000-8000-%%s', lpad(to_hex(n), 12, '0'))::uuid,"
+        " %(rule)s, 1, %(org)s,"
+        " CASE WHEN n <= 3000 THEN %(old)s::uuid ELSE %(new)s::uuid END, gen_random_uuid(), 'task_created', 1,"
+        " 'task:' || n, gen_random_uuid(), 0, 'done', %(person)s, now() FROM generate_series(1, 63000) AS n",
+        {"rule": rule_id, "org": org, "old": old, "new": new, "person": person},
+    )
+    owner.execute("ANALYZE hub.automation_run")
+    with desk.hub.pool.connection() as connection:
+        plan = "\n".join(
+            row[0]
+            for row in connection.execute(
+                "EXPLAIN " + store.rule_runs_sql(""), {"rule": rule_id, "wg": old, "limit": 11}, prepare=False
+            ).fetchall()
+        )
+    assert "automation_run_rule" in plan
+    assert "automation_run_pkey" not in plan
+    assert "Sort" not in plan
     scene = desk.scene
     rule(desk, spec("task_created", {"kind": "offer"}))
     task = capture(desk)

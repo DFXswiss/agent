@@ -3235,8 +3235,8 @@ of work management").
   name and description, switches a rule off and on, archives it, and lists its runs on the tasks of a workgroup the
   reader reads.
   The parts are `web/src/ui/screens/automation/`, `web/src/core/work/automation.ts` and `web/src/core/work/rule-text.ts`.
-  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls the
-  routes of WM-14 `GET /v1/orgs/{org}/rules`, `GET`, `PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`,
+  No hub route, table, migration, event kind or command is added; one statement changes its order (point 6), and the
+  browser newly calls the routes of WM-14 `GET /v1/orgs/{org}/rules`, `GET`, `PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`,
   `GET /v1/orgs/{org}/rule-catalog` and `GET …/rules/{rule}/runs`, and writes the sealed `rule.profile` through
   `POST /v1/events` (agent-parity.md, row `automation-rules`; the row `automation-task` stays WM-15b's).
 - *What WM-15 still holds* (from the same package row, WM-15b, behind the switch):
@@ -3269,6 +3269,13 @@ of work management").
      A run's task is named by its key and title where the store holds its row, else "Task", always as the link.
   5. **Sentences with a person name it after a colon** ("Tell this person: Ada."), and the person who caused the change
      has sentences of its own, so a name that is not known yet still makes a whole sentence in both languages.
+  6. **The runs of a workgroup read the range of their index.**
+     Measured through the served hub at 500,000 runs, the runs of a rule for a workgroup whose runs are older than most
+     of the table took 204.5 ms: ordered by `id DESC` alone, the planner walked the primary key backwards and filtered
+     every newer run (hub-call inventory `V-PR2241`).
+     The page offers that workgroup, so the statement of `store.rule_runs` (`rule_runs_sql`) now orders by the columns of
+     `automation_run_rule` (`rule_id, wg_id, id DESC`), the same order for one rule and one workgroup, which only that
+     index gives; the route, its answer and its pages are unchanged.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
   nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
@@ -3851,6 +3858,41 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `KeyDialog`, `AddDialog`, `TopicSettingsScreen`, `TopicTypesAllScreen` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:273`, `:391`, `:446`, `:574`)
 - Added: `topicViews` (`web/src/ui/screens/topic-settings/topic-views.ts:7`), `routes` (`web/src/ui/screens/topic-settings/routes.tsx:13`), the texts of the area topicconfig, from `title` on (`web/src/core/i18n/lazy/topicconfig.en.json:2`, `web/src/core/i18n/lazy/topicconfig.de.json:2`)
 - Added: `view.settings` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`, `web/src/core/i18n/lazy/worknav.de.json:5`)
+
+**Reused and added by WM-15a** (pull request #2241; places as on its branch).
+
+- Reused: WM-19a's page parts `useConfigPage`, `readView`, `ConfigPage` (`web/src/ui/screens/work-config/hooks.ts:41`, `:83`, `:27`), `NoticeLine`, `NotOpen`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE`, `Notice` (`web/src/ui/screens/work-config/parts.tsx:47`, `:90`, `:13`, `:18`, `:21`, `:24`, `:25`, `:34`)
+  - For: the read of the rules with their names to the start at every visit, kept while a re-read runs; the line that says what an action did; the reader without the organization's scope; a refused and a locked name in words
+- Reused: the sealed events `changeOrgEvent`, `readKindToStart`, `refLocked`, `newestByRef` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:273`, `:408`)
+  - For: the name and description of a rule written as the agent tool writes them, read to the start, a newest event this browser cannot open refused
+- Reused: the names `selectWorkNames`, `selectMoveNames`, `loadWorkNames`, `loadResolutionNames` (`web/src/core/work/names.ts:92`, `:175`, `:125`, `:186`), `loadTopics`, `selectTopics` (`web/src/core/tasks/tickets.ts:498`, `:490`), `useOrgView`, `useDirectory` (`web/src/ui/screens/tasks/hooks.ts:28`, `:36`), `personName` (`web/src/ui/names/names.tsx:16`)
+- Reused: `workgroupLabel` (`web/src/ui/screens/tasks/FirstTask.tsx:21`), `readableWorkgroups` (`web/src/core/tasks/overview.ts:32`), `selectTitle` (`web/src/core/tasks/directory.ts:255`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`)
+  - For: a rule's topic, people, statuses and resolutions by their names, the workgroups whose runs the reader reads, and a run's task by its key and title
+- Reused: `quoted` (`web/src/core/query/complete.ts:45`), unchanged
+  - For: a value of a condition written as the query field writes it, one bare word or quoted
+- Reused: the topic's shell `useTopicView` (`web/src/ui/screens/topics/context.ts:19`), `TopicView`, `topicPath` (`web/src/ui/work/topicViews.tsx:22`, `:81`), `topicsHidden` (`web/src/ui/screens/topics/nav.ts:11`)
+  - For: the view "Automation" in the topic's page bar, its full list framed like a view, and the entry of the category "Organization" hidden as every page of work management
+- Reused: `Overview`, `OverviewList`, `OVERVIEW_LIMIT` (`web/src/ui/calm/Overview.tsx:58`, `:158`, `:19`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `Page`, `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState`, `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`)
+- Reused: `Sheet`, `DialogActions`, `DIALOG_BUTTON` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`, `:16`), `PRIMARY`, `BUTTON`, `FACTS`, `FACT_LABEL`, `FACT_VALUE` (`web/src/ui/screens/task/look.ts:75`, `:71`, `:62`, `:65`, `:68`), `WORK_ROUTE` (`web/src/core/work/features.ts:51`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`), `uuid7` (`web/src/core/encoding/ids.ts:14`)
+  - For: ten rows at most with "Show all", the full lists with their search and "Load more", the facts of a rule, the times, the dialogs, the switch, the pages as lazy chunks, the ID of a new rule chosen once
+- Added: `RULE_KIND`, `RULE_NAME_MAX`, `RULE_DESCRIPTION_MAX`, `RULES_LIVE_MAX`, `PAGE_MAX`, `RUNS_SHOWN`, `TRIGGERS`, `OUTCOMES`, `RULE_STATES`, `CATEGORIES`, `SET_FIELDS`, `NOTIFY_WORDS` (`web/src/core/work/automation.ts:21`, `:24`, `:25`, `:29`, `:30`, `:33`, `:35`, `:46`, `:59`, `:63`, `:65`, `:78`)
+- Added: `Trigger`, `Condition`, `Action`, `RuleSpec`, `Rule`, `Run`, `Template`, `Paged`, `parseRule`, `parseRun`, `parseRules`, `parseRuns`, `parseTemplates` (`web/src/core/work/automation.ts:80`, `:87`, `:93`, `:103`, `:112`, `:128`, `:140`, `:146`, `:219`, `:248`, `:274`, `:276`, `:279`)
+- Added: `RulesQuery`, `readRulesPage`, `readRule`, `readTemplates`, `readRuns`, `putRule`, `archiveRule`, `specOf`, `SwitchRefusal`, `switchRule` (`web/src/core/work/automation.ts:308`, `:315`, `:329`, `:336`, `:342`, `:358`, `:370`, `:377`, `:382`, `:388`)
+  - For: the rules, the catalog's ready rules and the runs read and checked against their contracts, a rule stored under the client's ID, archived, and switched on the rule read right before the write
+- Added: `RuleProfile`, `ruleProfile`, `ruleProfiles`, `checkedRuleName`, `checkedDescription`, `readRuleNames`, `writeRuleProfile`, `shownOrder` (`web/src/core/work/automation.ts:402`, `:415`, `:426`, `:434`, `:440`, `:446`, `:452`, `:464`)
+  - For: the name and description of a rule as the reader sees them, counted in code points as the contract counts them
+- Added: `ValueName`, `conditionText` (`web/src/core/work/rule-text.ts:29`, `:75`)
+  - For: a rule's condition shown as text of the query language, an ID by its name or in words
+- Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups`, `RunsRead`, `useRuns`, `useActionNames` (`web/src/ui/screens/automation/hooks.ts:33`, `:40`, `:52`, `:73`, `:98`, `:105`, `:111`, `:120`, `:153`)
+  - For: every read guarded per request, the later pages of a full list belonging to the first page they follow
+- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:50`, `:55`, `:61`, `:64`, `:73`, `:86`)
+- Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:30`, `:31`, `:32`, `:33`, `:37`, `:46`, `:59`, `:62`, `:154`, `:171`, `:338`)
+- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:35`, `:296`, `:312`, `:327`, `:343`), `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:455`, `:545`)
+- Changed: the statement of the runs of a rule `rule_runs_sql` (`src/agent_hub/automation/store.py:358`), used by `rule_runs`, ordered by the columns of the index `automation_run_rule`
+  - For: the runs of a workgroup whose runs are older than most read as one range of the index (V-PR2241)
+- Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
+- Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
+- Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:65`)
 
 ## 14. Open decisions of the owner
 
