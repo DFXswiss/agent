@@ -36,20 +36,35 @@ pinned to the program, its family and the access kind (`hub.task_combination`) w
 one main session placed by the scheduler (first transition reason `REASON`). The task never read production logs (it
 is new), and its sessions register only `SCOPE` (`out_of_scope`, check H2 of the registration): the review reads of
 `review_child.SCOPE`, one review subagent of exactly the model with the profile `review` from the main session,
-`github.comment` only as the A38 Review 2 of exactly the head with the model, and `task.complete`. No production data,
-mailbox, chat, vault, web request, laptop or any other subagent.
+`github.comment` only as the A38 Review 2 of exactly the head with the model (which is never posted, "Hand-over"),
+and `task.complete`. No production data, mailbox, chat, vault, web request, laptop or any other subagent.
 
 **Prompt** (`review_text`, listed by `agent_hub.notices.pull` once the session's start ended its turn): the hub writes
 every word from the row's fields - the repository, number, head, base and model - and the fixed review prompt of run 2
-(`agent_hub.coordinator.texts.run_prompt`). The session starts the reviewer, posts its A38 comment unchanged with
-`github.comment` and `"a38_review": true` (the guard's parser and the platform's model check of KONZEPT E-80 judge it
-as every other Review 2; the merge rule and the A38 guard are unchanged), and books the task as done.
+(`agent_hub.coordinator.texts.run_prompt`). The session starts the reviewer, hands its A38 record over and answers with
+the record unchanged, and books the task as done.
+
+**Hand-over** (`hand_over`, `comment_refusal`). The A38 guard counts only review comments of the pull request's author,
+and the platform refuses a review comment of another account (as on a pull request a person opened from a fork with an
+own account), so the isolated task never posts on GitHub, and the guard's author rule is not touched. The isolated
+session registers `github.comment` with `"a38_review": true` as every review session does; its device's pre-check
+verifies the record's lane models against the isolated task's own reviewer session (KONZEPT E-80) and names the
+record's facts in plaintext (`review_once`: run, head, defects, `blocks_merge`, model). The hub refuses that
+registration (`params_invalid`, nothing is posted) and keeps the facts (`handed_at`, `defects`, `blocks_merge`) once it
+verified them itself: an A38 Review 2 of exactly the row's head and model, and a subagent session of the isolated task
+that ran with that model (`hub.session.model_id`). The parent's session is then told to post the record - the last
+answer of the isolated task, which it reads with `get_task_messages` - unchanged under the pull request author's
+identity. Its device's E-80 check accepts the record's model as attested for exactly that head (`handed_reviews` of
+`GET /v1/device/tasks/{task}`, `agent_runner.github.a38_models`), and the hub accepts that registration only when its
+facts equal the kept ones for that head (`comment_refusal`). ADR-775 section 3 holds: the parent receives the review
+record only, which holds no production data, and nothing of the parent reaches the isolated task.
 
 **End** (`step`): `ended` with `POSTED` once the hub's reader stored a counted Review 2 of the model at the head
 (`hub.core_review`, the author's, as the guard selects it), `HEAD_MOVED` or `PULL_CLOSED` when the pull request moved
-on, `SESSION_ENDED` when the isolated task's newest main session ended without it. The parent's session is told the
-isolated task's ID when the row is decided (started or refused) and its end (`parent_text`, the same notice kind), so
-no person is needed; the texts name only the pull request, the isolated task, the model and a reason code.
+on, `SESSION_ENDED` when the isolated task's newest main session ended without handing a record over. The parent's
+session is told the isolated task's ID when the row is decided (started or refused), the hand-over, and its end
+(`parent_text`, the same notice kind), so no person is needed; the texts name only the pull request, the isolated task,
+the model and a reason code.
 
 Every statement here reads by an index of the new tables or of the rows it names (ADR-1191).
 """
@@ -83,6 +98,8 @@ LOGS, CREDENTIAL_MISSING, NO_DEVICE = "logs_read", "credential_missing", "no_dev
 """Why the parent task could not start the reviewer itself (`reason`: `LOGS` or `NO_DEVICE`), and why an isolated review
 is refused for now (`refusal`: `CREDENTIAL_MISSING` or `NO_DEVICE`)."""
 ORDERED, STARTED, REFUSED, ENDED = "ordered", "started", "refused", "ended"
+HANDED = "handed"
+"""The audit step of a verified hand-over of the isolated task's record (module docstring, "Hand-over")."""
 ORG = "org"
 POSTED, HEAD_MOVED, SESSION_ENDED, PULL_CLOSED = "posted", "head_moved", "session_ended", "pull_closed"
 REASON = "platform_review_isolated"
@@ -118,6 +135,8 @@ class Row:
     state: str
     refusal: str | None
     task_id: UUID | None
+    handed: bool = False
+    """The isolated task handed its verified A38 record over (module docstring, "Hand-over")."""
 
 
 @dataclass(frozen=True)
@@ -338,10 +357,10 @@ def _parent(connection: Connection, row: Row) -> TaskRow:
 
 COLUMNS = (
     "i.id, i.org_id, i.wg_id, i.parent_task_id, i.parent_session_id, i.repo_id, r.full_name, i.number, i.head_sha,"
-    " i.base, i.model_id, i.agent_program, i.reason, i.state, i.refusal, i.task_id"
+    " i.base, i.model_id, i.agent_program, i.reason, i.state, i.refusal, i.task_id, i.handed_at IS NOT NULL"
 )
 """The columns of a `Row`, over `hub.review_isolated i` joined with its repository `r` (`FROM`)."""
-WIDTH = 16
+WIDTH = 17
 FROM = " FROM hub.review_isolated i JOIN hub.core_repo r ON r.id = i.repo_id"
 _ROW = "SELECT " + COLUMNS + FROM
 
@@ -365,6 +384,7 @@ def row_of(found: Any) -> Row:
         state=str(found[13]),
         refusal=found[14],
         task_id=found[15],
+        handed=bool(found[16]),
     )
 
 
@@ -422,10 +442,10 @@ def _outcome(connection: Connection, row: Row, now: datetime) -> str | None:
         " ON true WHERE t.id = %s",
         (row.task_id,),
     ).fetchone()
-    if found is None:
-        return None
-    ended = found[0] in ENDED_SESSIONS or found[2] == "closed"
-    return SESSION_ENDED if ended and found[1] is not None and found[1] <= now - READER_GRACE else None
+    state, at, task_state = found if found is not None else (None, None, None)
+    # a handed record waits for the parent's post, which the reader ends with `POSTED`
+    ended = not row.handed and (state in ENDED_SESSIONS or task_state == "closed")
+    return SESSION_ENDED if ended and at is not None and at <= now - READER_GRACE else None
 
 
 def step(connection: Connection, review: UUID, now: datetime, *, online_seconds: int, effects: Effects) -> str:
@@ -503,6 +523,99 @@ def out_of_scope(connection: Connection, session: UUID | str, request: Any) -> b
     return False
 
 
+# --- the hand-over of the record ------------------------------------------------------------------------------------
+
+HANDED_CODE = "params_invalid"
+"""The refusal of the isolated session's `github.comment` (module docstring, "Hand-over"): nothing is posted."""
+_REVIEWER_RAN = "SELECT EXISTS (SELECT 1 FROM hub.session WHERE task_id = %s AND depth >= 1 AND model_id = %s)"
+"""A subagent session of the isolated task ran with the model (the hub's record, `session.model_id`; KONZEPT E-80)."""
+
+
+def _second(facts: Any) -> bool:
+    """`review_once` names an A38 Review 2 with known head, defects and model."""
+    return bool(
+        facts is not None
+        and facts.review
+        and facts.run == "second"
+        and facts.head is not None
+        and facts.defects is not None
+        and facts.model is not None
+    )
+
+
+def hand_over(connection: Connection, request: Any, now: datetime) -> bool:
+    """Whether the registration `request` is the hand-over of an isolated session's A38 record (module docstring,
+    "Hand-over"); then the record's facts are kept, verified against the row's head and model and the model the
+    isolated task's reviewer session ran with, and the caller refuses the registration with `HANDED_CODE`. False for
+    every other registration (one lookup of the session only for a `github.comment` with the facts of a Review 2)."""
+    facts: Any = getattr(request, "review_once", None)
+    if request.type != "github.comment" or not _second(facts):
+        return False
+    found = connection.execute(
+        "SELECT i.id, i.task_id, i.head_sha, i.model_id FROM hub.session s"
+        " JOIN hub.review_isolated i ON i.task_id = s.task_id WHERE s.id = %s AND i.state = 'started'"
+        " FOR UPDATE OF i",
+        (request.session_id,),
+    ).fetchone()
+    if found is None:
+        return False
+    review, task, head, model = found
+    reviewer = connection.execute(_REVIEWER_RAN, (task, model)).fetchone()
+    if facts.head != head or facts.model != model or not (reviewer is not None and reviewer[0]):
+        return True  # refused as well: nothing is kept that the hub cannot verify
+    changed = connection.execute(
+        "UPDATE hub.review_isolated SET handed_at = %s, defects = %s, blocks_merge = %s, handed_told_at = NULL"
+        " WHERE id = %s AND (handed_at IS NULL OR defects IS DISTINCT FROM %s OR blocks_merge IS DISTINCT FROM %s)"
+        " RETURNING parent_task_id, org_id, wg_id, number",
+        (now, int(facts.defects), facts.blocks_merge, review, int(facts.defects), facts.blocks_merge),
+    ).fetchone()
+    if changed is not None:
+        parent = connection.execute(
+            "SELECT owner_id, state, state_reason FROM hub.task WHERE id = %s", (changed[0],)
+        ).fetchone()
+        assert parent is not None  # the row names its parent task (a foreign key)
+        row = TaskRow(changed[0], changed[1], changed[2], UUID(str(parent[0])), str(parent[1]), parent[2])
+        audit(
+            connection,
+            HUB,
+            AUDIT,
+            row,
+            now,
+            detail={"review_id": str(review), "step": HANDED, "number": int(changed[3]), "model": model},
+        )
+    return True
+
+
+def handed_reviews(connection: Connection, task_id: UUID | str) -> list[dict[str, str]]:
+    """The records handed over to the parent task `task_id` while it may post them: `{head_sha, model_id}` of each row
+    whose isolated task handed its verified record and that has not ended (the index `review_isolated_handed`); the
+    device's E-80 check attests exactly these models for exactly these heads (module docstring, "Hand-over")."""
+    rows = connection.execute(
+        "SELECT head_sha, model_id FROM hub.review_isolated WHERE parent_task_id = %s AND handed_at IS NOT NULL"
+        " AND state = 'started' ORDER BY head_sha, model_id LIMIT 100",
+        (task_id,),
+    ).fetchall()
+    return [{"head_sha": str(head), "model_id": str(model)} for head, model in rows]
+
+
+def comment_refusal(connection: Connection, request: Any, task_id: UUID) -> str | None:
+    """The refusal of a parent's `github.comment` of an A38 Review 2 whose head has a handed record of its model
+    (module docstring, "Hand-over"): `params_invalid` unless its facts - defects and `blocks_merge` - equal the kept
+    ones; None for every other registration (no read for any other type or a comment without the facts of a
+    Review 2)."""
+    facts: Any = getattr(request, "review_once", None)
+    if request.type != "github.comment" or not _second(facts):
+        return None
+    kept = connection.execute(
+        "SELECT defects, blocks_merge FROM hub.review_isolated WHERE parent_task_id = %s AND head_sha = %s"
+        " AND model_id = %s AND handed_at IS NOT NULL AND state = 'started'",
+        (task_id, facts.head, facts.model),
+    ).fetchone()
+    if kept is None:
+        return None
+    return None if (kept[0], kept[1]) == (int(facts.defects), facts.blocks_merge) else HANDED_CODE
+
+
 # --- the notices ----------------------------------------------------------------------------------------------------
 
 REVIEW_HEAD = (
@@ -517,16 +630,26 @@ REVIEW_STEPS = (
     "{prompt}",
     "---",
     "2. Wait for the subagent's answer (the platform wakes you when its turn ends).",
-    "3. When it answers with the A38 review comment of run 2 - with or without defects -, post that text unchanged with"
-    ' github.comment and "a38_review": true on {repo}#{number}; change nothing in it and post nothing else.',
-    "4. Then book this task as done with task.complete. Push nothing, change no file, open no pull request, comment"
-    " nothing else and start no other subagent: the platform refuses every other operation to this task.",
-    "5. If the pull request's head is no longer {head}, post nothing and book the task as done.",
+    "3. When it answers with the A38 review comment of run 2 - with or without defects -, hand it over: request"
+    ' github.comment with that text unchanged and "a38_review": true on {repo}#{number}. The platform refuses it on'
+    " purpose (params_invalid) and posts nothing: only the pull request author's account may post the record, so the"
+    " platform keeps its verified facts and the pull request's own task posts it.",
+    "4. Book this task as done with task.complete, and end your turn with that A38 review comment unchanged as your"
+    " whole final answer: the pull request's own task reads it there. Push nothing, change no file, open no pull"
+    " request and start no other subagent: the platform refuses every other operation to this task.",
+    "5. If the pull request's head is no longer {head}, hand nothing over and book the task as done.",
+)
+PARENT_HANDED = (
+    "The isolated review task {task} handed over its Review 2 of pull request {repo}#{number} at head {short} with the"
+    " model {model}; the platform verified its head and model. Post it now under this pull request's author: read the"
+    ' last answer of task {task} with get_task_messages (task_id "{task}") - it is the A38 review comment - and post'
+    ' that text unchanged with github.comment and "a38_review": true on {repo}#{number}. The platform accepts only'
+    " exactly that record for this head; then fix every defect it names on the branch."
 )
 PARENT_STARTED = (
     "Review 2 of pull request {repo}#{number} at head {short} with the model {model} runs in the isolated review task"
     " {task}, because this task cannot start that reviewer itself ({reason}). Do not start it again; the platform tells"
-    " you when it ended. Fix nothing for it unless its comment on the pull request names defects."
+    " you when it hands its record over, which this task then posts under the pull request's author."
 )
 PARENT_REFUSED = (
     "Review 2 of pull request {repo}#{number} at head {short} with the model {model} cannot run for now: this task"
@@ -542,7 +665,7 @@ PARENT_ENDED = (
     "The isolated review task {task} of pull request {repo}#{number} at head {short} ended: {outcome}. {then}"
 )
 OUTCOME_TEXT = {
-    POSTED: "its Review 2 with the model {model} is on the pull request",
+    POSTED: "its Review 2 with the model {model} is on the pull request, posted by this task",
     HEAD_MOVED: "the head of the pull request moved on before its Review 2 was posted",
     PULL_CLOSED: "the pull request is no longer open",
     SESSION_ENDED: "its session ended without a Review 2",
@@ -576,9 +699,9 @@ def review_text(row: Row) -> str:
     return "\n".join((head, *(line.format(**fields_) for line in REVIEW_STEPS), RULE))
 
 
-def parent_text(row: Row, outcome: str | None = None) -> str:
-    """The notice to the parent's session (module docstring, "End"): the isolated task's start or refusal, or its
-    end with `outcome`."""
+def parent_text(row: Row, outcome: str | None = None, *, handed: bool = False) -> str:
+    """The notice to the parent's session (module docstring, "End"): the isolated task's start or refusal, its
+    hand-over (`handed`), or its end with `outcome`."""
     values = {
         "repo": row.repo,
         "number": row.number,
@@ -591,6 +714,8 @@ def parent_text(row: Row, outcome: str | None = None) -> str:
     if outcome is not None:
         said = OUTCOME_TEXT[outcome].format(**values)
         return f"{PARENT_ENDED.format(outcome=said, then=THEN_TEXT[outcome], **values)}\n{RULE}"
+    if handed:
+        return f"{PARENT_HANDED.format(**values)}\n{RULE}"
     if row.state == REFUSED and row.refusal is not None:
         return f"{PARENT_REFUSED.format(next=NEXT_STEP[row.refusal], **values)}\n{RULE}"
     return f"{PARENT_STARTED.format(**values)}\n{RULE}"

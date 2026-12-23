@@ -3105,7 +3105,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "review_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
-            "step": [{"type": "string", "enum": ["ordered", "started", "refused", "ended"]}],
+            "step": [{"type": "string", "enum": ["ordered", "started", "refused", "handed", "ended"]}],
             "reason": [{"type": "string", "enum": ["logs_read", "credential_missing", "no_device"]}],
             "access": [{"type": "string", "enum": ["org"]}],
             "outcome": [{"type": "string", "enum": ["posted", "head_moved", "session_ended", "pull_closed"]}],

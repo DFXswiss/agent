@@ -157,6 +157,25 @@ async def session_models(context: Any, task_id: str) -> dict[str, str]:
     return found
 
 
+async def handed_models(context: Any, task_id: str, head: str) -> list[str]:
+    """The models the hub attests for an A38 Review 2 of exactly `head` that an isolated review task handed over to the
+    session's own task `task_id` (`handed_reviews` of `GET /v1/device/tasks/{task}`, ADR-1882 as amended on
+    2026-12-23): the hub verified each against the isolated task's reviewer session. Empty when the hub names none (a
+    hub before the change names no field); `HUB_UNAVAILABLE` and `HUB_INVALID` as `session_models`."""
+    answer = await _get(context, f"/v1/device/tasks/{quote(task_id)}")
+    raw = None if answer is None else answer.get("task")
+    if not isinstance(raw, Mapping) or raw.get("task_id") != task_id:
+        raise HUB_INVALID
+    handed = answer.get("handed_reviews") if answer is not None else None
+    if not isinstance(handed, list):
+        return []
+    return [
+        str(item["model_id"])
+        for item in handed
+        if isinstance(item, Mapping) and item.get("head_sha") == head and isinstance(item.get("model_id"), str)
+    ]
+
+
 async def tasks(
     context: Any, scope: ReadScope, wg_id: str, *, state: str | None, before: str | None, limit: int | None
 ) -> tuple[list[TaskRow], str | None]:

@@ -280,35 +280,47 @@ Decision 4 gains a second path, run by the hub itself (`agent_hub.reviewisolated
    Any device the scheduler offers for the workgroup that runs the program (`load.decide` with the isolated task's pin), never bound to the parent's device.
    None: refused `no_device`, decided again by every later pass.
 4. **The isolated task.**
-   A new task of the parent's workgroup and owner, so its GitHub writes act with the same identity as the parent's and the merge counts its Review 2 exactly as it would count the parent's.
-   It is untitled, pinned to the program, its family and the access kind with the model as its chosen model, and its main session is placed by the scheduler.
-   Its sessions register only a narrow scope: the review reads of the review child (decision 4), one review subagent of exactly the model with the profile `review`, `github.comment` only as the A38 Review 2 of exactly the head with the model, and `task.complete`.
+   A new task of the parent's workgroup and owner, untitled, pinned to the program, its family and the access kind with the model as its chosen model; its main session is placed by the scheduler.
+   Its sessions register only a narrow scope: the review reads of the review child (decision 4), one review subagent of exactly the model with the profile `review`, `github.comment` only as the A38 Review 2 of exactly the head with the model (never posted, point 5), and `task.complete`.
    No production data, mailbox, chat, vault, web request, laptop or other subagent.
-5. **Prompt.**
+5. **The hand-over: the isolated task never posts.**
+   The A38 guard counts only review comments of the pull request's author, and the platform refuses a review comment of another account ("review comment author is not the pull request author", DFXswiss/app#2344, a pull request a person opened from a fork with an own account); this rule is not loosened.
+   So the isolated session registers `github.comment` of its A38 record as every review session does: its device's pre-check verifies the lanes' `Provider`, `Model` and `Model number` against the isolated task's own reviewer session (KONZEPT E-80) and names the record's facts in plaintext (`review_once`).
+   The hub refuses that registration (`params_invalid`; nothing is posted) and keeps the facts - defects and `blocks_merge` - only after it verified them itself: an A38 Review 2 of exactly the row's head and model, and a subagent session of the isolated task that ran with that model (`hub.session.model_id`); audit step `handed`.
+   The hub keeps no text (KONZEPT E-67): the record itself stays the isolated session's last answer, sealed like every answer.
+6. **The pull request's own task posts it.**
+   The parent's session is told to read that answer (`get_task_messages` of the isolated task) and post it unchanged with `github.comment` and `"a38_review": true` under the pull request author's identity.
+   Its device's E-80 check accepts the record's model only as attested by the hub for exactly that head (`handed_reviews` of `GET /v1/device/tasks/{task}`; runner raise `PR-2221`), and the hub accepts that registration only when its facts equal the kept ones for that head and model; any other result is refused `params_invalid`.
+   The merge rule and the A38 guard then judge the comment like every other Review 2.
+7. **Prompt and notices.**
    The hub writes every word of the isolated session's prompt from the row: the pull request, the head, the base, the model and the fixed review prompt of run 2 (`agent_hub.coordinator.texts.run_prompt`).
-   It travels as a notice of the kind `pull`, which every runner of ADR-1316 P4 hands as a platform prompt, so no runner change is needed.
-   The session starts the reviewer, posts its A38 record unchanged and books the task as done; the A38 guard, the platform's model check (KONZEPT E-80) and the merge rule judge it like every other Review 2.
-6. **The parent is told.**
-   The parent's session gets a notice of the same kind with the isolated task's ID (or the refusal with its reason and next step) and, at the end, the outcome: `posted`, `head_moved`, `pull_closed` or `session_ended`.
+   It travels as a notice of the kind `pull`, which every runner of ADR-1316 P4 hands as a platform prompt.
+   The parent's session gets notices of the same kind: the isolated task's ID (or the refusal with its reason and next step), the hand-over with the posting step, and the outcome: `posted`, `head_moved`, `pull_closed` or `session_ended` (the last only without a hand-over).
    The notices name only the pull request, the isolated task, the model and reason codes; no person is needed.
-7. **Audit.**
+8. **Audit.**
    Every step is audited `pr.review_isolated {review_id, step, reason|access|outcome, number, model}` with the hub as actor; the isolated task's creation `task.create {origin: hub, captured: true}`.
 
 ### ADR-775 section 3 stays intact
 
 ADR-775 section 3 keeps every session of a task that read production logs with Anthropic, also as a reviewer, because such a session may carry production data in its context.
 The isolated task is another task: it never read production logs (it is new), its scope refuses `loki.query` and `dfx.debug`, and it receives no word of the parent's context.
-The parent's sessions stay with their provider; nothing of the parent reaches a session of another provider, and nothing of the isolated session reaches the parent but the notice of its ID and outcome.
+The parent's sessions stay with their provider; nothing of the parent reaches a session of another provider, and nothing of the isolated session reaches the parent but the notices and the A38 review record, which names the pull request's code findings and no production data.
 So the rule's reason - no production data in a session of another provider - holds, and no exception to it is made.
 
 ### What stays as strict as before
 
-- The merge rule, the A38 guard and the Ready rule are unchanged: a Review 2 counts for exactly its head and model and only as the pull request author's comment.
+- The merge rule, the A38 guard and the Ready rule are unchanged: a Review 2 counts for exactly its head and model and only as the pull request author's comment; the isolated task never posts one.
+- KONZEPT E-80 holds: the model of the posted record is checked against a session that ran with it - the isolated task's reviewer, verified by the hub at the hand-over - and the parent can post only exactly the handed result.
 - Decision 9: no refusal, failure or missing record ever selects the base's other model.
 - The parent's own review subagent is refused exactly as before.
 
 ### Limits
 
 - A parent session that ended before its notice is listed never gets it; the row and its audit stay (KONZEPT E-66).
+- The hub compares the facts the devices name (head, model, defects, `blocks_merge`), not the text, which it never reads; the record text travels as the isolated session's sealed answer.
+- A parent on a runner before the raise `PR-2221` refuses the post in its own pre-check (no attested model); nothing is posted until its runner is updated.
+- `tests/platform/hub/models/test_review_isolated.py` also covers a pull request a person opened from a fork with an own account: the isolated task's post stays refused, the pull request's own task posts exactly the handed record, and another result is refused.
 - The switch `review_isolated` is on in `dev` and `local` and off in `stg` and `prd`; switching it on is a one-line change of `src/agent_hub/features.json`.
-- `tests/platform/hub/models/test_review_isolated.py` fails when, for a base whose preferred model is in effect and an organization that holds the record, a task in any of the three cases gets no Review 2 path the platform starts - the reviewer as its child on the organization's record for `credential_missing`, the isolated review task for `logs_read` and `no_device` -, or when one starts without the organization's record or a device, or with another model.
+- `tests/platform/hub/models/test_review_isolated.py` fails when, for a base whose preferred model is in effect and an organization that holds the record, a task in any of the three cases gets no Review 2 path the platform starts.
+  The paths are the reviewer as the task's child on the organization's record for `credential_missing` and the isolated review task for `logs_read` and `no_device`.
+  The test also fails when one starts without the organization's record or a device, or with another model.

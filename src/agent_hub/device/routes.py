@@ -39,6 +39,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs.routes import publish_append_async
+from agent_hub.reviewisolated import store as isolated
 from agent_hub.sessions.effects import Effects
 
 router = HubRouter()
@@ -304,7 +305,10 @@ async def get_task(context: Context, principal: ActiveDevice, task: str) -> dict
     root = context.config.platform_root_key
 
     def work(connection: Any) -> dict[str, Any]:
-        return tasks.get_task(connection, device_view(connection, device, root), task_id)
+        found = tasks.get_task(connection, device_view(connection, device, root), task_id)
+        # ADR-1882 as amended on 2026-12-23: the records an isolated review task handed over to this task, whose model
+        # the device's E-80 check attests for exactly their head (`agent_runner.github.a38_models`)
+        return {**found, "handed_reviews": isolated.handed_reviews(connection, task_id)}
 
     return await _read(context, work)
 

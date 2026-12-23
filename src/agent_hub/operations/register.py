@@ -799,11 +799,22 @@ def _refusal(
         or isolated.out_of_scope(connection, request.session_id, request)
     ):
         return "denied", "rights_denied"
-    refused_type = _type_refusal(connection, request, parent.device_id, features)
+    refused_type = _handed_refusal(connection, request, task, now) or _type_refusal(
+        connection, request, parent.device_id, features
+    )
     if refused_type is not None:
         return "rejected", refused_type
     exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)
     return None if exceeded is None else ("denied", exceeded)
+
+
+def _handed_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow, now: datetime) -> str | None:
+    """ADR-1882 as amended on 2026-12-23 (`agent_hub.reviewisolated.store`, "Hand-over"): an isolated review task never
+    posts - its A38 record is kept as handed over and its registration refused -, and the pull request's own task may
+    post only exactly the handed record for that head; the refusal's code, None for every other registration."""
+    if isolated.hand_over(connection, request, now):
+        return isolated.HANDED_CODE
+    return isolated.comment_refusal(connection, request, task.id)
 
 
 def _person_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:

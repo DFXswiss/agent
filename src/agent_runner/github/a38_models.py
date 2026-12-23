@@ -15,6 +15,12 @@ pass lane:
 - `provider`: the provider of that model's family (`PROVIDERS`; a model of a family not listed there has none and is
   refused).
 
+One more source counts for a model no subagent session of the task ran with: the model the hub attests for exactly
+the record's head because an isolated review task handed that record over to this task (ADR-1882 as amended on
+2026-12-23, `device_api.handed_models`); the isolated task never posts, since the A38 guard counts only the pull
+request author's comments, so the pull request's own task posts the record, and the hub accepts it only with the
+handed record's facts.
+
 A refusal is `params_invalid` with `MESSAGE` and every broken lane; a hub that cannot be asked is `upstream_error`;
 nothing is posted unchecked. The three verified texts of each lane are the only names of a vendor or model of AI the
 name rule (ADR-657, `vendor_names`) lets through, and only in the record's exact title and lane lines and machine-block
@@ -120,12 +126,39 @@ async def ran_models(request: PrecheckRequest) -> list[str]:
     return sorted(set(found.values()))
 
 
+def record_head(body: str) -> str | None:
+    """The head the machine block of the review record `body` names, None without one."""
+    try:
+        head = parse_review_block(body).get("head")
+    except ReviewError:
+        return None
+    return head if isinstance(head, str) else None
+
+
+async def handed(request: PrecheckRequest, head: str | None) -> list[str]:
+    """The models the hub attests for the record's head from an isolated review task's hand-over to this task
+    (`device_api.handed_models`, module docstring), empty without a head."""
+    if head is None:
+        return []
+    try:
+        return await device_api.handed_models(request.context, request.session.task_id, head)
+    except ReadRefused:
+        raise CheckFailed("upstream_error", message=UNREADABLE) from None
+
+
 async def checked(request: PrecheckRequest, body: str) -> list[str]:
     """The verified texts of the review record `body` (module docstring); `CheckFailed` `params_invalid` when a pass
-    lane does not name the model its review session ran with. A record without a pass lane asks the hub nothing."""
+    lane does not name the model its review session ran with. A record without a pass lane asks the hub nothing. A model
+    no subagent session of the task ran with counts only when the hub attests it for exactly the record's head from
+    the hand-over of an isolated review task (ADR-1882 as amended on 2026-12-23); the hub is asked for that only then,
+    and it accepts the registration only with exactly the handed record's facts."""
     if not pass_lanes(body):
         return []
-    reasons, permitted = verdict(body, await ran_models(request))
+    ran = await ran_models(request)
+    lanes = {lane.get("model_number") for lane in pass_lanes(body)}
+    if not lanes <= set(ran):
+        ran = [*ran, *await handed(request, record_head(body))]
+    reasons, permitted = verdict(body, ran)
     if reasons:
         text = MESSAGE + "; ".join(reasons) + "."
         text = "".join(char if " " <= char <= "~" else "?" for char in text)

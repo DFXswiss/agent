@@ -62,6 +62,29 @@
       },
       "minItems": 0,
       "maxItems": 1000
+    },
+    "handed_reviews": {
+      "description": "ADR-1882 as amended on 2026-12-23 (contracts/changes/REVIEW-ISOLATED.md): the A38 Review 2 records an isolated review task handed over to this task, each with its head and the model the hub verified for the isolated task's reviewer session; the device's E-80 check of a github.comment of this task attests exactly that model for exactly that head. Absent from a hub before the change, which a device reads as none.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "head_sha": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "model_id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"
+          }
+        },
+        "required": [
+          "head_sha",
+          "model_id"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [

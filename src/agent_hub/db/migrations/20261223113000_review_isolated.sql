@@ -15,6 +15,13 @@
 -- (`prompt_at`), and the parent's session is told the isolated task's ID or the refusal and the end (`told_at`,
 -- `end_told_at`).
 --
+-- The hand-over: the isolated task never posts on GitHub (the A38 guard counts only the pull request author's
+-- comments). Its `github.comment` of the A38 Review 2 is refused, and the facts of that record the device names in
+-- plaintext (`review_once`) are kept once the hub verified them against the head and the model the isolated task's
+-- reviewer session ran with (KONZEPT E-80): `handed_at`, `defects`, `blocks_merge`. The parent's session is told to
+-- post the record under the pull request author's identity (`handed_told_at`), and the hub accepts that post only with
+-- exactly these facts for that head and model.
+--
 -- The table is new and additive: the previous hub code starts on this schema and never reads it. It holds IDs, a head,
 -- names of a model and a program, states and times, no personal data; the hub deletes no row.
 
@@ -43,7 +50,12 @@ CREATE TABLE hub.review_isolated (
   prompt_at         timestamptz NULL,
   told_at           timestamptz NULL,
   end_told_at       timestamptz NULL,
+  handed_at         timestamptz NULL,
+  defects           integer     NULL CHECK (defects >= 0),
+  blocks_merge      boolean     NULL,
+  handed_told_at    timestamptz NULL,
   CONSTRAINT review_isolated_started CHECK (state <> 'started' OR (task_id IS NOT NULL AND access IS NOT NULL)),
+  CONSTRAINT review_isolated_handed CHECK (handed_at IS NULL OR (task_id IS NOT NULL AND defects IS NOT NULL)),
   CONSTRAINT review_isolated_ended CHECK ((state = 'ended') = (outcome IS NOT NULL)),
   CONSTRAINT review_isolated_refused CHECK ((state = 'refused') = (refusal IS NOT NULL))
 );
@@ -56,7 +68,10 @@ CREATE INDEX review_isolated_open ON hub.review_isolated (ordered_at, id) WHERE 
 CREATE UNIQUE INDEX review_isolated_task ON hub.review_isolated (task_id) WHERE task_id IS NOT NULL;
 -- the notices to the parent's session that are not told yet
 CREATE INDEX review_isolated_parent ON hub.review_isolated (parent_session_id)
-  WHERE (state IN ('started', 'refused') AND told_at IS NULL) OR (state = 'ended' AND end_told_at IS NULL);
+  WHERE (state IN ('started', 'refused') AND told_at IS NULL) OR (state = 'ended' AND end_told_at IS NULL)
+  OR (handed_at IS NOT NULL AND handed_told_at IS NULL AND state = 'started');
+-- the handed records of a parent task by head (the check of its `github.comment` and its device's E-80 check)
+CREATE INDEX review_isolated_handed ON hub.review_isolated (parent_task_id, head_sha) WHERE handed_at IS NOT NULL;
 -- the prompts of started isolated tasks that are not delivered yet
 CREATE INDEX review_isolated_prompt ON hub.review_isolated (task_id) WHERE state = 'started' AND prompt_at IS NULL;
 

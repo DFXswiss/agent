@@ -6,8 +6,9 @@ this amendment needs no runner change (as the restart prompt of ADR-1495 travels
 
 - the **prompt** of a started isolated task (`store.review_text`) to its newest main session once its start ended its
   turn (`idle`, `suspended`) on the requesting device, until it is delivered (`prompt_at`); its notice ID is the row's;
-- the **notice to the parent's session** (`store.parent_text`) once the row is decided - started or refused - and
-  once it ended, each until delivered (`told_at`, `end_told_at`), while that session has ended its turn on the
+- the **notice to the parent's session** (`store.parent_text`) once the row is decided - started or refused -, once the
+  isolated task handed its verified record over (the parent posts it), and once it ended, each until delivered
+  (`told_at`, `handed_told_at`, `end_told_at`), while that session has ended its turn on the
   requesting device. A notice ID of its own per stage and decision (`_key`), so a runner that keeps what it handed by
   notice and session hands the next one too.
 
@@ -42,22 +43,31 @@ _PROMPTS = (
 )
 """The undelivered prompts of started isolated tasks whose newest main session ended its turn on the device (the
 index `review_isolated_prompt`)."""
+_UNTOLD = (
+    "((i.state IN ('started', 'refused') AND i.told_at IS NULL) OR (i.state = 'ended' AND i.end_told_at IS NULL)"
+    " OR (i.handed_at IS NOT NULL AND i.handed_told_at IS NULL AND i.state = 'started'))"
+)
+"""A row with a notice to its parent not delivered yet (the condition of the index `review_isolated_parent`)."""
+_STAGE_COLUMNS = ", i.state, i.decided_at, i.told_at IS NULL, i.handed_at, i.handed_told_at IS NULL, i.ended_at"
 _TOLD = (
     "SELECT "
     + store.COLUMNS
-    + ", i.decided_at, i.ended_at, i.outcome"
+    + ", i.outcome"
+    + _STAGE_COLUMNS
     + store.FROM
-    + " JOIN hub.session s ON s.id = i.parent_session_id"
-    " WHERE ((i.state IN ('started', 'refused') AND i.told_at IS NULL)"
-    " OR (i.state = 'ended' AND i.end_told_at IS NULL))"
-    " AND s.device_id = %s AND s.state = ANY(%s) ORDER BY i.ordered_at, i.id LIMIT %s"
+    + " JOIN hub.session s ON s.id = i.parent_session_id WHERE "
+    + _UNTOLD
+    + " AND s.device_id = %s AND s.state = ANY(%s) ORDER BY i.ordered_at, i.id LIMIT %s"
 )
 """The untold notices to parent sessions that ended their turn on the device (the index `review_isolated_parent`)."""
+TOLD, HANDED, ENDED = "told_at", "handed_told_at", "end_told_at"
+"""The stages of the notice to the parent, by the column its delivery sets: the decision (started or refused), the
+hand-over of the record, the end."""
 
 
 def _key(review: UUID, stage: str, at: datetime | None) -> UUID:
-    """The notice ID of a stage of the notice to the parent (`told` with the decision's time, `ended` with the end's):
-    a UUIDv7 with the row's time and bits of SHA-256 over the row, the stage and the time."""
+    """The notice ID of a stage of the notice to the parent with the time of its fact: a UUIDv7 with the row's time and
+    bits of SHA-256 over the row, the stage and the time."""
     digest = bytearray(hashlib.sha256(f"review.isolated:{review}:{stage}:{at}".encode()).digest()[:16])
     digest[:6] = review.bytes[:6]
     digest[6] = 0x70 | (digest[6] & 0x0F)
@@ -65,11 +75,18 @@ def _key(review: UUID, stage: str, at: datetime | None) -> UUID:
     return UUID(bytes=bytes(digest))
 
 
-def _stage(row: store.Row, decided: datetime | None, ended: datetime | None) -> UUID:
-    """The notice ID of the parent's notice of `row` now (`_key`)."""
-    if row.state == store.ENDED:
-        return _key(row.id, store.ENDED, ended)
-    return _key(row.id, "told", decided)
+def _stage(review: UUID, facts: tuple[Any, ...]) -> tuple[str, UUID] | None:
+    """The stage of the parent's notice of a row now and its notice ID, from `_STAGE_COLUMNS` (state, decided_at, told
+    is open, handed_at, handed told is open, ended_at): the end first, then the decision, then the hand-over; None
+    without an open one."""
+    state, decided, told_open, handed, handed_open, ended = facts
+    if state == store.ENDED:
+        return ENDED, _key(review, "ended", ended)
+    if told_open:
+        return TOLD, _key(review, "told", decided)
+    if handed is not None and handed_open:
+        return HANDED, _key(review, "handed", handed)
+    return None
 
 
 def _item(key: UUID, session: UUID, text: str) -> dict[str, Any]:
@@ -98,8 +115,12 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
         return found
     for item in connection.execute(_TOLD, (device, list(TURN_ENDED), room)).fetchall():
         row = store.row_of(item)
-        key = _stage(row, item[width], item[width + 1])
-        text = store.parent_text(row, item[width + 2] if row.state == store.ENDED else None)
+        staged = _stage(row.id, tuple(item[width + 1 :]))
+        if staged is None:
+            continue
+        stage, key = staged
+        outcome = item[width] if stage == ENDED else None
+        text = store.parent_text(row, outcome, handed=stage == HANDED)
         found.append(_item(key, row.parent_session_id, text))
     return found
 
@@ -119,15 +140,13 @@ def _find(connection: Any, key: UUID, session: UUID) -> tuple[str, UUID] | None:
     ).fetchone()
     if prompt is not None:
         return "prompt_at", key
-    for review, state, decided, ended in connection.execute(
-        "SELECT id, state, decided_at, ended_at FROM hub.review_isolated WHERE parent_session_id = %s"
-        " AND ((state IN ('started', 'refused') AND told_at IS NULL) OR (state = 'ended' AND end_told_at IS NULL))",
+    for item in connection.execute(
+        "SELECT i.id" + _STAGE_COLUMNS + " FROM hub.review_isolated i WHERE i.parent_session_id = %s AND " + _UNTOLD,
         (session,),
     ).fetchall():
-        if state == store.ENDED and _key(review, store.ENDED, ended) == key:
-            return "end_told_at", review
-        if state != store.ENDED and _key(review, "told", decided) == key:
-            return "told_at", review
+        staged = _stage(item[0], tuple(item[1:]))
+        if staged is not None and staged[1] == key:
+            return staged[0], item[0]
     return None
 
 
@@ -147,7 +166,7 @@ def outcome(
         unchanged()
         return {"state": "open"}
     column, review = found
-    # `column` is one of three names `_find` chose, never a value of the request
+    # `column` is one of four names `_find` chose, never a value of the request
     changed = connection.execute(
         f"UPDATE hub.review_isolated SET {column} = %s WHERE id = %s AND {column} IS NULL RETURNING id",
         (now, review),

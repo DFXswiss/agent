@@ -16,6 +16,7 @@ placement, its scope and its notices are the hub's own code against PostgreSQL.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -24,6 +25,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automerge.rules import policy
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, TASK_MODEL
@@ -322,3 +324,110 @@ def test_the_isolated_task_gets_only_the_pull_request(keys: Keys, monkeypatch: p
         assert out("github.comment")
         # every other session keeps its scope
         assert not store.out_of_scope(connection, session, SimpleNamespace(type="loki.query"))
+
+
+# --- the hand-over of the record to the pull request's own task ------------------------------------------------------
+
+PULL_TAG = {"epoch": 1, "tag": b64u_encode(hashlib.sha256(b"dfxswiss/agent#77").digest())}
+"""The pull request as a device names it in `review_once` (the link tag; the hub never reads repository or number)."""
+FORK_AUTHOR = "a-persons-own-login"
+"""The pull request's author: a person's own GitHub account that opened it from a fork (DFXswiss/app#2344)."""
+
+
+def _second(*, model: str = ASTRA, defects: int = 0, blocks_merge: bool | None = False) -> dict[str, Any]:
+    """`review_once` of an A38 Review 2 record of `HEAD` as a current runner names it (ADR-1145)."""
+    return {
+        "review": True,
+        "run": "second",
+        "head": HEAD,
+        "defects": defects,
+        "blocks_merge": blocks_merge,
+        "posted": [],
+        "pull": PULL_TAG,
+        "model": model,
+    }
+
+
+def _isolated(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> tuple[str, str, str, str, Any]:
+    """A started isolated review of a pull request a person opened from a fork with an own account, for a parent that
+    read production logs, whose isolated task's reviewer subagent ran with the decided model (the hub's record,
+    `session.model_id`); the parent task and session, the isolated task, its main session and the device actor of that
+    session."""
+    task, session = _refused_parent(keys, monkeypatch, "logs_read", BASES[0])
+    keys.execute("UPDATE hub.core_pull SET author = %s WHERE number = %s", FORK_AUTHOR, NUMBER)
+    [(review, *_rest)] = _ordered(keys, task)
+    assert _step(keys, review) == store.STARTED
+    [(isolated, main, device)] = keys.rows(
+        "SELECT i.task_id::text, s.id::text, s.device_id::text FROM hub.review_isolated i JOIN hub.session s"
+        " ON s.task_id = i.task_id AND s.depth = 0 WHERE i.id = %s",
+        review,
+    )
+    desk = _desk(keys)
+    keys.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " agent_kind, created_at, requested_model, model_id) SELECT %s, task_id, org_id, wg_id, owner_id, device_id,"
+        " id, 1, 'requested', agent_kind, created_at, %s, %s FROM hub.session WHERE id = %s",
+        str(uuid7()), ASTRA, ASTRA, main,
+    )  # fmt: skip
+    keys.bill.scene.sessions[main] = (isolated, desk.wg)
+    actor = keys.device if device == keys.device.id else keys.issuer
+    return task, session, isolated, main, actor
+
+
+def _comment(keys: Keys, session: str, facts: dict[str, Any], device: Any = None) -> tuple[str, str | None]:
+    """Register `github.comment` of an A38 record with `facts` for `session`; its state and error code."""
+    ops = keys.bill.meter.ops
+    body = ops.request(session, "github.comment", review_once=facts, device=device)
+    response = ops.register(body, device=device)
+    assert response.status_code == 200, response.text
+    state, code = ops.operation(str(body["operation_id"]))[:2]
+    return str(state), None if code is None else str(code)
+
+
+def test_the_isolated_task_hands_its_record_over_and_never_posts_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The A38 guard counts only the pull request author's comments: the isolated task's `github.comment` is refused
+    and nothing is posted, and the hub keeps the record's facts once it verified the head and the model the isolated
+    task's reviewer session ran with (KONZEPT E-80). A record of another head or model is refused without a trace."""
+    task, session, isolated, main, device = _isolated(keys, monkeypatch)
+    # another model than the decided one: outside the isolated task's scope
+    assert _comment(keys, main, _second(model=FABLE), device) == ("denied", "rights_denied")
+    assert keys.rows("SELECT handed_at FROM hub.review_isolated WHERE task_id = %s", isolated) == [(None,)]
+    assert _comment(keys, main, _second(defects=2, blocks_merge=True), device) == ("rejected", store.HANDED_CODE)
+    [(handed, defects, blocks)] = keys.rows(
+        "SELECT handed_at IS NOT NULL, defects, blocks_merge FROM hub.review_isolated WHERE task_id = %s", isolated
+    )
+    assert (handed, defects, blocks) == (True, 2, True)
+    # the device of the parent's session attests the model for exactly this head
+    answer = keys.bill.meter.ops.fleet.client(keys.device).get(f"/v1/device/tasks/{task}")
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["handed_reviews"] == [{"head_sha": HEAD, "model_id": ASTRA}]
+    # the parent's session is told to post the record, read from the isolated task's last answer (after the notice
+    # of the start, delivered here)
+    keys.execute("UPDATE hub.review_isolated SET told_at = now() WHERE task_id = %s", isolated)
+    keys.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+    with keys.hub.pool.connection() as connection:
+        listed = notices.listed(connection, UUID(keys.device.id), 10)
+    told = [item["text"] for item in listed if item["session_id"] == session]
+    assert any(isolated in text and "get_task_messages" in text and "a38_review" in text for text in told)
+
+
+def test_the_pull_requests_own_task_posts_the_handed_record_of_a_fork_under_the_author(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pull request opened from a fork by a person's own account: the pull request's own task posts the handed
+    record - its registration is accepted for its own session, whose GitHub identity is the author's - while the
+    isolated task's post stays refused, and the parent's post of a record with other facts is refused."""
+    task, session, _isolated_task, main, device = _isolated(keys, monkeypatch)
+    assert _comment(keys, main, _second(), device) == ("rejected", store.HANDED_CODE)
+    # the isolated task's own post stays refused, also when it tries again
+    assert _comment(keys, main, _second(), device) == ("rejected", store.HANDED_CODE)
+    # another result than the handed record is refused for the parent
+    assert _comment(keys, session, _second(defects=1, blocks_merge=True)) == ("rejected", store.HANDED_CODE)
+    # exactly the handed record passes: the pull request's own task posts it under its own identity
+    assert _comment(keys, session, _second()) == ("accepted", None)
+    posted = keys.rows(
+        "SELECT task_id::text, state FROM hub.operation WHERE type = 'github.comment' AND state = 'accepted'"
+    )
+    assert posted == [(task, "accepted")]
