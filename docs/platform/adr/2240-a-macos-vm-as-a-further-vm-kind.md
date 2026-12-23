@@ -108,7 +108,7 @@ The ways compared:
   - Against it: the failure of the context is GitHub's capacity, which a retry does not create.
   - Against D-2: it keeps a GitHub Actions workflow, as C; whether btc-wallet's existing workflow is already a deviation is D-2240-4.
 
-Recommendation: B, the only way in which no code but the tagged commit can reach a VM that receives the signing secrets and the secrets are never held by GitHub; it adds no GitHub read, no runner registration and no GitHub Actions workflow, and needs nothing on a device beyond a VM.
+Recommendation: B, the only way in which no code but the tagged commit can reach a VM that receives the signing secrets and the secrets are never held by GitHub; the release order triggers no GitHub read, and the additional tag reconciliation belongs to the central synchronizer (Q-open 16); it adds no runner registration and no GitHub Actions workflow, and needs nothing on a device beyond a VM.
 
 ## Answers from sources
 
@@ -249,7 +249,8 @@ No legal advice.
 - `rcodesign` (apple-codesign, Apache-2.0 or MIT, written in Rust, "doesn't require any 3rd party or proprietary software") signs directory bundles such as `.app` on Linux with a certificate from a PKCS#12 file, a PEM file or a smartcard (its documentation 0.29.0, read 2026-12-23).
 - Its author wrote that iOS app bundles are reported to sign correctly, but "we don't yet have good end-user documentation for signing iOS apps", and its documentation lists a "Long Tail of Random Discrepancies from Apple's Tooling" (blog post of 2022-04-25 and documentation, read 2026-12-23).
 - So signing at the central executor is plausible but **unproven** for DFX's apps (Q-open 6).
-  Apple supports only its own `codesign`; a rejection by App Store Connect would show at the first upload, never in production, because TestFlight processes and checks every build first (assumption from the upload flow of Q6).
+  Apple's guidance (Apple, TN3125, read 2026-12-23): "When signing code, use Xcode (all platforms) or the codesign tool (macOS only)."
+  `rcodesign` is not among Apple's documented tools, so its acceptance stays unproven (Q-open 6); a rejection by App Store Connect would show at the first upload, never in production, because TestFlight processes and checks every build first (assumption from the upload flow of Q6).
 
 ## Security
 
@@ -259,7 +260,7 @@ No legal advice.
   A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)), and a ruleset of the repository restricts creation, update and deletion of release tags to the authorized release actors.
   GitHub offers "Restrict creations", "Restrict updates" and "Restrict deletions" for tags as separate rules (GitHub Docs, "Available rules for rulesets", read 2026-12-23).
   These conditions are mandatory for every release tag, also for one the reconciliation of Q-open 16 finds.
-  The release list recommends pushing release tags one at a time, which reduces missing deliveries (ADR-2032 section 5); a tag pushed with others is no less eligible.
+  This ADR recommends pushing release tags one at a time, which reduces missing deliveries (ADR-2032 section 5); a tag pushed with others is no less eligible.
   A release tag that names another commit than the one its order pinned, or is deleted, stops that order for a person; it is never a new tag or a duplicate delivery.
 - **Where the secrets live.**
   The secrets are the signing private key and the App Store Connect API private key, DFX's own credentials; where they are kept is **open** and part of D-2240-2.
