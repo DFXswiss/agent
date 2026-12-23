@@ -2069,6 +2069,12 @@
   "src/agent_hub/ghmirror/projector.py": {
    "PASS_LIMIT": "page"
   },
+  "src/agent_hub/ghmirror/checks.py": {
+   "RUN_ID_MAX": "integer"
+  },
+  "src/agent_hub/ghmirror/ci.py": {
+   "MAX_ROWS": "page"
+  },
   "src/agent_hub/webhooks/routes.py": {
    "MAX_BODY": "size"
   },
