@@ -1,8 +1,9 @@
 """The rebuild of the mirror's fact tables by its own projector (ADR-2032 S3a, section 3.10 amendment of 2026-12-23).
 
-The tables `gh_repo`, `gh_pull`, `gh_label`, `gh_comment` and `gh_a38_review`, and S4's `gh_check_run`, `gh_status`
-and `gh_workflow_run` (`TABLES`), are written only from the append-only `hub.github_delivery_raw`, each row naming its
-delivery in `seq` and written at its delivery's `received_at`. They are
+The tables `gh_repo`, `gh_pull`, `gh_label`, `gh_comment` and `gh_a38_review`, S4's `gh_check_run`, `gh_status`
+and `gh_workflow_run`, and the reviews' `gh_review` and `gh_review_thread` (`TABLES`), are written only from the
+append-only `hub.github_delivery_raw`, each row naming its delivery in `seq` and written at its delivery's
+`received_at`. They are
 not rebuilt by `agent-hub rebuild-projections`, whose one transaction holds an EXCLUSIVE lock on every mutable table
 while it runs: a replay of every stored delivery there would hold every hub write for a time that grows without bound.
 Their projector rebuilds them instead, in its normal bounded steps:
@@ -32,7 +33,8 @@ Their projector rebuilds them instead, in its normal bounded steps:
      through a rebuild. S4's kinds (`store.CHECK_KINDS`) are the exception: their deliveries stored while the switch
      `github_mirror_checks_model` was off have their first projection here, so the replay opens their `tie` and
      `future` reasons once, as a first projection does, and a fact of them written as new or newer closes the object's
-     open reasons of its own and earlier deliveries (`store.REPLAY_CLOSE`), never a later one's. A repository's fact
+     open reasons of its own and earlier deliveries (`store.REPLAY_CLOSE`), never a later one's; so do the reviews'
+     kinds, whose deliveries an earlier version skipped (`store.FIRST_IN_REPLAY`). A repository's fact
      written as new or newer marks the rows of its ID `moved` as at the first projection (`store._moved`, opened only
      where the row has none open) and closes its own row's `moved` reason up to its `seq` (`store.REPAIRED_MOVED`), so
      the rebuild the binding's migration requests opens the `moved` reasons of the deliveries stored before it;
@@ -60,10 +62,16 @@ TABLES = (
     "gh_check_run",
     "gh_status",
     "gh_workflow_run",
+    "gh_review",
+    "gh_review_thread",
 )
-"""The mirror's tables the projector rebuilds, emptied in this order; the last three are S4's (`CHECK_TABLES`)."""
+"""The mirror's tables the projector rebuilds, emptied in this order; `gh_check_run`, `gh_status` and `gh_workflow_run`
+are S4's (`CHECK_TABLES`), the last two the reviews' (`REVIEW_TABLES`)."""
 CHECK_TABLES = frozenset({"gh_check_run", "gh_status", "gh_workflow_run"})
 """S4's tables, cleared only while the switch `github_mirror_checks_model` is on (`clear_step`)."""
+REVIEW_TABLES = frozenset({"gh_review", "gh_review_thread"})
+"""The tables of the reviews and review threads (`agent_hub.ghmirror.reviewstore`), cleared like S3a's: their events are
+projected while the switch `github_mirror` is on."""
 BATCH = 2_000
 """The rows one step of the clearing deletes at most (`CLEAR`), each step a transaction of its own."""
 CLEAR = {
@@ -123,6 +131,20 @@ CLEAR = {
         " AND (id, attempt, owner) <= (SELECT id, attempt, owner FROM s ORDER BY id DESC, attempt DESC, owner DESC"
         " LIMIT 1) RETURNING id, attempt, owner) SELECT count(*) OVER (), id, attempt, owner FROM d"
         " ORDER BY id DESC, attempt DESC, owner DESC LIMIT 1"
+    ),
+    "gh_review": (
+        "WITH s AS (SELECT id, owner FROM hub.gh_review WHERE (id, owner) > (%(id)s, %(owner)s)"
+        " ORDER BY id, owner LIMIT %(batch)s), d AS (DELETE FROM hub.gh_review WHERE id = ANY(ARRAY(SELECT id"
+        " FROM s)) AND (id, owner) > (%(id)s, %(owner)s) AND (id, owner) <= (SELECT id, owner FROM s"
+        " ORDER BY id DESC, owner DESC LIMIT 1) RETURNING id, owner)"
+        " SELECT count(*) OVER (), id, 0, owner FROM d ORDER BY id DESC, owner DESC LIMIT 1"
+    ),
+    "gh_review_thread": (
+        "WITH s AS (SELECT id, owner FROM hub.gh_review_thread WHERE (id, owner) > (%(id)s, %(owner)s)"
+        " ORDER BY id, owner LIMIT %(batch)s), d AS (DELETE FROM hub.gh_review_thread WHERE id = ANY(ARRAY("
+        "SELECT id FROM s)) AND (id, owner) > (%(id)s, %(owner)s) AND (id, owner) <= (SELECT id, owner FROM s"
+        " ORDER BY id DESC, owner DESC LIMIT 1) RETURNING id, owner)"
+        " SELECT count(*) OVER (), id, 0, owner FROM d ORDER BY id DESC, owner DESC LIMIT 1"
     ),
 }
 """One batch of each table forward from the last cleared key, written out, so the scan of the hub's deletes

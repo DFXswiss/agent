@@ -247,6 +247,7 @@ The wait of these writers is open as a place under rule [E-87](../KONZEPT.md#e-8
 
 The mirror's tables (`gh_repo`, `gh_pull`, `gh_label`, `gh_comment`, `gh_a38_review`) are no projection of `agent-hub rebuild-projections`: their own projector rebuilds them, so no hub write waits for it (ADR-2032 section 3.10, amendment of 2026-12-23).
 Since ADR-2032 S4 the tables `gh_check_run`, `gh_status` and `gh_workflow_run` are among the mirror's tables and rebuilt the same way.
+Since #2258 so are `gh_review` and `gh_review_thread`; their migration requests a rebuild, so the reviews of the deliveries stored before it are projected too.
 `agent-hub ghmirror rebuild` (hub environment, like `agent-hub consumption price add`) sets the request on the projector's position and prints one JSON line with the position the projector had; it is audited `ghmirror.rebuild`.
 While the switch `github_mirror` is on, the job `ghmirror.project` then empties the mirror's tables in batches of 2,000 rows, forward by key, and replays every stored delivery from the start, one transaction each, up to that position; deliveries after it are projected as new ones.
 It empties S4's three tables only while the switch `github_mirror_checks_model` is on as well.

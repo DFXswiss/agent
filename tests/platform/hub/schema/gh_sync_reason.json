@@ -20,7 +20,7 @@
       "why an object of the mirror is not as GitHub has it, opened and closed once (ADR-2032 S3a, migration",
       "20261222201947_github_mirror); the commit a reason of S4's kinds names (ADR-2032 S4, migration",
       "20261223164829_github_mirror_checks); for the row of one owner (ADR-2032 S3b, migration",
-      "20261223224127_github_mirror_owner)"
+      "20261223224127_github_mirror_owner); the kinds of the reviews (migration 20261223234000_github_mirror_reviews)"
     ],
     "indexes": ["the open reasons by their ID, the pages of the totals' check (ghmirror/totals.py OPEN_REASONS; ADR-2032 S3b)"],
     "writer": [
