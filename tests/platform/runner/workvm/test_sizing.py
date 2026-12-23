@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -166,12 +167,13 @@ def test_a_guest_before_the_contract_gets_no_resources_but_the_job_records_them(
     [
         (
             b"# agent-resources: cpus=8 memory=1GB\n",
-            "Invalid resource declaration in ci.sh:1: memory needs the unit MiB or GiB (memory=16GiB)",
+            "Invalid resource declaration in ci.sh:1: memory needs the unit MiB or GiB (memory=2GiB)",
         ),
         (
             b"# agent-resources: cpus=12\n",
             "This work VM size is above the limit of the device. The resource declaration ci.sh:1 (cpus=12"
-            " memory=24GiB) needs 12 CPU / 24 GiB, more than the largest work VM of the device, 8 CPU / 16 GiB.",
+            " memory=24GiB) needs 12 CPU / 24 GiB, more than this device gives one work VM. A work VM has exactly 1 CPU"
+            " core, 2 GiB RAM and 15 GiB disk (owner decision of 2026-12-22, KONZEPT E-97, ADR-2054).",
         ),
     ],
 )
@@ -958,8 +960,8 @@ def test_nothing_is_deleted_before_the_larger_vm_may_start(world: World) -> None
     assert (call.error, call.message) == ("unavailable", manager_module.NO_CREDIT)
     assert (request.code, request.message) == (
         "limit_exceeded",
-        f"{manager_module.SIZE_LIMIT} It needs 12 CPU / 24 GiB, more than the largest work VM of the device,"
-        " 8 CPU / 16 GiB.",
+        f"{manager_module.SIZE_LIMIT} It needs 12 CPU / 24 GiB, more than this device gives one work VM."
+        f" {vm_size.WORK_SENTENCE}",
     )
     assert [vm.cpus for vm in live(world)] == [4]
     assert ("deleted", 4, "resized") not in states(world)
@@ -1309,7 +1311,7 @@ def test_a_test_run_with_an_invalid_declaration_runs_nothing(world: World) -> No
     failed = world.run(body)
     assert (failed.code, failed.message) == (
         "params_invalid",
-        "Invalid resource declaration in ci.sh:1: memory needs the unit MiB or GiB (memory=16GiB)",
+        "Invalid resource declaration in ci.sh:1: memory needs the unit MiB or GiB (memory=2GiB)",
     )
     assert world.started == []
 

@@ -34,11 +34,11 @@
 - `src/agent_runner/orchestrator/__init__.py` | none - docstring only
 - `src/agent_runner/orchestrator/env.py` | none - collaborators (`RELAY_TIMEOUT_S` is a transport timeout)
 - `src/agent_runner/orchestrator/hints.py` | none - wakes reconcile only
-- `src/agent_runner/orchestrator/moves.py` | MI-22
+- `src/agent_runner/orchestrator/moves.py` | MI-22, MI-45
 - `src/agent_runner/orchestrator/journal.py` | MI-23
 - `src/agent_runner/orchestrator/reconcile.py` | none - runs hub's items in order
 - `src/agent_runner/orchestrator/store.py` | MI-24
-- `src/agent_runner/orchestrator/work.py` | MI-20, MI-24
+- `src/agent_runner/orchestrator/work.py` | MI-20, MI-24, MI-45
 - `src/agent_runner/orchestrator/vm_retire.py` | MI-22
 - `src/agent_runner/modes/__init__.py` | none - docstring only
 - `src/agent_runner/modes/executors.py` | none - forwards outcome to hub (maps the hub's refusals)
@@ -422,6 +422,20 @@
 - why: "Never suspend, never checkpoint" is a property of the session that the hub should send with it (it knows the pairing); the device carries it out.
   Ending the guest's orchestrator on the hub's `revoked` item is carrying out and stays.
 - adr538: P4 (the state leaves the runner; the suspend and checkpoint exemption is not named there)
+- risk: medium
+
+### MI-45  How long a parked orchestrator and its kept state wait for the next main session
+- where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d
+- names: `agent_runner.orchestrator.work:TAKEOVER_SECONDS` (listed in `tests/platform/runner_decisions/WP-13.json`, `ceiling` 4)
+- kind: threshold, schedule, local-state
+- decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long, then ends the guest's orchestrator and forgets the row; `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
+- inputs: the session's `ended_at`, the device's clock, `runner.orchestrator`, `runner.orchestrator_state`.
+- hub knows today: its own bound `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), which the device's constant copies; it orders the takeover (`adopt`) within that bound.
+- two devices differ: Only when the constants of the hub and the device differ between releases: the device forgets a state the hub still offers for a takeover, or keeps one the hub has revoked.
+- verdict: moves
+- why: a policy threshold and a schedule, not a physical necessity (ADR-820 section 3, `REVIEW.md` "A device decides nothing (E-76)"): the sweep's schedule and the takeover bound belong to the hub, which orders the takeover and the forgetting; `_adoptable`'s copy of the bound is removed once the hub's order is authoritative.
+  Added after #1993 (3f5d9044d), which brought the name; the inventory had missed it.
+- adr538: P4 (the state leaves the runner)
 - risk: medium
 
 ### MI-25  The step machine and schedule of the working-mode drivers

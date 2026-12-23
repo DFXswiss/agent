@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-subscriptions.response.json",
   "title": "GET /v1/orgs/{org}/subscriptions response",
-  "description": "The organization's subscriptions (ADR-1892), each as a row of the owner's list (objects.json subscription_row), for every active admin of the organization; rotation_due: a holder of the current epoch of the organization's credential key is no reader any more, so an admin's client rotates it (POST /v1/orgs/{org}/credentials/rotate).",
+  "description": "The organization's subscriptions (ADR-1892), each as a row of the owner's list (objects.json subscription_row), for every active admin of the organization; program_records (ADR-1882 as amended on 2026-12-21): the organization's subscription of the second agent program, its primary openai_subscription record sealed under the organization's credential key, at most one per kind, which an admin's client opens and seals again with every rotation of the key (absent in the answer of a hub before it); rotation_due: a holder of the current epoch of the organization's credential key is no reader any more, so an admin's client rotates it (POST /v1/orgs/{org}/credentials/rotate).",
   "type": "object",
   "properties": {
     "subscriptions": {
@@ -13,8 +13,56 @@
       "minItems": 0,
       "maxItems": 200
     },
+    "program_records": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "openai_subscription"
+            ]
+          },
+          "record": {
+            "$ref": "../common.json#/$defs/credential_record"
+          }
+        },
+        "required": [
+          "kind",
+          "record"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 1
+    },
     "rotation_due": {
       "type": "boolean"
+    },
+    "owner_requests": {
+      "description": "the organization's subscriptions that wait for an admin's login or check, by the rule of the tile Needs a decision (summary.owner_keys over the organization's records): a record the hub verifies whose need names a blocker; the same count the tile adds for every admin (ADR-1892 section 3). An older hub sends none.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 200
+        }
+      },
+      "required": [
+        "count",
+        "subscriptions"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

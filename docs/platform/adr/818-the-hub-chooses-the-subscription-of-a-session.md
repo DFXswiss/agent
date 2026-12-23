@@ -126,6 +126,14 @@ fails with `combination_unavailable` detail `credential`, a record the device ca
 once the task has read production logs the step is left out.
 The relay is no condition of it.*
 
+*Amended 2026-12-21 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Amendment of
+2026-12-21: the organization's subscription"): for the subscription kind a session of `openai` first takes the
+organization's `openai_subscription` record (`agent_hub.models.access.org_program_step`, `source` `shared` with the
+record's ID, released only through the relay of a central executor that holds the organization's key, [KONZEPT E-95](../KONZEPT.md#e-95));
+the own step above is its fallback and the only step of the API key kind.
+A `runner_refused` limit of that record (step 3 below) holds not on the refusing device only: a refusal by a central
+executor that serves the session's relay bars it for the sessions that relay serves.*
+
 These rules move from the runner (`agent_runner.model.access.plan`, `_steps`, `walk`, `selection.order`,
 `model.policy`, `model.hosted`) into the hub **unchanged**.
 The model picker (`agent_hub.models.choice`) stops
@@ -186,6 +194,13 @@ So a subscription that "My subscriptions" showed 100 % free after its weekly res
 On 2026-12-21 three subscriptions of one owner, released to the owner's organization, got no session for two days this way.
 The decision now counts such a window as whole, exactly as "My subscriptions" does (`summary.window_product`), and the two views agree for every readable reading.
 The log of an excluded candidate shows the figure "net free" of "My subscriptions", since nothing ranks it.
+
+**Amendment of 2026-12-22: a session refused with a `429` leaves the subscription.**
+On 2026-12-22 about 28 sessions ran on the subscription with the highest figure, and the provider refused part of their requests with "This request would exceed your account's rate limit" while its five-hour window was at 68 to 79 %.
+A `429` of a subscription of the organization defers it for new placements only and keeps every session on it (section 6), and the answered requests of the other sessions on it end every streak, so the runner continued each refused turn on the same subscription, was refused again, and the tasks stood until a person wrote.
+Now a subscription that refused a request of the session itself with a `429` within `limits.DEFER` is excluded for that session alone (reason `rate_limited`, `limits.rate_limited`); the periodic review (`occasions.review`, every 60 s) decides again for it, so the push of the `429` does no more work than before (ADR-1191).
+The session takes the next eligible candidate by the same figure; with none it waits until the mark ends, staggered by its own offset (`spread`), and is placed again by the periodic job without a person.
+The mark costs only the refused session, so it needs no limit of the untrusted guest; the ranking itself is unchanged.
 
 Why this figure:
 

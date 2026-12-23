@@ -7,7 +7,7 @@
 | `image retire VERSION` | delete a non-current golden no VM references |
 | `image adopt LIMA_NAME` | register a stopped shared golden cache `cache-golden-<sha12>` as the ready golden |
 | `pool status` | pool VMs, refill state and capacity (`cli_pool.py`, VM-02) |
-| `vm replace VM_ID` | replace a workgroup VM by a fresh one: checkpoint, stop, rebuild (`cli_replace.py`, HOT-38) |
+| `vm replace VM_ID` | checkpoint, stop, delete; a stopped new VM only for paused sessions (`cli_replace.py`) |
 | `vm cordon VM_ID` / `vm uncordon VM_ID` | close a workgroup VM for new sessions, or open it again (`cli_cordon.py`) |
 
 `--tag` replaces `<claude>-<guest>-<yyyymmdd>` in the instance name, so `AGENT_RUNNER_VM_PREFIX=cache-` and

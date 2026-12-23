@@ -24,6 +24,7 @@ from agent_hub import __version__
 from agent_hub.http import limits, timing
 from agent_hub.telemetry.store import SLOTS
 from agent_hub.telemetry.views import OTHER_VERSION, VIEWS
+from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase, HubHarness
 from tests.platform.hub.platform.conftest import Platform
@@ -69,7 +70,10 @@ def _seed(hub: HubHarness, database: HubDatabase) -> int:
 
 @pytest.fixture
 def seeded(hub: HubHarness, migrated_db: HubDatabase, unlimited: None) -> int:
-    return _seed(hub, migrated_db)
+    """The seed of `_seed` as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk inserts are the
+    test's own SQL, reported with the test, not hub work."""
+    with statement_budget.fixture_setup("seeded"):
+        return _seed(hub, migrated_db)
 
 
 @pytest.fixture

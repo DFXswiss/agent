@@ -515,3 +515,9 @@ the booking of D3 (the volume less `HOST_DISK_RESERVE_GIB` less the nominal disk
    clone, by the same figures.
 4. A work volume made with a quota keeps it until `workvm unquota` moves its content to a volume without one; nothing
    deletes the old volume (runbook work-vms.md).
+
+## Addendum 2026-12-22: every work VM has one core while the hub says so (#2054)
+
+The owner's decision of 2026-12-22, in the owner's words: "das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein" ([KONZEPT E-97](../KONZEPT.md#e-97)).
+While the switch `work_vm_one_core_all` is on, every work VM - the test VM of `test.run` included - has exactly one core, and a larger request or declaration is refused ([ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md)).
+The size tables of this decision do not change: the cap is a rule of the hub, and it does not touch the VM of a CI check (which keeps its cores), the Claude session hosts or the login VMs.

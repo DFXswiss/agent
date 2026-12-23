@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO, cast
 
-from agent_runner import files, registry, service, taskkeys, vm_size
+from agent_runner import files, registry, rlimits, service, taskkeys, vm_size
 from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
@@ -125,9 +125,11 @@ def run_daemon(
     host: Host,
     *,
     announce: Callable[[str, dict[str, str | int]], None],
+    shared: bool = False,
 ) -> int:
     """Run the daemon in the foreground; returns the exit code (0 after SIGTERM; a failing task no longer ends the
-    daemon, HOT-59).
+    daemon, HOT-59). `shared`: the account is the owner's of an own device (`run --account-shared`), whose own session
+    counts in the process limit (`rlimits.bound_runner`).
 
     The daemon runs as the unprivileged runner account (05 section 1.1); root is refused (`run_as_root`).
     """
@@ -140,6 +142,8 @@ def run_daemon(
     # HOT-61: enough open files for the largest build-out, before PostgreSQL (which inherits the limit) starts
     started = cast(TextIO, Stamped(host.stderr))
     open_files = files.start(connections, started)
+    # ADR-2020 L2 and L3: the daemon, PostgreSQL and every helper stay within the account's and their own limits
+    rlimits.bound_runner(connections, open_files[0], started.write, shared=shared)
     # the cluster carries the daemon's pools, whose size follows the host (HOT-42, `store.pool.store_size`)
     wanted = server_connections(connections)
     # the daemon restarts and starts its cluster alone - never under a command that uses it - and is then a user of

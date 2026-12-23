@@ -1,0 +1,42 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["credential_id", "uuid"],
+    ["owner_id", "uuid"],
+    ["bot_id", "bigint"],
+    ["state", "text"],
+    ["refused", "integer"],
+    ["blocked", "integer"],
+    ["state_at", "timestamp with time zone"],
+    ["device_id", "uuid"],
+    ["claimed", "boolean"],
+    ["removed_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "owner_id) WHERE (removed_at IS NULL",
+    "credential_id) WHERE (removed_at IS NULL"
+  ],
+  "closed": [
+    ["state", ["unchecked", "ok", "token_revoked", "conflict", "unreachable", "mismatch"]]
+  ],
+  "defaults": [
+    ["state", "'unchecked'::text"],
+    ["refused", "0"],
+    ["blocked", "0"],
+    ["claimed", "false"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the bot of a telegram_bot record as its owner's client names it, and the bot's state as the device of the owner's",
+      "hosted orchestrator reports it (migration 0099_telegram_bot, ADR-706)"
+    ],
+    "unique": [
+      "one bot per user among the rows not removed (migration 0099_telegram_bot, ADR-706, E-66; one user per claimed",
+      "bot: `test_partial_unique`)"
+    ],
+    "defaults": [
+      "a bot no device has reported yet (migration 0099_telegram_bot, ADR-706)"
+    ]
+  }
+}

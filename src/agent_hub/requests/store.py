@@ -23,8 +23,11 @@ authorization code typed during `claude.login`). Rules:
   `telegram.link`: one open request per user on any device (its slot is the user, below), so a new link also ends an
   open one on another device;
 - a `github.connect` for a company identity names the organization (`org_id`, ADR-078 section 1): only an active
-  admin of it may send one, and only of kind `github.connect` (`403 forbidden` otherwise); it is stored as
-  `device_request.org_id`, and the device stores no record while answering it (`agent_hub.github.routes`);
+  admin of it may send one, and only of kind `github.connect` (`ORG_REQUEST_KINDS`) or, while the switch
+  `org_subscriptions` is on, of a kind of `ORG_SUBSCRIPTION_KINDS` (the organization's subscriptions: `claude.login`
+  and `mailbox.check`, ADR-1892, and `program.login`, ADR-1882 as amended on 2026-12-21; `403 forbidden` otherwise);
+  it is stored as `device_request.org_id`; for `github.connect` the device stores no record while answering it
+  (`agent_hub.github.routes`);
 - a `telegram.link` (the user links a Telegram account to the bot of its hosted orchestrator) is sent by the user or the
   user's own agent (also the hosted orchestrator's agent for its user, ADR-1528) and only to the
   device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
@@ -113,7 +116,8 @@ in the signed header which login it routes - the plaintext of a request is seale
 that serves it where one exists, else a runner device that serves it), stored only for a device that announced
 `login.program` (`_program_login_device`, `409 peer_outdated` otherwise), and the device stores its result as the
 owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
-request, `CREDENTIAL_KINDS`)."""
+request, `CREDENTIAL_KINDS`) - or, for an admin's request naming the organization (`ORG_SUBSCRIPTION_KINDS`, ADR-1882
+as amended on 2026-12-21), as the organization's record under its credential key."""
 CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
 """The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
 these device requests only to a central executor"): the check and the subscription login of the model-access records
@@ -172,7 +176,8 @@ CREDENTIAL_KINDS = {
     PROGRAM_LOGIN: frozenset({"openai_subscription"}),
 }
 """The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1). For
-`program.login`: the second program's `openai_subscription` under `CK` (`PUT /v1/device/credentials`). For
+`program.login`: the second program's `openai_subscription` under `CK`, or the organization's under its credential key
+for an admin's request naming it (`PUT /v1/device/credentials`). For
 `model.login`: the third program's `google_subscription`, only in the central store, written only by a central
 executor and refused there until the owner decides (`agent_hub.model_credentials.store`) - no such request is taken
 before that (`CENTRAL_ONLY`)."""
@@ -361,21 +366,36 @@ def expire_due(connection: Connection, now: datetime, *, user_id: UUID | None = 
         closed += len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB))
 
 
-def _serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
+def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
     """The device still serves the request: for an admin's request about an organization's subscription (ADR-1892) a
-    device that holds the organization's credential key while the sender is still an active admin of it - the rule
+    device that holds the organization's credential key (for `ORG_CENTRAL_KINDS` a valid central executor, `org_device`)
+    while the sender is still an active admin of it - the rule
     `create_request` admitted the device by (`_require_device`) -, for every other request a device eligible for the
-    user's `CK`."""
-    org = request_org(connection, row.id) if row.kind in ORG_SUBSCRIPTION_KINDS else None
+    user's `CK`. The device end of a VNC tunnel asks the same (`agent_hub.vnc.routes.addressed`)."""
+    org = request_org(connection, row.id) if row.kind in ORG_KINDS else None
     if org is not None:
-        return rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org) and holds(
-            connection, device_id, org, root_key
+        return rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org) and org_device(
+            connection, device_id, org, row.kind, root_key
         )
     return is_eligible(connection, device_id, row.user_id)
 
 
+ORG_CENTRAL_KINDS = frozenset({PROGRAM_LOGIN})
+"""The kinds of an admin's request about an organization's subscription that only a valid central executor takes
+(KONZEPT E-95, ADR-1892 section 6 as amended on 2026-12-21, ADR-1882 as amended on 2026-12-21): the login of the
+organization's subscription of the second agent program, which only a central executor's relay opens."""
+
+
+def org_device(connection: Connection, device_id: UUID, org: UUID, kind: str, root_key: bytes) -> bool:
+    """The device serves an admin's request of `kind` about the organization's subscription (ADR-1892): it holds the
+    organization's credential key (`holds`), and for a kind of `ORG_CENTRAL_KINDS` it is a valid central executor."""
+    if not holds(connection, device_id, org, root_key):
+        return False
+    return kind not in ORG_CENTRAL_KINDS or central.is_executor(connection, device_id, root_key)
+
+
 def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b"") -> int:
-    """Fail the active requests whose device no longer serves them (`_serves`); the number failed."""
+    """Fail the active requests whose device no longer serves them (`serves`); the number failed."""
     failed = 0
     rows = [
         _row(record)
@@ -385,7 +405,7 @@ def fail_ineligible(connection: Connection, now: datetime, root_key: bytes = b""
         )
     ]
     for row in rows:
-        if not _serves(connection, row.device_id, row, root_key):
+        if not serves(connection, row.device_id, row, root_key):
             _set_state(connection, row, FAILED, now=now, actor=HUB, error_code="device_not_assigned")
             failed += 1
     return failed
@@ -408,7 +428,7 @@ def _check_follows(
         or original.kind != header["kind"]
         or original.follows
         or not original.active(now)
-        or (original.kind in ORG_SUBSCRIPTION_KINDS and request_org(connection, original.id) != org_id)
+        or (original.kind in ORG_KINDS and request_org(connection, original.id) != org_id)
     ):
         raise HubError("params_invalid", detail={"pointers": [FOLLOWS_POINTER]})
     return original
@@ -416,9 +436,20 @@ def _check_follows(
 
 ORG_REQUEST_KINDS = frozenset({"github.connect"})
 """The kinds a request of an admin may name an organization for: a company identity (ADR-078)."""
-ORG_SUBSCRIPTION_KINDS = frozenset({"claude.login", "mailbox.check"})
+ORG_SUBSCRIPTION_KINDS = frozenset({"claude.login", "mailbox.check", PROGRAM_LOGIN})
 """The kinds an admin's request names an organization for while the switch `org_subscriptions` is on (ADR-1892): the
-login and the mailbox check of the organization's subscription."""
+login and the mailbox check of the organization's subscription, and the login of the organization's subscription of
+the second agent program (ADR-1882 as amended on 2026-12-21: its `openai_subscription` record, held by the organization
+like its Claude subscriptions, which only a central executor serves, `_program_login_device`, and stores under the
+organization's credential key, KONZEPT E-95). While answering one the device may write the organization's subscription
+(`_admin_of_named_org`)."""
+ORG_SCREEN_KINDS = frozenset({"vnc.open"})
+"""The kinds an admin's request names an organization for besides `ORG_SUBSCRIPTION_KINDS`, under the same switch and
+the same device rule: the screen of the check for humans of the organization's login (ADR-106 for ADR-1892). The device
+writes no record while answering it."""
+ORG_KINDS = ORG_SUBSCRIPTION_KINDS | ORG_SCREEN_KINDS
+"""Every kind an admin's request may name an organization for (`ORG_SUBSCRIPTION_KINDS`, `ORG_SCREEN_KINDS`): admitted,
+listed, delivered and kept by the device rule of the organization's key (`serves`)."""
 
 
 def _admin_of_named_org(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
@@ -462,7 +493,7 @@ def _checked_header(
         raise HubError("size_exceeded")
     if header["user"] != str(sender):
         raise HubError("forbidden")
-    org_kinds = ORG_REQUEST_KINDS | (ORG_SUBSCRIPTION_KINDS if org_subscriptions else frozenset())
+    org_kinds = ORG_REQUEST_KINDS | (ORG_KINDS if org_subscriptions else frozenset())
     if org_id is not None and (
         header["kind"] not in org_kinds or not rights.can(connection, user_id, rights.ORG_ADMIN, org_id=org_id)
     ):
@@ -536,13 +567,15 @@ def _require_device(
     follows: bool,
     org_holder: UUID | None = None,
     root_key: bytes = b"",
+    kind: str = "",
 ) -> None:
     """The device may take the request: one the user may reach (`403 device_not_assigned` otherwise) - for a request
-    about an organization's subscription (`org_holder`, ADR-1892) one that holds the organization's credential key -
-    and, for a new request (not a step that `follows` a chain running there already, which is running work), one whose
-    runner meets the minimum runner version (KONZEPT E-89, `409 peer_outdated` with the device)."""
+    about an organization's subscription (`org_holder`, ADR-1892) one that holds the organization's credential key,
+    a valid central executor for a kind of `ORG_CENTRAL_KINDS` (`org_device`) -, and, for a new request (not a step
+    that `follows` a chain running there already, which is running work), one whose runner meets the minimum
+    runner version (KONZEPT E-89, `409 peer_outdated` with the device)."""
     if org_holder is not None:
-        if not holds(connection, device_id, org_holder, root_key):
+        if not org_device(connection, device_id, org_holder, kind, root_key):
             raise HubError("device_not_assigned")
     elif device_id not in eligible_device_ids(connection, user_id):
         raise HubError("device_not_assigned")
@@ -567,8 +600,9 @@ def create_request(
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
     a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
     certificates of a kind of `CENTRAL_ONLY`; `kinds` the kinds the hub takes now (`request_kinds`);
-    `org_subscriptions` the switch of ADR-1892: an admin's `claude.login` or `mailbox.check` of an organization's
-    subscription names the organization (`org_id`) and goes to a device that holds its credential key."""
+    `org_subscriptions` the switch of ADR-1892: an admin's request of `ORG_KINDS` about an organization's subscription
+    names the organization (`org_id`) and goes to a device that holds its credential key, for `ORG_CENTRAL_KINDS` a
+    valid central executor (`org_device`)."""
     header = _checked_header(
         connection, user_id, envelope, org_id, sender or user_id, kinds=kinds, org_subscriptions=org_subscriptions
     )
@@ -584,9 +618,15 @@ def create_request(
             return Created(row=existing, replayed=True)
         raise HubError("id_conflict")
     device_id = UUID(cast(str, header["device"]))
-    org_holder = org_id if org_id is not None and header["kind"] in ORG_SUBSCRIPTION_KINDS else None
+    org_holder = org_id if org_id is not None and header["kind"] in ORG_KINDS else None
     _require_device(
-        connection, user_id, device_id, follows=bool(header["follows"]), org_holder=org_holder, root_key=root_key
+        connection,
+        user_id,
+        device_id,
+        follows=bool(header["follows"]),
+        org_holder=org_holder,
+        root_key=root_key,
+        kind=str(header["kind"]),
     )
     slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
     expire_due(connection, now, user_id=user_id)
@@ -663,14 +703,18 @@ def responses(connection: Connection, request_id: UUID) -> list[dict[str, Any]]:
 
 
 def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: datetime) -> dict[str, Any]:
-    """`GET /v1/device-requests/{id}` for its user (`404 not_found` for anybody else)."""
+    """`GET /v1/device-requests/{id}` for its user (`404 not_found` for anybody else); `org_id` the organization the
+    request names (a company identity, or ADR-1892 the organization's subscription), null for a user's own, so a client
+    follows such a request, its follow-ups and its screen with the device of the organization's key."""
     row = load(connection, request_id)
     if row is None or row.user_id != user_id:
         raise HubError("not_found")
+    org = request_org(connection, row.id)
     return {
         "request_id": str(row.id),
         "kind": row.kind,
         "device_id": str(row.device_id),
+        "org_id": None if org is None else str(org),
         "state": row.effective_state(now),
         "created_at": format_time(row.created_at),
         "expires_at": format_time(row.expires_at),
@@ -696,7 +740,7 @@ def _addressed(connection: Connection, device_id: UUID, request_id: UUID, root_k
     if found is not None and found.follows:
         load(connection, found.root, lock=True)
     row = load(connection, request_id, lock=True)
-    if row is None or row.device_id != device_id or not _serves(connection, device_id, row, root_key):
+    if row is None or row.device_id != device_id or not serves(connection, device_id, row, root_key):
         raise HubError("not_found")
     if row.kind in CENTRAL_ONLY and not central.is_executor(connection, device_id, root_key):
         raise HubError("not_found")
@@ -811,7 +855,7 @@ def add_response(
 def active_for_device(
     connection: Connection, device_id: UUID, now: datetime, root_key: bytes = b""
 ) -> list[dict[str, str]]:
-    """The active requests addressed to the device (oldest first) that it still serves (`_serves`)."""
+    """The active requests addressed to the device (oldest first) that it still serves (`serves`)."""
     rows = [
         _row(record)
         for record in connection.execute(
@@ -820,7 +864,7 @@ def active_for_device(
             (device_id, now),
         )
     ]
-    return [{"request_id": str(row.id)} for row in rows if _serves(connection, device_id, row, root_key)]
+    return [{"request_id": str(row.id)} for row in rows if serves(connection, device_id, row, root_key)]
 
 
 def authorizes_write(

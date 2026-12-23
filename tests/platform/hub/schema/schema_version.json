@@ -1,0 +1,14 @@
+{
+  "columns": [
+    ["version", "bigint"],
+    ["name", "text"],
+    ["checksum", "text"],
+    ["applied_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT"],
+  "notes": {
+    "columns": [
+      "`version` is widened to bigint by `agent-hub migrate` itself (ADR-504 section 3)"
+    ]
+  }
+}

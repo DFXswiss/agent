@@ -121,3 +121,8 @@ None.
 
 While the switch `work_vm_one_core` is on, a declaration sizes no ordinary work VM above the hub's cap (`work_max_cpus`, 1 core): `workvm_exec` and `workvm_browse` refuse it with `params_invalid`, `workvm.request` with `vm_size_invalid`, each naming the declaration's file and line.
 A declaration still sizes the test VM of `test.run`, which the cap leaves out ([ADR-1836](1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md)).
+
+## Amendment of 2026-12-22 (ADR-2054)
+
+While the switch `work_vm_one_core_all` is on, a declaration sizes no work VM above one core, the test VM of `test.run` included: `test.run` refuses it with `vm_size_invalid`, naming the declaration's file and line ([KONZEPT E-97](../KONZEPT.md#e-97), [ADR-2054](2054-every-work-vm-has-one-core-test-run-included.md)).
+A declaration of `cpus=1`, or none, is the only one that starts a work VM then.

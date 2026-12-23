@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import logging
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
 
 from agent_hub.scheduler import jobs, load
-from agent_hub.scheduler.core import Decision, Load, NoPlacement, Placement
+from agent_hub.scheduler.core import Decision, Free, Load, NoPlacement, Placement
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.tasks.support import CAPACITY, LOAD, Desk
 
@@ -219,15 +220,29 @@ def test_the_stored_load_of_a_row() -> None:
     assert load.stored_load(63, None) is None
     assert load.stored_load(None, at) is None
     assert load.stored_load(63, at) == Load(score=63, measured_at=at)
-    assert load.stored_load(63, at, 63, 47) == Load(score=63, measured_at=at, cpu_use_pct=63, memory_use_pct=47)
-    assert load.stored_load(63, at, None, 47) == Load(score=63, measured_at=at, memory_use_pct=47)
+    # the history row: CPU use, RAM use and the three free shares of the same measurement (ADR-2020 D-2020-15)
+    full = Load(score=63, measured_at=at, cpu_use_pct=63, memory_use_pct=47, free=Free(79, "disk", 370, 530, 79))
+    assert load.stored_load(63, at, 79, "disk", [63, 47, 370, 530, 79]) == full
+    # without disk figures: the two shares, no figure
+    assert load.stored_load(63, at, None, None, [63, 47, 370, 530, None]) == Load(
+        score=63, measured_at=at, cpu_use_pct=63, memory_use_pct=47, free=Free(None, None, 370, 530, None)
+    )
+    # a history row from before the figure, and one that is not readable
+    assert load.stored_load(63, at, None, None, [63, 47, None, None, None]) == Load(
+        score=63, measured_at=at, cpu_use_pct=63, memory_use_pct=47
+    )
+    assert load.stored_load(63, at, None, None, [None, 47, None, None, None]) == Load(
+        score=63, measured_at=at, memory_use_pct=47
+    )
+    assert load.stored_load(63, at, None, None, None) == Load(score=63, measured_at=at)
 
 
 def test_the_load_of_a_device_row_says_whether_it_is_fresh() -> None:
     """The hub judges the age, so no client judges it a second time (ADR-819 section 9)."""
     at = datetime(2026, 12, 8, 12, 0, 0, 500000, tzinfo=UTC)
     found = Load(score=63, measured_at=at, cpu_use_pct=63, memory_use_pct=47)
-    served = {"score_pct": 63, "cpu_pct": 63, "memory_pct": 47, "measured_at": "2026-12-08T12:00:00.500Z"}
+    unknown = {"free": None, "free_binding": None, "free_shares": {"cpu": None, "memory": None, "disk": None}}
+    served = {"score_pct": 63, "cpu_pct": 63, "memory_pct": 47, "measured_at": "2026-12-08T12:00:00.500Z", **unknown}
     assert load.load_json(None, at) is None
     assert load.load_json(found, at) == {**served, "fresh": True}
     assert load.load_json(found, at + timedelta(seconds=30)) == {**served, "fresh": True}
@@ -238,24 +253,48 @@ def test_the_load_of_a_device_row_says_whether_it_is_fresh() -> None:
         "memory_pct": None,
         "measured_at": "2026-12-08T12:00:00.500Z",
         "fresh": True,
+        **unknown,
     }
 
 
+def test_the_load_of_a_device_row_serves_the_stored_free_figure() -> None:
+    """ADR-2020 D-2020-15: `free` from 0 to 1 with three decimals, its binding resource and the three shares, from the
+    stored thousandths; the disk share, the figure and the binding null without the disk figures."""
+    at = datetime(2026, 12, 22, 13, 44, tzinfo=UTC)
+    bound = Load(score=19, measured_at=at, cpu_use_pct=19, memory_use_pct=14, free=Free(20, "disk", 810, 860, 20))
+    assert {key: value for key, value in (load.load_json(bound, at) or {}).items() if key.startswith("free")} == {
+        "free": 0.02,
+        "free_binding": "disk",
+        "free_shares": {"cpu": 0.81, "memory": 0.86, "disk": 0.02},
+    }
+    unmeasured = replace(bound, free=Free(None, None, 810, 860, None))
+    assert {key: value for key, value in (load.load_json(unmeasured, at) or {}).items() if key.startswith("free")} == {
+        "free": None,
+        "free_binding": None,
+        "free_shares": {"cpu": 0.81, "memory": 0.86, "disk": None},
+    }
+    edge = replace(bound, free=Free(0, "cpu", 0, 1000, 1000))
+    assert (load.load_json(edge, at) or {})["free_shares"] == {"cpu": 0.0, "memory": 1.0, "disk": 1.0}
+
+
 def test_the_columns_of_a_device_list_read_the_figures_of_the_newest_measurement(desk: Desk) -> None:
-    """`LOAD_COLUMNS`: the copy on the device and, by the primary key of the history, the two figures of that
-    measurement - never those of an older row."""
+    """`LOAD_COLUMNS`: the copy on the device and, by the primary key of the history, the two figures and the three
+    free shares of that measurement - never those of an older row - in `LOAD_WIDTH` columns."""
     device = desk.scene.device
     desk.hub.clock.advance(15)
     desk.measure(device, 80, 10)
     desk.hub.clock.advance(15)
     at = desk.measure(device, 20, 47)
     rows = desk.rows(f"SELECT {load.LOAD_COLUMNS} FROM hub.device d WHERE d.id = %s", device.id)
-    assert load.stored_load(*rows[0]) == Load(score=47, measured_at=at, cpu_use_pct=20, memory_use_pct=47)
+    assert len(rows[0]) == load.LOAD_WIDTH
+    assert load.stored_load(*rows[0]) == Load(
+        score=47, measured_at=at, cpu_use_pct=20, memory_use_pct=47, free=Free(None, None, 800, 530, None)
+    )
     assert desk.rows("SELECT count(*) FROM hub.device_load WHERE device_id = %s", device.id) == [(3,)]
     assert LOAD == (25, 13)
     never = desk.scene.other_device
     desk.execute("UPDATE hub.device SET load_score = NULL, load_measured_at = NULL WHERE id = %s", never.id)
     rows = desk.rows(f"SELECT {load.LOAD_COLUMNS} FROM hub.device d WHERE d.id = %s", never.id)
-    assert rows == [(None, None, None, None)]
+    assert rows == [(None, None, None, None, None)]
     assert load.stored_load(*rows[0]) is None
     assert UUID(never.id)

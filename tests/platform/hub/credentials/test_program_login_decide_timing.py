@@ -33,10 +33,19 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_records as further
 
 
+@pytest.fixture
+def pinned(desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db: HubDatabase) -> str:
+    """The pinned session of `placed` over its volume, before the test's call; only its bulk loads run as marked
+    fixture setup (`placed`, `tests/platform/hub/statement_budget.py`)."""
+    _first, session = placed(desk, owner)
+    quiet(migrated_db, *PLACED_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return session
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_routes_that_decide_again_for_a_pinned_session_answer_within_100_ms_at_production_volume(
-    desk: Desk, owner: psycopg.Connection[Any], bound: None, migrated_db: HubDatabase
+    desk: Desk, pinned: str
 ) -> None:
     """The routes after whose write the hub decides the access of the owner's live sessions again - among them the
     session pinned to the second program's family (`placed`) - each through the hub's application from the request to
@@ -45,8 +54,6 @@ def test_the_routes_that_decide_again_for_a_pinned_session_answer_within_100_ms_
     the task's model changed (`PUT /v1/tasks/{task}/model`), and a further subscription stored by the owner and by the
     device in a new version or removed (`PUT`/`DELETE /v1/subscriptions/{id}`, `PUT /v1/device/subscriptions/{id}`)."""
     writer, device = desk.scene.writer, desk.scene.device
-    _first, pinned = placed(desk, owner)
-    quiet(migrated_db, *PLACED_SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     [(task,)] = desk.world.rows("SELECT task_id::text FROM hub.session WHERE id = %s", pinned)
     client, model = desk.client(device), programs.FAMILY_DEFAULTS[FAMILY]
     fallback = [False]  # the owner's fallback the hub holds

@@ -22,6 +22,7 @@ import pytest
 
 from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
+from tests.platform.hub import statement_budget
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import SWITCHED_OFF, HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints
@@ -121,14 +122,21 @@ def measured(read: Callable[[], object]) -> list[float]:
     return sorted(timings)
 
 
+@pytest.fixture
+def seeded(checkpoints: Checkpoints, migrated_db: HubDatabase) -> str:
+    """`seed` before the test's call as marked fixture setup (`tests/platform/hub/statement_budget.py`): its bulk
+    inserts are the test's own SQL, reported with the test, not hub work; the task a session opened."""
+    with statement_budget.fixture_setup("seeded"):
+        task = seed(checkpoints)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    return task
+
+
 @pytest.mark.timing
 @pytest.mark.parametrize("switches", [None, SWITCHED_OFF], ids=["on", "off"])
-def test_the_first_open_page_with_the_old_ones_per_person_answers_within_100_ms(
-    checkpoints: Checkpoints, migrated_db: HubDatabase
-) -> None:
+@pytest.mark.usefixtures("seeded")
+def test_the_first_open_page_with_the_old_ones_per_person_answers_within_100_ms(checkpoints: Checkpoints) -> None:
     scene = checkpoints.scene
-    seed(checkpoints)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 
     def read() -> dict[str, Any]:
@@ -155,15 +163,12 @@ def report(name: str, took: list[float]) -> None:
 
 @pytest.mark.timing
 @pytest.mark.parametrize("switches", [None, SWITCHED_OFF], ids=["on", "off"])
-def test_a_change_of_a_links_person_and_a_new_link_answer_within_100_ms(
-    checkpoints: Checkpoints, migrated_db: HubDatabase
-) -> None:
+def test_a_change_of_a_links_person_and_a_new_link_answer_within_100_ms(checkpoints: Checkpoints, seeded: str) -> None:
     """ADR-1191 section 6: the two writes whose answers name the link's person (`PUT .../assignee`, `POST
     .../pr-links`) on the same volume - each a change (the person set and cleared in turn), each a new link."""
     scene = checkpoints.scene
     # the task a session opened (the copies of `seed` have IDs of another form than a request names)
-    task = seed(checkpoints)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    task = seeded
     path = f"/v1/workgroups/{scene.wg}/pr-links"
     first = scene.reader.browser.get(path, params={"state": "open"}, extensions=NOT_CONTRACT).json()
     persons = itertools.cycle([scene.reader.id, None])

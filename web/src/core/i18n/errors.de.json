@@ -134,6 +134,11 @@
     "body": "Dieser Browser ist der Community noch nicht beigetreten.",
     "action": "Lade die Seite neu und versuche es noch einmal."
   },
+  "confirmation_required": {
+    "title": "Bestätigung nötig",
+    "body": "Dieser Schritt der Person braucht deine Bestätigung genau dieser Anfrage mit deinem Passkey.",
+    "action": "Bestätige sie unter Einstellungen, Bestätigungen, und wiederhole dann die Anfrage."
+  },
   "conflict": {
     "title": "Schon vorhanden",
     "body": "Ein gleicher Eintrag besteht schon.",
@@ -171,8 +176,8 @@
   },
   "decision_ignored": {
     "title": "Das Gerät würde diese Einstellung nicht übernehmen",
-    "body": "Geräte mit einem Runner älter als Version 13 behalten ihre bisherigen Einstellungen, deshalb würde diese Einstellung dort nicht wirken. Es wurde nichts geändert.",
-    "action": "Aktualisiere zuerst den Runner des Geräts; ein anderer als der bisherige Standard lässt sich setzen, sobald alle Geräte Version 13 haben."
+    "body": "Geräte mit einem Runner älter als Version 18 behalten ihre bisherigen Einstellungen, deshalb würde diese Einstellung dort nicht wirken. Es wurde nichts geändert.",
+    "action": "Aktualisiere zuerst den Runner des Geräts; ein anderer als der bisherige Standard lässt sich setzen, sobald alle Geräte Version 18 haben."
   },
   "decision_missing": {
     "title": "Entscheid der Plattform fehlt",

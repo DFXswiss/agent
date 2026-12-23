@@ -1,10 +1,11 @@
 """U-HUB ADR-1051: the GitHub budgets the central executors report, the hub's shared view and its alarms.
 
 Each platform device reports its budgets; the hub stores them, merges every executor's newest word into one view per
-identity and resource (the lowest remaining, the earliest reset, the sessions of all) and answers it with the floors
-of the lanes. Only platform devices report; only platform admins read the view; the textfile carries the figures the
-operator's rules alarm on. Red on the old state: there was no such route, store or view - every executor scheduled on
-its own figures.
+identity and resource (the window of the newest reading, the limit and remaining of its word with the most used, the
+sessions of all) and answers it
+with the floors of the lanes. Only platform devices report; only platform admins read the view; the textfile carries
+the figures the operator's rules alarm on. Red on the old state: there was no such route, store or view - every
+executor scheduled on its own figures.
 """
 
 from __future__ import annotations
@@ -93,6 +94,25 @@ def test_the_executors_report_and_get_one_view_of_each_budget(watch: Watch) -> N
     assert sorted(rows) == [(0, 0, 4990), (60, 120, 3500)]
 
 
+def test_the_window_of_the_newest_reading_sets_the_view_and_its_sessions(watch: Watch) -> None:
+    """2026-12-22: two windows of the same installation were reported at once (resets 16:19 and 16:57) and the earliest
+    reset set the floors. The view and its sessions are those of the word GitHub gave last (`seen`). Red before: the
+    older reading's window won; red too when the store does not pass `seen_at`, since every word then counts as heard
+    now and the earliest reset wins again."""
+    first, now = watch.shared, int(watch.now().timestamp())
+    second, _ = watch.fleet.platform_device()
+    watch.desk.online(second)
+    stale = {**item(watch, 120, reset_in=780, sessions=[SESSION_A]), "seen": now - 2400}
+    assert report(watch, first, stale).status_code == 200
+    newest = {**item(watch, 5200, reset_in=3060, sessions=[SESSION_B]), "seen": now}
+    answer = report(watch, second, newest)
+    assert answer.status_code == 200, answer.text
+    [core] = answer.json()["budgets"]
+    assert (core["reset"], core["remaining"], core["sessions"]) == (now + 3060, 5200, 1)
+    [shown] = admin(watch).browser.get(VIEW).json()["budgets"]
+    assert (shown["remaining"], shown["sessions"], shown["devices"]) == (5200, 1, 2)
+
+
 def word(watch: Watch) -> list[Any]:
     return watch.desk.rows(
         "SELECT remaining, extract(epoch FROM reset_at)::bigint, extract(epoch FROM seen_at)::bigint"
@@ -119,6 +139,45 @@ def test_an_older_higher_word_of_the_same_device_never_replaces_a_newer_lower_on
     assert word(watch) == [(6000, following, now)]  # the next window: GitHub's new word
     report(watch, device, {**item(watch, 100), "reset": reset, "seen": now})
     assert word(watch) == [(6000, following, now)]  # a word of the window before changes nothing
+
+
+def test_a_limit_raised_within_a_window_keeps_its_own_remaining_in_the_store_and_the_view(watch: Watch) -> None:
+    """An App installation's limit grows with its repositories (the DFX App's 7 850 is 5 000 and 57 repositories at
+    50); GitHub keeps what was used. Red on the old state: the device's row kept the old word's remaining (200) next to
+    the new limit (7 850), the minute's row did the same, and the view held every read below its read floor."""
+    device, now = watch.shared, int(watch.now().timestamp())
+    reset = now + 1800
+    before = {**item(watch, 200), "limit": 5000, "reset": reset, "seen": now - 5}  # 4 800 used
+    assert report(watch, device, before).status_code == 200
+    after = report(watch, device, {**item(watch, 3040), "limit": 7850, "reset": reset, "seen": now})  # 4 810 used
+    assert after.status_code == 200, after.text
+    [core] = after.json()["budgets"]
+    assert (core["limit"], core["remaining"]) == (7850, 3040)
+    assert core["remaining"] >= core["floors"]["read"]
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(7850, 3040)]
+    assert watch.desk.rows("SELECT rate_limit, remaining_min FROM hub.github_budget_count") == [(7850, 3040)]
+    # an older word of the old limit that arrives late changes nothing: less was used then
+    late = report(watch, device, {**item(watch, 250), "limit": 5000, "reset": reset, "seen": now - 9})
+    assert (late.json()["budgets"][0]["limit"], late.json()["budgets"][0]["remaining"]) == (7850, 3040)
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(7850, 3040)]
+
+
+def test_an_equally_used_word_after_a_raise_wins_in_the_store_also_when_the_older_one_arrives_late(
+    watch: Watch,
+) -> None:
+    """A 304 counts nothing, so the first word after a raise shows the used of the last one before it (4 800). Review 1
+    of #2099: on a tie the store kept whichever arrived last and the view the lower limit, so the older word held every
+    read."""
+    device, now = watch.shared, int(watch.now().timestamp())
+    reset = now + 1800
+    after = {**item(watch, 3050), "limit": 7850, "reset": reset, "seen": now}
+    assert report(watch, device, after).status_code == 200
+    late = report(watch, device, {**item(watch, 200), "limit": 5000, "reset": reset, "seen": now - 9})
+    assert late.status_code == 200, late.text
+    [core] = late.json()["budgets"]
+    assert (core["limit"], core["remaining"]) == (7850, 3050)
+    assert watch.desk.rows("SELECT rate_limit, remaining FROM hub.github_budget_word") == [(7850, 3050)]
+    assert watch.desk.rows("SELECT rate_limit, remaining_min FROM hub.github_budget_count") == [(7850, 3050)]
 
 
 def test_an_organization_s_device_is_refused_and_a_report_is_checked(watch: Watch) -> None:

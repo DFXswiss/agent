@@ -13,7 +13,7 @@ acts with no identity (`identity_forbidden`, `acting.OWNER_UNKNOWN`). Every open
 subagent's identity) naming another person's personal record is refused as before (`identity_forbidden`, `FORBIDDEN`,
 the refusal `usable` gives such a record) and in addition counted (`agent_runner_github_identity_foreign_total`, Grafana
 rule `agent-runner-github-identity-foreign`) with the log line `runner.alert github_identity_foreign operation_id=
-task_id= session_id= source=`; also in the rounds of the branch keeper and the outcome reads, whose stand-in
+task_id= session_id= source=`; also in the rounds of the conflict watch and the outcome reads, whose stand-in
 operations act for the task; every refusal is counted (the path of a person's own read on their own device without the
 alarm was removed with its last producer, ADR-1316 work package P2). A choice stored before ADR-628 that names a
 writer's own account stays stored; every step of that task is refused and alerted until a writer of the task chooses
@@ -44,7 +44,7 @@ a hub cannot change them. `usable_in` reads the enablement for one record and ca
    `cred` epoch has not reached this device), **holds** the operation (`github_not_connected`): it never falls through
    to H's personal account or the operator's;
 6. **signing first** (FIX-03, `_preferred`): for a write of a task's branch (`PREFERRING`: commit, push, rebase,
-   branch, pull request, merge base; not the keeper's round, which names no `repo`) that names a `repo`, when H's
+   branch, pull request, merge base; not a background round, whose stand-in has no `repo`) that names a `repo`, when H's
    primary record does not sign (`own_signs`: neither it nor a record of the same GitHub account H may use holds a
    signing key whose token is that account's), the first
    record H may act with (`own`, or `task_org` enabled for the workgroup) that holds a signing key and whose token may

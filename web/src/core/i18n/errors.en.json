@@ -134,6 +134,11 @@
     "body": "This browser has not joined the community yet.",
     "action": "Reload the page and try again."
   },
+  "confirmation_required": {
+    "title": "Confirmation needed",
+    "body": "This step of the person needs your confirmation of exactly this request with your passkey.",
+    "action": "Confirm it under Settings, Confirmations, then repeat the request."
+  },
   "conflict": {
     "title": "Already there",
     "body": "An equal entry already exists.",
@@ -171,8 +176,8 @@
   },
   "decision_ignored": {
     "title": "The device would ignore this setting",
-    "body": "Devices whose runner is older than version 13 keep their own former settings, so this setting would not take effect there. Nothing was changed.",
-    "action": "Update the device's runner first; a default other than the former one can be set once every device runs version 13."
+    "body": "Devices whose runner is older than version 18 keep their own former settings, so this setting would not take effect there. Nothing was changed.",
+    "action": "Update the device's runner first; a default other than the former one can be set once every device runs version 18."
   },
   "decision_missing": {
     "title": "Waiting for the platform's decision",

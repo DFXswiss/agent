@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["seq", "bigint"],
+    ["delivery_id", "text"],
+    ["hook_id", "uuid"],
+    ["event", "text"],
+    ["action", "text"],
+    ["sent_at", "timestamp with time zone"],
+    ["received_at", "timestamp with time zone"],
+    ["epoch", "integer"],
+    ["sealed", "text"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "migration 0102_github_delivery_sealed"
+    ]
+  }
+}

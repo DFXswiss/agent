@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-19, owner decisions); the hub resolves every GitHub path through the organization's own installation and scope from this pull request on.
 Amended on 2026-12-19 by the owner's clarification carried out in #1783: the merge path admits a repository by the organization's kept and coordinated scope, not by a hardcoded list (section 6).
+Amended on 2026-12-21 (owner decision on D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 6): the coordinator's comment and label `ci` are written only for the task's organization and only in its scope (`Coordination.permits`, section 2).
+That scope is the one the merge executor reads; the coordinator reads nothing at GitHub itself.
 
 - [KONZEPT](../KONZEPT.md): [E-29](../KONZEPT.md#e-29), [E-64](../KONZEPT.md#e-64), [E-83](../KONZEPT.md#e-83), [E-87](../KONZEPT.md#e-87), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -59,6 +61,7 @@ This replaces the first version of this ADR in the same pull request, which keye
 | Central builds `centralbuilds.jobs` | the rule's task's `org_id` |
 | Glance stages `glance.check` | the pull's `org_id` |
 | Merge writer `merging.github_writer` | the request's `org` |
+| Coordinator writes `coordinator.writes` | the task's `org_id`, in its scope |
 | Device build orders | only heads read in scope |
 | Orchestration live writer `prflow.live` | not wired here; see section 6 |
 
@@ -171,8 +174,8 @@ Part of that decision: an admin can name any installation of the App on any acco
 - **Tests**:
   - `tests/platform/hub/dfx_app/test_head_read.py`: two accounts of the same App on synthetic doubles - the confirmed read, the primary unchanged, every refusal, revocation, staleness, the switch, the choice of the client at use;
   - `tests/platform/hub/github/test_head_read_installation.py`: the route, the binding, the wait table's check and the at-use decision on the real database;
-  - `tests/platform/hub/github/test_head_read_installation_timing.py` and `test_head_read_installation_lock_timing.py`: ADR-1191 at volume and under a held audit lock ([V59](../hub-call-inventory.md#v59)).
-- **ADR-1191**: the route's own row and its write log rows take the route-specific way of `agent_hub.audit.readwait` (#1889, extended by exactly this route, migration `20261221113000_audit_wait_head_read`), so no request of it waits for a holder of the global audit lock; [V59](../hub-call-inventory.md#v59) keeps its figures until a run of CI measures the route within the bound.
+  - `tests/platform/hub/github/test_head_read_installation_timing.py` and `test_head_read_installation_lock_timing.py`: ADR-1191 at volume and under a held audit lock ([V59](../hub-call-inventory/V59.md)).
+- **ADR-1191**: the route's own row and its write log rows take the route-specific way of `agent_hub.audit.readwait` (#1889, extended by exactly this route, migration `20261221113000_audit_wait_head_read`), so no request of it waits for a holder of the global audit lock; [V59](../hub-call-inventory/V59.md) keeps its figures until a run of CI measures the route within the bound.
 
 ## Consequences
 

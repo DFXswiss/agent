@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 import pytest
+from psycopg import sql
 
 from tests.platform.hub.watchers.support import execute
 from tests.platform.hub.whiteboards.support import Board
@@ -213,12 +214,39 @@ def test_two_logs_lower_the_remaining_estimate_both(board: Board) -> None:
     assert estimates(board, task) == (None, 10000 - 3600 - 1800)
 
 
+DEADLOCK_TIMEOUT = "50ms"
+"""The `deadlock_timeout` of this test's own database in the deadlock case (`_detect_soon`)."""
+
+
+def _detect_soon(board: Board, migrated_db: Any) -> None:
+    """The deadlock the case builds on purpose is detected after `DEADLOCK_TIMEOUT` instead of the server's default of
+    1 s, which the route's waiting statement would otherwise wait out, over the statement budget of 100 ms
+    (`tests/platform/hub/statement_budget.py`), as `backup/test_split.py` does since #2052: a setting of the test's
+    throwaway database, which only a superuser may set and a session takes when it starts, so the hub's pool gives up
+    its open connections (`drain`) and the route's request gets a new one. Production's setting, the guard, the route's
+    answer and the case's assertions are unchanged."""
+    with migrated_db.admin() as admin:
+        admin.execute(
+            sql.SQL("ALTER DATABASE {} SET deadlock_timeout = {}").format(
+                sql.Identifier(migrated_db.name), sql.Literal(DEADLOCK_TIMEOUT)
+            )
+        )
+    pool = board.scene.world.hub.pool
+    for lane in (pool, getattr(pool, "general", None)):
+        if lane is not None:
+            lane.drain()
+
+
 @pytest.mark.parametrize("route", ["void", "edit"])
-def test_a_deadlock_beside_another_writer_is_a_conflict_and_stores_nothing(board: Board, route: str) -> None:
+def test_a_deadlock_beside_another_writer_is_a_conflict_and_stores_nothing(
+    board: Board, route: str, migrated_db: Any
+) -> None:
     """A writer outside the one order (the previous hub code during a rollout) holds the log's row and then asks for
     the task's row, which the void or the edit holds while it waits for the log's row: the database ends the route's
     transaction, which waited first, and the route answers `409 conflict` (`hierarchy`, the answer of
-    `agent_hub.workitems.store.concurrent`), never a `5xx`; nothing of the void or the edit is stored."""
+    `agent_hub.workitems.store.concurrent`), never a `5xx`; nothing of the void or the edit is stored. The database
+    detects the deadlock after `DEADLOCK_TIMEOUT` (`_detect_soon`)."""
+    _detect_soon(board, migrated_db)
     writer = board.scene.writer
     task = capture(board, writer)
     worklog = log(board, writer, task, 3600)["worklog"]["worklog_id"]

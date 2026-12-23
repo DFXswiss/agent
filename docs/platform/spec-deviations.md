@@ -184,7 +184,8 @@ ADRs exist in both repositories and are cited by number only.
   - Handling: as built
 - §: §9 (pull requests of a task, HOT-30)
   - As built: `github.update_pull_request` changes a pull request's title, text, draft state and labels; it has no dedupe fields (it sets values).
-    Its draft change is the runner's one GraphQL request (`convertPullRequestToDraft`, `markPullRequestReadyForReview`), since GitHub's REST API cannot change the draft state; everything else stays REST (agent: `src/agent_runner/github/pull_update.py`, `src/agent_runner/github/client.py`).
+    Its draft change `true` is the runner's one GraphQL request (`convertPullRequestToDraft`), since GitHub's REST API cannot change the draft state; everything else stays REST (agent: `src/agent_runner/github/pull_update.py`, `src/agent_runner/github/client.py`).
+    `draft` false is decided and written by the hub (check H3e, `agent_hub.operations.readying`, and the job `prflow.ready`, ADR-1939); the runner sends no `markPullRequestReadyForReview`.
   - Source: decisions/HOT-30.md
   - Handling: spec updated
 - §: §4.6.3 (follow-up routing)

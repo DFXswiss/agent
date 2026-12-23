@@ -1,8 +1,11 @@
 """Device WebSocket client (03-api.md section 6.2, 05-runner.md section 2.3, ADR-013).
 
 `GET /v1/device/ws` with a signed upgrade request (`agent-request-v1` over an empty body). The socket carries hints
-only; the upgrade response and the frames are not response-signed, so nothing read from it is ever acted upon except
-through a signed HTTP fetch by the hint handlers.
+and the frames `run.*` of placed runs' streams; the upgrade response and the frames are not response-signed, so nothing
+read from it is ever acted upon except through a signed HTTP fetch by the hint handlers, or - for a stream's records -
+after the peer device's own signature and seal opened them (`agent_runner.runplace.stream`, `seal`). A `run.*` frame
+goes to the daemon's channel at once (`channel_for`), never into the hints' buffer; the channel sends on the socket
+while it is open (attached for the session, detached at its end).
 
 - After every (re)connect: the `reconcile` connect hooks, then an outbox push (`Pusher.drain`), then the `pull`
   connect hooks (`sync.extensions`), then hints are dispatched one after the other in arrival order (`sync.hints`) by
@@ -52,6 +55,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
+from importlib import resources
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 from urllib.parse import quote
@@ -61,6 +65,7 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from agent_runner import config as runner_config
 from agent_runner import hardware
+from agent_runner.runplace.stream import RUN_FRAME, channel_for
 from agent_runner.sync import outbox
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.extensions import ConnectHook, HeartbeatSection
@@ -73,9 +78,29 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 13
+FROZEN_VERSION = 11
+"""The runner version the frozen raises reach (`agent_hub.device.runner_version.RAISES`, whose highest number it equals,
+a test): the raises up to it keep their numbers; every later raise is one file of `RAISES_DIR` (ADR-1299, amendment of
+2026-12-22). Only the pull request that raises the hub's `MINIMUM` freezes raise files and moves this number on."""
+RAISES_DIR = "runner_raises"
+"""The directory of the raise files in the package data of `agent_runner`, a byte copy of the hub's (a test)."""
+
+
+def raise_count(directory: Path | None = None) -> int:
+    """The number of raise files in `directory` (default: `RAISES_DIR` of this package), 0 while the directory is
+    missing (a release without a raise file ships none). The runner needs only the count, never an order of them: the
+    hub keeps the raises (`agent_hub.device.runner_version`)."""
+    found = Path(str(resources.files("agent_runner").joinpath(RAISES_DIR))) if directory is None else directory
+    if not found.is_dir():
+        return 0
+    return sum(1 for entry in found.iterdir() if entry.name.endswith(".json"))
+
+
+RUNNER_VERSION = FROZEN_VERSION + raise_count()
 """The runner version of this release (KONZEPT E-89, ADR-1299, ADR-1932), named in `VERSION_HEADER` on every
-connection: a release raises it when its runner carries out something an older runner does not (2 since ADR-1316 P5:
+connection: the frozen version plus one per raise file, counted once at import (version N is the first N raises in
+merge order; a raise is only ever added, so a released number never changes its meaning). A release raises it when its
+runner carries out something an older runner does not, by adding one raise file (2 since ADR-1316 P5:
 the hub orders attempts with its own head key and the head in the clear, which a runner of version 1 never carries
 out; 3 since ADR-1417: the hub lists notices of the kind `coordinator`, which a runner of version 2 drops; 4 since
 ADR-1517: the hub lists notices of the kind `pull`, which a runner of version 3 drops; 5 since ADR-1490: the hub lists
@@ -83,15 +108,18 @@ notices of the kind `supervision`, which a runner of version 4 drops; 6 since AD
 `work_max_cpus`, the cap of an ordinary work VM, which a runner of version 5 ignores; 7 since ADR-1882: the device state
 names `review2_models`, the hub's Review 2 model of each base, which a runner of version 6 ignores; 8 since the
 ADR-1417 addendum of 2026-12-21: the device state names the turn rules of a mode in `task_modes` and the hub answers
-the state of a core pull request, which a runner of version 7 ignores and reads from GitHub; 9 to 12 are held by
-open pull requests (`runner_version.RESERVED`); 13 since ADR-820 (WP-00): the device state names `decisions`, the
-former device settings, which a runner of version 12 ignores - the minimum stays: an older runner keeps its own
-former defaults, which the hub's platform and kind defaults equal, and the hub refuses a decision of one device whose
-runner is older, `runner_version.DECISIONS_VERSION`). The hub gives a device whose running runner is below the
-version it expects (`agent_hub.device.runner_version.MINIMUM`, never above this, and raised only for VM operation,
-`runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew 7) no work. A fact of the release that
-the runner only reports; it decides nothing with it (rule E-76)."""
+the state of a core pull request, which a runner of version 7 ignores and reads from GitHub; 9 since the ADR-1892
+amendment of 2026-12-22: an active admin's click into the check for humans of an organization's login, its consents
+and its `vnc.open` of that login count, which a runner of version 8 drops; 10 since ADR-1316 P3: the conflict watch
+reports the hub's state of a covered core pull request (`pull`, `unbound`, `core_repos` of `GET /v1/device/pr-watch`),
+which a runner of version 9 ignores and reads from GitHub; 11 since ADR-2054: the device state names the scope `run`
+among the capped scopes, which a runner of version 10 already caps but whose sentences still offer larger work VMs;
+later raises are the files of `RAISES_DIR`, each with its reason). The hub gives a
+device whose running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, never above
+this, and raised only for VM operation, `runner_version.RAISES`: 6 since ADR-1836, and again since ADR-1932 withdrew
+7) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
+    "run.placed",
     "log.admit",
     "log.org_assign",
     "log.platform_join",
@@ -124,6 +152,7 @@ FEATURES = (
     "capacity.move",
     "review.once",
     "subagent.retry",
+    "ready.hub",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -179,7 +208,10 @@ registration of every type that can write a review comment (ADR-1145), so the hu
 the facts only from such a device and lets the comments of an older runner pass (ADR-1145 as amended 2026-12-15);
 `subagent.retry` - it follows the hub's next attempt of a subagent a device refused for lack of capacity
 (`subagents.retries`, the owner's order of 2026-12-15), so the hub retries such a child, places the attempt here and
-lists `retry_of` only for such a device."""
+lists `retry_of` only for such a device; `ready.hub` - it decides no Ready and writes none, and names `ready_target` in
+every registration of `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so
+the hub decides Ready for such a device and refuses its registration without the target, while an older runner's
+passes as before."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"
@@ -640,6 +672,15 @@ class WsClient:
     async def _read(self, socket: Socket, pending: asyncio.Queue[str | bytes]) -> None:
         """The frames of the socket into `pending` until it ends (`_receive`)."""
         async for message in socket:
+            if isinstance(message, str) and message.startswith(RUN_FRAME):
+                # a frame of a placed run's stream: to its end at once, never behind the hints (ADR-1776)
+                try:
+                    frame = json.loads(message)
+                except ValueError:
+                    continue
+                if isinstance(frame, dict):
+                    channel_for(self.context).deliver(frame)
+                continue
             # the socket is read on while a hook or a handler waits; what waits beyond `HINT_BUFFER` becomes one
             # `reconcile`
             if pending.qsize() >= HINT_BUFFER:
@@ -658,6 +699,8 @@ class WsClient:
 
     async def _session(self, socket: Socket, stopping: asyncio.Event) -> None:
         self.connected = True
+        channel = channel_for(self.context)
+        channel.attach(socket.send)
         tasks = [
             asyncio.ensure_future(self._heartbeats(socket)),
             asyncio.ensure_future(self._receive(socket)),
@@ -667,6 +710,7 @@ class WsClient:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
             self.connected = False
+            channel.detach()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

@@ -187,7 +187,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1836 (the switch work_vm_one_core): the most cores an ordinary work VM has - the task and session VMs of workvm.request, workvm_exec and workvm_browse and the platform browser; the runner starts, resumes for work and gives a new job to such a VM only within it and refuses a larger size, direct or declared, with vm_size_invalid; the test VMs of test.run and the CI VMs keep their sizes; null while the switch is off; absent from an older hub, which has no such decision; a value the runner cannot read stops every new ordinary work VM and job visibly (decision_missing work_max_cpus), never ignored"
+          "description": "ADR-1836 (the switch work_vm_one_core) and ADR-2054 (the switch work_vm_one_core_all, owner decision of 2026-12-22, KONZEPT E-97): the most cores a work VM of the scopes of work_cap_scopes has - the task and session VMs of workvm.request, workvm_exec and workvm_browse and the platform browser, and with work_vm_one_core_all also the test VM of test.run (scope run); the runner starts, resumes for work and gives a new job to such a VM only within it and refuses a larger size, direct or declared, with vm_size_invalid; this rule does not touch the CI VMs, which keep their cores; null while both switches are off; absent from an older hub, which has no such decision; a value the runner cannot read stops every new ordinary work VM and job visibly (decision_missing work_max_cpus), never ignored"
         },
         "work_cap_scopes": {
           "anyOf": [
@@ -204,7 +204,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1836: the scopes of the work VMs work_max_cpus holds for (task, session, browser); the runner applies the cap to exactly these and has no list of its own; null while the switch work_vm_one_core is off, absent from an older hub; a cap without its scopes is refused visibly (decision_missing work_max_cpus)"
+          "description": "ADR-1836 and ADR-2054: the scopes of the work VMs work_max_cpus holds for (task, session, browser; with the switch work_vm_one_core_all also run, the test VM of test.run); the runner applies the cap to exactly these and has no list of its own; null while both switches are off, absent from an older hub; a cap without its scopes is refused visibly (decision_missing work_max_cpus)"
         },
         "report_vm_purpose": {
           "type": "boolean",
@@ -216,7 +216,7 @@
           "maxProperties": 64,
           "propertyNames": {"pattern": "^[A-Za-z0-9._/-]{1,255}$"},
           "additionalProperties": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"},
-          "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted and every device the hub gives work takes the decision (ADR-1932 section 2), else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
+          "description": "ADR-1882: the hub's decision of the model Review 2 must name now on each base of the approval policy that names a preferred Review 2 model - the preferred model while the release's acceptance artifact names its agent program accepted and every device the hub gives gate work takes the decision (ADR-1932 section 2 as amended on 2026-12-22), else the base's review2_model; the device's gates (the merge's review rule, the auto-merge attempt, the Ready rule, the facts of a merged pull request) take it and decide nothing of their own; absent from an older hub; while no device state names the decision for such a base (none yet, no field, no entry for the base or another model) the device refuses visibly with decision_missing review2_models and takes no model of its own"
         },
         "decisions": {
           "type": "object",
@@ -610,6 +610,10 @@
               "orchestrator_kept": {
                 "type": "boolean",
                 "description": "the main session of a hosted orchestrator's task (ADR-320 section 4): a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM to a new golden; absent means false"
+              },
+              "rest_at_limit": {
+                "const": true,
+                "description": "the hub's order for a main session whose unit has a lifetime (task 01a29fc0): when RuntimeMaxSec ends its unit while it rests between turns, the session ends suspended, as after the idle suspend, not failed; the runner passes it to the guest as limits.rest_at_limit; absent means it fails as before"
               },
               "agent_program": {
                 "type": "string",
@@ -1896,7 +1900,7 @@
               },
               "reason": {
                 "$ref": "../common.json#/$defs/error_code",
-                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted for the hub's next attempt; for a first child that waits since its registration because no usable eligible device had room, rule E-92, the scheduler's typed reason: capacity_exhausted, device_outdated, device_offline, load_unknown, credit_exhausted or keys_pending). Listed only to a device that announced subagent.retry"
+                "description": "SUBAGENT-RETRY: why the child failed (its failure reason) or waits without a device (capacity_exhausted). Listed only to a device that announced subagent.retry"
               }
             },
             "required": [
@@ -2915,6 +2919,64 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "run_placements": {
+          "type": "array",
+          "maxItems": 256,
+          "description": "Rule E-92, ADR-1776: the live attempts of placed test runs the hub placed on this device, sent to every device whose runner announced run.placed, also empty (its presence is the hub's word that it places the device's test runs). The device carries each out (the sealed order, the workspace and the result travel as run.* frames on the device socket GET /v1/device/ws) and stops one the list no longer names. Never a command, a workspace or a credential. Absent otherwise",
+          "items": {
+            "type": "object",
+            "properties": {
+              "placement_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "operation_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "session_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "task_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "org_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "source": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "placed",
+                  "accepted",
+                  "running"
+                ]
+              },
+              "expires_at": {
+                "$ref": "../common.json#/$defs/time"
+              }
+            },
+            "required": [
+              "placement_id",
+              "operation_id",
+              "session_id",
+              "task_id",
+              "org_id",
+              "wg_id",
+              "source",
+              "cpus",
+              "state",
+              "expires_at"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

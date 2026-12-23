@@ -1,0 +1,36 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["milestone_id", "uuid"],
+    ["link_id", "uuid"],
+    ["created", "boolean"],
+    ["state", "text"],
+    ["error", "text"],
+    ["reason", "text"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["operation_id"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "operation_id": {"uuid": "new"},
+    "milestone_id": {"uuid": "new"},
+    "link_id": {"uuid": "new"},
+    "created": true,
+    "state": "open",
+    "error": null,
+    "reason": null,
+    "at": {"time": "now"}
+  },
+  "notes": {
+    "append_only": [
+      "the kept answer of a session's link to a milestone (ADR-1049 section 8, migration 20261212151830_milestones)"
+    ],
+    "primary_key": [
+      "ADR-1049, migration 20261212151830_milestones"
+    ],
+    "append_only_sample": [
+      "the kept answer of a session's link to a milestone (ADR-1049 section 8)"
+    ]
+  }
+}

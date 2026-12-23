@@ -138,7 +138,8 @@ Further rules:
   stopped and reported (`vm.unhealthy_stopped`).
 - A VM whose instance is gone when it is stopped (`LimaNotFound`, HOT-38) is never put back to `running`: its row is
   deleted at once (`_lost`, `vm.instance_missing`) and `rebuild_pass()` (task `vm-pool`) makes a fresh VM of the
-  newest golden for its workgroup; the sessions continue from their checkpoints at their next prompt.
+  newest golden for its workgroup; the sessions continue from their checkpoints at their next prompt. A lost VM without
+  a session that has not ended gets none: the workgroup's next session start makes its VM.
 - `replace_pass()` (task `vm-pool`) carries out `agent-runner vm replace VM_ID` with the steps of the golden switch
   and ends the cordons of VMs that are no longer live.
 - `idle_pass()` (task `vm-idle`, every 60 s): a running VM without an active session whose last use is
@@ -165,7 +166,8 @@ Further rules:
   boolean as `state=unreadable cause=decision_missing`) -, then the pool is
   filled (`Pool.refill`, nothing while the pool keeps no VM); then `golden_switch.run_pass()` moves outdated workgroup
   VMs whose sessions are all paused with complete checkpoints to the newest golden (`vm.golden_switch`, ADR-093; it
-  uses `restart_for_switch`, `stop_for_switch` and `replacement`, which never stop another workgroup's VM for a slot).
+  uses `restart_for_switch`, `stop_for_switch`, `replacement` and `retire_for_switch`, which never stop another
+  workgroup's VM for a slot; the successor is left stopped, and a VM without paused sessions gets none).
 """
 
 from __future__ import annotations
@@ -209,7 +211,7 @@ from agent_runner.vm.pool import (
     warm_pool_state,
 )
 from agent_runner.vm.records import GoldenRef, VmRow
-from agent_runner.vm.room import HOLD_S, Room
+from agent_runner.vm.room import HOLD_S, Room, held_resumes
 
 UNHEALTHY_LIMIT = 3
 STOPPED_STATES = ("stopped", "stopping")
@@ -1267,15 +1269,28 @@ class VmManager:
     # -- the switch to a newer golden (`vm.golden_switch`, ADR-093; callers hold the workgroup lock) -------------
 
     async def replacement(
-        self, golden: GoldenRef, old: VmRow, *, replaced_by: bool, evict: bool = False, cpus: int | None = None
+        self,
+        golden: GoldenRef,
+        old: VmRow,
+        *,
+        replaced_by: bool,
+        evict: bool = False,
+        cpus: int | None = None,
+        running: bool = True,
     ) -> VmRow:
-        """A running VM of `golden` for the workgroup of the stopped VM `old` (pool or clone; another workgroup's VM
-        is stopped for it only with `evict`, a session start), the switch recorded, then `old` is deleted. A failure
-        before the record leaves `old` as it is; after it (the delete failed, or the daemon stopped) the next attempt
-        reuses the recorded successor while it is live instead of making another VM. The new VM has `cpus` cores (a
+        """A VM of `golden` (running unless `running` is False) for the workgroup of the stopped VM `old` (pool or
+        clone; another workgroup's VM is stopped for it only with `evict`, a session start), the switch recorded, then
+        `old` is deleted. A failure before the record leaves `old` as it is; after it (the delete failed, or the daemon
+        stopped) the next attempt reuses the recorded successor while it is live instead of making another VM. The new
+        VM has `cpus` cores (a
         placement's `vm_cpus`); None - the golden switch, which has no placement - keeps the cores of `old` when they
         are a size of the device's class (`_kept_cpus`, `agent_runner.vm_size`), else the pool's
-        `decisions.vm_size.cpus`."""
+        `decisions.vm_size.cpus`.
+        `running` False - the golden switch, whose paused sessions resume only with their next prompt - leaves the
+        successor stopped before `old` is deleted, unless a session lives on it (a recorded successor a session start
+        took meanwhile): a switch never leaves more running VMs than it found; the next resume restarts it (`_choose`,
+        step 3). A resume placed on the successor that its guest has not taken yet (`room.held_resumes`) keeps it
+        running as well."""
         if cpus is None:
             cpus = self._kept_cpus(old)
         env = self.env
@@ -1287,13 +1302,28 @@ class VmManager:
         if found is not None and found.state == "running":
             new = found
         elif found is not None and found.state in STOPPED_STATES:
-            new = await self._restart(found, evict=evict)
+            new = await self._restart(found, evict=evict) if running else found
         else:
             new = await self._new_vm(golden, old.org_id, old.wg_id, cpus=cpus, evict=evict)
             await records.record_switch(env.db, old.id, new.id, golden.version, env.now())
+        if (
+            not running
+            and new.state == "running"
+            and not await records.sessions_on(env.db, new.id)
+            and not held_resumes(env, new.id)  # a resume placed there that its guest has not taken yet
+        ):
+            new = await self._stop(new)
         self._forget(old.id)
         await env.delete(old, replaced_by=new.id if replaced_by else None)
         return new
+
+    async def retire_for_switch(self, old: VmRow) -> None:
+        """Delete the stopped VM `old` without a successor (the golden switch, ADR-093 step 4): no paused session on it
+        needs a VM. The workgroup's next session start makes a VM of the newest golden as for a new workgroup
+        (`_choose`, step 4). A VM set aside is refused like in `replacement`."""
+        await self._refuse_set_aside(old, "replacement")
+        self._forget(old.id)
+        await self.env.delete(old)
 
     def _kept_cpus(self, old: VmRow) -> int:
         """The cores of the successor of `old` made without a placement (the golden switch, the rebuild of a lost VM):
@@ -1719,8 +1749,9 @@ class VmManager:
     async def _lost(self, row: VmRow) -> None:
         """The instance of the VM is gone (deleted or moved away outside the runner, HOT-38): the row is deleted at
         once and a fresh VM of the newest golden is made for its workgroup by `rebuild_pass` (outside the slot lock
-        this may run under); the sessions keep their `vm_id` and continue from their checkpoints on another VM of the
-        workgroup at their next prompt (`prompts.resume`). A VM made for one task (ADR-112) is not rebuilt: its task's
+        this may run under) when a session of it waits to continue (else none, `vm.rebuild_unneeded`); the sessions
+        keep their `vm_id` and continue from their checkpoints on another VM of the workgroup at their next prompt
+        (`prompts.resume`). A VM made for one task (ADR-112) is not rebuilt: its task's
         next session gets a fresh VM of its own anyway."""
         env = self.env
         env.log("vm.instance_missing", {"vm_id": row.id, "lima_name": row.lima_name})
@@ -1734,7 +1765,8 @@ class VmManager:
     async def replace_pass(self) -> list[str]:
         """Carry out the operators' requests to replace a workgroup VM (`agent-runner vm replace`, HOT-38) with the
         rules of the switch to the newest golden (`GoldenSwitch.replace`): its idle sessions are paused, the final
-        checkpoints taken at the stop, a fresh VM of the newest golden takes over, then the old one is deleted - never
+        checkpoints taken at the stop, a fresh VM of the newest golden takes over stopped (none for a VM without paused
+        sessions: it is only deleted), then the old one is deleted - never
         while a session on it works (the request waits for the next pass). A request for a VM that is no longer a live
         workgroup VM (replaced, deleted, a pool VM, made for one task) ends; so does the cordon of such a VM
         (`agent-runner vm cordon`, `vm.cordon_ended`). Returns the IDs of the VMs replaced."""
@@ -1759,7 +1791,9 @@ class VmManager:
     async def rebuild_pass(self) -> list[str]:
         """Make the fresh VM of every workgroup VM whose instance was found missing (`_lost`): from the pool or a
         clone of the newest golden, recorded as the lost VM's successor (`runner.golden_switch`); without a golden or
-        a free slot (no other workgroup's VM is stopped for it) it waits for the next pass. Returns the new VM IDs."""
+        a free slot (no other workgroup's VM is stopped for it) it waits for the next pass. A lost VM on which no
+        session lives that has not ended gets none (`vm.rebuild_unneeded`): nothing waits to continue, and the
+        workgroup's next session start makes its VM. Returns the new VM IDs."""
         env = self.env
         made = []
         for old_id, old in list(self._rebuild.items()):
@@ -1771,8 +1805,11 @@ class VmManager:
             async with self.lock(old.wg_id):
                 aside = {item.vm_id for item in await records.broken(env.db)}  # takes no session (HOT-34)
                 others = await records.of_workgroup(env.db, old.wg_id)
-                if any(row.dedicated_task_id is None and row.id not in aside for row in others):
-                    # a session start made a VM for the workgroup meanwhile: its sessions continue there
+                if any(row.dedicated_task_id is None and row.id not in aside for row in others) or not (
+                    await records.sessions_on(env.db, old_id)
+                ):
+                    # a session start made a VM for the workgroup meanwhile: its sessions continue there; or no session
+                    # of the lost VM waits to continue: a running VM for nobody would only hold room
                     del self._rebuild[old_id]
                     env.log("vm.rebuild_unneeded", {"vm_id": old_id})
                     continue
@@ -1936,7 +1973,8 @@ class VmManager:
         env = self.env
         assert row.wg_id is not None
         if await self._gone(row):
-            # HOT-38: the sessions continue from their checkpoints (`_lost`), the VM is rebuilt - never a restart
+            # HOT-38: the sessions continue from their checkpoints (`_lost`), on a VM rebuilt for them - never a
+            # restart
             async with self.lock(row.wg_id):
                 current = await records.get(env.db, row.id)
                 if current is not None and current.state != "deleted":

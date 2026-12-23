@@ -19,7 +19,7 @@ import {
   originOf,
   unlinkPull,
 } from '../../../src/core/pulls/links';
-import { UNTOLD_REASONS } from '../../../src/core/store/slices/pulls';
+import { parseUntold, UNTOLD_REASONS } from '../../../src/core/store/slices/pulls';
 import { addKeys } from '../../../src/core/store/slices/orgs';
 import { linkList, listKey, listPage, type PullLink } from '../../../src/core/pulls/state';
 import { taskWorld, type TaskWorld } from '../tasks/world';
@@ -188,6 +188,20 @@ describe('openLink', () => {
     expect(await openLink(t.store, t.org, t.wg, 1, device.tag, { ...device, untold: null })).not.toHaveProperty(
       'untold',
     );
+    // ADR-1316 P3: the hub's reason `reader` with its reader's cause, kept as the hub sent it (`read`, `resetAt`)
+    const reader = {
+      since: AT,
+      basis: 'read',
+      reason: 'reader',
+      read: { source: 'hub', code: 'timeout', reset_at: AT },
+    };
+    expect(await openLink(t.store, t.org, t.wg, 1, device.tag, { ...device, untold: reader })).toMatchObject({
+      untold: { since: AT, basis: 'read', reason: 'reader', read: { source: 'hub', code: 'timeout', resetAt: AT } },
+    });
+    expect(parseUntold({ ...reader, read: { source: 'hub', repository: 'x' } })).toBeUndefined();
+    expect(parseUntold({ ...reader, read: null })).toBeUndefined();
+    expect(parseUntold({ ...reader, reason: 'unknown' })).toBeUndefined();
+    expect(parseUntold(untold)).toEqual(untold);
     // the hub's obligation of the merge (ADR-1153) is kept as the hub sent it; null or absent keeps none
     const obligation = { state: 'review', opened_at: AT, fix: null };
     expect(await openLink(t.store, t.org, t.wg, 1, merged.tag, { ...merged, obligation })).toMatchObject({

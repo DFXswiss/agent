@@ -1249,7 +1249,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, HOT-52, a github_wait record: an operation waits for the GitHub account's quota; FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); absent for every other reason and from an older hub"
         },
         "agent_state": {
           "type": "string",
@@ -2088,6 +2088,7 @@
             "not_released",
             "not_eligible",
             "runner_refused",
+            "rate_limited",
             null
           ]
         },
@@ -3694,6 +3695,174 @@
         "stale_at": {
           "$ref": "../common.json#/$defs/time",
           "description": "the moment the sample turns stale: ts plus 60 s (agent_hub.monitoring.read.stale_at); a reader that counts the age on its own clock greys the sample once its clock is past it"
+        },
+        "disk_host_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "no_permission",
+                "not_running",
+                "failed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (optional): the host's read of the entity's disk (disk_used_bytes: a VM's allocated backing blocks, a device's volume): ok; no_permission = the runner may not read the file (a work VM in a slot account's home: the gap stays until the launcher of ADR-2020 reads it); not_running = no host value of a VM that does not run; failed = the read gave nothing. Null from a runner before DISK-SERIES and for a session"
+        },
+        "disk_guest_probe": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "ok",
+                "task_unreadable",
+                "not_running",
+                "timeout",
+                "failed",
+                "no_channel"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (optional, vm and workvm): the read of the guest's file systems over its control channel: ok; task_unreadable = the root was read, the task volume a work VM must have was not; else why there is no figure (a gap, never zero); null for the other entity kinds and from a runner before DISK-SERIES"
+        },
+        "disk_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): what can still be written on the volume of the VM storage (f_bavail), beside disk_used_bytes and disk_limit_bytes; null where not read"
+        },
+        "host_work_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): the size of the work VMs' volume while it has a limit of its own (a legacy APFS quota); reported apart, never added to the container's figures"
+        },
+        "host_work_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): its used bytes"
+        },
+        "host_work_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (device only): what can still be written there"
+        },
+        "guest_root_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (vm, workvm; with disk_guest_probe ok): the size of the guest's root file system"
+        },
+        "guest_root_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its used bytes (total less free blocks)"
+        },
+        "guest_root_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: the bytes a process without root's reserve can still write there (f_bavail); null where the source does not report it"
+        },
+        "guest_root_inodes_free": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its free inodes; null where the source does not report it"
+        },
+        "guest_task_total_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES (workvm only): the size of the task volume (/workspace) when it is a file system of its own; never the root counted again"
+        },
+        "guest_task_used_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its used bytes"
+        },
+        "guest_task_avail_bytes": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: the bytes the workload can still write there (f_bavail)"
+        },
+        "guest_task_inodes_free": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "DISK-SERIES: its free inodes"
         }
       },
       "required": [
@@ -6604,7 +6773,7 @@
       }
     },
     "pr_untold": {
-      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
+      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, a named pull request of a covered repository that the hub's records do not tie to the watching task (untied, read by no device), no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
       "anyOf": [
         {
           "type": "object",
@@ -6629,6 +6798,8 @@
                 "unplaced",
                 "device_away",
                 "session_ended",
+                "reader",
+                "untied",
                 "unreported",
                 "untold",
                 "unread",
@@ -6647,6 +6818,10 @@
                 "in_turn",
                 "keeper"
               ]
+            },
+            "read": {
+              "$ref": "#/$defs/auto_merge_read_detail",
+              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub"
             }
           },
           "required": [
@@ -8342,7 +8517,7 @@
           ]
         },
         "tell": {
-          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, readied (the hub had the draft marked ready for review), not_ready (the hub's own Ready of the head ended without the write, WP-29b: merge_outdated when the pull request or the hub's facts no longer allowed it, else upstream_error; the hub wants it again, after three of one head no more - reason stopped, a person marks it ready; or reason ready_writer_unavailable without a code: the hub cannot write for the organization and the device writes no Ready, told once per head, a person marks it ready; or reason ready_reverted without a code: a push during the hub's Ready made a newer, unreviewed head ready and the hub set it back to draft, told once), or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text; or waiting with a reason without facts of the head (read_throttled, read_failed, not_tied, not_core, not_read_yet, ADR-1316 P5) and its detail, once per new reason",
           "anyOf": [
             {
               "type": "object",
@@ -8354,6 +8529,7 @@
                     "stopped",
                     "refused",
                     "readied",
+                    "not_ready",
                     "waiting"
                   ]
                 },
@@ -8361,6 +8537,13 @@
                   "anyOf": [
                     {
                       "$ref": "#/$defs/auto_merge_reason"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "ready_writer_unavailable",
+                        "ready_reverted"
+                      ]
                     },
                     {
                       "type": "null"
@@ -11459,6 +11642,142 @@
         "set_at",
         "ended_by",
         "ended_at"
+      ],
+      "additionalProperties": false
+    },
+    "step_confirmation": {
+      "type": "object",
+      "description": "ADR-1750 gap G1: an open confirmation of one request of an agent of the user on a step of the person (agents.scope.ORCHESTRATOR_EXCEPTIONS, or the trust entry of POST /v1/orgs/{org}/log): agent_id the agent, method and route the step, target the concrete path with its query, fields the decisive fields of its body the person decides on; bound to the SHA-256 of the exact body, which the hub keeps and never answers",
+      "properties": {
+        "confirmation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "agent_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 256
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 1024
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "expires_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "fields": {
+          "$ref": "#/$defs/step_confirmation_fields"
+        }
+      },
+      "required": [
+        "confirmation_id",
+        "agent_id",
+        "method",
+        "route",
+        "target",
+        "created_at",
+        "expires_at",
+        "fields"
+      ],
+      "additionalProperties": false
+    },
+    "step_confirmation_fields": {
+      "type": "object",
+      "description": "ADR-1750 gap G1: the decisive fields of the confirmed request's body, shown to the person before the passkey confirmation (for example allow, confirm, business, task_id, minutes): every top-level field of a JSON object body whose value is a boolean, an integer, null or a UUID, then each field the handler fills in with its default when the body leaves it out (for example minutes and confirm of PUT /v1/vault/items/{id}/vm), at most 16; text and nested values are left out, so no secret is answered, and the request stays bound to the SHA-256 of its exact body",
+      "maxProperties": 16,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]{0,63}$"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "null"
+          },
+          {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        ]
+      }
+    },
+    "step_confirmation_decided": {
+      "type": "object",
+      "description": "ADR-1750 gap G1: a step confirmation the person decided (outcome confirmed, with a passkey assertion) or the person or an agent declined (outcome declined)",
+      "properties": {
+        "confirmation_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "agent_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "method": {
+          "type": "string",
+          "enum": [
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "route": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 256
+        },
+        "target": {
+          "type": "string",
+          "pattern": "^/v1/[!-~]*$",
+          "maxLength": 1024
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "expires_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "fields": {
+          "$ref": "#/$defs/step_confirmation_fields"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "confirmed",
+            "declined"
+          ]
+        }
+      },
+      "required": [
+        "confirmation_id",
+        "agent_id",
+        "method",
+        "route",
+        "target",
+        "created_at",
+        "expires_at",
+        "fields",
+        "outcome"
       ],
       "additionalProperties": false
     },

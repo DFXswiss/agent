@@ -13,6 +13,7 @@
 `src/agent_runner/contexts/prlinks.py` | CT-21
 `src/agent_runner/contexts/involvement.py` | CT-22
 `src/agent_runner/contexts/outcomes.py` | CT-23
+`src/agent_runner/contexts/obligations.py` | CT-44
 `src/agent_runner/contexts/session_request.py` | none - registers the amender
 `src/agent_runner/contexts/restore.py` | CT-14, CT-15, CT-16, CT-17, CT-18, CT-19, DV-04
 `src/agent_runner/contexts/session_state.py` | CT-01, CT-16
@@ -672,6 +673,20 @@
 - why: answered centrally with the other read tools; adapting an answer to its own guest's contract version stays with the device.
 - adr538: P7
 - risk: low
+
+### CT-44  When the instruction of a merge obligation is handed to a session
+- where: `src/agent_runner/contexts/obligations.py` `ACTIVE` (54), `_waits` (228-239), `_vm` (242-259), `notify` (262-290)
+- names: `agent_runner.contexts.obligations:ACTIVE`, `agent_runner.contexts.obligations:_waits`, `agent_runner.contexts.obligations:_vm`, `agent_runner.contexts.obligations:notify`
+- kind: admit, schedule, local-state
+- decides: when the instruction of a merge obligation the hub orders is handed to the session: only while the session is `idle` or `suspended` (resumed for it, a VM start), never while a credit or model pause holds it, after any person's waiting or coming prompt (`HOLD_S`), never waiting for the deliverer's lock; otherwise a later round hands it while the hub still orders it.
+- inputs: the session's state on this device, its prompt queue, the deliverer's lock and wish, the pause state.
+- hub knows today: the obligation, the session it names and whether the instruction reached it (`instructed`); not why a round did not hand it.
+- two devices differ: versions differ in when a session is woken for the instruction.
+- verdict: moves
+- why: at the base 647f014 these were the branch keeper's hand-over (`keeper._vm`, `keeper.notify`; GA-39, GA-42); ADR-1316 P9a (#1965) removed the keeper and kept only this hand-over for the obligation's instruction.
+  The hub should order "hand this instruction to this session now" (as GB-47 for a conflict); checking that the session's VM runs and delivering stay on the device.
+- adr538: none (the timing of a notice, as GB-47)
+- risk: medium
 
 ## Notes
 

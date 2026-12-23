@@ -30,18 +30,26 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   holds and only on the repositories that organization authorized (`access`, `agent_hub.github_access`); a request
   of another organization or outside the scope is refused `not_found` before any token is asked.
 
+- **The hub's meter** (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): every request names the token
+  source's installation (`meter_identity`), so ADR-2032 S0's counter counts it under that credential and the exit
+  `merge_writer`, the lane `write` (`hub_meter.LANE_OF_EXIT`); the meter takes every answer's rate headers, GitHub's
+  word, and an answer of GitHub's rate limit (a `403` or `429` naming it, a GraphQL `RATE_LIMITED`) as a held write, so
+  the writer's credential appears in the capacity view and each such wait is a recorded defect.
+
 Every call is bounded by `TIMEOUT_SECONDS`, well inside `policy.ANSWER_SECONDS`; no redirect is followed.
 """
 
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Any
 
 import httpx
 
+from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.policy import ANSWER_SECONDS, Pinned, TokenSource, TokenUnavailable, Written
 from agent_hub.pulls.github_app import API_URL, API_VERSION, TIMEOUT_SECONDS
 
@@ -110,16 +118,21 @@ class AppWriter:
         """Whether the scope is known (`Scope.known`): GitHub has answered which repositories the installation reaches.
         Before that a request outside `access` is no refusal: its merge and its reads raise `WriterError`
         `scope_unknown`, so the executor puts it back and asks again, and ends nothing for good."""
-        self._client = httpx.Client(
-            base_url=api_url,
-            timeout=TIMEOUT_SECONDS,
-            transport=transport,
-            follow_redirects=False,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": API_VERSION,
-                "User-Agent": USER_AGENT,
-            },
+        from agent_hub import github_calls  # noqa: PLC0415 - here, so the module's imports stay as they are
+
+        self._client = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+            httpx.Client(
+                base_url=api_url,
+                timeout=TIMEOUT_SECONDS,
+                transport=transport,
+                follow_redirects=False,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "X-GitHub-Api-Version": API_VERSION,
+                    "User-Agent": USER_AGENT,
+                },
+            ),
+            github_calls.MERGE_WRITER,
         )
 
     def __repr__(self) -> str:
@@ -158,13 +171,34 @@ class AppWriter:
     ) -> httpx.Response:
         """One call with a token of the request's repository and `scope`; a 401 drops that token at the provider and
         asks once more."""
+        from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
+
         token = self._token(request, scope)
-        answer = self._client.request(method, path, headers={"Authorization": f"token {token}"}, **options)
+        named = github_calls.identified(self._identity())  # S0 counts the request under its credential
+        answer = self._client.request(
+            method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
+        )
+        self._measure(path, answer)
         if answer.status_code == 401:
             self._tokens.drop(request.repo, scope, token, org=request.org)
             token = self._token(request, scope)
-            answer = self._client.request(method, path, headers={"Authorization": f"token {token}"}, **options)
+            answer = self._client.request(
+                method, path, headers={"Authorization": f"token {token}"}, extensions=named, **options
+            )
+            self._measure(path, answer)
         return answer
+
+    def _identity(self) -> str | None:
+        return getattr(self._tokens, "meter_identity", None)
+
+    def _measure(self, path: str, answer: httpx.Response) -> None:
+        """The answer in the hub's meter (`hub_meter`, lane `write`, ADR-1914 section 2a): GitHub's rate headers, and a
+        held request when GitHub refused it for its rate limit; the request itself ADR-2032 S0 counts (`_call`)."""
+        resource = hub_meter.GRAPHQL if path == "/graphql" else hub_meter.CORE
+        identity, now = self._identity(), time.time()
+        hub_meter.measure(
+            identity, answer.status_code, answer.headers, lane=hub_meter.WRITE, resource=resource, now=now
+        )
 
     def _read(self, method: str, path: str, request: Pinned) -> httpx.Response:
         """A read: its answer, `WriterError` for a failed call or one other than `200` (a `404` too)."""
@@ -215,6 +249,8 @@ class AppWriter:
         if isinstance(errors, list) and any(
             isinstance(item, dict) and item.get("type") == RATE_LIMITED for item in errors
         ):
+            wait = hub_meter.wait_of(answer.headers, time.time())
+            hub_meter.METER.held(self._identity(), hub_meter.GRAPHQL, lane=hub_meter.WRITE, seconds=wait)
             raise WriterError("rate_limited")
         return found
 

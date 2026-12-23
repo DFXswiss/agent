@@ -1,0 +1,32 @@
+{
+  "columns": [
+    ["id", "text"],
+    ["scope", "text"],
+    ["kind", "text"],
+    ["org_id", "uuid"],
+    ["log_seq", "integer"],
+    ["created_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["registered_user", "uuid"],
+    ["registered_at", "timestamp with time zone"],
+    ["used_at", "timestamp with time zone"],
+    ["used_by", "uuid"],
+    ["revoked_at", "timestamp with time zone"],
+    ["package_ct", "bytea"],
+    ["pk_inv", "bytea"]
+  ],
+  "unique": [
+    "registered_user"
+  ],
+  "closed": [
+    ["scope", ["platform", "org"]],
+    ["kind", ["user", "device"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "migration 0007 (KOR-01, ADR-043)"
+    ]
+  }
+}

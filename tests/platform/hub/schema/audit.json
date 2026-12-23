@@ -1,0 +1,64 @@
+{
+  "columns": [
+    ["seq", "bigint"],
+    ["at", "timestamp with time zone"],
+    ["actor_id", "uuid"],
+    ["actor_kind", "text"],
+    ["action", "text"],
+    ["result", "text"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["device_id", "uuid"],
+    ["target_kind", "text"],
+    ["target_id", "text"],
+    ["detail", "jsonb"],
+    ["event_id", "uuid"],
+    ["prev_hash", "text"],
+    ["hash", "text"],
+    ["agent_id", "uuid"],
+    ["on_behalf_of", "uuid"]
+  ],
+  "unique": [
+    "hash"
+  ],
+  "indexes": [
+    "(on_behalf_of, seq DESC) WHERE (on_behalf_of IS NOT NULL)",
+    "(wg_id, seq DESC) WHERE (wg_id IS NOT NULL)",
+    "(org_id, at) WHERE (org_id IS NOT NULL)",
+    "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))",
+    "(agent_id, at) WHERE (agent_id IS NOT NULL)"
+  ],
+  "closed": [
+    ["actor_kind", ["user", "device", "session", "hub", "operator", "anonymous", "main_agent", "subagent"]],
+    ["result", ["ok", "denied", "rejected", "duplicate", "failed"]]
+  ],
+  "plaintext_allowed": [
+    "result"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "seq": 1,
+    "at": {"time": "now"},
+    "actor_kind": "hub",
+    "action": "auth.login",
+    "result": "ok",
+    "prev_hash": null,
+    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "notes": {
+    "columns": [
+      "2.9",
+      "KOR-24, migration 0010",
+      "KOR-52, migration 0037 (ADR-095)"
+    ],
+    "plaintext_allowed": [
+      "closed list ok/denied/rejected/duplicate/failed"
+    ],
+    "closed": [
+      "KOR-52"
+    ]
+  }
+}

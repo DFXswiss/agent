@@ -5,41 +5,21 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from agent_runner import vm_size
-from agent_runner.model.selection import load_catalog
 from agent_runner.operations import checks
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import DEFAULTS, WorkgroupSettings
-from agent_runner.sessions.records import LocalSession
 
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 OBJECTS: dict[str, Any] = json.loads((CONTRACTS / "ops" / "objects.json").read_text(encoding="utf-8"))["$defs"]
 INDEX: dict[str, Any] = json.loads((CONTRACTS / "ops" / "INDEX.json").read_text(encoding="utf-8"))
 REPO = "Example-Org/Example-Repo"
 SHA = "a" * 40
-SESSION = LocalSession(
-    id="01930005-0000-7000-8000-000000000001",
-    task_id="01930004-0000-7000-8000-000000000001",
-    org_id="01930001-0000-7000-8000-000000000001",
-    wg_id="01930002-0000-7000-8000-000000000001",
-    vm_id="vm-00000001",
-    parent_id=None,
-    depth=0,
-    state="working",
-    claude_session_id=None,
-    model_access="platform",
-    model_id="deepseek/deepseek-v4.1-flash-1017",
-    owner_id="01930003-0000-7000-8000-000000000001",
-    created_at=datetime(2026, 11, 21, 12, 0, tzinfo=UTC),
-    ready_at=None,
-    ended_at=None,
-)
 SETTINGS = WorkgroupSettings(
     repositories=frozenset({"example-org/example-repo"}),
     protected_branches=("main", "release/*"),
@@ -161,9 +141,7 @@ def request(op_type: str, params: dict[str, Any], **changes: Any) -> checks.Chec
     base = checks.CheckRequest(
         op_type=op_type,
         params=params,
-        session=SESSION,
         settings=SETTINGS,
-        catalog=load_catalog(None),
         connected=True,
         task_commits=frozenset({SHA}),
     )
@@ -219,7 +197,7 @@ def test_a_size_that_is_no_package_is_vm_size_invalid(
     base = {"kind": "unit", "command": "pytest"} if op_type == "test.run" else {}
     failed = refused(op_type, {**base, **change})
     assert (failed.code, failed.pointers) == ("vm_size_invalid", [f"/params/{pointer}"])
-    assert failed.message == f"{vm_size.SENTENCE} {reason}."
+    assert failed.message == f"{vm_size.WORK_SENTENCE} {reason}."
     assert checks.check(request(op_type, base)) == checks.effective(op_type, base, SETTINGS)
 
 
@@ -552,37 +530,25 @@ def test_a_rebase_lease_names_a_head_of_this_task_and_never_a_protected_branch()
     assert refused("github.rebase", with_("github.rebase", branch="main")).code == "branch_protected"
 
 
-def test_subagent_models_come_from_the_catalog_of_any_access_kind() -> None:
-    checks.check(request("subagent.request", with_("subagent.request", model_id=None)))
-    # a model of another access kind than the parent's: the child's start finds the access that serves it (HOT-31)
-    other = replace(SESSION, model_access="subscription")
-    checks.check(request("subagent.request", VALID["subagent.request"], session=other))
-    checks.check(request("subagent.request", with_("subagent.request", model_id="claude-opus-5-5")))
-    unknown = replace(SESSION, model_access=None)
-    assert refused("subagent.request", VALID["subagent.request"], session=unknown).code == "model_not_allowed"
-    params = with_("subagent.request", model_id="vendor/not-in-catalog")
-    failed = refused("subagent.request", params, session=other)
-    assert failed.code == "model_not_allowed"
-    assert failed.message == "The model is not in the model catalog of any model access."
+@pytest.mark.parametrize("profile", [None, "development", "read_only", "review"])
+@pytest.mark.parametrize("model", [None, "claude-opus-5-5", "deepseek/deepseek-v4-pro", "gpt-6.3-astra", "vendor/x"])
+def test_the_device_judges_no_subagent_model(profile: str | None, model: str | None) -> None:
+    """Rule E-76, ADR-1882 amendment of 2026-12-22: the hub alone decides whether a subagent's model may run (H4b,
+    tests/platform/hub/models/test_review_child_runner_path.py), so the formal check passes every well-formed
+    `model_id` unchanged - of the packaged catalog or not, under every profile; the check reads no session and no
+    catalog (`CheckRequest` has neither)."""
+    params = with_("subagent.request", model_id=model, profile=profile)
+    found = checks.check(request("subagent.request", params))
+    assert (found.get("model_id"), found.get("profile")) == (model, profile)
+    assert {"session", "catalog"}.isdisjoint(checks.CheckRequest.__dataclass_fields__)
 
 
-def test_a_reviewer_model_outside_the_catalog_passes_on_to_the_hub() -> None:
-    """ADR-1882 decision 4 (amendment of 2026-12-21): the Review 2 request of a first-program session names the
-    preferred model of the accepted second program, which the packaged catalog does not list. Under the profile
-    `review` the runner checks only its syntax and leaves the decision to the hub (H4b); every other profile, a request
-    without one and a session without a recorded access keep the catalog's refusal."""
-    reviewer = with_("subagent.request", model_id="gpt-6.3-astra", profile="review")
-    found = checks.check(request("subagent.request", reviewer))
-    assert (found["model_id"], found["profile"]) == ("gpt-6.3-astra", "review")
-    assert checks.REVIEW_PROFILE == "review"
-    for profile in (None, "development", "read_only"):
-        params = with_("subagent.request", model_id="gpt-6.3-astra", profile=profile)
-        assert refused("subagent.request", params).code == "model_not_allowed", profile
-    unknown = replace(SESSION, model_access=None)
-    assert refused("subagent.request", reviewer, session=unknown).code == "model_not_allowed"
-    # the syntax of the model ID is still the runner's
-    bad = with_("subagent.request", model_id="-not a model", profile="review")
-    assert refused("subagent.request", bad).code == "params_invalid"
+def test_the_syntax_of_a_subagent_model_is_still_checked() -> None:
+    """The form of a model ID (`contracts/common.json#/$defs/model_id`) stays a formal check: a malformed one is
+    `params_invalid` with its pointer, under every profile."""
+    for profile in (None, "review"):
+        failed = refused("subagent.request", with_("subagent.request", model_id="-not a model", profile=profile))
+        assert (failed.code, failed.pointers) == ("params_invalid", ["/params/model_id"])
 
 
 def test_effective_parameters_normalise_branches_and_take_the_draft_default() -> None:

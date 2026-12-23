@@ -51,6 +51,15 @@ def reading(test_file: Path) -> Callable[..., features.Switches]:
     return switches
 
 
+def without(*names: str) -> features.Switches:
+    """The switches of a test hub outside the three environments (`local`: every known feature on, as the test file
+    has them) with `names` off: for the suites of a mechanism that one of them changes, which test that switch in a
+    module of its own (for example `work_vm_one_core_all` and the starts above one core, ADR-2054)."""
+    unknown = sorted(set(names) - set(features.FEATURES))
+    assert not unknown, f"no such feature: {unknown}"
+    return features.Switches("local", frozenset(features.FEATURES) - frozenset(names))
+
+
 def all_off(_hub_url: str, _path: Path = features.PATH) -> features.Switches:
     """In place of `agent_hub.features.switches`: a hub with every feature off, whatever any file says."""
     return features.Switches("stg")

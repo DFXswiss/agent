@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["topic_id", "uuid"],
+    ["org_id", "uuid"],
+    ["workflow_id", "uuid"],
+    ["mapping", "jsonb"],
+    ["updated_by", "uuid"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

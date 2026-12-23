@@ -50,6 +50,9 @@
   the hub may re-run once reach the machine (`Facts.rerun`); off, the facts are read as before.
 - The light checks on push of ADR-1478 (`light_of`): while the switch `coordinator_light_on_push` is on, the light
   workflows of the repository and the head branch reach the machine (`Facts.light`, `Facts.branch`).
+- A head without change (ADR-1417 addendum of 2026-12-22): the reader's count of the files of the pull request's diff
+  against the merge base (`hub.core_pull.changed_files`) is 0 for exactly the current head (`changed_files_head`), so
+  the machine orders no job of it (`Facts.unchanged`).
 
 A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
 and the machine no longer runs.
@@ -57,8 +60,10 @@ and the machine no longer runs.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -77,6 +82,7 @@ from agent_hub.features import (
 from agent_hub.modes import store as modes
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 from . import basemerge, light, machine, texts
 
@@ -98,7 +104,7 @@ _PULLS = (
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure, p.head, p.base FROM hub.core_pull_task ct"
+    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
@@ -249,13 +255,14 @@ def candidates(connection: Connection, limit: int, after: UUID = FIRST) -> list[
 
 
 def facts(
-    connection: Connection, task_id: UUID, switches: Switches | None, now: datetime
+    connection: Connection, task_id: UUID, switches: Switches | None, now: datetime, org: UUID | None = None
 ) -> tuple[machine.Facts, UUID | None] | None:
-    """The facts of the task's pull request and the device of its newest main session (module docstring)."""
+    """The facts of the task's pull request and the device of its newest main session (module docstring); `org` the
+    task's organization, for whether the hub writes for it now (`Facts.hub_writes`, `writes.writes_for`)."""
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     if pull is None:
         return None
-    return _facts_of(connection, task_id, pull, switches, now)
+    return _facts_of(connection, task_id, pull, switches, now, org=org)
 
 
 def key_of(repo: str, number: int) -> str:
@@ -293,13 +300,18 @@ def _facts_of(
     now: datetime,
     *,
     own: bool = True,
+    org: UUID | None = None,
 ) -> tuple[machine.Facts, UUID | None]:
     """The facts of one pull request of the task (a row of `_PULLS`) and the device of its newest main session. Only
     the task's newest pull request (`own`) gets new carry-over judgements and scopes: their judges read and write the
     driver state's own head (`carry.TASK_PULL`), so another open pull request gets no carriable runs and no scopable
     Review 1 and never waits `CARRY_WAIT` for a judgement that does not come. The switches still name what its kept
     state holds (`carry_on`, `scope_on`): a review carried over or a scope written while it was the newest still counts
-    for its head (the addendum "Every open pull request")."""
+    for its head (the addendum "Every open pull request"). Only the newest one gets the hub's own writes too
+    (`Facts.hub_writes`, for the task's organization `org`): the writes job reads only the newest one's state
+    (`agent_hub.coordinator.writes`), so another open pull request keeps the session's steps."""
+    from . import writes  # noqa: PLC0415 - the writes module reads this one
+
     pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read, author = pull[:13]
     usable = read and hubfacts.fresh((head, *pull[13:22]), now)  # p.head and p.base follow (ADR-1478)
     built = cast(dict[str, Any] | None, pull[14])
@@ -357,7 +369,13 @@ def _facts_of(
         light=light_workflows,
         branch=str(pull[22]),
         base=str(pull[23]),
+        hub_writes=own and org is not None and writes.writes_for(org),
         review2_unread=unread,
+        # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
+        # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
+        # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before
+        unchanged=pull[24] == 0 and pull[25] == head,
+        change_read=pull[25] == head,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
     )
     return found, device
@@ -505,7 +523,7 @@ def step(
     stored: dict[str, Any] = dict(row[0] or {})
     kept = {key: value for key, value in (stored.pop(OTHERS, None) or {}).items() if isinstance(value, dict)}
     before = machine.State.of(stored)
-    read = facts(connection, task_id, switches, now)
+    read = facts(connection, task_id, switches, now, cast(UUID, row[2]))
     task = TaskRow(*row[1:])
     stored_keys = set(kept)
     swapped = (
@@ -537,11 +555,20 @@ def step(
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
             decisions.append(Decision(key, {"number": found.number}, was, decided))
     open_keys = {item.key for item in decisions}
-    # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept
+    # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
+    # while its delivered job's turn may still run it stays as it was and holds the task's next job (`_one_job`'s rule)
+    running = partial(_running, connection, now=now)
+    gone = {key: machine.State.of(value) for key, value in kept.items() if key not in open_keys}
+    # only a delivered job whose turn may still run holds: an undelivered one of a closed pull request is never handed
+    # (its `closed` ends it), and a kept state of the task's newest pull request beside its own holds nothing
+    newest = key_of(read[0].repo, read[0].number) if read is not None else None
+    busy = {key for key, state in gone.items() if key != newest and _delivered(state) and running(state)}
+    decisions = _one_job(decisions, set(kept), running, busy)
     ended = [
-        _closed(connection, task_id, key, value, switches=switches, now=now)
-        for key, value in kept.items()
-        if key not in open_keys
+        Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
+        if key in busy
+        else _closed(connection, task_id, key, kept[key], switches=switches, now=now)
+        for key, state in gone.items()
     ]
     decisions = _one_wake(connection, task, decisions, now, wakes)
     after = decisions[0].after
@@ -564,6 +591,91 @@ def step(
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
     return Stepped(after.step, read[1] if read is not None and told else None)
+
+
+_ENTERED = (
+    "SELECT s.state, (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id"
+    " AND t.state = 'working') FROM hub.session s WHERE s.id = %s"
+)
+"""The session's state (its row, by its key) and when the hub received its newest `working` transition, read through
+the partial index `session_transition_working` `(session_id, received_at) WHERE state = 'working'` (`_running`)."""
+
+
+def _delivered(state: machine.State) -> bool:
+    """The state's job was reported delivered (`step`: only such a job of a closed pull request holds)."""
+    return state.order is not None and state.order.delivered_at is not None
+
+
+def _keeps(before: machine.State, after: machine.State) -> bool:
+    """The decision keeps the state's job: the same job (`Order.id`), its fields perhaps changed (a label the hub
+    writes, `overdue`); not a dropped job (`order` None) or a new one (`_one_job`)."""
+    return before.order is not None and after.order is not None and after.order.id == before.order.id
+
+
+def _running(connection: Connection, state: machine.State, *, now: datetime) -> bool:
+    """The state holds a job whose turn may still run (`_one_job`): a job the device has not reported delivered (nor its
+    result counted as delivered), or one delivered to a session within `DELIVERY_BOUND` before `now` while the hub has
+    received no `working` transition of that session after the delivery - the turn of the delivered prompt has not
+    begun. The device reports the delivery as soon as the guest registered the prompt, and the session's transitions
+    reach the hub later through the outbox: a session that still reads `idle` holds, and so does a `suspended` one the
+    device resumed for the prompt, whose `resuming` and `idle` come before its `working` (Reviews 1 of #2055). The hold
+    ends at the latest after `DELIVERY_BOUND`, also when no `working` comes (a report the hub wrote after the turn's
+    transitions, a prompt that started no turn); a session that ended (`stopped`, `failed`: ADR-1517's
+    `openpulls.store.ENDED`) starts no turn any more, so its job holds nothing. Times compare at the driver state's
+    milliseconds (`in_ms`)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
+    order = state.order
+    if order is None:
+        return False
+    if order.delivered_at is None:
+        return True
+    if order.session_id is None or order.delivered_at <= now - DELIVERY_BOUND:
+        return False
+    # the session of a delivered job is a row of the hub, which deletes none (E-66)
+    session, began = cast(tuple[str, Any], connection.execute(_ENTERED, (order.session_id,)).fetchone())
+    if session in openpulls.ENDED:
+        return False
+    return began is None or order.delivered_at >= in_ms(cast(datetime, began))
+
+
+def _one_job(
+    decisions: list[Decision], kept: set[str], running: Callable[[machine.State], bool], busy: set[str]
+) -> list[Decision]:
+    """At most one job of the task whose turn may still run at a time (ADR-1417 section 3, one bounded job at a time;
+    Review 2 of #1958): the decisions in their order - the task's newest pull request first - keep a new job only while
+    no other pull request of the task holds such a job (`running`: undelivered, or delivered without a `working`
+    transition of its session received since), its own from before or a new one of this pass; a decision whose new job
+    would be a second one is not taken, its pull request's state stays as it was (one seen for the first time stays
+    unkept), and the next pass decides it again - once the hub received the session's `working` after the delivery,
+    and the turn has ended (`machine.decide` decides nothing while it runs).
+    One rule keeps a delivered job whose turn may still run (`_delivered` and `running`): a decision that does not keep
+    that job (`_keeps`) is not taken, its state stays as it was and holds, whatever `machine.decide` did with the job -
+    dropped by `closed` (closed or merged), by a new head or by facts it cannot read (the start), or replaced by a new
+    job of its own pull request (a result, an invalid record, a red light check, a write given back, a wait that ran
+    out). A kept pull request that is no longer open (closed, merged, or its link gone) is under the same rule (`busy`,
+    decided by `step` before `_closed`). So a closing job delivered just before the merge is not cut short, a second
+    prompt never reaches the session while the first job's turn runs, and no job waits behind another one long enough
+    to count as undelivered (`machine._unconfirmed`)."""
+    started = [running(item.before) for item in decisions]  # one read per delivered job (`_ENTERED`)
+    held = {item.key for item, run in zip(decisions, started, strict=True) if run} | busy
+    found: list[Decision] = []
+    for item, run in zip(decisions, started, strict=True):
+        if run and _delivered(item.before) and not _keeps(item.before, item.after):
+            # the decision drops or replaces a delivered job whose turn may still run - whatever `machine.decide`
+            # decided (`_keeps`): it waits, the state stays as it was and holds (Reviews 1 of #2055 at 7dd5b13, 4d57f92)
+            found.append(replace(item, after=item.before))
+            continue
+        if _new(item.before.order, item.after.order) and held - {item.key}:
+            if item.key is None or item.key in kept:
+                found.append(replace(item, after=item.before))
+            continue
+        if running(item.after):
+            held.add(item.key)
+        else:
+            held.discard(item.key)
+        found.append(item)
+    return found
 
 
 @dataclass(frozen=True)
@@ -603,7 +715,8 @@ def _closed(
     connection: Connection, task_id: UUID, key: str, value: dict[str, Any], *, switches: Switches | None, now: datetime
 ) -> Decision | None:
     """The decision of a kept pull request `key` (`key_of`) that is no pull request of the pass's others (`step`):
-    merged or closed, it is decided once with its own facts - the machine's `closed`, its rows naming its number - and
+    merged or closed, it is decided once with its own facts - the machine's `closed`, its rows naming its number, once
+    no job of it may still run (`step` keeps it as it was meanwhile) - and
     its state stays kept, so its carried runs count for its merged head (`carry.covered`); a kept `closed` one is not
     read again. One the hub no longer keeps as the task's (its link or its repository gone) is no pull request of the
     task any more, and one still open is the task's newest (a kept state of it beside the newest one's own): both drop
@@ -627,7 +740,8 @@ def first_seen(state: machine.State, found: machine.Facts) -> machine.State | No
     reviews of the head clean and its checks green (a closing job) may follow a closing step that ran before, by the
     hub or by hand (DFXswiss/agent#1899, comment 7921718825): it becomes `done` with `State.closed_head`, no closing
     job for that head. Every other first decision is kept as decided: a review or a check still missing means the
-    closing step cannot have run for the head, so its closing job comes as always."""
+    closing step cannot have run for the head, so its closing job comes as always - unless its new job would wait
+    behind another job of the task, then it is not kept (`_one_job`)."""
     if not found.turn_ended:
         return None
     order = state.order

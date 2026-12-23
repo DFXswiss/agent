@@ -11,7 +11,8 @@
   nothing and writes nothing. A running request whose lease ran out returns to `queued` with one more attempt.
 - **Revalidated right before the write** (`revalidate`, in this order): a requested cancellation ends it `cancelled`; a
   freeze puts it back to `queued` without an attempt; else it ends `refused` with `rights_lost`, `grant_revoked`,
-  `order_ended`, `switch_off`, `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
+  `order_ended`, `switch_off`, `opt_out` (a request of auto-merge's paths whose pull request has a link set `off`,
+  `requests.PULL_OFF`), `pull_unknown`, `not_open`, `base_mismatch`, `stale_head`, `assessment_unavailable`,
   `policy_changed`, or `assessment_failed` when the decision engine does not pass exactly this head with the pinned
   policy version - with the reason of the workgroup's own criteria instead when they refuse exactly the head
   (`branch_protected`, `checks_not_green`, `approvals_missing`; `policy.HEAD_CRITERIA`, ADR-1316 D-7). The checks run
@@ -23,6 +24,14 @@
   else `release_unapproved`; not expired, else `release_expired`; its head, base and merge tree still the hub's facts
   and no closure, merge or other head the reader recorded since the request was created, also when reverted since
   (`agent_hub.release.facts.moved_since`), else `release_stale` - never written.
+- **Facts pending** (incident of 2026-12-22): an assessment that cannot judge the head because the hub has no fresh
+  facts of it yet (`policy.FACTS_PENDING`) refuses nothing - no fact of the head failed. The request goes back to
+  `queued` without an attempt, with the reason `facts_pending`, and is looked at in the executor's passes, at least
+  `FACTS_RECHECK_SECONDS` apart (`_wait_for_facts`), without holding back a younger request of its base (`_claim`,
+  `PENDING_PER_BASE`): it is claimed and assessed again once the kept facts of its head are fresh (`hubfacts.fresh`),
+  or at once when its head, base, state or authority changed, so `revalidate` ends it (`_still_pending`); the reader
+  builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`). Only a request
+  older than `FACTS_WAIT_SECONDS` ends `assessment_failed` with the blocker `facts_pending`.
 - **One write**: the writer gets the pinned head as GitHub's expected head SHA, so GitHub itself refuses a moved head.
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
@@ -79,6 +88,17 @@ C = requests.COLUMNS
 ID, ORG, WG, REPO, NUMBER, BASE, HEAD = 0, 1, 2, 3, 4, 5, 6
 ACTOR, ORIGIN, GRANT, ORDER, VERSION, STATE, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 14, 16, 17, 18, 23
 ENQUEUED_AT = 24
+REASON, CREATED = 15, 20
+FACTS_RECHECK_SECONDS = 5
+"""The least time before a request that waits for the hub's facts of its head (`policy.FACTS_PENDING`) is looked at
+again; it is looked at in the executor's next pass after that (`merging.jobs.INTERVAL_SECONDS`, 10 seconds). The reader
+builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`)."""
+PENDING_PER_BASE = 5
+"""The requests of one base waiting for facts that a pass looks at before it claims the next one of the base
+(`_claim`): a waiting request never holds back a younger one of its base."""
+FACTS_WAIT_SECONDS = 1800
+"""How long a request waits for the hub's facts of its head at most, from its creation; then it ends
+`assessment_failed` with the blocker `facts_pending` (`_facts_pending`)."""
 ENQUEUED = "enqueued"
 """The reason of a request the writer put into its base's merge queue (ADR-1471, `enqueued_at`): it waits `queued`
 without an attempt (module docstring, "In the merge queue")."""
@@ -200,16 +220,27 @@ def _requeue(connection: Connection, row: tuple[Any, ...], reason: str, now: dat
     requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
 
 
+def _opted_out(connection: Connection, row: tuple[Any, ...]) -> bool:
+    """Whether any link of the request's pull request is set `off` (`requests.PULL_OFF`)."""
+    found = connection.execute(
+        f"SELECT {requests.PULL_OFF}", {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER]}
+    ).fetchone()
+    return bool(found and found[0])
+
+
 def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
     """Why the request's authority is gone, None while it holds: for a person `wg:write` (which needs an active
-    membership of the organization) and the pinned grant; for the hub's own paths the workgroup's auto-merge switch and,
-    for a merge order, that the order is still open."""
+    membership of the organization) and the pinned grant; for the hub's own paths the workgroup's auto-merge switch,
+    for a merge order that the order is still open, and for auto-merge's paths that no link of the pull request is set
+    `off` (`requests.PULL_OFF`, checked again right before the write: an opt-out holds for the pull request)."""
     wg, actor, grant, order = row[WG], row[ACTOR], row[GRANT], row[ORDER]
     if actor is None:
         if connection.execute(_SWITCH_OFF, (wg,)).fetchone() is not None:
             return "switch_off"
         if order is not None and connection.execute(_ORDER_OPEN, (order, wg)).fetchone() is None:
             return "order_ended"
+        if row[ORIGIN] in requests.AUTOMATIC and _opted_out(connection, row):
+            return "opt_out"
         return None
     if not rights.can(connection, actor, rights.WG_WRITE, wg_id=wg):
         return "rights_lost"
@@ -292,15 +323,63 @@ def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[
         if not _lock_base(connection, org, repo, base):
             return None
         params = {"org": org, "repo": repo, "base": base, "recheck": now - timedelta(seconds=RECHECK_SECONDS)}
-        row = connection.execute(_OLDEST, params).fetchone()  # of a frozen organization only an enqueued one (`_DUE`)
-        if row is None:
-            return None
-        if row[ENQUEUED_AT] is not None:
-            looked = connection.execute(
-                f"UPDATE hub.merge_request SET looked_at = %s WHERE id = %s RETURNING {C}", (now, row[ID])
-            ).fetchone()
-            return cast(tuple[Any, ...], looked)
-        return _running(connection, row, now)
+        for _ in range(PENDING_PER_BASE + 1):
+            row = connection.execute(_OLDEST, params).fetchone()  # of a frozen organization only an enqueued one
+            if row is None:
+                return None
+            if row[ENQUEUED_AT] is not None:
+                looked = connection.execute(
+                    f"UPDATE hub.merge_request SET looked_at = %s WHERE id = %s RETURNING {C}", (now, row[ID])
+                ).fetchone()
+                return cast(tuple[Any, ...], looked)
+            if not _still_pending(connection, row, now):
+                return _running(connection, row, now)
+            # no fresh facts of its head yet: only `looked_at` moves (a bump column - no version, no audit), so it is no
+            # longer due and the next request of the base is taken in the same pass (Review 2 of #2043: a waiting
+            # request held back every younger one of its base)
+            connection.execute(
+                "UPDATE hub.merge_request SET looked_at = %s WHERE id = %s",
+                (now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS), row[ID]),
+            )
+        return None
+
+
+_WAITING = (
+    "SELECT p.state = 'open' AND p.head_sha = %(head)s AND p.base = %(base)s,"
+    " p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
+    " r.read_failure"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND p.number = %(number)s"
+)
+"""Whether the reader's row still holds the request's pinned state (open, its head, its base), and the columns
+`hubfacts.fresh` judges the kept facts by - the assessor's own test (the unique name of `hub.core_repo`, the unique key
+of `hub.core_pull` and the primary key of `hub.core_pull_facts`)."""
+
+
+def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
+    """The request waits for the hub's facts of its head (`policy.FACTS_PENDING`), its wait has not run out
+    (`FACTS_WAIT_SECONDS`), its authority holds, the reader's row still holds its pinned state, and the kept facts are
+    not yet fresh as the assessor judges them (`hubfacts.fresh`, whatever time the build began - Review 2 of #2043: a
+    build begun before the request went back is kept with that earlier time): it is not claimed again, so a wait of many
+    passes writes one `claimed` and one `requeued` row. Anything else claims it at once, so it is assessed on the fresh
+    facts, or `revalidate` ends a request whose head moved, whose pull request ended or whose authority went (Review 1
+    of #2043: it would hold the pull request's one live request)."""
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the merging area
+
+    if row[REASON] != policy.FACTS_PENDING or row[CANCEL]:
+        return False
+    if cast(datetime, row[CREATED]) <= now - timedelta(seconds=FACTS_WAIT_SECONDS):
+        return False
+    if _authority(connection, row, now) is not None:
+        return False
+    found = connection.execute(
+        _WAITING,
+        {"head": row[HEAD], "base": row[BASE], "org": row[ORG], "repo": row[REPO], "number": row[NUMBER]},
+    ).fetchone()
+    if found is None or found[0] is not True:
+        return False
+    return not hubfacts.fresh(tuple(found[1:11]), now)
 
 
 def _take(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) -> tuple[Any, ...] | None:
@@ -364,6 +443,30 @@ def _failed(assessment: Assessment) -> str:
     return first if first in policy.HEAD_CRITERIA else "assessment_failed"
 
 
+def _facts_pending(assessment: Assessment, row: tuple[Any, ...], now: datetime) -> bool:
+    """The assessment could not judge the head for want of the hub's fresh facts (`policy.FACTS_PENDING`) and the
+    request is younger than `FACTS_WAIT_SECONDS`: it waits for them. An older one ends `assessment_failed` with the
+    blocker `facts_pending`, so a reader that never builds them leaves no request queued for ever."""
+    if assessment.passes or assessment.reasons != (policy.FACTS_PENDING,):
+        return False
+    return cast(datetime, row[CREATED]) > now - timedelta(seconds=FACTS_WAIT_SECONDS)
+
+
+def _wait_for_facts(connection: Connection, row: tuple[Any, ...], now: datetime) -> None:
+    """Back to `queued` without an attempt, due again after `FACTS_RECHECK_SECONDS` (`looked_at` set that far before
+    the recheck of `_DUE`); audited `requeued` only when the request was not waiting for facts already. Until a build
+    of its head is kept it is only looked at, not claimed (`_still_pending`)."""
+    looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS)
+    done = _update(
+        connection,
+        row,
+        "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s",
+        (policy.FACTS_PENDING, now, looked),
+    )
+    if done is not None and row[REASON] != policy.FACTS_PENDING:
+        requests.audit(connection, done, "requeued", now=now, actor=None)
+
+
 def _cleared(
     pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, assessment: Assessment | None
 ) -> str | None:
@@ -378,6 +481,9 @@ def _cleared(
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
         reason = revalidate(connection, fresh, now, assessor)
         reasons: tuple[str, ...] = ()
+        if reason is None and assessment is not None and _facts_pending(assessment, fresh, now):
+            _wait_for_facts(connection, fresh, now)
+            return policy.FACTS_PENDING
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
             reason = _failed(assessment)
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)

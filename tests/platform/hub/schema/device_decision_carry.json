@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["device_id", "uuid"],
+    ["value", "boolean"],
+    ["requested_at", "timestamp with time zone"],
+    ["decided_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the carries of a former operator root the devices asked for (ADR-820, migration 20261221211500_device_decision)"
+    ],
+    "writer": [
+      "closed once, never deleted (ADR-820, migration 20261221211500_device_decision)"
+    ]
+  }
+}

@@ -19,13 +19,13 @@ release. So the hub raises `MINIMUM` only when a device that ignores a new order
 (ADR-1932). The incident that set the rule: ADR-1882 raised the
 minimum to 7 for `review2_models` (a business rule the runner's GitHub gates read); the hub was released on 2026-12-21
 before the runners, and from then on no new session of the DFX organization started (`device_outdated`). The minimum
-went back to 6: while it is below 7, the hub's decision of every base is the base's `review2_model`, also when the
-release's acceptance artifact accepts the preferred program (`agent_hub.automerge.rules.policy.gates_take_decision`),
-and a runner of version 6 takes that model itself, so its gates decide the same (the same test pins this until the
-gates leave the runner). Since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` on a runner
-of this release judges no reviews, no Review 2 model and no light checks (the device's auto-merge attempt still does
-until #1938, WP-29a, and the Ready rule until #1939, WP-29b), and the same test also fails when a runner module reads
-the Review 2 model outside its shrinking allow-list.
+went back to 6 and stays there: the preferred model takes effect once the gates are central, not through `MINIMUM` -
+once `agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` rises to 7, the hub gives a runner of version 6, which takes
+the base's own `review2_model`, no Ready and no merge to judge (`policy.gates_take_decision`, ADR-1932 amendment of
+2026-12-22). Since WP-29c (ADR-1932, amendment of 2026-12-21) the pre-check of `github.merge` on a runner of this
+release judges no reviews, no Review 2 model and no light checks, and since WP-29a (#1938) the device makes no
+auto-merge attempt; only the Ready rule still judges them, until #1939 (WP-29b). The same test also fails when a runner
+module reads the Review 2 model outside its shrinking allow-list.
 
 **What the device reports.** The runner names its version in the header `Agent-Runner-Version` of the signed upgrade
 request of `GET /v1/device/ws`, next to `Agent-Features` (a header: an older hub ignores it). The hub stores it on
@@ -46,13 +46,31 @@ on the old device; it is placed as soon as a device meets the minimum. The devic
 
 **Release order.** A release that raises the version releases its runners first and then its hub: an older hub
 ignores the header (`docs/platform/runbooks/platform-release.md` section 1.2).
+
+**One file per raise** (ADR-1299, amendment of 2026-12-22). The released raises 2 to 11 are frozen in `RAISES` with
+their numbers. Every later raise is one file of its own in `runner_raises/` of this package and, byte for byte, of
+`agent_runner` (the hub imports nothing of the runner, `tests/platform/test_import_boundaries.py`, so each package
+reads its own copy, as with `vm_packages.json`): named by its decision record or pull request (`ADR-<n>.json` or
+`PR-<n>.json`) and holding only its kind and reason, no number. The version of a release is the frozen version plus
+the number of these files (`RELEASE_VERSION`, counted once at import): version N is the first N raises in merge order,
+and since a raise is only ever added, a released number never changes its meaning, and two pull requests that each
+add a file merge without a conflict and count the same in either order. A file is never removed or renamed (a revert
+keeps it). `MINIMUM` stays a frozen number and points into `RAISES`: a raise of the kind `vm` that the minimum must
+follow is merged as a file first; the pull request that raises `MINIMUM` then freezes it - moves it, and every file
+merged before it, into `RAISES` under its number in merge order, taken from the history of develop, with the same
+kind and reason - and deletes those files in the same change, so the count stays the same. The guard
+`scripts/runner_raises.py` checks both on every pull request and release head of the light check
+(`scripts/light_consistency.py platform`) against the merge base and develop's first-parent history.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -92,33 +110,87 @@ RAISES: dict[int, Raise] = {
         RULE,
         "a runner of version 7 ignores the turn rules of task_modes and reads a core pull request from GitHub",
     ),
-    13: Raise("ADR-820", VM, "a runner of version 12 ignores decisions and runs its VMs with the settings of its own"),
+    9: Raise(
+        "ADR-1892",
+        RULE,
+        "a runner of version 8 drops an organization admin's click, consents and screen of the organization's login",
+    ),
+    10: Raise(
+        "ADR-1316",
+        RULE,
+        "a runner of version 9 ignores pull, unbound and core_repos of GET /v1/device/pr-watch and reads a core pull"
+        " request's state from GitHub",
+    ),
+    11: Raise(
+        "ADR-2054",
+        RULE,
+        "a runner of version 10 caps the scope run by the hub's list; its texts still offer larger work VMs",
+    ),
 }
-"""The reason of every runner version above 1 (module docstring). Versions 2 to 5 were raised before the rule; they are
-history, which the minimum of 6 covers anyway. A new runner version adds its entry here; the test of the rule refuses a
-`MINIMUM` whose entry is not `VM`."""
-RESERVED: dict[int, str] = {
-    9: "#1970 (P9b, the moved-target check on the hub)",
-    10: "#1968 (P3, the watch's state from the hub's reader)",
-    11: "#1965 (P9a, the branch keeper leaves the runner)",
-    12: "#1939 (WP-29b, Ready decided and written by the hub)",
-}
-"""Runner versions below `agent_runner.sync.ws.RUNNER_VERSION` that an open pull request holds (the orchestrator
-fixed the numbers of the open raises on 2026-12-22: #1970 takes 9, #1968 10, #1965 11, #1939 12 and #1966 13,
-whichever merges first keeps its number): such a version has no entry in `RAISES` yet, and the pull request that
-holds it moves it from here into `RAISES` with its reason. No version is in both, and every version from 2 to the
-runner version is in one of them."""
+"""The frozen raises: the reason of every released runner version above 1 under its number (module docstring, "One file
+per raise"). Versions 2 to 5 were raised before the rule; they are history, which the minimum of 6 covers anyway. A
+new raise is a file of `RAISES_DIR`, never an entry here; only the pull request that raises `MINIMUM` adds entries, the
+raise files it freezes; the test of the rule refuses a `MINIMUM` whose entry is not `VM`."""
+FROZEN_VERSION = max(RAISES)
+"""The runner version the frozen raises reach; the raise files count on from it."""
+RAISES_DIR = "runner_raises"
+"""The directory of the raise files in the package data of `agent_hub` (and, a byte copy, of `agent_runner`)."""
+RAISE_NAME = re.compile(r"^(?:ADR|PR)-[1-9][0-9]{0,5}\.json$")
+"""The name of a raise file: its decision record or its pull request."""
+RAISE_KEYS = frozenset({"kind", "reason"})
+"""The keys of a raise file: its kind (`VM` or `RULE`) and its reason, no number."""
+
+
+def raise_files(directory: Path | None = None) -> list[str]:
+    """The names of the raise files in `directory` (default: `RAISES_DIR` of this package), sorted; none while the
+    directory is missing (a release without a raise file ships none)."""
+    found = Path(str(resources.files("agent_hub").joinpath(RAISES_DIR))) if directory is None else directory
+    if not found.is_dir():
+        return []
+    return sorted(entry.name for entry in found.iterdir() if entry.name.endswith(".json"))
+
+
+def read_raise(path: Path) -> Raise:
+    """The raise of one file: its name (without `.json`) as the decision record, its kind and reason; `ValueError` for
+    a name, key, kind or reason out of form."""
+    if RAISE_NAME.fullmatch(path.name) is None:
+        raise ValueError(f"{path.name}: not ADR-<n>.json or PR-<n>.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or set(data) != RAISE_KEYS:
+        raise ValueError(f"{path.name}: the keys must be exactly kind and reason")
+    kind, reason = data["kind"], data["reason"]
+    if kind not in (VM, RULE):
+        raise ValueError(f"{path.name}: kind {kind!r} is not vm or rule")
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 400:
+        raise ValueError(f"{path.name}: the reason must be one sentence of 1 to 400 characters")
+    return Raise(path.name.removesuffix(".json"), kind, reason)
+
+
+def version_of(files: list[str]) -> int:
+    """The runner version of a release whose raise files are `files`: the frozen version plus one per file, whatever
+    their order (module docstring, "One file per raise")."""
+    return FROZEN_VERSION + len(files)
+
+
+RELEASE_VERSION = version_of(raise_files())
+"""The runner version of this release as the hub's package counts it, equal to `agent_runner.sync.ws.RUNNER_VERSION`
+of the same release (a test); counted once at import, so no request reads a file."""
 MINIMUM = 6
 """The runner version this hub release expects (module docstring): at most `agent_runner.sync.ws.RUNNER_VERSION` of the
-same release, and only ever raised for a reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5
+same release, a number of the frozen `RAISES` (never a raise file, which has no number yet), and only ever raised for a
+reason of the kind `VM` (`RAISES`). 6 since ADR-1836: a runner of version 5
 ignores `work_max_cpus` of the device state and would start an ordinary work VM above the cap. ADR-1882 had raised it
 to 7 for `review2_models`, a business rule; withdrawn on 2026-12-21 (module docstring)."""
-DECISIONS_VERSION = 13
-"""The first runner version that takes the hub's `decisions` (`RAISES[13]`, ADR-820 WP-00). While `MINIMUM` is below it,
-the hub refuses a decision of one device whose runner is older and a platform or kind default other than the former
-runner default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former
-runner defaults (`tests/platform/hub/device/test_runner_minimum_vm_only.py`); a later release raises `MINIMUM` to it
-once every device runs it."""
+DECISIONS_VERSION = 18
+"""The first runner version that takes the hub's `decisions`: the number of the raise `runner_raises/ADR-820.json`
+(ADR-820 WP-00, kind `vm`) in merge order - the frozen 11, then develop's raise files ADR-2020, ADR-1914, PR-2143,
+ADR-1776, PR-1979 and ADR-1939 as 12 to 17, then this one (module docstring, "One file per raise"); a raise file that
+reaches develop before it moves it on by one, and the merge of develop that brings that file raises this number with
+it (`tests/platform/hub/device/test_runner_minimum_vm_only.py`). While `MINIMUM` is below it, the hub refuses a
+decision of one device whose runner is older and a platform or kind default other than the former runner default
+(`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former runner defaults
+(the same test); the pull request that raises `MINIMUM` to it freezes the raise files up to it into `RAISES` once
+every device runs it."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"

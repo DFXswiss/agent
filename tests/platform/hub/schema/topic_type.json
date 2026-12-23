@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["topic_id", "uuid"],
+    ["org_id", "uuid"],
+    ["issue_type", "text"],
+    ["type_id", "uuid"],
+    ["position", "integer"],
+    ["hidden_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

@@ -407,9 +407,11 @@
 - names: `agent_runner.vm.lifecycle:VmManager._lost`, `agent_runner.vm.lifecycle:VmManager.rebuild_pass`, `agent_runner.vm.lifecycle:InstanceLost`
 - kind: fallback, schedule, local-state
 - decides: that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory.
+  Since the ADR-093 addendum of 2026-12-22 no VM is made either when no session of the lost VM waits to continue (`vm.rebuild_unneeded`).
 - inputs: Lima's answer, in-memory `_rebuild`.
 - hub knows today: the outcome (`deleted`, a new VM).
-- two devices differ: after a restart the rebuild is forgotten; a VM is made although nobody needs it.
+- two devices differ: after a restart the rebuild is forgotten.
+  Until the ADR-093 addendum of 2026-12-22 a VM was also made when nobody needed it.
 - verdict: moves
 - why: the device reports the loss; the hub decides whether a successor is wanted.
 - adr538: none
@@ -487,6 +489,7 @@
   `agent_runner.vm.golden_switch:GoldenSwitch._replace`, `agent_runner.vm.golden_switch:GoldenSwitch.replace`, `agent_runner.vm.golden_switch:SESSION_HOLDS`, `agent_runner.vm.golden_switch:REFRESHABLE`, `agent_runner.vm.golden_switch:STAYING`, `agent_runner.vm.golden_switch:RESTING_PARENT`, `agent_runner.vm.lifecycle:VmManager.replacement`, `agent_runner.vm.lifecycle:VmManager._movable`
 - kind: schedule, choose, admit, policy-check
 - decides: which outdated VM moves when; that idle main sessions are paused for it, that resting subagents are ended, that a stopped VM is started for fresh checkpoints, and the order (requested VMs first, then by ID).
+  Since the ADR-093 addendum of 2026-12-22 also that a VM without paused sessions gets no successor and that the successor is left stopped.
 - inputs: local session states, the retire hooks' checkpoint judgement, the hub's `vm_switch` request list.
 - hub knows today: it sends requests and receives the status with holds (`agent_hub/vmswitch/service.py`, `agent_hub/vmswitch/device_state.py`); the rules and the unrequested switches are the device's.
 - two devices differ: sessions are paused and subagents ended at different moments; a hub that shows "waiting" cannot say why another device already switched.
