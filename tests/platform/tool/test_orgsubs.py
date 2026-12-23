@@ -468,6 +468,42 @@ def _rotate(account: Account) -> Json:
     return orgsubs.org_rotate(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("records", [None, ["sealed", 7, None, ["x"]]], ids=["not_a_list", "no_object"])
+def test_sealed_records_out_of_form_name_each_row_as_gone(
+    account: Account, monkeypatch: pytest.MonkeyPatch, records: Any
+) -> None:
+    """Review 1 of #2354: `records` of the answer that is no list, or whose elements are no objects, gives no sealed
+    record; every row of the organization is then named as one removed since the list was read, never opened."""
+    _with_key(account)
+    rid = account.own("seat@example.com")
+    account.hub.owners[rid] = account.org
+    answered = account.hub.call
+
+    def call(method: str, path: str, body: Any = None) -> Json:
+        answer = answered(method, path, body)
+        if path.endswith("?records=sealed"):
+            answer["records"] = records
+        return answer
+
+    monkeypatch.setattr(account.hub, "call", call)
+    listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    assert listed == {
+        "org_id": account.org,
+        "subscriptions": [
+            {
+                "id": rid,
+                "version": 1,
+                "state": None,
+                "need": None,
+                "unverifiable": "not_found",
+                **subaddresses.missing("gone", rid),
+            }
+        ],
+        "program_subscriptions": [],
+        "rotation_due": False,
+    }
+
+
 def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_second_program(account: Account) -> None:
     """`subscriptions org` shows the organization's record of the second program by kind, ID and version, opened and
     titled by the address its token names, never its secret; `subscriptions org-rotate` seals it again with the next
