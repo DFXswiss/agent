@@ -257,6 +257,24 @@ The answer carries the task's number, state, `last_activity_at` and `living` (AD
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other repository the link stays sealed as before.
 Amended 2026-12-22 by decision D-2 of ADR-1316: for a named link of another repository the installation reaches, `hub.pr_link_pull` keeps the repository, the number and the hub's own read of it (`open`, `merged`, `closed`), so the hub sees which link names which pull request there too; the tag and the sealed body stay sealed, and the hub keeps no title, branch, head or path of such a pull request.
 
+**The stored responsible task** (amendment of 2026-12-22, pull request #2094, ADR-1191 V47): the owner's rule that longer work leaves the request path ("Every hub call within 100 ms").
+
+- Every pull request keeps its responsible task in `hub.core_pull.responsible_task` (migration `20261222190503_core_pull_responsible_task`): the task of the rules above, null where none applies.
+- The filter by responsible person of the Pull Requests page reads it by the partial index `core_pull_open_responsible` for the person's tasks: the counts, the list of one repository and the list of every open pull request (ADR-1516 sections 6, 10 and 11).
+- Before, each such request ran the rule over every open pull request of the overview setting, or over the person's, and took up to 154 ms on one core beside a backlog of the read log.
+- The database keeps the column in the transaction of every write of its inputs, as it keeps `claimed`: a pull request written or its title changed, a link written, a task closed or opened again, a task created whose prefix a title names, and a repository's `coordinated` changed.
+- So a read sees the rule's task at its own snapshot, never an older value: there is no staleness bound and no fallback to the rule.
+- The links are append-only, and the hub deletes no task and moves none to another organization, so nothing else changes the inputs.
+- The writes keep the lock order of `20261214231556_core_pull_claimed`, with a link of role `created` now taking its task's lock shared, as a working link does.
+- A new lock of an organization and a task prefix comes between the task and the repositories: the audit lock, the task, the prefix, the repositories, the rows.
+- A task's insert takes the prefix's lock exclusive before it looks for pull requests of its prefix; a writer of a title with a prefix takes it shared before the repository's lock (`tasks.lock_claims` with the title), so a title and a new task of its prefix never miss each other.
+- The prefix's lock is one of 256 in all (`hub.core_pull_title_lock`, the hash of the organization and the prefix together modulo 256), which the triggers and `tasks.lock_claims` take alike: a transaction that writes many tasks or titles holds at most 256 of them, whatever the number of organizations, never one per task, and two prefixes of one bucket only wait for each other.
+- A backup restore, alone on the database, takes no prefix lock, as it takes no task lock.
+- The sync of the list takes the locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`sync.write_list`), as a close takes them, so the two never wait for each other.
+- The column is derived, so a change of it alone keeps no version (a bump column of `hub.keep_row()`, E-66); the migration fills it for every existing pull request.
+- For the same reason a change of it alone moves no `changed_at` (ADR-1316 P5, `hub.core_pull_changed()`), the back-fill included; a changed title still does.
+- `agent_hub.pulls.tasks.responsible` and the read routes of section 7 still apply the rule itself: they also answer how the task was found (`via`, `role`, `at`), and `test_pull_overview.py` compares the stored task with that answer after every kind of change.
+
 ### 7. The read: one indexed query, below 100 ms
 
 - `GET /v1/orgs/{org}/pulls/summary`: per core repository and in total the counts `open`, `draft`, `conflict`, `red`, `merge_ready`, `superseded`, `release`, `open_issues`, the CI of the listed branches, `read_at`, `read_error` and the reader's state.

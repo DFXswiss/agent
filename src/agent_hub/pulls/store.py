@@ -549,7 +549,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`)."""
-    tasks.lock_claims(connection, repo.id)
+    tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
@@ -629,15 +629,18 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         "delivery_seq": None,
     }
     connection.execute(
-        f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, {_PULL_COLUMNS}) VALUES (%s, %s, %s, %s, "
+        f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, node_id, {_PULL_COLUMNS})"
+        " VALUES (%s, %s, %s, %s, %s, "
         + ", ".join(["%s"] * len(_COLUMNS))
-        + ") ON CONFLICT (repo_id, number) DO UPDATE SET "
+        # GitHub's node ID (WP-29b): an answer without one keeps the one read before
+        + ") ON CONFLICT (repo_id, number) DO UPDATE SET node_id = COALESCE(EXCLUDED.node_id, hub.core_pull.node_id), "
         + ", ".join(f"{name} = EXCLUDED.{name}" for name in _COLUMNS),
         (
             new_id(now),
             repo.org_id,
             repo.id,
             pull.number,
+            pull.node_id,
             *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
         ),
     )

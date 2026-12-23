@@ -163,6 +163,33 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
             connection.execute("UPDATE hub.core_branch SET unlisted_at = %s WHERE id = %s", (now, row_id))
 
 
+def _lock_claims(connection: Any, org_id: str, coordinated: Mapping[Pair, bool]) -> None:
+    """Take the claim locks (`agent_hub.pulls.tasks.lock_claims`) of every repository row of the organization whose
+    `coordinated` this pass may change - a listed or unlisted row of a pair with the other value - in the order of
+    their keys, before the pass changes anything (migration `20261222190503_core_pull_responsible_task`): the trigger
+    of a change of `coordinated` takes the repository's lock, and the close, the reopen and the creation of a task take
+    the locks of several repositories in the order of their keys, so a pass that took them in the order of the list
+    could hold one while it waits for another that such a writer holds, and that writer for the one it holds. A row
+    that keeps its value takes no lock; the trigger's own lock is reentrant."""
+    rows = connection.execute(
+        "SELECT id, alias, full_name, coordinated FROM hub.core_repo WHERE org_id = %s", (org_id,)
+    ).fetchall()
+    changing = [
+        row_id
+        for row_id, alias, full_name, now_coordinated in rows
+        if (alias, full_name) in coordinated and coordinated[(alias, full_name)] != now_coordinated
+    ]
+    if not changing:
+        return
+    keys = connection.execute(
+        "SELECT k FROM (SELECT DISTINCT pg_catalog.hashtextextended('core_pull_claimed:' || id, 0) AS k"
+        " FROM hub.core_repo WHERE id = ANY(%s::uuid[])) keys ORDER BY k",
+        (changing,),
+    ).fetchall()
+    for (key,) in keys:
+        connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (key,))
+
+
 def write_list(
     connection: Any,
     org_id: str,
@@ -180,6 +207,7 @@ def write_list(
     wanted = [*core, *extra]
     coordinated = {pair: True for _, pair in core} | {pair: False for _, pair in extra}
     pairs = {pair for _, pair in wanted}
+    _lock_claims(connection, org_id, coordinated)
     listed: dict[Pair, str] = {}
     unlisted: list[str] = []
     rows = connection.execute(

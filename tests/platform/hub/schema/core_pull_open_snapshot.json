@@ -15,6 +15,17 @@
   ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "slot": {"time": "now"},
+    "at": {"time": "now"},
+    "repos": ["o/r"],
+    "total": 1,
+    "uncounted": 0,
+    "complete": true,
+    "unattributed": 0
+  },
   "notes": {
     "columns": [
       "the open pull requests of an organization over time (#1831, migration 20261219191842_core_pull_open_history):",
@@ -24,6 +35,10 @@
     ],
     "append_only": [
       "a snapshot of the open pull requests and its counts per person, written once and kept (E-66, #1831, migration",
+      "20261219191842_core_pull_open_history)"
+    ],
+    "append_only_sample": [
+      "a snapshot of the open pull requests and its counts per person (#1831, migration",
       "20261219191842_core_pull_open_history)"
     ]
   }

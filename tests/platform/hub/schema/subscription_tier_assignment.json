@@ -9,9 +9,20 @@
   "primary_key": ["org_id", "credential_id", "set_at"],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
+  "append_only_sample": {
+    "org_id": {"uuid": "new"},
+    "credential_id": {"uuid": "new"},
+    "set_at": {"time": "now"},
+    "tier": "max_5x",
+    "set_by": {"uuid": "new"}
+  },
   "notes": {
     "primary_key": [
       "ADR-1164: a subscription's tiers in time"
+    ],
+    "append_only_sample": [
+      "the monthly price of a subscription tier and the tier of a subscription (ADR-1164, migration",
+      "20261214135959_ai_value_settings)"
     ]
   }
 }
