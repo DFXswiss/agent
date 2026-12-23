@@ -39,7 +39,8 @@ export const SESSION_ENV = [
   'MEMORY_PRESSURE_WRITE',
   'SYSTEMD_EXEC_PID',
   'USER',
-  // 05-runner.md section 10.3 and the session basics of the guest
+  // 05-runner.md section 10.3 and the session basics of the guest; the two default-model variables also on
+  // subscription and api_key access, from the hub's decisions.default_models (decisions/CLI-355.md decision 9)
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
   'ANTHROPIC_BASE_URL',

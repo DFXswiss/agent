@@ -66,10 +66,11 @@ from typing import Any
 
 from psycopg_pool import PoolTimeout
 
+from agent_runner import decisions
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestProtocolError, GuestRefused, GuestUnreachable
-from agent_runner.model import access, ordered, relay, selection
+from agent_runner.model import access, ordered, provision, relay, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
@@ -79,6 +80,7 @@ from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.stop import stop_guest
+from agent_runner.subagents import guest_features
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.lifecycle import Bond
@@ -137,6 +139,46 @@ def refusal_reason(error: GuestError) -> str:
     if isinstance(error, GuestRefused) and error.error == COMBINATION_UNAVAILABLE:
         return COMBINATION_UNAVAILABLE
     return "sandbox_failed"
+
+
+DEFAULT_MODELS = guest_features.Change("CLI-355-default-models")
+"""The guest change that takes the first program's two default-model variables on `subscription` and `api_key` access
+(decisions/CLI-355.md decision 9); an older guest refuses them, and its golden's program still picks the models the hub
+names by itself."""
+DEFAULT_MODEL_ACCESS = frozenset({"subscription", "api_key"})
+"""The access kinds whose sessions run the first program's own default models; the platform access sets every model
+slot to its chosen model instead (05-runner.md section 10.3)."""
+DEFAULT_MODEL_VARIABLES = (
+    ("default_models.opus", "ANTHROPIC_DEFAULT_OPUS_MODEL"),
+    ("default_models.sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL"),
+)
+"""The hub's decision and the first program's variable it fills: a naming of the program's interface, no choice."""
+
+
+async def model_body(env: Any, desired: Desired, choice: selection.Choice, vm_id: str | None) -> dict[str, Any]:
+    """`model` of the guest start or resume of `desired` on the VM `vm_id`: the access, model and model environment of
+    `choice`, and for a session of the first program on `subscription` or `api_key` access the models the hub decided
+    for the program's own Opus and Sonnet choice (`decisions.default_models`, decisions/CLI-355.md decision 9), passed
+    unchanged - for every such session, a chosen model by ID or none. The device holds no model of its own for them:
+    without the hub's values the start fails `agent_start_failed` with `decision_missing` in its details, never with a
+    default. A guest without the change `CLI-355-default-models` (`DEFAULT_MODELS`, a VM of an older golden) gets none
+    and is logged `default_models_unsupported`: its contract refuses them, and its program is the older pin."""
+    body: dict[str, Any] = {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)}
+    first = desired.program is None and provision.family_of(desired.agent_program) == provision.CLAUDE
+    if not first or choice.access not in DEFAULT_MODEL_ACCESS:
+        return body
+    if not await guest_features.current_guest(env.db, vm_id, DEFAULT_MODELS):
+        env.line(f"default_models_unsupported session_id={desired.session_id} vm_id={vm_id}")
+        return body
+    for name, variable in DEFAULT_MODEL_VARIABLES:
+        try:
+            body["env"][variable] = decisions.require(name)
+        except decisions.DecisionMissing as missing:
+            cause = f"The hub named no default models of the agent program (decision_missing {missing.field})."
+            raise StartFailed(
+                UNEXPECTED, {"step": "model", "decision_missing": missing.field, "cause": cause}
+            ) from None
+    return body
 
 
 class Ended(Exception):
@@ -609,7 +651,8 @@ class Starter:
             "parent_session_id": desired.parent_session_id,
             "depth": desired.depth,
             "harness": {"context_markdown": await self._context(desired)},
-            "model": {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)},
+            # the first program's default models the hub decided (decisions/CLI-355.md decision 9)
+            "model": await model_body(env, desired, choice, session.vm_id),
             # the hosted orchestrator's main session runs without a lifetime (`lifetime`, ADR-320 section 4); a child's
             # limits replace these (`subagents.controller`)
             "limits": await lifetime.limits(env, desired.session_id, desired.depth, session.vm_id),

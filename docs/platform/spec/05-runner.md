@@ -3599,13 +3599,21 @@ Otherwise the runner provisions the direct form:
 instead of moving the session to another model, ADR-791), `CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK=1` (a model the
 gateway or the provider refuses ends the request instead of Claude Code stepping down to an older model),
 `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` (no model request for a terminal title, which nothing of the platform reads),
-`DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`,
-`DISABLE_AUTOUPDATER=1`, `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` and
-`ANTHROPIC_DEFAULT_SONNET_MODEL=claude-sonnet-5-5` (a session started without `--model` keeps the 5.5 models that
-Claude Code 2.1.330 chose by default; a model passed by ID is not touched; decisions/CLI-355.md decision 9).
+`DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1`, `DISABLE_AUTOUPDATER=1`.
+The guest fixes no model ID.
+For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
+`decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-5` and
+`claude-sonnet-5-5`; decisions/CLI-355.md decision 9, owner decision of 2026-12-23), for every session of Claude Code:
+a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
+by ID is not touched by them.
+The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a guest with the change
+`CLI-355-default-models`; without the hub's values it refuses the start (`agent_start_failed`, details
+`decision_missing default_models.opus`, or `decisions` without any decisions), never with a model of its own; a guest
+of an older golden gets none (`default_models_unsupported`).
+The guest takes both or none on these accesses and sets nothing when none came.
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
-`CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model (replacing the two 5.5 defaults above); `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
+`CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
 `CLAUDE_CODE_MAX_OUTPUT_TOKENS` from the catalog when the model's max output < 32 000.
 
 ### 10.4 Usage, cost, context
