@@ -49,6 +49,8 @@ const MOBILE_SPECS = [
   'header-query.spec.ts',
   // the timeline of a topic and the dates of a task (ADR-906 sections 5 and 10, WM-22): no sideways scroll on a phone
   'timeline.spec.ts',
+  // the organization's configuration of work management (ADR-906 section 10, WM-19a): its pages and dialogs on a phone
+  'work-config.spec.ts',
   // the task table with the hub's ranges (ADR-906 section 6, WM-25a) on a phone too
   'hub-table.spec.ts',
 ].map((name) => `**/e2e/${name}`);

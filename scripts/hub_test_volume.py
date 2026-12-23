@@ -154,6 +154,8 @@ COUNTS: dict[str, int] = {
     "topics": 60,
     "timeline_epics": 150,
     "timeline_links": 100,
+    "issue_types": 100,
+    "resolutions": 100,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -1459,14 +1461,52 @@ class Seeder:
         self, founder: Actor, org: Org, tasks: Sequence[str], people: Sequence[str], counts: dict[str, int]
     ) -> str:
         """The data of work management: the children of the big task (WM-08), its watchers and work logs (WM-17), the
-        topics of the organization (WM-18) and the timeline of the first topic (WM-22). Returns the first topic by name
-        (`topics`)."""
+        topics of the organization (WM-18), the timeline of the first topic (WM-22) and the organization's own issue
+        types and resolutions (WM-19a). Returns the first topic by name (`topics`)."""
         self.children(tasks[0], tasks[100 : 100 + counts["children"]])
         self.watchers(org, tasks[0], people[: counts["watchers"]], counts)
+        self.work_config(founder, org, counts["issue_types"], counts["resolutions"])
         topic = self.topics(founder, org, counts["topics"])
         # tasks no other part of the data set uses (the AI value's are the first 1 200 after the live sessions)
         self.timeline(org, founder.id, topic, tasks[2_000 : 2_000 + counts["timeline_epics"]], counts["timeline_links"])
         return topic
+
+    def work_config(self, founder: Actor, org: Org, types: int, resolutions: int) -> None:
+        """The organization's own issue types and resolutions (work management, WM-19a; `issue_types` and `resolutions`
+        of `COUNTS`): the stored bound of each (100), the first half of the types and the first 20 resolutions live (the
+        live bounds), the rest archived - more than the landing pages show (ten), so the configuration pages are
+        measured with their full lists. Rows inserted directly like the tasks themselves, each named by its sealed
+        profile (`type.profile`, `resolution.profile`)."""
+        start = now() - timedelta(days=3)
+        icons = ("feature", "improvement", "spike", "research", "incident", "risk", "question", "chore")
+        type_rows = [
+            (str(uuid7()), index, start + timedelta(minutes=index), None if index < types // 2 else start)
+            for index in range(types)
+        ]
+        resolution_rows = [
+            (str(uuid7()), index, start + timedelta(minutes=index), None if index < 20 else start)
+            for index in range(resolutions)
+        ]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.issue_type (id, org_id, level, icon, color, created_by, created_at, archived_at)"
+                " VALUES (%s, %s, 'standard', %s, NULL, %s, %s, %s)",
+                [(ref, org.id, icons[index % len(icons)], founder.id, at, gone) for ref, index, at, gone in type_rows],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.resolution (id, org_id, position, created_by, created_at, archived_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                [(ref, org.id, index, founder.id, at, gone) for ref, index, at, gone in resolution_rows],
+            )
+        events = [
+            org.seal(founder, "type.profile", {"name": f"Type {index:03d}"}, scope="org", ref=ref)
+            for ref, index, _at, _gone in type_rows
+        ]
+        events += [
+            org.seal(founder, "resolution.profile", {"name": f"Resolution {index:03d}"}, scope="org", ref=ref)
+            for ref, index, _at, _gone in resolution_rows
+        ]
+        self.store(founder, events)
 
     def timeline(self, org: Org, author: str, topic: str, epics: Sequence[str], links: int) -> None:
         """`epics` epics of `topic` with their start and due dates, two weeks apart and ten days long from 60 days ago,
