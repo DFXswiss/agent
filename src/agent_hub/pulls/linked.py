@@ -500,8 +500,7 @@ def _settle_sql() -> LiteralString:
     first = {"p": "p0", "cr": "cr0", "cp": "cp0", "w": "w0"}
     second = {"p": "p", "cr": "cr", "cp": "cp", "w": "w"}
     state0, state1 = _STATE.format(**first), _STATE.format(**second)
-    return cast(
-        LiteralString,
+    return (
         # 1. the links, `FOR KEY SHARE` in key order without waiting (a link a person changes is left to the next pass)
         "WITH links AS (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
         " JOIN hub.pr_link_pull p0 ON p0.wg_id = l.wg_id AND p0.epoch = l.epoch AND p0.tag = l.tag"
@@ -544,7 +543,7 @@ def _settle_sql() -> LiteralString:
         " JOIN fresh f ON f.wg_id = n.wg_id AND f.epoch = n.epoch AND f.tag = n.tag"
         ' ORDER BY n.wg_id, n.epoch, n.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag) DO NOTHING'
         " RETURNING w.wg_id, w.epoch, w.tag, w.state)"
-        " SELECT wg_id, epoch, tag, state FROM updated UNION ALL SELECT wg_id, epoch, tag, state FROM inserted",
+        " SELECT wg_id, epoch, tag, state FROM updated UNION ALL SELECT wg_id, epoch, tag, state FROM inserted"
     )
 
 
