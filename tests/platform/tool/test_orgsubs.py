@@ -72,6 +72,10 @@ class Hub:
         self.pending: str | None = None
         """The job whose pending item reserves the program login: a new start of it is `409 conflict` `duplicate`
         naming that job (`orgowned._reserve_program`)."""
+        self.lose_start: PlatformError | None = None
+        """The failure of the next job's start after the hub stored it (an answer lost or not verified)."""
+        self.moved_meanwhile: str | None = None
+        """A record whose item an earlier write moved: its failure is answered `done` (`orgowned.fail_item`)."""
 
     def _identity(self, rid: str) -> Json:
         header = self.company[rid]["header"]
@@ -128,6 +132,9 @@ class Hub:
                 for rid in body["subscriptions"]
             ]
             self.jobs[body["id"]] = {"transfer": {**body, "started_by": self.user}, "items": items}
+            if self.lose_start is not None:
+                lost, self.lose_start = self.lose_start, None
+                raise lost
             return self.jobs[body["id"]]
         if method == "GET" and path.startswith(f"{base}/subscription-transfers/"):
             return self.jobs[path.rsplit("/", 1)[1]]
@@ -173,6 +180,9 @@ class Hub:
             self.fail_item = None
             raise PlatformError("hub_refused", hub_error="unavailable")
         if "failed" in body:
+            if self.moved_meanwhile == rid:
+                item["state"] = "done"
+                return {"state": "done"}
             item.update(state="failed", reason=body["failed"])
             return {"state": "failed"}
         header = body["record"]["header"]
@@ -878,6 +888,69 @@ def test_a_login_that_vanishes_or_changes_its_id_while_a_job_waits_ends_the_item
     account.hub.own_program = None
     assert orgsubs._move(account, account.org, job, rid, None, program=True)["reason"] == "not_found"  # type: ignore[arg-type]
     assert account.hub.program == {}
+
+
+def test_a_failure_of_an_item_that_moved_meanwhile_reports_it_done(account: Account) -> None:
+    """Review 2 of #2266 at 9974eb5: the record does not open for the caller any more, and the hub answers the item's
+    failure `done` - an earlier write moved it (`orgowned.fail_item`): the tool reports it done, with no failure
+    reason, as the hub holds it."""
+    _with_key(account)
+    job, rid = _started(account)
+    account.hub.own_program = _own_program(account, _login())  # the record no longer opens for this item
+    account.hub.moved_meanwhile = rid
+    assert orgsubs._move(account, account.org, job, rid, None, program=True) == {"id": rid, "state": "done"}  # type: ignore[arg-type]
+    [item] = account.hub.jobs[job]["items"]
+    assert (item["state"], item["reason"]) == ("done", None)
+
+
+@pytest.mark.parametrize(
+    ("lost", "code"),
+    [
+        (PlatformError("hub_unreachable"), "hub_unreachable"),  # the answer was lost
+        (PlatformError("hub_refused", status=200), "hub_refused"),  # the answer did not verify (no `hub_error`)
+    ],
+)
+def test_a_start_whose_answer_was_lost_names_the_attempted_job_on_both_ways(
+    account: Account, lost: PlatformError, code: str
+) -> None:
+    """Review 2 of #2266 at 9974eb5: the hub stored the job but its answer was lost (or did not verify): the failure
+    names the attempted `transfer_id` with `transfer_unconfirmed`, whose next step looks it up with `--job` without
+    claiming it exists; `--job` then moves the one record - forward and on the way back. A verified refusal of the
+    start stays as the hub gave it, with no job named."""
+    _with_key(account)
+    own = _own_program(account, _login())
+    rid = own["header"]["id"]
+    account.hub.own_program = own
+    account.hub.lose_start = lost
+    with pytest.raises(PlatformError) as forward:
+        orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    job = str(forward.value.fields["transfer_id"])
+    assert (forward.value.code, forward.value.fields["reason"], list(account.hub.jobs)) == (
+        code,
+        "transfer_unconfirmed",
+        [job],
+    )
+    assert "--job <transfer_id>" in str(forward.value.to_json()["next"])
+    assert "not_found" in str(forward.value.to_json()["next"])
+    moved = orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in moved["moved"]] == [(rid, "done")]
+    account.hub.lose_start = PlatformError(lost.code, **lost.fields)
+    with pytest.raises(PlatformError) as backward:
+        orgsubs.transfer(account, _program_args(account, program=False, back=True, job=job), None)  # type: ignore[arg-type]
+    back = str(backward.value.fields["transfer_id"])
+    assert (backward.value.fields["reason"], account.hub.jobs[back]["transfer"]["direction"]) == (
+        "transfer_unconfirmed",
+        "to_user",
+    )
+    returned = orgsubs.transfer(account, _resume_args(account, back), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in returned["moved"]] == [(rid, "done")]
+    assert (_held(account) is not None, account.hub.program) == (True, {})
+    # a verified refusal of a start: no job named
+    account.hub.lose_start = PlatformError("hub_refused", hub_error="forbidden", status=403)
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, _program_args(account), None)  # type: ignore[arg-type]
+    assert "transfer_id" not in refused.value.fields
+    assert refused.value.fields.get("reason") != "transfer_unconfirmed"
 
 
 def test_a_renewal_that_becomes_due_after_the_job_started_names_the_job_to_go_on_with(account: Account) -> None:

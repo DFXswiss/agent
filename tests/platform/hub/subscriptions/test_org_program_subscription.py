@@ -547,6 +547,8 @@ def _concurrent(studio: Studio, first: Any, second: Any) -> Any:
             except HubError as error:
                 found.append(error)
 
+    import time  # noqa: PLC0415
+
     with pool.connection() as connection, connection.transaction():
         first(connection)
         waiting = threading.Thread(target=other)
@@ -555,14 +557,20 @@ def _concurrent(studio: Studio, first: Any, second: Any) -> Any:
         waiting.join(timeout=0.05)
         assert waiting.is_alive()
         assert found == []
+    released = time.perf_counter()
     waiting.join(timeout=10.0)
+    # ADR-1191 for the contended case: once the first transaction committed, the waiting one ends within the budget
+    after = (time.perf_counter() - released) * 1000
+    print(f"E-87 contended {getattr(second, '__qualname__', 'write')}: {after:.1f} ms after the first one committed")
+    assert after < 100
     [result] = found
     return result
 
 
 def test_two_concurrent_starts_of_the_same_login_reserve_it_once(desk: Any) -> None:
-    """The records of a start are locked before their owners are read (`orgowned._LOCK_RECORDS`): a second start of the
-    same login waits for the first one's transaction and then finds its pending item (`duplicate`, naming the job)."""
+    """Both owners of a start are locked before its records' owners are read (`orgowned._lock_owners`): a second start
+    of the same login waits for the first one's transaction and then finds its pending item (`duplicate`, naming the
+    job)."""
     from agent_hub.errors import HubError  # noqa: PLC0415
 
     studio = Studio(desk)
@@ -630,6 +638,42 @@ def test_a_concurrent_other_start_under_the_same_id_is_an_id_conflict(desk: Any,
     refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=later)
     assert (refused.status_code, refused.json()["error"]) == (409, "id_conflict")
     assert studio.rows("SELECT count(*) FROM hub.subscription_transfer WHERE id = %s", str(job)) == [(1,)]
+
+
+def test_a_job_of_the_same_id_committed_while_the_start_waited_is_an_id_conflict(desk: Any) -> None:
+    """A job of the same ID that another writer inserts without the owners' locks (a start of another organization
+    with a colliding ID) and commits while this start inserts its own: the insert waits for it, finds the ID taken
+    (`ON CONFLICT (id) DO NOTHING`) and answers `409 id_conflict` - never a unique violation."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    admin = scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job, other = UUID(uuid7()), str(uuid7())
+    # another organization (its job takes its own owners' rows, never this start's, so nothing but the ID collides)
+    studio.execute(
+        "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+        " VALUES (%s, false, %s, %s, now(), 0, 'h')",
+        other,
+        scene.wg,
+        scene.writer.id,
+    )
+
+    def other_writer(connection: Any) -> None:
+        connection.execute(
+            "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
+            " updated_at) VALUES (%s, %s, %s, 'to_org', 'other', 1, now(), now())",
+            (job, other, scene.writer.id),
+        )
+
+    result = _concurrent(studio, other_writer, _start(studio, admin, job, record_id))
+    assert isinstance(result, HubError)
+    assert result.code == "id_conflict"
+    assert studio.rows("SELECT count(*) FROM hub.subscription_transfer_item WHERE credential_id = %s", record_id) == [
+        (0,)
+    ]
 
 
 def test_a_start_names_each_record_once(desk: Any) -> None:
@@ -781,8 +825,8 @@ def test_nobody_moves_another_persons_login(desk: Any) -> None:
 
 
 def test_only_the_jobs_starter_writes_or_fails_its_items_and_each_once(desk: Any) -> None:
-    """The item's write and its failure take the record's lock first, then the job's and the item's
-    (`orgowned._LOCK_RECORDS`): another admin writes and fails nothing of the job (`403 forbidden`); an item the job
+    """The item's write and its failure take both owners' locks first, then the job's and the item's
+    (`orgowned._lock_owners`): another admin writes and fails nothing of the job (`403 forbidden`); an item the job
     does not have is `404`; a record whose header names another ID or version is `400 request_invalid`
     (`/record/header`); and a failure of an item that is no longer pending changes nothing and answers the item's
     state (Review 2 of #2266: it answered `failed` for a moved item before, with no audit row)."""
@@ -840,3 +884,178 @@ def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
         [("failed", "released")],
         1,
     )
+
+
+# --- one lock order for every write of a record (Review 2 of #2266 at 9974eb5) ----------------------------------------
+
+
+def _author(connection: Any, person: Any) -> Any:
+    from agent_hub.credentials import records  # noqa: PLC0415
+
+    key = records.identity_key(connection, UUID(person.id))
+    assert key is not None
+    return records.Author(id=UUID(person.id), kind="user", sig_public=key)
+
+
+def _put_item(studio: Studio, person: Any, job: str, record: Json, expected: int) -> Any:
+    """`orgowned.put_item` of one record, as the route calls it."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    def put(connection: Any) -> Any:
+        return orgowned.put_item(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(person.id),
+            transfer_id=UUID(job),
+            record_id=UUID(record["header"]["id"]),
+            record=record,
+            expected_version=expected,
+            author=_author(connection, person),
+            now=studio.hub.clock(),
+            root_key=studio.hub.config.platform_root_key,
+        )
+
+    return put
+
+
+def _renewal(studio: Studio, record: Json, expected: int) -> Any:
+    """`records.put_record` of the person's own login by the elected device (the renewal of `PUT /v1/device/...`)."""
+    from agent_hub.credentials import records  # noqa: PLC0415
+
+    device = studio.scene.device
+
+    def renew(connection: Any) -> Any:
+        key = records.device_key(connection, UUID(device.id))
+        author = records.Author(id=UUID(device.id), kind="device", sig_public=key)
+        return records.put_record(
+            connection,
+            owner=UUID(studio.scene.admin.id),
+            kind=KIND,
+            record=record,
+            expected_version=expected,
+            author=author,
+            now=studio.hub.clock(),
+            root_key=studio.hub.config.platform_root_key,
+        )
+
+    return renew
+
+
+def _rotation(studio: Studio, epoch: int, record_list: list[Json]) -> Any:
+    """`orgowned.rotate_org` of the organization's key to `epoch` by the scene's admin."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    scene = studio.scene
+    wraps = [studio.wrap(scene.admin, epoch, reader) for reader in (scene.device, scene.other_device, scene.admin)]
+
+    def rotate(connection: Any) -> Any:
+        return orgowned.rotate_org(
+            connection,
+            org=UUID(studio.org),
+            user=UUID(scene.admin.id),
+            author=_author(connection, scene.admin),
+            epoch=epoch,
+            wraps=wraps,
+            record_list=record_list,
+            now=studio.hub.clock(),
+            root_key=studio.hub.config.platform_root_key,
+        )
+
+    return rotate
+
+
+@pytest.mark.parametrize("first", ["renewal", "item"])
+def test_an_item_and_a_renewal_of_its_login_wait_for_each_other_and_check_again(desk: Any, first: str) -> None:
+    """The item's write and the renewal of the login (`records.put_record`) both take the person's lock before the
+    record's: whichever runs second waits and then reads the record again - an item after a renewal is
+    `version_conflict` (the client seals the renewed version), a renewal after the move finds no own record to renew.
+    Never a deadlock, never two copies."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    _online(studio, studio.scene.device)
+    renewed = studio.desk.record(admin, KIND, author=studio.scene.device, version=2, record_id=record_id)
+    item = _put_item(studio, admin, job, _record(studio, admin, version=2, record_id=record_id), 1)
+    if first == "renewal":
+        result = _concurrent(studio, _renewal(studio, renewed, 1), item)
+        assert isinstance(result, HubError)
+        assert (result.code, result.detail) == ("version_conflict", {"expected": 2})
+        assert _owner(studio, record_id) == [(admin.id, "user", True, 2)]
+        sealed = _record(studio, admin, version=3, record_id=record_id)
+        assert _item(studio, admin, job, sealed, 2).json() == {"state": "done", "version": 3}
+    else:
+        result = _concurrent(studio, item, _renewal(studio, renewed, 1))
+        assert isinstance(result, HubError)
+        assert result.code == "version_conflict"
+        assert _owner(studio, record_id) == [(studio.org, "org", True, 2)]
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+
+
+@pytest.mark.parametrize("first", ["rotation", "item"])
+def test_an_item_and_a_rotation_of_the_organizations_key_wait_for_each_other_and_check_again(
+    desk: Any, first: str
+) -> None:
+    """The rotation of the organization's key (`orgowned.rotate_org`) takes the organization's lock before its records,
+    the item both owners' locks first: the second one waits and checks again - an item sealed under the epoch the
+    rotation replaced is refused and moves nothing (sealed under the new epoch it moves), and a rotation that lists
+    the organization's records without the login the item just moved is `version_conflict`."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _own(studio, admin)
+    job = _job(studio, admin, "to_org", record_id)
+    item = _put_item(studio, admin, job, _record(studio, admin, version=2, record_id=record_id), 1)
+    if first == "rotation":
+        result = _concurrent(studio, _rotation(studio, 2, []), item)
+        assert isinstance(result, HubError)
+        assert _owner(studio, record_id) == [(admin.id, "user", True, 1)]
+        sealed = _record(studio, admin, version=2, record_id=record_id, epoch=2)
+        assert _item(studio, admin, job, sealed, 1).json() == {"state": "done", "version": 2}
+    else:
+        result = _concurrent(studio, item, _rotation(studio, 2, []))
+        assert isinstance(result, HubError)
+        assert result.code == "version_conflict"
+        from agent_hub.wraps.rules import cred_epoch  # noqa: PLC0415
+
+        with studio.hub.pool.connection() as connection:
+            assert cred_epoch(connection, studio.org) == 1  # the rotation wrote nothing
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = %s", KIND) == [(1,)]
+
+
+def test_items_of_both_directions_take_the_owners_in_one_order(desk: Any) -> None:
+    """A move to the organization and a move back of another record of the same person at the same time: both items
+    lock the person and the organization in the order of their IDs, whatever their direction, so the second waits for
+    the first and both end done - never a deadlock."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    forth, back = _further(studio, admin), _further(studio, admin)
+    first = _job(studio, admin, "to_org", back, "domain=example.com")
+
+    def org_sealed(record_id: str, version: int) -> Json:
+        return studio.desk.record(
+            studio.org_actor,
+            "claude_subscription",
+            version=version,
+            epoch=1,
+            author=admin,
+            key=studio.org_key(1),
+            body={"kind": "oauth_login"},
+            record_id=record_id,
+        )
+
+    assert _item(studio, admin, first, org_sealed(back, 2), 1).json() == {"state": "done", "version": 2}
+    to_org = _job(studio, admin, "to_org", forth, "domain=example.com")
+    to_user = _job(studio, admin, "to_user", back, f"back={first}")
+    returned = studio.desk.record(admin, "claude_subscription", record_id=back, version=3, body={"kind": "oauth_login"})
+    towards = _put_item(studio, admin, to_org, org_sealed(forth, 2), 1)
+    result = _concurrent(studio, towards, _put_item(studio, admin, to_user, returned, 2))
+    assert result.version == 3
+    owners = studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE id = ANY(%s::uuid[])", [forth, back])
+    assert sorted(owners) == sorted([(forth, "org"), (back, "user")])

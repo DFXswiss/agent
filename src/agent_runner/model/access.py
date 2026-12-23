@@ -180,6 +180,9 @@ class Provisions:
     refused: set[str] = field(default_factory=set)
     """Sessions whose gateway refused a model of another provider family (`model.usage`, ADR-791 section 5): the
     renewal ends them with `model_not_allowed` (`model.gateways.misbound`)."""
+    later: set[asyncio.Task[None]] = field(default_factory=set)
+    """The purges of other sessions a purge listener left to tasks of their own (`model.gateways.on_purge` inside a
+    renewal never takes another session's lock), kept until each has taken its session's lock and decided."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())

@@ -261,6 +261,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "transfer --org <org_id> --job <transfer_id>` (also on the way back); a new transfer of the same login is "
         "refused while this one is pending, for at most an hour."
     ),
+    ("hub_unreachable", "transfer_unconfirmed"): (
+        "The answer to the start of the transfer `transfer_id` was lost, so the hub may or may not hold it: look it up "
+        "and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
+        "answers `not_found` when it was never recorded, then start the transfer again."
+    ),
+    ("hub_refused", "transfer_unconfirmed"): (
+        "The answer to the start of the transfer `transfer_id` did not verify, so the hub may or may not hold it: look "
+        "it up and go on with it, `agent-platform subscriptions transfer --org <org_id> --job <transfer_id>` - the hub "
+        "answers `not_found` when it was never recorded, then start the transfer again."
+    ),
     ("invalid_argument", "transfer_pending"): (
         "This login is reserved by the pending item of an earlier transfer `transfer_id` that can still finish, so no "
         "second one was started: go on with exactly that job, `agent-platform subscriptions transfer --org <org_id> "

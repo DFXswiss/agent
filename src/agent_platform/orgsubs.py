@@ -44,7 +44,7 @@ from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
-from agent_platform.hub import segment
+from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.identities import fetch_identity, list_identities
 from agent_platform.reader import excluded
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
@@ -213,7 +213,10 @@ def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, 
     towards the organization and for every way back: a login another job's pending item reserves is
     `invalid_argument` `transfer_pending` naming that job (the hub's `409 conflict` `duplicate` with `transfer_id`), and
     every refusal after the start names this job's `transfer_id` (a hub's `detail` is never printed and the tool lists
-    no jobs), so `--job` finds it again."""
+    no jobs), so `--job` finds it again. A start whose answer was lost or did not verify (`hub.may_have_taken_effect`)
+    may have been recorded all the same: it names the attempted `transfer_id` with the reason `transfer_unconfirmed`,
+    whose next step looks the job up with `--job` (the hub answers `not_found` when it was not recorded); every verified
+    refusal stays as the hub gave it."""
     job = str(body["id"])
     try:
         account.call("POST", f"{_base(org)}/subscription-transfers", body)
@@ -222,6 +225,9 @@ def _started_job(account: Account, org: str, body: dict[str, Any]) -> dict[str, 
         if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "duplicate" and pending:
             # the login has a pending item of an earlier job, which can still finish: go on with exactly that one
             raise PlatformError("invalid_argument", reason="transfer_pending", transfer_id=str(pending)) from None
+        if may_have_taken_effect(error):
+            # the hub may hold the job: the failure names its ID, never claiming that it exists
+            error.fields.update(reason="transfer_unconfirmed", transfer_id=job)
         raise
     try:
         return _resume(account, org, job)
@@ -376,7 +382,10 @@ def _move(
             else:
                 version, body = _open(account, record_id, org if target is not None else None)
         except subscriptions.Unverifiable as error:
-            account.call("PUT", url, {"failed": error.code})
+            # the hub answers the item's state: `done` when an earlier write moved it (no failure is recorded then)
+            answer = account.call("PUT", url, {"failed": error.code})
+            if answer.get("state") == "done":
+                return {"id": record_id, "state": "done"}
             return {"id": record_id, "state": "failed", "reason": error.code}
         due = _renewal_due(body, datetime.now(UTC).timestamp()) if program else None
         if due is not None:
