@@ -5975,15 +5975,18 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
   (a turn is closed before its ping, so a daemon that stopped between the two sent none).
   The child's device starts a child listed with `parent_elsewhere` from its listed
-  request: the `model_id` of its request, required (a listed `binding`, also one to that model, is dropped, as a
-  local child with a model of its own takes none, `prompts.resume.requested`; the hub binds the child to its
-  requested model's family with its first order, ADR-818 §11), else the task's model
+  request: for a request that named a `model_id`, the model the hub decided for it, required - towards a hub that
+  decides the model access (`subscriptions.api` 6) the required model its entry lists (`session.requested_model`:
+  the request's, or the one the hub put in its place, ADR-1882 amendment of 2026-12-23), else the request's own
+  (`subagents.remote.decided_model`); a listed `binding`, also one to that model, is dropped, as a
+  local child with a model of its own takes none, `prompts.resume.requested`; the hub binds the child to that
+  model's family with its first order, ADR-818 §11 -, else the task's model
   (its entry's `model_id_pref` with `model_required`), else its parent's binding (ADR-791 §2), which the hub lists as
   its `binding` (the parent's own, else that of the session the parent continues), with the model the parent's device
   reported for the parent as its `model_id_pref` (`agent_hub.sessions.device_state`) - the hub binds a local child
-  to its parent's binding with its first order (ADR-818 §11); it keeps the `model_id`
-  of the request with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
-  no operation row of the request), so the resumed child keeps its requested model and its model family's week counts
+  to its parent's binding with its first order (ADR-818 §11); it keeps the model it started a requesting child on
+  with the child's first instruction (`runner.subagent_instruction.requested_model`: that device has
+  no operation row of the request), so the resumed child keeps that model and its model family's week counts
   (HOT-31, ADR-641 §6) as a local child's, and hands over its listed instructions one per turn with the parent's sender line, each read from the parent's
   `operation.params` and answered with step `accepted`; an instruction it can never hand over - the hand-over fails for
   good, for example the child ended (`not_found`) or its guest refused the prompt (`upstream_error`), or its

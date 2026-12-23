@@ -2638,9 +2638,13 @@ child kept like `session`, `remote_child_event` – the verified `session.output
 device names the instruction a turn began and ended with (`turn_end` for the end mark) of such a child, kept sealed
 as received and dropped an hour after the child ended, `child_params` – on the child's device the verified
 `operation.params` events of `subagent.request`/`subagent.instruct` of other devices, kept sealed as received, each
-dropped a day after it arrived, never while the hub lists its instruction, and `subagent_instruction.requested_model` – on the child's
-device the `model_id` of such a child's `subagent.request`, kept with its first instruction (no operation row of the
-request is there), so a resumed child keeps its requested model and its model family's week counts (HOT-31);
+dropped a day after it arrived, never while the hub lists its instruction, and `subagent_instruction.requested_model` – the model a
+child whose `subagent.request` named a `model_id` started on, kept with its first instruction: on the child's device
+for such a child the model `subagents.remote.decided_model` chose (no operation row of the request is there), and for
+a local child the model the hub decided for it (`child_model`, which may stand in place of the requested one,
+ADR-1882 amendment of 2026-12-23); it is read before the operation's `model_id`, so a resumed child keeps the model it
+started on and its model family's week counts (HOT-31; rows from before 2026-12-23 hold none and fall back to the
+operation's `model_id`);
 HOT-28 (migration 0040): `platform_prompt` – the continuation prompts the runner wrote itself for an interrupted turn with the acting user of that turn, the
 cause (`credit`, `model`; later `retry`, `branch`, `mode` and `wait`, the wake of an idle main session for a subagent
 or an operation it waits for, migration `20261210102738_wait_wake`) and when the guest accepted it, no text, and

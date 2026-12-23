@@ -399,9 +399,10 @@ def test_a_stalled_child_on_the_decided_model_is_set_up_again_on_it(rig: Rig) ->
 
 
 def test_without_a_decided_model_the_requested_one_still_counts(rig: Rig) -> None:
-    """An answer whose `child_model` names no model, and one without `child_model` (an older hub): the request's model
-    counts as before - here one the ordered access does not serve, refused as before; a request equal to the decided
-    model starts on it as before."""
+    """An answer whose `child_model` names no model: the request's model counts as before - here one the ordered access
+    does not serve, refused as before (an answer without `child_model` at all: the first test of this file on a
+    requested model, and `model/test_child_decided_model.py`); a request equal to the decided model starts on it as
+    before."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
