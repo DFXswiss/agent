@@ -19,6 +19,14 @@
   which the executor checks again). A request of the hub's automatic paths passes only with `merge`; a merge order
   (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
+- The stored decision (ADR-2363): while the switches `records_decide` and `e93_agent_db_authority` are both on, the
+  assessor keeps its read by the request's key (the origin and the pull request's key) and the check of the workgroup's
+  kept constraints, and then takes the verdict from the stored decision of the pull request, decided and stored in the
+  same transaction (`agent_hub.evaluation.decide.decided`, which carries the freeze as well) instead of assessing on
+  its own (`HubAssessor._decided`, `judged`). It passes when the decision names the pinned head and its verdict is
+  `merge`, or `person` for a person's request, or `person` in the feature stage for a merge order (`admitted`): the
+  decision is taken without an origin, and an order changes only the authorization of the feature stage. Grant, scope,
+  pin, origin and the workgroup's kept constraints stay checks of the request. Off, the assessor is as before.
 - `install`: the hub's start puts the assessor in place (`agent_hub.app`) when it runs its jobs and the switch
   `merge_executor` is on; the writer stays as it is - the executor's job sets the writer on the shared provider
   (`agent_hub.merging.jobs.wire`, the one App of DFX Agent as the owner decided it on 2026-12-19, ADR-1660 section 7).
@@ -38,19 +46,29 @@ import hashlib
 import json
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 from agent_hub.automerge import hubfacts, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
-from agent_hub.features import FINDING_CLASSES, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE
+from agent_hub.features import (
+    E93_AGENT_DB_AUTHORITY,
+    FINDING_CLASSES,
+    MERGE_CRITERIA_HUB,
+    MERGE_EXECUTOR,
+    RECORDS_DECIDE,
+    Switches,
+)
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
 from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
+
+if TYPE_CHECKING:
+    from agent_hub.evaluation.decide import Decision
 
 ENGINE = "2"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
@@ -202,6 +220,37 @@ def inputs_of(
     )
 
 
+def admitted(decision: Decision, origin: str) -> bool:
+    """Whether the stored decision's verdict lets a request of `origin` pass (module docstring): `merge` always;
+    `person` for a person's own request, and for a merge order only in the feature stage - there the order lifts the
+    class, which is the only difference its origin makes to the assessment (`assess.assess`), and in every other stage
+    the verdict of an order is `person` and does not pass, as before."""
+    if decision.verdict == "merge":
+        return True
+    if decision.verdict != "person":
+        return False
+    return origin == PERSON or (origin == ORDER and decision.stage == "feature")
+
+
+def judged(decision: Decision | None, request: Pinned, origin: str, refused: str | None) -> Assessment:
+    """The executor's answer on the stored decision of the request's pull request (`HubAssessor` with `decided`), with
+    the same reasons as its own assessment: None (the pull request is not open) is `pull_unknown`; a head not judged
+    for want of fresh facts waits (`FACTS_PENDING`) as before; a refusal of the workgroup's kept constraints comes
+    first; the request passes only on exactly its head with an admitted verdict (`admitted`), with the decision's
+    method; every other case is refused with the first blocker and keeps every blocker. Unknown is never met."""
+    if decision is None:
+        return Assessment(False, "", VERSION, None, ("pull_unknown",))
+    if decision.unread() and refused in (None, UNREAD):
+        return Assessment(False, "", VERSION, None, (FACTS_PENDING,))
+    if refused is not None:
+        return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *decision.blockers))
+    if decision.assessed_sha == request.head_sha and admitted(decision, origin):
+        return Assessment(True, request.head_sha, VERSION, decision.method, ())
+    reason = decision.blockers[0] if decision.blockers else decision.verdict
+    head = decision.assessed_sha if decision.assessed_sha is not None else ""
+    return Assessment(False, head, VERSION, None, (reason,), blockers=decision.blockers or (reason,))
+
+
 class HubAssessor:
     """The merge assessment as the executor's `Assessor` (module docstring)."""
 
@@ -214,7 +263,11 @@ class HubAssessor:
         criteria: Criteria = no_kept_criteria,
         classes: bool = False,
         records: bool = False,
+        decided: bool = False,
+        switches: Switches | None = None,
     ) -> None:
+        if decided and switches is None:
+            raise ValueError("the stored decision is read with the hub's switches")
         self.pool = pool
         self.clock = clock
         self.criteria_on_hub = criteria_on_hub
@@ -223,6 +276,11 @@ class HubAssessor:
         """The switch `finding_classes` (ADR-2294): on, an open merge blocker of the pull request holds the merge."""
         self.records = records
         """The switch `records_decide`: Review 1 and Review 2 from the review columns (`inputs_of`)."""
+        self.decided = decided
+        """The switches `records_decide` and `e93_agent_db_authority` (ADR-2363): on, the request passes on the stored
+        decision of its pull request (`agent_hub.evaluation.decide.decided`), not on an assessment of its own."""
+        self.switches = switches
+        """The hub's switches the stored decision is taken with (`decided`)."""
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return VERSION
@@ -232,6 +290,8 @@ class HubAssessor:
             # ADR-1316 D-7: until the owner switched `merge_criteria_hub` on, no request of any stage passes
             # (ADR-1660 section 5)
             return Assessment(False, "", VERSION, None, (CRITERIA,))
+        if self.decided:
+            return self._decided(request)
         with self.pool.connection() as connection:
             statement = row_statement(classes=self.classes, records=self.records)
             row = connection.execute(statement, (request.id,)).fetchone()
@@ -255,6 +315,25 @@ class HubAssessor:
         reason = found.first_failing or found.verdict
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
 
+    def _decided(self, request: Pinned) -> Assessment:
+        """`assess` on the stored decision (`decided`, ADR-2363): the same read by the request's key names its origin
+        and its pull request, the workgroup's kept constraints are checked as before, and the decision of the pull
+        request is taken and stored in the same transaction (`agent_hub.evaluation.decide.decided`); `judged` answers
+        on it."""
+        from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports this module
+
+        switches = self.switches
+        if switches is None:  # `__init__` refuses `decided` without them
+            raise ValueError("the stored decision is read with the hub's switches")
+        with self.pool.connection() as connection, connection.transaction():
+            statement = row_statement(classes=self.classes, records=self.records)
+            row = connection.execute(statement, (request.id,)).fetchone()
+            if row is None:
+                return Assessment(False, "", VERSION, None, ("pull_unknown",))
+            refused = self.criteria(connection, request)
+            decision = decide.decided(connection, cast(UUID, row[14]), int(row[15]), self.clock(), switches)
+        return judged(decision, request, str(row[0]), refused)
+
 
 def install(context: Any) -> bool:
     """Put the assessor in place for the hub's merge executor (module docstring); whether it did."""
@@ -271,6 +350,8 @@ def install(context: Any) -> bool:
         criteria=criteria,
         classes=features.enabled(FINDING_CLASSES),
         records=features.enabled(RECORDS_DECIDE),
+        decided=features.enabled(RECORDS_DECIDE) and features.enabled(E93_AGENT_DB_AUTHORITY),
+        switches=features,
     )
     policy.configure(assessor=assessor, writer_=policy.writer())
     return True

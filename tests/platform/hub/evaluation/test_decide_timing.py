@@ -8,7 +8,8 @@ of every open one, and `ENDED_LIVE` live decisions of closed pull requests that 
 time. The plans of the two bounded statements must use the partial indexes `core_pull_open_number` and
 `core_pull_decision_live`. Measured: the read of the open pull requests from the start and from the middle, the read of
 one pull request by its key, the write of its decision (a changed verdict, so its history row is written too) and the
-end of the ended decisions - every call, never an average.
+end of the ended decisions - every call, never an average. The reads of the switch `records_decide` join the
+organization's freeze by its key (ADR-2363) and are measured without a freeze row, frozen and thawed.
 """
 
 from __future__ import annotations
@@ -85,6 +86,42 @@ def _plan(connection: psycopg.Connection[Any], statement: str, params: tuple[Any
     return " ".join(str(row[0]) for row in connection.execute("EXPLAIN " + statement, params).fetchall())
 
 
+RECORDED = (("row with records", decide._ROW_RECORDED), ("both", decide._ROW_RECORDED_BLOCKERS))
+"""The statements of the switch `records_decide`, which read the organization's freeze by its key (ADR-2363)."""
+
+
+def _frozen_reads(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, number: int, clock: FixedClock
+) -> None:
+    """The statements of `RECORDED` for an organization without a freeze row (NULL), frozen and thawed: each finds the
+    freeze it reads as its last column, and each call stays within 100 ms."""
+    states: tuple[bool | None, ...] = (None, True, False)
+    for frozen in states:
+        if frozen is not None:
+            owner.execute(
+                "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, %s)"
+                " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen",
+                (ORG, frozen, ORG, clock()),
+            )
+        for name, statement in RECORDED:
+            read = _reader(writer, statement, repo, number)
+            found = read()
+            assert found is not None
+            assert found[-1] is frozen
+            _each_call(f"{name} (frozen {frozen})", read)
+
+
+def _reader(
+    writer: psycopg.Connection[Any], statement: str, repo: UUID, number: int
+) -> Callable[[], tuple[Any, ...] | None]:
+    """One read of `statement` for the pull request `number` of `repo`."""
+
+    def read() -> tuple[Any, ...] | None:
+        return writer.execute(statement, (repo, number)).fetchone()
+
+    return read
+
+
 @pytest.mark.timing
 def test_every_statement_of_the_decision_job_stays_within_100_ms(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
@@ -121,6 +158,7 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
     for name, statement in (("row with blockers", decide._ROW_BLOCKERS), ("both", decide._ROW_RECORDED_BLOCKERS)):
         assert reading(statement)() is not None
         _each_call(name, reading(statement))
+    _frozen_reads(writer, owner, repo, middle, clock)
     verdicts = iter(["wait", "blocked"] * CALLS)
 
     def write() -> None:
