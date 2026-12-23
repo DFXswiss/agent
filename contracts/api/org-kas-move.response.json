@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-kas-move.response.json",
+  "title": "POST /v1/orgs/{org}/kas/move response",
+  "description": "The version of the organization's record now stored.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "$ref": "../common.json#/$defs/positive"
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

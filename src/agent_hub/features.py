@@ -354,6 +354,16 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+ORG_KAS = "org_kas"
+"""The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
+ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,
+reveals (each reveal audited without the value) and removes the organization's one `kas` record and moves its own `kas`
+record from before to the organization (the routes `/v1/orgs/{org}/kas`, `/kas/reveal` and `/kas/move`); a user's
+`PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned`, while the user's stored record stays readable,
+deletable and rotated with the user's `CK`. The routes work together with `org_subscriptions`, whose wraps give the
+admins the organization's key: without it they answer `404 not_found`. Off, the routes do not exist and a user stores a
+`kas` record as before; a record of an organization stored while it was on stays stored, is listed for and sealed again
+by every rotation of the organization's key, and no device reads it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -410,6 +420,7 @@ FEATURES = (
     GITHUB_HOOK_KINDS,
     GITHUB_WRITE_ECHO,
     PR_OUTCOMES_COMPARE,
+    ORG_KAS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

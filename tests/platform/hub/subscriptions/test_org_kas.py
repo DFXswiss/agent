@@ -1,0 +1,354 @@
+"""U-HUB-credentials, ADR-418 and ADR-1892 as amended on 2026-12-23: the organization's KAS login
+(`agent_hub.credentials.orgkas`, switch `org_kas`). Every active admin reads, stores, replaces, reveals and removes the
+organization's one `kas` record - a second admin who did not store it as well as the first -, a member that is no
+admin, a former admin and an admin of another organization get `404 not_found`; a user's own record from before moves
+to the organization in one statement and is never lost; the organization's key rotation seals it again; the password
+reaches no table, audit row or log of the hub in clear. Switched off, none of it exists and a user stores a `kas`
+record as before."""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_hub.crypto.encoding import b64u_decode, canonical
+from agent_hub.crypto.ids import uuid7
+from tests.platform.feature_switches import without
+from tests.platform.hub.agents.test_own_identity_areas import admin_agent
+from tests.platform.hub.credentials.support import database_dump
+from tests.platform.hub.github.support import Studio
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _opened
+
+KAS = "kas"
+PASSWORD = "CANARY-kas-password-5d1e"
+"""The password of the made-up KAS login: it must never reach the hub in clear."""
+LOGIN = "w0000000"
+Json = dict[str, Any]
+
+
+def _body(note: str = "") -> Json:
+    return {"login": LOGIN, "password": f"{PASSWORD}{note}"}
+
+
+def _org_record(studio: Studio, record_id: str, version: int, author: Actor, *, epoch: int | None = None) -> Json:
+    """A `kas` record of the organization sealed under its key of `epoch` (default: the current one)."""
+    found = studio.org_epoch() if epoch is None else epoch
+    return studio.desk.record(
+        studio.org_actor,
+        KAS,
+        record_id=record_id,
+        version=version,
+        epoch=found,
+        author=author,
+        key=studio.org_key(found),
+        body=_body(f"-v{version}"),
+    )
+
+
+def _url(studio: Studio, part: str = "") -> str:
+    return f"/v1/orgs/{studio.org}/kas{part}"
+
+
+def _put(caller: Actor, studio: Studio, record: Json, expected: int) -> httpx.Response:
+    return caller.browser.put(_url(studio), json={"record": record, "expected_version": expected})
+
+
+def _stored(studio: Studio) -> str:
+    """The organization's `kas` record of version 1, stored by the scene's admin."""
+    record_id = uuid7()
+    response = _put(studio.scene.admin, studio, _org_record(studio, record_id, 1, studio.scene.admin), 0)
+    assert (response.status_code, response.json()) == (200, {"version": 1})
+    return record_id
+
+
+def _own(studio: Studio, owner: Actor) -> Json:
+    """A user's `kas` record from before (version 1, sealed under the user's `CK` of epoch 1), written as a hub from
+    before the switch stored it: while the switch is on, no user stores one any more."""
+    record = studio.desk.record(owner, KAS, body=_body("-own"))
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, 'kas', 1, 1, %s, %s, %s, %s, 'user', %s, true)",
+        record["header"]["id"],
+        owner.id,
+        canonical(record["header"]).decode("ascii"),
+        b64u_decode(record["ct"]),
+        b64u_decode(record["sig"]),
+        now,
+        now,
+    )
+    return record
+
+
+def _owners(studio: Studio) -> list[tuple[Any, ...]]:
+    return studio.rows(
+        "SELECT id::text, owner_id::text, owner_kind, version, epoch FROM hub.credential WHERE kind = 'kas' ORDER BY id"
+    )
+
+
+def test_every_admin_reads_and_changes_the_organizations_kas_login(desk: Any) -> None:
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    second = studio.promote(studio.scene.writer)  # an admin who never stored the record
+    _first_key(studio, second)
+    record_id = _stored(studio)
+    assert studio.rows(
+        "SELECT owner_id::text, owner_kind, is_primary FROM hub.credential WHERE id = %s", record_id
+    ) == [(studio.org, "org", True)]
+    # both admins read it and open it with the organization's key from their own wrap
+    for reader in (admin, second):
+        answer = reader.browser.get(_url(studio)).json()
+        assert answer["record"]["header"]["owner"] == studio.org
+        assert _opened(studio, reader, answer, admin) == _body("-v1")
+    # the second admin replaces it like the first; a stale version is refused with the stored one
+    response = _put(second, studio, _org_record(studio, record_id, 2, second), 1)
+    assert (response.status_code, response.json()) == (200, {"version": 2})
+    stale = _put(admin, studio, _org_record(studio, record_id, 2, admin), 1)
+    assert (stale.status_code, stale.json()) == (409, {"error": "version_conflict", "detail": {"expected": 2}})
+    # a repeat of the stored bytes is answered with the stored version
+    again = admin.browser.get(_url(studio)).json()["record"]
+    assert _put(second, studio, again, 1).json() == {"version": 2}
+    assert _opened(studio, admin, admin.browser.get(_url(studio)).json(), second) == _body("-v2")
+    # a second record of the organization does not exist: another ID is refused
+    other = _put(admin, studio, _org_record(studio, uuid7(), 3, admin), 2)
+    assert other.json() == {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}}
+    # the rotation of the organization's key finds it among the organization's primary records
+    listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["program_records"]
+    assert [(item["kind"], item["record"]["header"]["id"]) for item in listed] == [(KAS, record_id)]
+    puts = studio.audit("credential.put")
+    assert [(row[0], str(row[1]), row[4], row[5]) for row in puts[-2:]] == [
+        ("user", admin.id, record_id, {"kind": KAS, "version": 1, "owner_kind": "org"}),
+        ("user", second.id, record_id, {"kind": KAS, "version": 2, "owner_kind": "org"}),
+    ]
+    assert studio.rows(
+        "SELECT org_id::text FROM hub.audit WHERE action = 'credential.put' AND target_id = %s", record_id
+    ) == [(studio.org,), (studio.org,)]
+    # no device holds a notice of it, and no device reads it
+    assert studio.rows("SELECT count(*) FROM hub.credential_notice WHERE kind = 'kas'") == [(0,)]
+    device = desk.client(studio.scene.device)
+    assert device.get(f"/v1/device/credentials/{studio.org}/kas").status_code == 404
+    # the second admin removes it
+    assert second.browser.delete(_url(studio)).status_code == 200
+    assert admin.browser.get(_url(studio)).status_code == 404
+    assert second.browser.delete(_url(studio)).status_code == 404
+    [deleted] = studio.audit("credential.delete")
+    assert (str(deleted[1]), deleted[5]) == (second.id, {"kind": KAS, "version": 2, "owner_kind": "org"})
+
+
+def test_an_organization_without_a_key_takes_no_record_before_an_admin_creates_one(desk: Any) -> None:
+    """The record is sealed under the organization's current epoch: without one the write is `epoch_stale`; an admin's
+    rotation with no record creates the first epoch, as for the organization's subscriptions."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    refused = _put(admin, studio, _org_record(studio, uuid7(), 1, admin, epoch=1), 0)
+    assert refused.json() == {"error": "epoch_stale"}
+    _first_key(studio)
+    assert _put(admin, studio, _org_record(studio, uuid7(), 1, admin), 0).status_code == 200
+
+
+def test_nobody_but_an_active_admin_gets_anything(desk: Any) -> None:
+    """A member that is no admin, a former admin and the admin of another organization get `404 not_found` on every
+    route, as for an unknown or malformed organization; nothing changes."""
+    studio = Studio(desk)
+    scene = studio.scene
+    former = studio.promote(scene.writer)
+    _first_key(studio, former)
+    record_id = _stored(studio)
+    studio.execute(
+        "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", studio.org, former.id
+    )
+    _own(studio, scene.reader)
+    before = _owners(studio)
+    for person in (scene.reader, former, scene.stranger):
+        assert person.browser.get(_url(studio)).status_code == 404
+        assert _put(person, studio, _org_record(studio, record_id, 2, person), 1).status_code == 404
+        assert person.browser.delete(_url(studio)).status_code == 404
+        assert person.browser.post(_url(studio, "/reveal"), json={"version": 1}).status_code == 404
+        moved = _org_record(studio, uuid7(), 2, person)
+        assert person.browser.post(
+            _url(studio, "/move"), json={"record": moved, "expected_version": 1}
+        ).status_code == (404)
+    admin = scene.admin
+    for path in ("/v1/orgs/not-an-org/kas", f"/v1/orgs/{uuid7()}/kas"):
+        assert admin.browser.get(path).status_code == 404
+    assert _owners(studio) == before
+    assert studio.audit("credential.reveal") == []
+
+
+def test_a_reveal_is_audited_without_the_value_and_only_for_the_person(desk: Any) -> None:
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _stored(studio)
+    response = admin.browser.post(_url(studio, "/reveal"), json={"version": 1})
+    assert (response.status_code, response.json()) == (200, {})
+    [(actor_kind, actor_id, _device, target_kind, target_id, detail)] = studio.audit("credential.reveal")
+    assert (actor_kind, str(actor_id), target_kind, target_id) == ("user", admin.id, "credential", record_id)
+    assert detail == {"kind": KAS, "version": 1, "owner_kind": "org"}
+    stale = admin.browser.post(_url(studio, "/reveal"), json={"version": 2})
+    assert (stale.status_code, stale.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
+    # an agent with its own identity is never shown a password, even of its own admin
+    agent = admin_agent(desk).actor
+    refused = agent.browser.post(_url(studio, "/reveal"), json={"version": 1})
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden", "detail": {"reason": "human_only"}})
+    assert len(studio.audit("credential.reveal")) == 1
+
+
+def test_a_user_moves_its_own_record_to_the_organization(desk: Any) -> None:
+    """The same row and ID: the user's record disappears exactly when the organization's is stored; a repeat is
+    answered with the stored version; while the organization holds a record another move changes nothing."""
+    studio = Studio(desk)
+    scene, admin = studio.scene, studio.scene.admin
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    own = _own(studio, admin)
+    record_id = own["header"]["id"]
+    moved = _org_record(studio, record_id, 2, admin)
+    body = {"record": moved, "expected_version": 1}
+    wrong = admin.browser.post(_url(studio, "/move"), json={**body, "expected_version": 2})
+    assert (wrong.status_code, wrong.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
+    response = admin.browser.post(_url(studio, "/move"), json=body)
+    assert (response.status_code, response.json()) == (200, {"version": 2})
+    assert _owners(studio) == [(record_id, studio.org, "org", 2, 1)]
+    assert admin.browser.get("/v1/me/credentials/kas").status_code == 404
+    # the second admin reads what the first moved, without the first typing anything again
+    assert _opened(studio, second, second.browser.get(_url(studio)).json(), admin) == _body("-v2")
+    assert admin.browser.post(_url(studio, "/move"), json=body).json() == {"version": 2}
+    [deleted] = studio.audit("credential.delete")
+    assert (deleted[4], deleted[5]) == (record_id, {"kind": KAS, "version": 1, "owner_kind": "user"})
+    assert studio.audit("credential.put")[-1][4:] == (record_id, {"kind": KAS, "version": 2, "owner_kind": "org"})
+    # the second admin's own record cannot follow while the organization holds one: it stays its owner's
+    theirs = _own(studio, second)
+    later = _org_record(studio, theirs["header"]["id"], 2, second)
+    refused = second.browser.post(_url(studio, "/move"), json={"record": later, "expected_version": 1})
+    assert (refused.status_code, refused.json()) == (409, {"error": "conflict", "detail": {"reason": "exists"}})
+    assert second.browser.get("/v1/me/credentials/kas").json() == {"record": theirs}
+    # a caller without a record of its own moves nothing
+    unknown = {"record": _org_record(studio, uuid7(), 2, admin), "expected_version": 1}
+    assert admin.browser.post(_url(studio, "/move"), json=unknown).status_code == 404
+    assert second.browser.delete("/v1/me/credentials/kas").status_code == 200
+    assert _owners(studio) == [(record_id, studio.org, "org", 2, 1)]
+
+
+def test_switched_on_a_user_stores_no_kas_record_and_keeps_the_one_from_before(desk: Any) -> None:
+    studio = Studio(desk)
+    writer = studio.scene.writer
+    refused = desk.put(writer, desk.record(writer, KAS, body=_body()), 0)
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden", "detail": {"reason": "org_owned"}})
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = 'kas'") == [(0,)]
+    own = _own(studio, writer)
+    replaced = desk.put(writer, desk.record(writer, KAS, record_id=own["header"]["id"], version=2, body=_body()), 1)
+    assert replaced.json() == {"error": "forbidden", "detail": {"reason": "org_owned"}}
+    assert writer.browser.get("/v1/me/credentials/kas").json() == {"record": own}
+    # the rotation of the user's key seals it again like every record of the user
+    rotated = desk.record(
+        writer, KAS, record_id=own["header"]["id"], version=2, epoch=2, key=desk.key_only(writer, 2), body=_body()
+    )
+    recipients = [writer, studio.scene.device, studio.scene.other_device]
+    wraps = [desk.wrap(writer, writer, 2, recipient) for recipient in recipients]
+    response = writer.browser.post("/v1/me/credentials/rotate", json={"epoch": 2, "wraps": wraps, "records": [rotated]})
+    assert response.status_code == 200, response.text
+    assert writer.browser.get("/v1/me/credentials/kas").json() == {"record": rotated}
+    assert writer.browser.delete("/v1/me/credentials/kas").status_code == 200
+
+
+def test_the_rotation_of_the_organizations_key_keeps_it_for_the_remaining_admins(desk: Any) -> None:
+    """The rotation seals the `kas` record again with the organization's other records, all or nothing: without it the
+    rotation changes nothing; with it the remaining admin opens it under the new epoch and a former admin gets nothing
+    (here a demotion in the hub's projection of the membership, while the verified log still names its wrap)."""
+    studio = Studio(desk)
+    scene, admin = studio.scene, studio.scene.admin
+    former = studio.promote(scene.writer)
+    _first_key(studio, former)
+    record_id = _stored(studio)
+    studio.execute(
+        "UPDATE hub.org_member SET role = 'member' WHERE org_id = %s AND principal_id = %s", studio.org, former.id
+    )
+    readers = [scene.device, scene.other_device, admin, former]
+    missing = _key_epoch(studio, 2, readers, [])
+    assert (missing.status_code, missing.json()) == (409, {"error": "version_conflict"})
+    assert _owners(studio) == [(record_id, studio.org, "org", 1, 1)]
+    resealed = _org_record(studio, record_id, 2, admin, epoch=2)
+    rotated = _key_epoch(studio, 2, readers, [resealed])
+    assert (rotated.status_code, rotated.json()) == (200, {"epoch": 2, "records": 1})
+    answer = admin.browser.get(_url(studio)).json()
+    assert answer["record"]["header"]["epoch"] == 2
+    assert _opened(studio, admin, answer, admin) == _body("-v2")
+    assert former.browser.get(_url(studio)).status_code == 404
+    # the rotation noted no change of it for a device, which never reads it
+    assert studio.rows("SELECT count(*) FROM hub.credential_notice WHERE kind = 'kas'") == [(0,)]
+
+
+def test_the_password_never_reaches_the_hub_in_clear(desk: Any, caplog: pytest.LogCaptureFixture) -> None:
+    """Every row of every table and every log line of the whole flow - store, replace, reveal, move attempt, rotation,
+    delete - holds the password only sealed."""
+    caplog.set_level(logging.DEBUG)
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _stored(studio)
+    assert _put(admin, studio, _org_record(studio, record_id, 2, admin), 1).status_code == 200
+    assert admin.browser.post(_url(studio, "/reveal"), json={"version": 2}).status_code == 200
+    own = _own(studio, studio.scene.admin)
+    refused = admin.browser.post(
+        _url(studio, "/move"),
+        json={"record": _org_record(studio, own["header"]["id"], 2, admin), "expected_version": 1},
+    )
+    assert refused.status_code == 409
+    readers = [studio.scene.device, studio.scene.other_device, admin]
+    assert _key_epoch(studio, 2, readers, [_org_record(studio, record_id, 3, admin, epoch=2)]).status_code == 200
+    dump = "\n".join(database_dump(desk))
+    assert PASSWORD not in dump
+    assert LOGIN not in dump
+    assert PASSWORD not in caplog.text
+    audits = json.dumps(studio.rows("SELECT detail FROM hub.audit WHERE detail IS NOT NULL"), default=str)
+    assert PASSWORD not in audits
+    assert admin.browser.delete(_url(studio)).status_code == 200
+
+
+@pytest.mark.parametrize("switches", [without("org_kas")], ids=["org-kas-off"])
+def test_switched_off_none_of_it_exists(desk: Any) -> None:
+    """Off, the routes do not exist and a user stores a `kas` record as before; a record of the organization stored
+    while it was on is still listed for the rotation of the organization's key."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record = _org_record(studio, uuid7(), 1, admin)
+    assert _put(admin, studio, record, 0).status_code == 404
+    assert admin.browser.get(_url(studio)).status_code == 404
+    assert admin.browser.delete(_url(studio)).status_code == 404
+    assert admin.browser.post(_url(studio, "/reveal"), json={"version": 1}).status_code == 404
+    assert admin.browser.post(_url(studio, "/move"), json={"record": record, "expected_version": 1}).status_code == 404
+    writer = studio.scene.writer
+    stored = desk.put(writer, desk.record(writer, KAS, body=_body()), 0)
+    assert (stored.status_code, stored.json()) == (200, {"version": 1})
+    # a record of the organization stored while the switch was on
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, 'kas', 1, 1, %s, %s, %s, %s, 'org', %s, true)",
+        record["header"]["id"],
+        studio.org,
+        canonical(record["header"]).decode("ascii"),
+        b64u_decode(record["ct"]),
+        b64u_decode(record["sig"]),
+        now,
+        now,
+    )
+    listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["program_records"]
+    assert [item["kind"] for item in listed] == [KAS]
+
+
+@pytest.mark.parametrize("switches", [without("org_subscriptions")], ids=["org-subscriptions-off"])
+def test_without_the_organizations_subscriptions_no_admin_holds_its_key_and_nothing_answers(desk: Any) -> None:
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    assert admin.browser.get(_url(studio)).status_code == 404
+    record = studio.desk.record(studio.org_actor, KAS, epoch=1, author=admin, key=studio.org_key(1), body=_body())
+    assert _put(admin, studio, record, 0).status_code == 404
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = 'kas'") == [(0,)]

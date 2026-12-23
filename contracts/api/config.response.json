@@ -374,6 +374,10 @@
         "pr_outcomes_compare": {
           "type": "boolean",
           "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every covered link - a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted - and keeps it beside the booked outcome with the kind of their difference and the day's count of each new kind; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "org_kas": {
+          "type": "boolean",
+          "description": "ADR-418 and ADR-1892 as amended on 2026-12-23: the KAS login of the mail provider belongs to the organization - every active admin stores, reads, reveals and removes the organization's one kas record and moves an own kas record from before to it (GET, PUT and DELETE /v1/orgs/{org}/kas, POST /v1/orgs/{org}/kas/reveal and /kas/move), and a user's PUT /v1/me/credentials/kas is 403 forbidden with reason org_owned; off, the routes do not exist and a user stores a kas record as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

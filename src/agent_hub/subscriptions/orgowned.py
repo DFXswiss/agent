@@ -17,8 +17,9 @@ another user's record.
   keeps its ID, so its readings, limits, usage and history stay attached, and the mirrors that name the owner
   (`MIRRORS`) follow it.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
-  admins, their agents) and every record of the organization sealed again under it, all or nothing; the client of an
-  admin runs it after an admin was removed or demoted (section 2).
+  admins, their agents) and every record of the organization sealed again under it, all or nothing - its KAS login
+  (`agent_hub.credentials.orgkas`) included; the client of an admin runs it after an admin was removed or demoted
+  (section 2).
 """
 
 from __future__ import annotations
@@ -534,12 +535,12 @@ def _rotate_org(
         detail={"epoch": epoch, "records": len(updates), "owner_kind": records.ORG},
         agent=author.id if author.kind == "agent" else None,
     )
-    # the organization's primary records of `records.ORG_PRIMARY_KINDS` only to the central executors that read them
+    # the organization's primary records of `records.ORG_PRIMARY_KINDS` only to the central executors that read them;
+    # its KAS login to no device, since no device reads it (`agent_hub.credentials.orgkas`)
+    noticed = sorted(kinds - {records.KAS})
     devices = (
-        notices.note_change(
-            connection, org, sorted(kinds), now, root_key=root_key, central_kinds=records.ORG_PRIMARY_KINDS
-        )
-        if kinds
+        notices.note_change(connection, org, noticed, now, root_key=root_key, central_kinds=records.ORG_PRIMARY_KINDS)
+        if noticed
         else []
     )
     return records.Rotation(devices=tuple(devices), recipients=wrapped.recipients)

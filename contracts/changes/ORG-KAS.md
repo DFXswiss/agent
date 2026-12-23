@@ -1,0 +1,26 @@
+# ORG-KAS – contract changes of the organization's KAS login
+
+ADR-027 section 3, additive; ADR-418 and ADR-1892 as amended on 2026-12-23 (the owner decision of that day: the KAS login of the mail provider belongs to the organization, and every active admin has access to it without a grant per person).
+Everything new is behind the feature `org_kas` (`config.response.json`); off, nothing below exists and a user stores a `kas` record as before.
+
+## API (`api/`)
+- New `GET /v1/orgs/{org}/kas` (`org-kas-get`, read log `read.org.kas`): the organization's sealed `kas` record and `updated_at`, for every active admin; `404 not_found` without one and for anybody else.
+- New `PUT /v1/orgs/{org}/kas` (`org-kas-put`): `{record, expected_version}` -> `{version}`, an active admin stores or replaces it, sealed under the organization's current credential key epoch, author the caller; audit `credential.put` with `owner_kind` `org`.
+- New `DELETE /v1/orgs/{org}/kas` (`org-kas-delete`): audit `credential.delete` with `owner_kind` `org`.
+- New `POST /v1/orgs/{org}/kas/reveal` (`org-kas-reveal`): `{version}` -> `{}`, the audit row `credential.reveal` of a password the client is about to show, without the value; only the person's own identity (`403 forbidden` with reason `human_only` for an agent).
+- New `POST /v1/orgs/{org}/kas/move` (`org-kas-move`): `{record, expected_version}` -> `{version}`, the caller's own `kas` record becomes the organization's in one statement (same ID); `409 conflict` with reason `exists` while the organization holds one; audit `credential.delete` (`owner_kind` `user`) and `credential.put` (`owner_kind` `org`).
+- Every one of them answers `404 not_found` for a member that is no admin, a former admin, an admin of another organization, an unknown or malformed organization, and while the feature `org_subscriptions` is off.
+- `PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned` while `org_kas` is on; a user's stored record stays readable (`GET`), deletable (`DELETE`) and is rotated with the user's `CK` as before.
+- `org-subscriptions.response.json`: `program_records` may hold the organization's `kas` record too (kind `kas`, at most 2 items): a client seals each item again with every rotation of the organization's key, by its header, and shows only the kinds it knows.
+- `org-credentials-rotate.request.json`: `records` takes one more record (222), the organization's `kas` record.
+
+## Common (`common.json`)
+- The error detail `reason` takes `org_owned` and `human_only`.
+
+## Audit (`audit/`, `enums/audit-actions.json`)
+- New action `credential.reveal` (`audit/credential.reveal.json`: `kind` `kas`, `version`, `owner_kind` `org`) and the read action `read.org.kas`.
+
+## Order of deployment
+- The hub deploys first.
+- A tool or web client from before against the new hub: its `credentials set-kas` gets `403 forbidden` (`org_owned`) and stores nothing; its `subscriptions org-rotate` seals the organization's `kas` record again from `program_records`, so the rotation stays complete; it knows no route of the organization's KAS login.
+- A new client against a hub from before: the routes answer `404 not_found` (unknown route), `GET /v1/config` names no `org_kas` (off), so the client keeps the user's record as before and moves nothing.

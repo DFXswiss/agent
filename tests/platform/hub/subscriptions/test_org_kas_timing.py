@@ -1,0 +1,151 @@
+"""U-HUB-credentials (timing, rule E-87, ADR-1191 sections 2 and 6), ADR-418 and ADR-1892 as amended on 2026-12-23:
+every route of the organization's KAS login (`agent_hub.credentials.orgkas`) and the calls it extends answer within
+100 ms for each single call, and every statement of them stays within 100 ms.
+
+The volume: the organization holds 200 subscriptions (`test_org_owned_timing._seed`) and its `kas` record;
+`RECORDS` records of other owners (`hub.credential`: half other organizations' `kas` records, so the probe of the
+unique index `credential_owner_primary` reads among many rows of the kind, half users' records). No production row was
+read: the figure is an estimate above production's.
+
+Each route is measured through the hub's application from the request to the last byte of its answer (`slowest`, every
+single call of `TRIES`); a write that cannot be repeated with the same body is measured once per call (`slowest_once`):
+`TRIES` new versions, `TRIES` moves of an admin's own record from before, each followed by the removal of the
+organization's record, and `ROTATIONS` rotations of the organization's key with the `kas` record and the 200
+subscriptions sealed again. Every route is also taken from the hub's own figures (`agent_hub.http.timing`, the measure
+of ADR-1191 section 2) with the longest statement of its requests; the bound holds for both figures of every route."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto.encoding import b64u_decode, canonical
+from agent_hub.crypto.ids import uuid7
+from agent_hub.http import timing
+from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
+from tests.platform.hub.github.support import Studio
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions.test_org_kas import KAS, _body, _org_record, _url
+from tests.platform.hub.subscriptions.test_org_owned import _key_epoch
+from tests.platform.hub.subscriptions.test_org_owned_timing import _seed, slowest_once
+from tests.platform.hub.subscriptions.test_org_program_subscription_timing import _OTHER_RECORDS, _at_hub
+
+RECORDS = 100_000
+"""Records of other owners (`hub.credential`): half other organizations' `kas` records, half users' records."""
+ROTATIONS = 3
+"""Rotations of the organization's key, each a single request measured on its own (a rotation is no repeat)."""
+
+
+def _own(studio: Studio, owner: Actor) -> dict[str, Any]:
+    """An admin's `kas` record from before (version 1 under the admin's `CK`), written as a hub from before did."""
+    record = studio.desk.record(owner, KAS, body=_body("-own"))
+    now = studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
+        " created_at, is_primary) VALUES (%s, %s, 'kas', 1, 1, %s, %s, %s, %s, 'user', %s, true)",
+        record["header"]["id"],
+        owner.id,
+        canonical(record["header"]).decode("ascii"),
+        b64u_decode(record["ct"]),
+        b64u_decode(record["sig"]),
+        now,
+        now,
+    )
+    return record
+
+
+def _volume(studio: Studio, owner: Any, record_id: str) -> None:
+    """The records of other owners of the module docstring, copied from the organization's `kas` record by the owner
+    connection outside the hub's timing."""
+    with owner.transaction():
+        owner.execute(_OTHER_RECORDS, {"record": record_id, "count": RECORDS})
+    owner.execute("ANALYZE hub.credential")
+
+
+def _moves(studio: Studio) -> dict[str, float]:
+    """`TRIES` moves of the admin's own record to the organization, each followed by the removal of the organization's
+    record (both measured once per call); the admin's record of the next move is written outside the measure."""
+    admin = studio.scene.admin
+    moved, removed = 0.0, 0.0
+    for _ in range(TRIES):
+        own = _own(studio, admin)
+        body = {"record": _org_record(studio, own["header"]["id"], 2, admin), "expected_version": 1}
+        moved = max(moved, slowest_once(lambda b=body: status(admin.browser.post(_url(studio, "/move"), json=b), 200)))
+        removed = max(removed, slowest_once(lambda: status(admin.browser.delete(_url(studio)), 200)))
+    return {"POST /v1/orgs/{org}/kas/move": moved, "DELETE /v1/orgs/{org}/kas": removed}
+
+
+def _rotations(studio: Studio, recipients: list[Actor], record_id: str, version: int, ids: list[str]) -> float:
+    """The slowest of `ROTATIONS` rotations of the organization's key by its admin, each sealing the `kas` record
+    (stored at `version`) and the 200 subscriptions (stored at version 1) again under the next epoch; the records are
+    sealed outside the measure, each rotation is one request measured on its own."""
+    admin = studio.scene.admin
+    worst = 0.0
+    for step in range(1, 1 + ROTATIONS):
+        epoch = 1 + step
+        sealed = [_org_record(studio, record_id, version + step, admin, epoch=epoch)]
+        sealed += [
+            studio.desk.record(
+                studio.org_actor,
+                first_program.KIND,
+                record_id=rid,
+                version=1 + step,
+                epoch=epoch,
+                author=admin,
+                key=studio.org_key(epoch),
+                body=first_program._body(),
+            )
+            for rid in ids
+        ]
+
+        def rotate(e: int = epoch, r: list[dict[str, Any]] = sealed) -> None:
+            answer = _key_epoch(studio, e, recipients, r)
+            status(answer, 200)
+            assert answer.json() == {"epoch": e, "records": len(r)}, answer.text
+
+        worst = max(worst, slowest_once(rotate))
+    return worst
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_routes_of_the_organizations_kas_login_answer_within_100_ms(
+    desk: Any, owner: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    studio = Studio(desk)
+    scene, admin = studio.scene, studio.scene.admin
+    recipients = [scene.device, scene.other_device, admin]
+    status(_key_epoch(studio, 1, recipients), 200)
+    _job, ids = _seed(studio)
+    first = _org_record(studio, uuid7(), 1, admin)
+    record_id = first["header"]["id"]
+    status(admin.browser.put(_url(studio), json={"record": first, "expected_version": 0}), 200)
+    _volume(studio, owner, record_id)
+    # the hub's own figures of every request and statement from here on (`agent_hub.http.timing`, ADR-1191)
+    at_hub = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", at_hub)
+    figures = {
+        "GET /v1/orgs/{org}/kas": slowest(lambda: status(admin.browser.get(_url(studio)), 200)),
+        "POST /v1/orgs/{org}/kas/reveal": slowest(
+            lambda: status(admin.browser.post(_url(studio, "/reveal"), json={"version": 1}), 200)
+        ),
+        "GET /v1/orgs/{org}/subscriptions (program_records with the kas record)": slowest(
+            lambda: status(admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions"), 200)
+        ),
+    }
+    worst = 0.0
+    for version in range(2, 2 + TRIES):
+        body = {"record": _org_record(studio, record_id, version, admin), "expected_version": version - 1}
+        worst = max(worst, slowest_once(lambda b=body: status(admin.browser.put(_url(studio), json=b), 200)))
+    figures["PUT /v1/orgs/{org}/kas"] = worst
+    figures["POST /v1/orgs/{org}/credentials/rotate (the kas record and 200 subscriptions)"] = _rotations(
+        studio, recipients, record_id, 1 + TRIES, ids
+    )
+    status(admin.browser.delete(_url(studio)), 200)
+    figures.update(_moves(studio))
+    figures.update(_at_hub(at_hub))
+    report(figures)
+    assert "at the hub: POST /v1/orgs/{org}/kas/move" in figures, figures
+    assert all(seconds < BOUND for seconds in figures.values()), figures

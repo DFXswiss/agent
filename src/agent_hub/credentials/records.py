@@ -22,7 +22,8 @@ record per owner. The
 owner is a user (`owner_kind = user`, sealed under the user's `CK`) or an organization (`org`). An organization's
 records are its company `github` records and its further `claude_subscription` records (ADR-1892), never primary, and
 one primary record of each kind of `ORG_PRIMARY_KINDS` (`openai_subscription`, its subscription of the second agent
-program, ADR-1882 as amended on 2026-12-21). They are sealed under the **org credential key** (the `cred` scope of the
+program, ADR-1882 as amended on 2026-12-21) and its KAS login (`kas`, the owner decision of 2026-12-23,
+`agent_hub.credentials.orgkas`). They are sealed under the **org credential key** (the `cred` scope of the
 org, KM-35), whose readers are the org's devices assigned to a workgroup and, since ADR-1892, its active admins and
 their agents: the admin who writes a company record creates the next epoch with every write
 (`key {epoch, wraps}`: epoch = current + 1, else `409 version_conflict`; one wrap of that epoch for every reader device,
@@ -101,6 +102,7 @@ SUBSCRIPTION = "claude_subscription"
 MAILBOX = "mailbox"
 PERSONAL_RULES = "personal_rules"
 TELEGRAM_BOT = "telegram_bot"
+KAS = "kas"
 MULTI_KINDS = frozenset({GITHUB, SUBSCRIPTION, MAILBOX, PERSONAL_RULES})
 
 
@@ -133,6 +135,11 @@ ORG_PRIMARY_KINDS = frozenset({"openai_subscription"})
 subscription login held by the organization like its Claude subscriptions, ADR-1892), sealed under the organization's
 credential key: the device routes address it with the organization as owner (`put_record`, `get_record`,
 `stored_epoch` with `owner_kind` `org`); every other kind of an organization stays behind the routes of its own area."""
+ORG_SINGLE_KINDS = ORG_PRIMARY_KINDS | {KAS}
+"""Every kind an organization holds one primary record of: those of `ORG_PRIMARY_KINDS` and, since the owner decision
+of 2026-12-23 (ADR-418 and ADR-1892 as amended), its KAS login (`kas`), which only the routes of
+`agent_hub.credentials.orgkas` address and no device reads. Each is listed for the rotation of the organization's key
+(`org_program_records`) and sealed again by it."""
 _PRIMARY = "owner_kind = %s AND is_primary"
 """`_LEGACY` for either kind of owner: the owner's primary record (an organization's only of `ORG_PRIMARY_KINDS`)."""
 
@@ -935,13 +942,15 @@ def stored_epoch(connection: Connection, owner: UUID, kind: str, owner_kind: str
 
 
 def org_program_records(connection: Connection, org: UUID) -> list[dict[str, Any]]:
-    """The organization's primary records of `ORG_PRIMARY_KINDS` (at most one per kind, one statement), each as
+    """The organization's primary records of `ORG_SINGLE_KINDS` (at most one per kind, one statement), each as
     `{kind, record}`, ordered by kind: what every admin's list shows and the rotation of the organization's key seals
-    again with its other records (`agent_hub.subscriptions.orgowned.rotate_org`)."""
+    again with its other records (`agent_hub.subscriptions.orgowned.rotate_org`). The `kas` record is listed whatever
+    the switch `org_kas`: a client from before ADR-418 as amended seals it again like the program's record, by its
+    header, so its rotation stays complete."""
     rows = connection.execute(
         "SELECT kind, header_text, ct, sig FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org'"
         " AND is_primary AND kind = ANY(%s::text[]) ORDER BY kind",
-        (org, sorted(ORG_PRIMARY_KINDS)),
+        (org, sorted(ORG_SINGLE_KINDS)),
     ).fetchall()
     return [{"kind": kind, "record": record_json(text, bytes(ct), bytes(sig))} for kind, text, ct, sig in rows]
 
