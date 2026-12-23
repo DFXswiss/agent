@@ -132,6 +132,7 @@ Every function returns a `Read[T]`, never a bare value and never a silent defaul
 ## 4. What is not settled, and who settles it
 
 - The exact column names of the planned tables of section 2: the package that builds each, in its migration, with a dated line here when it differs from section 2.
+  S3b (#2243) and S6 (#2250) were opened on 2026-12-23 beside this file; where their merged code differs from section 2, the code holds and this file is corrected.
 - The rule "the latest check run of a name" after a re-run: S4, by its comparison with `filter=latest` and `filter=all` (the plan's section 4.1).
 - The hub's own merge word in `merge_facts`: S6 with S8, from `agent_runner.github.hubpull` as the plan's section 4.1 says.
 - Whether a session under a person's account reads any function: open decision O-6 of the owner; until then such a session keeps its reads.

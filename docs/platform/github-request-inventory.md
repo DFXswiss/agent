@@ -630,6 +630,27 @@ Each package is one pull request; the order keeps production working after each,
 A new capability stands behind the feature switch named with it (`src/agent_hub/features.json`); a fix of a defect stands behind none.
 "Compared" means section 3.7 of the ADR: the old read still goes out, its answer is compared with the mirror's, and the differences are counted by cause.
 
+### Status of the packages (2026-12-23)
+
+Read on 2026-12-23 from the repository and its pull requests; "in `main`" follows a read of `main` at `ff73254d`.
+A date of production or of a clean comparison stands here only where the repository proves it; an empty cell names its condition.
+
+| Package | Pull request | Merged | Live in production since | Comparison clean since | Earliest switch date |
+|---|---|---|---|---|---|
+| S0 | #2065 | yes, in `main` | not known from the repository | none: a measurement | none: no switch |
+| S1a | #2090 | yes, in `main` | not known from the repository | after its activation, which follows S1c | after S1c's release |
+| S1b | #2177 | yes, in `main` | not known from the repository | from the release of activation #2184 | seven clean days after that |
+| S1c | #2187 | no, open | - | - | its merge and release |
+| S2 | #2092 | yes, in `main`; activation #2185 in `develop` only | not known from the repository | none: no comparison | the release that carries #2185 |
+| S3a | #2110 | yes, `develop` only (release #2237 open) | not known from the repository | from the release of activation #2247 | seven clean days after that |
+| S3b | #2243 | no, draft | - | - | - |
+| S6 | #2250 | no, draft | - | - | - |
+| P8 slice one | #2178 | yes, in `main` | not known from the repository | from the activation of `pr_outcomes_compare` | seven clean days after that |
+| P8 slice two | #2242 | no, draft | - | - | - |
+| S3c, S4, S5, S7 to S12 | none on 2026-12-23 | - | - | - | - |
+
+- The critical path from these states to S10 and S11 is the section "The critical path to S10 and S11" below.
+
 ### S0: measure the baseline per call site
 
 - Changes: the hub counts its own requests per exit function, endpoint class and outcome, on the instrument of #1914; the CI controller and the central builds report per kind; the bytes of the stored deliveries per day and their alarm (W4).
