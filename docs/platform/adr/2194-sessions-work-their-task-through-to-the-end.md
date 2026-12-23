@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-23, the owner's order of the same day).
 Amended on 2026-12-23 by pull request #2310 (the findings of Review 2 of #2194): section "Amendment of 2026-12-23 (#2310)".
+Amended on 2026-12-23 by pull request #2335 (the findings of the first review of #2310's merged head): section "Amendment of 2026-12-23 (#2335)".
 It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (a question of a session names one reason of a closed list where the switch `work_through` is on) and [ADR-098](098-working-modes.md) section 3 (the refusals `mode_not_instructed` and `mode_needs` no longer send the session to ask).
 It extends the principle of [ADR-989](989-orchestrator-decides-obvious-choices-itself.md), which the hosted orchestrator follows since 2026-12-11, to every session.
 It amends step 8 of the instruction "fix merge conflicts" of [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9 (its version stays 2) and the job texts of [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) that tell a session to ask.
@@ -102,7 +103,7 @@ The contract change is `contracts/changes/QUESTION-RULE.md`; the hub names the r
 The contract change is `contracts/changes/EARLY-STOP.md`; the pattern is the moved-target check of ADR-1316 P9b, built from the start on the hub ([E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)): the hub writes a text rule, the guest applies it to the text the hub must not read and names only
 the rule's version and the kind, the hub decides from its own state and continues the session through its notices.
 
-1. **Detection (the guest, `agent_guest.early_stop`; the rule `agent_hub.earlystop.rule`, version 1, version 2 since #2310).**
+1. **Detection (the guest, `agent_guest.early_stop`; the rule `agent_hub.earlystop.rule`, version 1, version 2 since #2310, version 3 since #2335).**
    - When a prompt is accepted whose sender line is not the platform's (an instruction of a person, or text typed into the pane), the control process sets the session's scope: `only` when the instruction restricts the whole task to an answer, a plan or a stop (pattern `only`: it ends with a question mark, opens
      with a stop, also a polite one, asks to answer, explain, plan, review or read only, asks for a plan and nothing after it, or forbids all change or all work, also in German), else `work`; a restriction of a part ("do not change the public API") leaves it `work`.
      A prompt of the platform leaves the scope as it is.
@@ -156,18 +157,21 @@ the rule's version and the kind, the hub decides from its own state and continue
    - Recognised and tested exceptions, taken out first: a negation of open work or of a step (also "ich werde nicht"), open work named as finished, a status line whose value is none, the known closing courtesies, and the two line forms for a person and for other work.
      A finished statement is taken out in the listed forms.
      A verb-first form is not taken out after a negation directly before its verb (not, n't, never, yet) or with but, except or besides between its verb and the open work.
+     The negation guard (`_EN_NOT`) applies to every verb-first form, also to the verbs the rule held before #2310, so "I have not addressed the remaining points." and "I have not removed the TODO." are open work; before #2310 they were read as finished.
      A partial result worded otherwise (a quantifier such as some, most, only, not all; an exception after the open work; the German forms; the plural TODOs) is read as finished and the turn is not continued, as on develop.
      So "I have not finished the TODO", "we haven't implemented the TODO yet" and "finished everything but the TODO" stay open work, while "fixed most of the remaining items", "removed the TODO but kept the test", "ich habe alles ausser dem TODO entfernt" and "not all TODOs are done yet" are read as finished.
    - Recognised and tested answer-only classes: (1) a question sentence that is no request for work, (2) a request or an imperative whose verb asks for an answer, (3) a stop that ends its clause, (4) only/just with answer, explain, plan, review or read, (5) a plan request, also in a request form, (6) a ban of all change or work; everything else is work.
    - A question sentence counts as a request for work only in the listed request forms: "can/could/would/will you", "would you mind / do you mind / would you be able to", "kannst/könntest/würdest/magst du", a tag question after an imperative (tags: ok, okay, alright, please, bitte, ja), a work clause after "then/dann/danach/anschliessend", and a German verb in the second person with "du" or "ihr".
      That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`) and no verb that asks for an answer.
      A request form counts as work when any of its coordinated verbs asks for work.
-     In German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und" or "sowie" joins another part to it, before or after that verb, even when that part asks for an answer as well.
+     In German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und", "sowie", "oder" or "aber" joins another part to it, before or after that verb, even when that part asks for an answer as well.
      A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work.
-     Inside a request form, a part joined with "and", "plus" or "also" counts as work unless it opens with a word that asks for none, so an answer request that joins two nouns or adjectives ("the difference between merge and rebase") is read as work - the cheap direction.
+     Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work unless it opens with a word that asks for none.
+     So an answer request that joins two nouns, adjectives or verbs with one of the conjunctions (und, sowie, oder, aber; and, plus, also, or, but) is read as work - the cheap direction: "the difference between merge and rebase", "whether it fails or passes".
      A request for work worded as another kind of question (for example in the third person or the passive: "Is someone going to fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
      This is one of the two places where the rule leans to answer-only, because every question would otherwise count as work.
-     The other is an imperative of class (2): only "explain", "erklär…" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one, so "answer", "clarify" and "tell me when" are work, and such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
+     The other is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one.
+     A noun or adjective of these stems ("Erklärung", "erklärende Kommentare"), a compound ("Explain-Plan") and the database command "explain analyze" are work, as are "answer", "clarify" and "tell me when", while such an imperative that names a document to write ("explain the flag in the README") is still read as an answer.
    - Outside a question, a clause asks for work unless its opening word is known to ask for none (a question word, an auxiliary, a pronoun, an article, a negation, or a verb of answer, review, plan or stop), and another sentence that asks for work makes the whole instruction one of work.
    - A wrong continuation of a finished turn costs at most two prompts per instruction of a person, one after a turn that did nothing, each telling the session to say so in one sentence and end its turn, and every case is audited.
    - The scope is lost with a restart of the guest's control process until the next instruction of a person, and a wait the hub does not see (a person asked in plain text outside the platform) can be continued.
@@ -191,6 +195,23 @@ Pull request #2310 fixes the findings of Review 2 of #2194 behind the same switc
    A subagent reports a refusal and the work it could complete to its main agent; a main session does its independent work first and then asks with `human.question` and the reason `missing_access` (`agent_runner.queries.rights`, `agent_runner.profiles`).
 6. **Switch off.**
    Nothing of this is listed, decided or handed with the switch off; an older runner ignores `turn`, an older hub refuses a report with it (`outbox.rejected`, the hub deploys first), and an older guest keeps the former promotion of `pending`.
+
+## Amendment of 2026-12-23 (#2335)
+
+Pull request #2335 fixes the findings of the first review of #2310's merged head behind the same switch `work_through`; the contract change is `contracts/changes/EARLY-STOP-RULE-3.md`.
+
+1. **Only the imperative of "erklären".**
+   An imperative of class (2) opens with "explain", "erklär", "erkläre", "erklärt", "erklären" or "tell me/us" / "sag mir/uns" before a question word, never as the first part of a compound or in "explain analyze" (`rule._ASK`).
+   So "Bitte erklärende Kommentare im Parser ergänzen." and "Erklärung im README ergänzen." are work again, as before #2310.
+2. **Every conjunction joins.**
+   A German request whose parts "und", "sowie", "oder" or "aber" join (`rule._DE_JOIN`) and an English request whose parts "and", "plus", "also", "or" or "but" join count as work when any part asks for work, as decision 7 of "Early stop" says.
+   So "Kannst du den Fehler beheben oder mir erklären, warum das nicht geht?" and "Can you explain why it fails or fix it?" are work.
+3. **The negation guard, stated.**
+   Decision 7 of "Early stop" names that `_EN_NOT` holds for every verb-first form, also for the verbs the rule held before #2310, which #2310 changed without saying so.
+4. **The rule, version 3.**
+   A hub built after #2310 may have sent version 2, and a runner fetches the rule only for a version it does not hold (`agent_runner.rules.early_stop.take`), so changed patterns under the number 2 would never reach it.
+   The version rises to 3, and the hub keeps accepting versions 1 and 2 (`rule.VERSIONS`).
+   The form of the rule is unchanged, so the change needs no guest change and no raise file.
 
 ## Alternatives
 

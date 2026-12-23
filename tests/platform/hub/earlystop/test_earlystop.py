@@ -638,16 +638,17 @@ def test_the_hubs_model_takes_a_turn_absent_or_named_never_null() -> None:
         bodies.StoppedEarly.model_validate({**base, "turn": None})
 
 
-def test_a_report_of_the_rules_first_version_is_still_taken(ops: Ops) -> None:
-    """A released hub may have sent version 1 before #2310 raised it: a guest that still holds it reports a case the
-    hub stores (`rule.VERSIONS`)."""
-    assert rule.VERSION == 2
-    assert frozenset({1, 2}) == rule.VERSIONS
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_report_of_an_earlier_version_of_the_rule_is_still_taken(ops: Ops, version: int) -> None:
+    """A released hub may have sent version 1 before #2310 raised it, and version 2 before #2335 raised it: a guest
+    that still holds one of them reports a case the hub stores (`rule.VERSIONS`)."""
+    assert rule.VERSION == 3
+    assert frozenset({1, 2, 3}) == rule.VERSIONS
     now = _now(ops)
     _task, session = ops.session()
     _turn(ops, session, now - timedelta(minutes=2))
     seq = ops.outbox.position() + 1
-    detail = {"rule": 1, "cause": "question", "at": format_time(now - timedelta(minutes=1))}
+    detail = {"rule": version, "cause": "question", "at": format_time(now - timedelta(minutes=1))}
     item = ops.outbox.audit(seq, "session.stopped_early", detail, session_id=session)
     assert ops.outbox.statuses(item) == [(seq, "ok", None)]
     assert _events(ops, session) == [("found", None, None)]

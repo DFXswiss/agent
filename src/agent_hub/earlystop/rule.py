@@ -45,21 +45,23 @@ Which way the detection leans. The rule reads phrases, not meaning, so it errs; 
   to", "kannst/könntest/würdest/magst du", a tag question after an imperative (tags: ok, okay, alright, please, bitte,
   ja), a work clause after "then/dann/danach/anschliessend", and a German verb in the second person with "du" or "ihr".
   That German verb counts only when it is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`)
-  and no verb that asks for an answer. A request form counts as work when any of its coordinated verbs asks for work;
-  in German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und" or
-  "sowie" joins another part to it, before or after that verb, even when that part asks for an answer as well. A
-  request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks for no work.
-  Inside a request form, a part joined with
-  "and", "plus" or "also" counts as work unless it opens with a word that asks for none, so an answer request that
-  joins two nouns or adjectives ("the difference between merge and rebase") is read as work - the cheap direction. A
-  request
+  and no verb that asks for an answer. A request form counts as work when any of its coordinated verbs asks for work.
+  In German, where the verb comes last, a request with a verb that asks for an answer counts as work when "und",
+  "sowie", "oder" or "aber" joins another part to it, before or after that verb, even when that part asks for an
+  answer as well. A request form whose object is a plan ("can you make a plan?", "kannst du einen Plan machen?") asks
+  for no work. Inside a request form, a part joined with "and", "plus", "also", "or" or "but" counts as work unless
+  it opens with a word that asks for none. So an answer request that joins two nouns, adjectives or verbs with one of
+  the conjunctions (und, sowie, oder, aber; and, plus, also, or, but) is read as work - the cheap direction: "the
+  difference between merge and rebase", "whether it fails or passes". A request
   for work worded as another kind of question (for example in the third person or the passive: "Is someone going to
   fix this?", "Wird das noch behoben?", "Should this be fixed?") is read as a question, so its turn is not continued.
   This is one of the two places where the rule leans to answer-only, because every question would otherwise count as
-  work. The other is an imperative of class (2): only "explain", "erklär…" and "tell me/us" or "sag mir/uns" before a
-  question word (why, which, what, how, whether, if; warum, weshalb, welche…, was, wie, ob) open one, so "answer",
-  "clarify" and "tell me when" are work, and such an imperative that names a document to write ("explain the flag in
-  the README") is still read as an answer.
+  work. The other is an imperative of class (2): only "explain", "erklär", "erkläre", "erklärt", "erklären" and
+  "tell me/us" or "sag mir/uns" before a question word (why, which, what, how, whether, if; warum, weshalb, welche…,
+  was, wie, ob) open one. A noun or adjective of these stems ("Erklärung", "erklärende Kommentare"), a compound
+  ("Explain-Plan") and the database command "explain analyze" are work, as are "answer", "clarify" and "tell me
+  when", while such an imperative that names a document to write ("explain the flag in the README") is still read as
+  an answer.
 - The three causes keep their precision and do not chase every phrasing: a cause is named only for the classes of
   phrases listed with `question`, `announced` and `open`, a finished statement of the same words is taken out first
   (`negated`), and any other wording is no early stop. A missed early stop leaves the session as before the rule; a
@@ -76,10 +78,13 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 2
+VERSION = 3
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
 of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
-already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`)."""
+already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`). 3 since #2335 (the first review
+of #2310's merged head): a hub built after #2310 may have sent version 2, and a runner fetches the rule only for a
+version it does not hold (`agent_runner.rules.early_stop.take`), so changed patterns under the number 2 would never
+reach it and a report naming 2 would not say which patterns matched."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
@@ -101,8 +106,9 @@ _HANDED = re.compile(
 
 
 _EN_NOT = r"(?<!\bnot\s)(?<!n't\s)(?<!\byet\s)(?<!\bnever\s)"
-"""Directly before the verb of an English verb-first form: no negation, as a fixed-width lookbehind each ("I have not
-finished the TODO", "we haven't implemented the TODO yet")."""
+"""Directly before the verb of every English verb-first form of `_NEGATED`, also of the verbs it held before #2310: no
+negation, as a fixed-width lookbehind each ("I have not finished the TODO", "we haven't implemented the TODO yet", "I
+have not addressed the remaining points", "I have not removed the TODO")."""
 _EN_GAP = r"(?:(?!(?:but|except|besides)\b)\w+\s+){0,3}?"
 """Between the verb of an English verb-first form and the open work: at most three words, as on develop, none of them
 "but", "except" or "besides" ("finished everything but the TODO" stays open work; "removed the parser TODO" and "fixed
@@ -153,7 +159,10 @@ wenn du noch etwas brauchst.", "Melde dich, falls ...", "Anything else I can hel
 
 Open work named as finished (#2310, Review 1; `_EN_NOT`, `_EN_GAP`): A finished statement is taken out in the listed
 forms. A verb-first form is not taken out after a negation directly before its verb (not, n't, never, yet) or with but,
-except or besides between its verb and the open work. A partial result worded otherwise (a quantifier such as some,
+except or besides between its verb and the open work. The negation guard (`_EN_NOT`) applies to every verb-first
+form, also to the verbs the rule held before #2310, so "I have not addressed the remaining points." and "I have not
+removed the TODO." are open work; before #2310 they were read as finished. A partial result worded otherwise (a
+quantifier such as some,
 most, only, not all; an exception after the open work; the German forms; the plural TODOs) is read as finished and the
 turn is not continued, as on develop. So "I have not finished the TODO", "we haven't implemented the TODO yet" and
 "finished everything but the TODO" stay open work, while "fixed most of the remaining items", "removed the TODO but
@@ -240,29 +249,36 @@ _DE_AUXILIARY = (
 """German verbs in the second person that ask nothing to be done: auxiliaries, modals and verbs of perception, opinion
 or need ("hast du ...?", "weisst du ...?" - casefolded "weißt" -, "siehst du ...?", "meinst du ...?", "brauchst du
 ...?")."""
-_DE_ALONE = r"(?![^.;!?]{0,200}?\b(?:und|sowie)\b)"
-"""After a German verb that asks for an answer: no "und" / "sowie" follows it in its sentence. German puts the verb
-last, so a coordinated part after it ("... erklären und den Test reparieren?") may ask for work; such a request counts
-as work, also when the coordinated part asks for an answer too (the cheap direction)."""
-_DE_UNJOINED = r"(?:(?!\b(?:und|sowie)\b)[^.;!?])"
-"""One character of a German request before its verb that asks for an answer, where no "und" / "sowie" starts: a part
-joined before that verb ("kannst du den Fehler beheben und mir die Ursache erklären?", "behebst du den Fehler und
-erklärst mir die Ursache?") may ask for work, so the answer verb counts only with nothing joined before it either
-(#2310, Review 2 of #2194 finding 4)."""
+_DE_JOIN = r"\b(?:und|sowie|oder|aber)\b"
+"""A German conjunction that joins another part to a request: "und", "sowie", "oder", "aber" (#2335: "kannst du den
+Fehler beheben oder mir erklären, warum ...?" and "kannst du den Test reparieren, aber mir zuerst erklären, warum
+...?" join a part of work as "und" does)."""
+_DE_ALONE = rf"(?![^.;!?]{{0,200}}?{_DE_JOIN})"
+"""After a German verb that asks for an answer: no conjunction of `_DE_JOIN` follows it in its sentence. German puts
+the verb last, so a coordinated part after it ("... erklären und den Test reparieren?") may ask for work; such a
+request counts as work, also when the coordinated part asks for an answer too (the cheap direction)."""
+_DE_UNJOINED = rf"(?:(?!{_DE_JOIN})[^.;!?])"
+"""One character of a German request before its verb that asks for an answer, where no conjunction of `_DE_JOIN`
+starts: a part joined before that verb ("kannst du den Fehler beheben und mir die Ursache erklären?", "behebst du den
+Fehler und erklärst mir die Ursache?") may ask for work, so the answer verb counts only with nothing joined before it
+either (#2310, Review 2 of #2194 finding 4)."""
 _DE_PLAN = r"(?:einen|den)\splan\s(?:mach|erstell|schreib|entw(?:[iu]rf|erf)|ausarbeit|skizzier)\w*"
 """A plan as the object of a German request whose verb comes last, also in the infinitive ("kannst du einen Plan
 machen?", "kannst du einen Plan entwerfen?", "könnt ihr einen Plan ausarbeiten?"): no work."""
 _ASK = (
-    r"(?:explain|erklär\w*|tell\s(?:me|us),?\s(?:why|which|what|how|whether|if)"
-    r"|sag\w*\s(?:mir|uns),?\s(?:warum|weshalb|welche\w*|was|wie|ob))\b"
+    r"(?:explain|erklär(?:e|t|en)?|tell\s(?:me|us),?\s(?:why|which|what|how|whether|if)"
+    r"|sag\w*\s(?:mir|uns),?\s(?:warum|weshalb|welche\w*|was|wie|ob))\b(?!-|\sanaly[sz]e\b)"
 )
 """An imperative that asks for an answer and nothing else ("please explain the failure", "tell me why the build
 failed", "erkläre mir den Fehler", "sag mir, warum ..."): a narrower list than `_ANSWER`, whose "describe", "show",
 "list" or "summarize" may name work ("summarize the changes in the changelog"), so only these open an answer-only
 instruction. "tell me/us" and "sag mir/uns" count only before a question word; "answer", "clarify" and "tell me when"
 name work ("answer the review comments", "clarify the error message", "tell me when the migration is done"; #2310,
-Review 1). An imperative of these verbs that names a document to write ("explain the flag in the README") still reads
-as an answer: the honest limit of this class (module docstring, "Which way the detection leans")."""
+Review 1). Of "erklären" only the imperative forms count (erklär, erkläre, erklärt, erklären): a noun or adjective of
+the stem opens work ("Erklärung im README ergänzen", "erklärende Kommentare im Parser ergänzen"; #2335), as do a
+compound ("Explain-Plan der Query verbessern") and the database command ("EXPLAIN ANALYZE für die Query ausführen").
+An imperative of these verbs that names a document to write ("explain the flag in the README") still reads as an
+answer: the honest limit of this class (module docstring, "Which way the detection leans")."""
 _FILLER = (
     r"(?:(?:please|just|also|now|then|first|maybe|mind|be\sable\sto|and|but|plus|bitte|nur|auch|jetzt|dann|zuerst"
     r"|erst|mal|kurz|und|aber|sowie|danach)\s){0,3}"
@@ -295,7 +311,7 @@ _WORK_CLAUSE = (
     f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
     r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)(?:\s|\?)"
     f"(?!{_FILLER}(?:{_ANSWER}|(?:make|write|create|draft)\\b(?={_PLAN})))"
-    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)\b[^.;!?]{0,200}?\b(?:and|plus|also)\s"
+    r"|\b(?:(?:can|could|would|will)\syou|do\syou\smind)\b[^.;!?]{0,200}?\b(?:and|plus|also|or|but)\s"
     f"(?!{_FILLER}(?:{_NOT_WORK}))(?:{_FILLER})[a-zäöü]"
     r"|\b(?:(?:kannst|könntest|würdest|magst)\sdu|könnt\sihr)\b"
     f"(?!{_DE_UNJOINED}{{0,200}}?\\b(?:{_DE_ANSWER}|{_DE_PLAN}){_DE_ALONE})"
@@ -315,16 +331,17 @@ _WORK_CLAUSE = (
   (`_ANSWER`: "could you explain ...?" is none, "could you look into ...?", "would you be able to fix ...?" and the tag
   "..., would you?" are one) and is no verb of making or writing whose object is a plan ("can you make a plan?" is
   none), or "kannst / könntest / würdest / magst du ...", "könnt ihr ..." without a verb that asks for an answer in
-  its sentence (`_DE_ANSWER`) or a plan as its object (`_DE_PLAN`) that no "und" / "sowie" precedes (`_DE_UNJOINED`)
-  or follows (`_DE_ALONE`);
-- in such an English request, a clause after "and" / "plus" / "also" whose opening word is none of `_NOT_WORK` ("can
-  you explain the bug and fix it?"): a request form counts as work when any of its coordinated verbs asks for work;
+  its sentence (`_DE_ANSWER`) or a plan as its object (`_DE_PLAN`) that no "und" / "sowie" / "oder" / "aber"
+  (`_DE_JOIN`) precedes (`_DE_UNJOINED`) or follows (`_DE_ALONE`);
+- in such an English request, a clause after "and" / "plus" / "also" / "or" / "but" whose opening word is none of
+  `_NOT_WORK` ("can you explain the bug and fix it?", "can you explain why it fails or fix it?"): a request form
+  counts as work when any of its coordinated verbs asks for work;
 - a German question that opens with a verb in the second person with "du" or "ihr" ("behebst du ...?", "übernimmst du
   das?") that is no auxiliary, modal or verb of perception, opinion or need (`_DE_AUXILIARY`), no verb that asks
   for an answer (`_DE_ANSWER`: "erklärst du ...?", "schaust du, ob ...?") and no verb of making or writing whose
   object is a plan ("erstellst du mir einen Plan?"), without such an answer verb later in its sentence - each answer
-  verb counting only when no "und" / "sowie" comes between the request and it (`_DE_UNJOINED`) or follows it
-  (`_DE_ALONE`).
+  verb counting only when no "und" / "sowie" / "oder" / "aber" (`_DE_JOIN`) comes between the request and it
+  (`_DE_UNJOINED`) or follows it (`_DE_ALONE`).
 
 A sentence whose question mark only closes a tag (`_TAG`: "fix the login bug, ok?") is no question: its clauses count
 as usual. Any other question sentence asks for no work ("has the deploy finished?", "which is better, postgres or

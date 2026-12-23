@@ -142,6 +142,8 @@ def cause(text: str) -> str | None:
         ("Finished everything but the TODO.", "open"),
         ("I have not addressed the remaining points.", "open"),
         ("Ich habe das TODO nicht entfernt.", "open"),
+        # #2335: the negation guard holds for the verbs the rule held before #2310 as well
+        ("I have not removed the TODO.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -442,6 +444,12 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Can you tell me the difference between merge and rebase?", False),
         ("Could you explain the pros and cons?", False),
         ("Can you list the open and closed pull requests?", False),
+        # ... also joined with "or" or "oder" (#2335): the joined part reads as work unless its
+        # opening word asks for none ("not")
+        ("Can you tell me whether to use postgres or sqlite?", False),
+        ("Can you tell me whether it fails or passes?", False),
+        ("Kannst du mir erklären, ob Postgres oder SQLite besser ist?", False),
+        ("Can you tell me whether it builds or not?", True),
         # #2310 (Review 2 of #2194, finding 4): in German a part joined before the answer verb asks for work as well
         ("Kannst du den Fehler beheben und mir die Ursache erklären?", False),
         ("Behebst du den Fehler und erklärst mir die Ursache?", False),
@@ -475,6 +483,23 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Kannst du einen Plan entwerfen?", True),
         ("Könnt ihr einen Plan ausarbeiten?", True),
         ("Kannst du einen Plan skizzieren?", True),
+        # #2335 finding 1: of "erklären" only the imperative opens an answer-only instruction;
+        # a noun, an adjective or a compound of an answer stem, and "explain analyze", open work
+        ("Bitte erklärende Kommentare im Parser ergänzen.", False),
+        ("Erklärende Kommentare im Parser entfernen.", False),
+        ("Erklärung im README ergänzen.", False),
+        ("Explain-Plan der Query verbessern.", False),
+        ("EXPLAIN ANALYZE für die langsame Query ausführen.", False),
+        ("Beschreibende Namen für die Tests vergeben.", False),
+        ("List comprehension in parse() vereinfachen.", False),
+        ("Show the banner again.", False),
+        ("Zeige-Logik im Parser korrigieren.", False),
+        ("Erklärt mir bitte den Fehler.", True),
+        # finding 3: a request whose verbs are joined with "oder", "aber", "or" or "but"
+        # counts as work when any of them asks for work
+        ("Kannst du den Fehler beheben oder mir erklären, warum das nicht geht?", False),
+        ("Kannst du den Test reparieren, aber mir zuerst erklären, warum er fehlschlägt?", False),
+        ("Can you explain why it fails or fix it?", False),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:
