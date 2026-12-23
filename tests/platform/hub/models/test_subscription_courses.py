@@ -518,6 +518,15 @@ def test_no_statement_of_a_file_of_many_devices_reads_more_than_its_triples(
     _same_course(keys, writer.id, query)
 
 
+@pytest.mark.parametrize("text", ["SELECT 1", "SELECT 1 AND x AND x"])
+def test_a_derived_statement_refuses_a_part_it_does_not_find_exactly_once(text: str) -> None:
+    """`history._replaced` derives a statement from another one only when the part to replace occurs exactly once:
+    a part found nowhere or twice refuses the derivation at import instead of a wrong statement."""
+    with pytest.raises(ValueError, match="AND x"):
+        history._replaced(text, "AND x", "AND y")
+    assert history._replaced("SELECT 1 AND x", "AND x", "AND y") == "SELECT 1 AND y"
+
+
 def test_a_change_of_the_rule_computes_every_series_again(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #2028 at c8cbc3e3: a prepared part is a figure of the rule of its pass. A change of the rule raises
     `courses.RULE`, which every scope names: the request then reads no part of the old rule (its rows have no figure,
