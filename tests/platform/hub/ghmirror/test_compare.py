@@ -12,6 +12,7 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_doubles.github import webhooks as gh
+from agent_doubles.github.repos import Repo
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import GITHUB_MIRROR, Switches
 from agent_hub.ghmirror import compare, jobs, projector
@@ -375,6 +376,48 @@ def test_the_walk_takes_each_row_once_in_the_order_of_its_id(writer: Connection,
         position = one(writer, "SELECT after_id FROM hub.gh_position WHERE name = 'compare_pull'")[0]
         assert position in (None, ids[len(seen) - 1])
     assert seen == ids
+
+
+def test_of_two_repositories_of_one_name_the_newer_is_compared(writer: Connection, owner: Connection) -> None:
+    """A repository deleted and created again under the same name has a new ID: the mirror's newest of the name."""
+    deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(12), "opened", 2000))], NOW)
+    again = Repo("Invented-Org", "Mirror", 9, 70, "Organization", False, "main", None, 0)
+    payload = gh.event_payload("repository", again, "created")
+    payload["repository"]["updated_at"] = "2026-01-01T00:00:00Z"
+    deliver(writer, [Sent("repository", payload)], NOW)
+    hooked = core_repo(owner, "invented-org/mirror")
+    found = core_pull(owner, hooked, 12, 2000)
+    assert walk(writer, "pull") == 1
+    assert causes(writer)[found] == ("not_projected", [])
+
+
+def test_only_an_open_tie_reads_as_a_tie(writer: Connection, owner: Connection) -> None:
+    repo = double()
+    deliver(
+        writer,
+        [
+            Sent("pull_request", gh.pull_request(repo, pull(12), "opened", 2000)),
+            Sent(
+                "issue_comment", gh.issue_comment(repo, 12, "created", 3500, comment=41, body=SECOND, user="reviewer")
+            ),
+        ],
+        NOW,
+    )
+    writer.execute(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at, closed_at,"
+        " closed_seq) VALUES (gen_random_uuid(), 'pull', 1212, 7, 'tie', NULL, 1, now(), now(), 2),"
+        " (gen_random_uuid(), 'comment', 41, 7, 'tie', NULL, 1, now(), now(), 2),"
+        " (gen_random_uuid(), 'pull', 1212, 7, 'future', 'as_of', 1, now(), NULL, NULL),"
+        " (gen_random_uuid(), 'comment', 41, 7, 'future', 'as_of', 1, now(), NULL, NULL)"
+    )
+    hooked = core_repo(owner, "invented-org/mirror")
+    differs = core_pull(owner, hooked, 12, 2000, labels=["other"])
+    review = core_review(owner, hooked, 41, model="another-model")
+    walk(writer, "pull")
+    walk(writer, "review")
+    found = causes(writer)
+    assert found[differs] == ("projection", ["labels"])
+    assert found[review] == ("projection", ["model"])
 
 
 def test_a_known_tie_is_its_own_cause(writer: Connection, owner: Connection) -> None:
