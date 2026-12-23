@@ -1174,7 +1174,10 @@ machine-id at first boot (cloud-init new instance-id).
 - The guest's own link to the hub (ML-06, first part; [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-7 and D-2020-9; switch `guest_hub_link`; `contracts/changes/ML-06.md`): the device calls the hub's guest link routes only while the hub's device state names `guest_links`.
   Absent (the switch off, an organization's own device, an older hub), nothing below happens and every VM is asked as above.
   The first ask of a running work VM then asks the hub for the link of its guest (`POST /v1/device/guest-links`), unless the hub names an enrolled link of the VM - it holds one, also after a restart of the runner.
-  The links of one pass are asked for one after the other, as the hub makes a device's links in turn, in a link phase beside the pass's asks: it ends at the first ask the hub refused or did not answer (a `429` while another link is made) and after 5 s at most (`LINK_PHASE_SECONDS`), and what it did not reach is asked for in the next pass, once per pass; none in a pass whose read of the hub's state failed.
+  The links of one pass are asked for one after the other, as the hub makes a device's links in turn, in a link phase beside the pass's asks.
+  The link phase ends at the first ask the hub refused or did not answer (a `429` while another link is made), and after 5 s at most (`LINK_PHASE_SECONDS`).
+  What the link phase did not reach is asked for in the next pass, once per pass.
+  A pass whose read of the hub's state failed asks for no link.
   A VM that needs no link is asked at once; only a VM that is to carry a code waits for its own link, at most until the phase ends, and is otherwise asked with `list` and gets its link in a later pass.
   So the health of a VM never depends on the hub answering, and a pass stays within its 30 s.
   With a link, that one ask is `sudo -n /usr/local/sbin/workvm-guestlink link` with the single-use code on stdin instead of `list`: the VM creates its own Ed25519 key, signs in once (`POST /v1/guest/enroll`), starts the unit `workvm-guestlink.service` and answers like `list`.
@@ -1184,7 +1187,8 @@ machine-id at first boot (cloud-init new instance-id).
   So a guest that reports while its VM hangs, or a copy of the VM's key that the session (root in the VM) made, keeps the VM out of the alarm for at most `LIVE_ASK_SECONDS` plus the alarm's delay of 2 minutes.
   Every other VM is asked as above, so the alarm stays as it is.
   Without a link - an older hub or work image, no answer of the hub - nothing changes; a link is asked for once per running VM, and a VM that resumes reports again because the unit starts at its boot.
-  The link ends with the VM (D-2020-9): when the device deletes the VM it ends the VM's links at the hub (`POST /v1/device/guest-links/end`), and the hub refuses every later report of them (`401 key_revoked`), also of a copied key; a link older than 7 days ends as well, and the unit stops without failure when the hub answers that its link ended.
+  The link ends with the VM (D-2020-9): when the device deletes the VM it ends the VM's links at the hub (`POST /v1/device/guest-links/end`), and the hub refuses every later report of them (`401 key_revoked`), also of a copied key.
+  A link older than 7 days ends as well, and the unit stops without failure when the hub answers that its link ended.
 
 ## 8. Data and events
 - Runner migration 0012: `runner.workvm (id PK, lima_name UNIQUE, slot, scope, task_id, session_id NULL, org_id,
@@ -1228,7 +1232,8 @@ exception are the vault items the owner released for that task, which a job or t
 decision 3, §3), placed for that job only, and an SSH key the owner released is reachable only as an agent connection
 of the job that names it, never as a key (`ssh_keys`, ADR-904 stage S1d); what the session puts there itself is its own
 business (addendum 1).
-A further exception is the guest's own Ed25519 key of the guest link (ML-06, section 7, health and alarm): the VM creates it itself, the platform never sends it out of the VM, and the session (root in the VM) can read and copy it; it speaks only for that VM's own health reports to the hub, opens nothing and is no key of a device or a person (KONZEPT A25 point 2).
+A further exception is the guest's own Ed25519 key of the guest link (ML-06, section 7, health and alarm): the VM creates it itself, the platform never sends it out of the VM, and the session (root in the VM) can read and copy it.
+The key speaks only for that VM's own health reports to the hub, opens nothing and is no key of a device or a person (KONZEPT A25 point 2).
 A copy can keep a hung VM out of the alarm for at most `LIVE_ASK_SECONDS` plus the alarm's delay (section 7).
 
 ## 10. Web (agent-core)

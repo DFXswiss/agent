@@ -5212,7 +5212,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `GET /v1/device/guest-links` **(ML-06)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while `guest_hub_link` is on
   - Request → Response: no query → `{links:[{vm_id, link, state, enrolled}], report_s}`: the device's links made or heard within 10 minutes, newest first, one per work VM - its newest enrolled link, else its newest link - at most 128 (read resource `device.guest_links`).
-    `state` is the hub's: `live` (the guest reported within 75 s and its job helper answered), `pending` (no report yet, within 75 s of the link or its enrollment) or `silent`; the device takes `live` as the VM's answer between its own asks of the VM 10 minutes apart and asks every other VM itself (13-work-vm.md section 7, health and alarm); `report_s` is 30.
+    `state` is the hub's: `live` (the guest reported within 75 s and its job helper answered), `pending` (no report yet, within 75 s of the link or its enrollment) or `silent`; the device takes `live` as the VM's answer between its own asks of the VM 10 minutes apart and asks every other VM itself (13-work-vm.md section 7, health and alarm).
+    `report_s` is 30, how often a guest reports in seconds.
     `enrolled` says that the VM's guest signed in with the link: the device then asks for no new link of the VM, also after a restart.
     Ended links are left out, and the one link per VM is chosen in the statement before the limit.
 - Endpoint: `POST /v1/device/guest-links/end` **(ML-06)**
