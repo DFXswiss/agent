@@ -173,7 +173,7 @@ It must work in production as it is now, without the relay.
 1. **One rule for both.**
    The organization's record of the second program's family is released to a session by exactly the function that releases the organization's first-program subscriptions (`agent_hub.models.access.released_owners`, the rule of `eligibility.eligible_owners`): the session's device holds the organization's credential key.
    `access._shared`, `access._served` and `access.org_program_step` (through `org_released`) call that one function; `org_relayed` is gone.
-   When gate 3 brings the relay of KONZEPT E-95, that change is made in `released_owners` for both, never for one of them alone.
+   When gate 3 brings the relay of [KONZEPT E-95](../KONZEPT.md#e-95), that change is made in `released_owners` for both, never for one of them alone.
    A refusal by the runner of the session's device bars the record for the session, as for every own and shared record (`limits.refused_by` with the session's device).
 2. **Access on the device.**
    The runner of the session's device opens the organization's record with the organization's credential key, as it opens the organization's first-program subscriptions (`agent_runner.model.ordered._program_org` on the direct path for an order `shared` of the family).
@@ -203,7 +203,7 @@ It must work in production as it is now, without the relay.
    The runner version rises by one raise file of the kind `rule` (`runner_raises/PR-2227.json` of both packages): an older runner refuses the order `shared` of the family on its direct path (`order_invalid`, the hub then orders the owner's own record or a wait), reads the organization's record only as a central executor and refuses the organization's `program.login` on any other device.
    Since every holder of the organization's key is noticed of a change of the record (decision 2), such an older holder that is no central executor keeps the notice it never clears by a read, lists the organization in `credentials_changed` and refreshes at every reconcile until it is updated; this ends with the roll-out.
 
-### What it means for KONZEPT E-95
+### What it means for [KONZEPT E-95](../KONZEPT.md#e-95)
 
 - E-95 ("Jedes Abo misst und erneuert nur der zentrale Ausführer"; among devices only central executors read an organization's key) is still not built: its row in part D names the built state, an open gap, not an exception.
 - The amendment of 2026-12-21 had applied E-95 to the organization's record of the second program alone, ahead of gate 3; this amendment withdraws that early application, so the record shares the open gap of the organization's first-program subscriptions: today every device that holds the organization's key reads, opens and may renew it.
