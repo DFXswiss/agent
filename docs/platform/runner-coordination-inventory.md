@@ -206,7 +206,7 @@ Paths are below `src/agent_runner`, except where a path names its package.
   - It books nothing and changes nothing on the device, so `P8.json` keeps its entries.
   - Second slice, booking (pull request #2242): behind its own switch `pr_outcomes_book` the comparison's pass books the hub's outcome of a covered link of an open task whose kind is not `same` (`agent_hub.tasks.hub_booking`, `hub.pr_link_outcome_booking`), never over a booked merge the hub does not show.
   - The device's report stays the fallback for every link the hub has not booked; its item for a link the hub booked is counted per day as agreeing or differing (`hub.pr_link_outcome_report_day`), never written.
-  - The device still reads and reports every link, so `P8.json` keeps its entries.
+  - The device still reports every link and still reads every link whose state the hub does not serve it (switch `rounds_from_hub`, pull request #2262), so `P8.json` keeps its entries.
   - Still open: the review facts at the merged head and the instruction of an obligation from the hub (the instruction as a notice of P4), the links of other repositories (D-2), and then the removal of the device's round.
 - **Notices to sessions** (P4): the hub's route for its notices is built (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`, hint `notice_now`; pull request #1333).
   - The device's task `notices` (`notices/delivery.py`) hands the hub's text unchanged into a session it runs and reports the outcome: delivery of the hub's order, so `execution:support`, like the delivery of the fix orders.
