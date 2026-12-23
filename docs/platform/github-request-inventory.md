@@ -762,7 +762,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   S1b's echo sees the request at the exits and takes it as no write of a repository: the redelivery's echo is the delivery itself, measured as `agent_hub_github_redelivery_seconds` (from the listing to the stored redelivery, the measurement of this section).
   Beside it come `agent_hub_github_redeliveries_total{outcome}` and the alarms `agent-hub-github-redelivery-refused` (GitHub refused) and `agent-hub-github-redelivery-failing` (no answer of GitHub).
   S1c builds nothing of O-3's path for the owners' webhooks: their list and redelivery need the organization permission "Webhooks" at write, the credential of an exception from E-62 and KM-36 that is not granted.
-  S1c is built against the double and not yet run: no test or other check of it was executed for this change.
+  S1c is built against the double; no run of its tests that need the hub's PostgreSQL is recorded for the final state of this change, and the one earlier run of the timing file on another commit is no evidence for it (`hub-call-inventory/F-PR2187.md`).
   Its tests (`tests/platform/hub/monitoring/test_delivery_redelivery.py`, `test_delivery_ledger_timing.py`) need the hub's PostgreSQL and run in the heavy suite `platform-runner`, which runs only when a person starts it; only such a run would show that S1c works against the double.
   On GitHub's real hook it can be seen only after the release: the answer to a redelivery of the App's webhook and `GET /app/hook/config`.
 

@@ -42,6 +42,10 @@ counted `error` and never stops the comparison).
    `MAX_HOLD_SECONDS` - so nothing is asked every pass. A request the source did not send (its own hold, an unverified
    provider) is counted `not_sent`, its ask taken back, and ends the pass's asks.
    An ask GitHub accepts clears the hook's holds in a row, also for an answer of the hook later in the same pass.
+   The provider of DFX Agent refuses at the admission of each request while it is refused or unverified, also for a
+   source kept across its refusal (`DfxAppProvider._ledger_admitted`).
+   The hub's log names the code of each `no_answer` and `not_sent`, `deadline` and `address_expired` for an ask the
+   step itself did not send; an `unrecorded` ask has no recorded cause beyond the pass that ended.
 
 **The bounds, per identity GitHub counts the asks against** (`Source.identity`, the App's JWT `app:<App ID>`): GitHub's
 secondary limits for content writes are 80 a minute and 500 an hour per identity, shared by every write of that
@@ -194,6 +198,7 @@ def _send(run: Any, gap: askstore.Due) -> tuple[listing.Answered | None, str]:
         answer = run.source.redeliver(gap.attempt_id)
     except listing.Failed as failure:
         if failure.code in SENT_CODES:
+            LOG.warning("deliveryledger.compare hook=%s redelivery without answer (%s)", run.hook, failure.code)
             return None, "no_answer"
         LOG.warning("deliveryledger.compare hook=%s redelivery not sent (%s)", run.hook, failure.code)
         return None, "not_sent"
@@ -256,6 +261,14 @@ def _next(gap: askstore.Due, now: datetime) -> datetime | None:
     return None if gap.reason == "signature" else next_ask(gap.asks, now)
 
 
+def _ended(run: Any, until: datetime) -> str | None:
+    """Why a taken ask may no longer leave: `deadline` after the pass's deadline, `address_expired` once `until`, the
+    end of the reading that found this hub's address, passed; None while it may leave."""
+    if run.late():
+        return "deadline"
+    return "address_expired" if run.now_of() >= until else None
+
+
 def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> None:
     """Step 5's loop: the due gaps in their order while the pass's and the hour's bounds have room; a request leaves
     only before the pass's deadline and before `until`, the end of the reading that found this hub's address."""
@@ -289,7 +302,9 @@ def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> No
             return
         if not taken:
             return
-        if run.late() or run.now_of() >= until:
+        ended = _ended(run, until)
+        if ended is not None:
+            LOG.warning("deliveryledger.compare hook=%s redelivery not sent (%s)", run.hook, ended)
             _record(run, gap, None, "not_sent", holds=holds, sent_at=now)  # nothing leaves; the gap's ask is back
             return
         spent.add(identity)

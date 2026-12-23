@@ -929,7 +929,8 @@ The rules:
   - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"refused|unauthorized|forbidden|rate_limited|server_error"}[1h])) > 0` - GitHub refused a redelivery of the hub; a refused gap is asked again only after its wait and at most 5 times, the other four hold the webhook's asks (runbook `hub-operation.md` section 2.5)
   - For: 0m
 - Rule: `agent-hub-github-redelivery-failing` (warning, ADR-2032 S1c)
-  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"no_answer|unrecorded|not_sent|error"}[1h])) > 0` - a redelivery of the hub got no answer of GitHub: none came, a pass ended before its record, the source did not send it, or the step failed in the hub (runbook `hub-operation.md` section 2.5)
+  - Expression (sketch): `sum by (server, hook, outcome) (increase(agent_hub_github_redeliveries_total{outcome=~"no_answer|unrecorded|not_sent|error"}[1h])) > 0` - a redelivery of the hub got no answer of GitHub: none came, a pass ended before its record, nothing was sent, or the step failed in the hub (runbook `hub-operation.md` section 2.5)
+  - Nothing is sent (`not_sent`) after the source's own hold, for a refused or unverified provider, after the pass's deadline and once the reading of the webhook's address ended.
   - For: 0m
 - Rule: `agent-hub-device-start-failing` (warning, rule E-78 point 6)
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it

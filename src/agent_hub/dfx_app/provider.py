@@ -74,7 +74,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   reading of the App's JWT limit (`hook_budget`) and never the guard's. Only the job `deliveryledger.compare` calls it,
   and only while the provider is verified (`agent_hub.deliveryledger.sources`). `hook_redeliver` (S1c) asks GitHub to
   send one listed attempt again (`POST /app/hook/deliveries/{id}/attempts`) and `hook_address` reads where the
-  webhook posts (`GET /app/hook/config`), sent the same way.
+  webhook posts (`GET /app/hook/config`), sent the same way; each checks at its admission that the provider is still
+  verified and no refusal stands (`_ledger_admitted`), so a source kept across a refusal sends nothing.
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
@@ -878,12 +879,24 @@ class DfxAppProvider:
         )
         return status, body, headers.get("link")
 
+    def _ledger_admitted(self) -> None:
+        """S1c's requests leave only while the provider is verified and no refusal stands (`ready`, `verify`);
+        else the refusal's code, `unverified` before any verification. Read from memory without the lock, so a running
+        verification never delays a request past the pass's deadline: `_refuse` drops the verification before it
+        names the refusal, and `verify` keeps the refusal until it named the verification, so a read between two of
+        those writes refuses."""
+        verified, refusal = self._verified, self._refusal
+        if verified is None or refusal is not None:
+            raise DfxAppError(refusal or "unverified")
+
     def hook_redeliver(self, attempt_id: int) -> ledger_listing.Answered:
         """GitHub's answer to the redelivery of the App webhook's attempt `attempt_id` (`POST
         /app/hook/deliveries/{id}/attempts`, ADR-2032 S1c) with the App's JWT, as `hook_page` sends: a rate limit
         answer, which `_send` raises after holding the ledger only, is GitHub's status with the time
         GitHub's answer names (`named_at`), None when it names none, so the ledger holds the hook by
-        its own waits; every other failure raises its `DfxAppError`."""
+        its own waits; every other failure raises its `DfxAppError`, also a provider refused or not yet verified
+        before anything leaves (`_ledger_admitted`)."""
+        self._ledger_admitted()
         try:
             status, headers, _body = self._send(
                 "POST",
@@ -900,7 +913,9 @@ class DfxAppProvider:
 
     def hook_address(self) -> str | None:
         """The URL the App's own webhook posts to (`GET /app/hook/config`, ADR-2032 S1c) with the App's JWT, as
-        `hook_page` sends; None when GitHub's answer names none. A failed request raises its `DfxAppError`."""
+        `hook_page` sends; None when GitHub's answer names none. A failed request raises its `DfxAppError`, also a
+        provider refused or not yet verified before anything leaves (`_ledger_admitted`)."""
+        self._ledger_admitted()
         status, _headers, body = self._send(
             "GET", ledger_listing.CONFIG_PATH, f"Bearer {app_jwt(self._app, self._clock())}", app=True, ledger=True
         )

@@ -16,6 +16,7 @@ the database at the end (`askstore`).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -366,13 +367,16 @@ def test_a_delivery_github_cannot_send_again_closes_expired(scene: Scene) -> Non
 
 @pytest.mark.parametrize("code", redelivery.SENT_CODES)
 def test_a_gap_without_answers_is_asked_at_most_max_asks_times_and_the_next_gap_meanwhile(
-    scene: Scene, code: str
+    scene: Scene, code: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A request that may have reached GitHub (`SENT_CODES`) is an ask of the gap with its wait (`no_answer`), not
-    the hook's: the pass goes on with the next due gap, and each gap is asked `MAX_ASKS` times in all."""
+    the hook's: the pass goes on with the next due gap, and each gap is asked `MAX_ASKS` times in all; the hub's log
+    names the code (C2 of Review 2 at 7d39d265)."""
     lost_ones(scene, 2)
     scene.source.redelivery_failure = code
-    scene.run()
+    with caplog.at_level(logging.WARNING, logger="agent_hub.deliveryledger"):
+        scene.run()
+    assert f"hook={HOOK} redelivery without answer ({code})" in caplog.text
     assert len(scene.source.redeliveries) == 2  # the next gap is asked in the same pass
     assert [row[2:] for row in asks(scene)] == [(0, "no_answer"), (0, "no_answer")]
     for wait in redelivery.WAITS:
@@ -948,13 +952,15 @@ def _slow_take(scene: Scene, monkeypatch: pytest.MonkeyPatch, seconds: float) ->
 
 
 def test_a_take_that_ends_after_the_deadline_sends_nothing_and_takes_its_ask_back(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The take of a gap ends after the pass's deadline: no request leaves, the gap's ask is taken back and due again
-    at once, and the next pass asks it (L1 of Review 2 at df355cbd)."""
+    at once, the hub's log names `deadline`, and the next pass asks it (L1 of Review 2 at df355cbd, C2 at 7d39d265)."""
     lost_ones(scene, 2)
     _slow_take(scene, monkeypatch, ledger.DEADLINE_SECONDS)
-    scene.run()
+    with caplog.at_level(logging.WARNING, logger="agent_hub.deliveryledger"):
+        scene.run()
+    assert f"hook={HOOK} redelivery not sent (deadline)" in caplog.text
     assert scene.source.redeliveries == []
     assert ledger.STATS.asked == {(HOOK, "not_sent"): 1}
     [[most, pending]] = scene.watch.desk.rows("SELECT max(asks), bool_or(ask_pending) FROM hub.gh_delivery_gap")
@@ -964,11 +970,11 @@ def test_a_take_that_ends_after_the_deadline_sends_nothing_and_takes_its_ask_bac
 
 
 def test_a_reading_of_the_address_that_ends_during_the_take_sends_nothing(
-    scene: Scene, monkeypatch: pytest.MonkeyPatch
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A pass starts a second before its reading of the address ends and its take ends after it: no request leaves
-    on the ended reading, the ask is taken back, and the next pass reads the address again and asks
-    (L1 of Review 2 at df355cbd)."""
+    on the ended reading, the ask is taken back, the hub's log names `address_expired`, and the next pass reads the
+    address again and asks (L1 of Review 2 at df355cbd, C2 at 7d39d265)."""
     lost_ones(scene, redelivery.PER_PASS + 1)
     scene.run()
     assert len(scene.source.redeliveries) == redelivery.PER_PASS
@@ -976,7 +982,9 @@ def test_a_reading_of_the_address_that_ends_during_the_take_sends_nothing(
     ends = read_at + timedelta(seconds=redelivery.ADDRESS_SECONDS)
     scene.watch.hub.clock.advance((ends - scene.watch.hub.clock()).total_seconds() - 1)
     _slow_take(scene, monkeypatch, 2)
-    scene.run()
+    with caplog.at_level(logging.WARNING, logger="agent_hub.deliveryledger"):
+        scene.run()
+    assert f"hook={HOOK} redelivery not sent (address_expired)" in caplog.text
     assert len(scene.source.redeliveries) == redelivery.PER_PASS
     assert ledger.STATS.asked[(HOOK, "not_sent")] == 1
     assert scene.source.address_reads == 1

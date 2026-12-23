@@ -25,7 +25,7 @@ from agent_hub.deliveryledger import listing, redelivery, sources
 from agent_hub.dfx_app.provider import DfxAppError
 from tests.platform.hub import installation
 from tests.platform.hub.deliveryledger.test_listing import double  # noqa: F401 - the networked double's fixture
-from tests.platform.hub.dfx_app.support import NOW, GitHub, provider
+from tests.platform.hub.dfx_app.support import NOW, Bindings, GitHub, provider
 
 ORIGIN = "https://hub.example.invalid"
 HOOK_URL = ORIGIN + "/v1/github/webhooks"
@@ -48,7 +48,9 @@ def added_endpoints(before: dict[Any, int]) -> dict[str, int]:
 def test_the_provider_redelivers_with_the_app_jwt_and_counts_it() -> None:
     github = GitHub()
     github.answers[("POST", "/app/hook/deliveries/12/attempts")] = (202, {}, {})
-    hook = sources.ProviderHook(provider(github, installation.key()))
+    made = provider(github, installation.key())
+    made.verify()
+    hook = sources.ProviderHook(made)
     assert hook.identity == f"app:{hook._provider.identity.app_id}" == hook.hook
     before = github_calls.CALLS.snapshot()
     assert hook.redeliver(12) == listing.Answered(202)
@@ -66,6 +68,7 @@ def test_a_rate_limit_answer_to_a_redelivery_names_its_time_and_holds_the_ledger
         limited(NOW),
     )
     made = provider(github, installation.key())
+    made.verify()
     hook = sources.ProviderHook(made)
     assert hook.redeliver(12) == listing.Answered(429, NOW + 600, True)
     assert hook.budget(NOW) == 0
@@ -82,6 +85,7 @@ def test_a_rate_limit_answer_that_names_no_time_names_none_and_the_hook_doubles_
     github = GitHub()
     github.answers[("POST", "/app/hook/deliveries/12/attempts")] = (429, {"message": "slow down"}, {})
     made = provider(github, installation.key())
+    made.verify()
     hook = sources.ProviderHook(made)
     first = hook.redeliver(12)
     assert first == listing.Answered(429, None, True)
@@ -105,6 +109,7 @@ def test_a_forbidden_redelivery_is_its_answer_and_holds_nothing() -> None:
         {"x-ratelimit-remaining": "4000", "x-ratelimit-reset": str(int(NOW) + 600)},
     )
     made = provider(github, installation.key())
+    made.verify()
     hook = sources.ProviderHook(made)
     answer = hook.redeliver(12)
     assert answer == listing.Answered(403, None, False)
@@ -129,6 +134,7 @@ def test_the_provider_reads_the_webhook_s_address_with_the_app_jwt() -> None:
     github = GitHub()
     github.answers[("GET", "/app/hook/config")] = (200, {"url": HOOK_URL, "content_type": "json"}, {})
     made = provider(github, installation.key())
+    made.verify()
     hook = sources.ProviderHook(made)
     before = github_calls.CALLS.snapshot()
     assert hook.address() == HOOK_URL
@@ -142,6 +148,44 @@ def test_the_provider_reads_the_webhook_s_address_with_the_app_jwt() -> None:
         with pytest.raises(listing.Failed) as failed:
             hook.address()
         assert failed.value.code == code
+
+
+def test_a_source_kept_across_a_refusal_of_the_provider_sends_nothing_until_it_verifies_again() -> None:
+    """The job took the provider's source while it was verified; the organization then removed its binding and the
+    provider refused: the kept source's redelivery and address read leave nothing and fail with the refusal's code,
+    which the redelivery counts `not_sent` and the address read records as a failed read; after a verification passes
+    again both are sent (L1 of Review 2 at 7d39d265)."""
+    github = GitHub()
+    github.answers[("POST", "/app/hook/deliveries/12/attempts")] = (202, {}, {})
+    github.answers[("GET", "/app/hook/config")] = (200, {"url": HOOK_URL}, {})
+    bindings = Bindings()
+    made = provider(github, installation.key(), binding=bindings)
+    made.verify()
+    hook = sources.ProviderHook(made)
+    kept = dict(bindings.bound)
+    bindings.bound.clear()  # the organization removed its record with the App
+    with pytest.raises(DfxAppError):
+        made.verify()
+    sent = len(github.calls)
+    with pytest.raises(listing.Failed) as redelivery_refused:
+        hook.redeliver(12)
+    with pytest.raises(listing.Failed) as address_refused:
+        hook.address()
+    assert (redelivery_refused.value.code, address_refused.value.code) == ("org_not_bound", "org_not_bound")
+    assert len(github.calls) == sent  # nothing left
+    bindings.bound.update(kept)
+    made.verify()
+    assert hook.redeliver(12) == listing.Answered(202)
+    assert hook.address() == HOOK_URL
+
+
+def test_a_provider_never_verified_sends_no_redelivery() -> None:
+    github = GitHub()
+    hook = sources.ProviderHook(provider(github, installation.key()))
+    with pytest.raises(listing.Failed) as refused:
+        hook.redeliver(12)
+    assert refused.value.code == "unverified"
+    assert github.calls == []
 
 
 # --- the App's webhook through the reader App, on the networked double ---

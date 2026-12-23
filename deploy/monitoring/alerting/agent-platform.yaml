@@ -1379,11 +1379,16 @@ groups:
             no_answer (the request may have reached GitHub: a timeout, no
             connection, an unreadable answer; it counts as an ask of the
             gap), unrecorded (a pass ended between the ask and its record:
-            GitHub may have taken it), not_sent (the source did not send it:
-            its own hold, an unverified provider) or error (the step failed in
-            the hub; the comparison went on). The hub's log names the cause
-            (deliveryledger.compare); hub.gh_redelivery holds every no_answer
-            and unrecorded ask (runbook hub-operation.md section 2.5).
+            GitHub may have taken it), not_sent (nothing left: the source's
+            own hold, a provider that is refused or unverified, the pass's
+            deadline or a reading of the webhook's address that ended during
+            the ask; the gap's ask taken back) or error (the step failed in
+            the hub; the comparison went on). The hub's log
+            (deliveryledger.compare hook=...) names the code of each no_answer
+            and not_sent and the exception of each error; an unrecorded ask
+            has no recorded cause beyond the pass that ended. hub.gh_redelivery
+            holds every no_answer and unrecorded ask (runbook hub-operation.md
+            section 2.5).
         data:
           - refId: A
             relativeTimeRange: { from: 3600, to: 0 }
