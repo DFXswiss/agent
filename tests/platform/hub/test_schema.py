@@ -4175,6 +4175,12 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
+        # the candidates of `watch.reader_ended` (ADR-608 amendment of 2026-12-22), migration
+        # 20261222225014_pr_link_watch_reader
+        (
+            "pr_link_watch",
+            "(wg_id, epoch, tag COLLATE \"C\") WHERE ((repo_id IS NOT NULL) AND (state <> 'merged'::text))",
+        ),
         # ADR-1088, migration 20261214082911_pr_auto_fix
         (
             "pr_fix",

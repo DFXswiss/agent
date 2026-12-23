@@ -681,7 +681,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     it sets `state`, `checked_at` and `polled_at` (the pass's time) and clears `conflict_key`, `conflict_since`, `conflict_at` and `reason`; `told_*`, `text_*`, `repo_id` and `number` stay.
     So `checked_at` is the time of the newest report that read the pull request or of this write, whichever came last, and `current` of the link's `watch` counts its 15 minutes from it.
     `polled_at` is the time of the newest report at all or of this write, whichever came last: a report of `checking` for a stored state renews only `polled_at`, never `checked_at`.
-    The write reads its candidates by the partial index `pr_link_watch_reader` and each one's link, task, repository, pull request and tie by key, never by a scan of a whole table (ADR-1191).
+    The write reads its candidates by the partial index `pr_link_watch_reader` and each one's link, task, pull request and tie by key, never by a scan of `pr_link_watch` or `pr_link` (ADR-1191).
+    Only `core_repo`, the small table of the listed repositories, may be read by a scan (50 rows in one page in the timing seed), which the planner prefers to its primary key at that size.
     Shown as `watch` of `GET /v1/workgroups/{wg}/pr-links`, of the single link read and of the `link` of `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650); the list and the single read add `untold` (ADR-608, amendment of 2026-12-12)
 - Table: `pr_link_notice`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` → `task` on delete cascade, `conflict_key` text, `sealed` text (b64u, at most 24000), `created_at`; index `pr_link_notice_task` (`task_id`)

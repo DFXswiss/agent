@@ -12,12 +12,15 @@ of 200. Measured: `RUNS` passes that each settle `READER_ENDED_MAX` links (the c
 owner's connection before each, outside the timer), `RUNS` passes with nothing to settle (the steady state, every
 minute) and `RUNS` passes in which all 6,000 watch rows are in the index `pr_link_watch_reader` and none is due (the
 worst steady state: the reader reads every one of them by index and each one's link by primary key). Each pass's
-transaction is timed from its begin to the end of its commit. Marked `timing`: CI runs it without
-coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+transaction is timed from its begin to the end of its commit. Before the settling passes and before the worst steady
+state the plan of the exact statement is asserted (`plan`): the index `pr_link_watch_reader`, `hub.pr_link` by its
+primary key, no sequential scan of either table - the bound alone would not notice a lost index on this seed. Marked
+`timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
 import gc
+import re
 import time
 from typing import Any
 
@@ -65,6 +68,27 @@ WHERE w.wg_id = %(wg)s AND p.repo_id = w.repo_id AND p.number = w.number
 """Every watch row of the seed back in the index `pr_link_watch_reader`, its pull request open, so none is due."""
 
 
+SEQ_SCAN_RE = re.compile(r"Seq Scan on pr_link(_watch)?\b")
+"""A sequential scan of `hub.pr_link` or `hub.pr_link_watch` (not of `pr_link_notice` or another table)."""
+
+
+def plan(owner: psycopg.Connection[Any], now: Any) -> str:
+    """`EXPLAIN (ANALYZE, BUFFERS)` of the exact statement of `reader_ended` (`_READER_ENDED`) in a transaction that is
+    rolled back, asserted like the plan tests of the repository (`test_dispatch_volume.py`): the candidates come from
+    the index `pr_link_watch_reader`, each link by the primary key of `hub.pr_link`, and neither table is read by a
+    sequential scan (ADR-1191, REVIEW.md E-87)."""
+    with owner.transaction(force_rollback=True):
+        rows = owner.execute(
+            "EXPLAIN (ANALYZE, BUFFERS) " + watch._READER_ENDED, (watch.READER_ENDED_MAX, now, now)
+        ).fetchall()
+    text = "\n".join(str(row[0]) for row in rows)
+    print(f"plan:\n{text}")
+    assert "Index Scan using pr_link_watch_reader on pr_link_watch" in text, text
+    assert "Index Scan using pr_link_pkey on pr_link " in text, text
+    assert SEQ_SCAN_RE.search(text) is None, text
+    return text
+
+
 def timed(hub: Any) -> tuple[float, int]:
     """One pass's transaction of `reader_ended` (from its begin to the end of its commit) and the links it settled."""
     started = time.perf_counter()
@@ -88,6 +112,8 @@ def test_the_reader_ended_step_holds_its_locks_far_below_100_ms(
     quiet(migrated_db, *SEEDED, "hub.pr_link", "hub.pr_link_watch")
     [(candidates,)] = desk.rows("SELECT count(*) FROM hub.pr_link WHERE wg_id = %s AND outcome IS NULL", desk.wg)
     assert candidates == 800
+    owner.execute(RESET, values)
+    assert " rows=200 loops=1)" in plan(owner, hub.clock()).splitlines()[0]  # the settling case
     gc.collect()
     settling: list[float] = []
     for _ in range(RUNS):
@@ -117,6 +143,9 @@ def test_the_reader_ended_step_holds_its_locks_far_below_100_ms(
         "SELECT count(*) FROM hub.pr_link_watch WHERE repo_id IS NOT NULL AND state <> 'merged' AND wg_id = %s", desk.wg
     )
     assert indexed == 6000
+    worst = plan(owner, hub.clock())
+    assert " rows=0 loops=1)" in worst.splitlines()[0]
+    assert " rows=6000 loops=1)" in next(line for line in worst.splitlines() if "pr_link_watch_reader" in line), worst
     undue: list[float] = []
     for _ in range(RUNS):
         took, settled = timed(hub)
