@@ -133,6 +133,11 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
         new_id(), limits.own_key(keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
         now + timedelta(days=3), desk.org, new_id(), keys.device.id, now,
     )  # fmt: skip
+    # only the measured requests from here on: the setup's own requests (the outbox reports of `_pooled`) are no part
+    # of the measure, and the statements are recorded in a fresh record of their own
+    caplog.clear()
+    statements = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", statements)
     figures: dict[str, list[float]] = {}
     figures["POST /v1/device/operations subagent.request (fallback quota)"] = _slowest(register)
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE ended_at IS NULL AND kind = 'exhausted'", now)
@@ -146,8 +151,11 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
     figures["POST /v1/device/operations subagent.request (fallback no_device)"] = _slowest(register)
     reasons = keys.rows("SELECT DISTINCT reason FROM hub.review2_fallback WHERE task_id = %s", task)
     assert {row[0] for row in reasons} == {"quota", "no_device"}
-    figures["GET /v1/device/state (task with fallbacks)"] = _slowest(lambda: keys.bill.meter.state(keys.device))
-    assert keys.bill.meter.state(keys.device)["review2_fallbacks"][task]["reason"] == "no_device"
+    answers: list[Any] = []
+    figures["GET /v1/device/state (task with fallbacks)"] = _slowest(
+        lambda: answers.append(keys.bill.meter.state(keys.device))
+    )
+    assert answers[-1]["review2_fallbacks"][task]["reason"] == "no_device"
     _print(figures)
     # the hub's own measure (ADR-1191 section 2): every request as the hub timed it, with its statements' share
     hub = _at_hub(caplog)
@@ -155,12 +163,17 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
         print(
             f"\nE-87 hub {route}: {max(call[0] for call in calls):.1f} ms; every call (ms, statements, db ms) {calls}"
         )
-    assert set(hub) == {"POST /v1/device/operations", "GET /v1/device/state"}
+    assert {route: len(calls) for route, calls in hub.items()} == {
+        "POST /v1/device/operations": 2 * TRIES,
+        "GET /v1/device/state": TRIES,
+    }
     owned = [
         item
-        for item in timing.TIMINGS.snapshot().statements
+        for item in statements.snapshot().statements
         if "device/state" in item.owner or "device/operations" in item.owner
     ]
+    assert any("device/operations" in item.owner for item in owned)
+    assert any("device/state" in item.owner for item in owned)
     for item in sorted(owned, key=lambda found: -found.largest)[:6]:
         print(f"\nE-87 statement {item.largest * 1000:.1f} ms x{item.count}: {item.shape.text[:150]}")
     assert all(max(found) < BOUND for found in figures.values()), figures

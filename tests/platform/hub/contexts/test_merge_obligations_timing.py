@@ -391,7 +391,7 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
 
 
 FELL_BACK = 20_000
-"""Fallbacks of the workgroup's tasks (ADR-1882 amendment of 2026-12-23), two rows each."""
+"""Fallbacks of other tasks (ADR-1882 amendment of 2026-12-23), beside two of every further task of the workgroup."""
 
 
 @pytest.mark.timing
@@ -404,7 +404,8 @@ def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
     """ADR-1882 amendment of 2026-12-23: the report of the first test whose answers ask for the facts
     (`read_reviews`) and name the fallback model (`review2_fallback`): every task of the report fell back, half of the
     items name a core pull request linked to another task that fell back (`completion._fallbacks`:
-    `review2_fallback.models_of_pulls` and `of_tasks`), beside `FELL_BACK` fallbacks of the workgroup's other tasks."""
+    `review2_fallback.models_of_pulls` and `of_tasks`), beside `FELL_BACK` fallbacks of other tasks and two of every
+    further task of the workgroup (`TASKS`), at least 24,000 rows checked."""
     scene = checkpoints.scene
     per_task = completion.MAX_ITEMS // REPORT_TASKS
     count = BATCHES + 1
@@ -433,13 +434,23 @@ def test_a_page_of_pull_requests_of_tasks_that_fell_back_answers_within_100_ms(
         " SELECT gen_random_uuid(), %s, %s, n, %s, 'title', now() FROM generate_series(1, %s) n",
         (scene.org, repo, other, count * completion.MAX_ITEMS),
     )
+    # `FELL_BACK` fallbacks of other tasks (a task ID of no task of this workgroup: the table has no foreign key), and
+    # two of every further task of the workgroup
+    owner.execute(
+        "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
+        " SELECT gen_random_uuid(), gen_random_uuid(), 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2',"
+        " 'quota', now() - n * interval '1 second' FROM generate_series(1, %s) n",
+        (FELL_BACK,),
+    )
     owner.execute(
         "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
         " SELECT gen_random_uuid(), t.id, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'quota',"
-        " now() - k * interval '1 minute' FROM (SELECT id FROM hub.task WHERE wg_id = %s ORDER BY id LIMIT %s) t"
-        " CROSS JOIN generate_series(1, 2) k",
-        (scene.wg, FELL_BACK),
+        " now() - k * interval '1 minute' FROM hub.task t CROSS JOIN generate_series(1, 2) k"
+        " WHERE t.wg_id = %s AND t.id <> ALL(%s::uuid[])",
+        (scene.wg, [task for task, _session in own]),
     )
+    [(background,)] = owner.execute("SELECT count(*) FROM hub.review2_fallback").fetchall()
+    assert background >= FELL_BACK + 2 * TASKS, background
     owner.execute(
         "INSERT INTO hub.review2_fallback (id, task_id, program, preferred, model, reason, created_at)"
         " SELECT gen_random_uuid(), t, 'codex-app-server', 'gpt-6.3-astra', 'claude-fable-5-2', 'credential', now()"
