@@ -4480,6 +4480,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict_list",
                         "rerun_pending",
                         "turn_open",
+                        "no_change_yet",
                     ],
                 }
             ],

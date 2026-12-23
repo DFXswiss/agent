@@ -11,9 +11,11 @@ finished through the device API, the involvement through `POST /v1/device/pr-inv
 from __future__ import annotations
 
 import itertools
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -48,6 +50,7 @@ from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org"]
 
+ROOT = Path(__file__).resolve().parents[4]
 CORE = REPO.lower()
 NUMBER = 544
 PULL = {"repo": REPO, "number": NUMBER}
@@ -86,6 +89,10 @@ def _read(ops: Ops, repo: str) -> None:
         repo,
         NUMBER,
         HEAD,
+    )
+    # the reader counted the head's changed files (ADR-1417 addendum of #2149): a head with a change
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET changed_files = 1, changed_files_head = %s WHERE repo_id = %s", HEAD, repo
     )
 
 
@@ -183,8 +190,29 @@ IMPOSSIBLE = {("not_tied", "created")}
 """A `created` row of the task ties the pull request to it (`store._PULLS`): it is never `not_tied`."""
 
 
+NEVER: dict[str, str] = {
+    "checks_pending": "a wait of a pull request the machine drives",
+    "checks_held": "a wait of a pull request the machine drives",
+    "light_missing": "a wait of a pull request the machine drives",
+    "auto_fix": "a wait of a pull request the machine drives",
+    "conflict_list": "a wait of a pull request the machine drives",
+    "rerun_pending": "a wait of a pull request the machine drives",
+    "turn_open": "a wait while the session's turn runs",
+    "no_change_yet": "a head without change waits for the session's own push (ADR-1417 addendum of #2149)",
+    "undelivered": "the reason of a job's own audit row",
+    "session_ended": "the reason of a job's own audit row",
+}
+"""Every reason of the machine that never hands back (`store.NO_HAND_BACK`), each named explicitly with why."""
+
+
 def test_the_table_names_every_reason_and_every_role() -> None:
-    """A new reason or working role fails here until the table has its entry."""
+    """A new reason or working role fails here until the table has its entry: every reason of the audit
+    `task.mode_driver` is a case of the hand-back (`CASES`) or a reason that never hands back (`NEVER`)."""
+    contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))
+    assert set(CASES) | set(NEVER) == set(contract["properties"]["reason"]["enum"])
+    assert not set(CASES) & set(NEVER)
+    assert set(NEVER) == set(store.NO_HAND_BACK)
+    assert set(machine.WAITS) <= set(NEVER)
     assert set(store.HAND_BACK_REASONS) == {*reads.READ_REASONS, store.NOT_NAMED}
     assert set(CASES) == set(store.HAND_BACK_REASONS)
     assert set(OPERATIONS) == set(WORKING_ROLES)
@@ -296,6 +324,70 @@ def test_a_pull_request_the_machine_drives_is_not_handed_back(ops: Ops, core_org
     assert store.OTHERS not in _driver(ops, task)
     assert _guard(ops, repo, now + LATER) == openpulls.Step("left", why="working")
     assert _supervised(ops, task, now + LATER) == []
+
+
+def test_a_head_without_change_waits_and_is_never_handed_back(ops: Ops, core_org: CoreOrg) -> None:
+    """Round 4 of #2144 (the orchestrator's order on #2149): the task opened a read pull request whose head adds nothing
+    to its base, so the machine waits in `observe` with `no_change_yet`; that wait is no outcome without a job: no
+    hand-back, and the guard and the supervision leave the task to the mode."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    assert ops.desk.prompt(ops.scene.writer, task).status_code == 200
+    repo = _repo(ops)
+    _take_part(ops, task, session, "created", PULL)
+    _read(ops, repo)
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET changed_files = 0, changed_files_head = %s WHERE repo_id = %s", HEAD, repo
+    )
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now + LATER)
+    _sweep(ops, now + LATER + timedelta(minutes=1))
+    assert _jobs(ops) == []
+    state = _driver(ops, task)
+    assert (state["step"], state["wait_reason"], store.OTHERS in state) == ("observe", "no_change_yet", False)
+    assert not _handed_back(ops, task, repo)
+    assert _guard(ops, repo, now + LATER) == openpulls.Step("left", why="working")
+    assert _supervised(ops, task, now + LATER) == []
+
+
+def test_an_undelivered_hand_back_becomes_overdue_once_and_is_told_again(ops: Ops, core_org: CoreOrg) -> None:
+    """Round 4 of #2144 (Review 1 at cfea41f): a hand-back not confirmed within `DELIVERY_BOUND` becomes `overdue`
+    once (ADR-1417 addendum "No silent stall"): one `undelivered` row, the device told again, the job still listed; it
+    holds the machine's next job as every undelivered job does, until it is delivered and its turn ran."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    _take_part(ops, task, session, "pushed", ELSEWHERE)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    assert _sweep(ops, now) == 1
+    [job] = _hand_backs(ops)
+    assert _sweep(ops, now + rules.DELIVERY_BOUND) == 0  # within the bound: nothing
+    later = now + rules.DELIVERY_BOUND + timedelta(minutes=1)
+    assert _sweep(ops, later) == 1  # overdue: the device is told again
+
+    def undelivered() -> list[dict[str, Any]]:
+        rows = audit_rows(ops.desk, "task.mode_driver")
+        return [row[3] for row in rows if row[0] == "hub" and row[3].get("reason") == "undelivered"]
+
+    assert undelivered() == [
+        {"mode": "coordinator", "step": "handed_back", "job": "hand_back", "reason": "undelivered"}
+    ]
+    assert _driver(ops, task)[store.OTHERS][KEY]["order"]["overdue"] is True
+    assert _sweep(ops, later + timedelta(minutes=1)) == 0  # once
+    assert len(undelivered()) == 1
+    assert [item["id"] for item in _hand_backs(ops)] == [job["id"]]  # still listed
+    # a pull request the machine drives: its first job waits behind the undelivered hand-back
+    repo = _repo(ops)
+    _take_part(ops, task, session, "created", PULL, tag=OTHER)
+    _read(ops, repo)
+    _sweep(ops, later + timedelta(minutes=2))
+    assert [item["id"] for item in _jobs(ops)] == [job["id"]]
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    _sweep(ops, later + timedelta(minutes=3))
+    [review] = _jobs(ops)
+    assert review["text"].startswith(f"Platform job review_1 of the working mode coordinator for pull request {CORE}#")
 
 
 def test_a_hand_back_drops_out_once_its_pull_request_has_an_outcome(ops: Ops, core_org: CoreOrg) -> None:

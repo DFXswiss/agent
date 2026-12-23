@@ -8,6 +8,7 @@ Amended by the addendum of 2026-12-21 ("No silent stall"): an unconfirmed job no
 Amended by the addendum of 2026-12-21 ("Every silent wait names its reason"): a step that waits without a job records and audits why.
 Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and every verdict"): the job `review_2` names its model, only a Review 2 of that model counts, and `github.list_reviews` lists the task's verdicts of every device.
 Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver keeps every open pull request of the task, not only the newest.
+Amended by the addendum of 2026-12-22 ("No job for a head without change"): a head that adds nothing to its base gets no review or check job; `observe` names `no_change_yet`.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -304,6 +305,7 @@ The same wait came back on DFXswiss/agent#1899 at head `cf2c631` from 16:44Z (`p
 - `turn_open` while the session's turn runs during such a wait: the machine decides nothing then (section 3), so the reason before may no longer hold; once the turn ended the step names its own reason again.
 - A step with a job needs no wait reason: the job, audited with its kind and head (addendum "No silent stall"), is the reason; a new job or step clears the wait reason.
 - `observe` names no reason: its wait for a carried-over review or a scope is bounded by `CARRY_WAIT` (ADR-1468, ADR-1476) and ends in a job.
+  Amended by the addendum of 2026-12-22: a head without change waits in `observe` with the reason `no_change_yet`.
 - No new rule, refusal or gate: the steps and the waits of section 4 are unchanged; the reasons only make the waits visible.
 
 ## Addendum 2026-12-21: every open pull request
@@ -375,6 +377,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   A place no row names in the clear may be a pull request the machine drives through the task's title link, which has no involvement row.
   So such a place waits while the machine drives an open pull request of the task that no place of the task names in the clear, until a row names the place or no such pull request is left (`store.hand_backs`).
   A pull request of the task's own `created` or title link in a coordinated repository is the machine's once the reader read it, so a reason of the reader (`read_failed`, `read_throttled`, `not_read_yet`) counts only `READ_BOUND` (the supervision's bound of an unread pull request, ADR-1490, reused) after the task's newest working row of it; `not_tied`, `not_core` and `not_named` count at once.
+  A wait of a pull request the machine drives is no outcome without a job, so it never hands back (`store.NO_HAND_BACK`); among them is `no_change_yet` of the addendum "No job for a head without change".
 - **Once.**
   The hand-back is kept in the driver state's `others` under the place's opaque key `link:<epoch>:<tag>`, never by repository and number, with the repository and number where the hub knows them.
   A later pass gives no second job, and a row that names the pull request only later puts its repository and number on the kept state, without a job.
@@ -382,6 +385,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   The state drops out once the link has an outcome or the hub keeps the pull request closed.
   A hand-back whose job was delivered and whose turn may still run is kept until that turn can no longer run, and holds the task's next job meanwhile (`store._held_backs`, the rule of a kept pull request that is no longer open).
   It is one job of the task like every other: after the machine's own jobs, one job whose turn may still run at a time (`store._one_job`), listed until it is delivered, a session started for it when the task's session is gone (addendum "No silent stall"), and audited `task.mode_driver {mode, step: handed_back, job: hand_back, head?, number?}` with its reason on the row after it.
+  A hand-back not confirmed within `DELIVERY_BOUND` becomes `overdue` once, as every job of the addendum "No silent stall": one row with `reason` `undelivered`, and the device is told again (`store._unconfirmed`).
 - **The job.**
   Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason, and tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, Review 2, Ready), waiting for what it starts inside its turn.
   The session's brief (images/harness/RULES.md, "Working mode: coordinator", point 4) says the same.
@@ -395,6 +399,31 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   The sweep (`coordinator.sweep`, not a route) reads at least two more statements per task, its newest main session (`store.newest_main`) and the open places of its involvement (`store._INVOLVED`).
   It reads the pull requests the machine drives (`store._DRIVEN`) and one reason per new place (`store._WHY`) besides.
   The guard's listing of its notices reads the hand-backs only of a task in the mode.
+
+## Addendum 2026-12-22: no job for a head without change
+
+Seen live on 2026-12-22 (task #2407): right after a task opened its draft pull request on the signed empty start commit (section "A task that changes a repository" of the harness rules), the hub ordered `review_1` of that head - DFXswiss/agent#2041 at `09f9515` and #2144 at `0367779`; the session skipped both jobs.
+Such a head has no diff against its base: a review judges nothing, and the first real commit voids it anyway.
+
+- **The fact.**
+  The hub's reader also reads GitHub's `changedFiles` of a pull request, the number of files of its diff from the merge base with the base branch to the head, with the pull request itself (`pulls.graphql.PULL_QUERY`; no extra request), and keeps it with the head SHA of the same answer (`hub.core_pull.changed_files`, `changed_files_head`, hub migration `20261222223012_core_pull_changed_files`).
+  GitHub computes the diff of a new head asynchronously and may answer its count as 0 until then (seen elsewhere: a tool closed such pull requests as empty).
+  So the reader keeps a count only from an answer in which GitHub had computed the merge state of that head (`MERGEABLE` or `CONFLICTING`, `pulls.store.changed_files_of`).
+  An answer with `UNKNOWN` keeps the earlier count, and the reader reads the pull request again while GitHub answers `UNKNOWN` (`reader._retry_mergeable`).
+  The webhook hand-off moves the head without the count, and every `pull_request` delivery queues a read of the pull request, so the count of a new head follows after GitHub's computation; until then the head counts as not counted yet (below).
+  A count of 0 for exactly the current head is a head without change (`machine.Facts.unchanged`): its tree is that of its merge base, as for the empty start commit.
+  The facts build of auto-merge (`hub.core_pull_facts`) also reads the files, but it may come long after a new head (incident of 2026-12-22 in `automerge.hubfacts`), so the machine would order the job before it knew.
+- **The machine.**
+  A head without change gets no job in `observe`: no `review_1`, `review_2`, `conflict`, `rerun`, `fix_checks` or `closing`, whatever its reviews or checks say; `observe` waits with the reason `no_change_yet`, audited once as `task.mode_driver {mode, step, reason}` like the reasons of the addendum "Every silent wait names its reason", and `turn_open` while the session's turn runs.
+  A new head with a change starts the steps of section 3 as before; its first `review_1` names the light checks (ADR-1478).
+  While the reader has not yet counted the changed files of a newly observed head (`machine.Facts.change_read` false), the head waits at most `CARRY_WAIT` (10 minutes) for the count, without a reason, as for a carry-over judgement (ADR-1468); after it the steps decide as before, so a reader that cannot read never holds a head longer.
+  Only `observe` waits so: a head that already got a job keeps it.
+  A row the reader has not read since the migration has no count; its next read writes it.
+  Until then it reads as not counted yet: a newly observed head waits at most `CARRY_WAIT` for the count, and a head observed earlier decides as before.
+- **The hand-back of the addendum "The chosen default".**
+  `no_change_yet` waits for the session's own first push, not for the hub: the hand-back rule, when it comes, must not count a task in this wait as one the machine gives no job.
+  The addendum "The hand-back" keeps it so (`store.NO_HAND_BACK`).
+- No new rule, refusal or gate: the steps, the jobs and the waits of section 4 are unchanged for every head with a change.
 
 ## Later
 

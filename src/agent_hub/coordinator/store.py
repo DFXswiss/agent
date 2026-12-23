@@ -55,6 +55,9 @@
   role) that the machine does not drive for it gets exactly one job `hand_back` naming why, kept in `others` under its
   opaque place (`hand_key`); ADR-1517's guard and the supervision then count the task as a normal one for it
   (`handed_back`).
+- A head without change (ADR-1417 addendum of 2026-12-22): the reader's count of the files of the pull request's diff
+  against the merge base (`hub.core_pull.changed_files`) is 0 for exactly the current head (`changed_files_head`), so
+  the machine orders no job of it (`Facts.unchanged`).
 
 A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
 and the machine no longer runs.
@@ -142,7 +145,7 @@ _PULLS = (
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure, p.head, p.base FROM hub.core_pull_task ct"
+    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
@@ -407,6 +410,11 @@ def _facts_of(
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
         review2_unread=unread,
+        # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
+        # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
+        # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before
+        unchanged=pull[24] == 0 and pull[25] == head,
+        change_read=pull[25] == head,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
     )
     return found, device
@@ -491,6 +499,10 @@ NOT_NAMED = "not_named"
 HAND_BACK_REASONS = (*reads.READ_REASONS, NOT_NAMED)
 """Every reason a hand-back names: auto-merge's reasons of a link without facts (the machine's start reasons) and
 `not_named`."""
+NO_HAND_BACK = (*machine.WAITS, "undelivered", "session_ended")
+"""The machine's reasons that never hand back: the waits of a pull request it drives (`machine.WAITS`, `no_change_yet`
+of a head without change among them: a wait for the session's own push, not an outcome without a job) and the reasons
+of a job's own audit rows (`UNDELIVERED`, `SESSION_ENDED`)."""
 LASTING = (NOT_TIED, NOT_CORE, NOT_NAMED)
 """The reasons that hold until a person or a row changes something (`not_tied`, `not_core`, `not_named`): their
 hand-back comes at once. Every other reason is the reader's - it has not read the pull request yet, or cannot read it
@@ -590,17 +602,29 @@ def hand_backs(
         if place.key in handed:
             was = machine.State.of(handed[place.key])
             named = place.pull is None or (was.repo, was.number) == (place.repo, number)
-            found.append(
-                Decision(place.key, extra, was, was if named else replace(was, repo=place.repo, number=number))
-            )
+            kept = was if named else replace(was, repo=place.repo, number=number)
+            found.append(Decision(place.key, extra, was, _unconfirmed(kept, now)))
             continue
         if not ended or (place.pull in driven if place.pull is not None else unnamed):
             continue
         why = (NOT_NAMED, None, ()) if place.pull is None else start_reason_of(connection, task_id, place.pull)
+        if why[0] not in HAND_BACK_REASONS:
+            continue  # a wait of the machine (`NO_HAND_BACK`) is no outcome without a job
         if why[0] not in LASTING and now - place.at < HAND_BACK_AFTER:
             continue  # the reader has not read it yet, or cannot read it now: the machine may still drive it
         found.append(Decision(place.key, extra, machine.State(), _handed(place, why, now)))
     return found
+
+
+def _unconfirmed(state: machine.State, now: datetime) -> machine.State:
+    """The delivery wait of a kept hand-back (ADR-1417 addendum "No silent stall", the rule of
+    `machine._unconfirmed` without its `_answered`: a hand-back leaves no result the hub reads): a job not confirmed
+    within `DELIVERY_BOUND` becomes `overdue` once, which `_rows` audits `undelivered` and tells the device of again;
+    it stays listed, and holds the task's next job as every undelivered job does (`_running`)."""
+    order = state.order
+    if order is None or order.delivered_at is not None or order.overdue or now - order.at <= DELIVERY_BOUND:
+        return state
+    return replace(state, order=replace(order, overdue=True))
 
 
 def _held_backs(

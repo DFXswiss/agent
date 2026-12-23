@@ -56,6 +56,17 @@ read (`Facts.wait`), else `light_missing`, `checks_held` or `checks_pending`; in
 `conflict_list`; after the job `rerun` it is `rerun_pending`; while the session's turn runs it is `turn_open`, and the
 step names its own reason again once the turn ended. A new job or step clears it; a new reason or code is a new state.
 
+**A head without change** (live run of 2026-12-22, task #2407: `review_1` of the signed empty start commit of
+DFXswiss/agent#2041 at `09f9515` and #2144 at `0367779`): a head whose diff against its merge base with the base branch
+is empty - the reader's count of the pull request's changed files is 0 for exactly that head (`Facts.unchanged`) -
+gets no job: a review would judge nothing and the first real commit voids it, and no check job either. The step stays
+`observe` with the reason `no_change_yet`, before the conflict, the reviews and the checks; a new head with a change
+starts the steps as before. While the reader has not counted the changed files of a newly observed head yet
+(`Facts.change_read` false; the webhook hand-off moves the head before the reader's read of it, and the reader keeps no
+count of an answer whose merge state GitHub had not computed, `pulls.store.changed_files_of`), the head waits at
+most `CARRY_WAIT` for the count, without a reason, as for a carry-over judgement; after it the steps decide as before.
+Only `observe` waits so: a head that got a job keeps it.
+
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
 
@@ -132,7 +143,8 @@ REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
-WAITS = (CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN)
+NO_CHANGE_YET = "no_change_yet"
+WAITS = (CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING, AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN, NO_CHANGE_YET)
 """Why the machine waits in a step without a job (`State.wait_reason`, module docstring "Silent waits"), besides
 auto-merge's read reasons of facts it cannot decide on (`store.start_reason_of`): `checks_pending` - the checks of the
 head still run or have not started; `checks_held` - no check of the head is red, yet the checks are not green (a failed
@@ -140,7 +152,8 @@ A38 verdict status, a skipped or neutral run, the gate's hold), so nothing turns
 light workflow the lifecycle requires has no run on the head; `auto_fix` - auto-fix (ADR-1088) orders the fix of the
 conflict; `conflict_list` - the hub's list of the files of both sides is not built yet (ADR-1469); `rerun_pending` -
 the re-run of the job `rerun` has not shown yet (ADR-1467); `turn_open` - the session's turn runs, so the machine
-decides nothing (point 3) and the reason of the wait before it may no longer hold."""
+decides nothing (point 3) and the reason of the wait before it may no longer hold; `no_change_yet` - the head adds
+nothing to its base (module docstring, "A head without change"), so `observe` waits for the session's first change."""
 ROUNDS = 10
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
@@ -342,6 +355,14 @@ class Facts:
     """Why the checks of the head are not decided yet while `ci` is `pending` (`store.facts`, a `Why`): auto-merge's
     read reason of facts the hub cannot decide on, with its code and failed read, else `light_missing`, `checks_held`
     or `checks_pending` (`store.wait_of`); none otherwise."""
+    unchanged: bool = False
+    """The head adds nothing to its base: the reader's count of the files of the pull request's diff against the merge
+    base, read for exactly this head, is 0 (`hub.core_pull.changed_files`, ADR-1417 addendum of 2026-12-22). False
+    while the count is not read for the head, or names a change."""
+    change_read: bool = True
+    """The reader's count of changed files names exactly this head (`hub.core_pull.changed_files_head`): only then does
+    `unchanged` decide; a newly observed head waits up to `CARRY_WAIT` for it (module docstring, "A head without
+    change")."""
 
     @property
     def labelled(self) -> bool:
@@ -765,7 +786,11 @@ def _answered(facts: Facts, order: Order) -> bool:
 
 
 def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
-    """The steps of the head (module docstring, points 4 to 6, and "Carry-over")."""
+    """The steps of the head (module docstring, points 4 to 6, "Carry-over" and "A head without change")."""
+    if state.step == OBSERVE and _without_change(facts, state, now):
+        return _waiting(state, (NO_CHANGE_YET, None, ()) if facts.unchanged else NO_WHY)
+    if state.wait_reason == NO_CHANGE_YET:
+        state = _waiting(state, NO_WHY)  # the head's count named a change after all: the head's steps decide
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
     state = _needless(facts, _settled(state, now))
@@ -777,6 +802,14 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     if facts.light and facts.ci == "failure" and (review2 is None or review2.result == INVALID):
         return _light_red(facts, state, now, make_id, reviews[1])
     return _reviewed(facts, state, now, make_id, reviews)
+
+
+def _without_change(facts: Facts, state: State, now: datetime) -> bool:
+    """A newly observed head gets no job (module docstring, "A head without change"): it adds nothing to its base, or
+    the reader has not yet counted its changed files and `CARRY_WAIT` has not passed since the head was observed."""
+    if facts.unchanged:
+        return True
+    return not facts.change_read and now - cast(datetime, state.since) <= CARRY_WAIT
 
 
 def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews: dict[int, Review | None]) -> State:
