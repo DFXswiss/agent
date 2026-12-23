@@ -448,6 +448,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "github_owner_map": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

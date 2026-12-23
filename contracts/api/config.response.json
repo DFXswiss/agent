@@ -378,6 +378,10 @@
         "pr_outcomes_compare": {
           "type": "boolean",
           "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every covered link - a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted - and keeps it beside the booked outcome with the kind of their difference and the day's count of each new kind; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_owner_map": {
+          "type": "boolean",
+          "description": "ADR-2032 S3b: an organization's admin asks for the mapping of a GitHub owner to the organization (PUT /v1/orgs/{org}/github-owners/{owner}), a platform operator confirms it (POST /v1/platform/github-owners/{owner}/confirm) and either ends it (DELETE /v1/orgs/{org}/github-owners/{owner}); nothing reads the mapping yet; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
