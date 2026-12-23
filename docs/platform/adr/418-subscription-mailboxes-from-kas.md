@@ -173,7 +173,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 ### The password and the reveal
 
 - An admin must be able to sign in to the provider's web panel, so reading includes the password.
-- It is shown only on an explicit command or click of the person's own identity: `agent-platform credentials reveal-kas` (the tool refuses an agent with its own identity, `owner_only`, and a session refuses the command) or the web's "Reveal password".
+- It is shown only on an explicit command or click of the person's own identity: `agent-platform credentials reveal-kas` (the tool refuses an agent with its own identity, `owner_only`, and a session refuses the command) or the web's "Show password" (German "Passwort anzeigen"; "Hide password" hides it again), the hook `useReveal` of `web/src/ui/hooks/useReveal.ts`, which the vault's values share.
 - The client opens the record itself and first reports the reveal to the hub (`POST /v1/orgs/{org}/kas/reveal` with the version it opened).
   The hub answers the `404` rule first (an unknown or malformed organization, anybody who is no active admin of it, also an agent of such a person).
   Then it admits only the person's own identity (`403 forbidden`, reason `human_only`, for an agent of an active admin with its own identity or one paired to a session) and writes the audit row `credential.reveal` without the value; the client shows the password only after that answered.
