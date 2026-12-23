@@ -41,6 +41,7 @@
   "hub/deploy/test_deploy_timing.py": 20.0,
   "hub/evaluation/test_decide_timing.py": 9.0,
   "hub/events/test_removed_timing.py": 30.6,
+  "hub/ghmirror/test_timing.py": 13.9,
   "hub/github/test_head_read_installation_lock_timing.py": 1.5,
   "hub/github/test_head_read_installation_timing.py": 6.8,
   "hub/github/test_installation_read_log_timing.py": 47.0,

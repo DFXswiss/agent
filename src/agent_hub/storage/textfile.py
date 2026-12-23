@@ -358,8 +358,8 @@ def render(
         *pulls_reads,
         *(timing.prom_lines(timings) if timings is not None else []),
         *github_counts,
-        *_holds(holds),
         *mirror,
+        *_holds(holds),
     ]
     return "\n".join(lines) + "\n"
 

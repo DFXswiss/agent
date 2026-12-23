@@ -4740,12 +4740,12 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
             # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_hook", "github_delivery_count"):
-            # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
-            assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table.startswith("gh_") and table != "gh_pull_event":
-            # the mirror of ADR-2032 S3a (migration 20261222201947_github_mirror): a fact is replaced by its newer
-            # one, a reason closed once, a count added to, a position moved; nothing is deleted (E-66)
+        elif table in ("github_hook", "github_delivery_count") or (
+            table.startswith("gh_") and table not in APPEND_ONLY
+        ):
+            # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2); the mirror of
+            # ADR-2032 S3a (migration 20261222201947_github_mirror): a fact is replaced by its newer one, a reason
+            # closed once, a count added to, a position moved; nothing is deleted (E-66)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in (
             "task_pin",
