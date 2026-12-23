@@ -1341,6 +1341,9 @@
    "MAX_COMPARE_FILES": "external",
    "MAX_PULL_COMMITS": "external"
   },
+  "src/agent_runner/github/review_records.py": {
+   "NUMBER_MAX": "integer"
+  },
   "src/agent_runner/github/app_form.py": {
    "ID_MAX": "integer"
   },

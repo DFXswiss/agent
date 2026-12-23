@@ -22,8 +22,9 @@ from the hub here instead of reading the comments. The hub decides; the device a
   place holds and names why (fail closed, visibly) until the hub answers or its device state names the switch off.
   Outside the contract is every answer whose objects do not have exactly the contract's keys and types, whose facts
   contradict each other (`clean` other than "counts and no merge blocker", a Review 1 that does not count, a run
-  without a pull request) or that answers another head or another pull request than the asked one (`BROKEN`): never
-  `COMMENTS`, never an exception.
+  without a pull request, a time outside its ranges) or that answers another head or another pull request than the
+  asked one - read without a number, a pull request whose current head is another (`BROKEN`): never `COMMENTS`, never
+  an exception.
 """
 
 from __future__ import annotations
@@ -47,8 +48,12 @@ PULL_KEYS = frozenset({"number", "head_sha"})
 RUN_KEYS = frozenset({"at", "defects", "model", "counts", "clean"})
 """The exact keys of each object of the answer (the contract's required keys, `additionalProperties` false)."""
 NUMBER_MAX = 2_147_483_647
+"""The highest pull request number (`integer` of PostgreSQL, the contract's `maximum`)."""
 SHA_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
-TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
+TIME_RE = re.compile(
+    r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{3}Z$"
+)
+"""The contract's `time` (`contracts/common.json`): months, days, hours, minutes and seconds in their ranges."""
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$")
 UNREACHABLE = "the hub could not be reached for the review records of the head"
 REFUSED = "the hub refused the read of the review records of the head ({code})"
@@ -167,16 +172,18 @@ def _runs(answer: Mapping[str, Any]) -> tuple[Run | None, Run | None] | None:
     return None if first is not None and not first.counts else (first, second)
 
 
-def _pull(value: object, number: int | None) -> tuple[int, str] | None:
+def _pull(value: object, head: str, number: int | None) -> tuple[int, str] | None:
     """The number and the current head of the answer's pull request, or None when it is outside the contract or
-    names another pull request than the asked `number`."""
+    answers another request: another pull request than the asked `number`, or - asked without a number, for the pull
+    request whose current head `head` is - a pull request whose current head is another one."""
     found = _exactly(value, PULL_KEYS)
     if found is None:
         return None
     named, current = _count(found["number"], 1), found["head_sha"]
-    if named is None or (number is not None and named != number):
+    if named is None or not isinstance(current, str) or SHA_RE.fullmatch(current) is None:
         return None
-    return (named, current) if isinstance(current, str) and SHA_RE.fullmatch(current) else None
+    asked = current == head if number is None else named == number
+    return (named, current) if asked else None
 
 
 def _parsed(answer: object, head: str, number: int | None) -> Reviews | None:
@@ -194,7 +201,7 @@ def _parsed(answer: object, head: str, number: int | None) -> Reviews | None:
         return None
     if records["pull"] is None:  # the hub keeps no such pull request: it counts no review (a run would contradict it)
         return Reviews(records=True, head=head) if runs == (None, None) else None
-    pull = _pull(records["pull"], number)
+    pull = _pull(records["pull"], head, number)
     if pull is None:
         return None
     return Reviews(records=True, head=head, pull=pull[0], current=pull[1], review1=runs[0], review2=runs[1])

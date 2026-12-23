@@ -188,6 +188,13 @@ MISSING_MODEL = {key: value for key, value in CLEAN.items() if key != "model"}
         {**NO_RECORD, "review1": {**CLEAN, "defects": 2**31}},
         {**NO_RECORD, "review1": {**CLEAN, "counts": 1}},
         {**NO_RECORD, "review1": {**CLEAN, "model": 5}},
+        {**NO_RECORD, "review1": {**CLEAN, "at": "2026-99-99T99:99:99.000Z"}},  # no such time (`contracts/common.json`)
+        {**NO_RECORD, "review1": {**CLEAN, "at": "2026-13-01T10:00:00.000Z"}},
+        {**NO_RECORD, "review1": {**CLEAN, "at": "2026-12-32T10:00:00.000Z"}},
+        {**NO_RECORD, "review2": {**CLEAN, "at": "2026-12-00T10:00:00.000Z"}},
+        {**NO_RECORD, "review2": {**CLEAN, "at": "2026-12-23T24:00:00.000Z"}},
+        {**NO_RECORD, "review2": {**CLEAN, "at": "2026-12-23T10:60:00.000Z"}},
+        {**NO_RECORD, "review2": {**CLEAN, "at": "2026-12-23T10:00:60.000Z"}},
         {**NO_RECORD, "pull": {"number": 2, "head_sha": HEAD}},  # another pull request than the asked one
         {**NO_RECORD, "pull": {"number": True, "head_sha": HEAD}},
         {**NO_RECORD, "pull": {"number": 1, "head_sha": "aaaa"}},
@@ -206,6 +213,31 @@ def test_an_answer_outside_the_contract_or_the_request_counts_no_review(
     use(monkeypatch, {HEAD: answer}, switch=True)
     found = read()
     assert (found.records, found.unread, found.clean(1), found.clean(2)) == (True, review_records.BROKEN, False, False)
+
+
+def test_a_time_at_the_edges_of_its_ranges_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    for at in ("2026-01-01T00:00:00.000Z", "2026-12-31T23:59:59.999Z"):
+        use(monkeypatch, {HEAD: {**NO_RECORD, "review1": {**CLEAN, "at": at}}}, switch=True)
+        found = read()
+        assert (found.unread, found.clean(1)) == (None, True)
+
+
+def test_a_read_without_a_number_takes_only_the_pull_request_whose_current_head_it_is(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a number the hub answers for the pull request whose current head the asked one is
+    (`contracts/api/device-core-reviews.response.json`): a pull request whose current head is another is `BROKEN`;
+    an earlier head is read by its number."""
+    moved = {**NO_RECORD, "review1": CLEAN, "pull": {"number": 1, "head_sha": EARLIER}}
+    hub = use(monkeypatch, {HEAD: moved}, switch=True)
+    found = read(number=None)
+    assert (found.unread, found.clean(1)) == (review_records.BROKEN, False)
+    found = read(number=1)
+    assert (found.unread, found.current, found.clean(1)) == (None, EARLIER, True)
+    assert [call.partition("?")[2] for call in hub.calls] == ["", "number=1"]
+    use(monkeypatch, {HEAD: NO_RECORD}, switch=True)
+    found = read(number=None)
+    assert (found.unread, found.pull, found.current) == (None, 1, HEAD)
 
 
 def test_a_number_out_of_range_is_not_asked(monkeypatch: pytest.MonkeyPatch) -> None:

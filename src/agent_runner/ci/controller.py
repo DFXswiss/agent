@@ -428,6 +428,9 @@ BY_RELEASE, BY_RECORD, BY_COMMENT = "release", "record", "comment"
 """What counted a head's Review 1 (`Head.reviewed_by`): its release rule, the hub's clean Review 1 record while the
 review records decide (docs/platform/pull-request-records.md, switch `records_decide`), or a Review 1 comment - this
 device's record of it or GitHub's - while the comments decide."""
+REVOCABLE = frozenset({BY_RECORD, BY_COMMENT})
+"""The sources of a Review 1 that hold only while their side decides (`Controller._revoke`); a release rule always
+holds."""
 UNREAD_CODE = re.compile(r"^[a-z_]{1,32}$")
 """The form of the reason the runner's `review` names for a hub answer it could not read (`unread`, logged)."""
 RELEASE_HEAVY = ("staging", "main")
@@ -701,9 +704,9 @@ class Head:
     """When the controller found the head's Review 1 comment (its clock)."""
     reviewed_by: str | None = None
     """What counted the head's Review 1 (`BY_RELEASE`, `BY_RECORD`, `BY_COMMENT`), None while nothing did. A Review 1
-    a comment counted is taken back once the runner answers that the review records decide for the repository
-    (`Controller._revoke`), and a queued check of such a head starts only on a fresh answer that the comments still
-    decide (`Controller._confirm`)."""
+    a comment counted is taken back once the runner answers that the review records decide for the repository, one a
+    record counted once it answers that the comments decide (`Controller._revoke`), and a queued check of such a head
+    starts only on a fresh answer that the same side still decides (`Controller._confirm`)."""
     accepted_at: float = 0.0
     """When the controller accepted the head (its clock); within a rank the earlier goes first."""
     checks: tuple[Check, ...] = ()
@@ -1562,8 +1565,11 @@ class Controller:
             return
         self.gate_read_at[key] = now
         records, _first, _wait = await self._review_state(repository, pull.number, pull.head_sha)
-        if records is not False:
-            return  # the review records decide (the hub dispatches), or the runner's answer is not known yet
+        # the review records decide (the hub dispatches), the runner's answer is not known yet, or the answer that the
+        # comments decide took back the Review 1 a record counted for the followed head (`_revoke`; `_reviewed` reads
+        # its comment)
+        if records is not False or (followed is not None and known and not followed.reviewed):
+            return
         outcome = await self._gate_outcome(repository, pull, known)
         if outcome is None:
             return
@@ -2880,7 +2886,7 @@ class Controller:
             waits = ahead
             if any(head.held(run) for run in head.runs):
                 await self._review(head)
-            elif head.reviewed_by == BY_COMMENT and any(run.state == "queued" for run in head.runs):
+            elif head.reviewed_by in REVOCABLE and any(run.state == "queued" for run in head.runs):
                 waits = await self._confirm(head) or ahead
             found = await self._advance_runs(head, fits, waits)
             ahead = ahead or found
@@ -2965,9 +2971,11 @@ class Controller:
         repository - True, False (the comments decide) or None (the runner did not answer: no earlier answer is
         reused, so nothing that depends on a comment is read, started or released) -, whether it counts the head's
         Review 1 (the hub's clean Review 1 record, or this device's record of the comment), and the runner's wait
-        (`WAIT_RUNNER`) when it did not answer. An answer that the records decide takes back every Review 1 a comment
-        counted for a head of the repository (`_revoke`); a hub answer the runner could not read is logged with its
-        reason (`unread`) and counts no review."""
+        (`WAIT_RUNNER`) when it did not answer. An answer takes back every Review 1 the other side counted for a head of
+        the repository (`_revoke`): that the records decide, the ones a comment counted; that the comments decide, the
+        ones a record counted (a record counts for nothing after the switch is off,
+        docs/platform/pull-request-records.md, "The one activation"). A hub answer the runner could not read is logged
+        with its reason (`unread`) and counts no review."""
         try:
             answer = await self._call("review", repo=repository.repo, sha=sha, number=number)
         except (LinkDown, LinkRefused) as error:
@@ -2978,22 +2986,23 @@ class Controller:
         if unread is not None:
             why = unread if isinstance(unread, str) and UNREAD_CODE.fullmatch(unread) else "unknown"
             self.log(f"ci.review_unread number={number} why={why}")
-        if records:
-            self._revoke(repository)
+        self._revoke(repository, BY_COMMENT if records else BY_RECORD)
         return records, answer.get("first") is True and unread is None, None
 
-    def _revoke(self, repository: Repository) -> None:
-        """The review records decide for the repository: a head whose Review 1 a comment counted (`BY_COMMENT`) is held
-        again until the hub counts its record; its running checks go on."""
+    def _revoke(self, repository: Repository, source: str) -> None:
+        """The other side decides for the repository now: a head whose Review 1 `source` counted (`BY_COMMENT` once
+        the review records decide, `BY_RECORD` once the comments decide again) is held again until the side that
+        decides counts it; its running checks go on. A Review 1 of the release rule (`BY_RELEASE`) stays."""
         for head in self.heads.values():
-            if head.repository.key == repository.key and head.reviewed_by == BY_COMMENT:
+            if head.repository.key == repository.key and head.reviewed_by == source:
                 head.reviewed, head.reviewed_by = False, None
-                self.log(f"ci.review_revoked number={head.number}")
+                self.log(f"ci.review_revoked number={head.number} by={source}")
 
     async def _confirm(self, head: Head) -> tuple[str, str] | None:
-        """A queued check of a head whose Review 1 a comment counted starts only on the runner's fresh answer that the
-        comments still decide (`_review_state`): with the records deciding the head is held again (`_revoke`), and
-        without an answer its checks wait for the runner in this tick (the returned wait)."""
+        """A queued check of a head whose Review 1 a comment or a record counted (`REVOCABLE`) starts only on the
+        runner's fresh answer that the same side still decides (`_review_state`): with the other side deciding the head
+        is held again (`_revoke`), and without an answer its checks wait for the runner in this tick (the returned
+        wait)."""
         _records, _first, wait = await self._review_state(head.repository, head.number, head.sha)
         return wait
 

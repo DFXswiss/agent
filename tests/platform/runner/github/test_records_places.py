@@ -18,13 +18,15 @@ from typing import Any
 
 import pytest
 
-from agent_cli import a38_guard
+from agent_cli import a38_guard, a38_review
 from agent_runner.ci.area import Area
-from agent_runner.ci.controller import BY_COMMENT, BY_RECORD, HELD, Head
+from agent_runner.ci.controller import BY_COMMENT, BY_RECORD, BY_RELEASE, HELD, Head
 from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.contexts import obligations
 from agent_runner.github import approval_gate, review_records, review_rule
+from agent_runner.github.a38 import Transient
+from agent_runner.github.client import GitHubError
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.runner.ci.test_controller import NEW, _by_hand, _controller, _head, _statuses, _tick
 from tests.platform.runner.github.test_approval_gate import POLICY, FakeClient, comment, round_context, routes_of
@@ -323,6 +325,43 @@ def test_the_gate_holds_on_review_threads_it_cannot_read_while_the_switch_is_on(
     assert (facts.review_reasons, comments) == (("review thread query failed",), [])
 
 
+def test_the_gate_fails_closed_on_an_unexpected_error_of_the_guards_thread_reader(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`threads_sync` in the gate's round: an error the guard's code raises on an answer it does not expect is a
+    reason, never a pass."""
+
+    def odd(*_args: Any) -> Any:
+        raise ValueError("an answer the guard does not expect")
+
+    monkeypatch.setattr(a38_review, "_load_threads", odd)
+    answers = {HEAD: record(5, review1=CLEAN_RUN, review2=CLEAN_RUN)}
+    facts, _hub, comments, client = gate_round(monkeypatch, answers, switch=True)
+    assert (facts.review_reasons, comments) == (("review threads unreadable: ValueError",), [])
+    assert client.posted()[-1]["conclusion"] != "success"
+
+
+def test_a_transient_github_failure_of_the_threads_reaches_the_round_as_githubs_own_error() -> None:
+    """`threads_sync` raises the transient failure (`Transient`) instead of a reason, and `_record_review` hands the
+    round GitHub's own error, so the round tries again."""
+    error = GitHubError("rate_limited", status=403, retryable=True)
+    client = gate_client(NO_THREADS)
+    client.graphql = error
+    found = review_records.Reviews(records=True, head=HEAD, pull=5, current=HEAD)
+    fake: Any = client
+
+    async def main() -> None:
+        api = approval_gate.GateApi(fake, asyncio.get_running_loop())
+        with pytest.raises(Transient) as raised:
+            await asyncio.to_thread(approval_gate.threads_sync, api, GATE_REPO, 5)
+        assert raised.value.error is error
+        with pytest.raises(GitHubError) as passed:
+            await approval_gate._record_review(fake, POLICY.rule, (GATE_REPO, 5, HEAD), found)
+        assert passed.value is error
+
+    asyncio.run(main())
+
+
 @pytest.mark.parametrize(
     ("switch", "answers", "asked"),
     [
@@ -448,11 +487,13 @@ def test_a_head_reviewed_by_a_comment_is_held_again_once_the_records_decide(tmp_
     link.fits[4] = False
     _tick(control)
     head = _head(control)
-    assert head.reviewed_by == BY_COMMENT
+    # read through `_head`: an assert on `head.reviewed_by` itself would narrow it to `str` for the type checker, which
+    # does not see the next tick take the Review 1 back
+    assert _head(control).reviewed_by == BY_COMMENT
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
     link.records, link.first[head.sha], link.fits[4] = True, False, True  # the hub keeps no record of the head
     _tick(control, poll=False)
-    assert f"ci.review_revoked number={head.number}" in logs
+    assert f"ci.review_revoked number={head.number} by={BY_COMMENT}" in logs
     assert (head.reviewed, head.reviewed_by) == (False, None)
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]  # nothing released on the comment
     assert _statuses(github, "agent/unit")[-1] == ("pending", HELD)
@@ -477,7 +518,7 @@ def test_the_gate_of_a_followed_head_reviewed_by_a_comment_asks_the_runner_afres
     link.records = True
     asyncio.run(control._gate(repository, pull))
     assert (github.reviews, github.gates, head.reviewed, head.reviewed_by) == ([], [], False, None)
-    assert "ci.review_revoked number=9" in logs
+    assert f"ci.review_revoked number=9 by={BY_COMMENT}" in logs
     head.reviewed, head.reviewed_by, link.records = True, BY_COMMENT, False
     link.fail["review"] = [LinkDown("x")]
     clock[0] += control.config.poll_seconds
@@ -486,6 +527,65 @@ def test_the_gate_of_a_followed_head_reviewed_by_a_comment_asks_the_runner_afres
     clock[0] += control.config.poll_seconds
     asyncio.run(control._gate(repository, pull))  # the runner answers that the comments decide
     assert (github.reviews, github.gates) == ([], [(9, "develop")])
+
+
+def test_a_head_reviewed_by_a_record_is_held_again_once_the_comments_decide(tmp_path: Path) -> None:
+    """The switch turned off (docs/platform/pull-request-records.md, "The one activation"): a followed head whose
+    Review 1 the hub's record counted, one check started and one queued for room, starts its queued check only once a
+    Review 1 comment counts; the record counts for nothing."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    _by_hand(control, github)
+    link.records, link.fits[4] = True, False
+    _tick(control)
+    head = _head(control)
+    assert _head(control).reviewed_by == BY_RECORD  # read through `_head`, as above
+    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
+    link.records, link.first[head.sha], link.fits[4] = False, False, True  # the switch is off; no comment yet
+    _tick(control, poll=False)
+    assert f"ci.review_revoked number={head.number} by={BY_RECORD}" in logs
+    assert (head.reviewed, head.reviewed_by) == (False, None)
+    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]  # nothing started on the record
+    assert _statuses(github, "agent/unit")[-1] == ("pending", HELD)
+    link.first[head.sha] = True  # this device's record of the head's Review 1 comment
+    _tick(control, poll=False)
+    assert head.reviewed_by == BY_COMMENT
+    assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
+
+
+def test_the_gate_of_a_followed_head_reviewed_by_a_record_waits_for_its_comment_once_the_comments_decide(
+    tmp_path: Path,
+) -> None:
+    control, link, github, clock, logs = _controller(tmp_path)
+    repository = control.config.repositories[0]
+    head = Head(repository, 9, NEW, None, reviewed=True, reviewed_by=BY_RECORD)
+    control.heads[(repository.key, 9)] = head
+    pull = Pull(9, NEW, "develop", draft=True, labels=("CI",))
+    link.records = True
+    asyncio.run(control._gate(repository, pull))
+    # the records decide: the hub dispatches the light checks, and the record's Review 1 stays
+    assert (github.reviews, github.gates, head.reviewed, head.reviewed_by) == ([], [], True, BY_RECORD)
+    link.records = False  # the switch is off: the record counts for nothing, the gate is not started on it
+    clock[0] += control.config.poll_seconds
+    asyncio.run(control._gate(repository, pull))
+    assert (github.reviews, github.gates, head.reviewed, head.reviewed_by) == ([], [], False, None)
+    assert f"ci.review_revoked number=9 by={BY_RECORD}" in logs
+    head.reviewed, head.reviewed_by = True, BY_COMMENT  # `_reviewed` found the head's Review 1 comment
+    clock[0] += control.config.poll_seconds
+    asyncio.run(control._gate(repository, pull))
+    assert (github.reviews, github.gates) == ([], [(9, "develop")])
+
+
+@pytest.mark.parametrize(("records", "kept"), [(True, [BY_RELEASE, BY_RECORD]), (False, [BY_RELEASE, BY_COMMENT])])
+def test_an_answer_takes_back_only_the_review_1_the_other_side_counted(
+    tmp_path: Path, records: bool, kept: list[str]
+) -> None:
+    control, link, _github, _clock, _logs = _controller(tmp_path)
+    repository = control.config.repositories[0]
+    for number, by in enumerate((BY_RELEASE, BY_RECORD, BY_COMMENT), start=20):
+        control.heads[(repository.key, number)] = Head(repository, number, NEW, None, reviewed=True, reviewed_by=by)
+    link.records = records
+    asyncio.run(control._review_state(repository, 20, NEW))
+    assert [head.reviewed_by for head in control.heads.values() if head.reviewed] == kept
 
 
 def test_a_runner_away_holds_the_queued_checks_of_a_head_reviewed_by_a_comment(tmp_path: Path) -> None:
