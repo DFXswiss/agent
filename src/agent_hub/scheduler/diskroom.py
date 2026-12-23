@@ -158,7 +158,11 @@ RESERVED_SQL = (
     # a placed test run reserves its disk on its target, not on the caller of its ticket (ADR-1776): its live attempts
     # placed there since the measurement (`run_placement_target`, the few live attempts of the device)
     f" + (SELECT coalesce(sum(r.disk_mib), 0) FROM hub.run_placement r WHERE r.target = d.id AND r.state IN {_LIVE_RUN}"
-    f" AND r.created_at > {_SINCE} AND r.created_at > %(floor)s),"
+    f" AND r.created_at > {_SINCE} AND r.created_at > %(floor)s)"
+    # so does a placed work VM (ML-18, `agent_hub.workplace.store.place`, which sets no `granted_at`): its live
+    # placements on the device since the measurement (`work_placement_target`)
+    f" + (SELECT coalesce(sum(p.disk_mib), 0) FROM hub.work_placement p WHERE p.target = d.id"
+    f" AND p.state IN {_LIVE_RUN} AND p.created_at > {_SINCE} AND p.created_at > %(floor)s),"
     # a VM counts from its first report or from when it got its workgroup - a pool VM a session took (#1855)
     " (SELECT coalesce(sum(coalesce(v.disk_gib, 0)), 0) * 1024 FROM hub.vm v WHERE v.device_id = d.id"
     f" AND coalesce(v.taken_at, v.created_at) > {_SINCE} AND coalesce(v.taken_at, v.created_at) > %(floor)s"
@@ -182,7 +186,9 @@ RESERVED_SQL = (
 """Per device: the disk of the work starts granted since its capacity last changed (`hub.work_start.granted_at`, index
 `work_start_granted_at`; a ticket judged again loses its grant time, a closed one keeps it), of the live attempts of
 placed test runs on it placed since then (`hub.run_placement.created_at` by `run_placement_target`; an attempt that
-ended frees its VM's disk, ADR-1776) and of its session VMs
+ended frees its VM's disk, ADR-1776), of the live placements of work VMs on it placed since then
+(`hub.work_placement.created_at` by `work_placement_target`, ML-18; the ticket of such a placement has no `granted_at`)
+and of its session VMs
 created or given a workgroup since then with the disk they hold (`hub.vm.disk_gib`; `taken_at`, the time a pool VM was
 taken by a session, else `created_at`; index `vm_device_counted` of the live rows): a ready pool VM is in the
 measurement as the pool's, so once a session took it the stale `pool_ready` of that measurement still offers it, and

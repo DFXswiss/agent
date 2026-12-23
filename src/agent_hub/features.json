@@ -400,6 +400,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "work_vm_anywhere": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }

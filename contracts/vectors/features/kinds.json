@@ -11,7 +11,8 @@
     "milestone.item": "milestones",
     "task.worklog": "work_management",
     "sprint.profile": "work_management",
-    "pr.fix_instruction": "auto_fix_conflicts"
+    "pr.fix_instruction": "auto_fix_conflicts",
+    "rule.profile": "work_management"
   },
   "resync": {
     "on": [
@@ -56,6 +57,7 @@
       "workflow.profile",
       "task.worklog",
       "sprint.profile",
+      "rule.profile",
       "workvm.state"
     ],
     "off": [

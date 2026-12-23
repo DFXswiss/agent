@@ -123,5 +123,7 @@
   "preference.mentioned": "Someone mentioned me",
   "preference.due": "A task of mine is due",
   "preference.sprint": "A sprint with a task of mine started or ended",
-  "preference.conflict_fixes": "A merge conflict of my task could not be fixed automatically"
+  "preference.conflict_fixes": "A merge conflict of my task could not be fixed automatically",
+  "preference.offer": "A rule offers to start the agent on a task",
+  "preference.rule": "A rule notifies me"
 }
