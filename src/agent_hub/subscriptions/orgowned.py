@@ -108,6 +108,25 @@ def org_records(connection: Connection, org: UUID) -> list[records.Identity]:
     return [records.identity_of(row) for row in rows]
 
 
+SEALED = (
+    "SELECT id, header_text, ct, sig FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org' AND kind = %s"
+    " ORDER BY id"
+)
+"""Every subscription record of an organization sealed as stored, one statement over the index of the owner's records
+(at most `records.MAX_SUBSCRIPTIONS` rows)."""
+
+
+def org_sealed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
+    """The organization's subscription records as `{id, record}` by ID (`GET /v1/orgs/{org}/subscriptions` with
+    `records=sealed`, ADR-1892 amendment of 2026-12-23): an admin's client opens them with the organization's key in one
+    request to seal their addresses for the members."""
+    rows = connection.execute(SEALED, (org, KIND)).fetchall()
+    return [
+        {"id": str(record_id), "record": records.record_json(text, bytes(ct), bytes(sig))}
+        for record_id, text, ct, sig in rows
+    ]
+
+
 # --- transfer -----------------------------------------------------------------------------------------------------
 
 
