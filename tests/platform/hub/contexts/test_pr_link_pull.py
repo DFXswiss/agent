@@ -1654,6 +1654,54 @@ def dsn_of(ops: Ops) -> str:
         return str(connection.info.dsn)
 
 
+def test_an_involvement_report_holds_no_names_lock_while_its_link_insert_waits(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 1 of 83873638, finding 1: a person's link of a tag inserts its row before it takes the audit lock
+    (develop's `store._link`); a device's involvement report of the same tag with `pull` takes the audit lock, then
+    inserts the link and waits for that uncommitted row. While it waits it holds no names lock, so no writer of the
+    naming rows waits with it - before, it named the pull request first and held `NAMES_LOCK` through the wait (and
+    through the deadlock with the person's link that waits for the audit lock, until PostgreSQL ended one of them)."""
+    core_org(ops.scene.org)
+    task, session = ops.session()
+    tag, number = linked_tag(731), 731
+    operation = done(ops, session, "github.create_pull_request")
+    person = psycopg.connect(dsn_of(ops))
+    person.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)"
+        " VALUES (%s, 1, %s, %s, %s, now())",
+        (ops.scene.wg, tag, task, ops.scene.writer.id),
+    )
+    holder = int(person.execute("SELECT pg_backend_pid()").fetchone()[0])  # type: ignore[index]
+    answers: list[tuple[int, Any]] = []
+    report = threading.Thread(
+        target=lambda: answers.append(
+            involve(ops, session, operation, "created", tag=tag, pull={"repo": REPO, "number": number})
+        )
+    )
+    report.start()
+    names_held = None
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            waiting = ops.desk.rows(
+                "SELECT count(*) FROM pg_stat_activity WHERE %s = ANY(pg_blocking_pids(pid))", holder
+            )[0][0]
+            if waiting:
+                names_held = ops.desk.rows(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND classid = 0"
+                    " AND objid = %s AND objsubid = 1",
+                    linked.NAMES_LOCK,
+                )[0][0]
+                break
+            time.sleep(0.001)
+    finally:
+        person.rollback()  # the person's link goes: the report's insert goes on at once
+        person.close()
+        report.join(30)
+    assert names_held == 0  # the report waited for the link's row without the names lock
+    assert answers == [(200, {"replayed": False})]
+    assert ops.desk.rows("SELECT number, source FROM hub.pr_link_pull WHERE tag = %s", tag) == [(number, "device")]
+
+
 class Side:
     """`run` on a plain connection of its own in a thread, in one transaction under a lock timeout of 5 s; its failure
     goes into `failures`. `start_and_wait` starts it and returns once its backend waits for a lock another transaction

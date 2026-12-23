@@ -232,17 +232,6 @@ def register(
             at=operation[3],
             pull=pull,
         )
-        # the pull request of the tag in the clear, whatever repository (ADR-1316 D-2): a link of it leaves the open
-        # list once it ended, also after its task closed (`agent_hub.pulls.linked`)
-        linked.name(
-            connection,
-            link=(session.wg_id, epoch, tag),
-            org_id=session.org_id,
-            pull=pull,
-            source="device",
-            by=session.session_id,
-            now=now,
-        )
     _audit(
         connection,
         at=now,
@@ -259,6 +248,20 @@ def register(
         # a pull request the task works on that nothing links yet: the row's body (bound to the task and the session
         # as a device's link) becomes the task's link, so the conflict watch assigns it (ADR-608 amendment 2026-12-12)
         store.new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
+    if pull is not None:
+        # the pull request of the tag in the clear, whatever repository (ADR-1316 D-2): a link of it leaves the open
+        # list once it ended, also after its task closed (`agent_hub.pulls.linked`). Last, after the link's insert: that
+        # insert may wait for a link of the same tag another transaction inserts and has not committed, and the names
+        # lock (`linked.lock_names`) is never held while it waits, so no other writer of the naming rows waits with it
+        linked.name(
+            connection,
+            link=(session.wg_id, epoch, tag),
+            org_id=session.org_id,
+            pull=pull,
+            source="device",
+            by=session.session_id,
+            now=now,
+        )
     return False
 
 

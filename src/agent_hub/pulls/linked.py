@@ -107,7 +107,9 @@ told. An open task's links stay the watching device's (ADR-608): this job never 
 a later one:
 
 1. link rows (`hub.pr_link`), all of them in one statement in key order (a member's request `FOR UPDATE`, as a person's
-   unlink, link or assignee change; a device's watch report `FOR KEY SHARE`);
+   unlink or assignee change; a device's watch report `FOR KEY SHARE`); a new link's insert (develop's `store._link`
+   and `store.new_link`) is no lock taken in this order: it may wait for an uncommitted insert of the same tag, so a
+   device's involvement report names its pull request (step 4) only after its link's insert;
 2. the audit lock (`AUDIT_LOCK`);
 3. a listed core repository's claim lock (`core_pull_claimed`, migration `20261214231556_core_pull_claimed`);
 4. the names lock (`NAMES_LOCK`, a transaction advisory lock), taken by every writer of `hub.pr_link_pull` before its
