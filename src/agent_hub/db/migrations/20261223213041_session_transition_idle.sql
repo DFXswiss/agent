@@ -1,4 +1,4 @@
--- 20261223193012_session_transition_idle: the partial index of a session's idle transitions by device time, built concurrently
+-- 20261223213041_session_transition_idle: the partial index of a session's idle transitions by device time, built concurrently
 -- transaction: none
 --
 -- Pull request #2335 (Review 2 of #2310, finding 3): the outbox write of `session.stopped_early` binds the report to

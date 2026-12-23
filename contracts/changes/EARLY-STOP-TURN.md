@@ -10,7 +10,7 @@ It extends `EARLY-STOP.md` and `QUESTION-RULE.md`; everything they say holds unl
 - The runner counts a turn with every `prompt_accepted` of a main session (`agent_runner.sessions.records.turn_began`) and names the count with the report; a session without a counted turn reports nothing.
 - The hub stores it with the `found` row (`hub.early_stop_event.turn`, hub migration `20261223165531_early_stop_turn`, NULL for every other event and for a report of an older runner).
 - The hub binds a report only to exactly one `idle` transition of its device time: when two transitions of the session have that time (a page of journal records stamped within one millisecond), it stores no case (fail closed, `agent_hub.earlystop.store.record`).
-  Since #2335 the check is exact: it reads at most two `idle` rows of that millisecond over all of the session's transitions (index `session_transition_idle`, hub migration `20261223193012_session_transition_idle`), also when the newer one lies beyond the newest `TURN_SCAN_LIMIT` transitions.
+  Since #2335 the check is exact: it reads at most two `idle` rows of that millisecond over all of the session's transitions (index `session_transition_idle`, hub migration `20261223213041_session_transition_idle`), also when the newer one lies beyond the newest `TURN_SCAN_LIMIT` transitions.
   It binds only when the one row it finds is still among them; the transition carries no identity of the runner's report to bind to instead.
 
 ## Notices: kind `early_stop`

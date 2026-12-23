@@ -204,7 +204,7 @@ _TURN_END = (
 )
 """The reported turn end: the session's `idle` transitions of exactly the report's `turn_at` (the contract's
 millisecond time) among all of the session's transitions, read by the partial index `session_transition_idle`
-(`session_id`, `at`, `WHERE state = 'idle'`; hub migration `20261223193012_session_transition_idle`) - at most two,
+(`session_id`, `at`, `WHERE state = 'idle'`; hub migration `20261223213041_session_transition_idle`) - at most two,
 for `record` binds the report only to a transition the time names alone - each with whether it lies among the
 session's newest `TURN_SCAN_LIMIT` transitions (its `seq` above the one `TURN_SCAN_LIMIT` places back from the newest,
 read backwards by the primary key). The runner stamps a page of journal records in one pass, so a fast turn's `idle`

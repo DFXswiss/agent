@@ -241,7 +241,7 @@ Pull request #2335 fixes the findings of the first and the second review of #231
    A plan request counts only where the plan ends after the word "plan", also with an inflected verb and without a question mark, and outside a request form an imperative that is not of class (2) or (4) opens work ("Early stop" decision 7, which states the limits in the same words as `agent_hub.earlystop.rule` and `contracts/changes/EARLY-STOP.md`).
    The differences from the rule before #2310 are named in `contracts/changes/EARLY-STOP-RULE-3.md`.
 8. **The binding of a report is exact.**
-   The transition carries no identity of the runner's report, so the hub keeps binding by the device time and reads at most two `idle` rows of that millisecond over all of the session's transitions (index `session_transition_idle`, hub migration `20261223193012_session_transition_idle`); a second one also beyond the newest 64 binds no case.
+   The transition carries no identity of the runner's report, so the hub keeps binding by the device time and reads at most two `idle` rows of that millisecond over all of the session's transitions (index `session_transition_idle`, hub migration `20261223213041_session_transition_idle`); a second one also beyond the newest 64 binds no case.
 9. **A turn is absent or a number.**
    A notice whose `turn` is null, or which carries a `turn` on another kind than `early_stop`, is malformed (`agent_runner.notices.delivery._turn_valid`); the contract refuses null.
 10. **What the switch off leaves.**

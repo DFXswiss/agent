@@ -30,7 +30,7 @@
   "notes": {
     "indexes": [
       "(session_id, at) WHERE state = 'idle': the reported turn end of an early stop by its device time",
-      "(agent_hub.earlystop.store._TURN_END, migration 20261223193012_session_transition_idle, #2335)"
+      "(agent_hub.earlystop.store._TURN_END, migration 20261223213041_session_transition_idle, #2335)"
     ],
     "triggers": [
       "and the order key of a session and the numbers of the open sessions, enabled always (V57, migration",
