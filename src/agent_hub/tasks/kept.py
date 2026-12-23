@@ -718,17 +718,23 @@ WORKGROUPS_MAX = 1000
 def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/tasks/counts/status`: the job's state and that of the counts of `wgs` (the workgroups of
     the organization the reader reads), each with its `generation`, the tasks its backfill counted so far, when it
-    started and became ready, its last check and how often a check found a difference. `marked`: the tasks marked
-    since the watermark, at most `READ_PENDING_MAX + 1` counted (a request with more takes the present read)."""
+    started and became ready, its last check and how often a check found a difference. `marked`: the tasks of `wgs`
+    marked since the watermark, at most `READ_PENDING_MAX + 1` counted (a request with more takes the present read).
+
+    The job's part names its health only - its failed steps in a row, the time and the class of the last failure, a
+    fact of the hub's code that names no tenant -, never a figure every tenant's writes move (a count of rounds, the
+    time of the last change, the marks of other workgroups): the route needs only `org:member` (Review 2 of #2196)."""
     wanted = sorted(set(wgs))[:WORKGROUPS_MAX]
     job = connection.execute(
-        "SELECT rounds, step_at, attempts, failed_at, error, (SELECT count(*) FROM (SELECT 1 FROM ("
-        + MARKED_SQL.format(w="j.watermark")
-        + ") p LIMIT %s) m) FROM hub.task_count_job j WHERE j.id = 1",
-        (READ_PENDING_MAX + 1,),
+        "SELECT attempts, failed_at, error, (SELECT count(*) FROM (SELECT t.id FROM hub.task t"
+        f" WHERE t.count_xid >= j.watermark AND t.count_xid < {XMAX_SQL} AND t.wg_id = ANY(%s)"
+        " UNION SELECT a.task_id FROM hub.task_attention a"
+        f" WHERE a.count_xid >= j.watermark AND a.count_xid < {XMAX_SQL} AND a.wg_id = ANY(%s) LIMIT %s) m)"
+        " FROM hub.task_count_job j WHERE j.id = 1",
+        (wanted, wanted, READ_PENDING_MAX + 1),
     ).fetchone()
-    # before the job's first pass it has no row: nothing folded, nothing failed, nothing marked since
-    rounds, step_at, attempts, failed_at, error, marked = job or (0, None, 0, None, None, 0)
+    # before the job's first pass it has no row: nothing failed, nothing marked since
+    attempts, failed_at, error, marked = job or (0, None, None, 0)
     found = {
         row[0]: row
         for row in connection.execute(
@@ -741,8 +747,6 @@ def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
     rows = [found.get(wg, (wg, BUILDING, 1, 0, None, None, None, 0, None)) for wg in wanted]
     return {
         "job": {
-            "rounds": int(rounds),
-            "step_at": _time(step_at),
             "attempts": int(attempts),
             "failed_at": _time(failed_at),
             "error": error,

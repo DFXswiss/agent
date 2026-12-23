@@ -7,24 +7,8 @@
   "properties": {
     "job": {
       "type": "object",
-      "description": "The job that keeps the counts.",
+      "description": "The health of the job that keeps the counts - its failed steps, never a figure other tenants' writes move - and the marked tasks of the caller's workgroups.",
       "properties": {
-        "rounds": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "the rounds the job finished: each folded every task marked before it began"
-        },
-        "step_at": {
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/time"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "the job's last step that changed a count or the watermark; null before the first"
-        },
         "attempts": {
           "type": "integer",
           "minimum": 0,
@@ -57,12 +41,10 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1001,
-          "description": "the tasks written since the job's last round, counted up to 1,001; a counter request corrects the kept counts by at most 1,000 of them and with more reads every task"
+          "description": "the tasks of the readable workgroups of the organization written since the job's last round, counted up to 1,001; a counter request corrects the kept counts by at most 1,000 of them and with more reads every task"
         }
       },
       "required": [
-        "rounds",
-        "step_at",
         "attempts",
         "failed_at",
         "error",

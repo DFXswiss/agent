@@ -14,7 +14,7 @@ The new route shows the state of that job and of each workgroup; it belongs to n
 ## Schemas
 
 - `api/orgs-tasks-counts-status.request.json`: no parameters.
-- `api/orgs-tasks-counts-status.response.json`: `{job, workgroups}`, `job` `{rounds, step_at, attempts, failed_at, error, marked}`, each workgroup `{wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at}`.
+- `api/orgs-tasks-counts-status.response.json`: `{job, workgroups}`, `job` `{attempts, failed_at, error, marked}` (the job's health and the marked tasks of the caller's workgroups only, Review 2 of #2196), each workgroup `{wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at}`.
 
 ## Audit
 
