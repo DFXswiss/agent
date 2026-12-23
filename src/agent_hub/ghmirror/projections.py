@@ -30,9 +30,18 @@ BATCH = 2_000
 PAGE_ROWS = 100
 """Stored deliveries one statement of `PAGE` reads (their bodies are held until they are applied)."""
 CLEAR = {
-    table: f"DELETE FROM hub.{table} WHERE id = ANY(ARRAY(SELECT id FROM hub.{table} ORDER BY id LIMIT %s))"
-    for table in TABLES
+    "gh_a38_review": (
+        "DELETE FROM hub.gh_a38_review WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_a38_review ORDER BY id LIMIT %s))"
+    ),
+    "gh_comment": (
+        "DELETE FROM hub.gh_comment WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_comment ORDER BY id LIMIT %s))"
+    ),
+    "gh_label": "DELETE FROM hub.gh_label WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_label ORDER BY id LIMIT %s))",
+    "gh_pull": "DELETE FROM hub.gh_pull WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_pull ORDER BY id LIMIT %s))",
+    "gh_repo": "DELETE FROM hub.gh_repo WHERE id = ANY(ARRAY(SELECT id FROM hub.gh_repo ORDER BY id LIMIT %s))",
 }
+"""One batch of each table, written out, so the scan of the hub's deletes (`tests/platform/hub/storage/test_history.py`)
+reads each table."""
 PAGE = (
     "SELECT r.seq, r.event, r.body, r.received_at, CASE WHEN h.kind = 'owner' THEN h.owner END"
     " FROM hub.github_delivery_raw r"
