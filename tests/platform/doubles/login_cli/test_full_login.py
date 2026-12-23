@@ -312,6 +312,72 @@ def test_an_answer_that_cannot_be_read_is_a_technical_failure(login: Login, urlo
     assert not any(argv[0] == "security" for argv, _ in calls)
 
 
+NESTED = b"[" * 100_000
+"""A body nested far beyond the recursion limit: up to Python 3.13 the decoder raises `RecursionError` for it (not
+`ValueError`), a later one may parse deeper and then find it unterminated; either way no valid answer."""
+
+
+def _nested_error(request: Any, **_kwargs: Any) -> Any:
+    raise urllib.error.HTTPError(request.full_url, 500, "refused", Message(), io.BytesIO(NESTED))
+
+
+@pytest.mark.parametrize(
+    ("urlopen", "reason"),
+    [
+        (_answering(NESTED), "token request failed ("),
+        (_nested_error, "Request failed with status code 500"),
+    ],
+    ids=["nested-answer", "nested-error-body"],
+)
+def test_a_body_nested_too_deep_is_a_technical_failure(login: Login, urlopen: Any, reason: str) -> None:
+    """An answer and an error body nested too deep to decode end the full login with exit 1 and the double's own
+    reason, no refusal label and no keychain call; the exchange raises `cli.ExchangeFailed`, not the decoder's
+    exception."""
+    code, lines, calls = _run(_argv(login), _state_code(), {"find-generic-password": 44}, urlopen=urlopen)
+    assert code == 1
+    assert lines[-1].startswith(f"{cli.FAILED_PREFIX}{reason}")
+    assert not setup_token.shown(lines, setup_token.ERROR_LABEL)
+    assert not setup_token.shown(lines, full_login.REFUSED_LABEL)
+    assert not any(argv[0] == "security" for argv, _ in calls)
+    with pytest.raises(cli.ExchangeFailed) as failed:
+        cli.exchange("https://127.0.0.1:1", "s", _state_code().decode().strip(), None, urlopen)
+    assert failed.value.reason.startswith(reason)
+
+
+def _token_answer(**fields: Any) -> bytes:
+    """A token answer with a valid token and `fields` (without ``expires_in`` unless given)."""
+    body = {"token_type": "Bearer", "access_token": codes.access_token(codes.DEFAULT_SEED, 1), **fields}
+    return json.dumps(body).encode()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"expires_in": "3600"}, {"expires_in": 3600.5}, {"expires_in": True}, {"expires_in": 0}, {"expires_in": -1}],
+    ids=["missing", "text", "fraction", "boolean", "zero", "negative"],
+)
+def test_a_token_answer_without_a_valid_expiry_stores_nothing(
+    login: Login, tmp_path: Path, fields: dict[str, Any]
+) -> None:
+    """A token answer whose ``expires_in`` is missing, not a whole number, a boolean or not positive is a technical
+    failure of the exchange: the full login ends with exit 1 and the double's own reason before the keychain is
+    asked, and nothing is stored."""
+    urlopen = _answering(_token_answer(**fields))
+    code, lines, calls = _run(
+        _argv(login),
+        _state_code(),
+        {"find-generic-password": 44, "-i": 1},
+        urlopen=urlopen,
+        CLAUDE_CONFIG_DIR=str(tmp_path),
+    )
+    assert (code, lines[-1]) == (1, f"{cli.FAILED_PREFIX}{cli.NO_EXPIRY}")
+    assert not any(argv[0] == "security" for argv, _ in calls)
+    assert not (tmp_path / ".credentials.json").exists()
+    assert "oauthAccount" not in json.loads((tmp_path / ".claude.json").read_text(encoding="utf-8"))
+    with pytest.raises(cli.ExchangeFailed) as failed:
+        cli.exchange("https://127.0.0.1:1", "s", _state_code().decode().strip(), None, urlopen)
+    assert failed.value.reason == cli.NO_EXPIRY
+
+
 def test_a_failed_lookup_stops_login_without_a_store(login: Login, tmp_path: Path) -> None:
     pasted = login.code_for(authorize_url(login.auth.page_url, "s", scope=codes.FULL_SCOPE))
     code, lines, calls = _run(

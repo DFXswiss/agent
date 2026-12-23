@@ -36,10 +36,11 @@ in…", "If the browser didn't open, visit:", the code page's authorize URL (sco
 with ``--email``) and "Paste code here if prompted >", then "Finishing sign-in…". A refused code ends it at once with
 `REFUSED` ("Couldn't log in: That code wasn't accepted. …") and exit 1, as the real program does - a missing code,
 a code without its state, a wrong state, or a grant the token endpoint refuses (``invalid_grant``); a technical
-failure of the exchange (the endpoint not reached, another error answer, an answer that cannot be read, no valid
-token) ends with `FAILED_PREFIX` and the double's own reason and exit 1, never with the refusal text or a text of
-the endpoint (assumed, see `FAILED_PREFIX`); no code before ``--code-timeout`` or the end of the input shows
-"OAuth error: …" and stays open until then.
+failure of the exchange (the endpoint not reached, another error answer, an answer that cannot be read or parsed,
+also one nested too deep, no valid token, no valid ``expires_in``) ends with `FAILED_PREFIX` and the double's own
+reason and exit 1, never with the refusal text or a text of the endpoint, and nothing is stored (assumed, see
+`FAILED_PREFIX`); no code before ``--code-timeout`` or the end of the input shows "OAuth error: …" and stays open
+until then.
 After the code exchange it asks the keychain whether it can be used - ``security find-generic-password
 -s "Claude Code-credentials-double" -w`` through ``PATH``, a read only. A result other than 0 or 44 (found or not found)
 shows "Couldn't log in: Couldn't save your login. If your Mac's keychain is locked, unlock it and log in again." and
@@ -106,7 +107,8 @@ REFUSED = (
 """The full login's answer to a refused code, word for word as the real program shows it before it ends."""
 FAILED_PREFIX = "Couldn't log in: "
 """The start of the full login's answer to a technical failure of the code exchange (the token endpoint not
-reached, an answer other than a refused grant, an answer that cannot be read, no valid token).
+reached, an answer other than a refused grant, an answer that cannot be read or parsed, no valid token, no valid
+expiry).
 Measured: the real program ends a refused code with `REFUSED` and exit 1, with 2.1.330 and 2.1.355 (CLI-355
 decision 7); it ends a failed keychain lookup, a failure to save the login, with ``Couldn't log in: Couldn't
 save your login …`` and exit 1, with 2.1.330 only (KOR-71).
@@ -128,8 +130,8 @@ class LoginError(Exception):
 
 class ExchangeFailed(LoginError):
     """A technical failure of the code exchange, not a refused code, state or grant: the token endpoint could not
-    be reached, answered other than with a refused grant, gave an answer that cannot be read, or gave no valid
-    token. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21 decision 6), with the
+    be reached, answered other than with a refused grant, gave an answer that cannot be read or parsed, or gave no
+    valid token or no valid expiry. ``setup-token`` shows its message as every other ``OAuth error`` (KOR-21 decision 6), with the
     endpoint's description where it gave one; the full login shows `FAILED_PREFIX` and `reason`, the double's own
     text, which names no text of the endpoint (a description could hold a label the relay reads)."""
 
@@ -252,16 +254,24 @@ def exchange_answer(
         raise _transport_failure(exc) from None
     try:
         answer = json.loads(raw)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
+        # up to Python 3.13 a body nested beyond the recursion limit raises `RecursionError`, not `ValueError`
+        # (as `agent_runner.crypto.encoding.parse_json` handles it)
         raise _transport_failure(exc) from None
     token = answer.get("access_token") if isinstance(answer, dict) else None
     if not isinstance(token, str) or not codes.TOKEN_PATTERN.fullmatch(token):
         raise ExchangeFailed(NO_TOKEN, NO_TOKEN)
+    lifetime = answer.get("expires_in")
+    if isinstance(lifetime, bool) or not isinstance(lifetime, int) or lifetime <= 0:
+        raise ExchangeFailed(NO_EXPIRY, NO_EXPIRY)
     return dict(answer)
 
 
 NO_TOKEN = "the token response holds no valid token"
 """The reason of a token answer without a valid token."""
+NO_EXPIRY = "the token response holds no valid expiry"
+"""The reason of a token answer whose ``expires_in`` is missing, not a whole number, a boolean or not positive:
+checked before anything is stored (`Flow.store` reads it)."""
 
 
 def _transport_failure(exc: BaseException) -> ExchangeFailed:
@@ -278,8 +288,8 @@ def _error_answer(exc: urllib.error.HTTPError) -> LoginError:
     the status."""
     try:
         error = json.loads(exc.read())
-    except (ValueError, AttributeError, OSError, http.client.HTTPException):
-        error = None  # no body, or one that cannot be read or parsed
+    except (ValueError, RecursionError, AttributeError, OSError, http.client.HTTPException):
+        error = None  # no body, or one that cannot be read or parsed (also one nested too deep)
     code = error.get("error") if isinstance(error, dict) else None
     detail = error.get("error_description") if isinstance(error, dict) else None
     status = f"Request failed with status code {exc.code}"
