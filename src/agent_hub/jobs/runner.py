@@ -323,11 +323,14 @@ class JobRunner:
         self._tasks = [asyncio.create_task(self._loop(job), name=f"agent-hub-job-{job.name}") for job in self.jobs]
 
     async def stop(self, grace_seconds: float = STOP_GRACE_SECONDS) -> None:
-        """Stop the loops; a job still running after the grace period is cancelled (its thread finishes alone). Then
-        the runner's threads end: at once when every pass ended, else each after its pass, without a wait here. A
-        direct `run_once` that still waits for admission is not cancelled: its caller gets its pass once a worker is
-        free, on threads that the last direct pass after the stop ends again (`_stopped`, set before the threads
-        end, so a direct pass that ends meanwhile ends any threads made after them itself)."""
+        """Stop the loops: a loop that waits to be admitted ends at once, and a loop still running after the grace
+        period is cancelled (a pass it handed over and no thread took is cancelled with it, one already on its thread
+        finishes alone). Then the runner's threads end (`_end_threads`): joined at once when no handed-over pass is
+        left, else each after the passes handed to it, without a wait here; no pass they accepted is cancelled, so a
+        direct `run_once` handed over before the stop and still in their queue runs. A direct `run_once` that still
+        waits for admission is not cancelled either: its caller gets its pass once a worker is free, on threads that
+        the last outstanding direct pass after the stop ends again (`_direct_ended`; `_stopped` is set before the
+        threads end, so a direct pass that ends meanwhile ends any threads made after them itself)."""
         self._stop.set()
         self._wake()  # a loop that waits to be admitted ends at once
         tasks, self._tasks = self._tasks, []
