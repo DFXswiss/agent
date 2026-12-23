@@ -14,7 +14,8 @@ person may.
   `none` (no readable event). `pull` names the to-dos a pull request left without their texts: they belong to tasks of
   several workgroups; `todo list --task` opens them.
 - **Done and dropped.** `done` names the pull request (`<owner>/<name>#<n>` of a listed and coordinated core
-  repository of the organization) and its head; `drop` names the caller as the one who dropped it. The rows stay at the hub.
+  repository of the organization) and its head; `drop` names the caller as the one who dropped it.
+  The rows stay at the hub.
 - **Refusals of the hub.** `404 not_found` (no such task, to-do or repository), `409 conflict` with `detail.reason`
   `todo_state` (the to-do is not open) is `hub_refused` with `reason` `todo_state`, `413 quota_exceeded` (200 open
   to-dos) `hub_refused` with `reason` `open_todos_limit`; every other refusal comes as it is.
