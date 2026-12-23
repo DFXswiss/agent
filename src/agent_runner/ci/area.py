@@ -6,7 +6,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | Operation | Body | Answer |
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
-| `review` | `repo`, `sha`, `number`? | `first`: the defect-free Review 1 of the head (`records`, `unread`: hub) |
+| `review` | `repo`, `sha`, `number`? | `first`: the defect-free Review 1 of the head (`records`, `record`, `unread`) |
 | `capacity` | `cpus`, `owner`? | `fits`: a CI VM would start (`elsewhere`: on another device); else `reason` |
 | `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout), `head`, `fetch`? | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
@@ -18,7 +18,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
-| `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
+| `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry`) or None; `records`: `records_decide` |
 | `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off) |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended the start once |
 
@@ -64,11 +64,14 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   workgroup key (`ci.links.HubPulls`, spec 16 section 18.6; `hub_unavailable` when the hub cannot answer). The owner
   is that operation's (or link's) task, workgroup and organization, and its session bears the runtime.
 - **review**: this device's record of the defect-free Review 1 comment only; the controller reads a Review 1 comment
-  posted on another device from GitHub itself (`controller.Controller._reviewed`). While the hub answers that the
+  posted on another device from GitHub itself (`controller.Controller._by_comments`). While the hub answers that the
   review records decide for the repository (docs/platform/pull-request-records.md, switch `records_decide`), the
   answer is the hub's count of a clean Review 1 record of the head of the pull request `number` (`records` true,
-  `full_suite.ReviewFacts`), false when that read failed, with the reason in `unread`, and the controller reads no
-  comment.
+  `full_suite.ReviewFacts`), false when that read failed, with the reason in `unread`, what the record is in `record`
+  (`record_of`), and the controller reads no comment.
+- **retry** also names the hub's switch `records_decide` (`records`: True, False or None before the first device
+  state; False without a hub), so the controller knows without a request more whether a head the comments counted
+  must be asked again (`controller.Controller._review1`).
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
   controller asks again) unless the controller cancelled it as `superseded` (the head or the base's definition came
   back, so the check is wanted again) or `stopped` (`NOT_JOINED`), else the new check runs in its own task of the
@@ -428,6 +431,17 @@ def _count(value: object, low: int, high: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
+def record_of(found: review_records.Reviews) -> str:
+    """What the hub's answer of `review` names of the head's Review 1 record while the records decide (`record` of
+    **review**): `clean` - it counts; `unread` - the hub's answer could not be read (`unread` names why); `missing` - no
+    record of the head counts (none, or none any more); `not_clean` - its record names a merge blocker."""
+    if found.unread is not None:
+        return "unread"
+    if found.review1 is None:
+        return "missing"
+    return "clean" if found.clean(1) else "not_clean"
+
+
 def schedule_of(value: object) -> dict[str, Any] | None:
     """The hub's field `ci_retry` (`contracts/api/device-state.response.json`) when its shape fits the contract - the
     bounds are the contract's, so a field the hub could not have sent is not handed on - else None (module docstring,
@@ -714,7 +728,7 @@ class Area:
         facts = getattr(self.workvms.deps, "review_facts", None)  # a harness without a hub: the comments
         found = None if facts is None else await facts(repo, sha, number)
         if found is not None and found.records:
-            answer: dict[str, Any] = {"first": found.clean(1), "records": True}
+            answer: dict[str, Any] = {"first": found.clean(1), "records": True, "record": record_of(found)}
             if found.unread is not None:
                 answer["unread"] = review_records.unread_code(found.unread)  # the controller logs why
             return answer
@@ -744,14 +758,15 @@ class Area:
     async def retry(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The hub's retry schedule of checks as the latest device state carries it (module docstring, **retry**).
         Before the first device state after a start of the runner (`desired` None) the answer is not known yet: the
-        refusal `not_ready`, so the controller judges no `error` end without the hub's schedule (Review 1 of #1061)."""
+        refusal `not_ready`, so the controller judges no `error` end without the hub's schedule (Review 1 of #1061).
+        `records` is the hub's switch `records_decide` as the device state named it (`review_records.published`)."""
         if self.env is None:
-            return {"retry": None}
+            return {"retry": None, "records": False}  # no hub: the comments decide (`review`)
         desired = getattr(self.env, "desired", None)
         if desired is None:
             raise LinkRefused(NOT_READY)
         found = desired.get("ci_retry") if isinstance(desired, Mapping) else None
-        return {"retry": schedule_of(found)}
+        return {"retry": schedule_of(found), "records": review_records.published()}
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]

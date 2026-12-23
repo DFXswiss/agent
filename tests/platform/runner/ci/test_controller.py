@@ -133,6 +133,8 @@ class FakeLink:
         """Whether `review` answers that the review records decide (docs/platform/pull-request-records.md)."""
         self.unread: str | None = None
         """The reason `review` names for a hub answer the runner could not read (with `records`)."""
+        self.record = "missing"
+        """What `review` names of a head's record that does not count (with `records`; `area.record_of`)."""
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.audits: list[dict[str, Any]] = []
         self.fail: dict[str, list[Exception]] = {}
@@ -152,8 +154,8 @@ class FakeLink:
         if not self.records:
             return {"first": first}
         if self.unread is not None:
-            return {"first": False, "records": True, "unread": self.unread}
-        return {"first": first, "records": True}
+            return {"first": False, "records": True, "record": "unread", "unread": self.unread}
+        return {"first": first, "records": True, "record": "clean" if first else self.record}
 
     async def call(self, op: str, **body: Any) -> dict[str, Any]:
         self.calls.append((op, body))
@@ -167,6 +169,8 @@ class FakeLink:
             return {"fits": self.fits.get(self.cores(body), True)}
         if op == "review":
             return self.review(body["sha"])
+        if op == "retry":
+            return {"records": True} if self.records else {}  # an older runner, as develop's tests: no switch named
         if op == "check":
             self.next_check += 1
             check_id = f"ck-{self.next_check:012x}"
@@ -687,9 +691,7 @@ def test_two_release_pairs_on_one_repository_are_each_matched_exactly(tmp_path: 
     assert [audit["detail"]["reason"] for audit in accepted] == ["release_rule", "release_rule"]
     refused = [audit for audit in link.audits if audit["detail"]["stage"] == "refused"]
     assert [audit["detail"]["reason"] for audit in refused] == ["pull_request_not_from_agent"] * 2
-    # no release head is held for a Review 1; only the gate of the two refused pull requests asks whether the review
-    # records decide (docs/platform/pull-request-records.md)
-    assert link.ops("review") == [{"repo": REPO, "sha": SHA, "number": 22}, {"repo": REPO, "sha": SHA, "number": 23}]
+    assert link.ops("review") == []
     assert sum("rule=release_rule" in line for line in logs) == 2
 
 
@@ -1089,9 +1091,7 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     assert _statuses(github, "agent/unit")[-1] == ("pending", f"queued: {ROOM_4} since {SINCE}")
     reviews = len(link.ops("review"))
     _tick(control, poll=False)
-    # a check of a head whose Review 1 a comment counted starts only on a fresh answer that the comments still decide
-    # (docs/platform/pull-request-records.md): one ask per tick while one of its checks is queued, not per check
-    assert len(link.ops("review")) == reviews + 1
+    assert len(link.ops("review")) == reviews  # a head with its Review 1 is not asked again
     text = control.metrics.render(list(control.heads.values()), 100.0)
     assert "agent_ci_checks_held_total 4" in text
     github.open = [Pull(7, NEW, "develop")]

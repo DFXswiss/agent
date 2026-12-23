@@ -1,11 +1,12 @@
 """U-RUN-github (pull request records, switch `records_decide`): the merge pre-check and the facts of a merge
 obligation (`review_rule.facts`, `obligations.read`), the approval gate (`approval_gate`) and the CI controller with
-the runner's answer of `review` (`ci.area.Area.review`; `ci.controller.Controller._reviewed`, `_confirm` and `_gate`)
-take the hub's review facts of a head while the review records decide, and decide by the comments as before while the
-hub says so. The obligation and the gate run through their real call chains with GitHub, the hub's client and the A38
-guard's assessment as the only fakes: each with both states of the switch, a head without a record, a record of an
-earlier head and a hub out of reach. The controller asks the runner afresh before anything a comment would release,
-also for a head it follows, and holds while the runner does not answer."""
+the runner's answer of `review` (`ci.area.Area.review`; `ci.controller.Controller._review1`, the one rule of `_gate`
+and of every queued check) take the hub's review facts of a head while the review records decide, and decide by the
+comments as before while the hub says so. The obligation and the gate run through their real call chains with GitHub,
+the hub's client and the A38 guard's assessment as the only fakes: each with both states of the switch, a head without
+a record, a record of an earlier head and a hub out of reach. The controller is driven through its real tick and poll
+as a table: source (comment, record) x answer (clean, none, no longer counts, unreadable) x head (a queued check, only
+started or ended checks, a head it does not follow), and the change of the source in both directions."""
 
 from __future__ import annotations
 
@@ -19,8 +20,8 @@ from typing import Any
 import pytest
 
 from agent_cli import a38_guard, a38_review
-from agent_runner.ci.area import Area
-from agent_runner.ci.controller import BY_COMMENT, BY_RECORD, BY_RELEASE, HELD, Head
+from agent_runner.ci.area import NOT_READY, Area
+from agent_runner.ci.controller import BY_COMMENT, BY_RECORD, BY_RELEASE, HELD
 from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.contexts import obligations
@@ -28,7 +29,16 @@ from agent_runner.github import approval_gate, review_records, review_rule
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from tests.platform.runner.ci.test_controller import NEW, SHA, _by_hand, _controller, _head, _statuses, _tick
+from tests.platform.runner.ci.kit import SHA
+from tests.platform.runner.ci.test_controller import (
+    NEW,
+    _by_hand,
+    _controller,
+    _head,
+    _release_controller,
+    _statuses,
+    _tick,
+)
 from tests.platform.runner.github.test_approval_gate import POLICY, FakeClient, comment, round_context, routes_of
 from tests.platform.runner.github.test_approval_gate import pull as gate_pull
 from tests.platform.runner.github.test_approval_gate import run as gate_run
@@ -398,16 +408,17 @@ def test_the_owners_waiver_is_read_beside_the_records(monkeypatch: pytest.Monkey
 @pytest.mark.parametrize(
     ("found", "answer"),
     [
-        (NONE, {"first": False, "records": True}),
-        (BOTH, {"first": True, "records": True}),
-        (UNREAD, {"first": False, "records": True, "unread": "unreachable"}),
+        (NONE, {"first": False, "records": True, "record": "missing"}),
+        (BOTH, {"first": True, "records": True, "record": "clean"}),
+        (replace(BOTH, review1=run(defects=1)), {"first": False, "records": True, "record": "not_clean"}),
+        (UNREAD, {"first": False, "records": True, "record": "unread", "unread": "unreachable"}),
         (
             review_records.Reviews(records=True, unread=review_records.REFUSED.format(code="not_found")),
-            {"first": False, "records": True, "unread": "refused"},
+            {"first": False, "records": True, "record": "unread", "unread": "refused"},
         ),
         (
             review_records.Reviews(records=True, unread=review_records.BROKEN),
-            {"first": False, "records": True, "unread": "broken"},
+            {"first": False, "records": True, "record": "unread", "unread": "broken"},
         ),
     ],
 )
@@ -430,157 +441,177 @@ def test_the_runner_refuses_a_review_of_an_invalid_number(number: Any) -> None:
     assert facts.asked == []
 
 
-def answered(tmp_path: Path, records: bool | None) -> tuple[Any, Any, Any, list[float]]:
-    """A controller that follows no head, whose runner answers `review` with `records` (None: the runner does not
-    answer); GitHub shows the defect-free Review 1 comment of every head."""
-    control, link, github, clock, _logs = _controller(tmp_path)
-    if records is None:
-        link.fail["review"] = [LinkDown("x")]
-    link.records = records is True
-    github.reviewed.update({HEAD, NEW})
-    return control, link, github, clock
+COMMENT, RECORD = "comment", "record"
+"""What decides Review 1 in a cell of the table: the comments (the switch off) or the review records (the switch on)."""
+CLEAN, ABSENT, NO_LONGER, UNREADABLE = "clean", "none", "no_longer", "unreadable"
+"""The answer of the deciding source for the head: its clean Review 1, none, a record that no longer counts (a record
+with a merge blocker), or an answer that cannot be read (the hub's answer; for the comments: the runner away and GitHub
+failing)."""
+QUEUED, RUNNING, GATE = "queued", "running", "gate"
+"""The head of a cell: one the controller follows with a check queued for room, one whose checks all started or ended
+(only the gate asks), and one it does not follow (only the gate asks)."""
 
 
-@pytest.mark.parametrize(
-    ("records", "first", "counted", "read"),
-    [
-        (True, False, None, []),  # the comment at GitHub counts nothing, and is not read
-        (True, True, BY_RECORD, []),
-        (False, False, BY_COMMENT, [(7, HEAD)]),  # the comments decide: GitHub's comment counts as before
-        (None, False, None, []),  # the runner is away: no earlier answer is reused, nothing is read
-    ],
-)
-def test_the_controller_counts_review_1_by_the_record_only_while_the_records_decide(
-    tmp_path: Path, records: bool | None, first: bool, counted: str | None, read: list[tuple[int, str]]
+def answer(link: Any, github: Any, source: str, found: str, sha: str) -> None:
+    """Let the deciding source answer `found` for the head `sha`: the runner's `review` with the hub's record while the
+    records decide; this device's record of the comment and GitHub's comments while the comments decide."""
+    link.unread = "unreachable" if source == RECORD and found == UNREADABLE else None
+    link.record = "not_clean" if found == NO_LONGER else "missing"
+    link.first[sha] = found == CLEAN
+    if found == CLEAN:
+        github.reviewed.add(sha)
+    else:
+        github.reviewed.discard(sha)
+    if source == COMMENT and found == UNREADABLE:
+        link.fail["review"] = [LinkDown("x")] * 4
+        github.fail["first_review"] = ["x"] * 4
+
+
+def started(link: Any) -> list[str]:
+    return sorted(body["check"]["name"] for body in link.ops("check"))
+
+
+HELD_WHY = {ABSENT: "missing", NO_LONGER: "not_clean", UNREADABLE: "unreachable"}
+"""The reason a record's Review 1 is taken back with (`ci.review_revoked ... why=`)."""
+
+
+@pytest.mark.parametrize("found", [CLEAN, ABSENT, NO_LONGER, UNREADABLE])
+@pytest.mark.parametrize("source", [COMMENT, RECORD])
+def test_a_queued_check_starts_only_on_the_fresh_answer_of_the_deciding_source(
+    tmp_path: Path, source: str, found: str
 ) -> None:
-    control, link, github, _clock = answered(tmp_path, records)
-    link.first[HEAD] = first
-    repository = control.config.repositories[0]
-    assert asyncio.run(control._reviewed(Head(repository, 7, HEAD, None))) == counted
-    assert github.reviews == read
-    assert link.ops("review") == [{"repo": repository.repo, "sha": HEAD, "number": 7}]
-
-
-@pytest.mark.parametrize("records", [True, False, None])
-def test_the_controller_starts_the_gate_of_an_unfollowed_head_by_the_comment_only_while_the_comments_decide(
-    tmp_path: Path, records: bool | None
-) -> None:
-    control, _link, github, clock = answered(tmp_path, records)
-    repository = control.config.repositories[0]
-    pull = Pull(9, NEW, "develop", draft=True, labels=("CI",))
-    asyncio.run(control._gate(repository, pull))
-    if records is False:
-        assert (github.reviews, github.gates) == ([(9, NEW)], [(9, "develop")])
+    """The table, head with a queued check: its Review 1 counted (`lint` started, `unit` waits for room), then the
+    source answers `found` and room is free. The records: the hub's fresh answer alone - only a clean record starts
+    `unit`, any other answer holds it with its reason, and the next clean answer starts it. The comments: the comment
+    rule as before - a counted comment is not asked again and `unit` starts."""
+    control, link, github, clock, logs = _controller(tmp_path)
+    _by_hand(control, github)
+    link.records, link.fits[4] = source == RECORD, False
+    answer(link, github, source, CLEAN, SHA)
+    _tick(control)
+    assert started(link) == ["lint"]
+    asked = len(link.ops("review"))
+    answer(link, github, source, found, SHA)
+    link.fits[4] = True
+    clock[0] += control.config.poll_seconds
+    _tick(control, poll=False)
+    counts = source == COMMENT or found == CLEAN
+    assert len(link.ops("review")) - asked == (1 if source == RECORD else 0)
+    assert _head(control).reviewed_by == (BY_COMMENT if source == COMMENT else BY_RECORD if counts else None)
+    assert started(link) == (["lint", "unit"] if counts else ["lint"])
+    if counts:
+        assert not any(line.startswith("ci.review_revoked") for line in logs)
         return
-    assert (github.reviews, github.gates) == ([], [])  # no comment is read and nothing is started
-    clock[0] += control.config.poll_seconds
-    asyncio.run(control._gate(repository, pull))  # the next poll asks the runner again
-    started: list[tuple[int, str]] = [] if records else [(9, "develop")]  # the runner answers now: comments decide
-    assert (github.reviews, github.gates) == ([(9, NEW)] if started else [], started)
-
-
-def test_a_head_reviewed_by_a_comment_is_held_again_once_the_records_decide(tmp_path: Path) -> None:
-    """A followed head whose Review 1 the comment counted, one check started and one queued for room: once the runner
-    answers that the records decide, the queued check is held again and starts only on the hub's clean record."""
-    control, link, github, _clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
-    link.fits[4] = False
-    _tick(control)
-    head = _head(control)
-    # read through `_head`: an assert on `head.reviewed_by` itself would narrow it to `str` for the type checker, which
-    # does not see the next tick take the Review 1 back
-    assert _head(control).reviewed_by == BY_COMMENT
-    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
-    link.records, link.first[head.sha], link.fits[4] = True, False, True  # the hub keeps no record of the head
-    _tick(control, poll=False)
-    assert f"ci.review_revoked number={head.number} by={BY_COMMENT}" in logs
-    assert (head.reviewed, head.reviewed_by) == (False, None)
-    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]  # nothing released on the comment
+    assert f"ci.review_revoked number=7 by={BY_RECORD} why={HELD_WHY[found]}" in logs
     assert _statuses(github, "agent/unit")[-1] == ("pending", HELD)
-    reviews = list(github.reviews)
-    _tick(control, poll=False)
-    assert (len(link.ops("check")), github.reviews) == (1, reviews)  # held: no comment is read
-    link.first[head.sha] = True  # the hub counts the clean Review 1 record now
-    _tick(control, poll=False)
-    assert head.reviewed_by == BY_RECORD
-    assert f"ci.review_found number={head.number} source=records" in logs
-    assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
+    answer(link, github, source, CLEAN, SHA)
+    _tick(control, poll=False)  # asked again: the clean record starts the held check
+    assert started(link) == ["lint", "unit"]
 
 
-def test_the_gate_of_a_followed_head_reviewed_by_a_comment_asks_the_runner_afresh(tmp_path: Path) -> None:
-    """The gate reuses no earlier answer for a head it follows: with the records deciding it starts nothing and takes
-    the comment's Review 1 back; with the runner away it starts nothing in that poll."""
-    control, link, github, clock, logs = _controller(tmp_path)
-    repository = control.config.repositories[0]
-    head = Head(repository, 9, NEW, None, reviewed=True, reviewed_by=BY_COMMENT)
-    control.heads[(repository.key, 9)] = head
-    pull = Pull(9, NEW, "develop", draft=True, labels=("CI",))
-    link.records = True
-    asyncio.run(control._gate(repository, pull))
-    assert (github.reviews, github.gates, head.reviewed, head.reviewed_by) == ([], [], False, None)
-    assert f"ci.review_revoked number=9 by={BY_COMMENT}" in logs
-    head.reviewed, head.reviewed_by, link.records = True, BY_COMMENT, False
-    link.fail["review"] = [LinkDown("x")]
-    clock[0] += control.config.poll_seconds
-    asyncio.run(control._gate(repository, pull))
-    assert (github.reviews, github.gates) == ([], [])  # the runner is away: nothing is read or started
-    clock[0] += control.config.poll_seconds
-    asyncio.run(control._gate(repository, pull))  # the runner answers that the comments decide
-    assert (github.reviews, github.gates) == ([], [(9, "develop")])
-
-
-def test_a_head_reviewed_by_a_record_is_held_again_once_the_comments_decide(tmp_path: Path) -> None:
-    """The switch turned off (docs/platform/pull-request-records.md, "The one activation"): a followed head whose
-    Review 1 the hub's record counted, one check started and one queued for room, starts its queued check only once a
-    Review 1 comment counts; the record counts for nothing."""
-    control, link, github, _clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
-    link.records, link.fits[4] = True, False
-    _tick(control)
-    head = _head(control)
-    assert _head(control).reviewed_by == BY_RECORD  # read through `_head`, as above
-    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
-    link.records, link.first[head.sha], link.fits[4] = False, False, True  # the switch is off; no comment yet
-    _tick(control, poll=False)
-    assert f"ci.review_revoked number={head.number} by={BY_RECORD}" in logs
-    assert (head.reviewed, head.reviewed_by) == (False, None)
-    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]  # nothing started on the record
-    assert _statuses(github, "agent/unit")[-1] == ("pending", HELD)
-    link.first[head.sha] = True  # this device's record of the head's Review 1 comment
-    _tick(control, poll=False)
-    assert head.reviewed_by == BY_COMMENT
-    assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
-
-
-def test_the_gate_of_a_followed_head_reviewed_by_a_record_waits_for_its_comment_once_the_comments_decide(
-    tmp_path: Path,
+@pytest.mark.parametrize("found", [CLEAN, ABSENT, NO_LONGER, UNREADABLE])
+@pytest.mark.parametrize("source", [COMMENT, RECORD])
+def test_the_gate_of_a_head_without_a_queued_check_asks_the_deciding_source(
+    tmp_path: Path, source: str, found: str
 ) -> None:
+    """The table, head whose checks all started or ended: no tick asks for it, the gate does at every poll. The
+    records: the hub's fresh answer keeps or takes back the Review 1, and the gate starts nothing (the hub dispatches).
+    The comments: a counted comment is not asked again and the gate is dispatched as before."""
     control, link, github, clock, logs = _controller(tmp_path)
-    repository = control.config.repositories[0]
-    head = Head(repository, 9, NEW, None, reviewed=True, reviewed_by=BY_RECORD)
-    control.heads[(repository.key, 9)] = head
-    pull = Pull(9, NEW, "develop", draft=True, labels=("CI",))
-    link.records = True
-    asyncio.run(control._gate(repository, pull))
-    # the records decide: the hub dispatches the light checks, and the record's Review 1 stays
-    assert (github.reviews, github.gates, head.reviewed, head.reviewed_by) == ([], [], True, BY_RECORD)
-    link.records = False  # the switch is off: the record counts for nothing, the gate is not started on it
+    _by_hand(control, github)
+    link.records, github.due = source == RECORD, False  # the gate starts nothing in the first poll
+    answer(link, github, source, CLEAN, SHA)
+    _tick(control)
+    assert started(link) == ["lint", "unit"]
+    link.finish("ck-000000000001")
+    _tick(control, poll=False)
+    asked = len(link.ops("review"))
+    answer(link, github, source, found, SHA)
+    github.due = True
     clock[0] += control.config.poll_seconds
-    asyncio.run(control._gate(repository, pull))
-    assert (github.reviews, github.gates, head.reviewed, head.reviewed_by) == ([], [], False, None)
-    assert f"ci.review_revoked number=9 by={BY_RECORD}" in logs
-    head.reviewed, head.reviewed_by = True, BY_COMMENT  # `_reviewed` found the head's Review 1 comment
+    _tick(control)
+    counts = source == COMMENT or found == CLEAN
+    assert len(link.ops("review")) - asked == (1 if source == RECORD else 0)
+    assert github.gates == ([(7, "develop")] if source == COMMENT else [])
+    assert _head(control).reviewed_by == (BY_COMMENT if source == COMMENT else BY_RECORD if counts else None)
+    if counts:
+        return
+    assert f"ci.review_revoked number=7 by={BY_RECORD} why={HELD_WHY[found]}" in logs
+    answer(link, github, source, CLEAN, SHA)
     clock[0] += control.config.poll_seconds
-    asyncio.run(control._gate(repository, pull))
-    assert (github.reviews, github.gates) == ([], [(9, "develop")])
+    _tick(control)  # the next poll asks again, without a queued check
+    assert _head(control).reviewed_by == BY_RECORD
+    assert (len(link.ops("review")) - asked, github.gates) == (2, [])
+
+
+@pytest.mark.parametrize("found", [CLEAN, ABSENT, NO_LONGER, UNREADABLE])
+@pytest.mark.parametrize("source", [COMMENT, RECORD])
+def test_the_gate_of_a_head_the_controller_does_not_follow_asks_the_deciding_source(
+    tmp_path: Path, source: str, found: str
+) -> None:
+    """The table, head the controller does not follow (no session created its pull request): only the gate asks. The
+    records: the runner's fresh answer, no comment is read and the gate starts nothing. The comments: GitHub's comment,
+    read as before, dispatches the gate; none, or a GitHub that fails, starts nothing until a later poll finds it."""
+    control, link, github, clock, _logs = _controller(tmp_path)
+    link.records = source == RECORD
+    github.open = [Pull(9, NEW, "develop")]
+    answer(link, github, source, found, NEW)
+    _tick(control)
+    assert control.heads == {}
+    asked: list[dict[str, Any]] = [{"repo": control.config.repositories[0].repo, "sha": NEW, "number": 9}]
+    assert link.ops("review") == (asked if source == RECORD else [])
+    read = source == COMMENT and found != UNREADABLE
+    assert github.reviews == ([(9, NEW)] if read else [])
+    dispatched = source == COMMENT and found == CLEAN
+    assert github.gates == ([(9, "develop")] if dispatched else [])
+    if dispatched:
+        return
+    answer(link, github, source, CLEAN, NEW)
+    link.fail.pop("review", None)
+    github.fail.pop("first_review", None)
+    clock[0] += control.config.poll_seconds
+    _tick(control)  # the next poll asks again
+    assert link.ops("review") == (asked * 2 if source == RECORD else [])
+    assert github.gates == ([(9, "develop")] if source == COMMENT else [])
+
+
+@pytest.mark.parametrize("head", [QUEUED, RUNNING])
+@pytest.mark.parametrize(("before", "after"), [(COMMENT, RECORD), (RECORD, COMMENT)])
+def test_a_change_of_the_deciding_source_holds_the_head_until_the_new_source_counts_it(
+    tmp_path: Path, before: str, after: str, head: str
+) -> None:
+    """The table, the source changes in both directions (docs/platform/pull-request-records.md, "The one activation"):
+    a Review 1 the old source counted is taken back once the new one decides and has none; the queued check and the
+    gate start only on the new source's Review 1, picked up at the next tick or poll."""
+    control, link, github, clock, logs = _controller(tmp_path)
+    _by_hand(control, github)
+    link.records, link.fits[4], github.due = before == RECORD, head == RUNNING, False
+    answer(link, github, before, CLEAN, SHA)
+    _tick(control)
+    assert started(link) == (["lint"] if head == QUEUED else ["lint", "unit"])
+    assert _head(control).reviewed_by == before
+    link.records, link.fits[4], github.due = after == RECORD, True, True
+    answer(link, github, after, ABSENT, SHA)
+    clock[0] += control.config.poll_seconds
+    _tick(control, poll=False)  # the tick learns the switch (`retry`) and asks for a queued check
+    _tick(control)  # the poll's gate asks for the head as well
+    why = "missing" if after == RECORD else "no_comment"
+    assert f"ci.review_revoked number=7 by={before} why={why}" in logs
+    assert _head(control).reviewed_by is None
+    assert (started(link), github.gates) == ((["lint"] if head == QUEUED else ["lint", "unit"]), [])
+    answer(link, github, after, CLEAN, SHA)
+    clock[0] += control.config.poll_seconds
+    _tick(control)
+    assert _head(control).reviewed_by == after
+    assert started(link) == ["lint", "unit"]
+    assert github.gates == ([(7, "develop")] if after == COMMENT else [])
 
 
 def test_while_the_switch_stays_off_the_controller_reads_dispatches_and_starts_as_before(tmp_path: Path) -> None:
-    """The runner answers that the comments decide (`records` false, as a runner before the records answers): GitHub's
-    Review 1 comment is read once per poll interval while it is missing and never again once it counted, it releases
-    the held checks, a check queued for room starts on the next tick, and the gate of the reviewed head is dispatched
-    without a read of the comment - the reads, dispatches and starts of the controller before the records. Only the
-    runner's `review` is asked more often; nothing is taken back."""
+    """The runner names no switch (`retry` without `records`, as a runner before the records): GitHub's Review 1
+    comment is read once per poll interval while it is missing and never again once it counted, it releases the held
+    checks, a check queued for room starts on the next tick, and the gate of the reviewed head is dispatched without a
+    read of the comment - with the same requests of `review` as before the records, and nothing is taken back."""
     control, link, github, clock, logs = _controller(tmp_path)
     _by_hand(control, github)
     link.first[SHA], link.fits[4] = False, False
@@ -598,36 +629,44 @@ def test_while_the_switch_stays_off_the_controller_reads_dispatches_and_starts_a
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
     asyncio.run(control._gate(control.config.repositories[0], Pull(7, SHA, "develop")))
     assert (github.reviews, github.gates) == ([(7, SHA), (7, SHA)], [(7, "develop")])  # no read of a counted comment
+    assert len(link.ops("review")) == 3  # one per tick while the head was held, none once it counted
     assert _head(control).reviewed_by == BY_COMMENT
     assert not any(line.startswith(("ci.review_revoked", "ci.review_unread")) for line in logs)
 
 
-@pytest.mark.parametrize(("records", "kept"), [(True, [BY_RELEASE, BY_RECORD]), (False, [BY_RELEASE, BY_COMMENT])])
-def test_an_answer_takes_back_only_the_review_1_the_other_side_counted(
-    tmp_path: Path, records: bool, kept: list[str]
-) -> None:
-    control, link, _github, _clock, _logs = _controller(tmp_path)
-    repository = control.config.repositories[0]
-    for number, by in enumerate((BY_RELEASE, BY_RECORD, BY_COMMENT), start=20):
-        control.heads[(repository.key, number)] = Head(repository, number, NEW, None, reviewed=True, reviewed_by=by)
-    link.records = records
-    asyncio.run(control._review_state(repository, 20, NEW))
-    assert [head.reviewed_by for head in control.heads.values() if head.reviewed] == kept
-
-
-def test_a_runner_away_holds_the_queued_checks_of_a_head_reviewed_by_a_comment(tmp_path: Path) -> None:
-    control, link, github, _clock, logs = _controller(tmp_path)
-    _by_hand(control, github)
-    link.fits[4] = False
+def test_a_release_head_is_not_asked_while_the_records_decide(tmp_path: Path) -> None:
+    control, link, github, _clock, _logs = _release_controller(tmp_path)
+    link.records, link.first = True, {SHA: False}
+    github.open = [Pull(9, SHA, "main", head_ref="develop", same_repository=True)]
     _tick(control)
-    link.fits[4] = True
-    link.fail["review"] = [LinkDown("x")]
-    _tick(control, poll=False)
-    assert "ci.review_unknown number=7 error=LinkDown" in logs
-    assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]  # no cached answer starts the check
-    assert _head(control).reviewed_by == BY_COMMENT  # and none takes the Review 1 back
-    _tick(control, poll=False)
-    assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
+    assert (link.ops("review"), github.reviews, github.gates) == ([], [], [])
+    assert started(link) == ["lint", "unit"]
+    assert control.heads[(control.config.repositories[0].key, 9)].reviewed_by == BY_RELEASE
+
+
+def test_the_controller_keeps_the_last_switch_while_the_runner_does_not_name_it(tmp_path: Path) -> None:
+    """The switch as the runner's `retry` names it (`records_on`): not known before the first answer; a runner that is
+    away or has no device state yet keeps the last one; an older runner, which refuses `retry`, means the comments."""
+    control, link, _github, _clock, _logs = _controller(tmp_path)
+    seen: list[bool | None] = [control.records_on]
+    link.records = True
+    asyncio.run(control._ask_retry())
+    seen.append(control.records_on)
+    # the runner away, without its device state, an older runner, then the runner that names the switch again
+    link.fail["retry"] = [LinkDown("x"), LinkRefused(NOT_READY), LinkRefused("unknown_op")]
+    for _ in range(4):
+        asyncio.run(control._ask_retry())
+        seen.append(control.records_on)
+    assert seen == [None, True, True, True, False, True]
+
+
+@pytest.mark.parametrize("switch", [True, False, None])
+def test_the_runner_names_the_switch_with_its_retry_schedule(monkeypatch: pytest.MonkeyPatch, switch: Any) -> None:
+    monkeypatch.setattr(review_records, "PUBLISHED", [switch])
+    area: Any = SimpleNamespace(env=SimpleNamespace(desired={"ci_retry": None}))
+    assert asyncio.run(Area.retry(area, {})) == {"retry": None, "records": switch}
+    without: Any = SimpleNamespace(env=None)
+    assert asyncio.run(Area.retry(without, {})) == {"retry": None, "records": False}  # no hub: the comments decide
 
 
 @pytest.mark.parametrize(("unread", "why"), [("unreachable", "unreachable"), ("the hub said no", "unknown")])
