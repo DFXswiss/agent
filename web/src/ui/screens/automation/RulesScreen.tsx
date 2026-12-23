@@ -1,0 +1,357 @@
+// The lists of automation rules (ADR-906 sections 8 and 10; work package WM-15a): the organization's page
+// `/o/:org/settings/automation` of the category "Organization" with its full list `/o/:org/settings/automation/all`, and
+// a topic's view "Automation" `/o/:org/topics/:topic/automation` with its full list
+// `/o/:org/topics/:topic/automation/all`. A landing page shows how many rules run and are switched off and the first ten
+// that are not archived, the enabled ones first (calm pages C3 and C4, ADR-796); the full list adds the archived ones,
+// page by page. A topic shows its own rules and those of the whole organization, which act on its tasks as well. Each
+// row leads to the rule's page (`RuleScreen.tsx`), the one place of a rule. An admin of the organization saves one of the
+// ready rules of the catalog ("New rule"); a member reads. Nothing is deleted.
+//
+// The rows are the hub's (`GET /v1/orgs/{org}/rules`, at most 200 not archived, so one page is the whole list), the names
+// the sealed `rule.profile`; both are read again at every visit and after every write.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { formatNumber } from '../../../core/i18n';
+import { requestErrorCode } from '../../../core/requests/client';
+import { readTemplates, type Rule, RULES_LIVE_MAX, shownOrder, type Template } from '../../../core/work/automation';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Page, PageHead } from '../../calm/Page';
+import { ReadState, StaleFailure } from '../../calm/ReadState';
+import { useI18n } from '../../i18n';
+import { useReason } from '../../settings/sections/github/reason';
+import { useAppEnv } from '../../shell/context';
+import { topicPath } from '../../work/topicViews';
+import { PRIMARY } from '../task/look';
+import { useTopicView } from '../topics/context';
+import { readView } from '../work-config/hooks';
+import { type Notice, NoticeLine, NotOpen, SECTION, SECTION_TITLE } from '../work-config/parts';
+import { useMoreRules, useRuleProfiles, useRulesRead } from './hooks';
+import { automationAllPath, automationPath, NewRuleDialog, type RuleItem, ruleItems, ruleKey, RuleRow } from './parts';
+import { useRuleWords } from './words';
+import '../../../core/i18n/lazy/automation';
+
+/** The full list of a topic's rules. */
+export const topicAllPath = (org: string, topic: string) => `${topicPath(org, topic, 'automation')}/all`;
+
+/** What a landing page and a full list share: the read, the items, the notice and the dialog of a new rule. */
+function useRuleList(org: string, topic: string | undefined, full: boolean) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const reason = useReason();
+  const page = useRulesRead(org, topic, full);
+  const readable = page.scope === 'readable';
+  const words = useRuleWords(org, readable);
+  const more = useMoreRules(org, topic, page.read.value?.archived ?? null);
+  const rules = useMemo<Rule[]>(() => {
+    const value = page.read.value;
+    if (value === null) return [];
+    return shownOrder([...value.live, ...(value.archived?.items ?? []), ...more.rules]);
+  }, [page.read.value, more.rules]);
+  const profiles = useRuleProfiles(org, rules);
+  const items = useMemo(() => ruleItems(org, rules, profiles, words, t), [org, rules, profiles, words, t]);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const say = (tone: Notice['tone'], text: string) =>
+    setNotice((before) => ({ tone, text, seq: (before?.seq ?? 0) + 1 }));
+  // the ready rules are read when the person asks for a new rule; an answer after the dialog was given up is dropped
+  const [opening, setOpening] = useState(false);
+  const [templates, setTemplates] = useState<readonly Template[] | null>(null);
+  const asked = useRef(0);
+  useEffect(
+    () => () => {
+      asked.current += 1;
+    },
+    [],
+  );
+  const openNew = () => {
+    if (opening) return;
+    asked.current += 1;
+    const mine = asked.current;
+    setOpening(true);
+    readTemplates(app.tasks, org).then(
+      (found) => {
+        if (asked.current !== mine) return;
+        setOpening(false);
+        setTemplates(found);
+      },
+      (error: unknown) => {
+        if (asked.current !== mine) return;
+        setOpening(false);
+        say('failed', t('automation.new.catalog-failed', { reason: reason(requestErrorCode(error)) }));
+      },
+    );
+  };
+  const dialog =
+    templates === null ? null : (
+      <NewRuleDialog
+        org={org}
+        topic={topic ?? null}
+        templates={templates}
+        words={words}
+        onClose={(wrote) => {
+          setTemplates(null);
+          if (wrote) page.reload();
+        }}
+        onSaved={(label) => {
+          setTemplates(null);
+          say('done', t('automation.new.saved', { name: label }));
+          page.reload();
+        }}
+      />
+    );
+  const live = page.read.value?.live ?? [];
+  const full_ = live.length >= RULES_LIVE_MAX;
+  const newButton =
+    page.admin && readable && page.read.value !== null && !full_ ? (
+      <button
+        type="button"
+        className={PRIMARY}
+        onClick={openNew}
+        aria-disabled={opening}
+        data-testid="automation.new.open"
+      >
+        {t(opening ? 'automation.new.opening' : 'automation.new.open')}
+      </button>
+    ) : undefined;
+  return { page, readable, items, more, notice, dialog, newButton, live, full: full_ };
+}
+
+/** The body of a landing page: the figures, the first ten rules and the way to the full list. */
+function Landing({
+  org,
+  topic,
+  allTo,
+  title,
+  testId,
+}: {
+  readonly org: string;
+  readonly topic: string | undefined;
+  readonly allTo: string;
+  readonly title: string;
+  readonly testId: string;
+}) {
+  const { t, locale } = useI18n();
+  const { page, items, notice, dialog, newButton, full } = useRuleList(org, topic, false);
+  const value = page.read.value;
+  const enabled = items.filter((item) => item.rule.state === 'enabled').length;
+  return (
+    <Page
+      head={<PageHead title={title} tools={newButton} testId={`${testId}.head`} />}
+      testId={testId}
+      data={{ 'data-read': String(page.read.status === 'ready') }}
+    >
+      <p className="text-sm text-theme-text-body">
+        {t(topic === undefined ? 'automation.intro.org' : 'automation.intro.topic')}
+      </p>
+      {page.scope === 'none' ? (
+        <NotOpen testId={`${testId}.not-open`} />
+      ) : value === null ? (
+        <ReadState
+          read={readView(page)}
+          failed="automation.rules.failed"
+          loading="automation.rules.loading"
+          testId={`${testId}.read`}
+        />
+      ) : (
+        <>
+          <StaleFailure
+            read={readView(page)}
+            failed="automation.rules.stale"
+            loading="automation.rules.loading"
+            testId={`${testId}.stale`}
+          />
+          <NoticeLine notice={notice} testId={`${testId}.notice`} settled={page.read.status !== 'loading'} />
+          <section className={SECTION} aria-labelledby={`${testId}-rules`} data-testid={`${testId}.rules`}>
+            <h2 id={`${testId}-rules`} className={SECTION_TITLE}>
+              {t('automation.rules.title')}
+            </h2>
+            <Overview
+              figures={[
+                { id: 'enabled', label: t('automation.figure.enabled'), value: formatNumber(enabled, locale) },
+                {
+                  id: 'disabled',
+                  label: t('automation.figure.disabled'),
+                  value: formatNumber(items.length - enabled, locale),
+                },
+              ]}
+              total={items.length}
+              allTo={allTo}
+              // the archived rules are on the full list; while "Show all" leads there, one link to it is enough
+              {...(items.length <= OVERVIEW_LIMIT && {
+                remainder: { label: t('automation.rules.archived-link'), to: allTo },
+              })}
+              testId={`${testId}.overview`}
+            >
+              {items.length === 0 ? (
+                <p className="text-sm text-theme-text-body" data-testid={`${testId}.empty`}>
+                  {t(page.admin ? 'automation.rules.empty-admin' : 'automation.rules.empty')}
+                </p>
+              ) : (
+                <OverviewList<RuleItem>
+                  items={items}
+                  getKey={ruleKey}
+                  Row={RuleRow}
+                  label={t('automation.rules.title')}
+                  testId={`${testId}.list`}
+                />
+              )}
+            </Overview>
+            {page.admin && full && (
+              <p className="text-sm text-theme-text-body" data-testid={`${testId}.full`}>
+                {t('automation.rules.full', { count: RULES_LIVE_MAX })}
+              </p>
+            )}
+          </section>
+          {!page.admin && (
+            <p className="text-sm text-theme-text-body" data-testid={`${testId}.readonly`}>
+              {t('automation.rules.readonly')}
+            </p>
+          )}
+        </>
+      )}
+      {dialog}
+    </Page>
+  );
+}
+
+/** The body of a full list: every rule, the archived ones page by page. */
+function AllRules({
+  org,
+  topic,
+  back,
+  testId,
+}: {
+  readonly org: string;
+  readonly topic: string | undefined;
+  readonly back: { readonly to: string; readonly label: string };
+  readonly testId: string;
+}) {
+  const { t } = useI18n();
+  const reason = useReason();
+  const { page, items, more, notice, dialog } = useRuleList(org, topic, true);
+  const sorts = useMemo<readonly SortDef<RuleItem>[]>(
+    // the enabled rules first, then the switched-off and the archived ones, each newest first as the hub sends them
+    () => [{ id: 'order', label: t('automation.sort.order'), compare: () => 0 }],
+    [t],
+  );
+  return (
+    <>
+      <FullListPage<RuleItem>
+        title={t('automation.all.title')}
+        back={back}
+        searchLabel={t('automation.all.search')}
+        searchPlaceholder={t('automation.all.search')}
+        listId="work.rules"
+        items={items}
+        getKey={ruleKey}
+        Row={RuleRow}
+        text={(item) => `${item.label} ${item.scope}`}
+        sorts={sorts}
+        ready={page.read.value !== null}
+        hasMore={more.hasMore}
+        loading={more.loading}
+        onLoadMore={more.loadMore}
+        testId={`${testId}.page`}
+        intro={
+          <>
+            <span hidden data-testid={`${testId}.page.read`} data-read={page.read.status === 'ready'} />
+            {page.read.value !== null && (
+              <StaleFailure
+                read={readView(page)}
+                failed="automation.rules.stale"
+                loading="automation.rules.loading"
+                testId={`${testId}.stale`}
+              />
+            )}
+            {more.failed !== null && (
+              <p className="text-sm text-theme-danger-text" role="alert" data-testid={`${testId}.more-failed`}>
+                {t('automation.all.more-failed', { reason: reason(more.failed) })}
+              </p>
+            )}
+            <NoticeLine notice={notice} testId={`${testId}.notice`} settled={page.read.status !== 'loading'} />
+          </>
+        }
+        rowAttributes={(item) => ({ 'data-testid': `${testId}.item`, 'data-rule': item.rule.id })}
+        empty={
+          page.scope === 'none' ? (
+            <NotOpen testId={`${testId}.not-open`} />
+          ) : page.read.value === null ? (
+            <ReadState
+              read={readView(page)}
+              failed="automation.rules.failed"
+              loading="automation.rules.loading"
+              testId={`${testId}.read`}
+            />
+          ) : (
+            <p className="text-sm text-theme-text-body" data-testid={`${testId}.empty`}>
+              {t('automation.rules.empty')}
+            </p>
+          )
+        }
+      />
+      {dialog}
+    </>
+  );
+}
+
+/** The organization's page `/o/:org/settings/automation` (module comment). */
+export function AutomationScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const { t } = useI18n();
+  return (
+    <Landing
+      key={org}
+      org={org}
+      topic={undefined}
+      allTo={automationAllPath(org)}
+      title={t('automation.title')}
+      testId="automation.org"
+    />
+  );
+}
+
+/** The organization's full list `/o/:org/settings/automation/all` (module comment). */
+export function AutomationAllScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const { t } = useI18n();
+  return (
+    <AllRules
+      key={org}
+      org={org}
+      topic={undefined}
+      back={{ to: automationPath(org), label: t('automation.all.back') }}
+      testId="automation.org.all"
+    />
+  );
+}
+
+/** A topic's view "Automation" `/o/:org/topics/:topic/automation` (module comment). */
+export function TopicAutomationScreen() {
+  const { org, topic, name } = useTopicView();
+  const { t } = useI18n();
+  return (
+    <Landing
+      key={`${org} ${topic}`}
+      org={org}
+      topic={topic}
+      allTo={topicAllPath(org, topic)}
+      title={t('automation.topic.title', { topic: name })}
+      testId="automation.topic"
+    />
+  );
+}
+
+/** A topic's full list `/o/:org/topics/:topic/automation/all` (module comment). */
+export function TopicAutomationAllScreen() {
+  const { org, topic } = useTopicView();
+  const { t } = useI18n();
+  return (
+    <AllRules
+      key={`${org} ${topic}`}
+      org={org}
+      topic={topic}
+      back={{ to: topicPath(org, topic, 'automation'), label: t('automation.all.back-topic') }}
+      testId="automation.topic.all"
+    />
+  );
+}

@@ -1,0 +1,180 @@
+// What a rule says in words (ADR-906 section 8; work package WM-15a): its scope, its trigger, its condition and its
+// actions, each a whole sentence of the catalog in English and German, with the names the reader knows put in - a
+// topic's, a person's, a status's or a resolution's sealed name. A name this reader cannot open or that is missing is
+// the page's word for it, never an ID (rule E-19). One hook gathers the names (`useRuleWords`), so every place that
+// shows a rule says it the same way.
+import { useMemo } from 'react';
+import {
+  type Action,
+  type Condition,
+  type Outcome,
+  type Rule,
+  type RuleProfile,
+  type RuleState,
+  type Trigger,
+} from '../../../core/work/automation';
+import { selectMoveNames, selectWorkNames } from '../../../core/work/names';
+import { conditionText } from '../../../core/work/rule-text';
+import type { Directory } from '../../../core/tasks/directory';
+import { useStore } from '../../hooks/useStore';
+import { useI18n } from '../../i18n';
+import { personName } from '../../names/names';
+import { useAppEnv } from '../../shell/context';
+import { useTopics } from '../tasks/tickets';
+import { useDirectory } from '../tasks/hooks';
+import '../../../core/i18n/lazy/automation';
+
+type T = (key: string, params?: Record<string, string | number>) => string;
+
+/** The task fields a trigger `field_changed` names that have a word of their own; another is shown by its code. */
+const FIELD_WORDS = new Set([
+  'status',
+  'urgency',
+  'assignee_id',
+  'topic_id',
+  'status_id',
+  'resolution_id',
+  'issue_type',
+  'type_id',
+  'parent_id',
+  'sprint_id',
+  'points',
+  'start_date',
+  'due_date',
+  'estimate_seconds',
+  'remaining_seconds',
+  'epic_color',
+]);
+
+/** The words of a field (a trigger's or an action's). */
+export function fieldWord(t: T, field: string): string {
+  return FIELD_WORDS.has(field) ? t(`automation.field.${field}`) : field;
+}
+
+/** The text of a rule's name: the sealed name, or the page's words for a rule without one or one not readable here. */
+export function ruleLabel(t: T, profile: RuleProfile | undefined): string {
+  if (profile?.kind === 'named') return profile.name;
+  return t(profile?.kind === 'locked' ? 'automation.rule.locked' : 'automation.rule.unnamed');
+}
+
+/** The words of a rule's state. */
+export const stateWord = (t: T, state: RuleState): string => t(`automation.state.${state}`);
+
+/** The words of a run's outcome. */
+export const outcomeWord = (t: T, outcome: Outcome): string => t(`automation.outcome.${outcome}`);
+
+/** A duration in seconds as hours and minutes ("2 h 30 min"). */
+function durationWords(t: T, seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  return t('automation.duration', { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+}
+
+/** The names a rule's words put in, and the sentences built with them. */
+export interface RuleWords {
+  /** "The whole organization" or "The topic {topic}". */
+  readonly scope: (rule: Pick<Rule, 'topic'>) => string;
+  readonly trigger: (trigger: Trigger) => string;
+  /** The sentences of the condition: who caused the change, and the query the task must match. */
+  readonly condition: (condition: Condition) => readonly string[];
+  readonly action: (action: Action) => string;
+  readonly person: (id: string) => string;
+  readonly directory: Directory;
+}
+
+/** The names of `org` and the sentences of a rule (module comment); `readable`: the reader opens the organization's
+ *  sealed events (invariant 16), else no name is pulled and the neutral words stand. */
+export function useRuleWords(org: string, readable: boolean): RuleWords {
+  const { t } = useI18n();
+  const { app } = useAppEnv();
+  const topics = useTopics(org);
+  const directory = useDirectory(org, readable);
+  const names = useStore(
+    useMemo(() => selectWorkNames(org), [org]),
+    app.store,
+  );
+  const moves = useStore(
+    useMemo(() => selectMoveNames(org), [org]),
+    app.store,
+  );
+  return useMemo(() => {
+    const topicName = (id: string) => topics.find((topic) => topic.id === id)?.name ?? null;
+    const person = (id: string) => personName(t, directory, id);
+    const statusName = (id: string) => names.statuses.get(id) ?? null;
+    const resolutionName = (id: string) => moves.resolutions.get(id) ?? null;
+    const unknown = t('automation.value.unknown');
+    const valueName = (field: string, value: string): string | null => {
+      if (field === 'topic') return topicName(value);
+      if (field === 'assignee' || field === 'reporter') return directory.members.has(value) ? person(value) : null;
+      if (field === 'workflow_status') return statusName(value);
+      if (field === 'resolution') return resolutionName(value);
+      if (field === 'own_type') return names.types.get(value) ?? null;
+      return null;
+    };
+    const who = (value: string) => (value === 'actor' ? t('automation.who.actor') : person(value));
+    const fieldValue = (field: string, value: string | number | null): string => {
+      if (typeof value === 'number') {
+        return field === 'estimate_seconds' || field === 'remaining_seconds' ? durationWords(t, value) : String(value);
+      }
+      if (value === null) return '';
+      if (field === 'urgency') return t(`automation.urgency.${value}`);
+      if (field === 'topic_id') return topicName(value) ?? t('automation.value.topic');
+      if (field === 'resolution_id') return resolutionName(value) ?? t('automation.value.resolution');
+      if (field === 'sprint_id') return t('automation.value.sprint');
+      return value;
+    };
+    return {
+      scope: (rule) => {
+        if (rule.topic === null) return t('automation.scope.org');
+        const name = topicName(rule.topic);
+        return name === null ? t('automation.scope.topic-unknown') : t('automation.scope.topic', { topic: name });
+      },
+      trigger: (trigger) =>
+        trigger.kind === 'field_changed'
+          ? t('automation.trigger.field_changed', { field: fieldWord(t, trigger.field ?? '') })
+          : t(`automation.trigger.${trigger.kind}`),
+      condition: (condition) => {
+        const lines: string[] = [];
+        if (condition.actor === 'person' || condition.actor === 'nobody') {
+          lines.push(t(`automation.actor.${condition.actor}`));
+        } else if (condition.actor !== undefined) {
+          lines.push(t('automation.actor.one', { person: person(condition.actor) }));
+        }
+        if (condition.where !== undefined) {
+          lines.push(t('automation.where', { query: conditionText(condition.where, valueName, unknown) }));
+        }
+        return lines.length === 0 ? [t('automation.condition.none')] : lines;
+      },
+      action: (action) => {
+        switch (action.kind) {
+          case 'status':
+            if ('status' in action) {
+              return t('automation.action.status', { status: t(`automation.category.${action.status}`) });
+            }
+            return statusName(action.status_id) === null
+              ? t('automation.action.status-unknown')
+              : t('automation.action.status', { status: statusName(action.status_id)! });
+          case 'assign':
+            if (action.to === 'nobody') return t('automation.action.unassign');
+            return t('automation.action.assign', { person: who(action.to) });
+          case 'field':
+            return action.value === null
+              ? t('automation.action.clear', { field: fieldWord(t, action.field) })
+              : t('automation.action.field', {
+                  field: fieldWord(t, action.field),
+                  value: fieldValue(action.field, action.value),
+                });
+          case 'watch':
+            return t('automation.action.watch', { person: who(action.who) });
+          case 'notify':
+            return ['assignee', 'reporter', 'watchers', 'actor'].includes(action.to)
+              ? t(`automation.action.notify.${action.to}`)
+              : t('automation.action.notify-person', { person: person(action.to) });
+          case 'offer':
+            return t('automation.action.offer');
+        }
+      },
+      person,
+      directory,
+    };
+  }, [t, topics, directory, names, moves]);
+}
