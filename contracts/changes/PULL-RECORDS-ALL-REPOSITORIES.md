@@ -28,7 +28,7 @@ No body, code or field of an existing answer changes while the switch is off.
 
 - Migration `20261223213000_pull_record_pull` adds `hub.pull_record_pull`, `pull_record.pull_id`, `task_todo_item.pull_id` and `task_todo_item.done_pull_id`, with their checks, indexes and history triggers.
 - Check H3f decides a review of such a pull request against its row (`not_kept`, `stale_head`, `not_reviewer`, `review_recorded`) and stores an accepted record with the row's counts in the same transaction.
-- No comparison with a review comment runs for such a record, the record decides nothing of Ready, CI or merge, and no frame `pulls` goes out.
+- Such a record decides nothing of Ready, CI or merge, and no frame `pulls` goes out.
 - A repository the organization lists for the overview only keeps its review comments (`not_core`) and gets no row.
 - All routes stay members only, also for a public repository.
 

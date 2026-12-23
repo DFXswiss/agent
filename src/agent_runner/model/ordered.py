@@ -130,15 +130,15 @@ def model_of(env: Any, desired: Desired, order: Order) -> selection.Choice:
 
 async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choice) -> Resolved:
     kind = str(order.kind)
-    status = await access.owner_status(env, desired.owner_id, provision.credential_kind(provision.CLAUDE, kind))
-    if isinstance(status, str):
-        raise Refused(orders.ABSENT if status == access.MISSING else orders.UNREADABLE)
-    secret, version = status
+    found = await access.owner_opened(env, desired.owner_id, provision.credential_kind(provision.CLAUDE, kind))
+    if isinstance(found, str):
+        raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = provision.owner_credential(
-        kind=kind, secret=secret, upstream=access.upstream_anthropic(env.context), catalog=env.catalog
+        kind=kind, secret=found.secret, upstream=access.upstream_anthropic(env.context), catalog=env.catalog
     )
     key = limits.own_key(desired.owner_id) if kind == "subscription" else None
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=version)
+    # the record it opened from: a resume delivers it only while exactly that record is cached (`access.record_present`)
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, opened=found.source)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=key)
 
 

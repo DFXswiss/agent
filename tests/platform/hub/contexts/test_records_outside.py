@@ -8,7 +8,7 @@ switch `pull_records_all_repositories`, `agent_hub.records.outside`), through th
   another role is refused;
 - check H3f decides a review record of such a pull request against that row (`not_kept`, `stale_head`, `not_reviewer`,
   `review_recorded`, `not_core` for an overview repository) and stores an accepted one with the row's counts, without
-  a comparison with a review comment;
+  a decision of the hub;
 - a to-do of the row's task is done by such a pull request at the row's head (`task.todo_done` and the route; the
   to-do names the row in `done_pull_id`), another task's to-do or another head is refused;
 - with the switch off the device is asked for no head, a `pull` with one is dropped and the review stays a comment
@@ -131,7 +131,7 @@ def test_a_review_record_outside_is_decided_against_the_row(ops: Ops) -> None:
     assert records(ops) == []
     assert told(ops.register(verdict(ops, session, **facts)).json()) == ACCEPTED
     assert records(ops) == [(True, True, 1, 1, HEAD)]
-    # the merge blocker counts in the row in the same transaction; no comparison runs (no row of `hub.core_pull`)
+    # the merge blocker counts in the row in the same transaction (no row of `hub.core_pull`)
     assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 1, 0)]
     assert told(ops.register(verdict(ops, session, **facts, findings=[])).json()) == refused("review_recorded")
     assert told(ops.register(verdict(ops, session, **facts, run=2, findings=[])).json()) == ACCEPTED

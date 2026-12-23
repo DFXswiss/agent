@@ -1176,7 +1176,8 @@ class Pipeline:
     def _refusal(self, op: Operation, decision: register.Decision) -> dict[str, Any]:
         """The error object of a refusal the hub decided, which it answers with its code only: every refusal names its
         reason - from the facts of the pre-check where they tell it (the missing fact of the label `ci`, ADR-983; the
-        existing review comment, ADR-1145; the subagent limits), else the reason of the code (`failures.hub_reason`)."""
+        existing review comment, ADR-1145; the subagent limits; a review comment the review record replaces,
+        `failures.ended_review`), else the reason of the code (`failures.hub_reason`)."""
         code = str(decision.error_code)
         data = (op.checked or {}).get("data") or {}
         repo, number = op.params.get("repo"), op.params.get("number")
@@ -1196,6 +1197,11 @@ class Pipeline:
         elif decision.record_refused is not None and op.type == review_record.TYPE:
             # the hub's check H3f (pull request records): the review record it refused, by its reason
             text = review_record.message(decision.record_refused)
+        elif failures.ended_review(
+            op.type, code, data.get(review_once.DATA), sent=review_once.hub_takes_facts(self.env.desired)
+        ):
+            # the hub's check H3b while `records_decide` is on: the record of `review.verdict` replaces the comment
+            text = failures.REVIEW_ENDED
         else:
             text = hub_reason(op.type, decision.state, code, needs=decision.outdated_needs)
         return {"code": code, "message": text}

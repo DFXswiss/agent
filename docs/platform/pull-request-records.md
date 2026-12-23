@@ -569,8 +569,8 @@ Every switch stays off until the one activation turns them on together; no step 
   The row moves only to a later registration, and at a new head its count of open merge blockers is that of the review records of the new head.
   This step lands in two pull requests: the first builds the rows, the records, their routes and the to-dos, and the second builds the light checks on the record, Ready from the record and the prompts of the sessions.
   The switch `pull_records_all_repositories` stays off until the second pull request is merged.
-  Until then a review of such a pull request stays a comment; only where the switch is on before then, on a test hub, a review is also stored as a record, without a comparison of the two.
-  With the switch on a review of such a pull request is stored as a record and no comparison with a comment runs; without a row it is accepted as today, at another head it is refused as `stale_head`, from a session of another task as `not_reviewer`, and a second one of the same run as `review_recorded`.
+  Until then a review of such a pull request stays a comment; only where the switch is on before then, on a test hub, a review is also stored as a record beside its comment.
+  With the switch on a review of such a pull request is stored as a record; without a row it is accepted as today, at another head it is refused as `stale_head`, from a session of another task as `not_reviewer`, and a second one of the same run as `review_recorded`.
   A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row.
   The first page of the records of the pull request names the row with its head and counts, and its findings and to-dos come through the same calls as those of a core repository.
   With the switch off a pull request outside the core repositories behaves as before, and its routes answer as for an unknown pull request.

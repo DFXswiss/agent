@@ -70,6 +70,13 @@ Reads (`PAGE` rows a page, keyset pagination)
   its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and
   reads no range for another organization: two statements, an empty answer in one.
 
+Review records (switch `pull_records`; while `records_decide` is off the review comment decides)
+- `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
+- Nothing compares a review record with a review comment (docs/platform/pull-request-records.md, "The one
+  activation": one hard switch, no comparison phase). The columns `core_pull.record_agreed` and `record_differed` of
+  migration `20261223190000_pull_record_agreement` are retired: no code writes or reads them, and they keep their
+  values.
+
 Pull requests outside the core repositories (switch `pull_records_all_repositories`, migration
 `20261223213000_pull_record_pull`)
 - A record names the row of `hub.pull_record_pull` instead of a repository (`NewRecord.outside`, `Record.outside`):
@@ -77,15 +84,7 @@ Pull requests outside the core repositories (switch `pull_records_all_repositori
   (`OUTSIDE_COUNTS`), its to-dos name the row (`task_todo_item.pull_id`); `records_of_pull` and `todos_of_pull` read
   the ranges of the row with `outside`; `outside_of` reads the row by key, `outside_names` names rows of a page of
   to-dos, `review_recorded_outside` probes the review record of a run. The registration calls no `decide_review` for
-  such a record, and no comparison with a review comment runs for it.
-
-Records in addition (switch `pull_records`; while `records_decide` is off the review comment decides)
-- `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
-- `compare_with_comment`, `compare_with_record`: a review record and the review comment of the same head and run are
-  compared where the second of them arrives - the record in the registration that stores it, the comment in the
-  reader's write of it - and the pull request's row counts whether they agreed (`agrees`, `count_agreement`,
-  `core_pull.record_agreed` and `record_differed` of migration `20261223190000_pull_record_agreement`): one probe and
-  one update by key.
+  such a record.
 """
 
 from __future__ import annotations
@@ -330,23 +329,10 @@ REVIEW_RECORDED: LiteralString = (
     "SELECT blockers, todos, models FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s"
     " AND run = %s AND kind = 'review'"
 )
-"""The review record of a run at a head, if any (`pull_record_review`, one probe): the check of a new review record
-and the comparison of a newly read review comment with it."""
-COMMENT_REVIEW: LiteralString = (
-    "SELECT result, defects, model FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
-    " AND run = %s AND comment_id IS NOT NULL ORDER BY at DESC, id DESC LIMIT 1"
-)
-"""The newest review comment of a run at a head the reader keeps (`core_review_number`: the review rows of one pull
-request, a few per pull request), compared with a new review record."""
-AGREEMENT: LiteralString = (
-    "UPDATE hub.core_pull SET record_agreed = record_agreed + %(agreed)s,"
-    " record_differed = record_differed + %(differed)s WHERE repo_id = %(repo)s AND number = %(number)s"
-)
-"""The counts of the comparisons of review records with the review comments of the same head and run (key
-`core_pull_repo_id_number_key`; migration `20261223190000_pull_record_agreement`)."""
+"""The review record of a run at a head, if any (`pull_record_review`, one probe): the check of a new review record."""
 PULL_OF: LiteralString = (
-    "SELECT p.repo_id, p.head_sha, p.open_blockers, p.todos_left, p.contained_open_todos, p.record_agreed,"
-    " p.record_differed FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+    "SELECT p.repo_id, p.head_sha, p.open_blockers, p.todos_left, p.contained_open_todos"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
     " WHERE r.org_id = %s AND r.full_name = %s AND r.unlisted_at IS NULL AND r.coordinated AND p.number = %s"
 )
 """A pull request of a listed core repository of the organization, by `owner/name` in lower case and number, with its
@@ -1020,15 +1006,12 @@ def findings(connection: Any, org: UUID, record_id: UUID) -> list[FindingRow]:
 
 @dataclass(frozen=True)
 class Counts:
-    """The counts of the records of a pull request (`hub.core_pull`): merge blockers at the head, to-dos left, open
-    to-dos of the contained tasks, and the comparisons of review records with the review comments of the same head and
-    run that agreed and that differed (`agrees`)."""
+    """The counts of the records of a pull request (`hub.core_pull`): merge blockers at the head, to-dos left and open
+    to-dos of the contained tasks."""
 
     open_blockers: int
     todos_left: int
     contained_open_todos: int
-    agreed: int
-    differed: int
 
     def api(self) -> dict[str, Any]:
         """The counts in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes")."""
@@ -1036,7 +1019,6 @@ class Counts:
             "open_blockers": self.open_blockers,
             "todos_left": self.todos_left,
             "contained_open_todos": self.contained_open_todos,
-            "agreement": {"agreed": self.agreed, "differed": self.differed},
         }
 
 
@@ -1121,9 +1103,7 @@ def outside_names(connection: Any, pulls: Sequence[UUID]) -> dict[UUID, str]:
 
 
 ReviewFacts = tuple[int, int, tuple[str, ...]]
-"""The facts of a review record a comment is compared with: merge blockers, to-dos and the model of each lane."""
-CommentFacts = tuple[str, int | None, str | None]
-"""The facts of a review comment a record is compared with: its result, defects and model (`hub.core_review`)."""
+"""The facts of a review record: merge blockers, to-dos and the model of each lane."""
 
 
 def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: int) -> ReviewFacts | None:
@@ -1136,50 +1116,6 @@ def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) ->
     """`review_recorded` of a pull request outside the core repositories, by its row (`REVIEW_RECORDED_OUTSIDE`)."""
     row = connection.execute(REVIEW_RECORDED_OUTSIDE, (pull, head, run)).fetchone()
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
-
-
-def agrees(comment: CommentFacts, record: ReviewFacts, run: int) -> bool:
-    """A review comment and the review record of the same head and run say the same: the comment is valid, its defects
-    are the record's merge blockers and to-dos (a hint is no defect), and a Review 2 comment names a model, which is the
-    model of every lane of the record: a Review 2 comment whose model the reader could not read agrees with none."""
-    result, defects, model = comment
-    blockers, todos, models = record
-    if result == "invalid" or defects is None or int(defects) != blockers + todos:
-        return False
-    return run != 2 or (model is not None and set(models) == {model})
-
-
-def count_agreement(connection: Any, repo: UUID, number: int, *, agreed: bool) -> None:
-    """Count one comparison of a review record with a review comment on the pull request's row (`AGREEMENT`)."""
-    connection.execute(AGREEMENT, {"agreed": int(agreed), "differed": int(not agreed), "repo": repo, "number": number})
-
-
-def compare_with_comment(
-    connection: Any, repo: UUID, number: int, head: str, *, run: int, record: ReviewFacts
-) -> bool | None:
-    """Compare a new review record with the newest review comment of its head and run the reader keeps and count it
-    (`agrees`, `count_agreement`); None, counting nothing, while no such comment is read yet: the reader compares it
-    when it arrives (`compare_with_record`)."""
-    row = connection.execute(COMMENT_REVIEW, (repo, number, head, run)).fetchone()
-    if row is None:
-        return None
-    agreed = agrees((str(row[0]), None if row[1] is None else int(row[1]), row[2]), record, run)
-    count_agreement(connection, repo, number, agreed=agreed)
-    return agreed
-
-
-def compare_with_record(
-    connection: Any, repo: UUID, number: int, head: str, *, run: int, comment: CommentFacts
-) -> bool | None:
-    """Compare a review comment the reader reads for the first time with the review record of its head and run and
-    count it (`agrees`, `count_agreement`); None, counting nothing, without such a record: the record is compared when
-    it arrives (`compare_with_comment`)."""
-    record = review_recorded(connection, repo, number, head, run)
-    if record is None:
-        return None
-    agreed = agrees(comment, record, run)
-    count_agreement(connection, repo, number, agreed=agreed)
-    return agreed
 
 
 def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0) -> Page:

@@ -61,7 +61,9 @@ registration runs in one transaction:
      review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
      kind and head with the same result (`defects`, for Review 2 also `blocks_merge`; a Review 2 of another known
      model is no repetition, an unknown model on either side is one, ADR-1145 as amended 2026-12-19) - before
-     anything is forwarded to a device;
+     anything is forwarded to a device; while the switch `records_decide` is on, a review of a pull request whose review
+     the record decides is `rejected` with `params_invalid` (`reviews.ended`, docs/platform/pull-request-records.md,
+     "When the comments end"): the record of `review.verdict` takes its place;
    - H3c a release (ADR-695 addendum of 2026-12-14, `agent_hub.operations.releases`): a `github.merge` is `rejected`
      with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
      `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
@@ -819,11 +821,14 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
     )
 
 
-def _type_refusal(connection: Connection, request: RegistrationRequest, device: UUID, features: Switches) -> str | None:
+def _type_refusal(
+    connection: Connection, request: RegistrationRequest, device: UUID, features: Switches, *, wg_id: UUID
+) -> str | None:
     """H3, H3a, H3b and H3c (module docstring): `unknown_type` (also a type of a feature that is off here),
     `label_forbidden` or `runner_outdated` (`labels.refusal`), `review_duplicate` or `params_invalid`
-    (`reviews.refusal`; the latter only for a `device` that announced `review.once`), `merge_release_base` or
-    `runner_outdated` (`releases.refusal`), None when all pass."""
+    (`reviews.refusal`; the latter only for a `device` that announced `review.once`; and `reviews.ended` of a review
+    comment the record replaces while `records_decide` is on), `merge_release_base` or `runner_outdated`
+    (`releases.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
@@ -836,6 +841,9 @@ def _type_refusal(connection: Connection, request: RegistrationRequest, device: 
             announced=announced(connection, device, REVIEW_ONCE),
             classes=features.enabled(FINDING_CLASSES),  # ADR-2294: the shape of the merge signal
         )
+        facts, records = request.review_once, features.enabled(RECORDS_DECIDE)
+        if refused is None and reviews.ended(connection, request.type, facts, wg_id=wg_id, records=records):
+            refused = reviews.ENDED_CODE
     return refused or releases.refusal(request.type, request.merge_release, request.merge_target)
 
 
@@ -861,7 +869,7 @@ def _refusal(
     # like a first-program review subagent - no scope of its own
     if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
         return "denied", "rights_denied"
-    refused_type = _type_refusal(connection, request, parent.device_id, features)
+    refused_type = _type_refusal(connection, request, parent.device_id, features, wg_id=task.wg_id)
     if refused_type is not None:
         return "rejected", refused_type
     exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)

@@ -13038,34 +13038,15 @@
         "contained_open_todos": {
           "type": "integer",
           "minimum": 0
-        },
-        "agreement": {
-          "type": "object",
-          "properties": {
-            "agreed": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "differed": {
-              "type": "integer",
-              "minimum": 0
-            }
-          },
-          "required": [
-            "agreed",
-            "differed"
-          ],
-          "additionalProperties": false
         }
       },
       "required": [
         "open_blockers",
         "todos_left",
-        "contained_open_todos",
-        "agreement"
+        "contained_open_todos"
       ],
       "additionalProperties": false,
-      "description": "the counts of the records of a pull request (hub.core_pull): merge blockers at the head, to-dos left, open to-dos of the tasks a release contains, and the comparisons of a review record with the review comment of the same head and run that agreed and that differed"
+      "description": "the counts of the records of a pull request (hub.core_pull): merge blockers at the head, to-dos left and open to-dos of the tasks a release contains"
     }
   }
 }
