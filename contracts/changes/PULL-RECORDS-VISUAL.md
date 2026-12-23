@@ -10,6 +10,7 @@ While a pair is off the hub does that part as before: it stores no visual review
 
 - Contract: `ops/objects.json`
   - Added: the optional parameter `visual` of `review.verdict` (`$defs/visual_review`): `{base_sha, defects, files:[{status, path, sha, previous?}]}`, never beside `record`.
+  - As strict as the runner's check: `previous` exactly for the status `renamed`, no entry twice; a path named twice (also as the earlier path of a rename) is refused by the runner, which the schema cannot express.
   - The outcome of the verdict is the result of the visual review: `passed` is approved without a defect, `rejected` names at least one.
   - The parameters stay sealed for the hub; the device names the clear facts in the registration.
   - Added: `decides: true` in the accepted `review_record` of the result of `review.verdict`: the record alone counts, and no visual review comment is posted.
@@ -40,13 +41,13 @@ No field of an existing answer changes while the switches are off.
 
 ## Runner
 
-- The runner version rises by one raise file, `runner_raises/PR-2353.json` of both packages, kind `rule` (ADR-1299, amendment of 2026-12-22): an older runner refuses the parameter `visual` of `review.verdict` and names neither `visual_record` nor `visual_comment`; `MINIMUM` stays as it is (ADR-1932).
+- The runner version rises by one raise file, `runner_raises/PR-2353.json` of both packages, kind `rule` (ADR-1299, amendment of 2026-12-22): an older runner refuses the parameter `visual` of `review.verdict`, names neither `visual_record` nor `visual_comment` and does not read the answer `decides`; `MINIMUM` stays as it is (ADR-1932).
 
 ## Fixtures
 
 - `api/device-operations.request/valid/visual-record.json`, `valid/visual-comment.json`, `invalid/visual-record-result-unknown.json`, `invalid/visual-record-with-paths.json`, `invalid/visual-comment-extra-field.json`.
 - `api/device-operations.response/valid/visual-record-decides.json`, `valid/visual-comment-refused.json`, `invalid/visual-record-decides-false.json`.
-- `ops/review.verdict.params/valid/with-visual.json`, `invalid/visual-without-files.json`, `invalid/visual-defects-above-bound.json`.
+- `ops/review.verdict.params/valid/with-visual.json`, `invalid/visual-without-files.json`, `invalid/visual-defects-above-bound.json`, `invalid/visual-previous-without-rename.json`, `invalid/visual-rename-without-previous.json`, `invalid/visual-repeated-file.json`.
 - `ops/review.verdict.result/valid/visual-decides.json`.
 - `audit/operation.accepted/valid/visual-record-decides.json`; `audit/operation.rejected/valid/visual-comment.json`.
 - `api/pull-records.response/valid/visual.json`, `invalid/visual-unknown-result.json`.

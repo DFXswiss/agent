@@ -25,8 +25,8 @@ head, the reviewed head, `approved` or `rejected` (the verdict's outcome), the d
 and their digest (`agent_cli.a38_visual.files_digest`; the paths stay sealed) - and a `github.comment` whose text is a
 visual review comment has `visual_comment` named (its repository and number), both only toward a hub of `limits.api`
 `HUB_VISUAL` (`hub_takes_visual`). The hub's answer `{accepted: true, decides: true}` says that the record alone
-counts (switch `records_decide`): the session posts no visual review comment, and the hub refuses one
-(`visual_recorded`).
+counts (switches `records_decide` and `pull_records_visual_review`): the session posts no visual review comment, and
+the hub refuses one (`visual_recorded`).
 """
 
 from __future__ import annotations
@@ -203,7 +203,7 @@ def _accepted(value: object) -> bool:
 
 def decides(value: object) -> bool:
     """Whether an accepted answer says that the visual review record alone counts (`{accepted: true, decides: true}`,
-    switch `records_decide`): the session then posts no visual review comment."""
+    switches `records_decide` and `pull_records_visual_review`): the session then posts no visual review comment."""
     return _accepted(value) and isinstance(value, Mapping) and value.get("decides") is True
 
 

@@ -471,7 +471,7 @@
         },
         "visual_record": {
           "type": "object",
-          "description": "for a review.verdict that passed the local checks and whose parameters name visual, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The visual review as a record\", check H3f): the clear facts of the visual review of screenshot baselines beside the sealed parameters - repo (owner/name), number, head_sha, the reviewed head whose code reviews it carries (base_sha), approved or rejected (the verdict's outcome), its defects, the number of changed baselines and their digest (agent_cli.a38_visual.files_digest); the paths stay sealed. Never beside review_record. While the hub's switch pull_records is off it ignores the field",
+          "description": "for a review.verdict that passed the local checks and whose parameters name visual, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The visual review as a record\", check H3f): the clear facts of the visual review of screenshot baselines beside the sealed parameters - repo (owner/name), number, head_sha, the reviewed head whose code reviews it carries (base_sha), approved or rejected (the verdict's outcome), its defects, the number of changed baselines and their digest (agent_cli.a38_visual.files_digest); the paths stay sealed. Never beside review_record. While the hub's switch pull_records or pull_records_visual_review is off it ignores the field",
           "properties": {
             "repo": {
               "type": "string",
@@ -527,7 +527,7 @@
         },
         "visual_comment": {
           "type": "object",
-          "description": "for a github.comment that passed the local checks and whose text is a visual review comment (the markers of agent_cli.a38_visual), only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The visual review as a record\", check H3f): the pull request it is posted on. While the hub's switch records_decide is on and the repository is a listed coordinated core repository, the registration is rejected with params_invalid and review_record {refused: visual_recorded}: the visual review record decides and no comment is posted; otherwise the hub ignores the field",
+          "description": "for a github.comment that passed the local checks and whose text is a visual review comment (the markers of agent_cli.a38_visual), only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The visual review as a record\", check H3f): the pull request it is posted on. While the hub's switches records_decide and pull_records_visual_review are on and the repository is a listed coordinated core repository, the registration is rejected with params_invalid and review_record {refused: visual_recorded}: the visual review record decides and no comment is posted; otherwise the hub ignores the field",
           "properties": {
             "repo": {
               "type": "string",

@@ -8,8 +8,8 @@ gives the result. The gates read every fact again from GitHub; this command deci
 
 With the result it also prints `visual` (`verdict_visual`): the `outcome` and the parameter `visual` of the
 `review.verdict` that records the visual review (docs/platform/pull-request-records.md, "The visual review as a
-record"). The reviewing session gives that verdict; while the hub's answer names `decides` (switch `records_decide`)
-the record alone counts and the comment text is not posted.
+record"). The reviewing session gives that verdict; while the hub's answer names `decides` (switches `records_decide`
+and `pull_records_visual_review`) the record alone counts and the comment text is not posted.
 """
 
 from __future__ import annotations

@@ -192,40 +192,44 @@ describe('the records of the head', () => {
     expect(within(others[0]!).getByTestId('records.record.kind')).toHaveTextContent('Local CI report');
   });
 
-  it('shows a visual review with its result, its baselines, its defects and the reviewed head', async () => {
-    const t = await taskWorld();
-    const base = 'b'.repeat(40);
-    const visual = (result: 'approved' | 'rejected', defects: number) => ({
-      base_sha: base,
-      result,
-      defects,
-      files: 3,
-      digest: 'e'.repeat(64),
-    });
-    t.client.on(PULL_ROUTE(t), () =>
-      pullAnswer({
-        head_records: [
-          otherRecord(R3, 'visual_review', { visual: visual('approved', 0) }),
-          otherRecord(R4, 'visual_review', { visual: visual('rejected', 2) }),
-        ],
-      }),
-    );
-    features(t, { pull_records: true });
-    show(t);
-    const rows = await screen.findAllByTestId('records.record');
-    expect(rows).toHaveLength(2);
-    expect(within(rows[0]!).getByTestId('records.record.kind')).toHaveTextContent('Visual review');
-    const approved = within(rows[0]!).getByTestId('records.record.visual');
-    expect(approved).toHaveAttribute('data-result', 'approved');
-    expect(approved).toHaveTextContent(`Approved 3 changed screenshot baselines against ${base.slice(0, 12)}`);
-    const rejected = within(rows[1]!).getByTestId('records.record.visual');
-    expect(rejected).toHaveAttribute('data-defects', '2');
-    expect(rejected).toHaveTextContent(
-      `Rejected 3 changed screenshot baselines against ${base.slice(0, 12)}: 2 defects`,
-    );
-    // the digest names no path and is never shown
-    expect(document.body.textContent).not.toContain('e'.repeat(64));
-  });
+  it.each([
+    [3, 2, 'changed screenshot baselines', '2 defects'],
+    [1, 1, 'changed screenshot baseline', '1 defect'],
+  ])(
+    'shows a visual review of %i baselines with its result, %i defects and the reviewed head',
+    async (files, defects, named, found) => {
+      const t = await taskWorld();
+      const base = 'b'.repeat(40);
+      const visual = (result: 'approved' | 'rejected', count: number) => ({
+        base_sha: base,
+        result,
+        defects: count,
+        files,
+        digest: 'e'.repeat(64),
+      });
+      t.client.on(PULL_ROUTE(t), () =>
+        pullAnswer({
+          head_records: [
+            otherRecord(R3, 'visual_review', { visual: visual('approved', 0) }),
+            otherRecord(R4, 'visual_review', { visual: visual('rejected', defects) }),
+          ],
+        }),
+      );
+      features(t, { pull_records: true });
+      show(t);
+      const rows = await screen.findAllByTestId('records.record');
+      expect(rows).toHaveLength(2);
+      expect(within(rows[0]!).getByTestId('records.record.kind')).toHaveTextContent('Visual review');
+      const approved = within(rows[0]!).getByTestId('records.record.visual');
+      expect(approved).toHaveAttribute('data-result', 'approved');
+      expect(approved).toHaveTextContent(`Approved ${files} ${named} against ${base.slice(0, 12)}`);
+      const rejected = within(rows[1]!).getByTestId('records.record.visual');
+      expect(rejected).toHaveAttribute('data-defects', String(defects));
+      expect(rejected).toHaveTextContent(`Rejected ${files} ${named} against ${base.slice(0, 12)}: ${found}`);
+      // the digest names no path and is never shown
+      expect(document.body.textContent).not.toContain('e'.repeat(64));
+    },
+  );
 
   it('shows no review at a head without one', async () => {
     const t = await taskWorld();

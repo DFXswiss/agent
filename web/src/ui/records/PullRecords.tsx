@@ -682,8 +682,12 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
             data-files={row.record.visual.files}
           >
             {t(`records.visual.${row.record.visual.result}`, {
-              files: formatNumber(row.record.visual.files, locale),
-              defects: formatNumber(row.record.visual.defects, locale),
+              files: t(row.record.visual.files === 1 ? 'records.visual.files.one' : 'records.visual.files', {
+                count: formatNumber(row.record.visual.files, locale),
+              }),
+              defects: t(row.record.visual.defects === 1 ? 'records.visual.defects.one' : 'records.visual.defects', {
+                count: formatNumber(row.record.visual.defects, locale),
+              }),
               base: row.record.visual.base_sha.slice(0, SHORT),
             })}
           </span>

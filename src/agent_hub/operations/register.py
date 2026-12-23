@@ -91,10 +91,11 @@ registration runs in one transaction:
      answers `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`),
      which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
      with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`. A visual
-     review record (`review_record` of the kind `visual_review`) is decided alike without `review_recorded`, and with
-     `records_decide` on answers `{accepted: true, decides: true}`; a `github.comment` that names a visual review
-     comment (the kind `visual_comment`) is `rejected` with `visual_recorded` while `records_decide` is on for a listed
-     coordinated core repository;
+     review record (`review_record` of the kind `visual_review`) is decided alike without `review_recorded` while
+     `pull_records` and `pull_records_visual_review` are on, and with `records_decide` and `pull_records_visual_review`
+     on answers `{accepted: true, decides: true}`; a `github.comment` that names a visual review comment (the kind
+     `visual_comment`) is `rejected` with `visual_recorded` while `records_decide` and `pull_records_visual_review` are
+     on for a listed coordinated core repository;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);

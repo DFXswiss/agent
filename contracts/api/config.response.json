@@ -417,7 +417,7 @@
         },
         "pull_records_visual_review": {
           "type": "boolean",
-          "description": "docs/platform/pull-request-records.md, the visual review as a record: with pull_records the hub stores the record of a visual review of screenshot baselines (ADR-1525) beside the comment; with records_decide the record alone counts, the visual review comment is refused and the carry reads the record; off, everything stays as before; absent from a hub older than the feature, which a client reads as off"
+          "description": "docs/platform/pull-request-records.md, the visual review as a record: with it and pull_records the hub stores the record of a visual review of screenshot baselines (ADR-1525) beside the comment; with it and records_decide the record alone counts, the visual review comment is refused and the carry reads the record; off, everything stays as before; absent from a hub older than the feature, which a client reads as off"
         },
         "work_through": {
           "type": "boolean",

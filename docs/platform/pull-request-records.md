@@ -220,6 +220,7 @@ It is built behind its own switch `pull_records_visual_review` and has no phase 
 The record is stored only while `pull_records` and `pull_records_visual_review` are on; the comment is still posted then.
 The record alone counts, no visual review comment is posted and every reader of the carry reads the record only while `records_decide` and `pull_records_visual_review` are on.
 With either switch of a pair off, that part is exactly as today.
+With `records_decide` and `pull_records_visual_review` on but `pull_records` off, the visual review comment is refused and nothing is stored, so no visual review counts; the switches therefore turn on together in the one activation.
 
 - Who gives it: the reviewing session, with the rights profile `review`, through the existing operation `review.verdict` and its new optional parameter `visual` (the reviewed head, the defects and the changed baselines as `agent a38 visual-record` lists them).
   The verdict's outcome is its result: `passed` is an approval without a defect, `rejected` names at least one.
@@ -234,7 +235,8 @@ With either switch of a pair off, that part is exactly as today.
   An accepted record moves `hub.core_pull.changed_at`, so the kept facts of the head are built again.
 - While `records_decide` and `pull_records_visual_review` are on, the answer is `{accepted: true, decides: true}` and the session posts no visual review comment.
   Then a `github.comment` whose text is a visual review record names `visual_comment` and is refused with `visual_recorded` on a listed coordinated core repository.
-- The carry while `records_decide` and `pull_records_visual_review` are on: the facts build of a head that has visual records adds the fact `visual_carried`, each reviewed head the carry keeps with the ID of its deciding record, judged as ADR-1525 judges the comments (descendants, only baselines changed, the newest record approved for exactly those baselines, every baseline a regular file and a whole PNG at both ends).
+- The carry while `records_decide` and `pull_records_visual_review` are on: the facts build of a head that has visual records adds the fact `visual_carried`, each reviewed head the carry keeps with the ID of its deciding record.
+  It judges them as ADR-1525 judges the comments: descendants, only baselines changed, the newest record approved for exactly those baselines, every baseline a regular file and a whole PNG at both ends.
   The review columns count a run without defects of such a reviewed head for the head while that record is still the newest of the two heads, so a later rejection withdraws the carry at once, before the next build.
 - The page shows a visual record among the records of its head with its result, its number of baselines and defects and the reviewed head, for members only like every record.
 - The devices that read Review 1 from the hub ([DFXswiss/agent#2345](https://github.com/DFXswiss/agent/pull/2345)) read the review records of exactly the head; they see no carried review yet, so a carried head waits there for its own Review 1 until they read the review columns.

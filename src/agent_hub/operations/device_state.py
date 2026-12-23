@@ -57,8 +57,9 @@ request's page without its number while its switch `pull_page_link` is on (PR-22
 stores the review record or refuses it with its reason (docs/platform/pull-request-records.md,
 `agent_hub.operations.review_records`); 13: the hub takes `visual_record` in a registration of `review.verdict` and
 `visual_comment` in one of `github.comment` that carries a visual review record, stores the visual review record while
-`pull_records` is on and, while `records_decide` is on, answers `decides` and refuses the visual review comment
-(docs/platform/pull-request-records.md, the kind `visual_review`)."""
+`pull_records` and `pull_records_visual_review` are on and, while `records_decide` and `pull_records_visual_review` are
+on, answers `decides` and refuses the visual review comment (docs/platform/pull-request-records.md, the kind
+`visual_review`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

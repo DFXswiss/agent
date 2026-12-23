@@ -232,7 +232,8 @@ class Decision:
     """`review.verdict` with `record`: the hub stored the review record its registration named (check H3f)."""
     record_decides: bool = False
     """`review.verdict` with `visual`: the hub stored the visual review record and it alone counts (`{accepted: true,
-    decides: true}`, switch `records_decide`), so the session posts no visual review comment."""
+    decides: true}`, switches `records_decide` and `pull_records_visual_review`), so the session posts no visual review
+    comment."""
     record_refused: str | None = None
     """The reason check H3f stored no review record (`review_record: {refused}`): with a rejection the reason of the
     refusal, with an accepted verdict `not_core` or `not_kept` (the review stays a comment); the session reads its

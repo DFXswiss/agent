@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -18,8 +20,10 @@ import pytest
 from agent_hub import features
 from agent_hub.automerge import review_columns, visual_carry
 from agent_hub.automerge.hubfacts import Built, Checked
+from agent_hub.automerge.rules import guard, guard_reviews
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
+from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.records import lists, store
 from agent_hub.records.store import NewRecord, Visual
 from tests.platform.hub.conftest import uuid7
@@ -160,6 +164,15 @@ def test_the_storage_of_the_kind(writer: psycopg.Connection[Any], scene: Scene) 
         assert (refused.value.detail or {}).get("reason") == "visual_facts"
     with pytest.raises(HubError):
         store.insert_record(writer, visual_record(scene))
+    given = visual_record(scene)
+    for other, reason in (
+        (replace(given, kind="local_ci"), "kind"),  # a session's record of another kind
+        (replace(given, kind="notice", session=None, task=None), "kind"),  # the hub's own record
+        (replace(given, session=None, task=None), "giver"),  # a visual review without its session
+    ):
+        with pytest.raises(HubError) as refused:
+            store.insert_visual(writer, other, APPROVED)
+        assert (refused.value.detail or {}).get("reason") == reason
     with pytest.raises(psycopg.errors.CheckViolation):
         writer.execute(
             "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, at, visual_result)"
@@ -197,6 +210,74 @@ def test_the_fact_names_the_newest_record_of_each_carried_head(scene: Scene) -> 
     assert [found.ident for found in visual_carry.recorded(records, HEAD)] == [str(first), str(second)]
     built = Built(HEAD, "develop", {"review1": "missing"}, Checked(True))
     assert asyncio.run(visual_carry.with_carry(object(), "dfxswiss/agent", NUMBER, built, [])) is built
+
+
+class PullRead:
+    """The build's read of the pull request: answers `pull` and names each path it was asked."""
+
+    def __init__(self, pull: object) -> None:
+        self.pull = pull
+        self.paths: list[str] = []
+
+    async def get(self, path: str) -> object:
+        self.paths.append(path)
+        return self.pull
+
+
+@pytest.mark.parametrize("pull", [{"number": NUMBER}, ["not", "an", "object"]])
+def test_a_build_with_a_visual_record_of_its_head_adds_the_carried_heads(
+    monkeypatch: pytest.MonkeyPatch, pull: object
+) -> None:
+    """`visual_carry.with_carry`: a build whose head has a visual record reads the pull request once, asks the guard's
+    rules for the carried heads with the records of exactly the head (`rules.guard.carried`) and adds the fact with the
+    deciding record of each; a pull request that is no object is given as an empty one."""
+    ident, repo = uuid7(), UUID(str(uuid7()))
+    records = [
+        store.HeadVisual(repo, NUMBER, HEAD, APPROVED, NOW, UUID(str(ident))),
+        store.HeadVisual(repo, NUMBER, "c" * 40, APPROVED, NOW, UUID(str(uuid7()))),
+    ]
+    asked: list[tuple[object, str, list[str]]] = []
+
+    async def carried(_read: Any, _repo: str, given: Any, head: str, found: Any) -> tuple[str, ...]:
+        asked.append((given, head, [record.ident for record in found]))
+        return (REVIEWED,)
+
+    monkeypatch.setattr(guard, "carried", carried)
+    read = PullRead(pull)
+    built = Built(HEAD, "develop", {"review1": "missing"}, Checked(True))
+    found = asyncio.run(visual_carry.with_carry(read, "dfxswiss/agent", NUMBER, built, records))
+    assert read.paths == [f"/repos/dfxswiss/agent/pulls/{NUMBER}"]
+    assert asked == [(pull if isinstance(pull, dict) else {}, HEAD, [str(ident)])]
+    assert found.facts == {"review1": "missing", visual_carry.KEY: [{"base": REVIEWED, "record": str(ident)}]}
+    assert built.facts == {"review1": "missing"}  # the build itself is unchanged
+
+
+def test_the_guards_rules_carry_by_the_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`rules.guard.carried`: the reviewed heads of `guard_reviews.visual_carried` against the pull request's base;
+    none for a pull request out of the guard's form (`snapshot_of` raises `ValueError`); a held read
+    (`guard_reviews.RateLimited`) is raised as the App's error behind it."""
+    visual = store.HeadVisual(UUID(str(uuid7())), NUMBER, HEAD, APPROVED, NOW, UUID(str(uuid7())))
+    recorded = visual_carry.recorded([visual], HEAD)
+    assert asyncio.run(guard.carried(object(), "dfxswiss/agent", {"state": "open"}, HEAD, recorded)) == ()
+    monkeypatch.setattr(guard, "snapshot_of", lambda _repo, _pull: SimpleNamespace(base_sha="f" * 40))
+    given: list[tuple[str, str, Any, str]] = []
+
+    async def visual_carried(_get: Any, repo: str, head: str, records: Any, *, base_sha: str) -> tuple[str, ...]:
+        given.append((repo, head, records, base_sha))
+        return (REVIEWED,)
+
+    monkeypatch.setattr(guard_reviews, "visual_carried", visual_carried)
+    assert asyncio.run(guard.carried(object(), "dfxswiss/agent", {}, HEAD, recorded)) == (REVIEWED,)
+    assert given == [("dfxswiss/agent", HEAD, recorded, "f" * 40)]
+    held = GitHubAppError("rate_limited", 403)
+
+    async def limited(*_args: Any, **_kwargs: Any) -> tuple[str, ...]:
+        raise guard_reviews.RateLimited from held
+
+    monkeypatch.setattr(guard_reviews, "visual_carried", limited)
+    with pytest.raises(GitHubAppError) as raised:
+        asyncio.run(guard.carried(object(), "dfxswiss/agent", {}, HEAD, recorded))
+    assert raised.value is held
 
 
 @pytest.mark.parametrize(
