@@ -31,10 +31,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
-    count: 2,
+    count: 3,
     reason:
-      'the responsible part of each organisation the user belongs to that names the pull request, and its section ' +
-      '"Merge through the hub" per organisation and workgroup that links it (a handful each, ADR-1660)',
+      'the responsible part of each organisation the user belongs to that names the pull request, and its sections ' +
+      '"Merge through the hub" and "Heavy checks" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
@@ -695,6 +695,18 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
   },
   // milestones (ADR-1049 section 9)
+  'src/ui/records/PullRecords.tsx': {
+    count: 2,
+    reason:
+      'the section of the records per organisation that links the pull request (a handful), and the to-do list of ' +
+      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page")',
+  },
+  'src/ui/records/TodoList.tsx': {
+    count: 1,
+    reason:
+      'the five cells of one to-do in a row of the full list (the columns of its table, a closed list); the to-dos ' +
+      'themselves are the WindowedList task.todos',
+  },
   'src/ui/milestones/TaskMilestones.tsx': {
     count: 1,
     reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',

@@ -119,7 +119,7 @@ export function useUsage(period: UsagePeriod, range: DayRange): UsageState {
 
 export interface UsageNames {
   /** The name of a subscription: its e-mail address, or why none is shown with its ID and the repair (`title` and
-   *  `titleById` of `texts.ts`); one of another owner (`shared`) has its ID behind the copy control as well. */
+   *  `missingText` of `texts.ts`); one of another owner (`shared`) has its ID behind the copy control as well. */
   readonly title: (usage: SubscriptionUsage) => string;
   readonly shared: (usage: SubscriptionUsage) => boolean;
   /** A person by the names of the active organization, oneself as "you"; one it does not name by the names of any
@@ -152,7 +152,7 @@ function directoriesSelector(rows: readonly SubscriptionRow[]): Selector<readonl
 /** The names of the pages (module comment), for the user's subscriptions `rows`. */
 export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
   const { app } = useAppEnv();
-  const { t, title, titleById, missingText } = useTexts();
+  const { t, title, missingText } = useTexts();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(org ?? ''), app.store);
@@ -163,17 +163,16 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
   return useMemo(() => {
     const byKey = new Map(rows.map((row) => [row.key, row]));
     // every subscription by its e-mail address (owner order of 2026-12-23, `title` of `texts.ts`), never by its owner's
-    // name: a row of the list as the list titles it, one of another owner the list does not hold (no longer shared) by
-    // the address sealed for the reader's organizations, also another person's own one (its owner seals it where a row
-    // of it is visible)
+    // name: a row of the list as the list titles it (a shared row with the address its record carries, opened by the
+    // load of the list); one the list no longer holds (removed, or no longer shared with the reader) says that with its
+    // ID - the reader may no longer see its address
     const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
     return {
       shared,
       title: (usage) => {
         const row = byKey.get(usage.subscriptionId);
         if (row !== undefined) return title(row);
-        if (usage.own) return missingText('gone', usage.subscriptionId);
-        return titleById(usage.subscriptionId, usage.ownerId);
+        return missingText('gone', usage.subscriptionId);
       },
       person: (id) => {
         if (id === me) return t('subusage.you');
@@ -185,5 +184,5 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
         return personName(t, directory, id);
       },
     };
-  }, [rows, t, directory, directories, me, title, titleById, missingText]);
+  }, [rows, t, directory, directories, me, title, missingText]);
 }

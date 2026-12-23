@@ -1,0 +1,7 @@
+{
+  "state": "rejected",
+  "error_code": "params_invalid",
+  "review_record": {
+    "refused": "not_core"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "links": [
+    {
+      "vm_id": "wvm-0a1b2c3d",
+      "link": "01930028-0000-7000-8000-0000000000e1",
+      "state": "live"
+    }
+  ],
+  "report_s": 30,
+  "own_ask_max_s": 600
+}

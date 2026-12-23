@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-ci-starts.response.json",
+  "title": "GET /v1/workgroups/{wg}/ci-starts response",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/ci-starts: a page of at most 20 starts of checks of the pull request in the workgroup, newest first (older than the start before names); cut is true when older ones were left out, the next page ends before the last start. An open start reads not_open when its pull request closed, not_the_head when its head was pushed over and expired when no CI controller ended it within an hour (derived on reading, the row stays open); reason names why the controller refused one.",
+  "type": "object",
+  "properties": {
+    "starts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}$"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "head_sha": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,39}$"
+            },
+            "maxItems": 20,
+            "description": "the named checks, light or heavy, sorted; empty: every heavy check of the base's definition"
+          },
+          "actor_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "taken",
+              "refused",
+              "not_the_head",
+              "not_open",
+              "expired"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unknown_check"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "number",
+          "head_sha",
+          "checks",
+          "actor_id",
+          "state",
+          "reason",
+          "created_at",
+          "ended_at",
+          "device_id"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 20
+    },
+    "cut": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "starts",
+    "cut"
+  ],
+  "additionalProperties": false
+}

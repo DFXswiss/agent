@@ -15,6 +15,8 @@ and a request without an admin get nothing. No central executor and no relay exi
 
 from __future__ import annotations
 
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -1104,6 +1106,102 @@ def test_a_demotion_committed_while_a_transfer_write_waited_refuses_it(desk: Any
     assert items == ([] if job is None else [("pending",)])
 
 
+def test_a_rotation_that_waited_for_a_demotion_of_its_admin_is_refused(desk: Any) -> None:
+    """`orgowned.rotate_org` checks the admin right again under the organization's lock: a demotion of the rotating
+    admin holds the organization's row and commits while the rotation waits behind it, and the rotation is refused -
+    the epoch stays."""
+    from agent_hub.errors import HubError  # noqa: PLC0415
+    from agent_hub.wraps.rules import cred_epoch  # noqa: PLC0415
+
+    studio = Studio(desk)
+    _first_key(studio)
+    result = _concurrent(
+        studio, _demotion(studio, studio.scene.admin), _rotation(studio, 2, []), waits_on=OWNER_RELATIONS
+    )
+    assert isinstance(result, HubError)
+    assert result.code in ("forbidden", "not_found")
+    with studio.hub.pool.connection() as connection:
+        assert cred_epoch(connection, studio.org) == 1
+
+
+def test_a_device_that_may_not_write_for_the_organization_takes_no_lock_of_it(desk: Any) -> None:
+    """`PUT /v1/device/credentials/{org}/...` checks the writer before it takes the owner's lock: a device that does
+    not hold the organization's key is refused `403` at once while another transaction holds the organization's row -
+    it never waits on that row (nothing waits behind it in `pg_locks`), so no device stalls the writes of an owner it
+    may not write for."""
+    import threading  # noqa: PLC0415
+
+    studio = Studio(desk)
+    _first_key(studio)
+    stranger = desk.stranger_device()
+    record = _record(studio, stranger)
+    answers: list[Any] = []
+
+    def write() -> None:
+        body = {"record": record, "expected_version": 0, "request_id": str(uuid7())}
+        answers.append(desk.client(stranger).put(f"/v1/device/credentials/{studio.org}/{KIND}", json=body))
+
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (studio.org,))
+        mine = connection.info.backend_pid
+        writer = threading.Thread(target=write)
+        writer.start()
+        writer.join(timeout=10)
+        assert not writer.is_alive(), "the refused device waited on the organization's row"
+        waiting = connection.execute(
+            "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE l.locktype = 'tuple'"
+            " AND c.relname = 'org' AND l.pid <> %s",
+            (mine,),
+        ).fetchone()
+        assert waiting == (0,)
+    [answer] = answers
+    assert answer.status_code == 403
+
+
+def test_a_device_write_that_waited_for_a_demotion_of_the_requesting_admin_is_refused(desk: Any) -> None:
+    """The device's write of the organization's record answering an admin's `program.login`
+    (`PUT /v1/device/credentials/{org}/openai_subscription`) is authorized under the owner's lock
+    (`writer` first, then `records.lock_owner`, then the writer, the request and its admin again): a demotion of the
+    requesting admin holds the organization's row and commits while the write waits behind it (shown in `pg_locks`),
+    and the write is refused - no record of the organization is stored."""
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    studio = Studio(desk)
+    scene = studio.scene
+    second = studio.promote(scene.writer)
+    _first_key(studio, second)
+    program_device(desk, scene.device)
+    request_id = _login(studio, second)
+    record = _record(studio, scene.device)
+    answers: list[Any] = []
+    writer = threading.Thread(target=lambda: answers.append(_store(studio, record, 0, request_id=request_id)))
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        _demotion(studio, second)(connection)
+        mine = connection.info.backend_pid
+        writer.start()
+        deadline = time.monotonic() + 10
+        while True:
+            with studio.hub.pool.connection() as watch:
+                waiting = watch.execute(
+                    "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                    " JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'tuple' AND c.relname = 'org'"
+                    " AND l.pid <> %s AND a.wait_event_type = 'Lock'",
+                    (mine,),
+                ).fetchone()
+            if waiting is not None and int(waiting[0]) > 0:
+                break
+            assert time.monotonic() < deadline, "the device's write never waited on the organization's row"
+            time.sleep(0.005)
+        assert answers == []
+    writer.join(10)
+    [answer] = answers
+    assert answer.status_code == 403
+    assert studio.rows("SELECT count(*) FROM hub.credential WHERE owner_id = %s AND kind = %s", studio.org, KIND) == [
+        (0,)
+    ]
+
+
 def test_a_deletion_that_waited_for_a_transfer_of_its_record_is_refused(desk: Any) -> None:
     """Review 2 of #2266 at 64ec091 (a risk before this pull request): `DELETE /v1/subscriptions/{id}` authorizes the
     deletion for the owner it read (`orgowned.manageable`) before the owner's lock. A transfer that moves the record to
@@ -1239,3 +1337,182 @@ def test_items_of_both_directions_take_the_owners_in_one_order(desk: Any) -> Non
     assert result.version == 3
     owners = studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE id = ANY(%s::uuid[])", [forth, back])
     assert sorted(owners) == sorted([(forth, "org"), (back, "user")])
+
+
+# --- the second review of #2302: one owner per request, the bound of further reservations ---------------------------
+
+
+def _stored_request(studio: Studio, sender: Any, *, org: bool) -> UUID:
+    """An active `program.login` of `sender` to the scene's device as the hub stores it, naming the organization or
+    not (its admission at creation is tested above, `_login`)."""
+    request_id, now = UUID(uuid7()), studio.hub.clock()
+    studio.execute(
+        "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at, org_id)"
+        " VALUES (%s, %s, %s, 'program.login', 'pending', 'sealed', %s, %s + interval '15 minutes', %s)",
+        request_id,
+        sender.id,
+        studio.scene.device.id,
+        now,
+        now,
+        studio.org if org else None,
+    )
+    return request_id
+
+
+def test_a_login_request_authorizes_the_write_of_exactly_one_owner(desk: Any) -> None:
+    """Second review of #2302, finding 4 (`requests.store.authorizes_write`): a `program.login` that names the
+    organization authorizes the organization's record only, while its sender is an active admin - never the sender's
+    own record, whatever keys the device holds (the writer's rule is checked apart, `writes_for`, `is_eligible`); one
+    that names no organization authorizes the sender's own record only. A demotion of the sender after the request
+    ends the organization's write, and the request never falls back to the sender's own."""
+    from agent_hub.requests import store  # noqa: PLC0415
+
+    studio = Studio(desk)
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    named, own = _stored_request(studio, second, org=True), _stored_request(studio, second, org=False)
+    device, now = UUID(studio.scene.device.id), studio.hub.clock()
+
+    def authorizes(owner: str, request_id: UUID) -> bool:
+        with studio.hub.pool.connection() as connection:
+            return store.authorizes_write(connection, device, UUID(owner), request_id=request_id, kind=KIND, now=now)
+
+    assert authorizes(studio.org, named)
+    assert not authorizes(second.id, named)
+    assert authorizes(second.id, own)
+    assert not authorizes(studio.org, own)
+    _demote(studio, second)
+    assert not authorizes(studio.org, named)
+    assert not authorizes(second.id, named)
+    assert authorizes(second.id, own)
+
+
+def test_a_deleted_record_ends_its_pending_item_and_the_bound_reads_only_outstanding_ones(desk: Any) -> None:
+    """Second review of #2302, finding 7: a deleted record ends its pending item (`failed`, reason `deleted`, counted
+    in its job - the trigger `credential_ends_transfer_items`), so a start and an abandoned job of a record deleted
+    afterwards leave nothing pending. The bound of further subscriptions (`orgowned._PENDING_FURTHER`) counts the
+    pending items of further subscriptions alone, by their own partial index: the pending items of program logins and
+    of records that never were further subscriptions towards the same organization - however many - are not read."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    gone, kept = _further(studio, admin), _further(studio, admin)
+    left = _job(studio, admin, "to_org", gone, "domain=example.com")
+    outstanding = _job(studio, admin, "to_org", kept, "domain=example.com")
+    _job(studio, admin, "to_org", _own(studio, admin))  # a program login's reservation towards the same organization
+    deleted = admin.browser.delete(f"/v1/subscriptions/{gone}")
+    assert deleted.status_code in (200, 204), deleted.text
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{left}").json()
+    assert [(item["state"], item["reason"]) for item in view["items"]] == [("failed", "deleted")]
+    assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
+    # a long history of pending items that count nothing: items of records that are no further subscriptions
+    now = studio.hub.clock()
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+            " updated_at) SELECT %s, gen_random_uuid(), %s, %s, 'pending', %s FROM generate_series(1, 2000)",
+            (UUID(outstanding), UUID(admin.id), UUID(studio.org), now),
+        )
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, (UUID(studio.org),)).fetchall()
+        assert pending == 1  # the outstanding further item alone
+        connection.execute("SET LOCAL enable_seqscan = off")
+        plan = " ".join(
+            str(row[0]) for row in connection.execute("EXPLAIN " + orgowned._PENDING_FURTHER, (UUID(studio.org),))
+        )
+    assert "subscription_transfer_item_further_pending" in plan
+    assert studio.rows(
+        "SELECT state FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s",
+        outstanding,
+        kept,
+    ) == [("pending",)]
+
+
+def test_a_further_subscription_is_reserved_once_and_its_deletion_ends_one_item(desk: Any) -> None:
+    """Review 2 of #2311 at 087f9d6f, finding 6: a further subscription has at most one outstanding item, like a
+    program login (`orgowned._reserve_program` for every record of a start, and the unique index
+    `subscription_transfer_item_one_pending` for every writer, whatever job or target): a second job of the record
+    while the first one's item is pending is `409 conflict` `duplicate`, a second pending item written past the
+    route is refused by the store, and the record's deletion ends exactly one item and counts it in one job (the
+    trigger `credential_ends_transfer_items`)."""
+    import psycopg  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _further(studio, admin)
+    first = _job(studio, admin, "to_org", record_id, "domain=example.com")
+    again = {"id": uuid7(), "direction": "to_org", "filter": "domain=example.com", "subscriptions": [record_id]}
+    refused = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=again)
+    assert (refused.status_code, refused.json()["detail"]) == (409, {"reason": "duplicate", "transfer_id": first})
+    other, now = UUID(uuid7()), studio.hub.clock()
+
+    def reserve_past_the_hub() -> None:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+                " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'other', 1, 0, 0, %s, %s)",
+                (other, UUID(studio.org), UUID(admin.id), now, now),
+            )
+            connection.execute(
+                "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+                " updated_at) VALUES (%s, %s, %s, %s, 'pending', %s)",
+                (other, UUID(record_id), UUID(admin.id), UUID(studio.org), now),
+            )
+
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        reserve_past_the_hub()
+    pending = "SELECT count(*) FROM hub.subscription_transfer_item WHERE credential_id = %s AND state = 'pending'"
+    assert studio.rows(pending, record_id) == [(1,)]
+    deleted = admin.browser.delete(f"/v1/subscriptions/{record_id}")
+    assert deleted.status_code in (200, 204), deleted.text
+    assert studio.rows(pending, record_id) == [(0,)]
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{first}").json()
+    assert [(item["state"], item["reason"]) for item in view["items"]] == [("failed", "deleted")]
+    assert (view["transfer"]["failed"], view["transfer"]["state"]) == (1, "finished")
+
+
+ONE_PENDING = (
+    Path(__file__).resolve().parents[4]
+    / "src/agent_hub/db/migrations/20261223194021_subscription_transfer_item_one_pending.sql"
+).read_text(encoding="utf-8")
+
+
+def test_the_reservation_migration_keeps_the_newest_pending_item_and_counts_the_ended_ones(desk: Any) -> None:
+    """Review 2 of #2334 at 0246740c, finding 5: the backfill of `20261223194021_subscription_transfer_item_one_pending`
+    on the real store. Before its unique index, a further subscription could be reserved by several pending items of
+    several jobs; the migration keeps the newest one (`updated_at`, then `transfer_id`), ends every older one as a start
+    releases it (`failed`, `released`) and counts each in its own job (`failed`), so the index can be built. Run here on
+    a store whose index is dropped first and whose record has three pending items in three jobs."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    record_id = _further(studio, admin)
+    newest = _job(studio, admin, "to_org", record_id, "domain=example.com")
+    now = studio.hub.clock()
+    older = [(UUID(uuid7()), now - timedelta(hours=1)), (UUID(uuid7()), now - timedelta(hours=2))]
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("DROP INDEX hub.subscription_transfer_item_one_pending")
+        for job, at in older:
+            connection.execute(
+                "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+                " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'older', 1, 0, 0, %s, %s)",
+                (job, UUID(studio.org), UUID(admin.id), at, at),
+            )
+            connection.execute(
+                "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+                " updated_at) VALUES (%s, %s, %s, %s, 'pending', %s)",
+                (job, UUID(record_id), UUID(admin.id), UUID(studio.org), at),
+            )
+        connection.execute(ONE_PENDING)
+    items = "SELECT state, reason FROM hub.subscription_transfer_item WHERE transfer_id = %s AND credential_id = %s"
+    jobs = "SELECT failed, done FROM hub.subscription_transfer WHERE id = %s"
+    assert studio.rows(items, newest, record_id) == [("pending", None)]
+    assert studio.rows(jobs, newest) == [(0, 0)]
+    for job, _at in older:
+        assert studio.rows(items, str(job), record_id) == [("failed", "released")]
+        assert studio.rows(jobs, str(job)) == [(1, 0)]
+    index = "SELECT count(*) FROM pg_indexes WHERE schemaname = 'hub' AND indexname = %s"
+    assert studio.rows(index, "subscription_transfer_item_one_pending") == [(1,)]

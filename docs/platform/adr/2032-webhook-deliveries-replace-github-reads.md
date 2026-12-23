@@ -237,6 +237,16 @@ With S2 alone the deliveries of owners without a hook of their own are stored fo
 Amended on 2026-12-23 (#2177): S1b measures the echo of the hub's own writes in comparison only, behind the switch `github_write_echo`, in the hub process and without a statement ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 The missing echoes of section 3's health are measured so for the hub's writes only: a session's write runs on a device with its parameters sealed, so the hub cannot know its object.
 Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are decided, but the list and the redelivery of the organization webhooks need the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; S1c builds nothing that needs it before then.
+Amended on 2026-12-23 (#2299): `github.get_pull_request` asks GitHub for the pull request once per operation, with the brief query or with REST.
+A `mergeable` GitHub still computes is answered `null` (unknown) and is not read again in the same operation; a session reads it again with a later operation, and `null` never counts as free of conflicts.
+This removes the device's repeated read of this operation (R-026, R-027 of [runner-operations.md](../github-request-inventory/runner-operations.md)); it replaces no read by the mirror, so section 3.7 does not apply to it.
+Amended on 2026-12-23 (#2318): S4 is built without its comparison, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
+The tables of check suites and jobs and a table of the derived state are not built either ([github-request-inventory.md](../github-request-inventory.md), section 8, S4, #2256).
+S4 (#2256) builds the tables of check runs, statuses and workflow runs and the read function `head_checks`, which answers `unknown` while the data is missing or not current (E-93).
+What the row "in comparison" names for S4 is not built: none of the comparisons and measurements the plan names for S4 ([github-request-inventory.md](../github-request-inventory.md), section 8, S4), and so no clean days of section 3.7.
+Section 3.7 stays as it is: what gates the use of S4's answers, now that its comparison is not built for S4, is not decided here and is left to the plan's amendment (task #2596) or to the owner.
+Amended on 2026-12-23 (#2313): `github.commit`, `github.merge_base` and `github.rebase` read a commit's tree and its files with one request, `GET /repos/{r}/git/trees/{commit}?recursive=1`, whose answer names the root tree.
+The read of the commit before it (R-084, R-095 and the first request of R-103) is no longer sent; the answer is an object named by its SHA and kept as before, so section 3.7 does not apply either.
 
 ## 10. Open decisions of the owner
 

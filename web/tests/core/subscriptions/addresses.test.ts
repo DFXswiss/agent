@@ -1,99 +1,58 @@
-// U-WEB-subscription-addresses (owner order of 2026-12-23, ADR-1892 amendment of 2026-12-23): the e-mail address of a
-// subscription sealed for the organization's members (`subscription.address`). An admin's browser opens the
-// organization's records with its key and writes the address of each one that has none yet - one request, events the
-// hub's own check takes, the address only inside the ciphertext -; the owner of a shared record writes it into the
-// organizations its use names and, as the operator, those its pool reaches; a reader takes it only from an author who
-// may open the record (an admin for the organization's, the owner for a person's, the operator for the pool's), the
-// newest one first; a member of another organization holds none of it. Every address is invented (example.com).
+// U-WEB-subscription-addresses (owner order of 2026-12-23, ADR-1892 section 6c as amended on 2026-12-23): the e-mail
+// address of a subscription travels sealed in its record, one sealed address per organization whose members may see a
+// row of it, sealed with that organization's member key. The client that opened the record writes it - the owner's for
+// a person's record (`own_addresses` of the list), an admin's for an organization's (`addresses` of the organization's
+// list with `records=sealed`, from the same answer, no read per record) - for every organization the hub names due or
+// whose stored address opens to another one, one request per record, only while the load is still the newest. Every
+// address is invented (example.com).
 import { describe, expect, it } from 'vitest';
-import { parseJson } from '../../../src/core/encoding/json';
-import { checkEventHub, openCheckedEvent } from '../../../src/core/log/events';
-import { AGENT, ORG as ORG_SCOPE, type OrgState } from '../../../src/core/log/state';
-import type { PlatformState } from '../../../src/core/log/platform';
-import { keyRing } from '../../../src/core/org/batch';
-import type { Store } from '../../../src/core/store';
-import type { EventEntry } from '../../../src/core/store/slices/events';
-import {
-  ADDRESS_KIND,
-  addressIn,
-  addressWrites,
-  findAddress,
-  isAddress,
-  knownOrgs,
-  loadAddresses,
-  orgAddressesMissing,
-  ownProgramRecord,
-  PROFILE_CLAIM,
-  tokenAddress,
-  trustedAuthor,
-  writeAddresses,
-  writerOf,
-} from '../../../src/core/subscriptions/addresses';
+import { openAddress } from '../../../src/core/crypto/subaddress';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { syncOrgAddresses } from '../../../src/core/subscriptions/orgs';
-import { syncAddresses } from '../../../src/ui/subscriptions/addressBook';
+import {
+  addressEntries,
+  addressWrites,
+  isAddress,
+  ownProgramAddress,
+  PROFILE_CLAIM,
+  programAddress,
+  tokenAddress,
+  writeAddresses,
+} from '../../../src/core/subscriptions/addresses';
+import { loadOrgSubscriptions, syncOrgAddresses } from '../../../src/core/subscriptions/orgs';
+import {
+  listSubscriptions,
+  syncOwnAddresses,
+  type SubscriptionRow,
+} from '../../../src/core/subscriptions/subscriptions';
 import { sealed } from '../github/identity-hub';
+import { actor } from '../log/world';
+import { memberKey, sealedAddress } from '../../ui/addresses-world';
 import { D, GONE, orgWorld } from '../credentials/org-hub';
 import { A, B, C } from '../credentials/sub-hub';
 import { credWorld, type CredWorld, seed } from '../credentials/world';
-import { actor } from '../log/world';
 
 const OTHER_ORG = '0190f000-0000-7000-8000-0000000000e9';
 const PERSON_REC = '0190f000-0000-7000-8000-0000000000a1';
-
-/** A verified address event of `org` as the reader stores it. */
-function entry(org: string, seq: number, ref: string, author: string, body: unknown): EventEntry {
-  return {
-    org,
-    scopeId: org,
-    scopeSeq: seq,
-    receivedAt: null,
-    event: { header: { id: `a${seq}`, kind: ADDRESS_KIND } },
-    status: 'verified',
-    code: null,
-    header: { id: `a${seq}`, kind: ADDRESS_KIND, ref, author },
-    body,
-  };
-}
-
-function put(store: Store, org: string, entries: readonly EventEntry[]): void {
-  store.update('events', (state) => {
-    const next = new Map(state[org]?.entries ?? new Map<number, EventEntry>());
-    for (const item of entries) next.set(item.scopeSeq, item);
-    return { ...state, [org]: { entries: next } };
-  });
-}
-
-/** The world with a POST /v1/events that keeps every event, checked as the hub checks it, and reads them into the
- *  store as the reader does (`openCheckedEvent`). */
-function eventsHub(t: CredWorld) {
-  const posted: unknown[] = [];
-  t.client.on('POST /v1/events', async (body) => {
-    const events = (body as { events: { event: unknown }[] }).events.map((item) => item.event);
-    const results = [];
-    for (const event of events) {
-      await checkEventHub(event, t.world.log!, t.clock.now, null, null);
-      posted.push(event);
-      results.push({ scope_id: t.org, scope_seq: posted.length });
-    }
-    return { results };
-  });
-  const read = async () => {
-    const key = (epoch: number) => keyRing(t.store, t.org)(ORG_SCOPE, t.org, epoch)!;
-    const entries = await Promise.all(
-      posted.map(async (event, index) => {
-        const header = (event as { header: { epoch: number } }).header;
-        const { checked, plaintext } = await openCheckedEvent(event, t.world.log!, key(header.epoch));
-        return { ...entry(t.org, index + 1, '', '', null), header: checked.header, body: parseJson(plaintext) };
-      }),
-    );
-    put(t.store, t.org, entries);
-    return entries;
-  };
-  return { posted, read };
-}
-
 const PROGRAM_REC = '0190f000-0000-7000-8000-0000000000a7';
+
+/** How a record of the organization's second program differs from one whose address its admin writes. */
+interface ProgramCase {
+  readonly owner?: string;
+  readonly kind?: string;
+  readonly outsider?: boolean;
+  readonly epoch?: number;
+  readonly body?: unknown;
+}
+
+/** Every branch of `programAddress` and of `sealedOf` that leaves a record of the second program out. */
+const PROGRAM_CASES: [string, ProgramCase][] = [
+  ['another organization owns it', { owner: OTHER_ORG }],
+  ['it is of another kind', { kind: 'claude_subscription' }],
+  ['its author is no reader of the key', { outsider: true }],
+  ['the admin holds no key of its epoch', { epoch: 2 }],
+  ['its body is no object', { body: 'no object' }],
+  ['its token names no address', { body: { token: 'sk-not-a-jwt' } }],
+];
 
 /** An access token as the provider issues it: a JWT whose payload carries `claims` (its signature is not read). */
 function jwt(claims: Record<string, unknown>): string {
@@ -102,20 +61,39 @@ function jwt(claims: Record<string, unknown>): string {
   return `${part({ alg: 'RS256', typ: 'JWT' })}.${part({ exp: 1_900_000_000, ...claims })}.c2lnbmF0dXJl`;
 }
 
-/** `GET /v1/orgs/{org}/subscriptions` as the hub answers it, with `records` (every record sealed as stored) when the
- *  query asks `records=sealed`. */
-function withSealed(t: CredWorld, subs: { rows: Map<string, { record: unknown }> }, answer: Record<string, unknown>) {
-  t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, (_body, target) =>
-    target.includes('records=sealed')
-      ? {
-          ...answer,
-          records: [...subs.rows.entries()].map(([id, row]) => ({ id, record: row.record })),
-        }
-      : answer,
-  );
+/** The writes the fake hub took (`PUT /v1/subscriptions/{id}/addresses`), by record. */
+function addressesHub(t: CredWorld) {
+  const puts: { id: string; addresses: { org_id: string; epoch: number; sealed: string }[] }[] = [];
+  const route = (id: string) => `PUT /v1/subscriptions/${id}/addresses`;
+  const take = (id: string) =>
+    t.client.on(route(id), (body) => {
+      const sent = (body as { addresses: { org_id: string; epoch: number; sealed: string }[] }).addresses;
+      puts.push({ id, addresses: sent });
+      return { written: sent.length };
+    });
+  return { puts, take };
 }
 
-describe('the address of a subscription sealed for the members', () => {
+/** An own record of the page as `openSubscriptions` gives it. */
+const own = (key: string, email: string | null): SubscriptionRow => ({
+  key,
+  provider: 'claude',
+  source: 'record',
+  primary: false,
+  name: 'Mine',
+  note: null,
+  email,
+  status: 'measured',
+  code: null,
+  use: 'own',
+  state: null,
+  reading: null,
+  changedAt: null,
+  need: null,
+  mailbox: false,
+});
+
+describe('the address of a subscription sealed in its record', () => {
   it('takes the address of the second program from the claims of its access token', () => {
     expect(tokenAddress(jwt({ [PROFILE_CLAIM]: { email: 'gpt@example.com' } }))).toBe('gpt@example.com');
     expect(tokenAddress(jwt({ email: 'plain@example.com' }))).toBe('plain@example.com');
@@ -128,35 +106,9 @@ describe('the address of a subscription sealed for the members', () => {
     // a token that is no JWT (pasted by hand), and no token at all
     expect(tokenAddress('sk-not-a-jwt')).toBeNull();
     expect(tokenAddress('a.!!!.c')).toBeNull();
+    // a payload that is JSON but no object
+    expect(tokenAddress(`a.${btoa('1')}.c`)).toBeNull();
     expect(tokenAddress(undefined)).toBeNull();
-  });
-
-  it("publishes the owner's own login of the second program into every organization it opens", async () => {
-    const t = await credWorld();
-    eventsHub(t);
-    const record = await seed(t, 'openai_subscription', {
-      token: jwt({ [PROFILE_CLAIM]: { email: 'own-gpt@example.com' } }),
-      account_id: 'acct-2',
-      kind: 'oauth_login',
-      refresh_token: 'refresh-not-real',
-      expires_at: '2026-12-30T00:00:00.000Z',
-    });
-    t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
-    const own = await ownProgramRecord(t.context);
-    expect(own).toEqual({
-      key: (record.header as { id: string }).id,
-      email: 'own-gpt@example.com',
-      use: 'own',
-    });
-    // used by the owner's own sessions in every organization: published into each one the owner opens
-    expect(addressWrites(t.store.getState(), [own!], [])).toEqual([
-      { org: t.org, ref: own!.key, email: 'own-gpt@example.com' },
-    ]);
-    // none without a record
-    t.client.on('GET /v1/me/credentials/openai_subscription', () => {
-      throw new HubError('not_found', 404);
-    });
-    expect(await ownProgramRecord(t.context)).toBeNull();
   });
 
   it('takes only an address in the form of the record', () => {
@@ -168,7 +120,146 @@ describe('the address of a subscription sealed for the members', () => {
     expect(isAddress(null)).toBe(false);
   });
 
-  it("is written by an admin for every one of the organization's records that has none, once, in fixed requests", async () => {
+  it("opens the owner's own login of the second program at every call, and says why when it cannot", async () => {
+    const t = await credWorld();
+    const record = await seed(t, 'openai_subscription', {
+      token: jwt({ [PROFILE_CLAIM]: { email: 'own-gpt@example.com' } }),
+      account_id: 'acct-2',
+      kind: 'oauth_login',
+      refresh_token: 'refresh-not-real',
+      expires_at: '2026-12-30T00:00:00.000Z',
+    });
+    const id = (record.header as { id: string }).id;
+    t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
+    const found = await ownProgramAddress(t.context);
+    expect(found).toEqual({ id, email: 'own-gpt@example.com' });
+    expect(programAddress(found, id)).toEqual({ status: 'found', email: 'own-gpt@example.com' });
+    // read again at the next call: nothing is kept
+    await ownProgramAddress(t.context);
+    expect(t.client.of('GET /v1/me/credentials/openai_subscription')).toHaveLength(2);
+    // a token that names no address, a read that fails, no record
+    expect(programAddress({ id, email: null }, id)).toEqual({ status: 'missing', reason: 'program' });
+    t.client.on('GET /v1/me/credentials/openai_subscription', () => {
+      throw new HubError('unavailable', 503);
+    });
+    expect(await ownProgramAddress(t.context)).toBe('unopened');
+    expect(programAddress('unopened', id)).toEqual({ status: 'missing', reason: 'unopened' });
+    t.client.on('GET /v1/me/credentials/openai_subscription', () => {
+      throw new HubError('not_found', 404);
+    });
+    expect(await ownProgramAddress(t.context)).toBeNull();
+  });
+
+  it('reads the entries of the writer as the hub names them, leaving out a malformed one', () => {
+    const sealedOne = { org_id: OTHER_ORG, epoch: 2, sealed: 'x' };
+    expect(
+      addressEntries([
+        { id: A, kind: 'claude_subscription', sealed: [sealedOne, { org_id: 7 }], due: [OTHER_ORG, 3] },
+        { id: B, kind: 'claude_subscription', sealed: 'none', due: [] },
+        'x',
+      ]),
+    ).toEqual([
+      { id: A, kind: 'claude_subscription', sealed: [{ orgId: OTHER_ORG, epoch: 2, sealed: 'x' }], due: [OTHER_ORG] },
+    ]);
+    // an older hub sends none
+    expect(addressEntries(undefined)).toEqual([]);
+  });
+
+  it('writes the due organizations and those whose stored address opens to another one, with a held key', async () => {
+    const t = await credWorld();
+    const current = await sealedAddress(t.store, t.org, A, 'same@example.com');
+    const stale = await sealedAddress(t.store, t.org, B, 'old@example.com');
+    const entries = addressEntries([
+      // stored and the same: nothing to write
+      { id: A, kind: 'claude_subscription', sealed: [current.sealed], due: [] },
+      // stored, but the record names another address now
+      { id: B, kind: 'claude_subscription', sealed: [stale.sealed], due: [] },
+      // missing (or cleared by a login, or of an older epoch): due; one organization whose key the browser lacks
+      { id: C, kind: 'claude_subscription', sealed: [], due: [t.org, OTHER_ORG] },
+      // a record that names no address is written nowhere
+      { id: D, kind: 'claude_subscription', sealed: [], due: [t.org] },
+    ]);
+    const emails = new Map([
+      [A, 'same@example.com'],
+      [B, 'new@example.com'],
+      [C, 'seat@example.com'],
+    ]);
+    expect(await addressWrites(t.store.getState(), entries, emails)).toEqual([
+      { id: B, email: 'new@example.com', orgs: [t.org] },
+      { id: C, email: 'seat@example.com', orgs: [t.org] },
+    ]);
+  });
+
+  it('seals each write with the current member key, one request per record, only while the load is live', async () => {
+    const t = await credWorld();
+    const { epoch, key } = memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(A);
+    hub.take(B);
+    const writes = [
+      { id: A, email: 'a-seat@example.com', orgs: [t.org] },
+      { id: B, email: 'b-seat@example.com', orgs: [t.org] },
+    ];
+    expect(await writeAddresses(t.context, writes, () => true)).toBe(2);
+    expect(hub.puts.map((put) => put.id)).toEqual([A, B]);
+    for (const [index, put] of hub.puts.entries()) {
+      expect(put.addresses.map((item) => [item.org_id, item.epoch])).toEqual([[t.org, epoch]]);
+      // the address only inside the ciphertext, bound to its organization, epoch and record
+      expect(JSON.stringify(put.addresses)).not.toContain('example.com');
+      expect(await openAddress(key, { orgId: t.org, epoch, recordId: put.id }, put.addresses[0]!.sealed)).toBe(
+        writes[index]!.email,
+      );
+    }
+    // a load that is no longer the newest writes nothing more
+    let live = true;
+    const stopping = () => {
+      const now = live;
+      live = false;
+      return now;
+    };
+    expect(await writeAddresses(t.context, writes, stopping)).toBe(1);
+    expect(hub.puts).toHaveLength(3);
+    // a refused write leaves the rows saying why; the next one goes on
+    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    expect(await writeAddresses(t.context, writes, () => true)).toBe(1);
+  });
+
+  it("writes the owner's addresses from the list's own_addresses, the second program's from its record", async () => {
+    const t = await credWorld();
+    const record = await seed(t, 'openai_subscription', {
+      token: jwt({ [PROFILE_CLAIM]: { email: 'own-gpt@example.com' } }),
+      account_id: 'acct-2',
+      kind: 'oauth_login',
+      refresh_token: 'refresh-not-real',
+      expires_at: '2026-12-30T00:00:00.000Z',
+    });
+    const programId = (record.header as { id: string }).id;
+    t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: [],
+      own_addresses: [
+        { id: PERSON_REC, kind: 'claude_subscription', sealed: [], due: [t.org] },
+        { id: programId, kind: 'openai_subscription', sealed: [], due: [t.org] },
+      ],
+    }));
+    // the member key of the organization the owner is a member of
+    memberKey(t.store, t.org);
+    const hub = addressesHub(t);
+    hub.take(PERSON_REC);
+    hub.take(programId);
+    const list = await listSubscriptions(t.context);
+    expect(await syncOwnAddresses(t.context, list, [own(PERSON_REC, 'mine@example.com')], () => true)).toBe(2);
+    expect(hub.puts.map((put) => put.id)).toEqual([PERSON_REC, programId]);
+    // a list without entries writes nothing and reads no record
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [] }));
+    const reads = t.client.of('GET /v1/me/credentials/openai_subscription').length;
+    expect(await syncOwnAddresses(t.context, await listSubscriptions(t.context), [], () => true)).toBe(0);
+    expect(t.client.of('GET /v1/me/credentials/openai_subscription')).toHaveLength(reads);
+  });
+
+  it("is written by an admin from the organization's one answer, never by reading a record one by one", async () => {
     const { t, hub: subs, key, answer } = await orgWorld();
     // the organization's login of the second program, sealed under its key: its access token names the account
     const program = await sealed(t, {
@@ -178,234 +269,133 @@ describe('the address of a subscription sealed for the members', () => {
       body: { token: jwt({ [PROFILE_CLAIM]: { email: 'org-gpt@example.com' } }), account_id: 'acct-1' },
       key,
     });
-    withSealed(t, subs, { ...answer, program_records: [{ kind: 'openai_subscription', record: program }] });
-    const hub = eventsHub(t);
-    expect(await syncOrgAddresses(t.context, t.org)).toBe(4);
-    // a fixed number of requests whatever the number of records: one list with the sealed records, the key's wraps,
-    // one write - never one read per record
+    const due = (id: string) => ({ id, kind: 'claude_subscription', sealed: [], due: [t.org] });
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
+      ...answer,
+      program_records: [{ kind: 'openai_subscription', record: program }],
+      addresses: [due(A), due(B), due(C), due(D), due(GONE), { ...due(PROGRAM_REC), kind: 'openai_subscription' }],
+    }));
+    const hub = addressesHub(t);
+    for (const id of [A, B, C, D, GONE, PROGRAM_REC]) hub.take(id);
+    const reads: string[] = [];
+    const handle = subs.handle.bind(subs);
+    subs.handle = (method, id, body) => {
+      reads.push(id);
+      return handle(method, id, body);
+    };
+    const { epoch, key: member } = memberKey(t.store, t.org);
+    const found = await loadOrgSubscriptions(t.context, t.org);
+    expect(await syncOrgAddresses(t.context, found, () => true)).toBe(4);
+    // ONE read of the list with every record sealed as stored, no read per record (finding 18 of pull request 2260)
     expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`).map((call) => call.target)).toEqual([
       `/v1/orgs/${t.org}/subscriptions?records=sealed`,
     ]);
-    expect(t.client.calls.filter((call) => call.target.startsWith('/v1/subscriptions/'))).toHaveLength(0);
-    // C does not open with the organization's key and GONE is gone: no address of them
-    expect(t.client.of('POST /v1/events')).toHaveLength(1);
-    const entries = await hub.read();
-    expect(entries.map((item) => [item.header!.ref, item.body])).toEqual([
-      [PROGRAM_REC, { email: 'org-gpt@example.com' }],
-      [A, { email: 'tessa@example.com' }],
-      [B, { email: 'team@example.com' }],
-      [D, { email: 'team@example.com' }],
-    ]);
-    // the address is only inside the ciphertext: the hub sees kind, ref and author
-    expect(JSON.stringify(hub.posted)).not.toContain('example.com');
-    expect(findAddress(t.store.getState(), A, t.org)).toBe('tessa@example.com');
-    expect(findAddress(t.store.getState(), C, t.org)).toBeNull();
-    // the next pass finds nothing missing but the two that never open
-    expect(orgAddressesMissing(t.store.getState(), t.org, [A, B, C, D, GONE, PROGRAM_REC])).toEqual([C, GONE]);
-    const reads = t.client.calls.length;
-    expect(await syncOrgAddresses(t.context, t.org)).toBe(0);
-    expect(t.client.of('POST /v1/events')).toHaveLength(1);
-    expect(t.client.calls.length).toBeGreaterThan(reads);
+    expect(reads).toEqual([]);
+    // C does not open with the organization's key and GONE has no record: nothing written for them
+    expect(hub.puts.map((put) => put.id).sort()).toEqual([A, B, D, PROGRAM_REC].sort());
+    const opened = await Promise.all(
+      hub.puts.map(async (put) => [
+        put.id,
+        await openAddress(member, { orgId: t.org, epoch, recordId: put.id }, put.addresses[0]!.sealed),
+      ]),
+    );
+    expect(Object.fromEntries(opened)).toEqual({
+      [A]: 'tessa@example.com',
+      [B]: 'team@example.com',
+      [D]: 'team@example.com',
+      [PROGRAM_REC]: 'org-gpt@example.com',
+    });
+  });
+
+  it("rewrites an organization's address that opens to another one than its record, none due", async () => {
+    const { t, answer } = await orgWorld();
+    const stale = await sealedAddress(t.store, t.org, A, 'old@example.com');
+    const same = await sealedAddress(t.store, t.org, B, 'team@example.com');
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
+      ...answer,
+      addresses: [
+        { id: A, kind: 'claude_subscription', sealed: [stale.sealed], due: [] },
+        { id: B, kind: 'claude_subscription', sealed: [same.sealed], due: [] },
+      ],
+    }));
+    const hub = addressesHub(t);
+    hub.take(A);
+    hub.take(B);
+    const { epoch, key: member } = memberKey(t.store, t.org);
+    const found = await loadOrgSubscriptions(t.context, t.org);
+    expect(await syncOrgAddresses(t.context, found, () => true)).toBe(1);
+    // A's record names another address than the stored one; B's names the stored one
+    expect(hub.puts.map((put) => put.id)).toEqual([A]);
+    const put = hub.puts[0]!;
+    expect(await openAddress(member, { orgId: t.org, epoch, recordId: A }, put.addresses[0]!.sealed)).toBe(
+      'tessa@example.com',
+    );
+  });
+
+  it.each(PROGRAM_CASES)("writes no address of the organization's program record when %s", async (_, change) => {
+    const { t, key, answer } = await orgWorld();
+    const program = await sealed(t, {
+      id: PROGRAM_REC,
+      owner: change.owner ?? t.org,
+      kind: change.kind ?? 'openai_subscription',
+      epoch: change.epoch ?? 1,
+      body: 'body' in change ? change.body : { token: jwt({ [PROFILE_CLAIM]: { email: 'org-gpt@example.com' } }) },
+      ...(change.outsider === true && { author: await actor('program-outsider') }),
+      key,
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
+      ...answer,
+      program_records: [{ kind: 'openai_subscription', record: program }],
+      addresses: [{ id: PROGRAM_REC, kind: 'openai_subscription', sealed: [], due: [t.org] }],
+    }));
+    const hub = addressesHub(t);
+    hub.take(PROGRAM_REC);
+    // the member key is held: only the record decides that nothing is written
+    memberKey(t.store, t.org);
+    const found = await loadOrgSubscriptions(t.context, t.org);
+    expect(await syncOrgAddresses(t.context, found, () => true)).toBe(0);
+    expect(hub.puts).toEqual([]);
+  });
+
+  it("leaves out an organization's program record without an ID, and an item that is no record", async () => {
+    const { t, key, answer } = await orgWorld();
+    const program = await sealed(t, {
+      id: PROGRAM_REC,
+      owner: t.org,
+      kind: 'openai_subscription',
+      body: { token: jwt({ [PROFILE_CLAIM]: { email: 'org-gpt@example.com' } }) },
+      key,
+    });
+    const header = { ...(program.header as Record<string, unknown>) };
+    delete header.id;
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
+      ...answer,
+      program_records: [
+        { kind: 'openai_subscription', record: { ...program, header } },
+        { kind: 'openai_subscription', record: null },
+        'no record',
+      ],
+      addresses: [{ id: PROGRAM_REC, kind: 'openai_subscription', sealed: [], due: [t.org] }],
+    }));
+    const hub = addressesHub(t);
+    hub.take(PROGRAM_REC);
+    memberKey(t.store, t.org);
+    const found = await loadOrgSubscriptions(t.context, t.org);
+    expect(found.addresses.sealed.program.size).toBe(0);
+    expect(await syncOrgAddresses(t.context, found, () => true)).toBe(0);
+    expect(hub.puts).toEqual([]);
   });
 
   it('writes nothing for a plain member, who cannot open the records', async () => {
-    const { t, hub: subs, answer } = await orgWorld({ member: true });
-    withSealed(t, subs, answer);
-    eventsHub(t);
-    expect(await syncOrgAddresses(t.context, t.org)).toBe(0);
-    expect(orgAddressesMissing(t.store.getState(), t.org, [A])).toEqual([]);
-    expect(t.client.of('POST /v1/events')).toHaveLength(0);
-  });
-
-  it("takes an organization's address only from an admin, the newest first", async () => {
-    const { t } = await orgWorld();
-    const bob = await actor('addr-bob');
-    await t.world.admitUser(t.me, bob, 'member');
-    const { setLog } = await import('../../../src/core/store/slices/orgs');
-    setLog(t.store, t.org, t.world.log!);
-    put(t.store, t.org, [
-      entry(t.org, 1, A, t.me.id, { email: 'first@example.com' }),
-      entry(t.org, 2, A, t.me.id, { email: 'second@example.com' }),
-      // a member who is no admin cannot rename it; a body out of its contract is no address
-      entry(t.org, 3, A, bob.id, { email: 'not-trusted@example.com' }),
-      entry(t.org, 4, A, t.me.id, { email: 'second@example.com', name: 'x' }),
-      entry(t.org, 5, A, t.me.id, { email: 'no address' }),
-    ]);
-    const state = t.store.getState();
-    expect(addressIn(state, t.org, A, { kind: 'admins', org: t.org })).toBe('second@example.com');
-    expect(findAddress(state, A, t.org)).toBe('second@example.com');
-    // a person's share: only its owner - the admin's word is the NEWER one and still does not count
-    put(t.store, t.org, [
-      entry(t.org, 6, PERSON_REC, bob.id, { email: 'bobs@example.com' }),
-      entry(t.org, 7, PERSON_REC, t.me.id, { email: 'by-admin@example.com' }),
-    ]);
-    expect(findAddress(t.store.getState(), PERSON_REC, bob.id)).toBe('bobs@example.com');
-    expect(findAddress(t.store.getState(), PERSON_REC, 'someone-else')).toBeNull();
-    // no event of an organization the reader is no member of: a member of another organization reads nothing of it
-    expect(findAddress(t.store.getState(), A, OTHER_ORG)).toBeNull();
-    put(t.store, OTHER_ORG, [entry(OTHER_ORG, 1, A, t.me.id, { email: 'elsewhere@example.com' })]);
-    expect(findAddress(t.store.getState(), PERSON_REC, null)).toBeNull();
-  });
-
-  it("never takes an organization's address from the scope of another organization", async () => {
-    const { t } = await orgWorld();
-    // the reader opens t.org only: an event filed under OTHER_ORG names nothing of t.org's subscription, also when its
-    // author is t.org's admin, and an organization's subscription is looked up in its own scope only
-    put(t.store, OTHER_ORG, [entry(OTHER_ORG, 1, A, t.me.id, { email: 'elsewhere@example.com' })]);
-    expect(findAddress(t.store.getState(), A, t.org)).toBeNull();
-    expect(addressIn(t.store.getState(), OTHER_ORG, A, { kind: 'admins', org: t.org })).toBeNull();
-    put(t.store, t.org, [entry(t.org, 1, A, t.me.id, { email: 'here@example.com' })]);
-    expect(findAddress(t.store.getState(), A, t.org)).toBe('here@example.com');
-  });
-
-  it("takes a person's address from the owner's agent, never from another's agent", async () => {
-    const { t } = await orgWorld();
-    const owner = 'owner-user';
-    const own = 'owner-agent';
-    const foreign = 'foreign-agent';
-    const log = {
-      principals: new Map([
-        [own, { kind: AGENT, parent: owner }],
-        [foreign, { kind: AGENT, parent: 'someone-else' }],
-      ]),
-      acting: (principal: string) => (principal === own ? owner : principal === foreign ? 'someone-else' : principal),
-      isAdmin: (principal: string) => principal === t.me.id,
-    } as unknown as OrgState;
-    expect(trustedAuthor(own, { kind: 'person', id: owner }, log, null)).toBe(true);
-    expect(trustedAuthor(foreign, { kind: 'person', id: owner }, log, null)).toBe(false);
-    expect(trustedAuthor(owner, { kind: 'person', id: owner }, log, null)).toBe(true);
-    // the owner's agent is no admin of the organization: it never names an organization's subscription
-    expect(trustedAuthor(own, { kind: 'admins', org: t.org }, log, null)).toBe(false);
-  });
-
-  it('keeps the trusted address through a flood of newer events of other authors', async () => {
-    const { t } = await orgWorld();
-    const bob = await actor('addr-flood');
-    await t.world.admitUser(t.me, bob, 'member');
-    const { setLog } = await import('../../../src/core/store/slices/orgs');
-    setLog(t.store, t.org, t.world.log!);
-    // the admin's address, then 2000 newer ones of a member who may not write it (an older hub took them): ignored
-    const flood = Array.from({ length: 2000 }, (_, index) =>
-      entry(t.org, index + 2, A, bob.id, { email: `flood-${index}@example.com` }),
-    );
-    put(t.store, t.org, [entry(t.org, 1, A, t.me.id, { email: 'admin-set@example.com' }), ...flood]);
-    expect(findAddress(t.store.getState(), A, t.org)).toBe('admin-set@example.com');
-  });
-
-  it('tells an organization from a person by the organizations the reader knows', async () => {
-    const { t } = await orgWorld();
-    const known = knownOrgs(t.store.getState());
-    expect(known).toContain(t.org);
-    // an organization the reader knows (also one it cannot open) is an organization, never a person (D9)
-    expect(writerOf(t.org, known)).toEqual({ kind: 'admins', org: t.org });
-    expect(writerOf('0190f000-0000-7000-8000-0000000000b9', known)).toEqual({
-      kind: 'person',
-      id: '0190f000-0000-7000-8000-0000000000b9',
-    });
-  });
-
-  it('keeps a failed read failed: the organization is named, not taken as read', async () => {
-    const { t } = await orgWorld();
-    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
-      throw new HubError('unavailable', 503);
-    });
-    expect(await loadAddresses(t.context, [t.org])).toEqual([t.org]);
-    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, next_before: null, head: 0 }));
-    expect(await loadAddresses(t.context, [t.org])).toEqual([]);
-  });
-
-  it("takes a pool's address only from a holder of the platform role operator", async () => {
-    const { t } = await orgWorld();
-    const log = t.world.log!.state;
-    const operator = { hasRole: (user: string, role: string) => user === t.me.id && role === 'operator' };
-    const platform = operator as unknown as PlatformState;
-    expect(writerOf(null, [t.org])).toEqual({ kind: 'operators' });
-    expect(writerOf(t.org, [t.org])).toEqual({ kind: 'admins', org: t.org });
-    expect(writerOf('person', [t.org])).toEqual({ kind: 'person', id: 'person' });
-    expect(trustedAuthor(t.me.id, { kind: 'operators' }, log, platform)).toBe(true);
-    expect(trustedAuthor(t.me.id, { kind: 'operators' }, log, null)).toBe(false);
-    expect(trustedAuthor('nobody', { kind: 'operators' }, log, platform)).toBe(false);
-    expect(trustedAuthor(t.me.id, { kind: 'admins', org: t.org }, null, platform)).toBe(false);
-  });
-
-  it('is written by the owner wherever a row of the record is visible to members, only when it changed', async () => {
-    const { t } = await orgWorld();
-    const records = [
-      { key: A, email: 'mine@example.com', use: { pool: false, orgs: [t.org, OTHER_ORG] } },
-      { key: B, email: 'pooled@example.com', use: { pool: true, orgs: [] } },
-      // the own sessions' record serves the owner's sessions in every organization: visible in each one it opens
-      { key: C, email: 'own@example.com', use: 'own' as const },
-      // one without an address, and one only to look at (no use: only the owner sees it), are written nowhere
-      { key: D, email: null, use: { pool: false, orgs: [t.org] } },
-      { key: GONE, email: 'unknown@example.com', use: null },
-      { key: PERSON_REC, email: 'look@example.com', use: { pool: false, orgs: [] } },
-    ];
-    // OTHER_ORG is no organization the owner opens
-    expect(addressWrites(t.store.getState(), records, [t.org])).toEqual([
-      { org: t.org, ref: A, email: 'mine@example.com' },
-      { org: t.org, ref: B, email: 'pooled@example.com' },
-      { org: t.org, ref: C, email: 'own@example.com' },
-    ]);
-    expect(addressWrites(t.store.getState(), records, [])).toEqual([
-      { org: t.org, ref: A, email: 'mine@example.com' },
-      { org: t.org, ref: C, email: 'own@example.com' },
-    ]);
-    const hub = eventsHub(t);
-    expect(await writeAddresses(t.context, t.org, addressWrites(t.store.getState(), records, [t.org]))).toBe(3);
-    await hub.read();
-    expect(addressWrites(t.store.getState(), records, [t.org])).toEqual([]);
-    // a new address of the record is written again
-    const changed = [{ ...records[0]!, email: 'renamed@example.com' }];
-    expect(addressWrites(t.store.getState(), changed, [])).toEqual([
-      { org: t.org, ref: A, email: 'renamed@example.com' },
-    ]);
-  });
-
-  it("writes after a load of the page: the owner's shared records always, the admin's organization once a sign-in", async () => {
-    const { t, hub: subs, answer } = await orgWorld();
-    withSealed(t, subs, answer);
-    const hub = eventsHub(t);
-    // the address read finds no event yet (the hub answers an empty page)
-    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    const own = {
-      key: PERSON_REC,
-      provider: 'claude',
-      source: 'record' as const,
-      primary: false,
-      name: 'Mine',
-      note: null,
-      email: 'mine@example.com',
-      status: 'logged_in' as const,
-      code: null,
-      use: { pool: false, orgs: [t.org] },
-      state: null,
-      reading: null,
-      changedAt: null,
-      need: null,
-      mailbox: false,
-    };
-    await syncAddresses(t.context, [own]);
-    // one request for the own record, one for the organization's three records that open
-    expect(t.client.of('POST /v1/events')).toHaveLength(2);
-    expect(hub.posted).toHaveLength(4);
-    await syncAddresses(t.context, [own]);
-    // the admin part ran this sign-in already; the own record is written only once it changed - the reader has not
-    // read the writes into the store in this test, so the own one is written again, never the organization's
-    expect(t.client.of('POST /v1/events')).toHaveLength(3);
-  });
-
-  it('sends at most fifty events a request and refuses an address out of form', async () => {
-    const { t } = await orgWorld();
-    eventsHub(t);
-    const many = Array.from({ length: 101 }, (_, index) => ({
-      org: t.org,
-      ref: `0190f000-0000-7000-8000-${String(index).padStart(12, '0')}`,
-      email: `n${index}@example.com`,
+    const { t, answer } = await orgWorld({ member: true });
+    t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
+      ...answer,
+      addresses: [{ id: A, kind: 'claude_subscription', sealed: [], due: [t.org] }],
     }));
-    expect(await writeAddresses(t.context, t.org, many)).toBe(101);
-    expect(t.client.of('POST /v1/events').map((call) => (call.body as { events: unknown[] }).events.length)).toEqual([
-      50, 50, 1,
-    ]);
-    await expect(writeAddresses(t.context, t.org, [{ org: t.org, ref: A, email: 'bad' }])).rejects.toThrow();
+    const hub = addressesHub(t);
+    hub.take(A);
+    const found = await loadOrgSubscriptions(t.context, t.org);
+    expect(await syncOrgAddresses(t.context, found, () => true)).toBe(0);
+    expect(hub.puts).toEqual([]);
   });
 });

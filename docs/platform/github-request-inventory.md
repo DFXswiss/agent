@@ -777,6 +777,7 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Amended on 2026-12-22 (S3a, #2110): the operator page `GET /v1/platform/github-mirror` is S1's (#2090); whichever of the two pull requests merges second adds the mirror's figures there (`agent_hub.ghmirror.figures.Figures.as_dict`), until then they are in the textfile.
   Amended on 2026-12-23 (#2110): #2090 merged first, so #2110 adds them: the route answers them as `mirror` while `github_mirror` is on, and leaves the key out while it is off (03-api.md section 4.17).
   Amended on 2026-12-23 (#2110, after Review 1): no figure counts rows that grow with the data; the route and the textfile read running totals (`hub.gh_total`, at most 303 rows) that the statements writing `gh_count`, `gh_compare` and the reasons move in the same statement, and `agent-hub ghmirror totals` checks them against the rows.
+  Amended on 2026-12-23 (#2256, S4): the bound is `totals.ROWS_MAX`, 321 rows since S4 adds three tables of ties and three kinds of reasons.
 - Amended on 2026-12-23: with decision O-2 (section 10), the owner mapping of S3b gives every member of the mapped platform organization the facts of every repository whose deliveries the hub stores (section 4.5).
   It changes no order of this package: nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it (the line of #2110 above), and no reader moves before seven clean days of comparison (ADR section 3.7).
 
@@ -788,6 +789,25 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Measurement after the release: differences per day by cause, and the answers to V1, V4 and V5 of [webhook-facts.md](github-request-inventory/webhook-facts.md) from the stored deliveries.
 - Removes: nothing.
 - Switch: `github_mirror_checks_model`.
+- Built on 2026-12-23 by #2256 (`agent_hub.ghmirror.checks`, `.checkstore`, `.ci`, hub migration `20261223164829_github_mirror_checks`): `gh_check_run`, `gh_status` and `gh_workflow_run`, filled by S3a's projector while `github_mirror` and `github_mirror_checks_model` are on.
+- Amended on 2026-12-23 (#2256): only the fields the hub's readers read today are kept; `gh_check_suite`, `gh_workflow_job` and a table of the derived state are not built, since no reader of the hub reads them.
+- Amended on 2026-12-23 (#2256): a consumer reads a head's checks through `agent_hub.ghmirror.ci.head_checks`, which derives the pull reader's own rollup and answers `unknown` while the data is missing or not current; `unknown` never counts as green (E-93).
+- Amended on 2026-12-23 (#2256): a status is written once, keyed by its ID, and a copy of a status already held is nothing whenever it arrived; a workflow run keeps one row per attempt, keyed by its ID and attempt, so the check suite of every attempt finds its workflow file, and a consumer reads each run at its newest attempt.
+- Amended on 2026-12-23 (#2256): "the latest check run of a name" is the pull reader's rule (`agent_hub.pulls.derive.counted_results`): a newer run supersedes an older one of the same name in the same workflow or where either run's workflow is unknown (empty), the workflow being the file of the run's check suite in `gh_workflow_run`.
+- Amended on 2026-12-23 (#2256): a GitHub Actions run whose workflow run the mirror does not hold makes its commit `unknown`, and a failed delivery of S4's events makes only the commit its payload names `unknown`: its open reason until a newer fact closes it, its closed record for good where its object ID cannot be read.
+- Amended on 2026-12-23 (#2256): not covered is a failed delivery whose body is no JSON object or whose payload names no readable commit or repository ID; it makes no head `unknown`, and the first consumer that gates on `head_checks` lists this gap in KONZEPT part D (E-93 point 9).
+- Amended on 2026-12-23 (#2256): deliveries stored while the switch was off are projected by a rebuild of the mirror with the switch on (`agent-hub ghmirror rebuild`); until then `head_checks` answers `unknown` with the reason `not_projected`, and a rebuild with the switch off leaves S4's tables as they are.
+- Amended on 2026-12-23 (#2256): a replay from the first stored delivery counts as projected only when the rebuild's clearing emptied S4's tables, that is ran to its end with the switch on (`gh_position.checks_cleared`); such a replay also records a delivery whose object ID cannot be read with the commit it names, once.
+- Amended on 2026-12-23 (#2318): S4's comparison is not built, by the owner's decision of 2026-12-23 to drop the comparison phase of S4.
+  The lines "Compared" and "Measurement after the release" above are therefore not built for S4.
+  There is no comparison with `hub.core_check`, none of the rollup with the anchor's query, and none of the merge facts' check lists with `filter=latest` and `filter=all`.
+  There is no comparison of a status's sender with its creator.
+  There are no differences per day by cause, no clean days of comparison (ADR section 3.7) and no answers to V1, V4 and V5 of [webhook-facts.md](github-request-inventory/webhook-facts.md).
+  What gates the use of S4's answers, now that the comparison of ADR section 3.7 is not built for S4, is not decided here; it is left to the plan's amendment (task #2596) or to the owner.
+- Amended on 2026-12-23 (#2318): `head_checks` reads the projector's position before and after a commit's rows and answers `unknown` with the reason `moved` when the position changed visibly between the two reads.
+  Under READ COMMITTED each statement reads a snapshot of its own, so a step of the projector committed between the reads is seen by the last read.
+  A caller already in a REPEATABLE READ transaction reads one snapshot, so its answer is of one state, without detecting a later commit.
+  This change must be on develop before any reader uses `head_checks`.
 
 ### S5: refs, commits, installations
 
@@ -901,6 +921,7 @@ What the packages add before anything is removed:
 - The Agent API routes of the mirror read by key or by a partial index over open rows, and each is measured with 50 repositories and 50 000 pull requests before it is used.
   Amended on 2026-12-23 (S3a, #2110): no route and no figure counts rows that grow with the data.
   The mirror's figures on `GET /v1/platform/github-mirror` are read from running totals (`hub.gh_total`, at most 303 rows, all read) that the statements writing `gh_count`, `gh_compare` and the reasons move in the same statement, and its position by key.
+  Since S4 (#2256) the bound is `totals.ROWS_MAX`, 321 rows.
   The route is measured with 1 000 000 compared rows, 300 000 reasons and a year of counts.
 - A text is never parsed out of a stored body inside a route that also answers facts; the text route of section 4.4 is bounded by bytes per page and measured by itself.
 - A wait holds no request and no connection: it is a row, and the notice of the finished operation ends it.

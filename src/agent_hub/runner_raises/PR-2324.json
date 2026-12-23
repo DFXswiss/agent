@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner starts a child on the model its request named instead of the model the hub decided, so every Review 2 fallback fails with model_access_unavailable"}

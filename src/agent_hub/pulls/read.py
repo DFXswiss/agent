@@ -14,7 +14,8 @@ formats what it read: the hub answers from no copy in memory, and the client com
   (`Filter`), at most `PULLS_MAX` per page, newest repository row and number first; `next` names the last one for the
   next page (`after`).
 - `pull`: one pull request of a listed repository, addressed by its `owner/name` and number, with the checks of its
-  head and its A38 review comments.
+  head and its A38 review comments; while the switches `pull_decision_read` and `e93_agent_db_authority` are both on
+  also its stored decision (`hub.core_pull_decision`, ADR-1869 part 1), joined by its key into the same statement.
 - `changes`: the change feed of `hub.core_pull_change` of the organization, oldest first by time and ID, at most
   `CHANGES_MAX` per page, after a time (`since`) or after a change (`after`, its exact time and ID).
 
@@ -114,7 +115,7 @@ SUMMARY: LiteralString = (
 ADR-1516 (`coordinated` false) is no row of it, nor of the list, one pull request or the feed below (each reads
 `r.coordinated`); only `agent_hub.pulls.overview.counts` counts its pull requests."""
 
-PULL: LiteralString = (
+PULL_SELECT: LiteralString = (
     "SELECT "
     + PULL_COLUMNS
     + ", (SELECT coalesce(jsonb_agg(jsonb_build_object('kind', c.kind, 'name', c.name, 'workflow', c.workflow,"
@@ -125,13 +126,38 @@ PULL: LiteralString = (
     " (SELECT coalesce(jsonb_agg(jsonb_build_object('comment_id', v.comment_id, 'run', v.run, 'head_sha', v.head_sha,"
     " 'result', v.result, 'defects', v.defects, 'author', v.author, 'at', v.at, 'read_at', v.read_at)"
     " ORDER BY v.at, v.comment_id), '[]'::jsonb)"
-    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number), "
+    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number AND v.comment_id IS NOT NULL), "
     + IGNORED
-    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
-    + TASK_JOIN
-    + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name = %(name)s"
+)
+"""`reviews` holds the review comments only (rows with a comment ID): a row with a review record as its source
+(`hub.core_review.record_id`, pull request records) is no comment and is served as a record (`head_records`)."""
+PULL_FROM: LiteralString = " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+PULL_WHERE: LiteralString = (
+    TASK_JOIN + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name = %(name)s"
     " AND p.number = %(number)s"
 )
+PULL: LiteralString = PULL_SELECT + PULL_FROM + PULL_WHERE
+
+DECISION_COLUMNS: LiteralString = (
+    "d.repo_id IS NOT NULL, d.head_sha, d.assessed_sha, d.verdict, d.blockers, d.rule_version, d.assessed_at,"
+    " d.facts_built_at, d.source_changed_at"
+)
+"""The stored decision of `p` (`hub.core_pull_decision`, ADR-1869 part 1), in the order `_decision` reads them; the
+first says whether a row exists."""
+PULL_DECISION: LiteralString = (
+    PULL_SELECT
+    + ", "
+    + DECISION_COLUMNS
+    + PULL_FROM
+    + " LEFT JOIN hub.core_pull_decision d ON d.repo_id = p.repo_id AND d.number = p.number"
+    + PULL_WHERE
+)
+"""`PULL` with the stored decision while the switches `pull_decision_read` and `e93_agent_db_authority` are both on:
+the one row of the pull request's key `(repo_id, number)`, a probe of the primary key of `hub.core_pull_decision`
+joined into the same statement (no second statement); with either off, the route runs `PULL` unchanged."""
+DECISION_COVERS = "pull_request_rules"
+"""What a stored decision covers (`covers`): the pull request's own rules and the hub-wide gates (ADR-1869 section 3),
+never the conditions of one merge request; a stored `merge` is no promise that a request would be merged."""
 
 CHANGE_IGNORED: LiteralString = (
     "EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = c.repo_id AND p.number = c.number AND " + IGNORED + ")"
@@ -374,10 +400,38 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, An
     return {"pulls": items, "more": more, "next": items[-1]["id"] if more else None}
 
 
-def pull(connection: Any, org: UUID, user: UUID, full_name: str, number: int) -> dict[str, Any]:
+def _decision(row: Sequence[Any], head_sha: str) -> dict[str, Any] | None:
+    """The stored decision of `DECISION_COLUMNS` as the route answers it, null without a row. `on_head` says only
+    that the stored head is the head the same answer names, so a decision of an older head is never shown as one of
+    this head; it says nothing about how fresh the decision is: `evaluation.decide` assesses at most 100 open pull
+    requests per pass of 60 s, so a complete cycle can take several passes, and `assessed_at` gives the time of the
+    assessment."""
+    found, decided_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, built_at, changed_at = row
+    if not found:
+        return None
+    return {
+        "head_sha": decided_sha,
+        "assessed_sha": assessed_sha,
+        "verdict": verdict,
+        "blockers": list(blockers),
+        "rule_version": rule_version,
+        "assessed_at": _time(assessed_at),
+        "facts_built_at": _time(built_at),
+        "source_changed_at": _time(changed_at),
+        "on_head": decided_sha == head_sha,
+        "covers": DECISION_COVERS,
+    }
+
+
+def pull(
+    connection: Any, org: UUID, user: UUID, full_name: str, number: int, *, decision: bool = False
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (module docstring); `not_found` for an unknown one. It answers
-    also a pull request `user` ignores, and says so (`ignored`)."""
-    row = connection.execute(PULL, {"org": org, "user": user, "name": full_name, "number": number}).fetchone()
+    also a pull request `user` ignores, and says so (`ignored`). With `decision` (the switches `pull_decision_read` and
+    `e93_agent_db_authority` both on) the same one statement also reads the stored decision by its key and the answer
+    carries it (`decision`)."""
+    query = PULL_DECISION if decision else PULL
+    row = connection.execute(query, {"org": org, "user": user, "name": full_name, "number": number}).fetchone()
     if row is None:
         raise HubError("not_found")
     item = _pull(row, _ci_counts([row])[0])
@@ -392,6 +446,8 @@ def pull(connection: Any, org: UUID, user: UUID, full_name: str, number: int) ->
     item["reviews"] = [
         {**review, **{name: _json_time(review[name]) for name in ("at", "read_at")}} for review in row[PULL_WIDTH + 1]
     ]
+    if decision:
+        item["decision"] = _decision(row[PULL_WIDTH + 3 :], item["head_sha"])
     return item
 
 

@@ -59,6 +59,7 @@ ALL = frozenset(
         "coordinator_check_triage",
         "coordinator_light_on_push",
         "open_pull_guard",
+        "pull_page_link",
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
@@ -75,8 +76,10 @@ ALL = frozenset(
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
+        "admin_private_accesses",
         "pulls_one_page",
         "e93_agent_db_authority",
+        "pull_decision_read",
         "pulls_age_filter",
         "github_delivery_ledger",
         "placement_free_figure",
@@ -95,6 +98,10 @@ ALL = frozenset(
         "task_todos",
         "finding_classes",
         "records_decide",
+        "work_through",
+        "github_mirror_checks_model",
+        "ci_start_action",
+        "guest_hub_link",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -171,6 +178,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "coordinator_check_triage",
         "coordinator_light_on_push",
         "open_pull_guard",
+        "pull_page_link",
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
@@ -187,8 +195,10 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "org_subscriptions",
         "fleet_device_hardware",
         "head_read_installation",
+        "admin_private_accesses",
         "pulls_one_page",
         "e93_agent_db_authority",
+        "pull_decision_read",
         "pulls_age_filter",
         "github_delivery_ledger",
         "placement_free_figure",
@@ -207,10 +217,18 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "task_todos",
         "finding_classes",
         "records_decide",
+        "work_through",
+        "github_mirror_checks_model",
+        "ci_start_action",
+        "guest_hub_link",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.HUB_PULL_FACTS == "hub_pull_facts"
     assert features.HUB_PULL_FACTS not in features.KIND_FEATURES.values()
+    assert features.WORK_THROUGH == "work_through"
+    assert features.WORK_THROUGH not in features.KIND_FEATURES.values()
+    assert features.GUEST_HUB_LINK == "guest_hub_link"
+    assert features.GUEST_HUB_LINK not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
     assert features.PR_OUTCOMES_COMPARE not in features.KIND_FEATURES.values()
     assert features.ROUNDS_FROM_HUB == "rounds_from_hub"
@@ -243,6 +261,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.OPEN_PULL_GUARD not in features.KIND_FEATURES.values()
     assert features.PULL_SUPERVISION == "pull_supervision"
     assert features.PULL_SUPERVISION not in features.KIND_FEATURES.values()
+    assert features.PULL_PAGE_LINK == "pull_page_link"
+    assert features.PULL_PAGE_LINK not in features.KIND_FEATURES.values()
     assert features.TESTS_IN_RUN_VM == "tests_in_run_vm"
     assert features.TESTS_IN_RUN_VM not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ONE_CORE == "work_vm_one_core"
@@ -263,6 +283,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.MERGE_CRITERIA_HUB not in features.KIND_FEATURES.values()
     assert features.E93_AGENT_DB_AUTHORITY == "e93_agent_db_authority"
     assert features.E93_AGENT_DB_AUTHORITY not in features.KIND_FEATURES.values()
+    assert features.PULL_DECISION_READ == "pull_decision_read"
+    assert features.PULL_DECISION_READ not in features.KIND_FEATURES.values()
     assert features.GITHUB_DELIVERY_LEDGER == "github_delivery_ledger"
     assert features.GITHUB_DELIVERY_LEDGER not in features.KIND_FEATURES.values()
     assert features.GITHUB_HOOK_KINDS == "github_hook_kinds"
@@ -283,6 +305,14 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.VM_LAUNCHER not in features.KIND_FEATURES.values()
     assert features.PLACED_TEST_RUNS == "placed_test_runs"
     assert features.PLACED_TEST_RUNS not in features.KIND_FEATURES.values()
+
+
+def test_the_admin_private_accesses_feature_names_no_sealed_event_kind() -> None:
+    """ADR-1907: an admin's private organization uses the accesses of the organizations its owner is an admin of
+    behind a switch of its own; it names no sealed event kind and no route."""
+    assert features.ADMIN_PRIVATE_ACCESSES == "admin_private_accesses"
+    assert features.ADMIN_PRIVATE_ACCESSES in features.FEATURES
+    assert features.ADMIN_PRIVATE_ACCESSES not in features.KIND_FEATURES.values()
 
 
 def test_the_fleet_hardware_is_a_feature_without_a_kind() -> None:
@@ -315,6 +345,14 @@ def test_the_github_mirror_feature_names_no_sealed_event_kind() -> None:
     assert features.GITHUB_MIRROR == "github_mirror"
     assert features.GITHUB_MIRROR in features.FEATURES
     assert features.GITHUB_MIRROR not in features.KIND_FEATURES.values()
+
+
+def test_the_checks_model_of_the_mirror_is_a_feature_of_its_own() -> None:
+    """ADR-2032 package S4: the mirror's check runs, statuses and workflow runs are a feature of their own beside
+    `github_mirror`; it names no sealed event kind and no route."""
+    assert features.GITHUB_MIRROR_CHECKS_MODEL == "github_mirror_checks_model"
+    assert features.GITHUB_MIRROR_CHECKS_MODEL in features.FEATURES
+    assert features.GITHUB_MIRROR_CHECKS_MODEL not in features.KIND_FEATURES.values()
 
 
 def test_the_pull_record_features_name_no_sealed_event_kind() -> None:
@@ -396,24 +434,26 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: ai_value, auto_fix_conflicts, ci_check_anywhere, coordinator_base_merge,"
-            " coordinator_check_triage, coordinator_default, coordinator_light_on_push, coordinator_review1_scope,"
-            " coordinator_review_carry, cost_monitoring,"
+            "features misses keys: admin_private_accesses, ai_value, auto_fix_conflicts, ci_check_anywhere,"
+            " ci_start_action, coordinator_base_merge, coordinator_check_triage, coordinator_default,"
+            " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
-            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror, github_write_echo,"
-            " head_read_installation, hub_pr_live,"
+            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror,"
+            " github_mirror_checks_model, github_write_echo,"
+            " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
-            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare, pull_records,"
+            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
+            " pull_decision_read, pull_page_link, pull_records,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
             " start_device_capacity, start_net_free, step_confirmation, task_glance, task_handling, task_todos,"
             " tests_in_run_vm,"
-            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_vm_anywhere,"
-            " work_vm_one_core,"
+            " urgency_quota_pause, vm_classes, vm_launcher, warm_vm_pool, work_management, work_through,"
+            " work_vm_anywhere, work_vm_one_core,"
             " work_vm_one_core_all, workspace_usage",
         ),
         (changed(("features", "warm_vm_pool"), drop=True), "features misses keys: warm_vm_pool"),
@@ -572,6 +612,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "coordinator_check_triage",
                 "coordinator_light_on_push",
                 "open_pull_guard",
+                "pull_page_link",
                 "pull_supervision",
                 "tests_in_run_vm",
                 "work_vm_one_core",
@@ -588,8 +629,10 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "org_subscriptions",
                 "fleet_device_hardware",
                 "head_read_installation",
+                "admin_private_accesses",
                 "pulls_one_page",
                 "e93_agent_db_authority",
+                "pull_decision_read",
                 "pulls_age_filter",
                 "github_delivery_ledger",
                 "placement_free_figure",
@@ -608,6 +651,10 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_todos",
                 "finding_classes",
                 "records_decide",
+                "work_through",
+                "github_mirror_checks_model",
+                "ci_start_action",
+                "guest_hub_link",
             }
         ),
     )

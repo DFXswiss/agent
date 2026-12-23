@@ -233,19 +233,6 @@
       }
     },
     {
-      "kind": "subscription.address",
-      "scope": "org",
-      "authors": [
-        "user"
-      ],
-      "right": "org_member",
-      "header": {
-        "wg": "empty",
-        "task": "empty",
-        "ref": "set"
-      }
-    },
-    {
       "kind": "milestone.profile",
       "scope": "org",
       "authors": [
@@ -505,6 +492,20 @@
     },
     {
       "kind": "task.worklog",
+      "scope": "wg",
+      "authors": [
+        "user"
+      ],
+      "right": "wg_write",
+      "header": {
+        "wg": "scope_id",
+        "task": "set",
+        "session": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "task.todo",
       "scope": "wg",
       "authors": [
         "user"
