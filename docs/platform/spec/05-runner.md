@@ -5842,8 +5842,11 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   catalog of every access kind `model_not_allowed` (check H4b, ADR-1882 amendments of 2026-12-21 and 2026-12-22,
   rule E-76); the runner sends it with the registration (`child_model`, only
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
-  starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
-  it (`access_refused` `model_not_served`) and never replaces the model.
+  starts the child on the model the answer names (`child_model`) as a required model: its own check refuses an
+  ordered access whose catalog does not serve it (`access_refused` `model_not_served`) and never replaces the model.
+  The answer's model wins over the request's: the hub may decide another one in its place (the base's model of
+  Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order serves that one; only
+  an answer that names no model (an older hub, a forgotten answer) leaves the requested model to count.
   A child that names no model runs the model
   of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
   a required model (ADR-641 §2), else the model of the binding it takes over from its
@@ -5858,9 +5861,12 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   pre-check for a parent on platform access).
   The operation itself succeeds once the start ran; a child whose start
   failed is `failed` with that reason.
-  A resumed child keeps its requested model as a required model (HOT-31); one
-  without a requested model takes the model of its entry (the task's as a required model, or the model of its
-  binding).
+  A resumed child that requested a model keeps the model its start took as a required model (HOT-31): the start
+  keeps it with the child's first instruction (`subagents.instructions.requested_model`), so a resume, a stalled start
+  set up again and a new order of its gateway never go back to a requested model the hub replaced; a child placed
+  here for a parent on another device takes the required model its entry lists, the hub's decision, over its
+  request's (`remote.decided_model`). One without a requested model takes the model of its entry (the task's as a
+  required model, or the model of its binding).
   Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
   operation ID: the child's first instruction); harness adds "You are a subagent session of session <parent> for task
   <task>; answer each instruction of your main agent with your last message of that turn; you keep running and

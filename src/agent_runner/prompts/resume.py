@@ -28,7 +28,8 @@
    came in time. A session that was `suspended` goes back to `suspended` with that answer, so every caller that
    resumes suspended sessions tries it again. The model is the entry's (the task's model as a required model when the
    entry marks it, ADR-641 section 2 - so a resume runs a changed task model with `--model`), for a session the hub
-   does not list its recorded model; a child that asked for a model at its start keeps it as a required model
+   does not list its recorded model; a child that asked for a model at its start keeps the model its start took - the
+   one the hub decided for it, also in place of the requested one (`child_model`) - as a required model
    (`Desired.model_required`); the transcript it keeps never moves to an access outside the permitted provider
    families once its task has read production logs (ADR-775 section 3 as amended on 2026-12-23): the hub orders none,
    and the runner's check refuses an order of DFX access for such a task (`model.ordered`, `logs_read`);
@@ -181,10 +182,14 @@ def requested(desired: Desired, model: str) -> Desired:
 
 
 async def child_model(env: SessionEnv, desired: Desired) -> Desired:
-    """A child that asked for a model at its start keeps it as a required model (the hub's entry names the task's
-    model, for a child whose parent runs on another device its parent's model, or the owner's default, never the
-    child's own; HOT-31, ADR-641 section 2) - at its resume and when a stalled start is set up again
-    (`startguard.reconcile`). One that asked for none keeps what `desired_of` found: the task's model as a required
+    """A child that asked for a model at its start keeps the model its start took as a required model - at its
+    resume, when a stalled start is set up again (`startguard.reconcile`) and when its gateway takes a new order
+    (`model.gateways`). That is the model the hub decided for it, kept with its first instruction
+    (`instructions.requested_model`): the request's own, or the one the hub put in its place (the base's model of
+    Review 2, ADR-1882 amendment of 2026-12-23), never the request's when the hub decided another; for a child started
+    before the start kept it, its request's `model_id` (an older hub's entry named the task's model, its parent's or the
+    owner's default, never the child's own; HOT-31, ADR-641 section 2). One that asked for none keeps what `desired_of`
+    found: the task's model as a required
     model (ADR-641 section 2), else its parent's model for a child whose parent runs on another device (ADR-631 section
     7), or the owner's default - and the binding the hub lists, for such a child its parent's (ADR-791 section 2;
     `requested` drops it for a child with a model of its own)."""
