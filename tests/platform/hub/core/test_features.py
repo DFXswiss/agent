@@ -308,7 +308,7 @@ def test_the_github_mirror_feature_names_no_sealed_event_kind() -> None:
 
 
 def test_the_checks_model_of_the_mirror_is_a_feature_of_its_own() -> None:
-    """ADR-2032 package S4: the mirror's checks, statuses, workflow runs and jobs are a feature of their own beside
+    """ADR-2032 package S4: the mirror's check runs, statuses and workflow runs are a feature of their own beside
     `github_mirror`; it names no sealed event kind and no route."""
     assert features.GITHUB_MIRROR_CHECKS_MODEL == "github_mirror_checks_model"
     assert features.GITHUB_MIRROR_CHECKS_MODEL in features.FEATURES

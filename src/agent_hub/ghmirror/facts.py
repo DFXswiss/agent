@@ -292,7 +292,7 @@ class Facts:
     skipped: str | None = None
     """The name a skipped delivery is counted by: the event, or `<event>.<action>` for an action not projected."""
     checks: CheckFacts | None = None
-    """The fact of a check, a status, a workflow run or a job (ADR-2032 S4, `agent_hub.ghmirror.checks`)."""
+    """The fact of a check run, a status or a workflow run (ADR-2032 S4, `agent_hub.ghmirror.checks`)."""
 
 
 def repository(payload: Mapping[str, Any], *, deleted: bool = False) -> RepoFact | None:

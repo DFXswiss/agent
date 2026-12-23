@@ -26,6 +26,7 @@ import pytest
 
 from agent_hub.ghmirror import checkstore, ci, projector, rebuild
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
+from tests.platform.hub.ghmirror.support import retotal
 from tests.platform.hub.ghmirror.test_timing import RAW, REPOS, SEEDED, SLOWEST, _each_call, _seed, _uses
 from tests.platform.hub.quiet import quiet
 
@@ -101,6 +102,7 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
         " closed_seq, head_sha) VALUES (gen_random_uuid(), 'delivery', NULL, 1, 'field_missing', 3, %s, %s, 3, %s)",
         (NOW, NOW, MATCH_SHA),
     )
+    retotal(owner)  # the reasons seeded directly: their running totals as OPEN would have moved them
     owner.execute("ANALYZE " + ", ".join(S4_TABLES))
 
 
@@ -226,3 +228,15 @@ def _clear(writer: psycopg.Connection[Any]) -> None:
         _uses(writer, statement, (start, rebuild.BATCH), f"{table}_pkey")
         with writer.transaction(force_rollback=True):
             _each_call(f"rebuild.CLEAR[{table}]", functools.partial(_fetch, writer, statement, (start, rebuild.BATCH)))
+    # a batch of the workflow runs deletes exactly its limit of rows, also when it ends amid a run's attempts, and the
+    # next batch from that run's ID on takes the attempts left
+    flows, first = rebuild.CLEAR["gh_workflow_run"], 10_000_001
+    _uses(writer, flows, (first, rebuild.BATCH), "gh_workflow_run_pkey", "Tid Scan")
+    with writer.transaction(force_rollback=True):
+        runs = rebuild.BATCH // WORST_ATTEMPTS  # the runs of the worst commit hold two attempts each
+        assert writer.execute(flows, (first, rebuild.BATCH)).fetchone() == (rebuild.BATCH, first + runs - 1)
+    with writer.transaction(force_rollback=True):
+        assert writer.execute(flows, (first, 3)).fetchone() == (3, first + 1)
+        assert writer.execute(flows, (first + 1, 3)).fetchone() == (3, first + 2)
+        left = "SELECT attempt FROM hub.gh_workflow_run WHERE id = %s ORDER BY attempt"
+        assert writer.execute(left, (first + 2,)).fetchall() == []

@@ -22,7 +22,10 @@ before it completed, a status's its state and none while `pending`. The state is
 - `switch_off`: the switches `github_mirror` and `github_mirror_checks_model` are not both on (`enabled`, `enabled_in`);
 - `not_projected`: S4's events were not projected over the whole stored range - the projector took a delivery with the
   switch off since its last replay from the first stored delivery (`gh_position.checks_since` is not 0); a rebuild of
-  the mirror with the switch on (`agent-hub ghmirror rebuild`) covers the range again;
+  the mirror with the switch on (`agent-hub ghmirror rebuild`) covers the range again. A projector that has taken no
+  step yet (position 0 with `checks_cleared`, `checks_since` still NULL) has nothing outside the range, so it counts as
+  projected (`POSITION`); a rebuild's start sets `checks_cleared` false, so its position 0 counts so only after a
+  clearing with the switch on emptied S4's tables;
 - `rebuilding`: a rebuild of the mirror is requested, clears or replays (`agent_hub.ghmirror.rebuild`);
 - `projector_behind`: a stored delivery waits for the projector longer than `LAG_SECONDS`;
 - `not_held`: no check run and no status of that commit was delivered;
@@ -66,7 +69,8 @@ _OPEN = (
     " AND s.closed_at IS NULL)"
 )
 POSITION = (
-    "SELECT p.replay_until IS NOT NULL OR p.clearing OR p.rebuild_requested_at IS NOT NULL, p.checks_since,"
+    "SELECT p.replay_until IS NOT NULL OR p.clearing OR p.rebuild_requested_at IS NOT NULL,"
+    " COALESCE(p.checks_since, CASE WHEN p.seq = 0 AND p.checks_cleared THEN 0 END),"
     " (SELECT r.received_at FROM hub.github_delivery_raw r WHERE r.seq > p.seq ORDER BY r.seq LIMIT 1)"
     " FROM hub.gh_position p WHERE p.name = 'projector'"
 )

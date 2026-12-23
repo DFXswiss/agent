@@ -569,7 +569,8 @@ def test_a_rebuild_with_the_switch_off_leaves_s4_s_tables_as_they_are(
     cleared = {step.name for step in steps if step.outcome == "rebuild"}
     assert not cleared & {"gh_check_run", "gh_status", "gh_workflow_run"}
     assert mirror(writer) == before
-    assert head(writer, enabled=False).reasons == ("switch_off",)
+    # the rebuild's start ended the range and its replay ran with the switch off
+    assert head(writer, enabled=False).reasons == ("switch_off", "not_projected")
 
 
 def test_a_nameless_delivery_stored_with_the_switch_off_keeps_its_commit_unknown_after_a_rebuild_with_it_on(
