@@ -253,6 +253,7 @@ Checked on 2026-12-22 against GitHub's page "Webhook events and payloads" (78 ev
 - Only an organization or repository webhook gets `package`, `projects_v2`, `projects_v2_item`, `projects_v2_status_update`, `repository_import` and `repository_vulnerability_alert`; the page also names an organization permission "Projects" for the three `projects_v2` events, which no App receives.
 - `marketplace_purchase` and `sponsorship` belong to a Marketplace listing and a sponsored account, which the platform has neither of.
 - Each permission above at read level, and Checks at write, which the App already holds (ADR-1759), is what plan section 7 of [github-request-inventory.md](../github-request-inventory.md) names; the organization permission "Webhooks" is part of open decision O-3 below and not of these steps.
+- Amended on 2026-12-23: the owner decided O-3 yes, so the permissions are decided: the organization permissions of the table at read and "Webhooks" at write are part of step 3 (step 6).
 
 **The owner's steps, each with its check.**
 Take them in this order: an owner whose deliveries so far come only through the App keeps a live `owner` hook through the change, so the devices keep reading it as hooked (the feed names the owners of `owner` hooks only).
@@ -275,8 +276,8 @@ Take them in this order: an owner whose deliveries so far come only through the 
    The refusal counter has no key per installation (`hub.github_delivery_count` counts per day, outcome and reason), so it cannot tell one installation's refusals.
 5. In every organization that installed the App, accept the new permissions (Settings → GitHub Apps → the App → review the request); only after step 4, because the hub stores the acceptance only for a bound installation.
    Check (read-only, the hub's owner connection), within a day of the acceptance, by stored columns only: `SELECT seq, received_at FROM hub.github_delivery_raw WHERE event = 'installation' AND action = 'new_permissions_accepted' AND owner = '<login of the installation's account>' AND received_at > now() - interval '1 day'` names the acceptance.
-6. Open decision O-3 of the plan (the organization permission "Webhooks", and who sends a redelivery): the owner's to decide; nothing of the platform presumes it.
-   If decided yes, it is part of step 3, and its check is the comparison of the organization webhook's deliveries of package S1.
+6. Decision O-3 of the plan (the organization permissions, "Webhooks" at write among them, and who sends a redelivery): decided yes by the owner on 2026-12-23; the hub's own executor sends the redelivery.
+   It is part of step 3 and is accepted in step 5; the organization's owner makes these settings at GitHub, and they are verified afterwards: its check is the comparison of the organization webhook's deliveries of package S1 (S1c, behind its switch).
 7. Open decision O-5 of the plan (the webhook of the reader App of ADR-1137): the owner's to decide; nothing of the platform presumes it.
    If decided yes, deactivate that webhook in the reader App's settings once steps 1 to 5 are done; check: no delivery of that hook's target arrives for an hour (the `X-GitHub-Hook-Installation-Target-ID` header of the stored deliveries).
 
@@ -286,6 +287,7 @@ While the switch `github_delivery_ledger` of `src/agent_hub/features.json` is on
 It asks GitHub for nothing: a missing delivery stays an open gap until a person redelivers it from GitHub's "Recent Deliveries" (GitHub does not deliver a failed delivery again by itself), else it closes `expired` after GitHub's three days; the redelivery by the hub is package S1c.
 Its activation beyond the development hub follows S1c: without the redelivery every failed delivery keeps its hook unhealthy until a person redelivers it or three days pass.
 It needs no setting of its own: it lists with the App's JWT, which needs no permission; the owners' webhooks stay unlisted until the owner decides O-3 of `github-request-inventory.md`.
+Amended on 2026-12-23: the owner decided O-3 yes; the owners' webhooks stay unlisted until S1c lists them behind its switch, once the permission "Webhooks" is set at GitHub and verified.
 `GET /v1/platform/github-mirror` (platform admins) shows each hook with `healthy`, its `reasons`, how far its list was compared (`compared_through`), its open gaps and the newest of them.
 A hook's first walk, after the switch is turned on, starts at the hub's newest stored delivery less 10 minutes: deliveries GitHub lists from before that are not compared, also by later walks; if an incident before the switch lost deliveries, they come back through the reader's reconciliation (§2.1), not through the ledger.
 The job yields to the App's other uses: below 1 000 remaining points of the App's JWT limit it sends nothing (`error.code` `throttled`), and for "DFX Agent" also while the provider's rate guard admits no request (a low window of the provider's own answers); a rate limit answer to its own request holds only the job, and without GitHub's rate headers it reads one page a pass (`budget_unknown`).
