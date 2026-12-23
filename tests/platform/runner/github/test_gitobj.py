@@ -106,11 +106,33 @@ def test_flatten_reads_a_recursive_tree_listing() -> None:
         {"path": "/abs", "mode": "100644", "type": "blob", "sha": HELLO},
         {"path": "a/../b", "mode": "100644", "type": "blob", "sha": HELLO},
         {"path": 5, "mode": "100644", "type": "blob", "sha": HELLO},
+        {"path": "a", "mode": "100600", "sha": HELLO},  # an unknown mode and no type (review 2 of #2342)
+        {"path": "a", "mode": "100600", "type": None, "sha": HELLO},  # an unknown mode and a null type
+        {"path": "a", "mode": "777777", "type": "tree", "sha": HELLO},  # an unknown mode with a type
+        {"path": "a", "type": "blob", "sha": HELLO},  # no mode
+        {"path": "a", "mode": "100644", "sha": HELLO},  # a known mode without its type
+        {"path": "a", "mode": "100644", "type": None, "sha": HELLO},  # a known mode with a null type
+        {"path": "a", "mode": "40000", "sha": HELLO},  # a tree mode without its type
+        {"path": "a", "mode": "040000", "type": "blob", "sha": HELLO},  # a tree mode with the type of a file
+        {"path": "a", "mode": "120000", "type": "tree", "sha": HELLO},  # a link mode with the type of a tree
+        {"path": "a", "mode": "100644", "type": 5, "sha": HELLO},  # a type that is no string
+        {"path": "a", "mode": 100644, "type": "blob", "sha": HELLO},  # a mode that is no string
+        {"path": "a", "mode": "100644", "type": "blob"},  # no ID
+        {"path": "a", "mode": "100644", "type": "blob", "sha": None},  # a null ID
     ],
 )
 def test_flatten_refuses_entries_outside_the_git_format(item: object) -> None:
     with pytest.raises(ValueError, match="tree"):
         gitobj.flatten([item])
+
+
+def test_flatten_takes_both_listed_tree_modes() -> None:
+    """GitHub lists a subtree as `040000`, git writes `40000`: both with the type `tree`, neither as a leaf."""
+    listing = [
+        {"path": "a", "mode": gitobj.LISTED_TREE_MODE, "type": "tree", "sha": HELLO},
+        {"path": "b", "mode": gitobj.TREE_MODE, "type": "tree", "sha": HELLO},
+    ]
+    assert gitobj.flatten(listing) == {}
 
 
 def test_flatten_refuses_duplicate_paths() -> None:
@@ -157,6 +179,17 @@ def test_listing_root_is_the_tree_the_listed_entries_make() -> None:
 def test_listing_root_refuses_a_listing_that_makes_no_consistent_tree(listing: list[object], reason: str) -> None:
     with pytest.raises(ValueError, match=reason):
         gitobj.listing_root(listing, gitobj.SHA1)
+
+
+@pytest.mark.parametrize("typed", [{}, {"type": None}])
+def test_listing_root_refuses_a_subtree_without_its_type_whose_entries_are_left_out(typed: dict[str, None]) -> None:
+    """Review 2 of #2342: the nonempty subtree `a` in git's mode `40000` without the type `tree` and without its entries
+    names the root of `FILES` as a leaf would; it is refused, never taken as a complete listing of that root."""
+    kept = [item for item in LISTING if item["path"] != "a" and not item["path"].startswith("a/")]
+    root = [(mode, path, sha) for path, (mode, sha) in FILES.items() if "/" not in path]
+    assert gitobj.tree_sha([*root, ("40000", "a", A_TREE), (gitobj.TREE_MODE, "a-b", AB_TREE)]) == ROOT_TREE
+    with pytest.raises(ValueError, match="tree entry type"):
+        gitobj.listing_root([*kept, {"path": "a", "mode": "40000", "sha": A_TREE, **typed}], gitobj.SHA1)
 
 
 # -- SHA-256 repositories (`git init --object-format=sha256`; the values are git's for the same content) -----------

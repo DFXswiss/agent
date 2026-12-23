@@ -536,7 +536,7 @@ Counts that depend on data are per page or per item, as the code says.
   - Executor: R-094, R-103 once per commit, R-104 as needed, [R-086] and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
     - R-103 lists the tip, the merge base and each replayed commit, each once.
     - For an App, R-089 and [R-096] recover an earlier attempt first, and R-097 skips a commit that recovery found written.
-    - [R-086] writes a merged content that is no inline text, and every inline content after a refused or different inline tree, which a second R-087 follows.
+    - [R-086] writes a merged content that is no inline text, and, after a refused or different inline tree, each distinct inline content not already posted, which a second R-087 follows.
   - Fact reads: R-089 (tips).
     - For an App, R-089 also reads the branch for the recovery, and [R-096] is the recovery's read.
   - Content reads: R-094, R-103, R-104, all cached.

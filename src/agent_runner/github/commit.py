@@ -355,17 +355,17 @@ async def _parent_files(
     is the repository's object format (the branch head's); a commit, tree or entry ID of another format is an invalid
     answer (`upstream_error`). The tree the answer names must be the one its entries make, every subtree as listed
     (`gitobj.listing_root`, in the `bulkio` pool): a commit without a changed file keeps that tree, so another one is an
-    invalid answer as well."""
+    invalid answer as well, and so is a listing without a boolean `truncated` (`merge_base.listed_entries`)."""
     if fmt is None:
         fmt = gitobj.object_format(parent)
     elif gitobj.object_format(parent) != fmt:
         raise ops.invalid()
     tree, listing = await merge_base.commit_tree(github, repo, parent, fmt)
-    if listing.get("truncated") is True:
+    items = merge_base.listed_entries(listing)
+    if items is None:
         raise CheckFailed("size_exceeded", message="The parent tree is too large to compare.")
-    items = listing.get("tree")
     try:
-        files = gitobj.flatten(items if isinstance(items, list) else [None], fmt)
+        files = gitobj.flatten(items, fmt)
         root = await bulkio.run(gitobj.listing_root, items, fmt)
     except ValueError:
         raise ops.invalid() from None

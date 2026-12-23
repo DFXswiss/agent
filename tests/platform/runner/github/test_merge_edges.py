@@ -65,6 +65,11 @@ def mock(**answers: Any) -> Callable[[httpx.Request], httpx.Response]:
     return handle
 
 
+def listed(entry: dict[str, str]) -> dict[str, Any]:
+    """A complete listing of `TREE` with one entry."""
+    return {"sha": TREE, "truncated": False, "tree": [entry]}
+
+
 @pytest.mark.parametrize(
     ("answers", "code"),
     [
@@ -78,14 +83,15 @@ def mock(**answers: Any) -> Callable[[httpx.Request], httpx.Response]:
         ({"compare": (404, {})}, "merge_unsupported"),
         ({"compare": (500, {})}, "upstream_error"),
         ({"tree": (200, {"sha": TREE, "truncated": True, "tree": []})}, "size_exceeded"),
-        (
-            {"tree": (200, {"sha": TREE, "tree": [{"path": "../x", "mode": F, "type": "blob", "sha": HEAD}]})},
-            "upstream_error",
-        ),
-        ({"tree": (200, {"sha": TREE, "tree": None})}, "upstream_error"),
-        ({"tree": (200, {"sha": HEAD, "tree": []})}, "upstream_error"),  # the commit's own ID names no tree
-        ({"tree": (200, {"sha": "d" * 64, "tree": []})}, "upstream_error"),  # a tree of another object format
-        ({"tree": (200, {"tree": []})}, "upstream_error"),  # no tree named
+        ({"tree": (200, listed({"path": "../x", "mode": F, "type": "blob", "sha": HEAD}))}, "upstream_error"),
+        ({"tree": (200, listed({"path": "x", "mode": "100600", "sha": HEAD}))}, "upstream_error"),  # no mode, no type
+        ({"tree": (200, listed({"path": "x", "mode": F, "sha": HEAD}))}, "upstream_error"),  # a mode without its type
+        ({"tree": (200, {"sha": TREE, "truncated": False, "tree": None})}, "upstream_error"),
+        ({"tree": (200, {"sha": TREE, "tree": []})}, "upstream_error"),  # no `truncated`: never taken as complete
+        ({"tree": (200, {"sha": TREE, "truncated": None, "tree": []})}, "upstream_error"),  # a null `truncated`
+        ({"tree": (200, {"sha": HEAD, "truncated": False, "tree": []})}, "upstream_error"),  # the commit's own ID
+        ({"tree": (200, {"sha": "d" * 64, "truncated": False, "tree": []})}, "upstream_error"),  # another format
+        ({"tree": (200, {"truncated": False, "tree": []})}, "upstream_error"),  # no tree named
     ],
 )
 def test_precheck_answers(store_dsn: str, tmp_path: Path, answers: dict[str, Any], code: str) -> None:
@@ -169,7 +175,7 @@ def test_a_remembered_commit_that_github_cannot_place(
         if "/compare/" + commit in request.url.path:
             return httpx.Response(compare[0], json=compare[1])
         if request.url.path.endswith(f"/git/trees/{HEAD}"):
-            return httpx.Response(200, json={"sha": TREE, "tree": []})
+            return httpx.Response(200, json={"sha": TREE, "truncated": False, "tree": []})
         return mock()(request)
 
     async def body(r: R10) -> None:

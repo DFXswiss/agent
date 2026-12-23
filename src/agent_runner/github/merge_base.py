@@ -308,6 +308,18 @@ async def commit_tree(github: GitHubClient, repo: str, commit: str, fmt: str) ->
     return tree, listing
 
 
+def listed_entries(listing: Mapping[str, Any]) -> list[Any] | None:
+    """The entries of a recursive listing (member `tree`), None when GitHub cut it (`truncated` true). GitHub names
+    `truncated` in every listing: one whose `truncated` is no boolean or whose `tree` is no list is an invalid answer
+    (`upstream_error`), never taken as a complete listing."""
+    truncated, items = listing.get("truncated"), listing.get("tree")
+    if truncated is True:
+        return None
+    if truncated is not False or not isinstance(items, list):
+        raise ops.invalid()
+    return items
+
+
 async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | None = None) -> Files:
     """The leaf entries of a commit's tree (`size_exceeded` when GitHub truncates the listing). `fmt` is the
     repository's object format, taken from the operation's anchor (the pull request's or branch's head); a commit, tree
@@ -317,11 +329,11 @@ async def tree_files(github: GitHubClient, repo: str, commit: str, fmt: str | No
     elif gitobj.object_format(commit) != fmt:
         raise ops.invalid()
     _tree, listing = await commit_tree(github, repo, commit, fmt)
-    if listing.get("truncated") is True:
+    items = listed_entries(listing)
+    if items is None:
         raise OperationFailed("size_exceeded", message=TREE_TOO_LARGE)
-    items = listing.get("tree")
     try:
-        return gitobj.flatten(items if isinstance(items, list) else [None], fmt)
+        return gitobj.flatten(items, fmt)
     except ValueError:
         raise ops.invalid() from None
 
