@@ -120,6 +120,7 @@ def test_only_the_canonical_form_of_a_record_id_is_taken(desk: Any) -> None:
     studio = Studio(desk)
     scene = studio.scene
     ours = _record(studio, studio.org, "org")
+
     # (the event header's own check takes a `ref` that is a UUID only in its canonical form and answers every other
     # spelling `header_invalid` first; the address check refuses it once more, `forbidden`, as
     # `tests/platform/hub/events/test_address_writer.py` shows without the header's check)
@@ -143,7 +144,8 @@ def test_the_bound_holds_within_one_request(desk: Any) -> None:
     # one more than the bound in one request: refused, nothing stored
     _refused(scene.post(scene.admin, *[_event(studio, scene.admin, ours) for _ in range(ADDRESSES_PER_REF + 1)]))
     # exactly the bound in one request, then no further one
-    assert scene.post(scene.admin, *[_event(studio, scene.admin, ours) for _ in range(ADDRESSES_PER_REF)]).status_code == 200
+    bound = [_event(studio, scene.admin, ours) for _ in range(ADDRESSES_PER_REF)]
+    assert scene.post(scene.admin, *bound).status_code == 200
     _refused(scene.post(scene.admin, _event(studio, scene.admin, ours)))
     read = scene.reader.browser.get(f"/v1/scopes/{studio.org}/events?{READ}").json()["events"]
     assert len(read) == ADDRESSES_PER_REF
