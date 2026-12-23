@@ -379,6 +379,10 @@
           "type": "boolean",
           "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every covered link - a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted - and keeps it beside the booked outcome with the kind of their difference and the day's count of each new kind; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "hub_pull_facts": {
+          "type": "boolean",
+          "description": "ADR-2032, pull request B: the query operation of GET /v1/device/core-pulls/{owner}/{name}/{number} answers the facts of that operation's write, so the text rule and the first read of a session's github.update_pull_request, where no decision rests on it, take the pull request from the hub instead of GitHub; off, the query is refused like any unknown one and every device reads GitHub as before; absent from a hub older than the feature, which a client reads as off"
+        },
         "central_images": {
           "type": "boolean",
           "description": "ML-05 of docs/platform/runner-host-inventory.md (ADR-2020 D-2020-8, contracts/changes/ML-05.md): the images of the VMs are built once by the hub's order in a build VM on an eligible runner device, kept by a central executor and fetched by every device by their address and SHA-256 (GET /v1/device/images, POST /v1/device/image-builds/{id}/report, POST /v1/platform/image-builds, GET /v1/platform/images); off, none of these routes exists and every device builds its images as before; absent from a hub older than the feature, which a client reads as off"

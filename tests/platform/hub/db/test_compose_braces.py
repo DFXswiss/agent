@@ -78,6 +78,8 @@ OTHER_BRACES = {
     "20261222201947_github_mirror": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
     # the same check widened for the routes of placed work VMs (ML-18), keeping the launcher's routes
     "20261222222426_work_placement": "'/v1/device/launcher/orders/{id}/result'",
+    # the closed form of the class of a failed step of the kept task counts and the counters' route in a comment (#2196)
+    "20261223094944_task_counts_kept": "'^[A-Za-z][A-Za-z0-9_]{0,63}$'",
     # the closed forms of an image's commit and digest and the routes of the images in the check of the waiting audit
     # rows (ADR-2020 D-2020-8, ML-05)
     "20261223114500_vm_images": "'/v1/device/image-builds/{id}/report'",

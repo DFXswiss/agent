@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reads past the hub's review2_fallback of a merged link, so it reports a Review 2 of the base's model as one of another model for a task whose Review 2 fell back"}

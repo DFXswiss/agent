@@ -361,6 +361,11 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+HUB_PULL_FACTS = "hub_pull_facts"
+"""The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
+request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
+which answers the facts of that operation's write. Off, the query is no parameter of the route and every device reads
+GitHub as before. No route of its own and nothing recorded behind it."""
 CENTRAL_IMAGES = "central_images"
 """The images of the VMs are built once by the hub's order and fetched by their digest (ADR-2020 D-2020-8, package ML-05
 of docs/platform/runner-host-inventory.md, contracts/changes/ML-05.md, `agent_hub.images`): an operator orders the
@@ -431,6 +436,7 @@ FEATURES = (
     GITHUB_WRITE_ECHO,
     GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
+    HUB_PULL_FACTS,
     CENTRAL_IMAGES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
