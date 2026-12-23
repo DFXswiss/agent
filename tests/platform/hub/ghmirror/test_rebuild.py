@@ -182,6 +182,24 @@ def test_a_replay_closes_no_reason_of_a_later_delivery_that_fails_again(writer: 
     assert writer.execute(open_reasons).fetchall() == [("field_missing", late)]
 
 
+def test_a_replay_closes_no_reason_of_a_delivery_whose_fact_loses_a_tie(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payloads = [gh.pull_request(double(), pull(labels=[name]), "labeled", 2000) for name in ("a", "b")]
+    larger, smaller = sorted(
+        payloads, key=lambda payload: facts.fact_digest(facts.read("pull_request", payload).pull), reverse=True
+    )
+    deliver(writer, [Sent("pull_request", larger)], NOW)
+    losing = stored(writer, Sent("pull_request", smaller), NOW)
+    _failing_for(monkeypatch, {losing})
+    assert [step.outcome for step in project_all(writer, NOW)] == ["failed"]
+    monkeypatch.undo()
+    open_reasons = "SELECT cause, seq FROM hub.gh_sync_reason WHERE closed_at IS NULL"
+    assert writer.execute(open_reasons).fetchall() == [("failed", losing)]
+    rebuilt(writer)  # the replay reads the losing fact now and keeps the larger digest: nothing written, none closed
+    assert writer.execute(open_reasons).fetchall() == [("failed", losing)]
+
+
 @pytest.mark.parametrize("cause", ["failed", "field_missing"])
 def test_a_replay_records_no_reason_again_that_a_newer_fact_closed(
     writer: Connection, monkeypatch: pytest.MonkeyPatch, cause: str
