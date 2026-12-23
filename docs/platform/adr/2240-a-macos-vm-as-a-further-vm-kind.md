@@ -70,9 +70,9 @@ Meaning for this concept:
    The provisioning profile and the certificates are public signing material: the signed app carries its profile as `embedded.mobileprovision`, which holds the certificates of the developers who may sign under it (`DeveloperCertificates`; Apple, TN3125, read 2026-12-23).
    This delivery puts a private key into a VM on a runner device, which [E-78](../KONZEPT.md#e-78) point 5 forbids and [ADR-538](538-a-runner-is-only-hardware.md) section 4c excludes for a build VM the hub orders.
    It is built only after the owner's change of E-78 point 5 in [KONZEPT](../KONZEPT.md#e-78) (E-78 point 8) and the amendment of ADR-538 section 4c, never as an exception of an ADR text, the same standard D-2240-1 applies to E-96; that change, and the alternative of signing at the central executor that needs none, are D-2240-2.
-5. **A failed device repeats the build; no build number is uploaded twice.**
+5. **A failed device repeats the build; a build number is uploaded again only after Apple reported its earlier upload as Failed.**
    The build number is fixed per order before the first attempt; a device failure leads to the same build on another device ([E-78](../KONZEPT.md#e-78) point 6, [E-92](../KONZEPT.md#e-92) point 4).
-   An order never stays pending forever and never uploads the same build number twice; an outcome the hub cannot attribute to the order stops the order for a person.
+   An order never stays pending forever and never uploads the same build number twice, except after Apple reported the earlier upload as Failed; an outcome the hub cannot attribute to the order stops the order for a person.
    The rules this follows are Apple's (Q6): bundle ID, version and build string identify a build, a build upload is Processing, Failed or Complete, and a build number may be reused only after a failed upload.
    How the hub decides this is Q-open 7; its test cases are MV-05.
 6. **Only a release tag of an allowed repository reaches a release build.**
