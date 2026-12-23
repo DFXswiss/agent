@@ -12,11 +12,15 @@ repository of the double's selection.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub import github_echo
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.provider import (
@@ -686,6 +690,38 @@ def test_one_rate_limit_holds_every_operation_of_the_installation(made: DfxAppPr
     assert made.status()["quota"] == "throttled"
     github.clock[0] = reset + 1
     made.role("writer").client("merge", "DFXswiss/app", tenant=TENANT, authorization=_merge("DFXswiss/app"))
+
+
+# --- the echo of the hub's own writes (ADR-2032 S1b) --------------------------------------------------------------
+
+
+def test_the_echo_takes_a_write_once_the_provider_read_its_streamed_answer(
+    github: GitHub, key: rsa.RSAPrivateKey
+) -> None:
+    """The provider reads every answer as a stream (`_exchange`) and hands the body it read to the echo: a mutation is a
+    write once its answer is read, one GitHub refused with `errors` is none, and the verification's `GET /app` names
+    the App's bot as the actor of the exit `dfx_app`, so another account's Ready settles nothing. The double's answers
+    are wrapped in a stream nothing has read, as GitHub's arrive."""
+
+    def streamed(request: httpx.Request) -> httpx.Response:
+        answer = github.handler(request)
+        return httpx.Response(answer.status_code, headers=answer.headers, stream=httpx.ByteStream(answer.content))
+
+    made = provider(github, key, transport=httpx.MockTransport(streamed))
+    github_echo.ECHO.switch(True)
+    client = made.role("coordinator").client("pull.lifecycle", "DFXswiss/agent", tenant=TENANT)
+    client.graphql(READY, {"id": "PR_1"})
+    assert github_echo.ECHO.open_count() == 1
+    github.answers[("POST", "/graphql")] = (200, {"errors": [{"message": "not a draft"}]}, {})
+    with contextlib.suppress(DfxAppError):
+        client.graphql(DRAFT, {"id": "PR_1"})
+    assert github_echo.ECHO.open_count() == 1
+    later = datetime.now(UTC) + timedelta(seconds=1)
+    ready = (("ready", "", "node:PR_1"),)
+    github_echo.ECHO.arrived(1, later, github_echo.Arrival(None, later, ready, None, "a-person"))
+    assert github_echo.ECHO.open_count() == 1
+    github_echo.ECHO.arrived(2, later, github_echo.Arrival(None, later, ready, None, "dfx-agent[bot]"))
+    assert github_echo.ECHO.writes() == {("dfx_app", "ready", "echoed"): 1}
 
 
 # --- no secret anywhere -------------------------------------------------------------------------------------------
