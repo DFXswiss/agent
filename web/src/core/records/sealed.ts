@@ -24,6 +24,11 @@
 //   its text; of the creator's events the earliest counts, and when they carry different words the to-do has none.
 //   The operation ID is an authoritative reference: a session's to-do opens with the event found. A person's to-do
 //   names no event, so its text opens only after a complete walk.
+// - An event the reader could not open (`locked`: the key of its epoch is not held yet; `unverifiable`) may be a
+//   competing candidate whose body cannot be read. When its clear header matches the candidates - for a review record
+//   an `operation.params` of the record's session and task, for a person's to-do a `task.todo` of its task, ref and
+//   creator - the text is uncertain: it stays unopened and is not remembered as not found, because a locked event may
+//   open later. A session's to-do keeps its authoritative reference and opens with the event its operation names.
 //
 // Each read is one bounded walk back over newest-first pages (`TEXT_PAGES` pages of `PAGE_MAX` events at most). It is
 // complete when it reached the start of the query's events; only a complete walk tells that a text is unique or absent,
@@ -39,7 +44,8 @@ import { newHeader, sealEvent } from '../crypto/event';
 import { epochKey, WG } from '../log/state';
 import { eventsBefore, type EventsQuery, NEWEST, PAGE_MAX } from '../net/pages';
 import { isRecord } from '../registry';
-import type { EventEntry } from '../store/slices/events';
+import type { Fields } from '../crypto/fields';
+import { type EventEntry, kindOf } from '../store/slices/events';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
@@ -127,10 +133,10 @@ export async function sealTodo(
 type Seen = Map<number, EventEntry>;
 
 /**
- * The verified entries of `kinds` of the workgroup `wg`: those a walk took from its pages (`seen`, kept although the
- * store may have evicted them since) and those the store holds now.
+ * The entries of `kinds` of the workgroup `wg` in every reader state: those a walk took from its pages (`seen`, kept
+ * although the store may have evicted them since) and those the store holds now.
  */
-function verified(
+function held(
   state: StoreState,
   wg: string,
   kinds: readonly string[],
@@ -139,10 +145,14 @@ function verified(
   const all = new Map(seen);
   const scope = state.events[wg];
   if (scope !== undefined) for (const [seq, entry] of scope.entries) all.set(seq, entry);
-  return [...all.values()].filter(
-    (entry) => entry.status === 'verified' && kinds.includes(entry.header!.kind as string),
-  );
+  return [...all.values()].filter((entry) => kinds.includes(kindOf(entry) as string));
 }
+
+/** Whether the reader opened `entry`; any other entry is unopened (`locked`, `unverifiable`, `pending`). */
+const opened = (entry: EventEntry): boolean => entry.status === 'verified';
+
+/** The header fields of `entry` that are readable without opening it: the checked header, else the header received. */
+const clear = (entry: EventEntry): Fields => entry.header ?? (entry.event as { header?: Fields }).header ?? {};
 
 /**
  * Reads newest-first pages of `query` of the workgroup `wg` into the event reader until the start of the query's events
@@ -185,6 +195,10 @@ async function walk(
 const text = (value: unknown, max: number): string | null =>
   typeof value === 'string' && value.trim() !== '' ? value.slice(0, max) : null;
 
+/** Whether `header` is of the session and task of `record`, the clear part of a verdict's candidate filter. */
+const ofSession = (header: Fields, record: PullRecord): boolean =>
+  header.session === record.session_id && header.task === record.task_id;
+
 /**
  * The summary of the `review.verdict` that gave `record` of the pull request `repo` among `entries`, or null. The
  * record names no operation (the contract has no `operation_id` of the verdict it records), so a refused verdict of the
@@ -195,8 +209,7 @@ function summaryOf(entries: readonly EventEntry[], repo: string, record: PullRec
   let found: string | null = null;
   let candidates = 0;
   for (const entry of entries) {
-    const header = entry.header!;
-    if (header.session !== record.session_id || header.task !== record.task_id) continue;
+    if (!ofSession(entry.header!, record)) continue;
     const body = entry.body;
     if (!isRecord(body) || body.type !== REVIEW_VERDICT || !isRecord(body.params)) continue;
     const params = body.params;
@@ -258,9 +271,13 @@ export async function readRecordTexts(
     }
     if (!complete) continue;
     // the candidates the walk took, also those the store evicted since, and those the store holds
-    const entries = verified(context.store.getState(), wg, [OPERATION_PARAMS], seen);
+    const entries = held(context.store.getState(), wg, [OPERATION_PARAMS], seen);
+    const open = entries.filter(opened);
     for (const record of wanted) {
-      const summary = summaryOf(entries, repo, record);
+      // an unopened event of the record's session and task may be a competing verdict: uncertain, and not remembered
+      // as not found, since a locked event may open later (module comment)
+      if (entries.some((entry) => !opened(entry) && ofSession(clear(entry), record))) continue;
+      const summary = summaryOf(open, repo, record);
       // a later event only adds candidates: a record without one text after a complete walk never gets one
       if (summary === null) missing.add(record.id);
       else found.set(record.id, { summary });
@@ -314,7 +331,8 @@ const referenced = (todo: Todo): boolean => todo.origin !== 'person';
  * (the one that created it, `todoWords`); when an event of the same writer carries other words, which one created the
  * to-do is not certain and the to-do has no text. Unless `complete` (the walk reached the start of the task's events), a
  * to-do without an authoritative reference (`referenced`) has no text: an unread page may hold another event of its
- * writer.
+ * writer. A person's to-do whose clear candidate fields an unopened event of `entries` matches (`unopenedTodo`) has no
+ * text either: that event may carry other words of its creator.
  */
 function todoTexts(
   entries: readonly EventEntry[],
@@ -323,7 +341,13 @@ function todoTexts(
   complete: boolean,
 ): Map<string, string> {
   const earliest = new Map<string, { seq: number; text: string; other: boolean }>();
+  const uncertain = new Set<string>();
   for (const entry of entries) {
+    if (!opened(entry)) {
+      const id = unopenedTodo(clear(entry), task, todos);
+      if (id !== null) uncertain.add(id);
+      continue;
+    }
     const header = entry.header!;
     const todo = todos.get(header.ref as string);
     if (header.task !== task || todo === undefined) continue;
@@ -339,8 +363,25 @@ function todoTexts(
   }
   const found = new Map<string, string>();
   for (const [id, value] of earliest)
-    if (!value.other && (complete || referenced(todos.get(id)!))) found.set(id, value.text);
+    if (!value.other && !uncertain.has(id) && (complete || referenced(todos.get(id)!))) found.set(id, value.text);
   return found;
+}
+
+/**
+ * The person's to-do of `todos` whose clear candidate fields the clear `header` of an unopened event matches - a
+ * `task.todo` of the task `task` whose `ref` is the to-do and whose author is its creator - or null. A session's to-do
+ * is never one: the operation its ID names is its text (`referenced`).
+ */
+function unopenedTodo(header: Fields, task: string, todos: ReadonlyMap<string, Todo>): string | null {
+  const todo = todos.get(header.ref as string);
+  return todo !== undefined &&
+    todo.origin === 'person' &&
+    header.kind === TASK_TODO &&
+    header.task === task &&
+    todo.created_by !== null &&
+    header.author === todo.created_by
+    ? todo.id
+    : null;
 }
 
 /**
@@ -360,7 +401,7 @@ export async function readTodoTexts(
   const kinds = [TASK_TODO, OPERATION_PARAMS];
   // the events the walk took, also those the store evicted since (`walk`), and those the store holds
   const seen: Seen = new Map();
-  const of = (state: StoreState) => verified(state, wg, kinds, seen);
+  const of = (state: StoreState) => held(state, wg, kinds, seen);
   const enough = (state: StoreState) =>
     todos.every(referenced) && todoTexts(of(state), task, wanted, false).size === wanted.size;
   let complete = false;

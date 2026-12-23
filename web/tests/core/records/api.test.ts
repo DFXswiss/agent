@@ -129,6 +129,17 @@ function evicting(
   return () => reads;
 }
 
+/**
+ * `entry` as the reader holds an event it could not open: `locked` (the key of its epoch not held yet) with its checked
+ * header, or `unverifiable` with only the header received; neither has a body.
+ */
+function unopened(t: TaskWorld, entry: EventEntry, status: 'locked' | 'unverifiable'): void {
+  const locked = status === 'locked';
+  putEvents(t.store, t.wg, [
+    { ...entry, status, body: null, header: locked ? entry.header : null, code: locked ? null : 'signature_invalid' },
+  ]);
+}
+
 async function rejects(promise: Promise<unknown>): Promise<string> {
   try {
     await promise;
@@ -290,6 +301,28 @@ describe('readPull', () => {
     );
     const view = await readPull(t.context, t.org, REF, () => t.wg);
     expect(view.head.map((row) => row.text)).toEqual([null, { summary: 'Second run' }]);
+  });
+
+  it('opens no summary while a locked event of the session may be a competing verdict, and looks for it again', async () => {
+    const t = await taskWorld();
+    putVerdict(t, 'Accepted');
+    // a verdict whose epoch key is not held yet: its body cannot be read, its header names the session and task
+    unopened(t, putVerdict(t, 'Refused'), 'locked');
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
+    expect((await readPull(t.context, t.org, REF, () => t.wg)).head[0]!.text).toBeNull();
+    // not remembered as not found: the locked event may open later
+    await readPull(t.context, t.org, REF, () => t.wg);
+    expect(t.client.of(eventsRoute(t.wg))).toHaveLength(2);
+  });
+
+  it('opens the summary beside a locked event of another session', async () => {
+    const t = await taskWorld();
+    putVerdict(t, 'Accepted');
+    unopened(t, putVerdict(t, 'Another session', { session: OTHER_SESSION }), 'locked');
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET ${pullPath(t.org, REF)}`, () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
+    expect((await readPull(t.context, t.org, REF, () => t.wg)).head[0]!.text).toEqual({ summary: 'Accepted' });
   });
 
   it('reads the events of the reviewing session when the text is not in the store, and leaves it closed', async () => {
@@ -507,6 +540,32 @@ describe('the to-dos of a task', () => {
     );
     const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
     expect(page.rows.map((row) => row.text)).toEqual(['The creator wrote this', 'Its session wrote this', null]);
+  });
+
+  it("opens no person's to-do text while an unopened event of its creator may carry other words", async () => {
+    const t = await taskWorld();
+    putTodoText(t, TODO1, 'Creator words');
+    // an event of the same task, to-do and creator that did not verify: only the header received is readable
+    unopened(t, putTodoText(t, TODO1, 'Other words'), 'unverifiable');
+    // a session's to-do keeps its operation: a locked event of its session hides nothing
+    putTodoAddText(t, TODO2, 'Its operation says this');
+    unopened(t, putTodoAddText(t, TODO2, 'Hidden words'), 'locked');
+    // a locked event of another person under the same to-do is not of its creator: it hides nothing
+    putTodoText(t, TODO3, 'Third words');
+    unopened(t, putTodoText(t, TODO3, 'Not the creator', TASK, OTHER_PERSON), 'locked');
+    t.client.on(eventsRoute(t.wg), () => NO_EVENTS);
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () =>
+      todosAnswer(
+        [
+          todoRow(TODO1, 1),
+          todoRow(TODO2, 2, { origin: 'session', session_id: SESSION, created_by: null }),
+          todoRow(TODO3, 3),
+        ],
+        3,
+      ),
+    );
+    const page = await readTaskTodos(t.context, t.org, t.wg, TASK, null);
+    expect(page.rows.map((row) => row.text)).toEqual([null, 'Its operation says this', 'Third words']);
   });
 
   it('opens no text of a to-do whose creator wrote it twice with other words, and none without a creator', async () => {
