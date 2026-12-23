@@ -229,8 +229,8 @@ Pull request #2335 fixes the findings of the first and the second review of #231
 5. **The continuation is accepted only at its turn.**
    The runner's check under the delivery lock could pass and a newer turn be accepted before the registration reached the guest, so the continuation ran after that turn.
    A guest of the change `WORK-THROUGH-HANDOVER` counts the accepted prompts from the runner's count at the start (`accepted_turns`) and registers a continuation only while its count is the turn it answers (`turn`).
-   In the transaction of the acceptance it withdraws the continuation when the count moved, journaled `prompt_refused unregistered` with its own prompt ID.
-   The device reports `delivered` or `held` only from that acceptance (`agent_runner.notices.delivery.settled`).
+   The acceptance of every prompt withdraws, in its own transaction, each continuation whose turn is no longer the count, journaled `prompt_refused unregistered` with its own prompt ID; one whose count moved otherwise is withdrawn when it is submitted.
+   The device reports `delivered` or `held` only from that acceptance (`agent_runner.notices.delivery.settled`), and keeps the notice bound to the continuation in its store until the hub took the outcome (point 13).
    A continuation the guest refused for any reason (`prompt_refused`: `delivery_failed`, or `unregistered` when it withdrew it) is settled `held` as well: the runner marks its platform prompt refused (`runner.platform_prompt.refused_at`, runner migration `20261223213040_platform_prompt_refused`, Review 1 of #2335 finding 4).
    An older guest keeps the behaviour of #2310: its registration is the outcome.
    A session an older runner started on a guest of the change holds no count, so the guest refuses every continuation with its turn (`state_conflict`) and the runner reports it `held` until the session's next start: never a wrong continuation, only a missed one (the limit of a session started before the runner's upgrade).
@@ -238,7 +238,7 @@ Pull request #2335 fixes the findings of the first and the second review of #231
    A guest named the rule back and the runner took it, so a null or a list it never sent, or a repeated acknowledgement, could change the record.
    Every start is now an attempt of the runner's own with the rule it handed (`runner.session_question_attempt`, runner migration `20261223203015_session_question_attempt`); the guest acknowledges only which attempt it accepted, and an acknowledgement no outstanding attempt matches changes nothing and is logged (`runner.rules question_ack_unmatched`).
    The guarantee that a question the guest passed on is never refused holds for guests of `WORK-THROUGH-ACCEPTED` and `WORK-THROUGH-HANDOVER`; one exception is a guest with `WORK-THROUGH` alone after a changed retry, in both directions ("Question gate" decision 6).
-   The guarantee holds for a start the runner recorded an attempt for; after an acknowledgement that matches no outstanding attempt, for example for a start an older runner prepared, the previous record stays until the next start, so every question the guest passes on is refused until that start.
+   The guarantee holds for a start the runner recorded an attempt for; after an acknowledgement that matches no outstanding attempt, for example for a start an older runner prepared, the previous record stays until the next start: with a rule it refuses every question the guest passes on, without one (or without a record) the session is unchecked until then.
    The runner keeps that record on purpose: an acknowledgement it cannot match never loosens the check.
 7. **Plans and imperatives.**
    A plan request counts only where the plan ends after the word "plan", also with an inflected verb and without a question mark, and outside a request form an imperative that is not of class (2) or (4) opens work ("Early stop" decision 7, which states the limits in the same words as `agent_hub.earlystop.rule` and `contracts/changes/EARLY-STOP.md`).
@@ -256,6 +256,12 @@ Pull request #2335 fixes the findings of the first and the second review of #231
 12. **Review 1 of #2335 at 5706a02.**
     "only" opens a clause as "just" and "nur" do, so the verb after it decides, and a work clause that opens with a preposition or a time word is a stated limit ("Early stop" decision 7).
     The exception of the question guarantee after an acknowledgement that matches no outstanding attempt is stated (point 6).
+13. **Review 2 of #2335.**
+    The device reads the acceptance and the turn of a continuation in one statement, so no acceptance is read as a newer turn without it.
+    The acceptance of a newer turn withdraws a superseded continuation at once, so a working session is never told of it as a waiting instruction (point 5).
+    The device binds the notice to the continuation's platform prompt before the registration goes out (`runner.platform_prompt.notice_id`), counts a lost answer of the guest as registered, registers a listed continuation again while it is not settled, and settles a bound continuation also after its own restart; the binding goes once the hub took the outcome.
+    Each attempt records the form of acknowledgement it expects (`by_attempt`), so an acknowledgement that names less than its start expects changes nothing and is logged (point 6).
+    Before "nur" class (4) reads a German verb only in its imperative forms and never as the first part of a compound, still as version 3, which no released hub has sent (`contracts/changes/EARLY-STOP-RULE-3.md`).
 
 ## Alternatives
 

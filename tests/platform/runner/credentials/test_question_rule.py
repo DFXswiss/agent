@@ -526,6 +526,27 @@ def test_a_repeated_acknowledgement_changes_nothing(monkeypatch: pytest.MonkeyPa
     assert off.log.lines == unmatched(one) + unmatched()
 
 
+def test_an_acknowledgement_that_names_less_than_its_start_expects_changes_nothing(
+    monkeypatch: pytest.MonkeyPatch, store: str
+) -> None:
+    """Review 2 of #2335, finding 5: a guest of `WORK-THROUGH-HANDOVER` holds the rule of an acknowledged start; a
+    start with the rule and a retry without it are prepared, each naming its attempt, and a `sandbox_ready` that names
+    neither field arrives - the form of a guest with `WORK-THROUGH` alone. It promotes nothing (the retry's null would
+    loosen the record), removes no attempt, is logged, and the session stays checked."""
+    on = device(monkeypatch, store, ON, attempts=True)
+    one = start(on, accepted=False)[guest_rule.ATTEMPT]
+    accept_attempt(on, one, named=RULE)
+    start(on, accepted=False)
+    off = device(monkeypatch, store, OFF, attempts=True)
+    start(off, accepted=False)
+    before = (stored(store), attempts(store))
+    assert before == ((list(REASONS), {"reasons": None}), [list(REASONS), None])
+    accept(off)
+    assert (stored(store), attempts(store)) == before
+    assert refused(off, "human.question", params("human.question"))["code"] == "question_needs_reason"
+    assert off.log.lines == unmatched()
+
+
 def test_an_older_guests_record_promotes_the_retry_also_from_off_to_on(
     monkeypatch: pytest.MonkeyPatch, store: str
 ) -> None:

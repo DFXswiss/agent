@@ -228,18 +228,19 @@ def _start(context: ControlContext, accepted: int) -> None:
 def test_a_newer_turn_between_registration_and_acceptance_withdraws_the_continuation(
     context: ControlContext, prompts: PromptRegistry
 ) -> None:
-    """#2335 (Review 2 of #2310, finding 1): the hub's continuation is registered at turn 3, then text typed into the
-    pane is accepted as turn 4. The continuation's own submission is refused, its row withdrawn in the same transaction
-    and journaled `prompt_refused unregistered` with its own prompt ID; it is never accepted later either, so it never
-    runs after that turn nor waits behind it."""
+    """#2335 (Review 2 of #2310, finding 1; Review 2 of #2335, finding 2): the hub's continuation is registered at
+    turn 3, then text typed into the pane is accepted as turn 4. That acceptance withdraws the continuation's row in its
+    own transaction and journals `prompt_refused unregistered` with the continuation's own prompt ID; it is never
+    accepted later either, so it never runs after that turn nor waits behind it."""
     _start(context, 3)
     prompts.register(session_id(), PROMPT_ID, "Go on.", SPEAKER, 3)
     assert prompts.decide(session_id(), "typed into the pane") == (True, None)
-    assert prompts.decide(session_id(), "Go on.", delivering=True) == (False, None)
-    refused = bodies(context, "session.state")[-1]
+    accepted, refused = bodies(context, "session.state")[-2:]
+    assert accepted["state"] == "prompt_accepted"
     assert (refused["state"], refused["reason"], refused["prompt_id"]) == ("prompt_refused", "unregistered", PROMPT_ID)
-    assert bodies(context, "session.hook")[-1]["decision"] == "block"
+    assert bodies(context, "session.hook")[-1]["decision"] == "allow"
     assert prompts.decide(session_id(), "Go on.", delivering=True) == (False, None)  # the row is gone
+    assert bodies(context, "session.state")[-1]["prompt_id"] != PROMPT_ID  # refused under a fresh ID
     with context.journal.transaction() as db:
         assert db.execute("SELECT count(*) FROM prompt_registry WHERE prompt_id = ?", (PROMPT_ID,)).fetchone() == (0,)
         held = db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'turn_hold:%'").fetchone()
@@ -279,11 +280,11 @@ def test_a_stale_registration_is_withdrawn_before_it_is_written(
     context: ControlContext, prompts: PromptRegistry
 ) -> None:
     """`withdraw_stale` (the delivery asks it under the pane lock before it types): only a row whose turn is no longer
-    the count goes, journaled with its own prompt ID."""
+    the count goes - here a later start raised the count -, journaled with its own prompt ID."""
     _start(context, 3)
     prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
     assert prompts_module.withdraw_stale(context.journal, session_id(), PROMPT_ID) is False
-    assert prompts.decide(session_id(), "typed") == (True, None)
+    _start(context, 4)
     assert prompts_module.withdraw_stale(context.journal, session_id(), PROMPT_ID) is True
     assert bodies(context, "session.state")[-1]["prompt_id"] == PROMPT_ID
     assert prompts_module.withdraw_stale(context.journal, session_id(), PROMPT_ID) is False
@@ -293,11 +294,11 @@ def test_a_stale_continuation_typed_into_the_pane_is_refused_and_not_a_turn_with
     context: ControlContext, prompts: PromptRegistry
 ) -> None:
     """#2335 (Review 1 of #2335 at 5706a02, finding 5): outside a delivery, the text of a continuation whose turn
-    passed is not taken as text typed into the pane either - refused with the continuation's own prompt ID, its row
-    withdrawn and the count unchanged."""
+    passed while its row waited (a later start raised the count) is not taken as text typed into the pane either -
+    refused with the continuation's own prompt ID, its row withdrawn and the count unchanged."""
     _start(context, 3)
     prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3)
-    assert prompts.decide(session_id(), "typed") == (True, None)
+    _start(context, 4)
     assert prompts.decide(session_id(), "Go on.") == (False, None)
     refused = bodies(context, "session.state")[-1]
     assert refused["prompt_id"] == PROMPT_ID

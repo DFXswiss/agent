@@ -2582,23 +2582,31 @@ wipe never changes the identity (legacy rule).
   - Columns: `session_id` uuid PK, `reasons` jsonb NULL (CHECK an array), `pending` jsonb NULL (CHECK an object `{reasons}`), `updated_at` timestamptz default `now()`
   - Notes: per main session of this device, the reasons of the hub's question rule of the newest start the guest accepted (`question_rule` of the device state), or NULL when that start handed none.
     `pending`: the rule of a start the runner prepared and has not seen accepted (written by every start, also of a resumed session); `reasons` changes only on the guest's `sandbox_ready` record.
-    Since #2335 `reasons` becomes the rule the runner stored with the start the guest acknowledged (`session_question_attempt`): a guest with the change `WORK-THROUGH-HANDOVER` names that start's attempt, a guest with `WORK-THROUGH-ACCEPTED` alone names a rule, which counts only when an outstanding attempt handed exactly that rule.
-    `pending` stays only while a start prepared later is still outstanding; an acknowledgement that matches no outstanding attempt changes nothing and is logged (`runner.rules question_ack_unmatched`).
-    For an older guest the record names neither, and `pending` becomes `reasons` as before (a documented limit: a lost answer followed by a changed retry can promote the newer rule, in both directions).
+    Since #2335 `reasons` becomes the rule the runner stored with the start the guest acknowledged (`session_question_attempt`): a guest with the change `WORK-THROUGH-HANDOVER` names that start's attempt, a guest with `WORK-THROUGH-ACCEPTED` alone names a rule, which counts only when an outstanding attempt prepared without its identity handed exactly that rule.
+    `pending` stays only while a start prepared later is still outstanding; an acknowledgement that matches no outstanding attempt in the form it expects changes nothing and is logged (`runner.rules question_ack_unmatched`).
+    For an older guest the record names neither, and `pending` becomes `reasons` as before (a documented limit: a lost answer followed by a changed retry can promote the newer rule, in both directions), but only while the newest outstanding attempt was prepared without its identity (`by_attempt` false).
     The pre-check of `human.question`, `human.approval` and `person.request` (`agent_runner.rules.questions.check`) refuses a question whose `reason` is none of these reasons and checks nothing for a session with NULL or without a row; the row holds no content of the session.
 - Table: `session_turn` (#2310, runner migration `20261223165530_session_turn`)
   - Columns: `session_id` uuid PK, `turn` bigint CHECK >= 1, `updated_at` timestamptz default `now()`
   - Notes: per main session of this device, the number of prompts the guest accepted (`prompt_accepted`, typed text and platform prompts included); `session.stopped_early` names it as `turn`, and the delivery of an early-stop continuation hands it only while the session is still at that turn.
     Wiped with the task like every table with a `session_id`; holds no content of the session.
 - Table: `session_question_attempt` (#2335, runner migration `20261223203015_session_question_attempt`)
-  - Columns: `attempt_id` uuid PK, `session_id` uuid, `reasons` jsonb NULL (CHECK an array), `created_at` timestamptz default `now()`
-  - Index `session_question_attempt_session` (`session_id`, `created_at`, `attempt_id`): the session's outstanding attempts, newest first for the match by rule (`agent_runner.rules.questions._BY_RULE`).
-  - Notes: one row per start of a main session the runner prepared and its guest has not acknowledged yet, with the reasons of the question rule that start handed (NULL: none); a guest of `WORK-THROUGH-HANDOVER` gets the `attempt_id` with the start.
+  - Columns: `attempt_id` uuid PK, `session_id` uuid, `reasons` jsonb NULL (CHECK an array), `by_attempt` boolean default false, `created_at` timestamptz default `now()`
+  - Index `session_question_attempt_session` (`session_id`, `created_at`, `attempt_id`): the session's outstanding attempts, newest first for the match by rule (`agent_runner.rules.questions._BY_RULE`) and for the form the newest one expects (`_NEWEST`).
+  - Notes: one row per start of a main session the runner prepared and its guest has not acknowledged yet, with the reasons of the question rule that start handed (NULL: none); a guest of `WORK-THROUGH-HANDOVER` gets the `attempt_id` with the start, and `by_attempt` records that.
+    A start with `by_attempt` is acknowledged only by its `attempt_id` (`_BY_ID`); one without it only by the rule it handed (`_BY_RULE`), or by a record that names neither while it is the newest outstanding one.
     The acknowledged attempt and every older one of the session go when its rule becomes `session_question_rule.reasons`; an older guest's acceptance removes all of the session's.
     Wiped with the task like every table with a `session_id`; holds no content of the session.
+  - Statements: `_BY_ID` reads one row by the primary key; `_BY_RULE` and `_NEWEST` read the newest row of one session with `LIMIT 1` along the index; `_SETTLED` deletes one session's rows up to one row, along the index.
 - Column: `platform_prompt.refused_at` timestamptz NULL (#2335, runner migration `20261223213040_platform_prompt_refused`)
   - Notes: when the runner applied the guest's `prompt_refused` (any reason) of a prompt it wrote that the guest had not accepted (`agent_runner.credentials.acting.prompt_refused`); a new hand-over of the same prompt clears it.
     The hand-over of an early stop's continuation is settled `held` by it (`agent_runner.notices.delivery.settled`); the row goes with the task's wipe as before.
+- Columns: `platform_prompt.notice_id` uuid NULL, `notice_covers` uuid[] NULL, `notice_turn` integer NULL (#2335, runner migration `20261223213040_platform_prompt_refused`)
+  - Index `platform_prompt_notice` (`created_at`, `prompt_id`) WHERE `notice_id` IS NOT NULL: holds only the bound continuations.
+  - Notes: the hub's notice an early stop's continuation answers, with the notices it covers and the turn it answers, bound to that continuation's platform prompt before its registration goes to a guest of `CONTINUATION_TURN` (`agent_runner.notices.delivery.hand`).
+    The daemon settles every bound continuation by its acceptance (`settled`) and reports the outcome also after a lost answer of the guest and after its own restart; the binding goes once the hub took the outcome, the guest refused the registration, or it was given up (`unbind`).
+    The columns hold IDs and a count, no content; the row goes with the task's wipe as before.
+  - Statements: `_BIND` and `_UNBIND` update one row by the primary key `prompt_id`; `_BOUND` reads at most `BOUND_LIMIT` (100) rows in the order of the partial index `platform_prompt_notice`; `_DECIDED` reads one `platform_prompt` row and one `session_turn` row, each by its primary key, in one statement.
 - Table: `prompt_delivery`
   - Columns: `event_id` PK, `session_id`, `state` CHECK in (`pending`,`registered`,`typed`,`accepted`,`refused`,`failed`,`withdrawn`), `via_agent` bool (the hub reported the author's agent, KOR-46), `updated_at`
   - Notes: `withdrawn`: final, never handed to a guest (ADR-083 §3)

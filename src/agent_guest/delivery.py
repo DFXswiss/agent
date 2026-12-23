@@ -48,7 +48,8 @@ A hook refusal (``prompt_refused unregistered`` of the session journaled after t
 registration is unused is not final: the submitted text was not the registered one (text the TUI put back was mixed
 in), so the delivery starts again at step 1, at most ``RETRIES`` times; then the prompt is refused. A registration
 that holds a turn which is no longer the session's count (the hub's continuation of an early stop after a newer turn,
-``prompts.withdraw_stale``, #2335) is withdrawn under the pane lock before anything is written, and the delivery ends.
+``prompts.withdraw_stale``, #2335) is withdrawn under the pane lock before anything is written, and the delivery ends;
+so does one the acceptance of that newer turn withdrew already (Review 2 of #2335, finding 2).
 
 Refusal: journal ``session.state prompt_refused {prompt_id, reason: "delivery_failed"}`` and withdraw the unused
 registry row in the same transaction, so text left in the TUI can never be accepted later as that prompt; if the hook
@@ -498,6 +499,9 @@ class Delivery:
                 if withdraw_stale(self.context.journal, session_id, prompt_id):
                     # a newer turn came after its registration: withdrawn and journaled, never typed (`prompts`); the
                     # delivery is over, also on its last attempt (no `delivery_failed` after the refusal)
+                    return True, True
+                if self._used(session_id, prompt_id) is not False:
+                    # withdrawn meanwhile (the acceptance of a newer turn, `prompts`) or accepted: nothing is typed
                     return True, True
                 try:
                     written, mark = self._type(name, session_id, prompt_id, text)

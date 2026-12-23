@@ -4,7 +4,7 @@ P4, `agent_runner.notices`); every request and every `200` answer is checked aga
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -67,7 +67,37 @@ def context() -> Any:
 def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
     found = Hub()
     monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=found))
+    monkeypatch.setattr(delivery, "bound", Bound().read)  # no continuation bound in the runner's store
     return found
+
+
+class Bound:
+    """The continuations bound to their notice in the runner's store (`delivery.bound`, `unbind`, `again`), kept in
+    memory: `hand` binds what it registers."""
+
+    def __init__(self) -> None:
+        self.notices: dict[delivery.Key, delivery.Notice] = {}
+        self.again: list[str] = []
+
+    def use(self, monkeypatch: pytest.MonkeyPatch) -> Bound:
+        monkeypatch.setattr(delivery, "bound", self.read)
+        monkeypatch.setattr(delivery, "unbind", self.unbind)
+        monkeypatch.setattr(delivery, "again", self.register)
+        return self
+
+    async def read(self, _context: Any) -> dict[delivery.Key, delivery.Notice]:
+        return dict(self.notices)
+
+    async def unbind(self, _context: Any, notice: delivery.Notice) -> None:
+        self.notices.pop(notice.key, None)
+
+    async def register(self, _context: Any, notice: delivery.Notice) -> None:
+        self.again.append(notice.id)
+
+    async def hand(self, _context: Any, notice: delivery.Notice) -> str:
+        """The hand-over to a guest of `CONTINUATION_TURN`: bound, without its text (`delivery.bound`)."""
+        self.notices[notice.key] = replace(notice, text="", line="")
+        return delivery.REGISTERED
 
 
 @pytest.fixture
@@ -164,14 +194,16 @@ def test_a_continuation_registered_with_its_turn_is_reported_once_the_guest_deci
 ) -> None:
     """#2335 (Review 2 of #2310, finding 1): a continuation a guest took with its turn (`REGISTERED`) is reported only
     once its acceptance settled it - here `held`, a newer turn came first - also after the hub no longer lists it, and
-    it is never handed twice."""
+    it is never handed twice: while it is listed and not settled it is only registered again (`again`, Review 2 of
+    #2335 finding 3), and once the hub took its outcome it is unbound."""
     stop = {**NOTICE, "kind": "early_stop", "turn": 3}
+    store = Bound().use(monkeypatch)
     hands: list[str] = []
     outcomes: list[str | None] = [None, delivery.HELD]
 
-    async def hand(_context: Any, notice: delivery.Notice) -> str:
+    async def hand(context: Any, notice: delivery.Notice) -> str:
         hands.append(notice.id)
-        return delivery.REGISTERED
+        return await store.hand(context, notice)
 
     async def settled(_context: Any, _notice: delivery.Notice) -> str | None:
         return outcomes.pop(0)
@@ -184,13 +216,45 @@ def test_a_continuation_registered_with_its_turn_is_reported_once_the_guest_deci
 
     async def body() -> None:
         assert await delivery.run_once(ctx) == 1  # registered: nothing is reported
-        assert await delivery.run_once(ctx) == 1  # not settled yet
+        assert await delivery.run_once(ctx) == 1  # not settled yet: registered again
         assert await delivery.run_once(ctx) == 0  # no longer listed: settled `held` and reported
 
     asyncio.run(body())
     posts = [call[2] for call in hub.calls if call[0] == "POST"]
     held = {"kind": "early_stop", "outcome": "held", "session_id": SESSION, "covers": [OLDER, KEY]}
-    assert (hands, posts, outcomes, delivery.memory(ctx).registered) == ([KEY], [held], [], {})
+    assert (hands, store.again, posts, outcomes, store.notices) == ([KEY], [KEY], [held], [], {})
+
+
+def test_a_bound_continuation_whose_report_fails_stays_bound_until_the_hub_took_it(
+    hub: Hub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2335, finding 9: a listed continuation settled `delivered` whose report fails (the hub cannot be
+    reached) stays bound and is settled and reported again with the next fetch; once the hub took it, it is
+    unbound."""
+    stop = {**NOTICE, "kind": "early_stop", "turn": 3}
+    store = Bound().use(monkeypatch)
+
+    async def settled(_context: Any, _notice: delivery.Notice) -> str | None:
+        return delivery.DELIVERED
+
+    monkeypatch.setattr(delivery, "hand", store.hand)
+    monkeypatch.setattr(delivery, "settled", settled)
+    ctx = context()
+    hub.listed += [{"notices": [stop]}] * 3
+    hub.posted += [HubTransportError("unreachable"), {"state": "delivered"}]
+    read = delivery.notice_of(stop)
+    assert read is not None
+
+    async def body() -> None:
+        await delivery.run_once(ctx)
+        await delivery.run_once(ctx)
+        assert list(store.notices) == [read.key]
+        await delivery.run_once(ctx)
+
+    asyncio.run(body())
+    posts = [call[2] for call in hub.calls if call[0] == "POST"]
+    report = {"kind": "early_stop", "outcome": "delivered", "session_id": SESSION, "covers": [OLDER, KEY]}
+    assert (posts, store.notices, store.again) == ([report, report], {}, [])
 
 
 def test_a_registered_continuation_never_settled_is_given_up_after_its_tries(
@@ -198,19 +262,19 @@ def test_a_registered_continuation_never_settled_is_given_up_after_its_tries(
 ) -> None:
     """#2335 (Review 1 of #2335 at 5706a02, finding 5): a continuation registered with its turn whose outcome never
     settles is asked for at most `UNREPORTED_TRIES` fetches after the hub stopped listing it, then given up
-    (`settle_given_up`): it leaves the memory, nothing is reported and it is never asked for again."""
+    (`settle_given_up`): it is unbound, nothing is reported and it is never asked for again."""
     stop = {**NOTICE, "kind": "early_stop", "turn": 3}
-    key = delivery.notice_of(stop).key
+    read = delivery.notice_of(stop)
+    assert read is not None
+    key = read.key
     asked: list[str] = []
-
-    async def hand(_context: Any, _notice: delivery.Notice) -> str:
-        return delivery.REGISTERED
+    store = Bound().use(monkeypatch)
 
     async def settled(_context: Any, notice: delivery.Notice) -> str | None:
         asked.append(notice.id)
         return None
 
-    monkeypatch.setattr(delivery, "hand", hand)
+    monkeypatch.setattr(delivery, "hand", store.hand)
     monkeypatch.setattr(delivery, "settled", settled)
     ctx = context()
     hub.listed += [{"notices": [stop]}] + [{"notices": []}] * 3
@@ -224,26 +288,22 @@ def test_a_registered_continuation_never_settled_is_given_up_after_its_tries(
 
     asyncio.run(body())
     assert asked == [KEY]
-    assert delivery.memory(ctx).registered == {}
+    assert store.notices == {}
     assert key not in delivery.memory(ctx).tries
     assert [call for call in hub.calls if call[0] == "POST"] == []
     assert ctx.log.lines == [f"runner.notices settle_given_up id={KEY}"]
 
 
-def test_a_registered_continuation_whose_settling_fails_stays_kept(
-    hub: Hub, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_registered_continuation_whose_settling_fails_stays_kept(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
     """#2335 (Review 1 of #2335 at 5706a02, finding 5): a failure while an unlisted registered continuation is settled
-    ends only its round - logged `notice_failed`, nothing reported, still kept for the next fetch."""
+    ends only its round - logged `notice_failed`, nothing reported, still bound for the next fetch."""
     stop = {**NOTICE, "kind": "early_stop", "turn": 3}
-
-    async def hand(_context: Any, _notice: delivery.Notice) -> str:
-        return delivery.REGISTERED
+    store = Bound().use(monkeypatch)
 
     async def settled(_context: Any, _notice: delivery.Notice) -> str | None:
         raise RuntimeError("store")
 
-    monkeypatch.setattr(delivery, "hand", hand)
+    monkeypatch.setattr(delivery, "hand", store.hand)
     monkeypatch.setattr(delivery, "settled", settled)
     ctx = context()
     hub.listed += [{"notices": [stop]}, {"notices": []}]
@@ -253,7 +313,9 @@ def test_a_registered_continuation_whose_settling_fails_stays_kept(
         await delivery.run_once(ctx)
 
     asyncio.run(body())
-    assert list(delivery.memory(ctx).registered) == [delivery.notice_of(stop).key]
+    read = delivery.notice_of(stop)
+    assert read is not None
+    assert list(store.notices) == [read.key]
     assert [call for call in hub.calls if call[0] == "POST"] == []
     assert ctx.log.lines == [f"runner.notices notice_failed id={KEY} error=RuntimeError"]
 

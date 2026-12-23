@@ -463,6 +463,35 @@ def test_a_registration_a_newer_turn_overtook_is_withdrawn_and_never_typed(
     assert registered(context) is False
 
 
+def test_a_continuation_the_acceptance_of_a_newer_turn_withdrew_is_never_typed(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
+) -> None:
+    """Review 2 of #2335, finding 2: a continuation registered at turn 3 waits while its session works; text typed
+    into the pane is accepted as the next turn meanwhile, and that acceptance withdraws the continuation's row. Once
+    the session is idle the delivery finds no unused row and types nothing, without `delivery_failed`."""
+    put(context, "working")
+    with context.journal.transaction() as db:
+        guest_prompts.started(db, SESSION_ID, 3)
+    registry = PromptRegistry(context.journal, context.state)
+    registry.register(SESSION_ID, PROMPT_ID, "Go on.", None, 3)
+    engine = make(wait_seconds=1.0)
+
+    def finish(elapsed: float) -> None:
+        if elapsed < 30.0:
+            return
+        if registered(context):
+            assert registry.decide(SESSION_ID, "typed into the pane") == (True, None)
+        else:
+            set_state(context, "idle")
+
+    clock_.on_sleep = finish
+    assert engine.deliver(SESSION_ID, PROMPT_ID, "Go on.") is True
+    assert tui.keys == []
+    states = [(body["state"], body.get("reason")) for body in without_at(journal(context))]
+    assert ("prompt_refused", "delivery_failed") not in states
+    assert ("prompt_refused", "unregistered") in states
+
+
 def test_a_prompt_waits_while_the_session_works(
     context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui, clock_: Clock
 ) -> None:

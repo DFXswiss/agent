@@ -348,15 +348,20 @@ object is a plan, and a German verb bound to "nichts" or "noch nicht". A conditi
 docstring, the stated limit). So does a preposition or a time word ("in", "for", "after", "until", "instead", "nach",
 "vor", "bis" and the like): a work clause that opens with one is not recognised either (the second stated limit)."""
 _ONLY_VERB = (
-    r"(?:only|just)\s+(?:answer|explain|plan|review|analy[sz]e|read)\b"
+    r"(?:(?:only|just)\s+(?:answer|explain|plan|review|analy[sz]e|read)\b"
     r"|(?:answer|explain|plan|review|analy[sz]e)\s+only\b"
-    r"|nur\s+(?:antworten|erklären|planen|prüfen|analysieren|lesen|einen\s+plan)\b"
-    r"|(?:antwort|erklär|plan|prüf|analysier|lies)\w*\s+(?:mir\s+)?nur\b"
+    r"|nur\s+(?:antworten|erklären|planen|prüfen|analysieren|lesen)\b"
+    f"|nur\\s+einen\\s+plan\\b{_PLAN_END}"
+    r"|(?:antworte|antwortet|erkläre|erklär|erklärt|plane|plant|prüfe|prüf|prüft|analysiere|analysiert|lies|lest)"
+    r"\s+(?:mir\s+)?nur\b)(?!-)"
 )
 """Class (4) of `_ONLY`, exactly the documented verbs: only/just/nur with answer, explain, plan, review (also
 "analyze" and "prüfen") or read ("just answer the question", "answer only", "nur lesen", "analysiere nur den Fehler").
 Every other verb after only/just/nur is work ("just check the build", "just look into the failing deploy", "nur
-auflisten", "nur zusammenfassen", "beschreibe nur den Fehler"; Review 1 of #2335, finding 3)."""
+auflisten", "nur zusammenfassen", "beschreibe nur den Fehler"; Review 1 of #2335, finding 3). A German verb before
+"nur" counts only in its imperative forms, never a noun or another word of its stem ("Erklärung nur im README
+ergänzen" is work), and "nur einen Plan" only as a plan that ends there (`_PLAN_END`); none of them as the first part
+of a compound ("Nur einen Plan-Validator bauen" is work; Review 2 of #2335, finding 6)."""
 _NOT_WORK = f"(?:{_NOT_WORK_WORD}|{_ANSWER}|{_DE_ANSWER}\\b)"
 """What may open a clause inside a request form ("can you ... and ...?") without asking for work: `_NOT_WORK_WORD`
 or a verb that asks for an answer (`_ANSWER`, `_DE_ANSWER`)."""

@@ -50,7 +50,7 @@ from psycopg.types.json import Jsonb
 from agent_runner.credentials import acting
 from agent_runner.crypto.ids import uuid7
 from agent_runner.errors import RunnerError
-from agent_runner.guestlink.errors import GuestError
+from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.modes import state
 from agent_runner.modes.state import TaskMode
 from agent_runner.operations import records as operations
@@ -240,7 +240,7 @@ async def deliver(
     cause: str = CAUSE,
     still: Callable[[], Awaitable[bool]] | None = None,
     turn: int | None = None,
-    turned: Callable[[], None] | None = None,
+    bind: Callable[[AsyncConnection[Any]], Awaitable[None]] | None = None,
 ) -> bool:
     """The wake of a working mode with its own prompt ID, text and sender line (`wake`; the monitor's wake with the
     hits as its prompt, `agent_runner.monitor.wakes`, ADR-940 section 4); `cause` the cause of the stored platform
@@ -250,9 +250,12 @@ async def deliver(
     end: it never goes after an instruction of a person - a waiting one is not handed first, the prompt waits instead -
     it is stored and handed only while `still()` answers True under the session's lock, and a session that is not
     running is never resumed for it. With `turn` as well, a guest of `guest_features.CONTINUATION_TURN` gets the turn
-    with the registration and accepts the prompt only while that turn is still the session's newest (#2335); `turned`
-    is called when the turn went with it, so the caller learns the outcome from the acceptance, not from the
-    registration."""
+    with the registration and accepts the prompt only while that turn is still the session's newest (#2335). `bind`
+    runs when the turn goes with it, in the transaction that checked the guest and before the registration is sent, so
+    the caller keeps what it needs to learn the outcome from the acceptance, not from the registration (#2335,
+    Review 2 of #2335 finding 4). With `bind`, a registration whose answer is unknown - the guest unreachable, a lost
+    answer, a server error - counts as handed: the guest may hold it, and its acceptance decides; only a refusal of the
+    guest (`GuestRefused` below `500`) is no hand-over."""
     deliverer = deliverer_for(context)
     if deliverer is None or not await _may_go_on(deliverer, session_id, still):
         return False
@@ -272,6 +275,8 @@ async def deliver(
             async with env.transaction() as conn:
                 if not await current_guest(conn, row.id, CONTINUATION_TURN):
                     turn = None  # an older guest: the registration is the outcome, as before (`notices.delivery`)
+                elif bind is not None:
+                    await bind(conn)
         try:
             async with await env.client(row) as guest:
                 await speaker.register(
@@ -284,11 +289,16 @@ async def deliver(
                     line=line,
                     turn=turn,
                 )
-        except (GuestError, RunnerError):
-            return False
-    if turn is not None and turned is not None:
-        turned()
+        except (GuestError, RunnerError) as failed:
+            if bind is None or turn is None or _refused(failed):
+                return False
+            # the answer is unknown: the guest may hold the registration, its acceptance decides (`notices.delivery`)
     return True
+
+
+def _refused(failed: RunnerError) -> bool:
+    """The guest refused the registration (`deliver`): an answer below `500`, so it holds nothing of it."""
+    return isinstance(failed, GuestRefused) and failed.status is not None and failed.status < 500
 
 
 async def _instruction_first(deliverer: Any, session_id: str) -> bool:

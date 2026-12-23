@@ -41,11 +41,14 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
   then on, kept when the guest's own is larger), and every acceptance counts one more. A registration with ``turn``
   (the hub's continuation of an early stop) is taken only while that count is ``turn`` (else ``state_conflict``) and
   holds it with the row (``guest_meta`` ``turn_hold:<session>:<prompt>``). A held row is accepted only while the count
-  is still that turn: in the same transaction as the acceptance, a row whose count moved - a newer turn was accepted
-  between its registration and its submission - is withdrawn and journaled ``prompt_refused {prompt_id, reason:
-  "unregistered"}`` with its own ``prompt_id`` (``withdraw_stale``, also before ``agent_guest.delivery`` types
-  it), so it never runs after that newer turn and never waits behind it; the runner's continuation is then
-  ``held``. A session without a count (started by an older runner) takes no registration with ``turn``.
+  is still that turn. The acceptance of every other prompt of the session withdraws, in its own transaction, each held
+  row whose turn is no longer the count and journals ``prompt_refused {prompt_id, reason: "unregistered"}`` with its
+  own ``prompt_id`` (``_superseded``, Review 2 of #2335 finding 2): a superseded continuation never waits unused in the
+  registry, so the working session's next tool answer names no waiting instruction (``agent_guest.waiting``). A held
+  row whose count moved otherwise (a later start raised it, ``started``) is withdrawn the same way when it is
+  submitted, also before ``agent_guest.delivery`` types it (``withdraw_stale``). So it never runs after a newer turn
+  and never waits behind it; the runner's continuation is then ``held``. A session without a count (started by an
+  older runner) takes no registration with ``turn``.
 """
 
 from __future__ import annotations
@@ -118,6 +121,23 @@ def _counted(db: sqlite3.Connection, session_id: str, prompt_id: str) -> None:
         (_TURNS_KEY + session_id,),
     )
     db.execute("DELETE FROM guest_meta WHERE key = ?", (_hold_key(session_id, prompt_id),))
+
+
+def _superseded(db: sqlite3.Connection, session_id: str) -> list[str]:
+    """The unused rows of the session whose held turn is no longer its count (module docstring), withdrawn: their
+    ``prompt_id``s. One range read of the primary key of ``guest_meta`` (the session's ``turn_hold:`` keys)."""
+    prefix = _hold_key(session_id, "")
+    held = db.execute(
+        "SELECT key, value FROM guest_meta WHERE key >= ? AND key < ?", (prefix, prefix[:-1] + ";")
+    ).fetchall()
+    count = _turns(db, session_id)
+    gone: list[str] = []
+    for key, value in held:
+        if int(value) != count:
+            prompt_id = str(key)[len(prefix) :]
+            _withdraw(db, session_id, prompt_id)
+            gone.append(prompt_id)
+    return gone
 
 
 def forget(db: sqlite3.Connection, session_id: str) -> None:
@@ -259,6 +279,9 @@ class PromptRegistry:
             self.journal.insert(
                 db, "session.state", {"state": "prompt_accepted", "prompt_id": row[0], "at": at}, session_id
             )
+            for gone in _superseded(db, session_id):  # this acceptance began a newer turn (module docstring)
+                body = {"state": "prompt_refused", "prompt_id": gone, "reason": "unregistered", "at": at}
+                self.journal.insert(db, "session.state", body, session_id)
             self.state.save_session(replace(session, state="working"), db)
             speaker = row[1]
             if speaker is not None and self.journal.sealer is not None:

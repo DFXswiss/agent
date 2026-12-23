@@ -25,12 +25,13 @@ from psycopg_pool import AsyncConnectionPool
 
 from agent_runner.credentials import acting
 from agent_runner.credentials import session_state as credentials_state
-from agent_runner.guestlink.errors import GuestRefused
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.modes import drivers
 from agent_runner.notices import delivery
 from agent_runner.prompts import wake as prompts_wake
 from agent_runner.sessions import records
 from agent_runner.subagents import guest_features
+from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.runner.modes.support import MAIN, TASK, session
 from tests.platform.runner.modes.test_drivers import Deliverer, Env, _run
 
@@ -488,6 +489,7 @@ def test_a_session_an_older_runner_started_has_its_continuation_held(store_dsn: 
         await _idle(pool)
         assert await delivery.hand(_context(), NOTICE) == delivery.HELD
         assert (env.turns, env.prompts) == ([TURN], [])
+        assert await delivery.bound(_context()) == {}  # the refusal removed the binding (Review 2 of #2335, finding 4)
 
     _run(store_dsn, body)
 
@@ -550,5 +552,214 @@ def test_at_turn_follows_the_count_of_accepted_prompts(store_dsn: str, rig: Any)
         await _turn(pool, ended=True)
         assert await delivery.at_turn(_context(), MAIN, TURN) is False
         assert await delivery.at_turn(_context(), MAIN, TURN + 1) is True
+
+    _run(store_dsn, body)
+
+
+class Between:
+    """A connection of the runner's store whose first statement is followed by `after` before its answer is read: what
+    the journal commits while `delivery.settled` reads."""
+
+    def __init__(self, conn: Any, env: Interleaved) -> None:
+        self.conn = conn
+        self.env = env
+
+    async def execute(self, query: Any, params: Any = None) -> Any:
+        cursor = await self.conn.execute(query, params)
+        after, self.env.after = self.env.after, None
+        if after is not None:
+            await after()
+        return cursor
+
+
+class Interleaved(Counting):
+    """`Counting` whose next store transaction runs `after` once its first statement ran (`Between`)."""
+
+    def __init__(self, pool: AsyncConnectionPool[Any]) -> None:
+        super().__init__(pool)
+        self.after: Callable[[], Awaitable[None]] | None = None
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[Any]:
+        async with self.pool.connection() as conn:
+            yield conn if self.after is None else Between(conn, self)
+
+
+@pytest.mark.usefixtures("newer")
+def test_settled_reads_the_acceptance_and_the_turn_in_one_snapshot(store_dsn: str, rig: Any) -> None:
+    """Review 2 of #2335, finding 1: the guest's acceptance - the platform prompt marked and the turn counted in one
+    transaction - commits right after `settled` read the acceptance. Read in one statement, the continuation is not
+    settled yet (None), never `held` as a newer turn without it; the next read is `delivered`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Interleaved(pool)
+        rig(Locking(env))
+        await _idle(pool)
+        assert await delivery.hand(_context(), NOTICE) == delivery.REGISTERED
+
+        async def accept() -> None:
+            await _accepted(pool, PROMPT)
+
+        env.after = accept
+        assert await delivery.settled(_context(), NOTICE) is None
+        assert env.after is None  # the acceptance committed between the read and its answer
+        assert await delivery.settled(_context(), NOTICE) == delivery.DELIVERED
+
+    _run(store_dsn, body)
+
+
+LISTED = {
+    "id": KEY,
+    "kind": "early_stop",
+    "session_id": MAIN,
+    "prompt_id": PROMPT,
+    "text": TEXT,
+    "line": LINE,
+    "covers": [KEY],
+    "turn": TURN,
+}
+"""The hub's listing of `NOTICE` (`GET /v1/device/notices`)."""
+REPORT = {"kind": "early_stop", "outcome": "delivered", "session_id": MAIN, "covers": [KEY]}
+"""The report of its `delivered` (`POST /v1/device/notices/{id}`)."""
+
+
+class Hub:
+    """The hub's end of the notice routes for `delivery.run_once`: one listing per fetch and one answer per report, in
+    order; a queued exception is raised."""
+
+    def __init__(self, listed: list[list[Any]], posted: list[Any]) -> None:
+        self.listed = listed
+        self.posted = posted
+        self.reports: list[Any] = []
+
+    async def request(self, method: str, _target: str, body: Any = None) -> Any:
+        if method == "GET":
+            return {"notices": self.listed.pop(0)}
+        self.reports.append(body)
+        answer = self.posted.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.fixture
+def hub(monkeypatch: pytest.MonkeyPatch) -> Callable[[list[list[Any]], list[Any]], Hub]:
+    """The hub double behind `delivery.runtime`."""
+
+    def use(listed: list[list[Any]], posted: list[Any]) -> Hub:
+        found = Hub(listed, posted)
+        monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=found))
+        return found
+
+    return use
+
+
+@pytest.mark.usefixtures("newer")
+def test_run_once_settles_a_listed_continuation_and_reports_it_until_the_hub_took_it(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """Review 2 of #2335, finding 9, through `run_once` on the runner's store: the first fetch hands the listed
+    continuation (`REGISTERED`, nothing reported), the guest accepts it, the next fetch settles it `delivered` and the
+    report fails, and the fetch after that reports it again; only then is it unbound."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        found = hub([[LISTED]] * 3, [HubTransportError("unreachable"), {"state": "delivered"}])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        assert (found.reports, list(await delivery.bound(ctx))) == ([], [NOTICE.key])
+        await _accepted(pool, PROMPT)
+        assert await delivery.run_once(ctx) == 1  # settled, the report fails: still bound
+        assert list(await delivery.bound(ctx)) == [NOTICE.key]
+        assert await delivery.run_once(ctx) == 1
+        assert (found.reports, await delivery.bound(ctx)) == ([REPORT, REPORT], {})
+        assert env.prompts == [(MAIN, PROMPT, TEXT)]
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_run_once_settles_an_unlisted_continuation_also_after_a_restart_of_the_daemon(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """Review 2 of #2335, findings 4 and 9: the hub stops listing the continuation once the session took it. A fetch
+    of the same daemon settles it `delivered` from the store and the hub refuses the report (`503`); the daemon
+    restarts and loses its memory, and its first fetch, which lists nothing, reports it again from the binding."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig(Locking(Counting(pool)))
+        found = hub([[LISTED], [], [], []], [HubRefusal(503, "unavailable"), {"state": "delivered"}])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _accepted(pool, PROMPT)
+        assert await delivery.run_once(ctx) == 0
+        assert (found.reports, list(await delivery.bound(ctx))) == ([REPORT], [NOTICE.key])
+        restarted = _context()
+        assert await delivery.run_once(restarted) == 0
+        assert (found.reports, await delivery.bound(restarted)) == ([REPORT, REPORT], {})
+        assert await delivery.run_once(restarted) == 0  # nothing bound any more: nothing reported
+        assert found.reports == [REPORT, REPORT]
+
+    _run(store_dsn, body)
+
+
+class Lost(Counting):
+    """The guest takes the registration, but its answer is lost: the runner sees the guest unreachable."""
+
+    async def client(self, row: Any) -> Any:
+        guest = await super().client(row)
+        taken = guest.register_prompt
+
+        async def register_prompt(*args: Any, **kwargs: Any) -> None:
+            await taken(*args, **kwargs)
+            raise GuestUnreachable("prompts")
+
+        guest.register_prompt = register_prompt
+        return guest
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_registration_whose_answer_was_lost_is_settled_by_its_acceptance(store_dsn: str, rig: Any, hub: Any) -> None:
+    """Review 2 of #2335, finding 4: the guest took the registration and its answer was lost. The hand-over counts
+    it as `REGISTERED`, bound to its notice, so once the guest accepted it and the hub no longer lists it, a daemon
+    that never saw the answer - here a restarted one - reports `delivered`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Lost(pool)
+        rig(Locking(env))
+        found = hub([[LISTED], []], [{"state": "delivered"}])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        assert (found.reports, env.prompts) == ([], [(MAIN, PROMPT, TEXT)])
+        await _accepted(pool, PROMPT)
+        restarted = _context()
+        assert await delivery.run_once(restarted) == 0
+        assert (found.reports, await delivery.bound(restarted)) == ([REPORT], {})
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.usefixtures("newer")
+def test_a_listed_continuation_is_registered_again_until_it_is_settled(store_dsn: str, rig: Any, hub: Any) -> None:
+    """Review 2 of #2335, finding 3: a restart of the guest's control process between the registration and the
+    acceptance loses its queued delivery. While the hub lists the continuation and the session is still idle at its
+    turn, each fetch registers it again - the same prompt with the same turn, which the guest takes and queues again -,
+    and once the guest accepted it the next fetch reports `delivered`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Counting(pool)
+        rig(Locking(env))
+        found = hub([[LISTED]] * 3, [{"state": "delivered"}])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        assert await delivery.run_once(ctx) == 1  # not settled: registered again
+        assert (env.turns, env.prompts) == ([TURN, TURN], [(MAIN, PROMPT, TEXT)] * 2)
+        await _accepted(pool, PROMPT)
+        assert await delivery.run_once(ctx) == 1
+        assert (found.reports, await delivery.bound(ctx), env.turns) == ([REPORT], {}, [TURN, TURN])
 
     _run(store_dsn, body)

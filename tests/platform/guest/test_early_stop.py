@@ -544,6 +544,12 @@ def test_a_finished_turn_is_no_early_stop(text: str) -> None:
         ("Explain the failure and only fix the test.", False),
         ("Explain the other findings; only fix the typo.", False),
         ("Explain it and only explain the rest.", True),
+        # Review 2 of #2335, finding 6: before "nur" only the imperative, and no compound of "plan"
+        ("Erklärung nur im README ergänzen.", False),
+        ("Nur einen Plan-Validator bauen.", False),
+        ("Erkläre nur den Fehler.", True),
+        ("Nur einen Plan.", True),
+        ("Just plan the migration.", True),
     ],
 )
 def test_an_instruction_that_asks_only_for_an_answer_a_plan_or_a_stop(prompt: str, only: bool) -> None:

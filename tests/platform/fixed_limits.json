@@ -2577,6 +2577,7 @@
    "CODE_MAX": "size"
   },
   "src/agent_runner/notices/delivery.py": {
+   "BOUND_LIMIT": "page",
    "TEXT_MAX": "size",
    "TURN_MAX": "integer"
   },
