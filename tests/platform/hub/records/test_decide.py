@@ -2,10 +2,11 @@
 comment" and "Order of the work", step "The record decides"; switch `records_decide`): a review record stored through
 `agent_hub.records.store` decides - in the transaction that stores it, `store.decide_review` writes its row of
 `hub.core_review`, the review columns and the derived ones of `hub.core_pull` with their change rows
-(`agent_hub.pulls.records`), the stored decision of `evaluation.decide` and the dispatch of the light checks of a clean
-Review 1 as the flow's intent (`agent_hub.prflow.jobs.on_record`); the reader sets nothing from a parsed review comment
-then (`agent_hub.pulls.store.write_pull`). Switch off, everything is as before: the record decides nothing and the
-comment decides. Every statement reads by a key or one index range (ADR-1191)."""
+(`agent_hub.pulls.records`), marks the stored decision as older than the pull request, so the job `evaluation.decide`
+computes it again in its next pass, and records the dispatch of the light checks of a clean Review 1 as the flow's
+intent (`agent_hub.prflow.jobs.on_record`); the reader sets nothing from a parsed review comment then
+(`agent_hub.pulls.store.write_pull`). Only in a listed coordinated repository; switch off, everything is as before:
+the record decides nothing and the comment decides. Every statement reads by a key or one index range (ADR-1191)."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.evaluation import decide as evaluation
 from agent_hub.prflow import jobs as flow
 from agent_hub.prflow import live, plan
 from agent_hub.prflow import store as intents
@@ -49,11 +51,13 @@ def _policy(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pulls, "review2_model", lambda repo, base: None)
 
 
-def decide(writer: psycopg.Connection[Any], new: NewRecord, switches: Any = ON) -> tuple[store.Stored, store.Decided]:
+def decide(
+    writer: psycopg.Connection[Any], new: NewRecord, switches: Any = ON, *, now: Any = NOW
+) -> tuple[store.Stored, store.Decided]:
     """Store `new` and let it decide, in one transaction, as the registration of a review record does."""
     with writer.transaction():
         stored = store.insert_record(writer, new)
-        return stored, store.decide_review(writer, stored, switches=switches, now=NOW)
+        return stored, store.decide_review(writer, stored, switches=switches, now=now)
 
 
 def reviews(writer: psycopg.Connection[Any], scene: Scene) -> list[tuple[Any, ...]]:
@@ -92,8 +96,22 @@ def one_model(new: NewRecord, model: str = "model-one") -> NewRecord:
 def test_off_a_record_decides_nothing(writer: psycopg.Connection[Any], scene: Scene) -> None:
     before = columns(writer, scene)
     _stored, decided = decide(writer, review(scene), OFF)
-    assert decided == store.Decided(False, False, None, "off")
+    assert decided == store.Decided(False, False, "off")
     assert (reviews(writer, scene), columns(writer, scene), changes(writer, scene)) == ([], before, [])
+
+
+@pytest.mark.parametrize("change", ["coordinated = false", "unlisted_at = now()"])
+def test_a_repository_the_hub_does_not_coordinate_keeps_its_comments(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, change: str
+) -> None:
+    """The switch acts per repository: only where the hub decides Ready, CI and merge (`hub.core_repo.coordinated`,
+    listed), the scope of the flow and of the stored decision. A repository the hub reads only for the overview, or
+    one no longer listed, decides by its comments as before."""
+    before = columns(writer, scene)
+    owner.execute(f"UPDATE hub.core_repo SET {change} WHERE id = %s", (scene.repo,))
+    _stored, decided = decide(writer, review(scene), FLOW)
+    assert decided == store.Decided(False, False, "outside")
+    assert (reviews(writer, scene), columns(writer, scene)) == ([], before)
 
 
 def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any], scene: Scene) -> None:
@@ -109,7 +127,7 @@ def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any
         at=NOW,
     )
     _stored, decided = decide(writer, new)
-    assert decided == store.Decided(False, False, None, "off")
+    assert decided == store.Decided(False, False, "off")
     assert reviews(writer, scene) == []
 
 
@@ -118,7 +136,7 @@ def test_a_record_of_another_kind_decides_nothing(writer: psycopg.Connection[Any
 
 def test_a_clean_review_1_record_sets_the_review_facts_once(writer: psycopg.Connection[Any], scene: Scene) -> None:
     stored, decided = decide(writer, review(scene))
-    assert decided == store.Decided(True, True, None, "off")
+    assert decided == store.Decided(True, True, "off")
     # the row of the record: no comment, the author of the pull request (the coordinator reads the author's reviews)
     assert reviews(writer, scene) == [(1, HEAD, "no_defect", 0, None, None, "dev-one", None, stored.record.id)]
     assert columns(writer, scene)[:7] == (1, "no_defect", HEAD, True, 0, None, None)
@@ -127,7 +145,7 @@ def test_a_clean_review_1_record_sets_the_review_facts_once(writer: psycopg.Conn
     # the same record again: its row exists, nothing changes; the columns are as the kept rows count them
     with writer.transaction():
         again = store.decide_review(writer, stored, switches=ON, now=NOW + timedelta(seconds=1))
-    assert again == store.Decided(False, False, None, "known")
+    assert again == store.Decided(False, False, "known")
     assert len(reviews(writer, scene)) == 1
     assert not kept.write_reviews(writer, scene.repo, NUMBER, NOW)
 
@@ -202,15 +220,34 @@ def test_a_pull_request_or_repository_the_hub_does_not_keep_changes_nothing(
 # ------------------------------------------------------------------------------------------ the stored decision
 
 
-def test_with_e93_the_decision_is_stored_in_the_same_transaction(writer: psycopg.Connection[Any], scene: Scene) -> None:
-    switches = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.E93_AGENT_DB_AUTHORITY}))
-    _stored, decided = decide(writer, review(scene), switches)
-    assert isinstance(decided.decision, str)
-    row = writer.execute(
-        "SELECT verdict FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s", (scene.repo, NUMBER)
-    ).fetchone()
-    assert row is not None
-    assert row[0] == decided.decision
+def test_the_record_queues_the_decision_for_the_job_and_assesses_nothing_itself(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """The record's transaction runs no assessment: its review row moves the pull request's `changed_at` past the
+    stored decision's `source_changed_at`, the mark of a decision older than its pull request, and the job's step for
+    the pull request (`evaluation.decide.decide_one`, run by every pass) computes it again from the new facts."""
+
+    def stored_decision() -> tuple[Any, ...]:
+        row = writer.execute(
+            "SELECT d.assessed_at, d.source_changed_at, p.changed_at FROM hub.core_pull_decision d JOIN hub.core_pull p"
+            " ON p.repo_id = d.repo_id AND p.number = d.number WHERE d.repo_id = %s AND d.number = %s",
+            (scene.repo, NUMBER),
+        ).fetchone()
+        assert row is not None
+        return tuple(row)
+
+    with writer.transaction():
+        evaluation.decide_one(writer, scene.repo, NUMBER, NOW)  # the job's pass before the record
+    assessed, source, changed = stored_decision()
+    assert source == changed
+    later = NOW + timedelta(minutes=1)
+    decide(writer, review(scene), ON, now=later)
+    after = stored_decision()
+    assert (after[0], after[1]) == (assessed, source)  # nothing assessed in the record's transaction
+    assert after[2] == later > source  # the decision is older than its pull request: the next pass takes it
+    with writer.transaction():
+        evaluation.decide_one(writer, scene.repo, NUMBER, later)
+    assert stored_decision()[1:] == (later, later)
 
 
 # ------------------------------------------------------------------------------------------------- the dispatch
@@ -406,8 +443,9 @@ def test_every_statement_of_the_decision_reads_by_key_or_one_index_range(
         decided = store.decide_review(explaining, stored, switches=FLOW, now=NOW)
     assert decided.dispatch == "recorded"
     statements = {query for query, _ in explaining.plans}
-    assert {kept.PULL, kept.REPO, pulls.KEPT_REVIEWS, kept.WRITE} <= statements
+    assert {store.COORDINATED, kept.PULL, kept.REPO, pulls.KEPT_REVIEWS, kept.WRITE} <= statements
     expected = {
+        store.COORDINATED: "core_repo_pkey",
         kept.PULL: "core_pull_repo_id_number_key",
         kept.REPO: "core_repo_pkey",
         pulls.KEPT_REVIEWS: "core_review_number",

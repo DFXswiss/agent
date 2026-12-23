@@ -386,15 +386,16 @@ FINDING_CLASSES = "finding_classes"
 classes of finding"): the prompts, `REVIEW.md`, the hub's writing of to-dos from a record and the changed merge
 condition. Nothing is behind the switch yet; off, the merge condition and the reviews are as before."""
 RECORDS_DECIDE = "records_decide"
-"""The record decides (docs/platform/pull-request-records.md, "Order of the work"), for the listed coordinated core
-repositories - the only ones whose review records the hub stores; one line for the hub, as every switch: the
-repositories it acts on are those the hub coordinates (`hub.core_repo.coordinated`, `core_repos.json`), and the end of
-the comments, per repository, is a later step with its own switch. On, the review facts of a pull request (the rows of
-`hub.core_review` and the review columns of `hub.core_pull`) come from review records only: the reader parses no
-review comment into them (`agent_hub.pulls.store.Context.records_decide`), and the transaction that stores a review
-record writes them (`agent_hub.records.store.decide_review`), computes the stored decision again
-(`evaluation.decide`, while `e93_agent_db_authority` is on) and, for a Review 1 without a merge blocker, plans the
-dispatch of the head's light checks in the hub's flow (`agent_hub.prflow.jobs.on_record`, while
+"""The record decides (docs/platform/pull-request-records.md, "Order of the work"). One line for the hub, as every
+switch; it acts per repository, only on a repository whose Ready, CI and merge the hub decides: a listed coordinated
+core repository (`hub.core_repo.coordinated`, an entry of `core_repos.json`), the scope of the hub's flow
+(`agent_hub.prflow`) and of the stored decision (`agent_hub.evaluation.decide`). Every other repository keeps its
+comments. On, the review facts of such a pull request (the rows of `hub.core_review` and the review columns of
+`hub.core_pull`) come from review records only: the reader parses no review comment into them
+(`agent_hub.pulls.store.Context.records_decide`), and the transaction that stores a review record writes them
+(`agent_hub.records.store.decide_review`), which marks the stored decision as older than the pull request so the job
+`evaluation.decide` computes it again in its next pass, and, for a Review 1 without a merge blocker, records the
+dispatch of the head's light checks as an intent of the hub's flow (`agent_hub.prflow.jobs.on_record`, while
 `hub_pr_orchestration` is on), whose passes then read the reviews of the review columns (`prflow.facts`). The claim of
 the one review comment of a head (ADR-1145) is not written for a pull request of such a repository: the uniqueness of
 the review record takes its place (`agent_hub.operations.reviews.claim`). The workflow that listens for the comment

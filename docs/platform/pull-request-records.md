@@ -140,10 +140,12 @@ A record has two halves.
   It records the dispatch as its intent in the same transaction; the job that carries out the flow's intents sends it, and no request waits for GitHub.
   The workflow that listens for the comment ends with the comments, repository by repository.
   The rule itself does not change: no check with a runner before Review 1 of the current head.
-- The stored decision of the pull request is recomputed in the same transaction, by the step of the job that recomputes it today for one pull request; the job's periodic pass stays.
+- The stored decision of the pull request is recomputed by the job that recomputes it today, in its next pass; the transaction of the record queues it and assesses nothing itself.
+  The record's row of `hub.core_review` moves the pull request's time of change (`hub.core_pull.changed_at`), so the stored decision is older than its pull request, the mark the job's pass already follows for every other change.
 - The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
 - The claim that reserves the one review comment of a head becomes the uniqueness of the record row, for every pull request whose records the hub stores; elsewhere the claim stays.
-- The switch `records_decide` is one line for the hub, like every switch; it acts on the listed coordinated core repositories, the only ones whose records the hub stores until the step for all other repositories.
+- The switch `records_decide` is one line for the hub, like every switch, and acts per repository: only on a repository whose Ready, CI and merge the hub decides, a listed one marked `hub.core_repo.coordinated` (an entry of `core_repos.json`), the scope of the hub's flow and of the stored decision.
+  A repository the hub reads only for the overview keeps deciding by its comments, also with the switch on.
 
 ### What stays on GitHub
 

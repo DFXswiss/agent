@@ -431,7 +431,9 @@ class Reader:
         context_of = store.Context(
             frozenset(() if entry is None else entry.heavy_suites),
             self._waiver(repo),
-            records_decide=context.config.features.enabled(RECORDS_DECIDE),
+            # the record decides only in a coordinated repository (an entry of `core_repos.json`, `coordinated`): a
+            # repository the hub reads only for the overview has no records and keeps its comments
+            records_decide=entry is not None and context.config.features.enabled(RECORDS_DECIDE),
         )
         with transaction(context.pool) as connection:
             written = store.write_pull(

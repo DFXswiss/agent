@@ -365,7 +365,8 @@ class Context:
     heavy: frozenset[str]
     one_review_authors: tuple[str, ...]
     records_decide: bool = False
-    """The switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): the review columns
+    """The switch `records_decide` for a coordinated repository (the reader sets it only for an entry of
+    `core_repos.json`; docs/platform/pull-request-records.md, "The record decides"): the review columns
     come from the review rows the hub keeps (`kept_reviews`), and a parsed review comment writes no row of
     `hub.core_review` and sets nothing; off, the comments decide as before."""
 
