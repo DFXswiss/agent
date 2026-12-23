@@ -1,5 +1,5 @@
-"""Check H3h of `POST /v1/device/operations` answers within 100 ms at a production-like volume (the owner's rule for
-every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "Closing and notice records").
+"""Check H3h of `POST /v1/device/operations` answers within 100 ms on every single request (the owner's rule for every
+Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "Closing and notice records").
 
 The registration of a `github.update_issue` or `github.update_pull_request` with `notice_record` adds the statements of
 check H3h (`agent_hub.operations.notice_records`): the repository by its name (`review_records.REPO`), the pull
@@ -8,10 +8,8 @@ request's row held with the link of the session's task (`review_records.PULL_HEL
 what its registration decided, read with the audit row the repetition reads anyway. One state of the switches is
 measured (the test hub's own, every feature on): `records_decide` changes nothing of H3h.
 
-The volume is that of the H3f timing test (`test_review_records_timing._seed`): `REPOS` coordinated core repositories
-of `PULLS` pull requests, each with links and review records of several heads, and the measured pull request with
-`BUSY_HEADS` earlier heads and `BUSY_LINKS` links of other tasks; besides, `NOTICES` notice records of the measured
-pull request.
+The scene is that of the H3f timing test (`test_review_records_timing._seed`); no volume is measured (the owner's
+decision of 2026-12-23), only the time of each single request and of each of its statements.
 
 Measured, `ROUNDS` times, each on a new head: an accepted close, its repetition, an accepted person-wait, a notice of a
 pull request the hub keeps no row of (`not_kept`, accepted without a record) and one without what it records
@@ -32,18 +30,10 @@ from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_notice_records import ACCEPTED, CLOSE, WAIT, told, update
-from tests.platform.hub.operations.test_review_records_timing import BUSY_HEADS, ROUTE, SEEDED, _report, _round, _seed
+from tests.platform.hub.operations.test_review_records_timing import ROUTE, SEEDED, _report, _round, _seed
 from tests.platform.hub.quiet import quiet
 
 ROUNDS = 20
-NOTICES = 2000
-NOTICE_HISTORY = """
-INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, codes)
-SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, %(org)s, %(wg)s, %(repo)s, 7, 'notice',
-  lpad(to_hex(n %% 300), 40, '0'), NULL, %(task)s, %(now)s - make_interval(secs => n), ARRAY['told']
-FROM generate_series(1, %(notices)s) n
-"""
-"""The hub's notices of the measured pull request at its earlier heads."""
 CASES = ("accepted", "accepted repeated", "waits_for", "not_kept", "notice_facts")
 
 
@@ -53,9 +43,6 @@ def test_every_registration_of_a_notice_record_stays_below_100_ms(
 ) -> None:
     task, session = ops.session()
     repo = _seed(owner, ops, task)
-    params = {"org": ops.desk.org, "wg": ops.desk.wg, "now": ops.hub.clock(), "repo": repo, "task": task}
-    owner.execute(NOTICE_HISTORY, {**params, "notices": NOTICES})
-    owner.execute("ANALYZE hub.pull_record")
     quiet(migrated_db, *SEEDED)
     # the warm-up, not measured
     _round(owner, ops, repo, ROUNDS + 1)
@@ -74,7 +61,7 @@ def test_every_registration_of_a_notice_record_stays_below_100_ms(
     ).fetchone()
     # two records per round (the close and the person-wait) and the warm-up's
     assert stored == (2 * ROUNDS + 1,)
-    print(f"{ROUTE}: {NOTICES} notices and {BUSY_HEADS} earlier heads of the measured pull request")
+    print(f"{ROUTE}: H3h, {ROUNDS} rounds")
     _report(figures, took)
 
 
