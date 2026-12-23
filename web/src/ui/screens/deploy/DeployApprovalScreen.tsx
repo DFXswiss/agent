@@ -2,7 +2,8 @@
 // `core/deploy/approval.ts`), laid out for a phone first: one column from 360 px, every value wraps.
 //
 // - A malformed address is said in the frame of the error pages; a person who does not read the target's workgroup
-//   gets the hub's `forbidden`, as every other failure with its code and "Try again".
+//   gets `forbidden` (the hub answers `not_found`), and every failed read is the calm read state with its reason in
+//   words and "Reload".
 // - The production warning; the request as the target's device signed it, every line unabridged: repository,
 //   environment, branch, target, the full commit and base with the GitHub compare `base...commit`, rollback, the
 //   artifact (an image with its digest and the warning that the signature confirms it and the commit it was built

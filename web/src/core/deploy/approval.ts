@@ -1,9 +1,10 @@
 // The approval page of one production deploy request, `/deploy/<target>/<request ID>` (ADR-849 section 7): everything
 // it reads, checks, counts and signs, through the Agent API only.
 //
-// - `loadApproval`: the target (`GET /v1/deploy-targets/{id}`; a person who does not read its workgroup gets the hub's
-//   `forbidden`), found in the organization whose verified log holds its workgroup and opened with the workgroup key
-//   (`targets.ts`); then every entry of its mailbox (`mailbox.ts`), opened with the reader key.
+// - `loadApproval`: the target (`GET /v1/deploy-targets/{id}`; the hub answers a person who does not read its workgroup
+//   `not_found`, which the page shows as `forbidden`), found in the organization whose verified log holds its workgroup
+//   and opened with the workgroup key (`targets.ts`); beside it every entry of its mailbox (`mailbox.ts`), opened with
+//   the reader key.
 // - `assemble` (pure but for WebCrypto, the unit tests' entry point): the proposal of the request - opened, the device's
 //   signature checked against the target's device key in `dfx-deploy-proposal`, `meta` matching the text, the text
 //   parsed with the gate's rules (`request.ts`), its repository, environment, branch and target those of the target -,
@@ -321,7 +322,8 @@ const hidden = (caught: unknown): never => {
 export const validAddress = (target: unknown, request: unknown): boolean =>
   typeof target === 'string' && UUID7.test(target) && typeof request === 'string' && REQUEST_ID.test(request);
 
-/** The page of `/deploy/<target>/<request>` (module comment); a target that does not open is refused with its code. */
+/** The page of `/deploy/<target>/<request>` (module comment); the hub's `not_found` is `forbidden` (`hidden`), and a
+ *  target that does not open is refused with its code. */
 export async function loadApproval(
   context: TasksContext,
   targetId: string,

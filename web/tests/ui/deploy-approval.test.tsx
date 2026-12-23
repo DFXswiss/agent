@@ -1,6 +1,6 @@
 // The approval page of one production deploy request in jsdom (ADR-849 section 7,
 // `ui/screens/deploy/DeployApprovalScreen.tsx`) against the simulated deploy-target routes: a malformed address, a
-// failed read and "Try again", the request with its lines, compare or commit link and an image's digest, the device's
+// failed read and "Reload", the request with its lines, compare or commit link and an image's digest, the device's
 // status, every refusal in words, two signatures with two keys, a gesture refused on a page read before the request
 // expired, the inline key steps, a cancelled gesture, a refused send, and a send whose answer was lost: found in the
 // mailbox, or kept and sent again with the same bytes.
