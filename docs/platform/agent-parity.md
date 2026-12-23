@@ -276,6 +276,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/subscriptions, the section per organization "Waiting for your login or check as an admin of the organization" on the landing page and on `/subscriptions/all?waiting=1`: for every active admin the waiting subscriptions of `owner_requests`, opened with the organization's key, with "Log in now" (its check for humans in the picture) and the own mailbox (ADR-1892 §6a)
   - Command: `subscriptions org --org` (then `subscriptions login --id`, `subscriptions check --request`, `subscriptions mailbox --id`, `vnc --login`)
   - State: done
+- Action: subscriptions-addresses
+  - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
+  - Command: `subscriptions addresses --org` (without the option the own subscriptions)
+  - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
     \"View only\" – and provider and the user's own use of other subscriptions as a last part, the hub's `lines`; hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS, ADR-896; while the feature `workspace_usage` is on and an organization is active the page draws the whole workspace instead, the next row, ADR-896 §8)
@@ -1027,6 +1031,14 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/github-pull (cancel a queued or running request, its requester or an admin, ADR-1660 section 2)
   - Command: `merge cancel --wg`
   - State: done
+- Action: ci-start
+  - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
+  - Command: `pr ci-start --head --check --wg`
+  - State: done
+- Action: ci-start-view
+  - Screen: screens/github-pull (the newest starts of the pull request with their state and the reason of a refused one, and `Show all` to the full list of its starts, paged)
+  - Command: `pr ci-starts --wg --before`
+  - State: done
 - Action: merge-grants
   - Screen: screens/wg-settings (the section "Merge grants": who may ask merges of which repository into which base; set and revoked as the hub allows, ADR-1660 section 1)
   - Command: `merge grants --wg`, `merge grant-set --wg --person --repo --base --release --until`, `merge grant-revoke --wg`
@@ -1583,6 +1595,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: subscriptions-limits
 - Route: `PUT /v1/subscriptions/{id}`
   - Actions: subscriptions-edit, subscriptions-use, subscriptions-logout, subscriptions-add, subscriptions-add-many, subscriptions-mailbox
+- Route: `PUT /v1/subscriptions/{id}/addresses`
+  - Actions: subscriptions-addresses
 - Route: `DELETE /v1/subscriptions/{id}`
   - Actions: subscriptions-remove
 - Route: `GET /v1/me/mailboxes`
@@ -2085,6 +2099,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: merge-request
 - Route: `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel`
   - Actions: merge-cancel
+- Route: `GET /v1/workgroups/{wg}/ci-starts`
+  - Actions: ci-start-view
+- Route: `POST /v1/workgroups/{wg}/ci-starts`
+  - Actions: ci-start
 - Route: `GET /v1/workgroups/{wg}/merge-grants`
   - Actions: merge-grants
 - Route: `POST /v1/workgroups/{wg}/merge-grants`
@@ -2298,6 +2316,9 @@ persons.
 - Step: next:to
   - Way without a person: `member list --org` (the user IDs of the other members to write to; ADR-1050)
   - Kind: built
+- Step: next:ci_start_action_off
+  - Way without a person: `pr ci-start --head` once the platform switches it on for this hub (per environment, no setting of the account); until then the heavy checks start only with a comment at GitHub by an account with write access (docs/platform/pull-request-records.md, "The comments end")
+  - Kind: outside
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote`
   - Kind: person

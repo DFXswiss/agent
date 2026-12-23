@@ -520,17 +520,23 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resig
     return entry
 
 
-def _shared_entry(item: dict[str, Any], book: subaddresses.Book | None) -> dict[str, Any]:
-    """A subscription of another owner as `list` shows it (module docstring): its `title`, the address sealed for the
-    members, else why there is none with the repair (`subaddresses.named`; owner order of 2026-12-23), and its owner's
-    ID - never its owner's member name and never its own name."""
+def _shared_entry(item: dict[str, Any], opener: subaddresses.Opener | None) -> dict[str, Any]:
+    """A subscription of another owner as `list` shows it (module docstring): its `title`, the address the hub returns
+    with its row opened with the organization's member key, else why there is none with the repair
+    (`subaddresses.named`; owner order of 2026-12-23), and its owner's ID - never its owner's member name and never its
+    own name."""
     reading = _reading(item)
     reading.pop("device_id", None)
     owner = item.get("owner_id")
+    title = (
+        {}
+        if opener is None
+        else subaddresses.named(opener, item["id"], item.get("address"), owner if isinstance(owner, str) else None)
+    )
     return {
         "id": item["id"],
         "label": subsummary.shared_label(item["id"]),
-        **({} if book is None else subaddresses.named(book, item["id"], owner if isinstance(owner, str) else None)),
+        **title,
         "owner_id": owner,
         "use": item["via"],
         **reading,
@@ -564,21 +570,28 @@ def _org_names(account: Account, org: str) -> Names | None:
         return None
 
 
-def _shared_groups(account: Account, shared: list[dict[str, Any]], named: bool) -> list[dict[str, Any]]:
+def _shared_groups(
+    account: Account,
+    shared: list[dict[str, Any]],
+    named: bool,
+    addresses: dict[str, object] | None = None,
+) -> list[dict[str, Any]]:
     """`shared` of `list` (module docstring): one group per organization (`shared_org`), ordered by organization ID,
     with its verified name `org` (null without one), then the operator's pool (`org_id` and `org` null); each
     subscription once, most room first, an organization share with its owner's member name of that organization
     (`Account.names`; null while the organization names the owner nowhere or its names cannot be read, `_org_names`).
     Without `named` no names and no addresses are read (`org` null, no `title`): for the callers that use the entries
-    only."""
+    only; `addresses` then receives the hub's `address` of each row by its ID, for the caller to open."""
     names: dict[str, Names | None] = {}
     grouped: dict[str | None, list[dict[str, Any]]] = {}
-    book = subaddresses.read_book(account) if named and shared else None
+    opener = subaddresses.Opener(account) if named and shared else None
     for item in shared:
         org = shared_org(item["via"])
         if org is not None and org not in names:
             names[org] = _org_names(account, org) if named else None
-        grouped.setdefault(org, []).append(_shared_entry(item, book))
+        if addresses is not None:
+            addresses[str(item["id"])] = item.get("address")
+        grouped.setdefault(org, []).append(_shared_entry(item, opener))
     groups = [
         {
             "org_id": org,
@@ -592,11 +605,12 @@ def _shared_groups(account: Account, shared: list[dict[str, Any]], named: bool) 
     return groups
 
 
-def overview(account: Account, named: bool = True) -> dict[str, Any]:
+def overview(account: Account, named: bool = True, addresses: dict[str, object] | None = None) -> dict[str, Any]:
     """`subscriptions list` (module docstring), most room first (unknown last); the subscriptions of other owners the
     user's sessions may use apart, every one, under `shared` grouped by organization (`_shared_groups`, ADR-754).
     Without `named` the organizations and owners of `shared` are not read (the callers that need the own entries only:
-    `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`)."""
+    `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's `address` of
+    each shared row (`_shared_groups`)."""
     found, shared = listing(account)
     keys = account.cred_keys() if found else {}
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
@@ -606,7 +620,7 @@ def overview(account: Account, named: bool = True) -> dict[str, Any]:
         entry.update(subaddresses.own_title(entry))
     return {
         "subscriptions": sorted(entries, key=_most_room),
-        "shared": _shared_groups(account, shared, named),
+        "shared": _shared_groups(account, shared, named, addresses),
     }
 
 
@@ -1323,11 +1337,15 @@ class OwnNames:
         self.account = account
         self.found: dict[str, dict[str, Any]] | None = None
         self.owners: dict[str, str | None] = {}
-        self.book: subaddresses.Book | None = None
+        self.addresses: dict[str, object] = {}
+        """The hub's `address` of each subscription of another owner the list holds, by its ID."""
+        self.opener = subaddresses.Opener(account)
+        self.program: tuple[str, str | None] | str | None = None
+        self.program_read = False
 
     def get(self, record_id: str) -> dict[str, Any]:
         if self.found is None:
-            listed = overview(self.account, named=False)
+            listed = overview(self.account, named=False, addresses=self.addresses)
             self.found = {item["id"]: item for item in listed["subscriptions"]}
             # the owners of the subscriptions of other owners the user's sessions may use, as the hub names them
             self.owners = {
@@ -1343,25 +1361,39 @@ class OwnNames:
         if own:
             return subaddresses.own_title({"id": record_id, **own})
         if record_id not in self.owners:
-            return subaddresses.missing("gone", record_id)
+            return self.own_program(record_id) or subaddresses.missing("gone", record_id)
         owner = self.owners[record_id]
-        return subaddresses.named(self.addresses(), record_id, owner if isinstance(owner, str) else None)
+        return subaddresses.named(
+            self.opener, record_id, self.addresses.get(record_id), owner if isinstance(owner, str) else None
+        )
 
-    def addresses(self) -> subaddresses.Book:
-        """The addresses sealed for the user's organizations, read once, only when another owner's record is named."""
-        if self.book is None:
-            self.book = subaddresses.read_book(self.account)
-        return self.book
+    def own_program(self, record_id: str) -> dict[str, Any] | None:
+        """The title of the user's own login of the second program when `record_id` is it (its address from the opened
+        own record, `subaddresses.own_program`, read once), else None."""
+        if not self.program_read:
+            self.program = subaddresses.own_program(self.account)
+            self.program_read = True
+        found = self.program
+        # a login that does not open names no ID: it cannot be told apart from another record, which stays `gone`
+        if isinstance(found, tuple) and found[0] == record_id:
+            return subaddresses.program_title(found, record_id)
+        return None
 
     def named(self, entry: dict[str, Any]) -> dict[str, Any]:
         """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own`, the `name` the user may read and
         its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
         `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
-        `status` and `code`), another owner's record by the address sealed for the members (`foreign_label`), never by
-        its owner's name."""
+        `status` and `code`), the own login of the second program by its token's address, another owner's record by the
+        address the hub returns with the entry (else with its row of the list; `foreign_label`), never by its owner's
+        name."""
         own = entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
-        shown = {**entry, "own": own, "name": found.get("name")}
+        # the sealed address is opened below, never shown
+        shown = {
+            **{key: value for key, value in entry.items() if key != "address"},
+            "own": own,
+            "name": found.get("name"),
+        }
         if found.get("status") == "unverifiable":
             shown.update({key: found[key] for key in ("status", "code") if key in found})
         elif own:
@@ -1370,10 +1402,14 @@ class OwnNames:
         if own:
             if found:
                 return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
-            return {**shown, **subaddresses.missing("gone", str(entry["subscription_id"]))}
+            record_id = str(entry["subscription_id"])
+            return {**shown, **(self.own_program(record_id) or subaddresses.missing("gone", record_id))}
+        if "address" not in entry:
+            # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
+            return {**foreign_label(shown), **self.title(str(entry["subscription_id"]))}
         owner = entry.get("owner_id")
         title = subaddresses.named(
-            self.addresses(), entry["subscription_id"], owner if isinstance(owner, str) else None
+            self.opener, str(entry["subscription_id"]), entry["address"], owner if isinstance(owner, str) else None
         )
         return {**foreign_label(shown), **title}
 
@@ -1447,6 +1483,10 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     if not isinstance(block, dict) or not _served_valid(block):
         raise unverified("response_invalid")
     current = block.get("current")
+    # the one in use now is among the served ones, which carry its address (ADR-1892 section 6c)
+    carried = {str(item["subscription_id"]): item["address"] for item in block["served"] if "address" in item}
+    if current is not None and "address" not in current and str(current["subscription_id"]) in carried:
+        current = {**current, "address": carried[str(current["subscription_id"])]}
     shown = {
         "access": block.get("access"),
         "now": "none" if current is None else names.named(current),

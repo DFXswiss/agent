@@ -101,11 +101,17 @@ class Hub:
             return {"record": self.own_program}
         if (method, path) == ("GET", "/v1/me/subscriptions"):
             return {"subscriptions": [self._meta(rid) for rid, owner in self.owners.items() if owner == self.user]}
-        if (method, path) == ("GET", f"{base}/subscriptions"):
+        if method == "GET" and path in (f"{base}/subscriptions", f"{base}/subscriptions?records=sealed"):
             rows = [self._meta(rid) for rid, owner in self.owners.items() if owner == self.org]
             answer: Json = {"subscriptions": rows, "rotation_due": False}
             if self.program_rows is not None:
                 answer["program_records"] = self.program_rows
+            if path.endswith("?records=sealed"):
+                # every record sealed as stored, and the addresses with the ones that are due (ADR-1892 section 6c)
+                answer["records"] = [
+                    {"id": row["id"], "record": self.records[row["id"]]} for row in rows if row["id"] not in self.gone
+                ]
+                answer["addresses"] = []
             return answer
         if method == "GET" and path.startswith("/v1/subscriptions/"):
             rid = path.rsplit("/", 1)[1]
@@ -315,10 +321,14 @@ def test_a_transfer_moves_the_own_subscriptions_of_the_domain_and_back(account: 
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(dfx, "done")]
     assert account.hub.owners == {dfx: account.org, other: account.user_id}
     assert _opened(account, dfx, account.ok[1])["mailbox"]["imap_password"] == "p"
+    account.hub.calls.clear()
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     assert [(row["id"], row["email"], row["status"], row["own_mailbox"]) for row in listed["subscriptions"]] == [
         (dfx, "seat@example.com", "logged_in", True)
     ]
+    # its one name as the page's list of the organization names it, from one request - never a read per row
+    assert listed["subscriptions"][0]["title"] == "seat@example.com"
+    assert account.hub.calls == [("GET", f"/v1/orgs/{account.org}/subscriptions?records=sealed")]
     # back: the record comes back under the user's own key
     back = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=moved["transfer"]["id"], back=True)
     returned = orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
@@ -503,6 +513,8 @@ def test_the_list_names_a_subscription_that_is_gone_or_does_not_open(account: Ac
     shown = {row["id"]: row.get("unverifiable") for row in listed["subscriptions"]}
     assert shown[gone] == "not_found"
     assert shown[sealed] == "header_invalid"  # still the user's own record: its header names another owner
+    titles = {row["id"]: row["address_missing"] for row in listed["subscriptions"]}
+    assert titles == {gone: "gone", sealed: "unverifiable"}
     # the rotation reads only the organization's records: no subscription here, and the user's own identity is skipped
     account.hub.owners.clear()
     account.hub.own_identity = {

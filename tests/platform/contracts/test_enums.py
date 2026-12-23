@@ -463,9 +463,6 @@ SPEC_EVENT_MATRIX = [
     ("board.profile", "org", "user", "org_admin"),
     # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saves a rule (D-906-2)
     ("rule.profile", "org", "user", "org_admin"),
-    # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md): any member writes, a reader takes it
-    # only from an author who may open the record
-    ("subscription.address", "org", "user", "org_member"),
     # ADR-906 section 4 (contracts/changes/WM-07.md): planning is every member's (D-906-2)
     ("sprint.profile", "org", "user", "org_member"),
     # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
@@ -546,7 +543,6 @@ SPEC_EVENT_KINDS = (
     " task.worklog"  # ADR-906 section 9 (contracts/changes/WM-16b.md)
     " task.todo"  # pull-request-records.md (contracts/changes/TASK-TODOS.md)
     " rule.profile"  # ADR-906 section 8 (contracts/changes/WM-14.md)
-    " subscription.address"  # ADR-1892 amendment of 2026-12-23 (contracts/changes/SUBSCRIPTION-ADDRESS.md)
 )
 
 
@@ -710,6 +706,9 @@ ML03_LAUNCHER_AUDIT = "device.launcher_order"
 TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop"
 """A person or a session added a to-do to a task or marked it done, or a person dropped it (pull-request-records.md,
 "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from INDEX.json."""
+CI_START_AUDIT = "pr.ci_start"
+"""A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
+(pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

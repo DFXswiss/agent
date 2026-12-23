@@ -155,6 +155,8 @@ export const VIEW_PATTERNS = {
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)
     '/github/:owner/:repo/pull/:number',
     '/github/:owner/:repo/pull/:number/all',
+    // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md)
+    '/github/:owner/:repo/pull/:number/ci-starts/:wg',
     // the approval page of a production deploy request (ADR-849 section 7)
     '/deploy/:target/:request',
     '/deploy/:target/:request/keys',

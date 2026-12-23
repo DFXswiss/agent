@@ -83,6 +83,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls": "capped:1000",
     "/v1/orgs/{org}/pulls/changes": "capped:1000",
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
+    # pull request records: a page of `records.lists.PAGE` (50) records with its `next`, and the at most
+    # `records.lists.MAX_FINDINGS` (50) findings of one record
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/records": "capped:50",
+    "/v1/orgs/{org}/records/{record}/findings": "capped:50",
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
     "/v1/orgs/{org}/pull-overview": "capped:50",
@@ -99,6 +103,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls/auto-fix": "capped:50",
     # ADR-1088 section 13: the open orders of the device's sessions, the query's LIMIT 100 (`autofix.delivery`)
     "/v1/device/fix-orders": "capped:100",
+    # the open starts of checks of the device's workgroups, `cistart.store.DEVICE_SHOWN` (20, one socket line)
+    "/v1/device/ci-starts": "capped:20",
+    # a page of `cistart.store.SHOWN` (20) starts of checks of one pull request, paged with `before`
+    "/v1/workgroups/{wg}/ci-starts": "capped:20",
     # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
     "/v1/device/launcher/orders": "capped:32",
     # ML-06, first part: the device's recent links, one per work VM, at most `agent_hub.guestlink.store.LINKS_MAX` (128)

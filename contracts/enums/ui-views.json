@@ -194,6 +194,7 @@
       "/offers",
       "/github/:owner/:repo/pull/:number",
       "/github/:owner/:repo/pull/:number/all",
+      "/github/:owner/:repo/pull/:number/ci-starts/:wg",
       "/deploy/:target/:request",
       "/deploy/:target/:request/keys"
     ]
