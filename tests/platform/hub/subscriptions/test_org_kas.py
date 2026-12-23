@@ -310,7 +310,9 @@ def test_an_agent_paired_to_a_session_never_gets_or_changes_the_kas_login(desk: 
     ):
         assert (response.status_code, response.json()) == (404, {"error": "not_found"})
     # paired to no session again, the admin's agent reads it as before
-    studio.execute("UPDATE hub.agent SET session_id = NULL, device_id = NULL, device_sig = NULL WHERE id = %s", agent.id)
+    studio.execute(
+        "UPDATE hub.agent SET session_id = NULL, device_id = NULL, device_sig = NULL WHERE id = %s", agent.id
+    )
     assert agent.browser.get(_url(studio)).json() == stored
 
 

@@ -27,11 +27,11 @@ import pytest
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
+from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.subscriptions import test_org_owned as first_program
-from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.subscriptions.test_org_kas import KAS, _body, _in_session, _org_record, _url
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed, slowest_once
