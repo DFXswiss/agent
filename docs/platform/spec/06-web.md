@@ -250,7 +250,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: its full list: every conversation, read page by page from the hub (§6.3)
   - Right: org:member
 - Route: `/o/:org/messages/:member`
-  - Screen: one conversation: the newest ten messages and the composer (§6.3)
+  - Screen: one conversation: the newest five messages (`MESSAGES_SHOWN`, C2) and the composer (§6.3)
   - Right: org:member
 - Route: `/o/:org/messages/:member/all`
   - Screen: its full list: every message of the conversation, newest first (§6.3)
