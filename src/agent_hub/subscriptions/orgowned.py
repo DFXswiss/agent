@@ -15,7 +15,10 @@ another user's record.
   moved there back to the caller (`to_user`). The hub moves no key: the caller's client seals each record again under
   the new owner's current epoch and stores it item by item (`put_item`), each in one short transaction; the record
   keeps its ID, so its readings, limits, usage and history stay attached, and the mirrors that name the owner
-  (`MIRRORS`) follow it.
+  (`MIRRORS`) follow it. A job also moves the caller's one primary subscription login of the second agent program's
+  family (`PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) to the organization's one primary record of the kind and
+  back, by the same steps: the record is updated in place, so there is never a second live copy of the login, and a
+  renewal stored meanwhile is a newer version the item's write refuses (`version_conflict`) until the client sealed it.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
   admins, their agents) and every record of the organization sealed again under it, all or nothing; the client of an
   admin runs it after an admin was removed or demoted (section 2).
@@ -157,30 +160,61 @@ _MOVED_BY = (
 )
 """The records among some that were moved from the user to the organization by a job item that is done (the
 rollback's condition), one probe of `subscription_transfer_item_credential` per record in one statement."""
-_OWNERS = "SELECT id, owner_id, owner_kind, is_primary FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = %s"
+PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
+"""The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
+second agent program's family, which a person holds as its one primary record of the kind and an organization holds as
+its one primary record of the kind (`records.ORG_PRIMARY_KINDS`), moved without a new login like the further
+subscriptions of the first program - one record, so never two live copies of one login."""
+MOVABLE = (KIND, *sorted(PROGRAM_KINDS))
+_OWNERS = (
+    "SELECT id, owner_id, owner_kind, is_primary, kind FROM hub.credential WHERE id = ANY(%s::uuid[])"
+    " AND kind = ANY(%s::text[])"
+)
+_PRIMARY_HELD = "SELECT kind FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s::text[]) AND is_primary"
+"""The kinds of `PROGRAM_KINDS` the new owner holds a primary record of already (one probe of the unique index
+`credential_owner_primary` per kind): such a record is no target, as two primary records of one kind cannot exist."""
 
 
-def _item_owners(
-    connection: Connection, org: UUID, user: UUID, direction: str, wanted: Sequence[UUID]
-) -> list[tuple[UUID, UUID, UUID]]:
-    """`(record, from, to)` of every record of a new job, in two statements for up to `MAX_ITEMS` records (ADR-1191);
+@dataclass(frozen=True)
+class Moved:
+    """One record of a new job (`_item_owners`): its ID, kind, former and new owner."""
+
+    record_id: UUID
+    kind: str
+    source: UUID
+    target: UUID
+
+
+def movable(kind: str, primary: bool) -> bool:
+    """A record a job moves (module docstring): a further subscription of the first program (never a primary one), or
+    the primary subscription login of the second program's family (`PROGRAM_KINDS`)."""
+    return (kind == KIND and not primary) or (kind in PROGRAM_KINDS and primary)
+
+
+def _item_owners(connection: Connection, org: UUID, user: UUID, direction: str, wanted: Sequence[UUID]) -> list[Moved]:
+    """Every record of a new job, in at most three statements for up to `MAX_ITEMS` records (ADR-1191);
     `request_invalid` (pointer `/subscriptions`) when one of them is a record the caller may not move in that
-    direction."""
+    direction, `409 conflict` with the reason `exists` when the new owner holds a primary record of a moved kind
+    of `PROGRAM_KINDS` already."""
     found = {
-        UUID(str(row[0])): (records.Owner(UUID(str(row[1])), str(row[2])), bool(row[3]))
-        for row in connection.execute(_OWNERS, ([str(item) for item in wanted], KIND))
+        UUID(str(row[0])): (records.Owner(UUID(str(row[1])), str(row[2])), bool(row[3]), str(row[4]))
+        for row in connection.execute(_OWNERS, ([str(item) for item in wanted], list(MOVABLE)))
     }
     moved: set[UUID] = set()
     if direction != TO_ORG:
         rows = connection.execute(_MOVED_BY, ([str(item) for item in wanted], user, org))
         moved = {UUID(str(row[0])) for row in rows}
     expected = records.Owner(user, records.USER) if direction == TO_ORG else records.Owner(org, records.ORG)
+    source, target = (user, org) if direction == TO_ORG else (org, user)
     owners = []
     for record_id in wanted:
-        owner, primary = found.get(record_id, (None, True))
-        if primary or owner != expected or (direction != TO_ORG and record_id not in moved):
+        owner, primary, kind = found.get(record_id, (None, True, KIND))
+        if not movable(kind, primary) or owner != expected or (direction != TO_ORG and record_id not in moved):
             raise HubError("request_invalid", detail={"pointers": ["/subscriptions"]})
-        owners.append((record_id, user, org) if direction == TO_ORG else (record_id, org, user))
+        owners.append(Moved(record_id, kind, source, target))
+    kinds = sorted({item.kind for item in owners if item.kind in PROGRAM_KINDS})
+    if kinds and connection.execute(_PRIMARY_HELD, (target, kinds)).fetchone() is not None:
+        raise HubError("conflict", detail={"reason": "exists"})
     return owners
 
 
@@ -209,12 +243,14 @@ def start_transfer(
         unchanged()  # an identical repeat writes nothing
         return transfer_view(connection, org, transfer_id)
     owners = _item_owners(connection, org, user, direction, wanted)
-    # the new owner holds at most `MAX_SUBSCRIPTIONS` records: its own and those of its pending items (ADR-1892)
-    target = owners[0][2]
+    # the new owner holds at most `MAX_SUBSCRIPTIONS` records: its own and those of its pending items (ADR-1892); a
+    # primary record of `PROGRAM_KINDS` is no further subscription and counts in no such bound
+    target = owners[0].target
+    further = sum(1 for item in owners if item.kind == KIND)
     pending = connection.execute(
         "SELECT count(*) FROM hub.subscription_transfer_item WHERE to_owner = %s AND state = 'pending'", (target,)
     ).fetchone()
-    if _held(connection, target) + int(cast(tuple[int], pending)[0]) + len(owners) > MAX_ITEMS:
+    if further and _held(connection, target) + int(cast(tuple[int], pending)[0]) + further > MAX_ITEMS:
         raise HubError("size_exceeded")
     connection.execute(
         "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, created_at,"
@@ -225,7 +261,7 @@ def start_transfer(
         cursor.executemany(
             "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
             " updated_at) VALUES (%s, %s, %s, %s, 'pending', %s)",
-            [(transfer_id, record_id, source, target, now) for record_id, source, target in owners],
+            [(transfer_id, item.record_id, item.source, item.target, now) for item in owners],
         )
     _audit(
         connection,
@@ -356,18 +392,23 @@ def put_item(
     owner = records.Owner(target, target_kind)
     records.lock_owner(connection, source, records.USER if target_kind == records.ORG else records.ORG)
     records.lock_owner(connection, target, target_kind)
-    stored = records.load_identity(connection, record_id, KIND)
+    kind = _kind_of(connection, record_id)
+    stored = records.load_identity(connection, record_id, kind)
     if state == "done" and stored is not None and stored.owner == owner:
         unchanged()  # an idempotent retry writes nothing
         return records.Change(version=stored.version, devices=(), stored=False)
     if state != "pending" or stored is None or stored.owner.id != source:
         raise HubError("conflict", detail={"reason": "transfer_item_moved"})
-    if _held(connection, target) >= MAX_ITEMS:
+    if kind == KIND and _held(connection, target) >= MAX_ITEMS:
         raise HubError("size_exceeded")
+    if kind in PROGRAM_KINDS and connection.execute(_PRIMARY_HELD, (target, [kind])).fetchone() is not None:
+        raise HubError("conflict", detail={"reason": "exists"})
+    # a renewal of the login stored meanwhile (the provider rotates its refresh token) is a newer version: the client
+    # opens it and seals it again, so the moved record holds the newest tokens and no copy of the login stays behind
     if expected_version != stored.version:
         raise HubError("version_conflict", detail={"expected": stored.version})
     header = records.verify_record(
-        record, owner=target, kind=KIND, author=author, epoch=cred_epoch(connection, str(target))
+        record, owner=target, kind=kind, author=author, epoch=cred_epoch(connection, str(target))
     )
     if header["id"] != str(record_id) or header["version"] != expected_version + 1:
         raise HubError("request_invalid", detail={"pointers": ["/record/header"]})
@@ -403,9 +444,30 @@ def put_item(
         },
         agent=author.id if author.kind == "agent" else None,
     )
-    devices = set(notices.note_change(connection, source, [KIND], now, root_key=root_key))
-    devices |= set(notices.note_change(connection, target, [KIND], now, root_key=root_key))
+    devices = set(notices.note_change(connection, source, [kind], now, root_key=root_key))
+    devices |= set(notices.note_change(connection, target, [kind], now, root_key=root_key))
     return records.Change(version=version, devices=tuple(sorted(devices, key=str)))
+
+
+def program_record(connection: Connection, record_id: UUID) -> records.Identity | None:
+    """The record of a job when it is a primary record of `PROGRAM_KINDS` (one probe of the primary key per kind),
+    None otherwise."""
+    for kind in sorted(PROGRAM_KINDS):
+        found = records.load_identity(connection, record_id, kind)
+        if found is not None:
+            return found
+    return None
+
+
+def _kind_of(connection: Connection, record_id: UUID) -> str:
+    """The stored kind of a job's record (one probe of the primary key): a kind of `MOVABLE`, else `409 conflict`
+    (`transfer_item_moved`: the record is gone)."""
+    row = connection.execute(
+        "SELECT kind FROM hub.credential WHERE id = %s AND kind = ANY(%s::text[])", (record_id, list(MOVABLE))
+    ).fetchone()
+    if row is None:
+        raise HubError("conflict", detail={"reason": "transfer_item_moved"})
+    return str(row[0])
 
 
 def fail_item(
@@ -553,14 +615,9 @@ def _rotate_org(
         detail={"epoch": epoch, "records": len(updates), "owner_kind": records.ORG},
         agent=author.id if author.kind == "agent" else None,
     )
-    # the organization's primary records of `records.ORG_PRIMARY_KINDS` only to the central executors that read them
-    devices = (
-        notices.note_change(
-            connection, org, sorted(kinds), now, root_key=root_key, central_kinds=records.ORG_PRIMARY_KINDS
-        )
-        if kinds
-        else []
-    )
+    # every record of the organization, its primary record of the second program's subscription kind included, is
+    # noticed to every holder of its key (ADR-1882 amendment of 2026-12-23)
+    devices = notices.note_change(connection, org, sorted(kinds), now, root_key=root_key) if kinds else []
     return records.Rotation(devices=tuple(devices), recipients=wrapped.recipients)
 
 

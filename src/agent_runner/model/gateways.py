@@ -406,9 +406,10 @@ async def _ordered_entry(env: SessionEnv, session: LocalSession, wanted: Any, or
     """`ordered_target` of an order of the session's kind; `ordered.Refused` when the runner's own check fails."""
     known = provisions(env.context).stamps.get(session.id)
     if order.source == orders.SHARED and await family_of_session(env, session) != provision.CLAUDE:
-        # the organization's subscription of a further program's family is opened only by a central executor's relay
-        # (ADR-1882 as amended on 2026-12-21, KONZEPT E-95; `relay_target`), never on this device's direct path
-        raise ordered.Refused(orders.ORDER_INVALID)
+        # the organization's subscription of a further program's family: opened on this device with the organization's
+        # key like its first-program subscriptions (ADR-1882 amendment of 2026-12-23, `ordered._program_org`), in place
+        found = await ordered.provide(env, wanted, order, start=False)
+        return found.stamp, None if known == found.stamp else found.credential
     if order.label != orders.OPERATOR:
         if await operator.bound(env.context, session.id) is None:
             return None

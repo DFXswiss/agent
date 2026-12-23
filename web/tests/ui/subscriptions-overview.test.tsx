@@ -149,6 +149,7 @@ async function manyWorld(): Promise<CredWorld> {
 }
 
 const OPERATOR_ID = '0190f000-0000-7000-8000-0000000008ff';
+const TEAM_GPT = 'team-gpt@example.com';
 
 /** Waits until the records of the list are opened: the page stands before (owner rule 2026-12-12: within 100 ms), the
  *  names follow (`subscriptions.opening`). */
@@ -709,6 +710,50 @@ describe("My subscriptions: the second agent program's own subscription", () => 
       expect(text).not.toMatch(/error code/i);
     }
     expect(document.body).toHaveTextContent(`${unreadable} – not verifiable: never usable`);
+  });
+
+  // ADR-1882 as amended on 2026-12-23: once the login is the organization's (moved there, or logged in for it), the hub
+  // names it as a subscription of the organization (`shared.usable_by`, `summary.shared_rows`: source `shared`, provider `openai`),
+  // so the page shows it as it shows the organization's first-program subscriptions - never as the person's own
+  /** The first program's own subscription and the organization's login of the second program, which the hub lists
+   *  under `shared` of `GET /v1/me/subscriptions` and names with source `shared` in the summary. */
+  async function orgWorld() {
+    const t = await world();
+    t.client.on(LIST, () => ({
+      subscriptions: [item(1, { reading: read() })],
+      shared: [{ id: PROGRAM, owner_id: t.org, via: { pool: false, orgs: [t.org] }, reading: null }],
+    }));
+    // an admin of the organization (here the reader) sealed the login's address for the members (ADR-1892 §6b)
+    addresses(t.store, t.org, { [PROGRAM]: [TEAM_GPT, t.me.id] });
+    await serve(t, 1, 'Seat');
+    const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
+    const org = program({ source: 'shared' });
+    delete (org as Record<string, unknown>).program;
+    t.client.on(SUMMARY, () => asked(NOW, [], variant(NOW, [first, org])));
+    await assertServedPair(t.client);
+    return t;
+  }
+
+  it("shows the organization's login as a subscription of the organization, not as the person's own", async () => {
+    const t = await orgWorld();
+    mount(t, PAGES, '/subscriptions?list=1');
+    await screen.findByTestId('subscriptions.list');
+    await opened();
+    expect(keys()).toEqual(expect.arrayContaining([id(1), PROGRAM]));
+    const shared = row(PROGRAM);
+    expect(within(shared).getByTestId('subscriptions.row.name')).toHaveTextContent(TEAM_GPT);
+    expect(shared).not.toHaveTextContent('Your ChatGPT subscription');
+    expect(within(shared).getByTestId('subscriptions.row.free')).toHaveTextContent('net 48% free');
+    expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
+  });
+
+  it("names the organization's login in German as a shared one, never as the person's own", async () => {
+    const t = await orgWorld();
+    mount(t, PAGES, '/subscriptions?list=1', 'de');
+    await screen.findByTestId('subscriptions.list');
+    await opened();
+    expect(within(row(PROGRAM)).getByTestId('subscriptions.row.name')).toHaveTextContent(TEAM_GPT);
+    expect(row(PROGRAM)).not.toHaveTextContent('Dein ChatGPT-Abo');
   });
 
   it('shows no such row while the hub names none (the switch off)', async () => {
