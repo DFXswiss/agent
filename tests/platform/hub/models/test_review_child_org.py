@@ -190,16 +190,20 @@ def test_the_subscription_of_another_organization_serves_no_session_of_this_one(
 ) -> None:
     """No access for another organization: a record of the family that another organization holds, whose key the
     scene's devices even hold, is no record of the task's organization - the reviewer of a member without an own record
-    is refused `combination_unavailable` (`credential`), and a pinned session never orders it."""
+    gets no session of the second program; since the ADR-1882 amendment "Review 2 falls back to the base's model" it
+    runs on the base's `review2_model` with the reason `credential`, and a pinned session never orders the record."""
     _accepted(monkeypatch, accepted=True)
-    _task, session, ops = _main(keys)
+    task, session, ops = _main(keys)
     other = str(new_id())
     foreign = _org_record(keys, other)
     _wrap(keys, keys.device, keys.issuer, org=other)
     _holds_key(keys)
-    operation, _answer = _review(ops, session, ASTRA)
-    assert ops.operation(operation)[:2] == ("rejected", "combination_unavailable")
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
+    child = str(answer["child_session_id"])
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("credential",)]
     with keys.hub.pool.connection() as connection:
         assert access.org_record(connection, UUID(_desk(keys).org), KIND) is None
         assert access.org_record(connection, UUID(other), KIND) == UUID(foreign)
@@ -452,7 +456,7 @@ def test_a_session_on_the_organizations_subscription_is_named_where_the_reader_m
     session, record = _pinned_main(keys)
     hub = keys.hub
     with pytest.MonkeyPatch.context() as patch, hub.pool.connection() as connection:
-        patch.setattr(explain, "shown", lambda *_args: explain.Shown(frozenset({record}), False))
+        patch.setattr(explain, "shown", lambda *_args, **_names: explain.Shown(frozenset({record}), False))
         platform: PlatformState | None = None
         found = explain.decision(connection, UUID(session), UUID(_desk(keys).org), UUID(new_id()), platform)
     assert found is not None
@@ -546,10 +550,13 @@ def test_leaving_an_organization_subscription_that_is_gone_or_replaced(keys: Key
     assert _shown(rows) == [_switch("operator", "subscription", "unusable", None)]
 
 
-def test_the_former_access_of_a_further_family_follows_the_step_the_decision_read(keys: Keys) -> None:
+def test_the_former_access_of_a_further_family_follows_the_step_the_decision_read(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every branch of `Reader._former_program` on the steps a decision keeps (`Reader.program`): the own record used up
     with its release, used up for a time nobody knows (`probe`: no release), not usable, missing; a step the decision
-    did not read; a task that read production logs (fail closed, nothing read); and the first program's rule for a
+    did not read; a task that read production logs (as before the read for the permitted second program's family, fail
+    closed for a family outside the list); and the first program's rule for a
     session of a relayed family and one without a further pin."""
     from agent_hub.agents import combinations  # noqa: PLC0415
     from agent_hub.models import moves  # noqa: PLC0415
@@ -574,12 +581,18 @@ def test_the_former_access_of_a_further_family_follows_the_step_the_decision_rea
         assert reader.former(shared) == moves.Former(access.OPERATOR, moves.RELEASED)
         reader.program[access.ORG_PROGRAM] = None
         assert reader.former(shared) == moves.Former(access.OPERATOR, moves.REMOVED)
+        # ADR-775 section 3 as amended on 2026-12-23: the second program's family is permitted, so a task that read
+        # production logs is judged by the steps as before the read; a family outside the list fails closed
         logs = access.Reader(
             connection, dataclasses.replace(facts, logs=True), keys.hub.config.model_catalog, facts.org
         )
         logs.program[access.ORG_PROGRAM] = access.Step(access.FREE, source=access.SHARED, key=record)
+        assert logs.former(shared) == moves.Former(access.OPERATOR, moves.RELEASED)
+        assert logs.former(own) == moves.Former("subscription", moves.RELEASED)
+        monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
         assert logs.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
         assert logs.former(own) == moves.Former("subscription", moves.UNUSABLE)
+        monkeypatch.undo()
         # Review 1 of #1979 at 4387a64: a session that fails whatever is free (`Facts.unavailable`: `_fixed` decides
         # before `_program_order` reads any step, `Reader.program` stays empty) is not released from either record -
         # a session the further program cannot run yet, still pinned, and one whose pin is not read while the feature
@@ -743,9 +756,13 @@ def _kept(keys: Keys, facts: Any, current: tuple[Any, ...]) -> bool:
         return access._holds((*current, None, True, None), access.Order(reason=access.UNAVAILABLE), reader)
 
 
-def test_the_organizations_record_holds_the_order_only_while_its_provider_refuses_exactly_it(keys: Keys) -> None:
+def test_the_organizations_record_holds_the_order_only_while_its_provider_refuses_exactly_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Every case of `access._holds_organization` but the hold itself (tested above): no further family, a relayed
-    family, an API key pin and a task that read production logs never hold; nor does a record that is missing, used up
+    family, an API key pin and a task that read production logs while its family is outside the permitted provider
+    families never hold (a read of the permitted second program's family holds as before it); nor does a record that is
+    missing, used up
     rather than refused (the fallback or the wait decides), or replaced by a new login (another ID than the order's)."""
     from agent_hub.agents import combinations  # noqa: PLC0415
 
@@ -761,7 +778,12 @@ def test_the_organizations_record_holds_the_order_only_while_its_provider_refuse
         combinations.find("codex-app-server", "openai", "api_key"),
     ):
         assert _kept(keys, dataclasses.replace(facts, pinned=pinned), current) is False, pinned
+    # ADR-775 section 3 as amended on 2026-12-23: a production log read holds the order of the permitted second
+    # program's family as before the read; a family outside the list never holds (fail closed)
+    assert _kept(keys, dataclasses.replace(facts, logs=True), current) is True
+    monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
     assert _kept(keys, dataclasses.replace(facts, logs=True), current) is False
+    monkeypatch.undo()
     # a new login of the organization replaced the record: the order names another one
     assert _kept(keys, facts, ("subscription", "shared", str(new_id()))) is False
     # used up rather than refused
@@ -802,14 +824,15 @@ def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organizat
     assert asked == [task.org_id, task.org_id]
 
 
-def test_the_organizations_subscription_never_serves_a_task_that_read_production_logs(
+def test_the_organizations_subscription_serves_a_task_that_read_production_logs(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-775 section 3 holds for the organization's subscription as for the owner's own record: no child of the
-    second program; the reviewer runs the base's model (ADR-1882 amendment of 2026-12-23, reason `logs_read`)."""
+    """ADR-775 section 3 as amended on 2026-12-23 holds for the organization's subscription as for the owner's own
+    record: the second program's family is a permitted provider family, so the reviewer of a task that read production
+    logs runs the second program on the organization's subscription, and no fallback is recorded."""
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
-    _org_record(keys)
+    record = _org_record(keys)
     _holds_key(keys)
     desk = _desk(keys)
     now = desk.hub.clock()
@@ -822,10 +845,13 @@ def test_the_organizations_subscription_never_serves_a_task_that_read_production
     )  # fmt: skip
     operation, answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("accepted", None)
-    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
     child = str(answer["child_session_id"])
-    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
-    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("logs_read",)]
+    assert keys.rows("SELECT agent_program, model_id FROM hub.session_combination WHERE session_id = %s", child) == [
+        (CODEX, ASTRA)
+    ]
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(ASTRA,)]
+    assert keys.rows("SELECT count(*) FROM hub.review2_fallback WHERE task_id = %s", task) == [(0,)]
+    assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
 
 def test_an_organization_holds_at_most_one_record_of_the_kind(keys: Keys) -> None:

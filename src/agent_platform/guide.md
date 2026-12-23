@@ -1197,9 +1197,9 @@ No line is longer than 400 characters, and a table holds short facts only; a tab
 Add a fact as a new line or list entry, never as a clause appended inside an existing sentence: then two pull requests that change different sentences merge without conflict.
 There, `python3 scripts/check_markdown.py` names every line that breaks the rule, and `python3 scripts/reflow_markdown.py <file>` reflows a file.
 
-Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
-VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
-it (ADR-552).
+Sessions run lint, formatting and tests of public and private repositories as test runs (operation `test.run`, each in a
+fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
+(ADR-552).
 The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
 head) runs only after the defect-free Review 1 comment of that head; the platform holds it until then, and before it a
 session runs only targeted tests of the changed files (ADR-655).
@@ -1284,6 +1284,7 @@ agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
+agent-platform pr same --wg <wg_id>                     # count each open pull request once: one linked again after a key rotation is one row with the age of its first open link; --dry-run lists them
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
@@ -1324,6 +1325,19 @@ No extra step of a person is needed because the one who asks is an agent: the hu
 agent-platform pr ready <owner>/<name>#<n>                          # hand a finished draft to its task's session to take it out of draft; the Ready rule decides
 agent-platform pr merge <owner>/<name>#<n>                          # merge now: the merge commit, or one line per blocker; --wg <wg_id> (default: the workgroup of its task), --wait S (0-3600)
 agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
+```
+
+**Start heavy checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts the checks of exactly one head as the comment `/agent-ci run <head sha> [<check> ...]` does - every heavy check of the base's `.agent/ci.json`, or each `--check`, light or heavy.
+It exists only while the hub has the switch `ci_start_action` on; otherwise the command ends `hub_refused` with `ci_start_action_off`, and the comment is the only way.
+The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `not_the_head`, `review1_missing`, `duplicate`).
+The CI controller takes the start on its next poll, at most once.
+`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
+`--before` with the page's `next` shows older ones.
+Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
+
+```
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <name>   # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
+agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 
 ```
@@ -1417,6 +1431,10 @@ of a new conflict by itself - `checked_at` is the time of the last read, `confli
 in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it; a
 pull request with an outcome (merged or closed) shows that outcome; `current` is the platform's own decision whether
 the state may be shown as it is (a settled state read at most 15 minutes ago, `merged` always, `checking` never).
+For a link of a closed task whose pull request the hub's own reader keeps, the platform writes `watch` itself from
+that reader (merged, closed, or `checking` once reopened); `checked_at` is then the time of that write, and `current`
+counts its 15 minutes from it: a `closed` such a link shows stays current for 15 minutes after the write, `merged`
+always.
 `untold` of a link (`pr list` and `pr show`, on each link) says since when and why no session of the task was told of
 the link's current conflict, or nobody read the link, for longer than 15 minutes - for example `device_away` (the
 session's device is not online), `session_ended` (the session ended and the notice waits for the next one), `identity`
@@ -1464,7 +1482,8 @@ each task of `involved`.
 same text the web client's "Fix conflicts" button sends).
 The task's own session then merges the base branch into
 the pull request's branch with a merge commit, resolves the conflicts and pushes the branch; it never merges, closes
-or force-pushes the pull request, and asks your user (`human.question`) when a resolution needs their decision.
+or force-pushes the pull request, decides a resolution it is unsure of itself and records it in the pull request, and
+asks your user (`human.question`, reason `order_conflict`) only when a resolution would change the core they decided.
 Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
@@ -1521,6 +1540,23 @@ the newest N. `browser frames --output DIR` watches the session's open browser l
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
+
+**The to-do list of a task** (docs/platform/pull-request-records.md; only while the hub has `task_todos` switched on,
+else `hub_refused` `task_todos_off` and nothing is sent).
+An open to-do keeps its task from being finished: `task.complete` is refused and the hub does not book the task while
+one is open.
+A session lists, adds and marks done its own task's to-dos with the operations `task.todo_list`, `task.todo_add` and
+`task.todo_done`; a person - and you for your user - does the same here and is the only one who drops a to-do.
+`done` takes only a pull request of the task at the head the hub knows (else `hub_refused` with `reason` `pull` or
+`head`); the list is for members of the task's organization.
+
+```sh
+agent-platform todo list --task <task_id>                  # by position with state and opened text; --after <position>
+agent-platform todo add --task <task_id> --text "<what is left>"   # the text is sealed as task.todo
+agent-platform todo done --task <task_id> --todo <todo_id> --pr <owner>/<name>#<n> --head <sha>
+agent-platform todo drop --task <task_id> --todo <todo_id>   # only a person; the row stays
+agent-platform todo pull --org <org_id> --pr <owner>/<name>#<n>   # the to-dos a pull request left, newest first
+```
 
 **Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
 with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and
@@ -1708,7 +1744,8 @@ printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
-                                             # the organization's key on a central executor that holds it, for every session
+                                             # the organization's key by a device that holds it (as `claude login` of
+                                             # the organization), for every session; only its quota is read centrally
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
@@ -2348,9 +2385,9 @@ queries).
 The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
 series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
 the series of a metric query; `truncated` when the answer would exceed 200 KiB.
-Only a session that runs on an Anthropic
-model reads logs, and only while every running session of its task does; once a task read logs, its sessions stay on
-Anthropic models.
+Only a session that runs on an own model access of the first or the second agent program reads logs (not DFX access
+or another provider), and only while every running session of its task does; once a task read logs, its sessions stay
+on such accesses.
 A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
 `rights_denied`; at most 2 queries of a task owner run at once, 20 per minute per task owner and per task, 4 on the
 whole platform (`limit_exceeded`).
@@ -2418,6 +2455,7 @@ agent-platform subscriptions transfer --org <org_id> --back --job <job_id>   # u
 agent-platform subscriptions transfer --org <org_id> --program --dry-run   # your own login of the second program
 agent-platform subscriptions transfer --org <org_id> --program   # move it to the organization, no new login
 agent-platform subscriptions org-rotate --org <org_id>           # a new key for the organization after an admin left
+agent-platform subscriptions addresses [--org <org_id>]          # store the subscriptions' addresses for the members
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
@@ -2554,7 +2592,12 @@ request per subscription, and the hub shows the job to every admin (`--dry-run` 
 interruption; `--back --job` moves them back to you).
 `subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
-whose renewal is due is not moved (`renewal_due` names when), and `--back --job` brings it back to you.
+whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
+(`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.
+Every refusal after the job's start names its `transfer_id` (a lost answer to the start: `transfer_unconfirmed`, look
+it up with `--job`); a new transfer while an earlier job's item is pending is
+`transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
+login to another organization - then a new transfer releases it.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 A member that is no admin sees none of it.

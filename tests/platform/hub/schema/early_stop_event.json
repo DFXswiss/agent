@@ -1,0 +1,68 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["case_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["event", "text"],
+    ["rule", "integer"],
+    ["cause", "text"],
+    ["turn_at", "timestamp with time zone"],
+    ["turn_seq", "integer"],
+    ["reason", "text"],
+    ["answers", "integer"],
+    ["device_id", "uuid"],
+    ["at", "timestamp with time zone"],
+    ["turn", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "id": "01930005-0000-7000-8000-0000000000cb",
+    "case_id": "01930005-0000-7000-8000-0000000000cb",
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "task_id": {"uuid": "new"},
+    "session_id": {"uuid": "new"},
+    "event": "found",
+    "rule": 1,
+    "cause": "question",
+    "turn_at": {"time": "now"},
+    "turn_seq": 1,
+    "device_id": {"uuid": "new"},
+    "at": {"time": "now"},
+    "turn": 3
+  },
+  "indexes": [
+    "(case_id) WHERE (event = ANY (ARRAY['final'::text, 'ordered'::text]))",
+    "(case_id) WHERE (event = 'delivered'::text)",
+    "(session_id, turn_seq) WHERE (event = 'found'::text)",
+    "(at, id) WHERE (event = 'found'::text)",
+    "(session_id, at DESC) WHERE (event = 'ordered'::text)"
+  ],
+  "closed": [
+    ["event", ["found", "final", "ordered", "delivered"]]
+  ],
+  "notes": {
+    "columns": [
+      "the cases of the early-stop check, append-only (#2194, migration 20261223084500_early_stop_event); turn, the",
+      "runner's number of the reported turn of a found row, last (#2310, migration 20261223165531_early_stop_turn)"
+    ],
+    "append_only": [
+      "every step of a case of the early-stop check (#2194, migration 20261223084500_early_stop_event)"
+    ],
+    "append_only_sample": [
+      "a found row, its own case (case_id = id), with the device that reported it, of the early-stop check (#2194)"
+    ],
+    "indexes": [
+      "one decision and one delivery per case, one case per turn end of a session, the cases the job decides oldest",
+      "first, and the session's continuations",
+      "(migration 20261223084500_early_stop_event)"
+    ],
+    "closed": [
+      "the steps of a case (migration 20261223084500_early_stop_event)"
+    ]
+  }
+}

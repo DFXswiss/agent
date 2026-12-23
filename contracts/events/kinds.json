@@ -354,6 +354,18 @@
       "device_pull": false
     },
     {
+      "kind": "task.todo",
+      "body": "events/task.todo.json",
+      "scopes": [
+        "wg"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
       "kind": "prompt",
       "body": "events/prompt.json",
       "scopes": [

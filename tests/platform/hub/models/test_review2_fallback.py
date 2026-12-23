@@ -4,7 +4,7 @@ model cannot be used for the task, and that Review 2 counts.
 The owner's decision, in his words: "wenn astra nicht verfügbar, egal welcher grund, dann auf fable zurückfallen, zum
 beispiel wenn zu wenig freies abo kontingent, dann fable".
 
-Each reason of `agent_hub.agents.review2_fallback.REASONS` is produced with the hub's own rows (a log query, no record
+Each reason the hub decides (`agent_hub.agents.review2_fallback.DECIDED`) is produced with the hub's own rows (no record
 of the family, a used-up mark of the subscription, a reviewer that failed before it worked, no device with the
 program's runtime); the session asks for the preferred model as the coordinator's job tells it, and the registration
 starts the reviewer on the base's model, keeps the fallback, names it in the device state, and every gate counts that
@@ -45,7 +45,7 @@ from tests.platform.hub.models.test_review_child import (
 )
 from tests.platform.hub.orgs.support import new_id
 
-REASONS = review2_fallback.REASONS
+REASONS = review2_fallback.DECIDED
 
 
 def _logs_read(keys: Keys, task: str, session: str) -> None:
@@ -94,9 +94,7 @@ def _cause(keys: Keys, ops: Any, task: str, session: str, reason: str) -> None:
     unless the reason is that nobody does."""
     if reason != review2_fallback.CREDENTIAL:
         _record(keys, keys.bill.scene.writer.id, "openai_subscription")
-    if reason == review2_fallback.LOGS:
-        _logs_read(keys, task, session)
-    elif reason == review2_fallback.QUOTA:
+    if reason == review2_fallback.QUOTA:
         _used_up(keys)
     elif reason == review2_fallback.START_FAILED:
         _start_failed(keys, ops, task, session)
@@ -227,13 +225,16 @@ def test_the_gates_count_the_base_models_review_2_only_for_a_task_that_fell_back
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
     repo = _linked(keys, task)
-    # before any fallback: the pull request has none, and only the preferred model counts
+    # the owner holds a record of the family, so the task can start the preferred model (the second amendment of
+    # 2026-12-23 decides the base's model for a task that cannot): before any fallback only the preferred model counts
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
     with keys.hub.pool.connection() as connection:
         assert review2_fallback.for_pulls(connection, [(repo, 7)]) == frozenset()
     fallback = hub_policy.load().review2_fallback("DFXswiss/agent", "develop")
     assert fallback == FABLE
     assert _counts((FABLE,), None) == {"word": "model"}
-    # nobody holds a record of the family: the reviewer falls back, and the pull request with it
+    # the subscription is used up: the reviewer falls back, and the pull request with it
+    _used_up(keys)
     operation, _answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("accepted", None)
     with keys.hub.pool.connection() as connection:
@@ -274,6 +275,58 @@ def test_the_newest_fallback_of_a_task_with_a_long_history(keys: Keys, monkeypat
     assert "DISTINCT ON" not in review2_fallback.OF_TASKS
 
 
+def test_a_task_that_cannot_start_the_preferred_model_has_the_base_model_decided_before_any_reviewer(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 second amendment of 2026-12-23 (the owner's decision: "den Hub auf Fable zurückfallen lassen, wenn das
+    Modell fehlt"): neither the organization nor the owner holds a record of the family, so before any reviewer is
+    asked for, every gate counts the base's model for the task's pull request, the device state names it for the task,
+    the coordinator's job names it, and nothing is recorded. Once a record arrives, the preferred model applies again
+    without a change of code - the owner's own record as well as the organization's."""
+    from agent_hub.coordinator import store as coordinator_store  # noqa: PLC0415
+    from tests.platform.hub.models.test_review_child_org import _org_record  # noqa: PLC0415
+
+    _accepted(monkeypatch, accepted=True)
+    task, _session, _ops = _main(keys)
+    repo = _linked(keys, task)
+
+    def decided() -> tuple[Any, ...]:
+        with keys.hub.pool.connection() as connection:
+            return (
+                review2_fallback.models_of_pulls(connection, [(repo, 7), (repo, 8)]),
+                review2_fallback.task_models(connection, [task]),
+                review2_fallback.models_of_tasks(connection, [task]),
+                coordinator_store.unstartable_model(connection, "DFXswiss/agent", "develop", repo, 7),
+                keys.state(keys.device)["review2_task_models"],
+            )
+
+    assert decided() == ({(repo, 7): FABLE}, {task: {ASTRA: FABLE}}, {task: FABLE}, FABLE, {task: {ASTRA: FABLE}})
+    assert _counts((FABLE,), hub_policy.load().review2_fallback("DFXswiss/agent", "develop")) == {"word": "clean"}
+    assert _fallbacks(keys, task) == []  # decided live, kept nowhere
+    # the owner's own record: the preferred model applies again
+    _record(keys, keys.bill.scene.writer.id, "openai_api_key")
+    assert decided() == ({}, {}, {}, None, {})
+    keys.execute(
+        "DELETE FROM hub.credential WHERE owner_id = %s AND kind = 'openai_api_key'", keys.bill.scene.writer.id
+    )
+    assert decided()[0] == {(repo, 7): FABLE}
+    # the organization's record of the family's subscription: the same
+    _org_record(keys)
+    assert decided() == ({}, {}, {}, None, {})
+
+
+def test_without_the_preferred_model_in_effect_no_task_is_named(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While the release does not accept the program, the base's model is every pull request's decision anyway: the
+    live read names no task and runs no statement."""
+    _accepted(monkeypatch, accepted=False)
+    task, _session, _ops = _main(keys)
+    repo = _linked(keys, task)
+    with keys.hub.pool.connection() as connection:
+        assert review2_fallback.task_models(connection, [task]) == {}
+        assert review2_fallback.unstartable_pulls(connection, [(repo, 7)]) == {}
+    assert keys.state(keys.device)["review2_task_models"] == {}
+
+
 def test_a_base_without_a_decided_preferred_model_has_no_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
     """`policy.fallback_of`: only while the preferred model is decided does a fallback widen what counts."""
     _accepted(monkeypatch, accepted=False)
@@ -281,6 +334,31 @@ def test_a_base_without_a_decided_preferred_model_has_no_fallback(monkeypatch: p
     assert loaded.review2_model("DFXswiss/agent", "develop") == FABLE
     assert loaded.review2_fallback("DFXswiss/agent", "develop") is None
     assert loaded.review2_fallback("DFXswiss/agent", "staging") is None
+
+
+def test_a_production_log_read_is_no_reason_and_an_old_logs_read_row_still_reads(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-775 section 3 as amended on 2026-12-23 (the two programs are treated alike):
+    a task that read production logs gets the preferred model's reviewer of the second program, and no fallback is
+    kept. A row of the reason `logs_read` kept before the amendment is still read and named in the device state, so an
+    older runner meets no unknown value (`review2_fallback.REASONS`)."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    _logs_read(keys, task, session)
+    operation, answer = _review(ops, session, *_instructed())
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(ASTRA,)]
+    assert keys.rows("SELECT agent_program FROM hub.session_combination WHERE session_id = %s", child) == [(CODEX,)]
+    assert _fallbacks(keys, task) == []
+    assert review2_fallback.LOGS in review2_fallback.REASONS
+    assert review2_fallback.LOGS not in review2_fallback.DECIDED
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        old = review2_fallback.Fallback(model=FABLE, preferred=ASTRA, program=CODEX, reason=review2_fallback.LOGS)
+        review2_fallback.record(connection, UUID(task), old, _desk(keys).hub.clock())
+    assert keys.state(keys.device)["review2_fallbacks"][task]["reason"] == review2_fallback.LOGS
 
 
 # -- the guard the task asked for -----------------------------------------------------------------------------------

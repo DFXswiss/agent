@@ -1,7 +1,8 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 section 6), ADR-1892: the routes of an organization's
 subscriptions answer within 100 ms for each call at the most an organization holds - 200 subscriptions
 (`MAX_SUBSCRIPTIONS`), a transfer job of 200 items and 20 jobs -, and the attention count of an admin, which reads the
-cases of the organization's subscriptions, stays within it too. Each call is measured through the hub's application,
+cases of the organization's subscriptions, stays within it too, as does the run of the job behind
+`GET /v1/health/subscriptions`, which reads the same records. Each call is measured through the hub's application,
 from the request to the last byte of its answer (`slowest`, every single call). The volume is the bound of the
 records, not a reading of production."""
 
@@ -15,6 +16,8 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.health import subscriptions as health_subscriptions
+from agent_hub.orgs.logs import platform_state
 from agent_hub.vnc import routes as vnc_routes
 from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.credentials.login_timing import BOUND, report, slowest, status
@@ -106,6 +109,14 @@ def _mirrors(studio: Studio, rid: str, owner: str) -> None:
         )
 
 
+def _health(studio: Studio) -> None:
+    """One run of the job `health.subscription_state` over the organization's records (`agent_hub.health.jobs`): its
+    read transaction with the verified platform state; the route itself reads only the stored state."""
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        platform = platform_state(connection, root_public())
+        health_subscriptions.compute(connection, UUID(studio.org), studio.hub.clock(), platform)
+
+
 def _header_text(record: dict[str, Any]) -> str:
     return canonical(record["header"]).decode("ascii")
 
@@ -132,6 +143,7 @@ def test_the_routes_of_an_organizations_subscriptions_answer_within_100_ms(desk:
         ),
         "GET /v1/me/attention/summary": slowest(lambda: status(admin.browser.get("/v1/me/attention/summary"), 200)),
         "GET /v1/subscriptions/{id}": slowest(lambda: status(admin.browser.get(f"/v1/subscriptions/{ids[0]}"), 200)),
+        "job health.subscription_state (the organization's own records)": slowest(lambda: _health(studio)),
     }
     # one item each: the write of a record under its new owner (the records start under the organization here, so the
     # job's items are moved to the organization again with the next version)
@@ -360,6 +372,58 @@ def test_the_device_choice_of_an_admins_login_answers_within_100_ms(desk: Any, o
         ),
         "GET /v1/me/devices (admitted admin)": slowest(lambda: status(admitted.browser.get("/v1/me/devices"), 200)),
     }
+    report(figures)
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+NOT_COUNTING = 100_000
+"""Pending items towards the organization that count nothing in the bound of further subscriptions (records that are
+no further subscriptions - program logins of other people, records deleted before the trigger existed)."""
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_start_of_a_further_subscription_reads_only_the_outstanding_ones(desk: Any, owner: Any) -> None:
+    """Second review of #2302, finding 7: with `NOT_COUNTING` pending items towards the organization that count
+    nothing, the start of a job of one further subscription stays within 100 ms, and its count
+    (`orgowned._PENDING_FURTHER`) reads the partial index of the pending items of further subscriptions - one entry,
+    the new item, not the history."""
+    from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    rid = uuid7()
+    made = studio.desk.record(admin, KIND, record_id=rid, body=_body())
+    status(admin.browser.put(f"/v1/subscriptions/{rid}", json={"record": made, "expected_version": 0}), 200)
+    job, now = uuid7(), studio.hub.clock()
+    with owner.transaction():
+        owner.execute(
+            "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+            " created_at, updated_at) VALUES (%s, %s, %s, 'to_org', 'history', 200, 0, 0, %s, %s)",
+            (job, studio.org, admin.id, now, now),
+        )
+        owner.execute(
+            "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+            " updated_at) SELECT %s, gen_random_uuid(), %s, %s, 'pending', %s FROM generate_series(1, %s)",
+            (job, admin.id, studio.org, now, NOT_COUNTING),
+        )
+    owner.execute("ANALYZE hub.subscription_transfer_item")
+    body = {"id": uuid7(), "direction": "to_org", "filter": "domain=example.com", "subscriptions": [rid]}
+    url = f"/v1/orgs/{studio.org}/subscription-transfers"
+    figures = {
+        "POST /v1/orgs/{org}/subscription-transfers (one further subscription, 100,000 pending items not counting)": (
+            slowest_once(lambda: status(admin.browser.post(url, json=body), 200))
+        )
+    }
+    with studio.hub.pool.connection() as connection:
+        started = time.perf_counter()
+        [(pending,)] = connection.execute(orgowned._PENDING_FURTHER, (UUID(studio.org),)).fetchall()
+        figures["statement orgowned._PENDING_FURTHER"] = time.perf_counter() - started
+        plan = connection.execute("EXPLAIN (FORMAT JSON) " + orgowned._PENDING_FURTHER, (UUID(studio.org),)).fetchone()
+    assert pending == 1
+    assert plan is not None
+    assert "subscription_transfer_item_further_pending" in str(plan[0])
     report(figures)
     assert all(seconds < BOUND for seconds in figures.values()), figures
 

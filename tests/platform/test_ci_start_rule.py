@@ -154,8 +154,8 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "091ba4428050ae3803e7e9c96b0728519438cbeb5e2287b6eedfa5ebfe340a05",
-    "platform-release-source.yml": "74571be7e48f62fa1f8be4ac09d4589f4a0a5a28bf8504bc09ce828301b0a193",
+    "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
+    "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
     RELEASE_GATE_FILE: "1003da452724c1ecc1ae16ae56f30dd9e299d3c76d96e3bdec9bb1e3b9c50266",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
@@ -175,7 +175,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "389077a7c5db695df250ec3ab2f822e5518db065e97a1cddeaefdcccf924dfd8",
     f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
+    f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
     f"{WF}{RELEASE_SUITES_FILE}": "22d6ae25d18161a278962cd686168ac9d9fc01848e05f0c0fcef2df5a8340b65",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
@@ -431,6 +431,13 @@ dispatched each heavy suite without a counted run at the newest staging head (AD
 budget (section 11) ended that, so a step of the gate that starts a run is a breach like in any other control job.
 The `report <suite>` jobs of the release suites dispatch only the release gate itself, inside a run a person started.
 `tests/platform/test_release_gate.py` runs the gate's script and proves that it dispatches nothing."""
+SOURCE_DISPATCH = 'gh workflow run platform-release-source.yml --ref "$head" -f pr="$number"'
+"""The one run a control job besides the gates starts: GitHub holds the `pull_request` run of a pull request the
+workflow token opened, so the release automation dispatches the release source check on the head branch of the release
+pull request it just opened. The check builds and tests nothing (`CONTROL`); any other start in the same job, also a
+dispatch of another workflow, stays a breach."""
+SOURCE_DISPATCHERS = frozenset({"auto-release-pr.yaml/create-release-pr"})
+"""The jobs that may run `SOURCE_DISPATCH`: the release automation's only job."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
     r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web(?!-check\b))\S*"
@@ -474,6 +481,10 @@ LIGHT_TRIGGER_SET = {
     "push": {"branches": ["develop", "staging", "main"]},
 }
 SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
+RELEASE_SOURCE_TYPES = ["opened", "reopened", "synchronize", "edited"]
+"""The `pull_request` types of the release source check: no `ready_for_review`, since marking the draft ready changes
+neither its head nor a fact the check reads, and the result of the head stands already (the automation dispatches the
+check when it opens the release pull request, `SOURCE_DISPATCH`)."""
 CANCEL_TRIGGER_SET = {"push": CANCEL_PUSH, "pull_request": CANCEL_CLOSE}
 """The canceller: a push that changes a file of every branch but develop, staging, main and the merge queue's (ADR-957,
 ADR-1458) and the close of a pull request into any base but staging and main."""
@@ -595,8 +606,14 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     CANCEL_FILE: CANCEL_TRIGGER_SET,
     CANCEL_NOTHING: {"workflow_call": {}},
     "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
+    # the volume run of the hub: by hand only, with the ref it measures; no heavy suite of the release suites
+    "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
-    "platform-release-source.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
+    "platform-release-source.yml": {
+        "pull_request": {"branches": ["staging", "main"], "types": RELEASE_SOURCE_TYPES},
+        # the dispatch of the release automation for the release pull request it opened (`SOURCE_DISPATCH`)
+        "workflow_dispatch": {"inputs": ["pr"]},
+    },
     RELEASE_GATE_FILE: {
         "pull_request": {"branches": ["main"], "types": SIGNAL_TYPES},
         "issue_comment": {"types": ["created", "edited", "deleted"]},
@@ -1421,7 +1438,10 @@ def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, au
         "github.event_name != 'push'" if automatic == {"push"} else "-",
     )
     # the gate's dispatch is its purpose, pinned by `_gate_breaches`; `RELEASE_GATE_STARTS` is empty since ADR-1065
-    # section 11 (the release gate starts no suite); every other automatic job starts no run
+    # section 11 (the release gate starts no suite); the release automation starts the release source check and nothing
+    # else (`SOURCE_DISPATCH`); every other automatic job starts no run
+    if where in SOURCE_DISPATCHERS:
+        run = run.replace(SOURCE_DISPATCH, "")
     if STARTS.search(run) and not manual_only and kind != "gate" and where not in RELEASE_GATE_STARTS:
         found.append(f"{where}: a step starts another workflow run")
     if "/.github/workflows/" in uses and not _light_workflow(uses):
@@ -2277,7 +2297,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "D-release-source-labeled",
         "platform-release-source.yml",
-        lambda d: d[True]["pull_request"].update({"types": [*SIGNAL_TYPES, "labeled"]}),
+        lambda d: d[True]["pull_request"].update({"types": [*RELEASE_SOURCE_TYPES, "labeled"]}),
         "trigger set changed",
     ),
     (
@@ -3427,6 +3447,30 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "auto-release-pr.yaml",
         lambda d: _step(d["jobs"]["create-release-pr"], {"run": "gh workflow run platform-runner.yml"}),
         "starts another workflow run",
+    ),
+    (
+        "J-release-step-dispatches-another-workflow-in-its-step",
+        "auto-release-pr.yaml",
+        lambda d: d["jobs"]["create-release-pr"]["steps"][0].update(
+            {
+                "run": d["jobs"]["create-release-pr"]["steps"][0]["run"].replace(
+                    SOURCE_DISPATCH, SOURCE_DISPATCH + "\n            gh workflow run platform-runner.yml --ref develop"
+                )
+            }
+        ),
+        "starts another workflow run",
+    ),
+    (
+        "D-release-source-ready-for-review-again",
+        "platform-release-source.yml",
+        lambda d: d[True]["pull_request"].update({"types": [*RELEASE_SOURCE_TYPES, "ready_for_review"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-release-source-dispatch-input",
+        "platform-release-source.yml",
+        lambda d: d[True]["workflow_dispatch"]["inputs"].update({"head": {"type": "string"}}),
+        "trigger set changed",
     ),
     (
         "J-release-source-dispatches",
@@ -4596,13 +4640,157 @@ def test_the_release_signal_s_first_step_compares_with_case(env: dict[str, str],
     assert (_event({"HEAD_REPO": "o/r", "REPO": "o/r"} | env, step["run"]) == 0) is passes
 
 
-@pytest.mark.parametrize(("env", "passes"), RELEASE_CASES)
-def test_the_release_source_check_fails_a_case_variant(env: dict[str, str], passes: bool) -> None:
-    """`release source branch` compares in bash already: a case variant can never end `success` there."""
+SOURCE_FAKE_GH = r"""#!/usr/bin/env bash
+# `gh api repos/<repo>/pulls/<n> --jq ...`: the facts of the pull request one per line, as the real jq filter prints
+# them; FAKE_FACTS names the file with them, FAKE_FAIL fails the call
+set -euo pipefail
+[ "$1 $2" = "api repos/$REPO/pulls/$PR" ] || { echo "fake gh: unexpected $*" >&2; exit 2; }
+if [ -n "${FAKE_FAIL:-}" ]; then echo "HTTP 502" >&2; exit 1; fi
+cat "$FAKE_FACTS"
+"""
+SOURCE_HEAD = "a" * 40
+SOURCE_AUTOMATION = "github-actions[bot]"
+
+
+def _source(tmp: Path, facts: dict[str, str] | None = None, raw: str | None = None, **env: str) -> tuple[int, str, str]:
+    """Run the first step of `release source branch` under bash with a fake `gh`: (exit code, output, the step's
+    output file). `facts` replace the facts of a release pull request develop -> staging of `o/r` at `SOURCE_HEAD`,
+    `raw` replaces GitHub's whole answer; `env` replaces the step's env of a `pull_request` event of #7."""
     step = load(WORKFLOWS / "platform-release-source.yml")["jobs"]["source"]["steps"][0]
-    automation = "github-actions[bot]"
-    full = {"HEAD_REPO": "o/r", "REPO": "o/r", "AUTHOR": automation, "AUTOMATION": automation} | env
-    assert (_event(full, step["run"]) == 0) is passes
+    known = {
+        "state": "open",
+        "base": "staging",
+        "head_repo": "o/r",
+        "head_ref": "develop",
+        "head_sha": SOURCE_HEAD,
+        "author": SOURCE_AUTOMATION,
+    } | (facts or {})
+    answer = "".join(f"{value}\n" for value in known.values()) if raw is None else raw
+    (tmp / "facts").write_text(answer, encoding="utf-8")
+    tools = tmp / "bin"
+    tools.mkdir(exist_ok=True)
+    (tools / "gh").write_text(SOURCE_FAKE_GH, encoding="utf-8")
+    (tools / "gh").chmod(0o755)
+    output = tmp / "output"
+    output.write_text("", encoding="utf-8")
+    full = {
+        "REPO": "o/r",
+        "EVENT": "pull_request",
+        "REF": "refs/pull/7/merge",
+        "PR": "7",
+        "HEAD_SHA": SOURCE_HEAD,
+        "AUTOMATION": SOURCE_AUTOMATION,
+        "GH_TOKEN": "token",
+        "FAKE_FACTS": str(tmp / "facts"),
+        "GITHUB_OUTPUT": str(output),
+        "PATH": f"{tools}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+    } | env
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
+        env=full,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.returncode, done.stdout + done.stderr, output.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("env", "passes"), RELEASE_CASES)
+def test_the_release_source_check_fails_a_case_variant(tmp_path: Path, env: dict[str, str], passes: bool) -> None:
+    """`release source branch` compares in bash already: a case variant can never end `success` there."""
+    facts = {"head_ref": env["HEAD_REF"], "base": env["BASE_REF"], "head_repo": env.get("HEAD_REPO", "o/r")}
+    code, out, _ = _source(tmp_path, facts)
+    assert (code == 0) is passes, out
+
+
+@pytest.mark.parametrize(
+    ("facts", "env", "message"),
+    [
+        ({"author": "someone"}, {}, "only the release automation (github-actions[bot]) opens develop -> staging"),
+        ({"author": "GitHub-Actions[bot]"}, {}, "not GitHub-Actions[bot]"),
+        ({"state": "closed"}, {}, "pull request #7 is closed, not open"),
+        ({"base": "develop"}, {}, "develop is no release branch"),
+        ({"head_repo": ""}, {}, "not from develop of "),
+        ({"head_sha": "b" * 40}, {}, f"this run checks {SOURCE_HEAD}, but the head of #7 is {'b' * 40} now"),
+        ({}, {"PR": ""}, "'' is no pull request number"),
+        ({}, {"PR": "7; true"}, "'7; true' is no pull request number"),
+        ({}, {"FAKE_FAIL": "1"}, "HTTP 502"),
+        # a dispatch runs on the head branch of the pull request, nowhere else
+        ({}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/feature"}, "runs on develop, not on refs/heads/feature"),
+        ({}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/staging"}, "runs on develop, not on refs/heads/staging"),
+    ],
+)
+def test_the_release_source_check_reads_the_pull_request_fresh_and_fails_closed(
+    tmp_path: Path, facts: dict[str, str], env: dict[str, str], message: str
+) -> None:
+    """The first step judges the facts GitHub has now, not the event's: the author, the state, the base, the head
+    repository and branch, and the head commit, which must still be the one this run checks; a dispatch must run on the
+    head branch. Each case fails before anything is checked out, and writes no base for the next steps."""
+    code, out, output = _source(tmp_path, facts, **env)
+    assert code != 0, out
+    assert message in out, out
+    assert output == ""
+
+
+@pytest.mark.parametrize("raw", ["open\nstaging\n", "", "open\nstaging\no/r\ndevelop\nsha\nbot\nextra\n"])
+def test_an_incomplete_answer_of_github_fails_the_release_source_check(tmp_path: Path, raw: str) -> None:
+    code, out, output = _source(tmp_path, raw=raw)
+    assert code != 0, out
+    assert "GitHub answered no complete pull request #7" in out, out
+    assert output == ""
+
+
+@pytest.mark.parametrize(
+    ("facts", "env"),
+    [
+        ({}, {}),
+        ({"base": "main", "head_ref": "staging"}, {}),
+        ({}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/develop"}),
+        ({"base": "main", "head_ref": "staging"}, {"EVENT": "workflow_dispatch", "REF": "refs/heads/staging"}),
+    ],
+)
+def test_the_release_pull_request_of_the_automation_passes_on_either_event(
+    tmp_path: Path, facts: dict[str, str], env: dict[str, str]
+) -> None:
+    """The bot-opened release pull request passes on a `pull_request` event and on the automation's dispatch on its
+    head branch, and the step hands only the checked base to the ancestry step."""
+    code, out, output = _source(tmp_path, facts, **env)
+    assert code == 0, out
+    assert output == f"base={facts.get('base', 'staging')}\n"
+
+
+def test_the_release_source_check_runs_on_the_dispatched_head_and_not_on_ready() -> None:
+    """The steps after the first one check out and judge the head the first step checked: the event's head, or the
+    dispatched commit; `ready_for_review` starts no run, and the dispatch takes exactly the input `pr`."""
+    data = load(WORKFLOWS / "platform-release-source.yml")
+    on = triggers(data)
+    assert on["pull_request"]["types"] == RELEASE_SOURCE_TYPES
+    assert "ready_for_review" not in on["pull_request"]["types"]
+    assert on["workflow_dispatch"]["inputs"]["pr"]["required"] is True
+    assert data["permissions"] == {"contents": "read", "pull-requests": "read"}
+    first, checkout, ancestry, status = data["jobs"]["source"]["steps"]
+    # a dispatched run reports as the required status, since GitHub does not evaluate its check run for a required check
+    assert status == dispatch_status.release_source_final()
+    assert data["jobs"]["source"]["permissions"] == dispatch_status.RELEASE_SOURCE_PERMISSIONS
+    head = "${{ github.event.pull_request.head.sha || github.sha }}"
+    assert first["env"]["HEAD_SHA"] == head
+    assert first["env"]["PR"] == "${{ github.event.pull_request.number || inputs.pr }}"
+    assert "${{" not in first["run"]
+    assert checkout["with"]["ref"] == head
+    assert ancestry["env"] == {"BASE_REF": "${{ steps.source.outputs.base }}", "HEAD_SHA": head}
+    assert first["id"] == "source"
+
+
+def test_the_release_automation_dispatches_the_release_source_check_after_it_opened_a_pull_request() -> None:
+    """GitHub holds the `pull_request` run of a pull request the workflow token opened, so the automation starts the
+    check itself, only after `gh pr create` succeeded, with the `actions: write` the dispatch needs."""
+    data = load(WORKFLOWS / "auto-release-pr.yaml")
+    assert data["permissions"] == {"actions": "write", "contents": "read", "pull-requests": "write"}
+    (step,) = data["jobs"]["create-release-pr"]["steps"]
+    run: str = step["run"]
+    assert run.count(SOURCE_DISPATCH) == 1
+    assert run.index("gh pr create") < run.index(SOURCE_DISPATCH)
+    assert run.index("(opened by a parallel run)") < run.index(SOURCE_DISPATCH)
 
 
 @pytest.mark.parametrize(
@@ -5331,10 +5519,17 @@ FORK_RULE = (
 RELEASE_SOURCE_RULE = (
     "`release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to "
     "confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and "
-    "fails a pull request that is not the bot-opened release pull request in its first step, which reads only "
-    "event facts; gated or skipped, the required job would report success and let such a pull request pass into "
-    "STG or production. Removing its runner would need a commit status posted by a schedule sweep instead, which "
-    "this change does not build."
+    "fails a pull request that is not the bot-opened release pull request in its first step, which reads the facts "
+    "of the pull request fresh from GitHub and checks out nothing; gated or skipped, the required job would report "
+    "success and let such a pull request pass into STG or production. Removing its runner would need a commit status "
+    "posted by a schedule sweep instead, which this change does not build. GitHub holds the `pull_request` run of a "
+    "pull request the workflow token opened until a person approves it, so the release automation starts the check "
+    "right after it opened a release pull request, by a dispatch on the head branch with the pull request's number; "
+    "the dispatched run fails when the pull request's head is no longer the commit it checks. GitHub does not "
+    "evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as "
+    "the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` "
+    "evaluate. Marking a release pull request ready for review starts no run of the check: the result of its head "
+    "stands already."
 )
 OLD_BRANCH_RULE = (
     "A branch created before this rule carries the old workflow files until it takes `develop`. The `pull_request` "

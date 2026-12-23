@@ -9,7 +9,9 @@ operation fails `params_invalid` with the guard's reasons and nothing is posted.
 - `check(ctx, client, repo, number, body)`: reads the posting account (`GET /user`; for a company account's GitHub
   App the bot user's account ID of its record, `poster_id`, ADR-681 section 5), then runs `check_comment` in a
   worker thread (the guard's code is synchronous) with `GuardApi`, which answers the guard's `request` and `paginate`
-  through the operation's GitHub client on the runner's event loop. Durations of every step from the moment the
+  through the operation's GitHub client on the runner's event loop; while the newest device state names the hub's
+  switch `finding_classes` on (`review_once.held`, ADR-2294) the check reads a second run by `merge_blockers`.
+  Durations of every step from the moment the
   operation reached the runner (`Operation.created_at`, "comment text ready") are kept in `Checked.timings` and the
   result's `a38.timings_ms`, and logged as `runner.github a38_review ...` also when the check refuses.
 - A GitHub failure the guard would read as "unavailable" stays a failure of the operation where a retry may succeed
@@ -29,7 +31,7 @@ from typing import Any
 
 from agent_cli.a38_errors import GuardError, RateLimitError
 from agent_cli.a38_review import CommentCheck, check_comment
-from agent_runner.github import ops
+from agent_runner.github import ops, review_once
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
@@ -59,9 +61,14 @@ class GuardApi:
     """The synchronous GitHub interface the guard calls (`request`, `paginate`), answered through `client` on `loop`
     from a worker thread. A refusal with an HTTP status is returned as that status, as the guard's own client does."""
 
-    def __init__(self, client: GitHubClient, loop: asyncio.AbstractEventLoop) -> None:
+    def __init__(self, client: GitHubClient, loop: asyncio.AbstractEventLoop, pull_path: str | None = None) -> None:
         self.client = client
         self.loop = loop
+        # the path of the pull request the comment goes to: GitHub's answer of it is read once per check and handed to
+        # every later read of it within the same check (`kept`; ADR-2032 pull request B); the label decision after
+        # the check reads it again at that instant (`comments.label_wanted`)
+        self.pull_path = pull_path
+        self.kept: tuple[int, Any, dict[str, str]] | None = None
 
     def _call[T](self, make: Callable[[], Awaitable[T]]) -> T:
         async def run() -> T:
@@ -75,13 +82,19 @@ class GuardApi:
             raise
 
     def request(self, method: str, path: str, **_kwargs: object) -> tuple[int, Any, dict[str, str]]:
+        pull = method == "GET" and path == self.pull_path
+        if pull and self.kept is not None:
+            return self.kept
         try:
             answer = self._call(lambda: self.client.request(method, path))
         except GitHubError as error:
             if error.status is None:
                 raise GuardError(f"GitHub request failed: {error.kind}") from None
             return error.status, None, {}
-        return answer.status, answer.data, dict(answer.headers)
+        found = (answer.status, answer.data, dict(answer.headers))
+        if pull and answer.status == 200:
+            self.kept = found
+        return found
 
     def paginate(self, path: str, *, hard_limit: int) -> list[Any]:
         items = self._call(lambda: self.client.items(path, max_pages=MAX_PAGES))
@@ -142,11 +155,13 @@ async def check(ctx: OperationContext, client: GitHubClient, repo: str, number: 
     poster = await poster_id(client)
     account_done = time.monotonic()
     timings["account"] = _ms(account_done - began)
-    api = GuardApi(client, asyncio.get_running_loop())
+    api = GuardApi(client, asyncio.get_running_loop(), f"/repos/{repo}/pulls/{number}")
     posted_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    # the hub's switch `finding_classes` of the newest device state (ADR-2294); off, the call is exactly that of before
+    named = {"classes": True} if review_once.held() else {}
     try:
         verdict = await asyncio.to_thread(
-            check_comment, api, repo=repo, number=number, body=body, poster_id=poster, posted_at=posted_at
+            check_comment, api, repo=repo, number=number, body=body, poster_id=poster, posted_at=posted_at, **named
         )
     except Transient as transient:
         raise transient.error from None
