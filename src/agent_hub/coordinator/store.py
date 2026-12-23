@@ -613,7 +613,9 @@ def hand_backs(
     key (`hand_key`) and never given again; it stays handed back while its pull request is open - the machine gives it
     no job (`_UNHANDED`), also once the reader reads it or a title link names it - and drops out once its link has an
     outcome or the hub keeps it closed (`_held_backs` keeps one whose job may still run). A pull request a row names
-    only later gets its name on the kept state, no new job."""
+    only later gets its name on the kept state, no new job. A new place of a named pull request the task handed back
+    already (its rows under another key epoch) gets no second job either: it is kept under its own key with the kept
+    reason, without a job, and a second place of a pull request handed back in the same pass waits for the next one."""
     places = involved(connection, task_id)
     if not places:
         return []
@@ -621,6 +623,10 @@ def hand_backs(
     driven = {(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_DRIVEN, (task_id,)).fetchall()}
     # a driven pull request no place names in the clear: an unnamed place may be it (its title link has no row)
     unnamed = bool(driven - {place.pull for place in places if place.pull is not None})
+    # the named pull requests the task handed back already: a place of one of them (another key epoch of the task's
+    # rows) gets no second job - `_WHY` leaves a handed-back pull request out, so its reason would be a false one
+    kept_named = {(state.repo, state.number): state for state in map(machine.State.of, handed.values())}
+    named_now: set[tuple[UUID, int]] = set()
     found: list[Decision] = []
     for place in places:
         number = None if place.pull is None else place.pull[1]
@@ -635,6 +641,15 @@ def hand_backs(
         # them) are waits for the session or the reader, no outcome without a job
         if not ended or (place.pull in driven if place.pull is not None else unnamed):
             continue
+        if place.pull is not None and (place.repo, number) in kept_named:
+            # kept under its own key with the kept reason, without a job (as a place named later, above)
+            same = replace(kept_named[(place.repo, number)], order=None)
+            found.append(Decision(place.key, extra, same, same))
+            continue
+        if place.pull is not None:
+            if place.pull in named_now:
+                continue  # a second place of a pull request handed back in this pass: kept once that one is kept
+            named_now.add(place.pull)
         why = (NOT_NAMED, None, ()) if place.pull is None else start_reason_of(connection, task_id, place.pull)
         if why[0] not in LASTING and now - place.at < HAND_BACK_AFTER:
             continue  # the reader has not read it yet, or cannot read it now: the machine may still drive it
@@ -961,10 +976,11 @@ def _one_wake(
     task: TaskRow,
     decisions: list[Decision],
     now: datetime,
-    wakes: dict[str, Any] | None,
+    wakes: dict[str, Any],
 ) -> list[Decision]:
     """The wake of the pass (`wake`), after every read: the decisions in their order until one starts a session; the
-    rest keep their state, since a started session is no `gone` one and their wake would start nothing."""
+    rest keep their state, since a started session is no `gone` one and their wake would start nothing. `wakes` holds
+    `step`'s `online_seconds` and `effects`, passed for every task; a start needs both (`_woken`)."""
     found: list[Decision] = []
     started = False
     for item in decisions:
@@ -1022,11 +1038,12 @@ def _woken(
     task: TaskRow,
     state: machine.State,
     now: datetime,
-    wakes: dict[str, Any] | None,
+    wakes: dict[str, Any],
 ) -> machine.State:
-    """`wake` of a decided state when the sweep gives what a start needs (`online_seconds`, `effects`); at most one
-    start in a pass (`_one_wake`)."""
-    if wakes is None or wakes["online_seconds"] is None or wakes["effects"] is None:
+    """`wake` of a decided state when `step` was called with both values a start needs (`wakes`: its `online_seconds`
+    and `effects`, passed for every task, with facts or without; the sweep gives both, a call without them starts
+    nothing); at most one start in a pass (`_one_wake`)."""
+    if wakes["online_seconds"] is None or wakes["effects"] is None:
         return state
     return wake(connection, task, state, now, online_seconds=wakes["online_seconds"], effects=wakes["effects"])
 

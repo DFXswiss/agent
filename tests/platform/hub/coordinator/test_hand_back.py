@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -586,6 +586,48 @@ def test_a_row_that_names_a_handed_back_pull_request_later_names_it_on_the_kept_
     assert _handed_back(ops, task, repo)
     assert _guard(ops, repo, now + LATER).kind == "notice"
     assert _supervised(ops, task, now + LATER) == [(NUMBER, True)]
+
+
+def test_a_second_place_of_a_handed_back_pull_request_gets_no_second_job(ops: Ops, core_org: CoreOrg) -> None:
+    """Round 8 of #2144 (Review 2 at 80c79ca): the task's rows of one named pull request lie under two key epochs of
+    its workgroup, so it has two places. The first is handed back (`not_core`); the second, named after the
+    workgroup's key rotated, gets no second job and no false reason (`_WHY` leaves the handed-back pull request out,
+    which read `not_tied`): it is kept under its own key with the kept reason, without a job, and no row is audited."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    assert ops.desk.prompt(ops.scene.writer, task).status_code == 200
+    repo = cast(str, _not_core(ops, task, session, "created"))
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    [job] = _hand_backs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)  # delivered and its turn ended: a second job would not wait behind it
+    first = _driver(ops, task)[store.OTHERS][KEY]
+    assert (first["order"]["reason"], first["start_reason"]) == ("not_core", "not_core")
+    audited = audit_rows(ops.desk, "task.mode_driver")
+    # the hub coordinates the repository again, and the workgroup's key rotates: the task's next row of the same pull
+    # request lies under the new epoch and names it in the clear
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo)
+    _read(ops, repo)
+    ops.desk.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('wg', %s, 2, %s)", ops.scene.wg, now
+    )
+    operation = done(ops, session, "github.push")
+    assert involve(ops, session, operation, "pushed", pull=PULL, epoch=2) == (200, {"replayed": False})
+    _session(ops, session, "idle")
+    for later in (now + timedelta(minutes=1), now + LATER):
+        _sweep(ops, later)
+        others = _driver(ops, task)[store.OTHERS]
+        second = others[store.hand_key(2, TAG)]
+        assert others[KEY] == first
+        assert (second["step"], second["repo"], second["number"]) == ("handed_back", CORE, NUMBER)
+        assert (second["start_reason"], second["order"]) == ("not_core", None)
+        assert _hand_backs(ops) == []  # the first job is delivered, and no second one is listed
+        # no second job and no false `not_tied` row of a hand-back
+        assert [row for row in audit_rows(ops.desk, "task.mode_driver") if row[3]["step"] == "handed_back"] == [
+            row for row in audited if row[3]["step"] == "handed_back"
+        ]
 
 
 def _title(ops: Ops, task: str, repo: str) -> None:
