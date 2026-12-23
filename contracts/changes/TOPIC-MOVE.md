@@ -1,6 +1,6 @@
 # TOPIC-MOVE – The move of a topic's tasks after a change of configuration
 
-Additive contract changes (ADR-027 section 3) of the repair of the inventory entry V-PR2182 (`docs/platform/hub-call-inventory/V-PR2182.md`, ADR-1191 rule E-87; ADR-906 section 1).
+Additive contract changes (ADR-027 section 3) of the repair of the inventory entry V-PR2182 (replaced by `docs/platform/hub-call-inventory/M-PR2190.md`, ADR-1191 rule E-87; ADR-906 section 1).
 By the owner's standing rule (every request stays within 100 ms; longer work leaves the request path and its state is answered through the Agent API) a change of a topic's workflow and the archive of a status record the move of the tasks concerned and answer; the hub's job `workflows.moves` moves the tasks in small steps.
 The routes belong to the feature `work_management` (`contracts/changes/WM-01.md`): while it is off they answer `404 not_found`.
 The moves themselves run in both switch states: they finish a write the hub already answered (ADR-1191 section 6).

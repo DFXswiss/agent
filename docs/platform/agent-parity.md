@@ -1259,8 +1259,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: workflows
   - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order on their page of the category Organization and its full list,
     added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`);
-    agent only until the configuration pages of WM-19b for the workflows of an organization with their statuses, transitions and conditions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c;
-    the move of a topic's tasks after a change of its workflow or an archive (inventory V-PR2182: `GET /v1/orgs/{org}/topics/{topic}/workflow/move` and its retry `POST …/workflow/move/retry`, `move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`) is agent only until a page of the topic shows it
+    screens/topic-settings for the workflow a topic uses (WM-19b: shown on the topic's view Settings with its name and the hub's numbers of its statuses and transitions, `GET /v1/orgs/{org}/topics/{topic}/work`, `GET /v1/orgs/{org}/workflows/{workflow}` and the sealed `workflow.profile`;
+    its change is still the agent tool's `topic workflow`, which the hub answers within 100 ms since #2190 (inventory M-PR2190), until a page offers it);
+    agent only until the workflow editor of a later part of WM-19 for the workflows of an organization with their statuses, transitions and conditions; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1c and §12.1e;
+    the move of a topic's tasks after a change of its workflow or an archive (inventory V-PR2182, M-PR2190: `GET /v1/orgs/{org}/topics/{topic}/workflow/move` and its retry `POST …/workflow/move/retry`, `move_state` of `GET /v1/orgs/{org}/topics/{topic}/work`) is agent only until a page of the topic shows it
   - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
     `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`, `topic move --org --topic --wait`, `topic move-retry --org --topic --wait`
   - State: done
@@ -1277,7 +1279,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: issue-types
   - Screen: screens/work-config for the issue types of an organization (WM-19a: the built-in and own issue types on their page of the category Organization and its full list,
     an own type added with its level, icon, colour and name, edited, archived and restored by an admin through `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type_id}`, `POST …/archive`, `POST …/unarchive` and the sealed `type.profile`);
-    agent only until the configuration pages of WM-19b for the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1c
+    screens/topic-settings for the types a topic offers and its key prefix (WM-19b: on the topic's view Settings the first ten types of its list and its full list, a type offered, hidden, moved or added by an admin through `GET` and `PUT /v1/orgs/{org}/topics/{topic}/types`,
+    the prefix set through the sealed `topic.key`, whether the numbers are started from `GET /v1/orgs/{org}/topics/{topic}/work`);
+    the start of the keys with the adoption of an existing number list stays the agent tool's `topic keys-start` until the hub answers it within 100 ms (hub-call inventory V-PR2182-b); behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1c and §12.1e
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
   - State: done
 - Action: task-hierarchy
@@ -1910,9 +1914,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/orgs/{org}/issue-types/{type_id}/unarchive`
   - Actions: issue-types
 - Route: `GET /v1/orgs/{org}/workflows/{workflow}`
-  - Actions: task-status
+  - Actions: task-status, workflows
 - Route: `GET /v1/orgs/{org}/topics/{topic}/types`
-  - Actions: task-hierarchy, work-navigation
+  - Actions: task-hierarchy, work-navigation, issue-types
+- Route: `PUT /v1/orgs/{org}/topics/{topic}/types`
+  - Actions: issue-types
+- Route: `GET /v1/orgs/{org}/topics/{topic}/work`
+  - Actions: workflows, issue-types
 - Route: `POST /v1/tasks/rank`
   - Actions: task-rank
 - Route: `POST /v1/tasks/{task}/links`

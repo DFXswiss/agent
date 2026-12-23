@@ -150,6 +150,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   so does the task `vm-class` (reason `vm_class`: the hub named another class of the device, §1.3 `decisions.vm_size.cpus`); it
   takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
   per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s).
+  The reconcile step `decisions` asks the same way when the hub's decisions change (reason `decisions`, `runner.decisions changed`), with the same log line, record, counter and bound.
   The restart counts once it is stored; one whose record failed (`runner.selfcheck
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,

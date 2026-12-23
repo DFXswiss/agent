@@ -3194,6 +3194,84 @@ of work management").
 - *Reused and added:* section 13, "Reused and added by WM-19a".
 - *Exceptions to the invariants:* none.
 
+**Built by WM-19b: the settings of a topic** (pull request #2182; the specification is 06-web.md §12.1e).
+
+- *What it is.*
+  The second part of WM-19: a topic's settings as the view "Settings" of the topic's shell,
+  `/o/:org/topics/:topic/settings` (the last view, through the extension point of section 10, "Topic views"), with the
+  full list of the topic's types `/o/:org/topics/:topic/settings/types`, routes of the feature.
+  It shows the workflow the topic uses with the hub's numbers, sets and changes the topic's key prefix (the sealed
+  `topic.key` with its former prefixes, section 2), says whether the numbers are started, and keeps the list of the
+  types the topic offers: hide, offer, move and add, each storing the whole list.
+  The parts are `web/src/ui/screens/topic-settings/` and `web/src/core/work/topic-settings.ts`.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls
+  `GET /v1/orgs/{org}/topics/{topic}/work`, `GET /v1/orgs/{org}/workflows/{workflow}`,
+  `GET /v1/orgs/{org}/topics/{topic}/types` and `PUT /v1/orgs/{org}/topics/{topic}/types`, and writes the sealed
+  `topic.key` through `POST /v1/events` (agent-parity.md, rows `workflows` and `issue-types`).
+- *What WM-19 still holds* (from the same package row, each a part of its own behind the switch):
+  WM-19c, the workflow editor (statuses, transitions and their names, the archive of a status);
+  WM-19d, a topic's boards with their quick filters and the unit they count in;
+  and the two writes of a topic's settings this part leaves out (point 1).
+- *Settled here because the design left it open.*
+  1. **No write over 100 ms is offered.**
+     The change of a topic's workflow (with the mapping of the statuses that go) and the start of its key numbers are
+     over 100 ms at volume (hub-call inventory V-PR2182: 1,300.6 ms warm median at
+     100,000 tasks; [V-PR2182-b](../hub-call-inventory/V-PR2182-b.md): 519.4 ms at 100,000 tasks, over 100 ms from about
+     21,000), because each moves or numbers the topic's tasks inside its request.
+     The page shows both states and offers neither; they stay the agent tool's (`topic workflow`, `topic keys-start`)
+     until a hub package records the request and moves or numbers in small steps in a job, as `workitems.follow` does
+     since V39.
+     The archive of a status in the workflow editor moves tasks the same way, which is why WM-19c waits for the same
+     repair.
+     Repaired for the change of a topic's workflow and the archive of a status by #2190 (section 1, "Amendment of
+     2026-12-23"; [M-PR2190](../hub-call-inventory/M-PR2190.md), which replaces V-PR2182): a page may offer both now;
+     the start of the key numbers (V-PR2182-b) waits for its own repair.
+  2. **The topic's list starts from the default one.**
+     A topic without a list of its own offers the five built-in types and every live own type; its first change stores
+     that list, in that order, with the change applied, so nothing a topic offered silently goes.
+     A type is not hidden when no offered entry the hub counts would remain - a built-in type or a live own type, as
+     `store.offered` counts them -, because a list that offers only own types archived since offers like no list, every
+     type; such a list is said in a sentence of its own.
+  3. **Each action applies to the list the hub holds right before its write.**
+     The hub keeps no version of a topic's list, so a list built from the page's earlier read would silently undo
+     another admin's (or the agent tool's) change made since.
+     Every action (hide, offer, move, add) reads the list again - and, for a topic without a list, the organization's
+     issue types, whose live own types the first list starts from -, applies itself by the type, never by an old place,
+     and is refused in words when the type is no longer in the list or the action no longer applies; the rows' actions
+     wait until the page's read after the write answered.
+     A write that lands between that read and the page's write is still lost; only a version on the hub route
+     `PUT /v1/orgs/{org}/topics/{topic}/types` closes that window, a hub follow-up outside this package.
+  4. **The prefix as the agent tool writes it**: typed in any case and stored in capitals, the old prefix kept as the
+     newest former one (at most ten), refused in words when another topic holds or held it, and a key this browser
+     cannot open is refused instead of replaced (`locked`).
+     The key is read as the agent tool (`taskkeys.topic_keys`) and the sidebar read it: the newest body in its contract
+     wins (the two fields, former prefixes each once, `taskkeys.fits`), a newer one out of form is passed over, so the
+     view, the prefixes taken and the next key written never drop a prefix that still names tasks.
+     An event this browser cannot open after the last body in form makes the prefix unreadable on the page, as in the
+     agent tool; the sidebar, unchanged here, takes only events it could check and shows the older prefix.
+  5. **A view, not a page of the organization's tree**: a topic's settings live in the topic's page bar next to its
+     other views, where its tasks are, and only an admin of the organization's scope changes them; a member reads them.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the view is not offered, its address and the full list are the not-found page and
+  nothing is read; a reader without the organization's scope is told that the configuration is open to members only
+  (invariant 16).
+  It reuses WM-19a's parts unchanged (`flipUp`, the notice line, the hold until the re-read); no shared component
+  changes.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell, is entered into the one-place check
+  and measured by the volume gate (`e2e/volume/topic-settings.spec.ts`; the volume data give a topic a list of 55
+  entries, every built-in and every live own type).
+- *ADR-1191.*
+  The four routes it calls were measured through the served hub at 100,000 tasks of the topic, the workflows at their
+  live bounds and a list of 55 entries: at most 5.1 ms, 0 requests and statements over 100 ms (hub-call-inventory
+  `M-PR2182`).
+  The read of each action right before its write (point 3) is a further request of the same routes, the list
+  (`GET …/topics/{topic}/types`, `M-PR2182`) and, without a list, the issue types (`M-PR2180`), each measured on its
+  own; no route changes.
+- *Design acceptance.* [design-acceptance/WM-19b](../design-acceptance/WM-19b/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-19b".
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.**
@@ -3732,6 +3810,34 @@ reused element of the web client a file of the package imports it and uses it be
 - Reused: the rule that hides a page of work management of the organization, `topicsHidden` (`web/src/ui/screens/topics/nav.ts:11`)
   - For: the two entries, hidden while the switch is off and for a reader without the organization's scope (invariant 16)
 - Added: `nav` (`web/src/ui/screens/work-config/nav.ts:9`), `routes` (`web/src/ui/screens/work-config/routes.tsx:14`), the texts of the area workconfig, from `not-open` on (`web/src/core/i18n/lazy/workconfig.en.json:2`, `web/src/core/i18n/lazy/workconfig.de.json:2`) and `page.issue-types` (`web/src/core/i18n/catalog/shell.en.json:57`)
+
+**Reused and added by WM-19b** (pull request #2182; places as on its branch).
+
+- Reused: WM-19a's page parts `useConfigPage` (`web/src/ui/screens/work-config/hooks.ts:41`), `NoticeLine`, `NotOpen`, `writeCode`, `NAME_LOCKED`, `INPUT`, `SECTION`, `SECTION_TITLE` (`web/src/ui/screens/work-config/parts.tsx:47`, `:90`, `:13`, `:18`, `:21`, `:24`, `:25`)
+- Reused: WM-19a's reads `readIssueTypes`, `configName` (`web/src/core/work/config.ts:134`, `:160`) with `BuiltInRow`, `OwnTypeRow`, `IssueTypes` (`web/src/core/work/config.ts:55`, `:62`, `:71`)
+  - For: the read with the hold until the re-read and the reload after a write, the line that says what an action did, the reader without the organization's scope, a refusal and a locked key in words, the rows of the types
+- Reused: the opt-in `flipUp` of `RowMenu` (`web/src/ui/calm/RowMenu.tsx:25`), unchanged
+  - For: a type's row menu that opens above where below it would be covered
+- Reused: the sealed events `changeOrgEvent`, `readKindToStart`, `refLocked` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:273`), `kindOf` (`web/src/core/store/slices/events.ts:73`), `memoize` (`web/src/core/store/selectors.ts:12`), `SendError` (`web/src/core/tasks/send.ts:78`) and the kinds `TOPIC_KEY_KIND`, `TYPE_KIND`, `WORKFLOW_KIND` (`web/src/core/work/names.ts:21`, `:22`, `:23`)
+  - For: the prefix written as the agent tool writes it, the names of the workflows, the own types and the topics' keys read to the start
+- Changed: the sidebar's check of a key body `topicKey` (`web/src/core/work/names.ts:53`) is now the added `topicKeyBody` with `FORMER_MAX` (`web/src/core/work/names.ts:210`, `:205`), the agent tool's `taskkeys.fits` (the two fields only, former prefixes each once), shared with the settings: one check of a key body
+  - For: the sidebar, the settings and the agent tool take the same newest body in form of a topic's key
+- Reused: the topic's shell `TopicShell` (`web/src/ui/screens/topics/TopicShell.tsx:76`), `useTopicView` (`web/src/ui/screens/topics/context.ts:19`) and the extension point `TopicView`, `topicViews` (`web/src/ui/work/topicViews.tsx:22`, `:51`)
+  - For: the view "Settings" in the topic's page bar and the full list framed like a view
+- Reused: `Overview`, `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:43`), `Sheet`, `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`)
+- Reused: `TypeIcon`, `IconOfCode`, `COLOR_TEXT` (`web/src/ui/work/TypeIcon.tsx:52`, `:78`, `:22`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `WORK_ROUTE` (`web/src/core/work/features.ts:51`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
+  - For: ten rows at most with "Show all", the full list with its search, the time of the start of the numbers, the dialogs, the icons of the rows, whether the person is an admin, the switch, the view and the full list as lazy chunks
+- Added: `TOPIC_TYPES_MAX` (`web/src/core/work/topic-settings.ts:31`), `TopicKeys`, `TopicWork`, `WorkflowFacts`, `TopicTypeEntry`, `TopicTypes` (`web/src/core/work/topic-settings.ts:34`, `:41`, `:47`, `:56`, `:64`)
+- Added: `parseTopicWork`, `parseWorkflowFacts`, `parseTopicTypes`, `readTopicWork`, `readWorkflowFacts`, `readTopicTypes`, `putTopicTypes`, `readTopicSettingsNames` (`web/src/core/work/topic-settings.ts:76`, `:91`, `:105`, `:124`, `:134`, `:144`, `:154`, `:169`)
+- Added: `TopicKey`, `keysOf`, `topicKey`, `prefixHolders`, `checkedPrefix`, `nextKeyBody`, `writeTopicKey` (`web/src/core/work/topic-settings.ts:175`, `:184`, `:206`, `:214`, `:225`, `:233`, `:247`)
+  - For: one reader of the topics' keys - the newest body in form, a key that cannot be opened locked - for the view, the prefixes other topics hold or held and the next key written
+- Added: `BUILT_IN_TYPES`, `defaultEntries`, `baseEntries`, `sameType`, `offersCounted`, `offersLikeNoList`, `withHidden`, `withMoved`, `addable`, `withAdded` (`web/src/core/work/topic-settings.ts:256`, `:260`, `:273`, `:278`, `:283`, `:290`, `:296`, `:307`, `:322`, `:327`)
+- Added: `TypesAction`, `AppliedAction`, `applyAction`, `applyToHeld` (`web/src/core/work/topic-settings.ts:333`, `:340`, `:347`, `:377`)
+  - For: an action on the list applied by its type to the list the hub holds right before the write
+- Added: `typesPath`, `SettingsRead`, `readTopicSettings`, `EntryRow`, `useTopicSettings` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:76`, `:79`, `:88`, `:119`, `:158`)
+- Added: `KeyDialog`, `AddDialog`, `TopicSettingsScreen`, `TopicTypesAllScreen` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:273`, `:391`, `:446`, `:574`)
+- Added: `topicViews` (`web/src/ui/screens/topic-settings/topic-views.ts:7`), `routes` (`web/src/ui/screens/topic-settings/routes.tsx:13`), the texts of the area topicconfig, from `title` on (`web/src/core/i18n/lazy/topicconfig.en.json:2`, `web/src/core/i18n/lazy/topicconfig.de.json:2`)
+- Added: `view.settings` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`, `web/src/core/i18n/lazy/worknav.de.json:5`)
 
 ## 14. Open decisions of the owner
 

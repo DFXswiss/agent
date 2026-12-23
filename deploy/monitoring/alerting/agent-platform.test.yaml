@@ -333,6 +333,47 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: class-device }
 
+  # 2026-12-23: a restart for new decisions of the hub (reason decisions, #1966) is planned like vm_class and raises no
+  # alert: decisions-device restarts once at minute 5 and once more at minute 30. loop-device's decisions flap: its
+  # third planned restart within an hour (minute 15) reaches the bound of the self-restarts, and the alert fires; it
+  # clears once the first of them left the hour.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_self_check_failures_total{server="decisions-device",reason="threads"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="decisions-device",reason="threads"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="decisions-device",reason="vm_class"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="decisions-device",reason="decisions"}'
+        values: '0x20 1x99 2x180'
+      - series: 'agent_runner_device_self_check_failures_total{server="loop-device",reason="threads"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="loop-device",reason="threads"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="loop-device",reason="vm_class"}'
+        values: '0x300'
+      - series: 'agent_runner_device_self_restarts_total{server="loop-device",reason="decisions"}'
+        values: '0x20 1x20 2x20 3x239'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: agent-runner-self-check-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: loop-device }
+      - eval_time: 35m
+        alertname: agent-runner-self-check-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: loop-device }
+      - eval_time: 74m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+
   # Agent start timeout (HOT-42): fires as soon as the counter rose, clears once the increase left the 15-minute window.
   - interval: 15s
     input_series:

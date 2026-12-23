@@ -647,6 +647,28 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "pr_link_notice": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # the hub's own outcome of a link beside the booked one (ADR-1316 P8, 20261223040233_pr_outcome_compare):
+        # every change of the comparison and the removal with its link; `changed_at` moves with them
+        "pr_link_outcome_compare": (
+            Kept(
+                WG,
+                ("wg_id", "epoch", "tag"),
+                watched=(
+                    "task_id",
+                    "kind",
+                    "covered",
+                    "left_reason",
+                    "hub_outcome",
+                    "hub_at",
+                    "booked_outcome",
+                    "booked_at",
+                    "booked_seen_at",
+                    "hub_changed_at",
+                    "hub_since",
+                    "kind_since",
+                ),
+            ),
+        ),
         # auto-merge (ADR-695 section 10, 20261211124936_auto_merge): the workgroup switch, the setting of a link and
         # the hub's decision state; each is overwritten by its next change (automerge/store.py)
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
@@ -1097,6 +1119,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "pr_link_outcome_compare_cycle": (
+            "cursor",
+            "one row, the newest complete cycle of the job contexts.pr_outcomes_compare over every watch row, moved by"
+            " the job alone (ADR-1316 P8, 20261223040233_pr_outcome_compare); not exported, so a restored hub's next"
+            " complete cycle writes it again",
+        ),
+        "pr_link_outcome_compare_day": (
+            "additive",
+            "an update only adds: the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8,"
+            " 20261223040233_pr_outcome_compare)",
+        ),
         "github_hook_delivered": (
             "additive",
             "an update only adds a delivery and raises the newest time (20261222203238_github_hook_delivered)",
