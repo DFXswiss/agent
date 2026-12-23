@@ -18,9 +18,9 @@ device, room for a child, the subagent setting, and for a review child of its ow
 runtime); without one it waits on and its task is left as it is. So does a first child that waits since its
 registration (rule E-92, `agent_hub.operations.placement.Waits`, only while the switch `child_anywhere` is on; its
 device needs `capacity.move` instead of `subagent.retry`) - and once its `subagent.request` ended, no device will start
-it, so the hub ends it `stopped` (`child_retry.orphaned`), which also releases its parent's task. Each session is
-handled in its own short transaction under the lock order of the tasks area (task row, then session row); a session
-that got a device or ended meanwhile is skipped. The effects go out after each commit.
+it, so the hub ends it `stopped` (`child_retry.Waiting.orphaned`), which also releases its parent's task. Each
+session is handled in its own short transaction under the lock order of the tasks area (task row, then session row); a
+session that got a device or ended meanwhile is skipped. The effects go out after each commit.
 """
 
 from __future__ import annotations
