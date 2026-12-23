@@ -1422,6 +1422,8 @@ bearing on keys).
     For the webhook of "DFX Agent" it uses a JWT of the App key the hub holds under KM-36, a new use of that key that the catalogue of [ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) does not list yet.
     For an organization webhook it needs the organization permission "Webhooks", a credential that would be a new exception to [E-62](KONZEPT.md#e-62) and KM-36, open for the owner (ADR-1937 section 7).
     No new key and no new key holder unless the owner grants that exception.
+    Amended on 2026-12-23: decision O-3 of [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) decides the App's permissions, among them "Webhooks" at write, the credential this row names.
+    The exception from E-62 and KM-36 that holding it is stays open until KONZEPT E-62 names it; until then the permission is not set and nothing that needs it is built.
   - Status: decision needed
   - Section: [§7](#7-what-the-hub-sees), KM-36
 - Concept: [E-95](KONZEPT.md#e-95)
