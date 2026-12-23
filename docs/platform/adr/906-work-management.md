@@ -3235,8 +3235,8 @@ of work management").
   name and description, switches a rule off and on, archives it, and lists its runs on the tasks of a workgroup the
   reader reads.
   The parts are `web/src/ui/screens/automation/`, `web/src/core/work/automation.ts` and `web/src/core/work/rule-text.ts`.
-  No hub route, table, migration, event kind or command is added; one statement changes its order (point 6), and the
-  browser newly calls the routes of WM-14 `GET /v1/orgs/{org}/rules`, `GET`, `PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`,
+  No hub route, table, migration, event kind, command or statement is added or changed here (the runs of a rule need
+  #2285, point 6), and the browser newly calls the routes of WM-14 `GET /v1/orgs/{org}/rules`, `GET`, `PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`,
   `GET /v1/orgs/{org}/rule-catalog` and `GET …/rules/{rule}/runs`, and writes the sealed `rule.profile` through
   `POST /v1/events` (agent-parity.md, row `automation-rules`; the row `automation-task` stays WM-15b's).
 - *What WM-15 still holds* (from the same package row, WM-15b, behind the switch):
@@ -3272,12 +3272,12 @@ of work management").
   6. **The runs of a workgroup read the range of their index.**
      Measured through the served hub at 500,000 runs, the runs of a rule for a workgroup whose runs are older than most
      of the table took 204.5 ms: ordered by `id DESC` alone, the planner walked the primary key backwards and filtered
-     every newer run (hub-call inventory `V-PR2241`).
-     The page offers that workgroup, so the statement of `store.rule_runs` (`rule_runs_sql`) now binds the rule by
-     `rule_id = ANY` of a one-element array and orders by the columns of `automation_run_rule` (`rule_id, wg_id, id DESC`):
-     the same rows in the same order, but a column bound by `=` leaves the order, while the rule bound so stays in it, so
-     the order is one only that index gives and the primary key would need a sort of every match.
-     The route, its answer and its pages are unchanged.
+     every newer run.
+     The page offers that workgroup, so it needs the repair of that statement, which is a pull request of its own
+     (#2285, hub-call inventory `V-PR2285`; REVIEW.md and ADR-1191 section 6): it binds the rule by `rule_id = ANY` of a
+     one-element array and orders by the columns of `automation_run_rule`, the same rows in the same order.
+     #2285 is merged first; without it the runs request of the rule page takes about 200 ms for a workgroup whose runs
+     are old.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
   nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
@@ -3890,8 +3890,6 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:50`, `:55`, `:61`, `:64`, `:73`, `:86`)
 - Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:30`, `:31`, `:32`, `:33`, `:37`, `:46`, `:59`, `:62`, `:154`, `:171`, `:338`)
 - Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:35`, `:296`, `:312`, `:327`, `:343`), `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:455`, `:545`)
-- Changed: the statement of the runs of a rule `rule_runs_sql` (`src/agent_hub/automation/store.py:358`), used by `rule_runs`, ordered by the columns of the index `automation_run_rule`
-  - For: the runs of a workgroup whose runs are older than most read as one range of the index (V-PR2241)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
 - Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:65`)
