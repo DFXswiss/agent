@@ -223,24 +223,24 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 
 #2154 said such a session passes one more request and then fails with `model_access_unavailable`; the real conditions are these.
 
-- A session is bound to its model for its life (`hub.session.bound_model_id`, `access.py:102-109`), and the hub decides for that model as a required model (`DECIDED_MODEL`, `access.py:1208-1215`), never for another.
+- A session is bound to its model for its life (`hub.session.bound_model_id`, `access.py:106-113`), and the hub decides for that model as a required model (`DECIDED_MODEL`, `access.py:1213-1220`), never for another.
 - The release of the hub alone changes nothing for it: the hub decides a live session again only on an occasion.
-  Every order comes from `decide` (`access.py:1973`), which only `decide_placed` (`:2662-2688`, call at `:2679`) and `decide_again` (`:2702-2756`, call at `:2739`) call; their callers are the complete set of occasions:
+  Every order comes from `decide` (`access.py:1979`), which only `decide_placed` (`:2689-2715`, call at `:2706`) and `decide_again` (`:2729-2783`, call at `:2766`) call; their callers are the complete set of occasions:
   - writes that leave a row of `hub.access_pending`, decided by `pending.decide` (`src/agent_hub/models/pending.py:275-318`, call at `:293`): `src/agent_hub/me/routes.py:434`, `src/agent_hub/models/routes.py:68` and `:117`, `src/agent_hub/credentials/routes.py:287`, `:310` and `:467`, `src/agent_hub/subscriptions/routes.py:162`;
   - a device's reports: `_again` and `_serve` in `src/agent_hub/models/outbox.py` (`:158-162`, `:187-194`), called at `:183`, `:248`, `:346`, `:364`, `:383` and at `:184`, `:384`, which leave rows of the same table;
   - the periodic job `review` (`src/agent_hub/models/occasions.py:290-336`, call at `:308`);
-  - `adopt` at a device's first announcement that its runner carries out the access orders (`access.py:2767-2776`, from `src/agent_hub/stream/presence.py:149-153`);
+  - `adopt` at a device's first announcement that its runner carries out the access orders (`access.py:2794-2803`, from `src/agent_hub/stream/presence.py:149-153`);
   - the urgency signal `on_changed_work` (`src/agent_hub/urgency/signals.py:60-86`, call at `:73`) and the job `switched_off` (`src/agent_hub/urgency/jobs.py:45-86`, call at `:70`);
   - placements: `src/agent_hub/sessions/lifecycle.py:69`, `src/agent_hub/operations/children.py:214`, `src/agent_hub/sessions/child_retry.py:270` and `:318`.
   Which sessions each occasion decides again, and under which further conditions (feature switches, limits, whether an order would change), is decided by the cited function; this list does not restate it.
   A session that meets none of these occasions keeps its order.
-- At a decision no step serves the removed model: for a required model a step serves only when the catalog allows the model for its access kind (`Reader.serves`, `access.py:1699-1708`).
-- An order without an access and without a wait is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with an effective pin (`order_of`, `access.py:621-624`; `_pinned_order`, `:2429-2439`).
-  A removed model gets that reason whether or not the task has read production logs: the walk marks production logs only for a step that would serve the session (`access.py:490-492`), and no step serves it (`:1708`).
-- For a session whose decision requires the removed model the walk takes no step and records no release (`access.py:505-506`, `:511-512`), so a new decision never gives it a wait; a wait without an access is only a kept wait of the second exception below.
+- At a decision no step serves the removed model: for a required model a step serves only when the catalog allows the model for its access kind (`Reader.serves`, `access.py:1704-1713`).
+- An order without an access and without a wait is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with an effective pin (`order_of`, `access.py:624-628`; `_pinned_order`, `:2454-2464`).
+  A removed model gets that reason whether or not the task has read production logs: the walk marks production logs only for a step that would serve the session (`access.py:493-495`), and no step serves it (`:1713`).
+- For a session whose decision requires the removed model the walk takes no step and records no release (`access.py:508-509`, `:514-515`), so a new decision never gives it a wait; a wait without an access is only a kept wait of the second exception below.
 - Two exceptions keep the current order:
-  - a session on its owner's own subscription keeps it while the provider refuses that subscription and no other access is allowed (`_holds`, `access.py:2559-2588`); a decision after the refusal ended takes the access away;
-  - a session whose current order waits keeps that waiting order while the release it waits for has passed and its own offset has not, also when the new walk finds no access (`_spreading`, `access.py:590-599`, `:2319-2329`); only a decision past the offset can give the order without an access.
+  - a session on its owner's own subscription keeps it while the provider refuses that subscription and no other access is allowed (`_holds`, `access.py:2584-2615`); a decision after the refusal ended takes the access away;
+  - a session whose current order waits keeps that waiting order while the release it waits for has passed and its own offset has not, also when the new walk finds no access (`_spreading`, `access.py:593-602`, `:2325-2335`); only a decision past the offset can give the order without an access.
 - A kept order that names an access is no order without an access, and the following points do not apply to it.
 - The runner carries out an order without an access at its next refresh of the session (`refresh`, `src/agent_runner/model/gateways.py:676-686`; `_without_access`, `:326-339`):
   - a child whose order waits (for a removed model only a kept wait, above) keeps its gateway, unless the shared release it is bound to has ended, which takes its access away at once;

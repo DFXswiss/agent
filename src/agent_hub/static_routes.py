@@ -174,6 +174,10 @@ SPA_ROUTES = (
     # the GitHub-shaped deep link of one pull request (PR-DEEP-LINK): the path of its address on github.com
     "/github/{owner}/{repo}/pull/{number}",
     "/github/{owner}/{repo}/pull/{number}/all",
+    # the approval page of a production deploy request (ADR-849 section 7), the link the people of a target receive
+    "/deploy/{target}/{request}",
+    # its sub-page of every approval key of the person (calm pages C3 and C4)
+    "/deploy/{target}/{request}/keys",
 )
 DEEP_LINK = re.compile(r"/github/[^/]+/[^/]+/pull/[^/]+(?:/all)?/?", re.IGNORECASE)
 """Every spelling of the deep link of a pull request and of its sub-page the web client opens: its routes match the
