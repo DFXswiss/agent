@@ -27,7 +27,7 @@ It extends `EARLY-STOP.md`, `EARLY-STOP-TURN.md`, `EARLY-STOP-RULE-3.md` and `QU
 
 ## Guarantees and their limits
 - With a guest of this change a continuation of an early stop runs only at the turn it answers, and a question the guest passed on from `AskUserQuestion` is never refused, with one exception.
-  The guarantee holds for a start the runner recorded an attempt for; after an acknowledgement that matches no outstanding attempt, for example for a start an older runner prepared, the previous record stays until the next start, so a question the guest passed on can be refused once.
+  The guarantee holds for a start the runner recorded an attempt for; after an acknowledgement that matches no outstanding attempt, for example for a start an older runner prepared, the previous record stays until the next start, so every question the guest passes on is refused until that start.
   The runner keeps that record on purpose: an acknowledgement it cannot match never loosens the check (Review 1 of #2335 at 5706a02, finding 4).
 - A guest of `WORK-THROUGH-ACCEPTED` without this change: the question record is exact as well, because its named rule counts only against an outstanding attempt; its continuations are handed as by #2310, so a turn it accepts after the runner's last check under the delivery lock and before the registration lets the continuation run after that turn.
 - A guest of `WORK-THROUGH` alone names neither attempt nor rule: the start prepared last becomes the record, so after a lost answer and a retry with another rule the record can differ from what the guest holds until its next start, in both directions - from on to off the session is left unchecked, from off to on a question it passes on is refused.

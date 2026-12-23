@@ -37,10 +37,10 @@ passes `AskUserQuestion` on as a `human.question` without a reason exactly when 
 then the pre-check checks nothing, so a question the guest passed on is never refused (no session believes it asked
 while nobody sees the question). The guarantee holds for a start the runner recorded an attempt for; after an
 acknowledgement that matches no outstanding attempt, for example for a start an older runner prepared, the previous
-record stays until the next start, so a question the guest passed on can be refused once. For an older guest of
-`WORK-THROUGH` the record can also differ after a retried start that changed the rule (above). Such a session is
-unchecked until its next start - the switch was off or went on later, the hub is older, the guest lacks the change,
-the session started on a runner before this record, or the hub's rule was out of form.
+record stays until the next start, so every question the guest passes on is refused until that start.
+For an older guest of `WORK-THROUGH` the record can also differ after a retried start that changed the rule (above).
+Such a session is unchecked until its next start - the switch was off or went on later, the hub is older, the guest
+lacks the change, the session started on a runner before this record, or the hub's rule was out of form.
 
 Without the field (an older hub, which has no such decision) or with null (the switch off) nothing is handed and
 nothing is checked: a `reason` a session sends is not checked, but it is not dropped either - it travels with the
