@@ -90,6 +90,10 @@ func TestAnApplyTheKernelRefusesNamesTheLimit(t *testing.T) {
 	if syscall.Getrlimit(rlimitNproc, &nproc) != nil || syscall.Getrlimit(syscall.RLIMIT_NOFILE, &nofile) != nil {
 		t.Fatal("the limits cannot be read")
 	}
+	if nofile.Max == ^uint64(0) {
+		// RLIM_INFINITY: a figure above it does not exist (one more would wrap to 0 and take this process's files)
+		t.Skip("the hard limit of files is unlimited here")
+	}
 	// the process figure at its hard limit changes nothing that matters; a file figure above the hard limit is refused
 	// and named, before the core limit is touched
 	err := Apply(Figures{Processes: nproc.Max, Files: nofile.Max + 1, Core: 0})

@@ -277,7 +277,7 @@ func TestCanonicalJSONMatchesTheHubs(t *testing.T) {
 		}
 	}
 	signed, err := Sign([]byte(`{"b":"x","a":2}`), key, "hub-test-1")
-	value, _ := decodeStrict(signed)
+	value, _ = decodeStrict(signed)
 	object, _ := value.(map[string]any)
 	if err != nil || object["key_id"] != "hub-test-1" || object["sig"] == nil {
 		t.Fatalf("%s %v", signed, err)
