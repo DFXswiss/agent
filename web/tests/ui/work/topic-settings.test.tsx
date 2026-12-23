@@ -184,7 +184,7 @@ describe('the settings of a topic', () => {
     mount(t, settings(t), 'de');
     await read();
     expect(screen.getByTestId('topicconfig.workflow.used')).toHaveTextContent(
-      'Dieses Thema nutzt den Workflow Delivery: 6 Status und 9 Übergänge.',
+      'Dieses Thema nutzt den Workflow Delivery (Status: 6, Übergänge: 9).',
     );
     expect(screen.getByTestId('topicconfig.key.state')).toHaveTextContent('PAY-1, PAY-2');
     expect(screen.getByTestId('topicconfig.key.former')).toHaveTextContent('BILL');

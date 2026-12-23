@@ -9,7 +9,7 @@
   "sort.order": "Order of the topic",
   "workflow.title": "Workflow",
   "workflow.built-in": "This topic uses the built-in workflow: To do, Begun and Completed.",
-  "workflow.own": "This topic uses the workflow {name}: {statuses} statuses and {transitions} transitions.",
+  "workflow.own": "This topic uses the workflow {name} (statuses: {statuses}, transitions: {transitions}).",
   "workflow.locked": "a workflow whose name is not readable here",
   "workflow.unnamed": "a workflow without a name",
   "key.title": "Key",
