@@ -204,10 +204,12 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   expect(await layoutProblems(page)).toEqual([]);
   await fitsAt375(page);
   const fields = page.getByTestId('task.fields');
-  // the fields panel as the content: no status choice and no person, topic or GitHub of its own (the column has them)
+  // the fields panel as the content: no person, topic or GitHub field of its own (the facts have them)
   await expect(page.getByTestId('task.details.content').getByTestId('task.fields')).toHaveCount(1);
-  // the status button stands beside the content (`task.details.status`), never a second time in the panel
-  await expect(fields.getByTestId('task.status')).toHaveCount(0);
+  // the status button is one fact of the card "About this task" (`task.details.status`, the DFX Work design, #1608),
+  // never a second time on the page
+  await expect(fields.getByTestId('task.status')).toHaveCount(1);
+  await expect(status.getByTestId('task.status')).toHaveCount(1);
   for (const moved of ['person', 'topic', 'github-org', 'github-repo', 'urgency'])
     await expect(fields.getByTestId(`task.fields.${moved}`)).toHaveCount(0);
   await expect(fields.getByTestId('task.fields.description')).toHaveText('Check the totals of October.');
@@ -265,11 +267,11 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   // "New task" of the workgroup's landing page holds the composer and "Capture task"
   await page.getByTestId('tasks.new.toggle').click();
   await expect(page.getByTestId('composer.prompt')).toBeVisible();
-  await capture(page, { title: 'Write the release notes', topic: 'Billing' });
+  const notes = await capture(page, { title: 'Write the release notes', topic: 'Billing' });
   const listRows = page.getByTestId('tasks.row');
-  await expect(listRows.filter({ hasText: 'Write the release notes' }).getByTestId('tasks.row.topic')).toHaveText(
-    'Topic: Billing',
-  );
+  // the landing page's rows are the card table with the preview as well (#1608): the topic stands in the preview
+  await expect((await preview(page, notes)).getByTestId('tasks.row.topic')).toHaveText('Billing');
+  await closePreview(page);
   // the summary of the workgroup: the hub's counters per ticket status
   await expect(page.getByTestId('tasks.summary.figure.total')).toContainText('3');
   await expect(page.getByTestId('tasks.summary.figure.completed')).toContainText('1');

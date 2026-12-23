@@ -786,7 +786,9 @@ export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: 
     // the keyboard (their view is theirs then), at the latest after `SETTLE_MS`
     if (element === null || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => showAboveBottomNav(element));
-    observer.observe(document.body);
+    // the page's content column (`#content` of the shell) changes its height when the place above the refusal grows or
+    // a part above it closes; the body only where the shell has no such column (the shell's grid keeps its height)
+    observer.observe(document.getElementById('content') ?? document.body);
     const stop = () => {
       observer.disconnect();
       for (const kind of PERSON_SCROLLS) window.removeEventListener(kind, stop, true);

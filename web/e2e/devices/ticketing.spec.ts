@@ -292,7 +292,12 @@ test('defines fields, labels and links, shows the history and the table of the l
   await fits(page);
 
   // grouped by status (ADR-455 section 5a): one body per group, a group collapses and expands again
-  await inMoreFilters(page, () => page.getByTestId('tasks.group.by').selectOption('status').then(() => undefined));
+  await inMoreFilters(page, () =>
+    page
+      .getByTestId('tasks.group.by')
+      .selectOption('status')
+      .then(() => undefined),
+  );
   const groups = page.getByTestId('tasks.group.header');
   await expect(groups).toHaveText(['▾To do (1)', '▾Begun (1)']);
   await groups.first().click();
@@ -325,11 +330,13 @@ test('defines fields, labels and links, shows the history and the table of the l
     'Repo',
     'Name',
     'Status',
-    'Dringlichkeit▼',
+    'Dringlichkeit',
     'Zuständig',
     'Ticket status',
     'Aktiv',
   ]);
+  // the order as the head's state (the shared arrow of the design is an icon, #1608)
+  await expect(page.locator('[data-testid="table.header"][aria-sort="descending"]')).toHaveText('Dringlichkeit');
   await expect(page.getByTestId('table.row')).toHaveCount(2);
   // and the grouping
   await inMoreFilters(page, () => expect(page.getByTestId('tasks.group.by')).toHaveValue('status'));
@@ -555,6 +562,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   // a reload keeps the view in the address (`?view=`) and applies it again
   await page.reload();
   await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('tasks.overview')).toBeVisible();
   await openMoreFilters(page);
   await expect(chosen).toHaveText('Applied view: Ops board');
   await expect(page.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'table');

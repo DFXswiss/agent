@@ -47,18 +47,24 @@ const LAUNCH = '#1 Plan the product launch';
 const MARKET = '#3 Market report for Switzerland';
 const WEEKLY = '#4 Weekly report for the team';
 
-async function showBoardCard(page: Page, title: string, column: 'waiting' | 'working' | 'no_agent' | 'closed') {
+/** The board's columns: the five states of the DFX Work design (#1608, `WORK_STATES`) with their words. */
+const BOARD = [
+  ['merge', 'Waiting for merge'],
+  ['waiting', 'Waiting'],
+  ['working', 'Running'],
+  ['noagent', 'No agent'],
+  ['done', 'Finished'],
+] as const;
+type BoardColumn = (typeof BOARD)[number][0];
+
+async function showBoardCard(page: Page, title: string, column: BoardColumn) {
   const chooser = page.getByRole('group', { name: 'Board column' });
-  const phone = page.viewportSize()!.width < 861;
+  // the chooser stands below `md` (768 px)
+  const phone = page.viewportSize()!.width < 768;
   if (phone) {
     await expect(chooser).toBeVisible();
-    const labels = {
-      waiting: /^Decision \(/,
-      working: /^Running \(/,
-      no_agent: /^No agent \(/,
-      closed: /^Done \(/,
-    } as const;
-    await chooser.getByRole('button', { name: labels[column] }).click();
+    const label = BOARD.find(([id]) => id === column)![1];
+    await chooser.getByRole('button', { name: label, exact: true }).click();
   } else {
     await expect(chooser).toBeHidden();
   }
@@ -270,14 +276,9 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page.getByTestId('tickets.capture.done')).toBeVisible();
   await expect(rows).toHaveCount(4);
   await page.getByTestId('tasks.mode.board').click();
-  const columns = [
-    ['waiting', 'Needs a decision'],
-    ['working', 'Running'],
-    ['no_agent', 'No agent'],
-    ['closed', 'Completed'],
-  ] as const;
+  const columns = BOARD;
   const chooser = page.getByRole('group', { name: 'Board column' });
-  const phone = page.viewportSize()!.width < 861;
+  const phone = page.viewportSize()!.width < 768;
   if (phone) {
     await expect(chooser).toBeVisible();
     const buttons = chooser.getByRole('button');
@@ -301,7 +302,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
     .getByTestId('tasks.board.card')
     .filter({ hasText: 'Market report for Switzerland' });
   const noAgentCard = page
-    .getByTestId('tasks.board.column.no_agent')
+    .getByTestId('tasks.board.column.noagent')
     .getByTestId('tasks.board.card')
     .filter({ hasText: longTitle });
   if (phone) {
@@ -315,13 +316,17 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   }
   for (const width of [360, 861, 1100]) {
     await page.setViewportSize({ width, height: 900 });
-    const card = await showBoardCard(page, longTitle, 'no_agent');
+    const card = await showBoardCard(page, longTitle, 'noagent');
     await expect(card).toBeVisible();
     expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   }
   const marketCard = await showBoardCard(page, 'Market report for Switzerland', 'working');
   await expect(marketCard).toBeVisible();
   await marketCard.click();
+  // on the board a card opens the task's preview dialog at every width, whose "Open task" leads to it (#1608)
+  const dialog = page.getByTestId('tasks.preview-dialog');
+  await expect(dialog.or(page.getByTestId('task.title'))).toBeVisible();
+  if (await dialog.isVisible()) await dialog.getByTestId('tasks.preview.open').click();
   await expect(page).toHaveURL(/\?tab=details$/);
   await expect(page.getByTestId('task.title')).toHaveText(MARKET);
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
