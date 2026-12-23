@@ -3,7 +3,7 @@
 // of signatures that verify over exactly the text - the same key twice is one, two keys of one person are two), the
 // device's newest status, and one signature end to end: the gesture with one approval passkey over exactly the shown
 // text, verified, sealed to the device and the reader, and stored - again with the same bytes after a lost reply.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { x25519KeyPair } from '../../../src/core/crypto/keys';
 import {
   assemble,
@@ -493,6 +493,23 @@ describe('loading the page from the hub and the verified log', () => {
     expect(place).toEqual({ org: made.t.org, wg: made.t.wg });
     expect(made.t.context.refreshLog).toHaveBeenCalledWith(OTHER);
     expect(offered(view)).toBe(true);
+  });
+
+  it('reads the mailbox side by side with the target, not after it', async () => {
+    const made = await stored();
+    const row = made.t.client.routes.get(made.route)!;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    made.t.client.on(made.route, async (body, target) => {
+      await held;
+      return row(body, target);
+    });
+    const loading = made.load();
+    await vi.waitFor(() => expect(made.t.client.of(`${made.route}/entries`)).toHaveLength(1));
+    release();
+    expect(offered((await loading).view)).toBe(true);
   });
 
   it('is forbidden for a workgroup no log of the person holds, and for a person the log lets not read it', async () => {

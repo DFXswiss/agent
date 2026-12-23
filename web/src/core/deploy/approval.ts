@@ -307,6 +307,10 @@ export async function loadApproval(
   origin: string,
 ): Promise<{ readonly place: Place; readonly view: ApprovalView }> {
   if (!validAddress(targetId, requestId)) return refused('not_found', 404);
+  // the mailbox read needs only the target ID: it runs side by side with the target read (06-web.md section 12.2a);
+  // a target that does not open refuses with its own code and drops the entries unread
+  const mailbox = readEntries(context, targetId);
+  mailbox.catch(() => undefined);
   const answer = await context.client.request('GET', `/v1/deploy-targets/${encodeURIComponent(targetId)}`);
   const row = isPlainObject(answer) ? answer.target : undefined;
   const wg = isPlainObject(row) && typeof row.wg === 'string' ? row.wg : refused('unavailable', 200);
@@ -315,7 +319,7 @@ export async function loadApproval(
   if (target.id !== targetId) return refused('unavailable', 200);
   // a record that does not open leaves `secret` and `reader` null with its code (`openTarget`)
   if (target.secret === null) return refused(target.code!, 200);
-  const { entries, cut } = await readEntries(context, target.id);
+  const { entries, cut } = await mailbox;
   return { place, view: await assemble(target, entries, requestId, context.now(), origin, cut) };
 }
 
