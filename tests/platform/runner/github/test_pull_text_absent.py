@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 from typing import Any
 
 import httpx
 
-from agent_runner.github import pull_text, quota
+from agent_runner.github import pull_text, quota, watch
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 
 NOW = 1_800_000_000.0
@@ -138,6 +139,46 @@ def test_another_ref_and_a_client_of_its_own_ask_again() -> None:
     read(alone)
     read(alone)
     assert github.asked(PROBE) == 5
+
+
+def test_the_watch_reads_a_file_added_at_a_new_tip_at_once_despite_a_kept_404() -> None:
+    """Review 1 of #2245: the watch reads the rule once per base tip (`watch._rule_of`), so a kept `404` would keep the
+    wrong rule for that tip until the base moves again; it asks every path instead and keeps what it finds."""
+    github, clock = GitHub("CONTRIBUTING.md"), [NOW]
+    client = client_of(github, clock)
+    kept = watch.Memory()
+
+    async def rule_at(tip: str) -> tuple[Any, str]:
+        token = quota.CALLER.set(("keeper", None))
+        try:
+            return await watch._rule_of(kept, client, "o/r", "develop", tip)
+        finally:
+            quota.CALLER.reset(token)
+
+    def digest(path: str) -> str:
+        return hashlib.sha256(f"{path}\n{TEXT}".encode()).hexdigest()
+
+    assert read(client, "github.update_pull_request") == (TEXT, "CONTRIBUTING.md")  # the gate keeps the `404`
+    assert asyncio.run(rule_at("1" * 40))[1] == digest("CONTRIBUTING.md")  # tip T1
+    assert github.asked(PROBE) == 2  # the watch asked the path despite the kept `404`
+    github.path = ".github/CONTRIBUTING.md"  # added on the base: tip T2, inside the window
+    clock[0] = NOW + 1
+    assert asyncio.run(rule_at("2" * 40))[1] == digest(".github/CONTRIBUTING.md")  # the new rule at once
+    assert read(client, "github.update_pull_request") == (TEXT, ".github/CONTRIBUTING.md")  # its find ended the 404
+
+
+def test_a_kept_entry_counts_against_the_cache_s_bytes() -> None:
+    github, clock = GitHub("nowhere.md"), [NOW]
+    client = client_of(github, clock)
+    read(client)
+    keys = [key for key in client.cache.entries if key[1].startswith(pull_text.ABSENT)]
+    assert len(keys) == 3
+    assert all(client.cache.entries[key].size == len(key[1].encode()) > 0 for key in keys)
+    assert client.cache.size == sum(entry.size for entry in client.cache.entries.values())
+    small = quota.ResponseCache(limit=client.cache.entries[keys[0]].size * 2)
+    for key in keys:
+        small.put(key, client.cache.entries[key])
+    assert list(small.entries) == keys[1:]  # the byte bound drops the oldest kept entry
 
 
 def test_a_double_of_the_client_keeps_nothing() -> None:

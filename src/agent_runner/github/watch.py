@@ -1312,7 +1312,7 @@ async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str,
     reading: asyncio.Future[tuple[Any, str]] = asyncio.get_running_loop().create_future()
     kept.rules[key] = (tip, reading)
     try:
-        found = await pull_text.rule_with_digest(client, repo, base_ref)
+        found = await pull_text.rule_with_digest(client, repo, base_ref, kept=False)  # read once per tip: ask all
     except BaseException as error:
         kept.rules.pop(key, None)  # the next round reads again (a newer read in flight is then only read once more)
         failed = error if isinstance(error, GitHubError) else GitHubError("unreachable", cause=type(error).__name__)

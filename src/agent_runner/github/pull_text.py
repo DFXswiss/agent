@@ -15,10 +15,13 @@ marks a pull request whose text changed outside the platform).
   counted again. A daemon's client (`GitHubClient.fresh`) keeps such a `404` in its response cache, by token key,
   repository, base ref and path, and does not ask for that path again for `quota.FRESH_REPO_S` (the window GitHub's
   answer of the repository itself is kept for); the meter counts the skipped read as `fresh`. Neither a push nor a
-  write ends it: the feed's events name no branch of a push, and every push of any branch would end it. So a
-  `.github/CONTRIBUTING.md` newly added on the base is seen by the comment gate and the watch at most one window
-  late. The types of `quota.UNFRESH_KINDS` (`github.merge`) always ask, as before, and a path they find again ends its
-  mark at once. An existing file keeps its `ETag` (a `304` is not counted).
+  write ends it: the feed's events name no branch of a push, and every push of any branch would end it. Only the
+  comment gate (`github.create_pull_request`, `github.update_pull_request`) skips such a path, so a
+  `.github/CONTRIBUTING.md` newly added on the base is seen there at most one window late. The watch never uses a
+  kept `404` (`kept=False`): it reads the rule only once per base tip (`watch._rule_of`), and a skipped path would keep
+  the wrong rule until the base moves again. The types of `quota.UNFRESH_KINDS` (`github.merge`) always ask, as
+  before. Both still keep the `404` they find, and a path either of them finds ends its kept `404` at once. An existing
+  file keeps its `ETag` (a `304` is not counted). A kept entry counts the length of its key against the cache's bytes.
 - **Markdown-only** (`markdown_only`, `compared`): the guard's own definition (`agent_cli.readme_only`): every changed
   path - and the old path of a rename or copy - ends with `.md`, and at least one path changed; a pull request without
   a changed file (a draft opened before any code) is not Markdown-only. An existing pull request: its changed files
@@ -94,15 +97,23 @@ def _known_absent(client: GitHubClient, key: tuple[str, str]) -> bool:
     return found is not None and found.status == 404 and 0 <= client.wall() - found.at < quota.FRESH_REPO_S
 
 
-async def contributing(client: GitHubClient, repo: str, ref: str | None) -> tuple[str, str] | None:
-    """The text and path of the repository's `CONTRIBUTING.md` at `ref`, None when it has none; a path GitHub answered
-    `404` for is not asked again while that answer is kept (module docstring, "A missing path"). Only a daemon's client
-    keeps one (`GitHubClient.fresh`); a client made on its own, or a double of one, asks every time."""
+def _mark(client: GitHubClient, key: tuple[str, str], status: int) -> None:
+    """Keep GitHub's answer `status` of the path of `key` now; the key's text is its size in the cache's bytes."""
+    client.cache.put(key, quota.Cached(status, key[1].encode(), (), None, at=client.wall()))
+
+
+async def contributing(
+    client: GitHubClient, repo: str, ref: str | None, *, kept: bool = True
+) -> tuple[str, str] | None:
+    """The text and path of the repository's `CONTRIBUTING.md` at `ref`, None when it has none; with `kept`, a path
+    GitHub answered `404` for is not asked again while that answer is kept (module docstring, "A missing path"). Only a
+    daemon's client keeps one (`GitHubClient.fresh`); a client made on its own, or a double of one, asks every time.
+    The watch reads with `kept` False: it asks every path, and keeps what it finds for the comment gate."""
     query = {} if ref is None else {"ref": ref}
     keeps = getattr(client, "fresh", False) is True
     for path in CONTRIBUTING:
         absent = _absent_key(client, repo, path, ref) if keeps else None
-        if absent is not None and _known_absent(client, absent):
+        if kept and absent is not None and _known_absent(client, absent):
             client.count("core", quota.endpoint_of("GET", f"/repos/{repo}/contents/{path}"), "fresh")
             continue
         try:
@@ -110,11 +121,11 @@ async def contributing(client: GitHubClient, repo: str, ref: str | None) -> tupl
         except GitHubError as error:
             if error.kind == "not_found":
                 if absent is not None:
-                    client.cache.put(absent, quota.Cached(404, b"", (), None, at=client.wall()))
+                    _mark(client, absent, 404)
                 continue
             raise
         if absent is not None and client.cache.get(absent) is not None:
-            client.cache.put(absent, quota.Cached(200, b"", (), None, at=client.wall()))  # found again: no mark holds
+            _mark(client, absent, 200)  # found again: no kept `404` holds
         content = answer.data.get("content") if isinstance(answer.data, dict) else None
         if not isinstance(content, str):
             return None
@@ -134,10 +145,13 @@ NO_FILE = "none"
 """The digest of a base without a `CONTRIBUTING.md` (`rule_with_digest`)."""
 
 
-async def rule_with_digest(client: GitHubClient, repo: str, ref: str | None) -> tuple[text_rules.Rule, str]:
+async def rule_with_digest(
+    client: GitHubClient, repo: str, ref: str | None, *, kept: bool = True
+) -> tuple[text_rules.Rule, str]:
     """`rule_at` and a digest of what it was read from (the file's path and text, `NO_FILE` without one): equal
-    digests mean the same rule, so the watch judges a kept text again only when the rule's content changed."""
-    found = await contributing(client, repo, ref)
+    digests mean the same rule, so the watch judges a kept text again only when the rule's content changed. `kept`:
+    as `contributing` (the watch reads with False)."""
+    found = await contributing(client, repo, ref, kept=kept)
     if found is None:
         return text_rules.TEAM, NO_FILE
     text, path = found

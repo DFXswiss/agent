@@ -1312,12 +1312,13 @@ def test_a_rule_read_that_fails_otherwise_ends_every_round_that_waits_for_it(
             waits.set()  # another round waits for the rule's read in flight
         return shield(future)
 
-    async def failing(client: Any, repo: str, ref: str | None) -> Any:
+    async def failing(client: Any, repo: str, ref: str | None, *, kept: bool = True) -> Any:
         calls.append(str(ref))
+        assert kept is False  # the watch never uses a kept `404`
         if len(calls) == 1:
             await asyncio.wait_for(waits.wait(), 10)  # the other round of the base waits for this read
             raise RuntimeError("the read broke")
-        return await read(client, repo, ref)
+        return await read(client, repo, ref, kept=kept)
 
     monkeypatch.setattr(pull_text, "rule_with_digest", failing)
     monkeypatch.setattr(asyncio, "shield", waiting)
@@ -1343,7 +1344,7 @@ def test_a_rule_read_is_shared_per_identity_only(monkeypatch: pytest.MonkeyPatch
     reads: list[str] = []
     first = asyncio.Event()
 
-    async def rule(client: Any, repo: str, ref: str | None) -> tuple[Any, str]:
+    async def rule(client: Any, repo: str, ref: str | None, *, kept: bool = True) -> tuple[Any, str]:
         reads.append(client.cache_key)
         if client.cache_key == "denied":
             await first.wait()
