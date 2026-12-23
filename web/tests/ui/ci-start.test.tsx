@@ -145,7 +145,12 @@ describe('the section "Heavy checks"', () => {
       head = NEW_HEAD; // pushed meanwhile: the hub refuses the old head and keeps the new one
       throw new HubError('conflict', 409, { reason: 'not_the_head' });
     });
-    section(t, () => ({ starts: [], cut: false }), t.wg, () => ({ ...row(), head_sha: head }));
+    section(
+      t,
+      () => ({ starts: [], cut: false }),
+      t.wg,
+      () => ({ ...row(), head_sha: head }),
+    );
     expect(await screen.findByTestId('ci.start.head')).toHaveAttribute('data-sha', HEAD);
     fireEvent.click(screen.getByTestId('ci.start.ask'));
     const refusal = await screen.findByTestId('ci.start.refusal');
@@ -201,7 +206,10 @@ describe('the section "Heavy checks"', () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/orgs/${t.org}/pulls/DFXswiss/agent/42`, () => row());
     t.client.on(`GET ${startsPath(t.wg)}`, () => ({ starts: [], cut: false }));
-    const hits = [{ org: t.org, link: { wg: t.wg } }, { org: t.org, link: { wg: t.wg } }] as never;
+    const hits = [
+      { org: t.org, link: { wg: t.wg } },
+      { org: t.org, link: { wg: t.wg } },
+    ] as never;
     const element = <CiStartSections pull={{ repo: 'DFXswiss/agent', number: 42 }} hits={hits} />;
     mount(t, [{ path: '/', element }], '/');
     await waitFor(() => expect(screen.queryByTestId('ci.start.section')).toBeNull());

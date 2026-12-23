@@ -79,9 +79,7 @@ export function StartItem({ item }: RowProps<CiStart>) {
           {t(`ci.start.state.${item.state}`)}
         </span>
         <code className="font-mono text-xs">{item.headSha.slice(0, SHORT)}</code>
-        <span className="text-gray-600">
-          {item.checks.length === 0 ? t('ci.start.every') : item.checks.join(', ')}
-        </span>
+        <span className="text-gray-600">{item.checks.length === 0 ? t('ci.start.every') : item.checks.join(', ')}</span>
         <TimeLabel at={Date.parse(item.createdAt)} testId="ci.start.at" />
       </span>
       {item.reason !== null && <Reason code={item.reason} testId="ci.start.row.reason" />}
