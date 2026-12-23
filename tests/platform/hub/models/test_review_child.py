@@ -214,11 +214,12 @@ def test_while_the_program_is_pending_review_2_runs_the_base_model_and_the_prefe
     _gates(state, FABLE)
 
 
-def test_an_accepted_program_never_serves_a_task_that_read_production_logs(
+def test_an_accepted_program_serves_a_task_that_read_production_logs_like_any_task(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-775 section 3: the task's sessions stay with Anthropic, also a reviewer; never the second program - its
-    Review 2 runs the base's model instead (ADR-1882 amendment of 2026-12-23, reason `logs_read`)."""
+    """ADR-775 section 3 as amended on 2026-12-23: the second program's family is a permitted provider family, so a task
+    that read production logs gets its reviewer of the second program with its own combination and access, exactly as
+    a task that read none - no fallback, and the reason `logs_read` is never decided."""
     _accepted(monkeypatch, accepted=True)
     task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
@@ -233,10 +234,16 @@ def test_an_accepted_program_never_serves_a_task_that_read_production_logs(
     )  # fmt: skip
     operation, answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("accepted", None)
-    assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
     child = str(answer["child_session_id"])
-    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
-    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("logs_read",)]
+    assert keys.rows(
+        "SELECT agent_program, provider_family, access_kind, model_id FROM hub.session_combination"
+        " WHERE session_id = %s",
+        child,
+    ) == [(CODEX, "openai", "subscription", ASTRA)]
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(ASTRA,)]
+    assert keys.rows("SELECT count(*) FROM hub.review2_fallback WHERE task_id = %s", task) == [(0,)]
+    # its access after the read: the owner's own record of the family, as for any task (`_program_order`)
+    assert _order(keys, child)[:2] == ("subscription", "own")
 
 
 def test_an_accepted_program_without_the_owners_record_falls_back_and_no_other_record_stands_in(
@@ -445,11 +452,12 @@ def test_a_refused_review_child_is_placed_at_once_on_a_device_that_runs_the_prog
     assert keys.rows("SELECT agent_program FROM hub.session_combination WHERE session_id = %s", attempt) == [(CODEX,)]
 
 
-def test_a_review_child_of_a_task_that_read_production_logs_gets_no_attempt(
+def test_a_review_child_of_a_task_that_read_production_logs_gets_its_attempt(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-775 section 3 is never relaxed: once the task read production logs, a refused review child of the second
-    program gets no next attempt of that program; the refusal ends it with its reason."""
+    """ADR-775 section 3 as amended on 2026-12-23: a refused review child of the second program gets its next attempt
+    of that program after a production log read as before one - on the other device that runs the program, with the
+    child's own combination."""
     task, session, child, _ops = _child(keys, monkeypatch)
     _kept_with_parent(keys, child)
     desk, other = _desk(keys), keys.issuer
@@ -468,38 +476,67 @@ def test_a_review_child_of_a_task_that_read_production_logs_gets_no_attempt(
     keys.bill.scene.sessions[child] = (task, desk.wg)
     desk.walk(child, "vm_assigning")
     desk.transition(child, "failed", "capacity_exhausted")
-    assert _attempts_of(keys, child) == []
-    assert keys.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
-        ("failed", "capacity_exhausted")
-    ]
+    [(attempt, device)] = _attempts_of(keys, child)
+    assert device == other.id
+    assert keys.rows("SELECT agent_program FROM hub.session_combination WHERE session_id = %s", attempt) == [(CODEX,)]
 
 
-def test_a_review_child_registers_only_its_review_scope(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The review child reads the pull request, reviews and gives its verdict - no production data, no mailbox, no
-    write, no subagent; its parent keeps its own rights."""
+PARITY_TYPES = (
+    "github.get_pull_request",
+    "review.verdict",
+    "github.comment",
+    "dfx.debug",
+    "loki.query",
+    "mail.find",
+    "subagent.request",
+)
+"""Operation types the `review` profile allows and refuses, asked of both reviewers."""
+
+
+def _decided(ops: Any, session: str, op_type: str) -> tuple[str, str | None]:
+    operation, _answer = ops.decide(session, op_type)
+    state, code = ops.operation(operation)[:2]
+    return ("accepted" if state == "duplicate" else state), code
+
+
+def test_a_review_child_follows_its_review_profile_like_a_first_program_reviewer(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 as amended on 2026-12-23 (the first and the second agent program's provider families are treated alike):
+    the review child of the second
+    program has no scope of its own - its operations are bounded by its `review`
+    profile exactly like those of a first-program review subagent of the same task. An operation the profile allows is
+    admitted for both, one it refuses is refused for both; the parent keeps its own rights."""
     task, session, child, ops = _child(keys, monkeypatch)
-    _kept_with_parent(keys, child)  # the scene's operations register from the parent's device
-    keys.bill.scene.sessions[child] = (task, _desk(keys).wg)
-    _desk(keys).walk(child, "vm_assigning", "prompt_delivering", "working")
-    for op_type in ("dfx.debug", "mail.find", "subagent.request", "github.comment"):
-        operation, _answer = ops.decide(child, op_type)
-        assert ops.operation(operation)[:2] == ("denied", "rights_denied"), op_type
-    for op_type in ("github.get_pull_request", "review.verdict"):
-        operation, _answer = ops.decide(child, op_type)
-        assert ops.operation(operation)[0] in ("accepted", "duplicate"), op_type
+    operation, answer = _review(ops, session, FABLE)  # a first-program review subagent of the same task
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    first = str(answer["child_session_id"])
+    assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", first) == []
+    desk = _desk(keys)
+    for reviewer in (child, first):
+        _kept_with_parent(keys, reviewer)  # the scene's operations register from the parent's device
+        keys.bill.scene.sessions[reviewer] = (task, desk.wg)
+        desk.walk(reviewer, "vm_assigning", "prompt_delivering", "working")
+    for op_type in PARITY_TYPES:
+        assert _decided(ops, child, op_type) == _decided(ops, first, op_type), op_type
+    # the profile reads the pull request and gives the verdict, and writes nothing on GitHub - for both
+    for reviewer in (child, first):
+        assert _decided(ops, reviewer, "github.get_pull_request")[0] == "accepted"
+        assert _decided(ops, reviewer, "review.verdict")[0] == "accepted"
+        assert _decided(ops, reviewer, "github.comment") == ("denied", "rights_denied")
     operation, _answer = ops.decide(session, "dfx.debug")  # the parent's rights are its own
     assert ops.operation(operation)[1] != "rights_denied"
 
 
-def test_no_production_log_reaches_a_review_child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-775 section 3 holds in both orders: while a review child of the task has not ended a log query of the task
-    is refused (the child runs outside Anthropic), and a log query already admitted or answered - also one that raced
-    with the child's registration - marks the child `logs_read`, so its device never starts it outside Anthropic and
-    its access walk leaves its family out."""
+def test_a_review_child_runs_with_production_logs_like_its_parent(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-775 section 3 as amended on 2026-12-23 holds in both orders for the second program's family as for the
+    first's: a review child of the task that has not started yet holds a log query back like any session on no known
+    access, and once it runs on its own access of the family it does not; a log query already admitted or answered
+    marks the child `logs_read`, and its access walk keeps its family (`access._logs_bar` is false for it)."""
     task, _session, child, _ops = _child(keys, monkeypatch)
     hub = keys.hub
     with hub.pool.connection() as connection:
-        assert loki_service.outside_anthropic(connection, UUID(task))
+        assert loki_service.outside_permitted(connection, UUID(task))  # the child's access is not known yet
     desk = _desk(keys)
     now = desk.hub.clock()
     desk.execute(
@@ -517,6 +554,7 @@ def test_no_production_log_reaches_a_review_child(keys: Keys, monkeypatch: pytes
         assert facts.logs
         assert facts.pinned is not None
         assert facts.pinned.family == "openai"
+        assert not access_module._logs_bar(facts)
 
 
 def test_a_policy_that_does_not_load_gives_no_review_child(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

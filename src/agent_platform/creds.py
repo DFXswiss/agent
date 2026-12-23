@@ -634,10 +634,11 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
 
     `--org <org>` (an admin of it; ADR-1882 as amended on 2026-12-21, ADR-1892): the organization's subscription of the
     second program - the request names the organization (`owner` in the sealed body, `org_id` in plaintext) and goes to
-    a central executor that reads the organization's credential key (`org_serving_device`; KONZEPT E-95: the hub
-    lists no other device for it), which stores the login as the
+    a device that reads the organization's credential key (`org_serving_device`; the hub lists every such device, as
+    for `claude login` of the organization, ADR-1882 amendment of 2026-12-23), which stores the login as the
     organization's `openai_subscription` record under that key. Every session of the organization pinned to the
-    program's family then runs on it before its owner's own record."""
+    program's family then runs on it before its owner's own record; its renewal is the elected key holder's, and only
+    the reading of its quota stays with a central executor (the decision of 2026-12-22)."""
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     org = getattr(args, "org", None)
