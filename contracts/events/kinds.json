@@ -206,6 +206,18 @@
       "device_pull": false
     },
     {
+      "kind": "subscription.address",
+      "body": "events/subscription.address.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
       "kind": "whiteboard.entry",
       "body": "events/whiteboard.entry.json",
       "scopes": [
@@ -344,6 +356,18 @@
     {
       "kind": "task.worklog",
       "body": "events/task.worklog.json",
+      "scopes": [
+        "wg"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
+      "kind": "task.todo",
+      "body": "events/task.todo.json",
       "scopes": [
         "wg"
       ],

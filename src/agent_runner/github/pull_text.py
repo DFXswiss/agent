@@ -43,8 +43,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_cli import readme_only
-from agent_runner.github import ops, text_rules
-from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.github import ops, pull_page, text_rules
+from agent_runner.github.client import GitHubClient, GitHubError, note_kept
 
 CONTRIBUTING = (".github/CONTRIBUTING.md", "CONTRIBUTING.md", "docs/CONTRIBUTING.md")
 RELEASE_PAIRS = frozenset({("develop", "staging"), ("staging", "main")})
@@ -83,9 +83,12 @@ async def _named(client: GitHubClient, repo: str, query: dict[str, str]) -> bool
     `CONTRIBUTING.md`, compared exactly as GitHub's contents API compares a path. Without a `.github` directory (`404`)
     the path cannot exist. Any other answer - another failure, an answer that is no listing (`.github` a file), a
     listing that may be cut, an entry that is no object or whose `name` is no string - names the file, so the path is
-    asked as before."""
+    asked as before. A failed listing leaves the step's note as it was (`client.note_kept`): the path's read replaces
+    it, so a refused listing (a `403` or `429` with its wait) never holds the operation or turns a later refusal of the
+    pre-check into the quota's message."""
     try:
-        answer = await client.request("GET", f"/repos/{repo}/contents/{GITHUB_DIR}", params=query)
+        with note_kept():
+            answer = await client.request("GET", f"/repos/{repo}/contents/{GITHUB_DIR}", params=query)
     except GitHubError as error:
         return error.kind != "not_found"
     listing = answer.data
@@ -227,6 +230,7 @@ def judged(pull: Mapping[str, Any], facts: Facts) -> list[text_rules.Broken]:
         markdown_only=facts.markdown_only,
         release=facts.release,
         many=facts.many,
+        page_line=pull_page.published(),
     )
 
 

@@ -2110,6 +2110,9 @@ Evaluated in order; first match decides:
    to the person through agent.dfx.swiss.
    End your turn now; the answer arrives as your next prompt." (a subagent:
    rule 2).
+   While the session's start held the hub's question rule (`question_rule`, ADR-2194, the switch `work_through`), the
+   tool carries no reason a person alone can answer: rule 2 denies it with the sentence `question_needs_reason` of
+   `contracts/mcp/hook-deny-reasons.json`, and no operation is requested.
 2. Tool not in {`Read`,`Glob`,`Grep`,`Edit`,`Write`} → deny "Tool <name> is forbidden in agent.dfx.swiss sessions.
    Request actions through the platform tools (mcp__platform__request_operation)."
 3. `Glob.pattern` / `Grep.glob`: deny if it starts with `/` or `~`, contains a `..` segment, or contains a NUL.
@@ -2843,6 +2846,7 @@ Deltas of different subscriptions are not merged.
   (`credentials.acting.writing_owner`, ADR-636; else that read is skipped as `owner_gone`) -, and reports the ended ones to
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
+  With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
   base whose rule asks no A38 reviews; the hub names the session that gets the instruction of a merge obligation
@@ -3053,9 +3057,15 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   written only there; every other action must be requested with `mcp__platform__request_operation` (list of
   types with parameter examples from `03-api.md` §9); subagents only via `subagent.request`; platform notices
   arrive as content-free hints – use `get_notifications`; blocked attempts are recorded; when only a person can
-  decide (a question, an approval), a main agent asks with `request_operation` `human.question` or
-  `human.approval` (`{question}`) and then ends its turn – the person answers with the next prompt, an approval
-  starts with `Approved.` or `Declined.`; a subagent reports to its main agent instead (KOR-39, ADR-076 §3, §8).
+  decide for one of the four reasons below (a question, an approval), a main agent first does the work that does not
+  depend on it, then asks with `request_operation` `human.question` or `human.approval` (`{question, reason}`; also
+  `person.request`) and ends its turn – the person answers with the next prompt, an approval starts with `Approved.`
+  or `Declined.`; a subagent reports to its main agent instead (KOR-39, ADR-076 §3, §8, ADR-2194).
+  A session works its task through to the end ([ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md)):
+  it decides an unclear method by the principle "consistent with what exists, and professional" and records it, does
+  everything it can do before it asks, comes to a standstill only when that is done and names each remaining point in
+  its last answer; a person is needed only for `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`,
+  the `reason` of `human.question` where the switch `work_through` is on.
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts
@@ -3493,13 +3503,22 @@ Otherwise the runner provisions the direct form:
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
-  The organization's subscription of the family (ADR-1882 as amended on 2026-12-21, an order `shared` with the
-  record's ID) has no direct form: only a central executor's relay opens it (above; [KONZEPT E-95](../KONZEPT.md#e-95), ADR-1892 §6 as
-  amended), so on the direct path a start, resume or renewal under such an order is `order_invalid`
-  (`model.ordered._program_own`, `model.gateways._ordered_entry`), the gateway keeps no token of it and never takes the
-  owner's own record in its place, and the session takes the hub's next order.
+  The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
+  with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
+  organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with
+  the organization's key, else `unreadable`; never another record and never the owner's own in its place.
+  A renewal under that order renews it in place (`model.gateways._ordered_entry`; the stamp names the organization).
+  A switch away from another owner's record - an order of the owner's own record while the gateway holds the
+  organization's - is a change of the installed owner and goes through the ordered provisioning
+  (`model.gateways._ordered_entry`, `model.ordered.provide`): an own record that does not open is refused
+  (`access_refused`, `unreadable`) and the organization's credential withdrawn, never kept.
+  Without an order the renewal of the owner's own record never changes the installed owner
+  (`model.gateways.owner_target`): the gateway keeps what it holds (ADR-818 §7), and a purge of the organization's
+  record withdraws it.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
-  A start makes the check of production logs (`outside`, ADR-775 §3): the models are not Anthropic's.
+  A start makes no check of production logs: the family `openai` is a permitted provider family like the first
+  program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
+  (`outside`).
 - **Program of the session.**
   Every provisioning keeps the program the session runs, a start or resume as well as a renewal that follows an order
   (`runner.session.agent_program`, migration `20261214074500_session_agent_program`, `model.access.remember`,
@@ -3507,10 +3526,11 @@ Otherwise the runner provisions the direct form:
   The migration gives every session provisioned before it (`model_access` set) the first program: no device offered
   the second program before this release (its attack-suite gate is not passed).
   The read of production logs counts a
-  session as Anthropic only while that column names the first program, whatever its access kind (`loki.reads.
+  session as inside only while that column names a program of a permitted provider family, the first or the second
+  (`provision.LOG_PROGRAMS`, ADR-775 §3 as amended on 2026-12-23), whatever its access kind (`loki.reads.
   task_outside`; NULL - a session not provisioned yet, or a row written without a program - counts as outside); the
-  hub's own check counts a task pinned to another program as outside (`agent_hub.loki.service.
-  OTHER_PROGRAM`).
+  hub's own check counts a task or session pinned to another family as outside (`agent_hub.loki.service.
+  OTHER_PROVIDER`).
   The renewal and the withdrawal take the session's family from that column first, so a session the
   hub no longer lists is withdrawn with its own family's body (`model.gateways.family_of_session`).
 - **Body.**
@@ -3559,8 +3579,8 @@ Otherwise the runner provisions the direct form:
   of the ADR-1027 amendment: the login takes the first program's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
-  `program login --org`, ADR-1882 as amended on 2026-12-21), which the hub sends only to a central executor that holds
-  the organization's credential key ([KONZEPT E-95](../KONZEPT.md#e-95)), as the organization's record under that key
+  `program login --org`, ADR-1882 as amended on 2026-12-21 and 2026-12-23), which the hub sends to a device that holds
+  the organization's credential key (like the organization's `claude.login`), as the organization's record under that key
   (`PUT /v1/device/credentials/{org}/openai_subscription`) -, never in the central
   store; any other body fails
   `upstream_error`.
@@ -4345,6 +4365,11 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
 over.
+A widget the owner already solved blocks nothing on any page, so one answer of the check is enough: the automation
+sends the address itself; the browsers stay undisguised (ADR-100 section 4), and one round of the check reads the page and its picture with one
+call (`observe`); a page that cannot be read in a round (it navigates) neither ends the check nor sends a picture,
+the next round looks again; a page that stays unreadable for `page_timeout` ends the login as `unknown_page`
+(`verify_unknown`), as the automation's wait for a page does.
 `mailbox.check {subscription_id}` checks the subscription's own mailbox.
 Hermetic tests only (login-CLI double
 + auth-page double + mail double); live tests of logins are forbidden.
@@ -5037,14 +5062,17 @@ Pipeline for every `request_operation`:
     still no `git` binary) streamed to scratch (≤ 512 MiB, `size_exceeded`) → read as untrusted (`gitwire`: pkt-line framing, side bands, `ERR` → `not_found`, pack header and the trailer of the repository's object format, SHA-1 or SHA-256; the objects are not parsed) → v2 bundle (a v3 bundle with `@object-format=sha256` for a SHA-256 repository;
     `refs/heads/head`, `refs/heads/base` when the base differs, `HEAD`) → plain tar with the one file → `files/import?dir=bundles/<owner>/<name>&replace=true`.
     GitHub serves every commit reachable from a ref of `repo`, pull-request heads included, so the head of a pull request from a fork - whatever the fork is called (HOT-56) - comes from the target repository.
-    In the work VM `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit: the input of `agent a38 run` (`docs/a38.md`).
+    In a VM of the session `git clone /workspace/bundles/<owner>/<name>/git.bundle /root/pr` (outside the mirrored `/workspace`) gives a clean checkout of `ref` with its file modes and the base commit.
+    `agent a38 run` takes that checkout in the test VM of `test.run` (`docs/a38.md`).
     No credential reaches the workspace or the work VM; the protected names of a checkout stay packed in the bundle
 - Type: `github.get_pull_request`
-  - Steps: brief by default (HOT-52): one GraphQL query (`query BriefPull`, on the `graphql` budget, ADR-1052 section 2) for the pull request and the state of its head's check runs and statuses, asked again after 1 s and 2 s while `mergeable` is unknown;
+  - Steps: brief by default (HOT-52): one GraphQL query (`query BriefPull`, on the `graphql` budget, ADR-1052 section 2) for the pull request and the state of its head's check runs and statuses;
     REST is the fallback - for the whole read when the query cannot answer or the `graphql` budget is used up (no wait for it, ADR-1052 section 6), for the checks alone (as `github.get_checks`) when the query cannot name their state as REST does.
-    REST reads `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); only with `brief: false` or `body_offset` (REST only) `/files` (paginated) and `/issues/{n}/comments`;
+    REST reads `GET /repos/{r}/pulls/{n}` (KOR-48); only with `brief: false` or `body_offset` (REST only) `/files` (paginated) and `/issues/{n}/comments`;
     the full answer is cut to 48 KiB, what a session reads in one answer: the body first, down to one character, continued by `body_offset`/`body_next_offset` (not `truncated`), then the newest comments (the last one cut instead of left out, to at least one character), the last files, the title, then patches while they fit;
-    with `body_offset` above 0 only one `GET /repos/{r}/pulls/{n}` without the second reads for `mergeable` (no files, comments or patches); `brief: true` with `body_offset` is `params_invalid`; each cut keeps the longest prefix or head whose JSON fits; a guest without `READABLE` gets the former order (comments before the body, the body cut to at least one character and `truncated`)
+    with `body_offset` above 0 only one `GET /repos/{r}/pulls/{n}` (no files, comments or patches); `brief: true` with `body_offset` is `params_invalid`; each cut keeps the longest prefix or head whose JSON fits; a guest without `READABLE` gets the former order (comments before the body, the body cut to at least one character and `truncated`)
+    Every answer asks GitHub for the pull request once, with the query or with `GET /repos/{r}/pulls/{n}` (ADR-2032).
+    An open pull request whose `mergeable` GitHub still computes is answered with `mergeable` `null` and its `mergeable_state`, never read again in the same operation; `null` means unknown, never "no conflict", and a session reads it again with a later operation.
     Before all of this a brief read asks the hub (ADR-1417 addendum of 2026-12-21, `github.hubpull`): `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<the operation's session>`.
     For `kept` true the answer is the hub's state with `hub_read_at` and no request to GitHub; a guest without `HUB-PULL-STATE` gets it without `hub_read_at`.
     For `kept` false, and for `404` of a hub of before the route, the brief read goes to GitHub as described above.
@@ -5131,6 +5159,9 @@ Pipeline for every `request_operation`:
     registration (check H3e on `ready_target`) and its own writer marks the draft ready; without the hub's acceptance
     (`checked.ready_target`, a hub below `limits.api` 9) `rights_denied` with `ready_rule=hub_outdated` and the log
     line `runner.github ready_refused`, checked right after the first read, before any write
+    → with the hub's `pull_page` answer kept with the checks (pull request #2279), the `body` sent has the page address first, then exactly one blank line, every leading copy of it and every leading blank line taken off (`pull_page.put_first`);
+    `github.create_pull_request` then writes the created pull request's text a second time with the address first (`pulls.page_line`, `PATCH /repos/{r}/pulls/{n} {body}`, nothing when it is first already);
+    a refusal of that write is logged as `runner.github page_line ... outcome=refused:<kind>` and the creation's result stands; without the answer both write the text as before
 - Type: Ready chokepoint of the GitHub client (ADR-1298, `ready_shapes`, `client.ReadyRefused`)
   - Steps: before every write request, after the name rule: a GraphQL `query` that names `markPullRequestReadyForReview` (any case, any whitespace inside, aliased or beside other mutations), any write to the list of pull requests without `draft: true` and any other write to a path of pull requests with `draft` other than `true`
     (a path of pull requests: one whose normalised reading of its percent escapes is as a whole `/repos/{o}/{r}/pulls[/{n}]` or `/repositories/{id}/pulls[/{n}]`, any case, with `/api/v3` or no prefix, `ready_shapes.pull_routes`; a path still escaped counts as a create)
@@ -5204,12 +5235,13 @@ GitHub's webhooks ([ADR-798](../adr/798-github-limit-never-holds-up-work.md) add
 daemon reads `GET /v1/device/github-events` on every hint `github_events` and at least every minute, opens each
 event's routed fields with the platform key of its `epoch` it holds (`04-crypto.md` §4.15; an event that does not open
 here changes nothing and is logged `open_failed`, the slow fallback covers it); each event ends
-exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository but its own answer) and wakes the
+exactly the kept answers it can change (the checks of its commit, or - a `push` - the whole repository) and wakes the
 waits for the checks of its commit; while the feed names a hook of the repository's owner that GitHub delivered to
 (three minutes after its last answer, and only while the device holds the key of the epoch the answer names and every
 event of the answer opened) the repository and the checks of a commit are answered from the kept answer for
 10 min (the slow fallback; a pull request never), and a `push` or `pull_request`
 event starts the next tick of `github_pr_watch` (every `events.TICK_S`, 120 s) early (at least 15 s after the last).
+Since 2026-12-23 (#2272) a `push` ends every kept answer of the repository except its own answer (`GET /repos/{r}`), which an event about the repository's settings (`events.SETTINGS_EVENTS`) ends.
 `github.get_checks` with
 `wait_seconds` (≤ 1 800) waits while the checks are `pending` for such an event, reads again after it or after the
 fallback time (10 min live, else 60 s), and answers `wait_ended` `finished`, `no_checks` (a commit without checks is waited for until a read after the fallback
@@ -5381,9 +5413,11 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   `limit` 1–1000 (default 100), `direction` `backward` (default) or `forward`, `step` 1–3600; `params_invalid` with a
   pointer to every field concerned.
 - **Which model** (`loki.access`, pre-check and again at the execution): only a session whose recorded model access
-  (`runner.session.model_access`) is one of the owner's Anthropic accesses (`api_key`, `subscription`;
-  `model.provision.CREDENTIAL_KINDS`); the platform access or an unknown one is `rights_denied` ("Production logs may
-  only be read by sessions that run on an Anthropic model ..."); and only while every session of the task that has not
+  (`runner.session.model_access`) is one of the owner's own accesses (`api_key`, `subscription`;
+  `loki.access.PERMITTED_ACCESS`) of a program of a permitted provider family (`provision.LOG_PROVIDERS`: the first and
+  the second program's, ADR-775 §3 as amended on 2026-12-23); the platform access or an unknown one is `rights_denied`
+  ("Production logs may only be read by sessions that run on an own model access of the first or the second agent
+  program ..."); and only while every session of the task that has not
   ended (`stopped`, `failed`) is on such an access too, else `rights_denied` (`loki.reads.task_outside`); a session in
   state `resuming` counts as outside whatever its `model_access`.
 - **Logs kept** (`loki.reads.task_read`, `model.ordered.outside`): once a `loki.query` of a task is executing or

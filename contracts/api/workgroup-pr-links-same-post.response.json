@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-links-same-post.response.json",
+  "title": "POST /v1/workgroups/{wg}/pr-links/same response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/pr-links/same: changed is the number of links of the workgroup marked with the oldest link of the pull request (0 when fewer than two of the tags have a link, or they were marked so already).",
+  "type": "object",
+  "properties": {
+    "changed": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "changed"
+  ],
+  "additionalProperties": false
+}
