@@ -3,9 +3,11 @@
 GitHub lists no check run of a `workflow_dispatch` run in a pull request's checks section, so the gate
 `ci-after-review-1.yml` posts `pending` right before each dispatch, every light job posts `pending` right after its
 fail-closed head check and its result last, and every heavy suite posts one status per suite (`platform-web`: one per
-job) without a new job. These tests read the workflow files and run the status script under bash with a fake `gh`;
-tests/platform/dispatch_status.py pins every step, and tests/platform/test_ci_start_rule.py pins the gate's script and
-lets the light jobs' last step run after a failure only in exactly its pinned form.
+job) in its existing jobs; a suite with an aggregator gains the one job `cancelled`, which ends that status after a run
+cancelled before the aggregator started (ADR-2111, amendment of 2026-12-23). These tests read the workflow files and
+run the status script under bash with a fake `gh`; tests/platform/dispatch_status.py pins every step, and
+tests/platform/test_ci_start_rule.py pins the gate's script and lets the light jobs' last step run after a failure only
+in exactly its pinned form.
 """
 
 from __future__ import annotations
@@ -65,7 +67,7 @@ def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     return [step for step in job.get("steps") or [] if "/statuses/" in str(step.get("run") or "")]
 
 
-def test_no_job_is_added() -> None:
+def test_the_jobs_of_each_workflow_are_exactly_these() -> None:
     for name, jobs in JOBS.items():
         assert list(load(name)["jobs"]) == jobs, name
 
