@@ -18,13 +18,16 @@ keep the task's pin.
   refuses a model outside the task's pin) -, the switch `multi_agent` is off, or the task is pinned to another program
   than the first one (whose own subagents need no exception);
 - a `Fallback` (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`) - such a request whose
-  preferred model cannot be used for the task: it has read production logs (ADR-775 section 3: its sessions stay with
-  Anthropic, so it gets no session of another provider, also not as a reviewer), neither the task's organization holds
+  preferred model cannot be used for the task: neither the task's organization holds
   a subscription of the family nor the task owner an own record of it (`openai_subscription`, else `openai_api_key`),
   the reviewer's subscription is used up, or a reviewer of the program for the task failed before it worked. The
   registration then starts the reviewer on the base's `review2_model` with the task's own pin (ADR-1027 decision 6
   holds: the child runs the task's program), and that Review 2 counts. Before that amendment such a request was
-  refused with `combination_unavailable`, and no Review 2 of the base could count;
+  refused with `combination_unavailable`, and no Review 2 of the base could count. A task that has read production
+  logs is no reason (ADR-775 section 3 as amended on 2026-12-23: every family of `FAMILY_OF` is one of
+  `combinations.LOG_PROVIDERS`, the owner's decision "wir unterscheiden nicht zwischen claude und astra, ist exakt das
+  selbe"): the reviewer of the second program runs for it as for any task, and the reason `logs_read` is no longer
+  decided - the rows that name it stay, read as before (`review2_fallback.LOGS`);
 - the `Combination` of the child: the program, its family and the access kind - the subscription where the task's
   organization holds one of the family (ADR-1882 as amended on 2026-12-21: the organization's `openai_subscription`,
   held like its Claude subscriptions, ADR-1892) or the owner holds an own one, else the owner's API key.
@@ -61,11 +64,9 @@ Connection = psycopg.Connection[Any]
 PROFILE = "review"
 """The rights profile of a review subagent (`agent_hub.profiles.model.ROLE_CLASSES`)."""
 FAMILY_OF = {combinations.CODEX: combinations.OPENAI}
-"""The provider family of each program a preferred Review 2 model may name (`approval_policy.PREFERRED_PROGRAMS`)."""
-LOGS_READ = (
-    "SELECT EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = %s AND (q.outcome = 'ok' OR q.outcome IS NULL))"
-)
-"""The task has read production logs (the rule of `agent_hub.models.access.LOGS_READ`)."""
+"""The provider family of each program a preferred Review 2 model may name (`approval_policy.PREFERRED_PROGRAMS`).
+Each is one of `combinations.LOG_PROVIDERS` (a test keeps it so): a reviewer of a family outside the list would need
+the check of production logs back before it could be named here (ADR-775 section 3)."""
 SESSION_PIN = " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
 """The own combination of a session `s` as `sc` (module docstring): read before the task's pin."""
 
@@ -77,7 +78,7 @@ class Refused:
     detail: str
 
 
-LOGS, CREDENTIAL = "logs_read", combinations.CREDENTIAL
+CREDENTIAL = combinations.CREDENTIAL
 
 
 _PREFERRED: dict[int, dict[str, tuple[str, str]]] = {}
@@ -133,10 +134,10 @@ def decide(
     """The decision for a `subagent.request` (module docstring); `held` is the task's effective pin, `org` the task's
     organization, whose subscription of the family comes first (`access.org_record`). Whenever the preferred model
     cannot be used for the task, the `Fallback` to the base's `review2_model` with its reason (ADR-1882 amendment of
-    2026-12-23, `agent_hub.agents.review2_fallback`): the task read production logs, nobody holds a record of the
-    family, the reviewer's subscription is used up, or a reviewer of the program for the task failed before it worked
-    within `review2_fallback.start_window` (`now`; None reads no failed reviewer). The placement adds `no_device`
-    (`agent_hub.operations.register`)."""
+    2026-12-23, `agent_hub.agents.review2_fallback`): nobody holds a record of the family, the reviewer's subscription
+    is used up, or a reviewer of the program for the task failed before it worked within
+    `review2_fallback.start_window` (`now`; None reads no failed reviewer). The placement adds `no_device`
+    (`agent_hub.operations.register`). Production logs the task read are no reason (module docstring)."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     found_preferred = None if model is None else preferred_of(model)
@@ -147,9 +148,6 @@ def decide(
         return None
     if held is not None and held.program != combinations.CLAUDE_CODE:
         return None
-    row = connection.execute(LOGS_READ, (task_id,)).fetchone()
-    if row is not None and row[0]:
-        return Fallback(model=base_model, preferred=model, program=program, reason=review2_fallback.LOGS)
     found, reason = _access(connection, program, owner=owner, org=org, model=model, now=now)
     if reason is None and now is not None and review2_fallback.start_failed(connection, task_id, program, now):
         reason = review2_fallback.START_FAILED
@@ -230,7 +228,9 @@ SCOPE = frozenset(
 """The operations a review child may register (module docstring): it reads the pull request and its code, reviews it in
 a work VM and gives its verdict - nothing else. No production data (`loki.query`, `dfx.debug`), no mailbox, chat,
 vault or web request, no laptop, no subagent, no write on GitHub: the profile `review` already writes nothing, and this
-scope also keeps every read of production or personal data from a session of another provider (ADR-775 section 3)."""
+scope keeps the narrow exception of ADR-1882 section 4 to the review it is made for. ADR-775 section 3 as amended on
+2026-12-23 is no longer a reason for it (the second program's family may read production logs like the first's); the
+scope stays as it is until a person decides to widen it."""
 
 
 def out_of_scope(connection: Connection, session: UUID | str, operation_type: str) -> bool:

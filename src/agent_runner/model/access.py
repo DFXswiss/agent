@@ -24,14 +24,14 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
   (`platform_budget` of `GET /v1/device/state`, plus what the hub has not counted yet);
 - `serves(env, desired, step)`: the catalog of an access kind allows the session's required model
   (`Desired.model_required`, ADR-641 section 2) - a required model is never replaced by another one;
-- `logs_read(env, desired)` and `anthropic(kind, family)`: **production logs stay with Anthropic** (ADR-775 section
-  3). An access is Anthropic's only when it is an access kind of the first program's family `claude` - the second
-  program's family `openai` has access kinds of the same names (owner decision of 2026-12-14), and an unknown family
-  is never Anthropic's. The hub leaves an access outside Anthropic out of its decision once the task has read
-  production logs (`agent_hub.models.access`); the runner's check of a start or resume on an ordered access outside
-  Anthropic (`model.ordered.outside`: DFX access, and every own access of the second program's family, on the direct
-  path and in the relay form) refuses it as well when the task read them - by the hub's mark or a query on this
-  device - or when the hub refuses its claim
+- `logs_read(env, desired)` and `logs_permitted(kind, family)`: **production logs stay with the permitted provider
+  families** (ADR-775 section 3 as amended on 2026-12-23, `provision.LOG_PROVIDERS`): an access kind of the first
+  program's family `claude` or of the second program's family `openai` (the owner's decision of 2026-12-23: the two are
+  treated exactly alike); DFX access and every other or unknown family are outside (fail closed). The hub leaves an
+  access outside them out of its decision once the task has read production logs (`agent_hub.models.access`); the
+  runner's check of a start or resume on an ordered access outside them (`model.ordered.outside`: DFX access, and an
+  access of a family without a direct path, on the direct path and in the relay form) refuses it as well when the
+  task read them - by the hub's mark or a query on this device - or when the hub refuses its claim
   (`model.ordered`, `loki.claims`), and an unanswered claim ends the try with `ClaimUnanswered`: the start or resume
   is tried again (`CLAIM_UNANSWERED`), never moved outside on a guess.
 
@@ -106,14 +106,15 @@ async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
     return desired.bound_family, desired.bound_model_id
 
 
-def anthropic(kind: str, family: str | None) -> bool:
-    """The access kind (or label) `kind` of the provider family `family` runs Anthropic's models: the family `claude`
-    and one of its kinds of `provision.CREDENTIAL_KINDS` (`loki.access.ANTHROPIC_ACCESS`); the organization's
-    subscriptions are reported as `subscription`. The second program's family has kinds of the same names, so the
-    family decides first; an unknown family (None) is never Anthropic (fail closed)."""
-    if family != provision.CLAUDE:
+def logs_permitted(kind: str, family: str | None) -> bool:
+    """The access kind (or label) `kind` of the provider family `family` may run once the task has read production
+    logs (module docstring): a family of `provision.LOG_PROVIDERS` and one of its own kinds of
+    `provision.CREDENTIAL_KINDS` (`loki.access.PERMITTED_ACCESS`); the organization's subscriptions are reported as
+    `subscription`. Every family has kinds of the same names, so the family decides first; DFX access (`platform`) and
+    an unknown family (None) are never permitted (fail closed)."""
+    if family not in provision.LOG_PROVIDERS:
         return False
-    return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS[provision.CLAUDE]
+    return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS[family]
 
 
 async def logs_read(env: Any, desired: Desired) -> bool:
@@ -121,8 +122,8 @@ async def logs_read(env: Any, desired: Desired) -> bool:
     (`policy.logs_read`, from its record of the log queries: it survives the task's close, the wipe of a closed task
     and a move to another device), or a `loki.query` of the task executes or succeeded on this device
     (`loki.reads.task_read`: the mark before the hub has sent its next desired state); without a daemon context only
-    the hub's mark is known. The hub orders no access outside Anthropic for such a task; the runner's check of an
-    order reads this as well (`model.ordered`)."""
+    the hub's mark is known. The hub orders no access outside the permitted provider families for such a task; the
+    runner's check of an order reads this as well (`model.ordered`)."""
     if policy.logs_read(env.desired, desired.task_id):
         return True
     if env.context is None:
@@ -140,7 +141,8 @@ class AccessRefused(Exception):
 
 
 class ClaimUnanswered(AccessRefused):
-    """The hub did not answer the claim of a start outside Anthropic (`loki.claims`, ADR-775 section 3): a start or
+    """The hub did not answer the claim of a start outside the permitted provider families (`loki.claims`, ADR-775
+    section 3): a start or
     resume tries again (`CLAIM_UNANSWERED`); every other caller sees no access (`UNAVAILABLE`)."""
 
     def __init__(self) -> None:
@@ -422,8 +424,8 @@ async def remember(
     ADR-818 section 11) - kept with the session once (`bound_family`, `bound_model_id`), so the check of what this
     device serves (`binding`, `model.gateways.misbound`) knows it without the session's entry; this device binds
     nothing itself. `program`: the agent program the session was provisioned for (`runner.session.agent_program`,
-    kept once; None writes nothing): the Anthropic-only rule of production logs reads it (`loki.reads.task_outside`),
-    since the access kinds of every provider family have the same names."""
+    kept once; None writes nothing): the rule of production logs reads it (`loki.reads.task_outside`,
+    `provision.LOG_PROGRAMS`), since the access kinds of every provider family have the same names."""
     family, model = bound
     async with store_session(env.context.pool) as conn:
         await conn.execute(

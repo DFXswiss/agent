@@ -20,7 +20,9 @@ like the attempt of a main session:
   attempt takes over its own combination (`hub.session_combination`) in the same transaction, so its access, device
   state, relay and review scope (`review_child.out_of_scope`) read it as they read the refused child, and it goes only
   to a device that announced that program's runtime, at its creation and in the sweep. A task that has read production
-  logs meanwhile gets no such attempt (ADR-775 section 3): the refusal ends the child with its reason. When no device
+  logs meanwhile gets such an attempt like any other (ADR-775 section 3 as amended on 2026-12-23: the family of such a
+  child, `openai`, is one of `agent_hub.agents.combinations.LOG_PROVIDERS` - the only family `hub.session_combination`
+  admits). When no device
   of that program takes the attempt at its creation, it falls back instead (ADR-1882 amendment of 2026-12-23, reason
   `no_device`): the attempt is an ordinary child of the task on the base's `review2_model`, without the combination,
   placed as any child's attempt, and the task keeps the fallback (`agent_hub.agents.review2_fallback`);
@@ -115,9 +117,7 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
     if row is None:
         return None
     fresh, first, parent_device, parent_state, setting, program = row
-    # ADR-775 section 3: a task that read production logs gets no session of another program, so a review child of the
-    # second program gets no next attempt either; it ends with its reason
-    if not fresh or parent_state in ENDING or (program is not None and _logs_read(connection, task.id)):
+    if not fresh or parent_state in ENDING:
         return None
     if not announced(connection, parent_device, SUBAGENT_RETRY):
         return None  # an older runner does not follow the chain: the refusal ends the child as before
@@ -138,12 +138,6 @@ def planned(connection: Connection, task: TaskRow, session_id: UUID, now: dateti
         combined=program is not None,
         runtime=None if program is None else RUNTIME_FEATURES.get(program),
     )
-
-
-def _logs_read(connection: Connection, task_id: UUID) -> bool:
-    """The task has read production logs (`agent_hub.agents.review_child.LOGS_READ`)."""
-    row = connection.execute(review_child.LOGS_READ, (task_id,)).fetchone()
-    return row is not None and bool(row[0])
 
 
 OTHER_DEVICE = (
