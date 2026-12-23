@@ -315,6 +315,38 @@ describe('the issue types', () => {
     ]);
   });
 
+  it('reads the page again when a dialog that stored a row is cancelled', async () => {
+    const t = await world();
+    const rows: unknown[] = [];
+    types(t, () => rows);
+    prefixed(t, 'PUT', `/v1/orgs/${t.org}/issue-types/`, (body, target) => {
+      rows.push(ownType(last(target), body));
+      return { type: ownType(last(target), body) };
+    });
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('unavailable', 503);
+    });
+    await mount(t, `/o/${t.org}/settings/issue-types`);
+    fireEvent.click(await screen.findByTestId('workconfig.types.new'));
+    let dialog = await screen.findByTestId('workconfig.type.dialog');
+    // a dialog that wrote nothing closes without a read
+    fireEvent.click(within(dialog).getByTestId('workconfig.type.cancel'));
+    const reads = () => t.client.of(`GET /v1/orgs/${t.org}/issue-types`).length;
+    const before = reads();
+    fireEvent.click(screen.getByTestId('workconfig.types.new'));
+    dialog = await screen.findByTestId('workconfig.type.dialog');
+    fireEvent.change(within(dialog).getByTestId('workconfig.type.name-field'), { target: { value: 'Chore' } });
+    fireEvent.click(within(dialog).getByTestId('workconfig.type.save'));
+    expect(await within(dialog).findByTestId('workconfig.type.failed')).toBeInTheDocument();
+    expect(reads()).toBe(before);
+    // the row is stored, its name is not: Cancel reads the page again, and the row is there to be named
+    fireEvent.click(within(dialog).getByTestId('workconfig.type.cancel'));
+    expect(screen.queryByTestId('workconfig.type.dialog')).toBeNull();
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    const item = await screen.findByTestId('workconfig.types.list.item');
+    expect(within(item).getByTestId('workconfig.type.name')).toHaveTextContent('Type without a name');
+  });
+
   it('says a refused row, and Escape and Cancel close the dialog', async () => {
     const t = await world();
     types(t, () => []);
@@ -569,6 +601,38 @@ describe('the resolutions', () => {
     expect(puts.map((call) => call.body)).toEqual([{ position: 5 }]);
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
     expect(screen.getByTestId('workconfig.resolutions.notice')).toHaveTextContent('Fixed is saved.');
+  });
+
+  it('reads the page again when a dialog that stored a row is cancelled', async () => {
+    const t = await world();
+    const rows: unknown[] = [];
+    resolutions(t, () => rows);
+    prefixed(t, 'PUT', `/v1/orgs/${t.org}/resolutions/`, (body, target) => {
+      rows.push(resolution(last(target), body.position as number));
+      return { resolution: resolution(last(target), body.position as number) };
+    });
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('unavailable', 503);
+    });
+    await mount(t, `/o/${t.org}/settings/resolutions`);
+    fireEvent.click(await screen.findByTestId('workconfig.resolutions.new'));
+    let dialog = await screen.findByTestId('workconfig.resolution.dialog');
+    // a dialog that wrote nothing closes without a read
+    fireEvent.click(within(dialog).getByTestId('workconfig.resolution.cancel'));
+    const reads = () => t.client.of(`GET /v1/orgs/${t.org}/resolutions`).length;
+    const before = reads();
+    fireEvent.click(screen.getByTestId('workconfig.resolutions.new'));
+    dialog = await screen.findByTestId('workconfig.resolution.dialog');
+    fireEvent.change(within(dialog).getByTestId('workconfig.resolution.name-field'), { target: { value: 'Fixed' } });
+    fireEvent.click(within(dialog).getByTestId('workconfig.resolution.save'));
+    expect(await within(dialog).findByTestId('workconfig.resolution.failed')).toBeInTheDocument();
+    expect(reads()).toBe(before);
+    // the row is stored, its name is not: Cancel reads the page again, and the row is there to be named
+    fireEvent.click(within(dialog).getByTestId('workconfig.resolution.cancel'));
+    expect(screen.queryByTestId('workconfig.resolution.dialog')).toBeNull();
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    const item = await screen.findByTestId('workconfig.resolutions.list.item');
+    expect(within(item).getByTestId('workconfig.resolution.name')).toHaveTextContent('Resolution without a name');
   });
 
   it('says a refused new resolution, and a refused rename in its own words', async () => {
