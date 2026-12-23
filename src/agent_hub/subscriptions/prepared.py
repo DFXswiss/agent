@@ -25,19 +25,20 @@ one computes the series again over its whole window, as a first fill, and a requ
 (`agent_hub.subscriptions.courses`). Every scope names the version of the rule the parts are computed by
 (`courses.RULE`), so a change of the rule computes every series again the same way.
 
-**Bounded reads.** A statement of a record's piece reads at most `STEP_ROWS` records times steps, one probe of one row
-each; a statement of a token file's piece at most `STEP_ROWS` triples of file, device and step, two probes of one row
-each (at most 2 x `STEP_ROWS` rows); a page of the discovery `DISCOVERY_PAGE` rows and a page of the samples stored
-since `DIRTY_PAGE`: whether autovacuum has
+**Bounded reads.** A statement of a record's piece reads at most `STEP_ROWS` (200) records times steps, one probe of
+one row each; a statement of a token file's piece at most `FILE_TRIPLES` (100) triples of file, device and step, two
+probes of one row each (at most `STEP_ROWS` rows); a page of the discovery `DISCOVERY_PAGE` rows and a page of the
+samples stored since `DIRTY_PAGE`: whether autovacuum has
 marked the pages all-visible decides nothing (a table never vacuumed, the tail after the last vacuum, a table loaded
 by a restore, which has the job compute every series again; V11).
 
 **First fill.** A series without a preparation (a record whose first sample came, every record with samples at the
-first pass after the release, `SAMPLED`) is computed over the whole span of its step in pieces of at most
-`PIECE_SECONDS`, on the grid of the step, so every statement reads at most a week of samples of at most `BATCH`
-records. Fills run after the advance and stop starting once the pass has run `BUDGET_SECONDS`; what is left is filled
-by the next passes (`discovered` of the pass row stays false until every series is filled), and its course has no
-sample until then.
+first pass after the release, `SAMPLED`) is computed over the whole span of its step in pieces on the grid of the step,
+at most a week and at most `STEP_ROWS` steps of a record (`record_piece`; for token files `file_sizes`), so every
+statement reads at most `FILL_BATCH` records (`batch_size`) or `FILE_BATCH` token files and at most the rows of
+"Bounded reads". Fills run after the advance and stop starting once the pass has run `BUDGET_SECONDS`; what is left
+is filled by the next passes (`discovered` of the pass row stays false until every series is filled), and its course
+has no sample until then.
 
 **The parts** are those of the request before (`agent_hub.subscriptions.summary.series_steps` over the samples as
 `history.record_rows` and `history.operator_rows` give them): a record's series from the samples stored under its owner;
@@ -64,39 +65,50 @@ LOG = logging.getLogger("agent_hub.subscriptions")
 BUDGET_SECONDS = 20.0
 """After this a pass starts no further first fill (the advance of the prepared series always runs whole)."""
 PIECE_SECONDS = 7 * 86_400
-"""The longest piece of a span one statement reads (a week: 2,016 samples of a record at one per 5 minutes)."""
+"""The longest piece of a span one statement reads: a week, and at most `STEP_ROWS` steps of one record
+(`record_piece`) or the steps `file_sizes` allows."""
 BATCH = 50
-"""The most records one statement of an advance reads (the samples of a few minutes each)."""
+"""The most records one statement of an advance reads (a few steps each)."""
 FILL_BATCH = 4
-"""The most records one statement of a first fill reads (a week of samples each, `PIECE_SECONDS`)."""
+"""The most records one statement reads over a piece of a week (`RECORD_SECONDS`); within `STEP_ROWS` rows."""
 FILE_BATCH = 4
 """The most token files one statement reads (of every device of an organization that lists them)."""
-STEP_ROWS = 600
-"""The most units one statement of a piece reads, whatever autovacuum has marked all-visible: records times steps
-(`batch_size`), one probe of one row of `hub.subscription_sample` each (`history.PIECE_SAMPLES`), or triples of token
-file, device and step (`file_sizes`), two probes of one row of `hub.operator_sample` each (`history.LABEL_SAMPLES`:
-at most 2 x `STEP_ROWS` rows)."""
+STEP_ROWS = 200
+"""The most rows of the samples one statement of a piece reads, one probe each, whatever autovacuum has marked
+all-visible: records times steps (`batch_size`, `record_piece`), one probe of one row of `hub.subscription_sample` each
+(`history.PIECE_SAMPLES`, `PIECE_EVERY_SAMPLE`), or `FILE_TRIPLES` triples of token file, device and step
+(`file_sizes`), two probes of one row of `hub.operator_sample` each (`history.LABEL_SAMPLES`). On a table stored in
+the order of time each such row may be a page of the table, as each row of a page of `DIRTY_PAGE`: sized from the
+figures of the slower one-core VM of the review of 00dec346 (580 rows 31.5 to 65.2 ms cold, a page of 500 rows up to
+135.5 ms, one of 200 rows 42.3 to 64.0 ms; V11)."""
+FILE_TRIPLES = STEP_ROWS // 2
+"""The most triples of token file, device and step one statement reads: two probes each, at most `STEP_ROWS` rows."""
 RECORD_SECONDS = FILL_BATCH * PIECE_SECONDS
 """What one statement reads at most, in records times seconds of their span (`batch_size`): 4 records of a week, the
 same for an advance after a backlog of days as for a first fill. A token file counts once per device that lists it
-(`file_sizes`): about 8,000 samples per statement, 31.0 ms for 4 records and 41.5 ms for a file of 4 devices of a week
-on a one-core VM."""
+(`file_sizes`). Within it `STEP_ROWS` bounds the rows of the table."""
+
+
+def record_piece(step: int) -> int:
+    """The longest piece of a record's series of `step` in seconds: a week, and at most `STEP_ROWS` steps, so one
+    record's piece probes at most `STEP_ROWS` rows (at step 300 pieces of 200 steps, at step 1800 too)."""
+    return max(step, min(PIECE_SECONDS, STEP_ROWS * step))
 
 
 def file_sizes(seconds: float, devices: int, step: int) -> tuple[int, int]:
     """How many token files one statement reads over a span of `seconds` when each is listed by up to `devices`
     devices, and the longest piece in seconds: within `RECORD_SECONDS` (files times devices times seconds) and
-    `STEP_ROWS` (files times devices times steps), at least one file and one step, at most `FILE_BATCH` files and
+    `FILE_TRIPLES` (files times devices times steps), at least one file and one step, at most `FILE_BATCH` files and
     `PIECE_SECONDS`."""
     devices = max(devices, 1)
     span = min(max(seconds, 1.0), float(PIECE_SECONDS))
     size = max(1, min(FILE_BATCH, int(RECORD_SECONDS // (span * devices))))
-    # and at most `STEP_ROWS` triples of file, device and step per statement, two probes each (`history.LABEL_SAMPLES`
-    # probes the newest read sample and the newest sample of the step, a row of the table each): at most 2 x
-    # `STEP_ROWS` rows
-    longest = max(step, min(PIECE_SECONDS, RECORD_SECONDS // (devices * size), STEP_ROWS * step // devices))
+    # and at most `FILE_TRIPLES` triples of file, device and step per statement, two probes each
+    # (`history.LABEL_SAMPLES` probes the newest read sample and the newest sample of the step, a row of the table
+    # each): at most `STEP_ROWS` rows
+    longest = max(step, min(PIECE_SECONDS, RECORD_SECONDS // (devices * size), FILE_TRIPLES * step // devices))
     steps = -(-int(min(span, longest)) // step)
-    return max(1, min(size, STEP_ROWS // (devices * steps))), longest
+    return max(1, min(size, FILE_TRIPLES // (devices * steps))), longest
 
 
 WRITE_BATCH = 20
@@ -263,12 +275,14 @@ def _parts() -> _Parts:
 
 def batch_size(seconds: float, step: int | None = None) -> int:
     """How many records one statement reads over a span of `seconds` (each piece at most `PIECE_SECONDS`): at most
-    `RECORD_SECONDS` records times seconds, at least one record, at most `BATCH`; with the `step` of the span also at
-    most `STEP_ROWS` rows of the table, one per step and record (`history.PIECE_SAMPLES` probes one row of the table per
-    step, which on a disk where a record's samples lie apart is a page each)."""
+    `RECORD_SECONDS` records times seconds, at least one record, at most `BATCH`; with the `step` of the span, whose
+    pieces are at most `record_piece(step)` long, also at most `STEP_ROWS` rows of the table, one per step and record
+    (`history.PIECE_SAMPLES` probes one row of the table per step, which on a disk where a record's samples lie apart is
+    a page each)."""
     piece = min(max(seconds, 1.0), float(PIECE_SECONDS))
     size = max(1, min(BATCH, int(RECORD_SECONDS // piece)))
     if step is not None:
+        piece = min(piece, float(record_piece(step)))
         size = max(1, min(size, STEP_ROWS // -(-int(piece) // step)))
     return size
 
@@ -286,13 +300,14 @@ def _scope_of(record: str, every: bool, owners: dict[str, str]) -> str:
 def _record_steps(
     context: Any, owners: dict[str, str], span: history.Query, now: int, origin: datetime, *, every: bool = False
 ) -> dict[str, _Parts]:
-    """The parts of the records of `owners` (record -> owner) in `span`, piece by piece, of the samples stored under
-    the owner (`history.record_rows`; `origin` the start of the window), or with `every` of every sample."""
+    """The parts of the records of `owners` (record -> owner) in `span`, in pieces of at most `record_piece`, of the
+    samples stored under the owner (`history.record_rows`; `origin` the start of the window), or with `every` of every
+    sample."""
     ids = list(owners)
     found = {record: _parts() for record in ids}
     rows = [_plain(record) for record in ids]
     by_id = {UUID(record): UUID(owners[record]) for record in ids}
-    for piece in pieces(span.since, span.until, span.step):
+    for piece in pieces(span.since, span.until, span.step, record_piece(span.step)):
         with transaction(context.pool) as connection:
             read = history.record_rows(connection, by_id, piece, origin, every=every)
         course = summary.course_of(summary.Inputs(rows, read, []), piece)
@@ -565,9 +580,9 @@ def _advance_files(
     window: history.Query,
 ) -> None:
     """An operator's token files of one step, by the start they share, at most `FILE_BATCH` files per statement (fewer
-    over a longer span, `batch_size`); a span longer than a piece runs under the pass's budget, as a record's. A file
-    whose scope changed since its preparation (`file_scope`) is computed again over the whole window; `dirty`: per
-    label the earliest bucket stored since the last pass, so only that file goes back to it."""
+    over a longer span or with more devices, `file_sizes`); a span longer than a piece runs under the pass's budget, as
+    a record's. A file whose scope changed since its preparation (`file_scope`) is computed again over the whole window;
+    `dirty`: per label the earliest bucket stored since the last pass, so only that file goes back to it."""
     by_start: dict[datetime, list[summary.Row]] = {}
     scopes: dict[str, str] = {}
     for row in rows.rows:

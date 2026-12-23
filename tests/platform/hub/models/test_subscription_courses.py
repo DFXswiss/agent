@@ -1135,30 +1135,39 @@ def test_the_owners_of_a_page_of_records_probe_each_use_once(keys: Keys) -> None
 
 def test_a_statement_reads_token_files_within_the_same_budget() -> None:
     """A token file counts once per device that lists it: more devices, fewer files and shorter pieces per statement
-    (`file_sizes`, at most `RECORD_SECONDS` files times devices times seconds)."""
+    (`file_sizes`, at most `RECORD_SECONDS` files times devices times seconds), and at most `FILE_TRIPLES` triples of
+    file, device and step, two probes each (Review 2 of #2028 at 00dec346: at most `STEP_ROWS` rows)."""
+    assert prepared.FILE_TRIPLES * 2 == prepared.STEP_ROWS == 200
     day = 86_400
-    assert prepared.file_sizes(600, 4, 300) == (4, 45_000)  # a piece of step 300: at most 150 steps of 4 devices
-    assert prepared.file_sizes(day + 600, 4, 300) == (1, 45_000)
-    assert prepared.file_sizes(91 * day, 4, 21_600) == (1, 604_800)
-    assert prepared.file_sizes(91 * day, 20, 21_600) == (1, 120_960)
+    assert prepared.file_sizes(600, 4, 300) == (4, 7_500)  # a piece of step 300: at most 25 steps of 4 devices
+    assert prepared.file_sizes(day + 600, 4, 300) == (1, 7_500)
+    assert prepared.file_sizes(91 * day, 4, 21_600) == (1, 540_000)
+    assert prepared.file_sizes(91 * day, 20, 21_600) == (1, 108_000)
     cases = ((600, 4, 300), (day + 600, 4, 300), (8 * day, 4, 1800), (3 * day, 8, 21_600), (91 * day, 20, 21_600))
     for seconds, devices, step in cases:
         size, longest = prepared.file_sizes(seconds, devices, step)
         assert size * devices * min(seconds, longest) <= prepared.RECORD_SECONDS
-        # the keys that may be read from the table: per file, step and device one
-        assert size * devices * -(-int(min(seconds, longest)) // step) <= prepared.STEP_ROWS
+        # the triples that may be read from the table: per file, step and device two rows
+        assert 2 * size * devices * -(-int(min(seconds, longest)) // step) <= prepared.STEP_ROWS
 
 
 def test_a_statement_reads_at_most_four_records_of_a_week() -> None:
     """An advance after a backlog is sized like a first fill (records times seconds, `RECORD_SECONDS`)."""
     day = 86_400
     assert [prepared.batch_size(seconds) for seconds in (300, 2 * day, 3 * day, 7 * day, 90 * day)] == [50, 14, 9, 4, 4]
-    # with the step also at most `STEP_ROWS` rows of the table, one per step and record
+    # with the step also at most `STEP_ROWS` rows of the table, one per step and record, in pieces of at most
+    # `record_piece` (Review 2 of #2028 at 00dec346: a first fill at step 300 read 2 records x 290 steps, 580 rows)
+    assert prepared.STEP_ROWS == 200
+    assert [prepared.record_piece(step) for step in (300, 1800, 7200, 21_600)] == [60_000, 360_000, 604_800, 604_800]
     for seconds, step in ((600, 300), (day + 600, 300), (8 * day, 1800), (31 * day, 7200), (91 * day, 21_600)):
         size = prepared.batch_size(seconds, step=step)
-        rows = -(-int(min(seconds, prepared.PIECE_SECONDS)) // step)
-        assert size * rows <= max(prepared.STEP_ROWS, rows)
+        rows = -(-int(min(seconds, prepared.record_piece(step))) // step)
+        assert size * rows <= prepared.STEP_ROWS
         assert size <= prepared.batch_size(seconds)
+    window = courses.window(300, parse_time("2026-12-01T12:00:00.000Z"))  # a first fill of the 5-minute step
+    found = list(prepared.pieces(window.since, window.until, 300, prepared.record_piece(300)))
+    assert max(int((piece.until - piece.since).total_seconds()) // 300 for piece in found) == 200
+    assert prepared.batch_size((window.until - window.since).total_seconds(), step=300) == 1
 
 
 def test_an_old_series_is_advanced_over_its_backlog_and_filled_when_older_than_the_window(keys: Keys) -> None:
