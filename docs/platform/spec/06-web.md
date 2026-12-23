@@ -5402,6 +5402,57 @@ there.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
   on.
 
+### 12.1b The issue types and the resolutions of an organization (WM-19a; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
+
+Two pages of the category "Organization", after "Task handling", routes of the feature `work_management`: the issue
+types `/o/:org/settings/issue-types` with the full list of the own types `/o/:org/settings/issue-types/all`, and the
+resolutions `/o/:org/settings/resolutions` with their full list `/o/:org/settings/resolutions/all`.
+The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/src/core/work/config.ts`.
+
+- **What they show.**
+  The issue types: the five built-in types with their icons and levels, and the first ten live own types by name, each
+  with its icon in its colour, its level and its colour in words.
+  The resolutions: the sentence of the built-in resolution "Done" and the first ten live resolutions in the hub's order
+  (position, then ID) with their places.
+  Each landing page links "Show all {n}" with more than ten live ones and "Show the archived … ({n})" when the
+  organization has archived ones; the full list shows every row, the archived ones marked "Archived", with a search over
+  the names (calm pages C3, C4).
+  A row whose name could not be stored is "Type without a name" / "Resolution without a name", one whose newest name this
+  browser cannot open "Name not readable here"; never an ID.
+- **What an admin does.**
+  "New type" opens the one dialog (`Sheet`) with the name, the level (set once), the sixteen icon codes as a choice that
+  writes nothing until "Save", and the colour; "Edit" in a row's menu opens the same dialog with the level fixed.
+  "New resolution" and "Rename" open a dialog with the name.
+  A resolution moves up or down by its row's menu: the new order gets the positions 0, 1, … and only a resolution whose
+  position changes is written, one request each; a refused write leaves the order the hub then holds, which the page
+  reads and shows, and says so.
+  "Archive" and "Restore" stand in the row's menu; nothing is deleted.
+  At the live bound (50 own types, 20 resolutions) the page says so instead of offering a new one.
+  A member reads the pages and is told that only an admin changes them.
+- **The writes.**
+  The hub's row first, then the sealed name (`type.profile`, `resolution.profile`) through the reader's client, as the
+  agent tool writes them: a new object takes an ID the client chose once, so a save repeated after a lost answer is the
+  same object; a name that could not be stored leaves the row stored, the dialog says so and "Save" stores the name
+  alone.
+  A rename reads the name's newest event first and is refused while it is locked.
+- **The reads.**
+  The hub's rows (`GET /v1/orgs/{org}/issue-types?archived=true`, `GET /v1/orgs/{org}/resolutions?archived=true`) and
+  every name of the kind (`GET /v1/scopes/{scope}/events`, to the start) at every visit and after every write; a failed
+  read is said by the calm read state with "Reload", a failed re-read above the rows of the earlier read, which stay.
+  The read of the issue types also fills the store's own types, so every type icon of the client follows a change at
+  once.
+- **Focus and announcements.**
+  What an action did is said in a line above the lists, politely, or as an alert when it failed; when the row whose menu
+  was used leaves the list (an archive on the landing page) or moves, and the focus fell to the page's body, that line
+  takes the focus; a focus the person moved elsewhere is never taken.
+  A row's menu opens above its button where below it it would end under the phone's bottom navigation
+  (`opensUp` of `ui/calm/ActionGroup.tsx`), so no entry is covered.
+- **The switch** (invariants 10 and 11).
+  Off, and on a hub from before it, the four routes are the not-found page, the two navigation entries do not render and
+  nothing of them is read.
+  A reader whose verified log gives no right on the organization's scope sees no entry and, at the address, that the
+  configuration is open to members only; nothing is read.
+
 ### 12.2 Performance budget
 
 Initial JS ≤ 300 KiB gzip (route-level code splitting: every screen except sign-in, the start redirect and not-found,

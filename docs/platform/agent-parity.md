@@ -1257,7 +1257,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task link --task --to --kind`, `task unlink --task --link`, `task links --task`
   - State: done
 - Action: workflows
-  - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order, `/o/:org/settings/resolutions` and its full list `/o/:org/settings/resolutions/all`, added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`); agent only until the configuration pages of WM-19b for the workflows of an organization with their statuses, transitions and conditions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1b
+  - Screen: screens/work-config for the resolutions (WM-19a: the organization's resolutions in the hub's order on their page of the category Organization and its full list,
+    added, renamed, moved, archived and restored by an admin through `GET /v1/orgs/{org}/resolutions`, `PUT /v1/orgs/{org}/resolutions/{resolution}`, `POST …/archive`, `POST …/unarchive` and the sealed `resolution.profile`);
+    agent only until the configuration pages of WM-19b for the workflows of an organization with their statuses, transitions and conditions and the workflow a topic uses; behind the feature `work_management`; ADR-906 §1, 06-web.md §12.1b
   - Command: `workflow list --org --archived`, `workflow show --org --workflow`, `workflow save --org --file --workflow`, `workflow archive --org --workflow`, `workflow unarchive --org --workflow`, `resolution list --org --archived`, `resolution save --org --name --resolution --position`, `resolution archive --org --resolution`, `resolution unarchive --org --resolution`,
     `topic work --org --topic --workflow`, `topic workflow --org --topic --workflow --map`
   - State: done
@@ -1272,7 +1274,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task key --key`, `task children --task`, `type list --org --archived`, `task move --task --to --resolution`
   - State: done
 - Action: issue-types
-  - Screen: screens/work-config for the issue types of an organization (WM-19a: the built-in and own issue types, `/o/:org/settings/issue-types` and its full list `/o/:org/settings/issue-types/all`, an own type added with its level, icon, colour and name, edited, archived and restored by an admin through `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type_id}`, `POST …/archive`, `POST …/unarchive` and the sealed `type.profile`); agent only until the configuration pages of WM-19b for the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1b
+  - Screen: screens/work-config for the issue types of an organization (WM-19a: the built-in and own issue types on their page of the category Organization and its full list,
+    an own type added with its level, icon, colour and name, edited, archived and restored by an admin through `GET /v1/orgs/{org}/issue-types`, `PUT /v1/orgs/{org}/issue-types/{type_id}`, `POST …/archive`, `POST …/unarchive` and the sealed `type.profile`);
+    agent only until the configuration pages of WM-19b for the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2, 06-web.md §12.1b
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
   - State: done
 - Action: task-hierarchy

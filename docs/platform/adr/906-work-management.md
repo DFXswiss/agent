@@ -3016,6 +3016,63 @@ of work management").
 - *Reused and added:* section 13, "Reused and added by WM-18".
 - *Exceptions to the invariants:* none.
 
+**Built by WM-19a: the issue types and the resolutions of an organization** (pull request #2180; the specification is
+06-web.md §12.1b).
+
+- *What it is.*
+  The first part of WM-19 ("Configuration pages"): the organization's configuration that sections 1 and 2 name for
+  WM-19 and that needs no topic - the issue types of the organization and its resolutions - as two pages of the category
+  "Organization" ("Sidebar": "the organization's configuration … get their pages in the same tree"), each with its full
+  list: `/o/:org/settings/issue-types` (`/all`) and `/o/:org/settings/resolutions` (`/all`), routes of the feature.
+  The parts are `web/src/ui/screens/work-config/` (`IssueTypesScreen`, `ResolutionsScreen`, `hooks.ts`, `parts.tsx`,
+  `nav.ts`, `routes.tsx`) and `web/src/core/work/config.ts`.
+  No hub route, table, migration, event kind or command is added and no hub call changes; the browser newly calls
+  `PUT /v1/orgs/{org}/issue-types/{type_id}` with `…/archive` and `…/unarchive`, `PUT /v1/orgs/{org}/resolutions/{resolution}`
+  with `…/archive` and `…/unarchive`, `GET /v1/orgs/{org}/resolutions?archived=true`, and writes the sealed `type.profile`
+  and `resolution.profile` through `POST /v1/events` (agent-parity.md, rows `issue-types` and `workflows`).
+- *What WM-19 still holds* (WM-19b and later, from the same package row): a topic's settings - its workflow with the
+  mapping of a status that goes, the types it offers, its key prefix and the start of its keys -, the workflow editor,
+  and a topic's boards with their quick filters and the unit they count in.
+- *Settled here because the design left it open.*
+  1. **WM-19 in parts.**
+     The package row names five configuration areas over four sections; like WM-11 (a and b) and
+     WM-16 (a and b), it is built in parts that each stand alone behind the switch, the organization's lists first
+     because every topic setting and the workflow editor offer from them.
+  2. **The row first, then the name**, as the agent tool's `type save` and `resolution save` write them: the hub refuses
+     what it refuses (a bound, a right) before a name is sealed, a new object's ID is chosen once by the client so a
+     repeated save after a lost answer is the same object, and a name that could not be stored leaves a row the page
+     names in words and offers to name again - never a name without a row.
+  3. **A resolution moves by its row's menu, one step at a time**, written as the positions 0, 1, … of the new order,
+     only where a position changes: the hub's route sets one position, a list written without positions (all 0) gets
+     distinct ones, and two writes suffice for a list that already counts up; a refused write leaves the order the hub
+     holds, which the page reads and says.
+     Drag and drop (WM-06) is not used here: the list is short (at most 20 live) and a menu is the keyboard way the design names for every drag.
+  4. **What a page lists.**
+     The landing page lists the live rows (the ones a topic and the status button offer), the
+     full list every stored one with the archived ones marked; the own types are ordered by name as the agent tool
+     orders sealed names, the resolutions by the hub's order, which is what every workflow offers.
+  5. **The live bounds are said, not offered**: at 50 live own types and 20 live resolutions (the hub's `LIVE_TYPES`,
+     `LIVE_RESOLUTIONS`) the page says the bound instead of "New …"; a restore beyond it is the hub's refusal, said in
+     words.
+  6. **The focus after a row left the list**: the line that says what happened takes the focus when it fell to the
+     page's body, never when the person moved it elsewhere; and a row's menu opens above its button where below it the
+     phone's bottom navigation would cover its last entries (`opensUp` of `ui/calm/ActionGroup.tsx`, a change of the
+     shared menu that every row menu inherits; found by the end-to-end run on the short phone).
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the routes are the not-found page, the entries do not render and nothing is read; a
+  reader without the organization's scope sees no entry and, at the address, that the configuration is open to members
+  only (invariant 16).
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full lists use the sub-page shell, are entered into the one-place check
+  and measured by the volume gate (`e2e/volume/work-config.spec.ts`; the volume data give the organization 100 own types
+  and 100 resolutions, the stored bounds).
+- *ADR-1191.*
+  The eight routes it calls were measured through the served hub at the stored bounds: at most 11.5 ms, 0
+  requests and statements over 100 ms (hub-call-inventory `M-PR2180`).
+- *Design acceptance.* [design-acceptance/WM-19a](../design-acceptance/WM-19a/README.md).
+- *Reused and added:* section 13, "Reused and added by WM-19a".
+- *Exceptions to the invariants:* none.
+
 ### 11. The feature switch per environment
 
 **Decision.**
@@ -3504,6 +3561,25 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `useNamesRead` with `NamesRead` (`web/src/ui/work/HeaderWork.tsx:122`, `:112`), `QueryResolver` with `Resolution` (`web/src/ui/work/HeaderWork.tsx:162`, `:147`), mounted only while the text is a query the parser takes, so the names are read for a query alone
 - Added: the texts `search.query`, `search.query-refused`, `search.query-unread` and `search.query-unverified` of the area
   `worknav` (`web/src/core/i18n/lazy/worknav.en.json:29`, `web/src/core/i18n/lazy/worknav.de.json:29`); changed: `search.placeholder` (`web/src/core/i18n/lazy/worknav.en.json:25`)
+
+**Reused and added by WM-19a** (pull request #2180; places as on its branch).
+
+- Reused: the sealed events of the organization, `changeOrgEvent`, `readKindToStart`, `newestByRef` and `refLocked` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:408`, `:273`)
+  - For: a name read to the start at every visit, the newest name of a row, a locked name said in words, a rename that reads the newest name first
+- Reused: `RESOLUTION_KIND`, `TYPE_KIND` and `orgScope` (`web/src/core/work/names.ts:137`, `:22`, `:102`), the own types `ownTypes` (`web/src/core/work/types.ts:16`) and `putTypes` (`web/src/core/store/slices/work.ts:53`)
+  - For: the kinds of the names, the reader without the organization's scope (invariant 16), and the store's own types every type icon reads, filled by the page's read
+- Reused: the codes `ICONS`, `COLORS` and `LEVELS` (`web/src/core/work/codes.ts:31`, `:52`, `:15`) and the drawings `TypeIcon`, `IconOfCode` and `COLOR_TEXT` (`web/src/ui/work/TypeIcon.tsx:52`, `:78`, `:22`)
+  - For: the choice of a type's level, icon and colour and the icons of the rows
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `Overview` and `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `RowMenu` (`web/src/ui/calm/RowMenu.tsx:23`)
+  - For: the landing pages with ten rows at most, the full lists with their search, the failed read and "Reload", the row's actions
+- Reused: the one dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `useReason` (`web/src/ui/settings/sections/github/reason.ts:10`), `workManagementOff` and `WORK_ROUTE` (`web/src/core/work/features.ts:36`, `:51`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
+  - For: the dialogs of a type and a resolution, whether the person is an admin, a refusal in words, the switch, the pages as lazy chunks
+- Changed: `ActionGroup` (`web/src/ui/calm/ActionGroup.tsx:71`) with the added `opensUp` (`web/src/ui/calm/ActionGroup.tsx:66`): the menu opens above its button where below it the phone's bottom navigation would cover it
+- Added: `parseResolutionRows`, `parseIssueTypes`, `readResolutions`, `readIssueTypes`, `readConfigNames` (`web/src/core/work/config.ts:81`, `:94`, `:125`, `:134`, `:147`), `ConfigName`, `configName`, `configNames`, `checkedName`, `writeConfigName` (`web/src/core/work/config.ts:153`, `:160`, `:170`, `:179`, `:186`)
+- Added: `putResolution`, `putIssueType`, `archiveConfig`, `nextPosition`, `moveWrites`, `CONFIG_KIND` (`web/src/core/work/config.ts:197`, `:218`, `:232`, `:255`, `:268`, `:283`), `RESOLUTIONS_LIVE_MAX` and `TYPES_LIVE_MAX` (`web/src/core/work/config.ts:38`, `:39`)
+- Added: `useConfigPage`, `ConfigPage`, `readView`, `useConfigNames` (`web/src/ui/screens/work-config/hooks.ts:41`, `:27`, `:83`, `:93`), `nameText`, `Notice`, `NoticeLine`, `NotOpen` (`web/src/ui/screens/work-config/parts.tsx:17`, `:23`, `:35`, `:65`)
+- Added: `IssueTypesScreen`, `IssueTypesAllScreen`, `TypeDialog`, `useTypes`, `TypeRow` (`web/src/ui/screens/work-config/IssueTypesScreen.tsx:406`, `:508`, `:120`, `:329`, `:69`), `ResolutionsScreen`, `ResolutionsAllScreen`, `ResolutionDialog`, `useResolutions`, `ResolutionRowView` (`web/src/ui/screens/work-config/ResolutionsScreen.tsx:326`, `:420`, `:88`, `:215`, `:62`)
+- Added: `workConfigHidden` and `nav` (`web/src/ui/screens/work-config/nav.ts:11`, `:16`), `routes` (`web/src/ui/screens/work-config/routes.tsx:14`), the texts of the area `workconfig` from `not-open` on (`web/src/core/i18n/lazy/workconfig.en.json:2`, `web/src/core/i18n/lazy/workconfig.de.json:2`) and `page.issue-types` (`web/src/core/i18n/catalog/shell.en.json:57`)
 
 ## 14. Open decisions of the owner
 
