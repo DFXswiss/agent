@@ -342,7 +342,8 @@ def _move(
     again once, so the moved record holds the newest tokens (`MOVE_MARGIN_S`)."""
     url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
     kind = PROGRAM_KIND if program else KIND
-    for attempt in (1, 2):
+    retried = False
+    while True:
         try:
             if program:
                 version, body = _opened_program(account, org, record_id, target)
@@ -367,11 +368,11 @@ def _move(
         try:
             answer = account.call("PUT", url, {"record": record, "expected_version": version})
         except PlatformError as error:
-            if attempt == 1 and program and error.fields.get("hub_error") == "version_conflict":
+            if not retried and program and error.fields.get("hub_error") == "version_conflict":
+                retried = True
                 continue  # a renewal stored a newer version: open it and seal it again
             raise
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
-    raise AssertionError("unreachable")  # pragma: no cover - the second attempt returns or raises
 
 
 def _job(account: Account, org: str, job: str) -> dict[str, Any]:
