@@ -12,6 +12,12 @@ counted `error` and never stops the comparison).
    `ADDRESS_SECONDS` (`GET /app/hook/config`, under the App's budget like every request of the ledger) and compared
    with this hub's public webhook address; a webhook that posts elsewhere is `foreign_address` on the hook's row and
    in the route, and nothing is asked for it. Without a read yet nothing is asked.
+   A failed read counts as a read for that bound: `address_at` is the last read, `address_state`
+   its result, None after a failed read.
+   Only a read within `ADDRESS_SECONDS` that found this hub's address lets a pass ask: after a
+   failed read, and once a reading is older than `ADDRESS_SECONDS` while no new one can be made,
+   nothing is asked.
+   No read starts after the pass's deadline or below the budget floor.
 3. **No ask while the hook is held** (`ask_hold_until`, below).
 4. **Which gaps.** A `failed` or `unstored` gap is due when it opens. A `signature` gap is due only once the hook
    accepted a delivery sent after it (`accepted_at`: the newest delivery the hub stored that GitHub lists accepted, kept
@@ -20,6 +26,8 @@ counted `error` and never stops the comparison).
    (`askstore.arm_signature`, once per accepted delivery: `armed_through`). An asked `signature` gap is due again only
    that way, never by its wait alone, so a second wrong secret spends no ask. A gap of S1a's version has no attempt and
    is never asked.
+   A new `signature` gap clears `armed_through` (`store.open_gaps`), so a refused delivery GitHub
+   lists only after an arm is made due through the accepted delivery the hook already knows.
 5. **The ask.** In the order the gaps became due, each in one lease-checked transaction before the request
    (`askstore.take`): the gap's ask (due again after `WAITS[asks]` - 2 minutes, 15 minutes, 2 hours, 12 hours, about
    14.3 hours in all, inside GitHub's three days -, a `signature` gap through step 4; after `askstore.MAX_ASKS` = 5
@@ -134,20 +142,24 @@ def _later(first: datetime | None, second: datetime | None) -> datetime | None:
 
 
 def _ours(run: Any, claimed: store.Claimed, address: str | None) -> bool:
-    """Step 2: whether the hook's webhook posts to this hub, read again when older than `ADDRESS_SECONDS`."""
+    """Step 2: whether the hook's webhook posts to this hub, read again when the last read, failed
+    or not, is older than `ADDRESS_SECONDS`; an older reading, a failed read and a read the deadline
+    or the budget floor prevents let nothing be asked."""
     now = run.now_of()
     if address is None:
         return False
     if claimed.address_at is not None and now - claimed.address_at < timedelta(seconds=ADDRESS_SECONDS):
         return claimed.address_state == OURS
-    if run.budget() == "low":
-        return claimed.address_state == OURS
+    if run.late() or run.budget() == "low":
+        return False
+    state: str | None
     try:
         found = run.source.address()
     except listing.Failed as failure:
         LOG.warning("deliveryledger.compare hook=%s address not read (%s)", run.hook, failure.code)
-        return claimed.address_state == OURS
-    state = OURS if found == address else FOREIGN
+        state = None
+    else:
+        state = OURS if found == address else FOREIGN
     with run.write() as connection:
         askstore.note_address(connection, run.hook, state, run.now_of())
     if state == FOREIGN:
@@ -156,9 +168,12 @@ def _ours(run: Any, claimed: store.Claimed, address: str | None) -> bool:
 
 
 def _arm(run: Any, claimed: store.Claimed, accepted: datetime) -> None:
-    """Step 4: make the `signature` gaps sent and asked before `accepted` due, `store.BATCH` a statement while the
-    deadline has not passed, once per accepted delivery (`armed_through`)."""
-    if claimed.armed_through is not None and accepted <= claimed.armed_through:
+    """Step 4: make the `signature` gaps sent and asked before `accepted` due, `store.BATCH` a
+    statement while the deadline has not passed, once per accepted delivery (`armed_through`) and
+    again after a pass opened a `signature` gap (`store.open_gaps` clears `armed_through`, which
+    `claimed` read before)."""
+    armed = claimed.armed_through
+    if not run.opened_signature and armed is not None and accepted <= armed:
         return
     while not run.late():
         with run.write() as connection:

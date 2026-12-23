@@ -14,6 +14,10 @@ keeps to once per accepted delivery), the `unstored` gaps are due only in an hou
 (`hub.gh_redelivery`); the newest `GONE` `failed` gaps of each of the 49 other hooks were asked and wait for their
 answer (`ask_pending`), so each measured call that answers `gone` closes one; every statement of `askstore` is measured
 beside the others.
+The measured hook also holds asks of its own that no earlier measured statement closes
+(`ASKS_SEED`): each measured `recover_pending` records a full batch of pending asks, each `take`
+counts the ask of an open gap and each `answered` records the answer to one of those asks; the
+test asserts after the measurement that each of them changed its rows.
 The route's test adds the mirror's volume of ADR-2032 S3a (`tests/platform/hub/ghmirror/test_timing.py`:
 a year of counts, 300 000 reasons of which 30 000 open, 1 000 000 differing results of the comparison and their running
 totals), since the route reads the mirror's figures while the switch `github_mirror` is on - from the running totals,
@@ -123,6 +127,27 @@ GONE = -(-(WARM + CALLS) // (HOOKS - 1))
 """`failed` gaps of each of the 49 other hooks seeded asked and waiting for their answer (`ask_pending`, S1c), the
 newest ones: every call of the measured `answered gone` closes one of them, none twice (`ANSWER_GAP` changes only a
 pending gap)."""
+ROUNDS = WARM + CALLS
+"""Calls of each measured statement (`_measure`)."""
+RECOVERED = ROUNDS * store.BATCH
+"""Asks of the measured hook seeded pending (`pend-`, `ASKS_SEED`): every call of the measured
+`recover_pending` records a full batch of them `unrecorded`, none twice."""
+ASKS_SEED = (
+    "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+    " attempt_id, ask_at, asks, asked_at, ask_pending)"
+    " SELECT %(measured)s, 'pend-' || g, 'push', 0, 'failed', %(before)s, %(before)s,"
+    " 4000000 + g, %(now)s + interval '2 minutes', 1, %(before)s, true"
+    " FROM generate_series(1, %(recovered)s) g",
+    "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+    " attempt_id, ask_at, asks)"
+    " SELECT %(measured)s, 'take-' || g, 'push', 0, 'failed', %(before)s, %(before)s, 5000000 + g, %(before)s, 0"
+    " FROM generate_series(1, %(rounds)s) g",
+)
+"""The measured hook's asks of `test_every_statement_of_the_job_stays_below_100_ms` (L5 of
+Review 2): `RECOVERED` pending ones (`pend-`) and `ROUNDS` open due ones (`take-`), each `take`
+call counting one and each `answered` call recording its answer. Sent and listed two days before,
+so no statement measured before them closes one: neither `close_stored` (no stored delivery has
+their IDs), `close_for_import` (the last day) nor `close_expired` (three days)."""
 
 
 def _seed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
@@ -371,8 +396,17 @@ def test_every_statement_of_the_job_stays_below_100_ms(
     watch: Watch, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _seed(watch, owner)
-    quiet(migrated_db, *SEEDED)
     pool, now = watch.hub.app.state.hub.pool, watch.hub.clock()
+    seeded = {
+        "measured": HOOK,
+        "now": now,
+        "before": now - timedelta(days=2),
+        "recovered": RECOVERED,
+        "rounds": ROUNDS,
+    }
+    for statement in ASKS_SEED:
+        owner.execute(statement, seeded)
+    quiet(migrated_db, *SEEDED)
     _NOW[0] = now
     window = now - timedelta(seconds=ledger.WINDOW_SECONDS)
     pages = iter(range(0, 10_000_000, listing.PER_PAGE))
@@ -380,7 +414,7 @@ def test_every_statement_of_the_job_stays_below_100_ms(
     listed = [f"raw-{RAW - n}" for n in range(listing.PER_PAGE // 2)] + [f"none-{n}" for n in range(50)]
     holder = uuid.uuid4()
     hooks = frozenset({HOOK, *(f"app:{n}" for n in range(1, HOOKS))})
-    asked, taken = itertools.count(), itertools.count()
+    asked, taken = itertools.count(1), itertools.count(1)
     pending = iter([(hook, n) for n in range(1, GONE + 1) for hook in range(1, HOOKS)])
 
     def run(work: Callable[[Any], Any]) -> Callable[[], Any]:
@@ -408,6 +442,44 @@ def test_every_statement_of_the_job_stays_below_100_ms(
             now=now,
         )
         assert closed == ["failed"]
+
+    def recovered(connection: Any) -> None:
+        """A full batch of the measured hook's `RECOVERED` pending asks, recorded `unrecorded`."""
+        assert askstore.recover_pending(connection, HOOK) == store.BATCH
+
+    def took(connection: Any) -> None:
+        """The ask of the next `take-` gap, counted with the identity's hour."""
+        n = next(taken)
+        gap = askstore.Due(f"take-{n}", 5_000_000 + n, 0, None, "failed")
+        assert askstore.take(
+            connection,
+            HOOK,
+            gap,
+            identity=HOOK,
+            bound=10**9,
+            next_at=now + timedelta(seconds=redelivery.WAITS[0]),
+            hour=redelivery.hour_of(now),
+            rest=redelivery.rest_of(now),
+            now=now,
+        )
+
+    def answer(connection: Any) -> None:
+        """GitHub's `202` to the ask `took` counted for the same `take-` gap, which clears its pending mark."""
+        n = next(asked)
+        askstore.answered(
+            connection,
+            HOOK,
+            askstore.Due(f"take-{n}", 5_000_000 + n, 1, now, "failed"),
+            outcome="asked",
+            status=202,
+            sent_at=now,
+            back=False,
+            resume=now,
+            hold=None,
+            note_hook=True,
+            log=True,
+            now=now,
+        )
 
     def claim_hold_release(connection: Any) -> None:
         until = now + timedelta(seconds=ledger.LEASE_SECONDS)
@@ -470,7 +542,7 @@ def test_every_statement_of_the_job_stays_below_100_ms(
         "failed": run(lambda c: store.failed(c, HOOK, "rate_limited", False, now)),
         "newest_delivery (a first walk's floor and cursor)": run(store.newest_delivery),
         "health and ledger.lines (textfile)": run(lambda c: ledger.lines(c, now, hooks, hooks)),
-        "recover_pending (RECOVER_PENDING)": run(lambda c: askstore.recover_pending(c, HOOK)),
+        "recover_pending (RECOVER_PENDING, a batch of pending asks)": run(recovered),
         "arm_signature behind 17 280 waiting gaps (ARM_SIGNATURE, worst case)": run(
             lambda c: askstore.arm_signature(c, HOOK, now - timedelta(minutes=30), now, redelivery.WAITS)
         ),
@@ -479,37 +551,30 @@ def test_every_statement_of_the_job_stays_below_100_ms(
         ),
         "note_armed": run(lambda c: askstore.note_armed(c, HOOK, now, now)),
         "due (DUE)": run(lambda c: askstore.due(c, HOOK, now, 1)),
-        "take (TAKE_GAP, BUDGET_ROW, TAKE_BUDGET)": run(
-            lambda c: askstore.take(
-                c,
-                HOOK,
-                askstore.Due(f"raw-{RAW - next(taken) % FAILED - 1}", 1, 0, None, "failed"),
-                identity=HOOK,
-                bound=10**9,
-                next_at=now + timedelta(seconds=redelivery.WAITS[0]),
-                hour=redelivery.hour_of(now),
-                rest=redelivery.rest_of(now),
-                now=now,
-            )
-        ),
-        "answered (ANSWER_LOG, ANSWER_GAP, ANSWER_HOOK)": run(
-            lambda c: askstore.answered(
-                c,
-                HOOK,
-                askstore.Due(f"raw-{RAW - next(asked) % FAILED - 1}", 1, 1, now, "failed"),
-                outcome="asked",
-                status=202,
-                sent_at=now,
-                back=False,
-                resume=now,
-                hold=None,
-                note_hook=True,
-                log=True,
-                now=now,
-            )
-        ),
+        "take (TAKE_GAP, BUDGET_ROW, TAKE_BUDGET)": run(took),
+        "answered (ANSWER_LOG, ANSWER_GAP, ANSWER_HOOK)": run(answer),
         "answered gone (closes a waiting gap)": run(answered_gone),
         "note_address": run(lambda c: askstore.note_address(c, HOOK, "ours", now)),
         "budgets (the route's)": run(askstore.budgets),
     }
-    _report(_measure(statements))
+    measured = _measure(statements)
+    with pool.connection() as connection:
+        [[unanswered]] = connection.execute(
+            "SELECT count(*) FROM hub.gh_delivery_gap WHERE hook = %s AND delivery_id LIKE 'take-%%'"
+            " AND (asks <> 1 OR ask_pending OR closed_at IS NOT NULL)",
+            (HOOK,),
+        ).fetchall()
+        [[still_pending]] = connection.execute(
+            "SELECT count(*) FROM hub.gh_delivery_gap WHERE hook = %s AND ask_pending", (HOOK,)
+        ).fetchall()
+        [[unrecorded]] = connection.execute(
+            "SELECT count(*) FROM hub.gh_redelivery WHERE hook = %s AND outcome = 'unrecorded'", (HOOK,)
+        ).fetchall()
+        [[this_hour]] = connection.execute(
+            "SELECT this_hour FROM hub.gh_redelivery_budget WHERE identity = %s", (HOOK,)
+        ).fetchall()
+    assert unanswered == 0  # every measured take counted its ask and every measured answer recorded it
+    assert still_pending == 0
+    assert unrecorded == RECOVERED  # every measured recover_pending recorded a full batch
+    assert this_hour == ROUNDS
+    _report(measured)

@@ -42,7 +42,7 @@
     "columns": [
       "the health of every webhook whose list of deliveries the hub compares (ADR-2032 S1a, migration",
       "20261222182000_github_delivery_ledger): keys, times, cursors, flags, codes and counts; since S1c (migration",
-      "20261223191600_github_delivery_redelivery) the newest accepted delivery it stored, the hold of its",
+      "20261223202833_github_delivery_redelivery) the newest accepted delivery it stored, the hold of its",
       "redeliveries, its address and how far its signature gaps were made due"
     ],
     "writer": [

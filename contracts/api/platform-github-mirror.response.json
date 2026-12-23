@@ -119,7 +119,7 @@
           },
           "redelivery": {
             "type": "object",
-            "description": "ADR-2032 S1c: where GitHub last named the hook's webhook posting (`ours`: this hub's address; `foreign_address`: elsewhere, nothing is asked), and until when a rate limit, a refusal or GitHub's own failure holds its redeliveries; absent before either is known.",
+            "description": "ADR-2032 S1c: where GitHub last named the hook's webhook posting (`ours`: this hub's address; `foreign_address`: elsewhere, nothing is asked), and until when a rate limit, a refusal or GitHub's own failure holds its redeliveries; each absent while unknown (`address` also after the last read of the address failed, which lets nothing be asked).",
             "properties": {
               "address": {
                 "enum": [

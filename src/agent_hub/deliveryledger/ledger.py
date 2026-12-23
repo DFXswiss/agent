@@ -276,6 +276,9 @@ class _Pass:
     """An import of the hook still has gaps to close (`_import`): the pass asks for no redelivery."""
     accepted_at: datetime | None = None
     """The newest delivery the hub stored that the pass's ended walk saw GitHub list accepted (`_end`)."""
+    opened_signature: bool = False
+    """The pass opened a `signature` gap (`_walk`), which cleared `armed_through` after the pass
+    read it (`claim`)."""
 
     @property
     def hook(self) -> str:
@@ -490,6 +493,7 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
         STATS.add("closed", run.hook, "settled", sum(reason in store.SETTLED.values() for reason in found))
         walk.missing += sum(reason in store.MISSING for reason in found)
         walk.signature += found.count("signature")
+        run.opened_signature = run.opened_signature or "signature" in found
         if last:
             _end(run, claimed, walk, window=window)
             return

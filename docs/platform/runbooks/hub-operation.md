@@ -428,9 +428,11 @@ A gap is asked at most 5 times, after waits of 2 minutes, 15 minutes, 2 hours an
 An ask is counted before its request leaves and its answer recorded after; every answer is in `hub.gh_redelivery`, and an ask whose answer was never recorded (a pass that ended between the two) is recorded `unrecorded` by the next pass.
 An answer that is the webhook's (`unauthorized`, `forbidden`, `rate_limited`, `server_error`) holds the webhook's asks and spends no ask of the gap.
 It asks only while GitHub names this hub's public webhook address for the App's webhook (`GET /app/hook/config`, read once an hour); otherwise the route shows `redelivery.address` `foreign_address` and nothing is asked.
+A failed read of that address counts as the hour's read and lets nothing be asked until a later read finds this hub's address; the route then shows no `redelivery.address`.
 It needs no setting of its own: it lists and redelivers with the App's JWT, which needs no permission.
 Amended on 2026-12-23: decision O-3 is yes for the permissions of the App; the owners' webhooks stay unlisted while the exception from E-62 and KM-36 for that access stays open, until KONZEPT E-62 names it and S1c lists them behind its switch.
-`GET /v1/platform/github-mirror` (platform admins) shows each hook with `healthy`, its `reasons`, how far its list was compared (`compared_through`), its open gaps and the newest of them with their asks (`asks`, `ask_at`), and its redelivery state (`redelivery`: `address`, `held_until`).
+`GET /v1/platform/github-mirror` (platform admins) shows each hook with `healthy`, its `reasons`, how far its list was compared (`compared_through`), its open gaps and the newest of them.
+Each of those newest gaps shows its asks (`asks`, `ask_at`), and each hook its redelivery state (`redelivery`: `address`, `held_until`).
 It also shows the asks of each identity (`budgets`).
 While the switch `github_mirror` is on as well, it also shows the mirror's figures (`mirror`: the projector's position, how far it is behind, its outcomes, the open reasons, the differences and the state of a rebuild; ADR-2032 S3a), the same as the textfile's `agent_hub_github_mirror_*`.
 Both read the running totals of `hub.gh_total`, moved with their rows; `agent-hub ghmirror totals` (hub environment) counts the rows again in one read-only snapshot, page by page by their keys, prints one JSON line with each drift and exits 1 when there is one.
@@ -439,10 +441,11 @@ A hook's first walk, after the switch is turned on, starts at the hub's newest s
 The job yields to the App's other uses: below 1 000 remaining points of the App's JWT limit it sends nothing (`error.code` `throttled`), and for "DFX Agent" also while the provider's rate guard admits no request (a low window of the provider's own answers); a rate limit answer to its own request holds only the job, and without GitHub's rate headers it reads one page a pass (`budget_unknown`).
 
 - `agent-hub-github-hook-unhealthy` with the reason `signature`: GitHub signs the webhook's deliveries with a secret no active hook of the hub holds.
-  Set the App's webhook secret at GitHub to the secret of the hook the hub issued for it (§ "Hooks" of `03-api.md` section 4.17); with the redelivery on, the job asks for the refused deliveries once it sees a later delivery accepted, else redeliver them from GitHub's "Recent Deliveries" (the route names them); each gap closes when its delivery arrives.
+  Set the App's webhook secret at GitHub to the secret of the hook the hub issued for it (§ "Hooks" of `03-api.md` section 4.17), then redeliver the refused deliveries from GitHub's "Recent Deliveries" (the route names them); each gap closes when its delivery arrives.
+  With the redelivery on, the job asks for the refused deliveries itself once it sees a later delivery accepted, so the redelivery from GitHub's list is needed only for a gap it no longer asks.
 - The reason `missing`: deliveries GitHub could not deliver are open (the route names them); it stays until each arrives or is older than GitHub's three days.
-  Check that the route answers GitHub (§6, the hub's health); with the redelivery on the job asks for them within its bounds, and a gap whose `ask_at` is absent after 5 asks is not asked again: redeliver it from GitHub's "Recent Deliveries" after the cause is fixed.
-  The reader's reconciliation (§2.1) keeps the core repositories current meanwhile.
+  Check that the route answers GitHub (§6, the hub's health), then redeliver them from GitHub's "Recent Deliveries"; the reader's reconciliation (§2.1) keeps the core repositories current meanwhile.
+  With the redelivery on, the job asks for them itself within its bounds; a gap whose `ask_at` is absent after 5 asks is not asked again, so redeliver it from GitHub's "Recent Deliveries" after the cause is fixed.
 - `agent-hub-github-redelivery-refused`: GitHub refused a redelivery within the last hour (`refused`, `unauthorized`, `forbidden`, `rate_limited`, `server_error` in `agent_hub_github_redeliveries_total`).
   `refused` is the gap's: it is asked again after its wait (2 minutes, 15 minutes, 2 hours, 12 hours), at most 5 times; read GitHub's answer in `hub.gh_redelivery` (`http_status`).
   The other four are the webhook's: its asks are held (the route's `redelivery.held_until`) until GitHub's `Retry-After` or reset, else 5 minutes doubling with each hold in a row up to an hour, and the gap keeps its asks.

@@ -1,5 +1,5 @@
 """The statements of the ledger (ADR-2032 S1a, S1c; migrations `20261222182000_github_delivery_ledger` and
-`20261223191600_github_delivery_redelivery`).
+`20261223202833_github_delivery_redelivery`).
 
 Every statement reads or writes by key, by the unique `(hook, delivery_id)`, through a partial index of the open gaps
 that starts with `hook`, or by a range of the primary key of `hub.github_delivery_raw`, so it reads only the hook's own
@@ -16,6 +16,9 @@ them.
 - `open_gaps`: append the listed deliveries the hub does not hold, a settled refusal closed at once, with the attempt a
   redelivery names; a `failed` or `unstored` gap is due for its redelivery at once (`ask_at`), a `signature` gap not
   yet; the reasons of the rows that were new.
+  A new `signature` gap clears the hook's `armed_through` in the same statement, so the next arm
+  makes it due through an accepted delivery the hook already knows (a delivery GitHub lists late,
+  sent before the arm's accepted delivery).
 - `close_stored`: close as `stored` the open gaps whose delivery arrived, reading the stored deliveries after the hook's
   cursor `stored_seq` in the order they arrived, with the listing and the arrival of each one that was asked for;
   `set_stored` moves the cursor.
@@ -169,15 +172,19 @@ def stored_of(connection: Any, delivery_ids: Sequence[str]) -> frozenset[str]:
 
 
 OPEN_GAPS = (
-    "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, action, http_status, reason, delivered_at, listed_at,"
-    " closed_at, closed_by, attempt_id, ask_at)"
+    "WITH i AS (INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, action, http_status, reason,"
+    " delivered_at, listed_at, closed_at, closed_by, attempt_id, ask_at)"
     " SELECT %(hook)s, d, e, ac, s, re, da, %(now)s,"
     " CASE WHEN re IN ('request', 'owner', 'size') THEN %(now)s::timestamptz END,"
     " CASE WHEN re IN ('request', 'owner', 'size') THEN 'settled' END, at,"
     " CASE WHEN re IN ('failed', 'unstored') THEN %(now)s::timestamptz END"
     " FROM unnest(%(ids)s::text[], %(events)s::text[], %(actions)s::text[], %(codes)s::integer[],"
     " %(reasons)s::text[], %(ats)s::timestamptz[], %(attempts)s::bigint[]) AS t(d, e, ac, s, re, da, at)"
-    " ON CONFLICT (hook, delivery_id) DO NOTHING RETURNING reason"
+    " ON CONFLICT (hook, delivery_id) DO NOTHING RETURNING reason),"
+    " a AS (UPDATE hub.gh_hook_health SET armed_through = NULL"
+    " WHERE hook = %(hook)s AND armed_through IS NOT NULL"
+    " AND EXISTS (SELECT 1 FROM i WHERE reason = 'signature'))"
+    " SELECT reason FROM i"
 )
 
 

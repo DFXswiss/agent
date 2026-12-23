@@ -1,4 +1,4 @@
-"""The statements of the redelivery (ADR-2032 S1c, migration `20261223191600_github_delivery_redelivery`).
+"""The statements of the redelivery (ADR-2032 S1c, migration `20261223202833_github_delivery_redelivery`).
 
 Every statement reads or writes one hook's gaps by key, by the unique `(hook, delivery_id)` or through a partial index
 that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a bounded list of small rows (at most
@@ -23,7 +23,7 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
 - `answered`, after GitHub's answer: its row in `gh_redelivery`, the pending mark cleared, a gap GitHub cannot send
   again (`gone`) closed `expired`, an answer that is the hook's (or a request never sent) taking the gap's ask back,
   and the hook's hold set or cleared.
-- `note_address`: where the App's webhook posts.
+- `note_address`: where the App's webhook posts, read at a time; None when that read failed.
 - `budgets`: what the operator's route shows of the asks per identity.
 """
 
@@ -229,8 +229,8 @@ def answered(
     return [str(row[0]) for row in rows] if outcome == "gone" else []
 
 
-def note_address(connection: Any, hook: str, state: str, now: datetime) -> None:
-    """Record where the hook's webhook posts (`ours` or `foreign_address`), read at `now`."""
+def note_address(connection: Any, hook: str, state: str | None, now: datetime) -> None:
+    """Record where the hook's webhook posts (`ours` or `foreign_address`; None: the read failed), read at `now`."""
     connection.execute(
         "UPDATE hub.gh_hook_health SET address_state = %s, address_at = %s, updated_at = %s WHERE hook = %s",
         (state, now, now, hook),

@@ -10,6 +10,7 @@ GitHub's real hooks are checked after the release (the PR's text names what).
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,7 +21,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
 from agent_doubles.github.server import GitHubDouble
 from agent_hub import github_access, github_calls, github_echo
-from agent_hub.deliveryledger import listing, sources
+from agent_hub.deliveryledger import listing, redelivery, sources
 from agent_hub.dfx_app.provider import DfxAppError
 from tests.platform.hub import installation
 from tests.platform.hub.deliveryledger.test_listing import double  # noqa: F401 - the networked double's fixture
@@ -72,6 +73,27 @@ def test_a_rate_limit_answer_to_a_redelivery_names_its_time_and_holds_the_ledger
     with pytest.raises(listing.Failed) as failed:
         hook.redeliver(12)
     assert failed.value.code == "throttled"
+
+
+def test_a_rate_limit_answer_that_names_no_time_names_none_and_the_hook_doubles_its_hold() -> None:
+    """The provider's own fallback hold of a `429` without a time holds its ledger requests but is
+    no time GitHub named: the answer names none, so the hook's hold doubles from `HOLD_SECONDS`
+    in a row (L3 of Review 2)."""
+    github = GitHub()
+    github.answers[("POST", "/app/hook/deliveries/12/attempts")] = (429, {"message": "slow down"}, {})
+    made = provider(github, installation.key())
+    hook = sources.ProviderHook(made)
+    first = hook.redeliver(12)
+    assert first == listing.Answered(429, None, True)
+    with pytest.raises(listing.Failed) as held:
+        hook.redeliver(12)
+    assert held.value.code == "throttled"
+    github.clock[0] = NOW + redelivery.HOLD_SECONDS
+    second = hook.redeliver(12)
+    assert second == listing.Answered(429, None, True)
+    now = datetime.fromtimestamp(github.clock[0], UTC)
+    assert redelivery.hold_until(first, 0, now) == now + timedelta(seconds=redelivery.HOLD_SECONDS)
+    assert redelivery.hold_until(second, 1, now) == now + timedelta(seconds=2 * redelivery.HOLD_SECONDS)
 
 
 def test_a_forbidden_redelivery_is_its_answer_and_holds_nothing() -> None:

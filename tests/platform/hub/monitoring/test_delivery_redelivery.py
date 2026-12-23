@@ -532,21 +532,32 @@ def test_nothing_is_asked_while_the_webhook_posts_elsewhere(scene: Scene) -> Non
     assert hold_of(scene)[2] == "ours"
 
 
-def test_without_a_reading_of_the_address_nothing_is_asked(scene: Scene) -> None:
-    """A failed read of the address before any reading asks nothing; a failed read after one keeps the reading."""
+def test_a_failed_read_of_the_address_asks_nothing_until_a_read_finds_this_hub(scene: Scene) -> None:
+    """A failed read asks nothing and counts as a read, so the next read waits `ADDRESS_SECONDS`;
+    a failed read after a reading that found this hub ends that reading, so an expired reading
+    authorizes no ask (L1 of Review 2)."""
     lost_ones(scene, 2)
     scene.source.address_failure = "timeout"
     scene.run()
+    scene.later()
+    scene.later()
     assert scene.source.redeliveries == []
+    assert scene.source.address_reads == 1  # a failed read is not repeated every pass
     assert hold_of(scene)[2] is None
     scene.source.address_failure = None
-    scene.later()
+    scene.later(redelivery.ADDRESS_SECONDS)
+    assert scene.source.address_reads == 2
     assert len(scene.source.redeliveries) == 2
+    scene.hooks.configure(APP_ID, "https://elsewhere.invalid/hook", scene.secret)  # unseen behind the failed reads
     scene.push(drop=True, after=f"{50:040x}")
     scene.source.address_failure = "timeout"
     scene.later(redelivery.ADDRESS_SECONDS)
-    assert len(scene.source.redeliveries) == 3  # the reading before stays
+    scene.later()
+    scene.later()
+    scene.later()
+    assert len(scene.source.redeliveries) == 2  # the expired reading asks nothing
     assert scene.source.address_reads == 3
+    assert hold_of(scene)[2] is None
 
 
 def test_a_job_without_this_hub_s_address_asks_nothing(scene: Scene) -> None:
@@ -568,6 +579,20 @@ def test_the_address_is_not_read_below_the_budget_floor(scene: Scene) -> None:
     scene.run()
     assert scene.source.address_reads == 0
     assert scene.source.redeliveries == []
+
+
+def test_a_walk_answered_past_the_deadline_reads_no_address_and_asks_nothing(scene: Scene) -> None:
+    """The list answers after the pass's deadline: the pass starts no read of the address, and the
+    next pass reads it and asks (L4 of Review 2)."""
+    lost_ones(scene, 2)
+    scene.source.on_page = lambda: scene.watch.hub.clock.advance(ledger.DEADLINE_SECONDS + 1)
+    scene.run()
+    assert scene.source.address_reads == 0
+    assert scene.source.redeliveries == []
+    scene.source.on_page = None
+    scene.later()
+    assert scene.source.address_reads == 1
+    assert len(scene.source.redeliveries) == 2
 
 
 # --- the App's budget ---
@@ -612,6 +637,23 @@ def test_a_wrong_secret_is_asked_only_once_a_later_delivery_was_accepted(scene: 
     scene.later()
     assert [row[3] for row in scene.gaps()] == ["stored"]
     assert scene.reasons() == []
+
+
+def test_a_signature_gap_listed_after_the_arm_is_armed_by_the_accepted_delivery_already_known(scene: Scene) -> None:
+    """GitHub lists a refused delivery only after a pass armed through a later accepted one: its new
+    gap clears `armed_through`, so the next pass arms it by the accepted delivery it already knows
+    and asks it (L2 of Review 2)."""
+    late = scene.push(secret=WRONG, listed=False)
+    assert late.status_code == 401
+    scene.watch.hub.clock.advance(1)
+    scene.push()  # accepted and stored, sent after the refused one
+    scene.run()
+    [armed] = scene.watch.desk.rows("SELECT armed_through FROM hub.gh_hook_health WHERE hook = %s", HOOK)
+    assert armed[0] is not None
+    assert scene.source.redeliveries == []
+    scene.hooks.publish(APP_ID)  # GitHub lists the refused delivery late
+    scene.later()
+    assert scene.source.redeliveries == [late.id]
 
 
 def test_an_accepted_delivery_the_hub_did_not_store_arms_nothing(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1143,6 +1185,26 @@ def test_the_accepted_delivery_on_the_hook_s_row_only_moves_forward(scene: Scene
     assert end(now) == now
 
 
+def test_only_a_new_signature_gap_clears_armed_through(scene: Scene) -> None:
+    """`open_gaps` clears the hook's `armed_through` in the statement that opens a new `signature`
+    gap, and keeps it for a `failed` gap and for a `signature` gap it already holds (L2 of Review 2)."""
+    scene.run()
+    now = scene.watch.hub.clock()
+    scene.watch.desk.execute("UPDATE hub.gh_hook_health SET armed_through = %s WHERE hook = %s", now, HOOK)
+
+    def opened(delivery_id: str, attempt_id: int, status: int, reason: str) -> tuple[list[str], Any]:
+        attempt = listing.Attempt(attempt_id, delivery_id, now, False, status, "push", None, None, None)
+        with scene.watch.hub.app.state.hub.pool.connection() as connection:
+            found = store.open_gaps(connection, HOOK, [(attempt, reason)], now)
+        [armed] = scene.watch.desk.rows("SELECT armed_through FROM hub.gh_hook_health WHERE hook = %s", HOOK)
+        return found, armed[0]
+
+    assert opened("lost", 801, 502, "failed") == (["failed"], now)
+    assert opened("refused", 802, 401, "signature") == (["signature"], None)
+    scene.watch.desk.execute("UPDATE hub.gh_hook_health SET armed_through = %s WHERE hook = %s", now, HOOK)
+    assert opened("refused", 802, 401, "signature") == ([], now)  # held already: no new gap
+
+
 def test_due_reads_in_the_order_the_gaps_became_due_then_by_id(scene: Scene) -> None:
     scene.run()
     now = scene.watch.hub.clock()
@@ -1217,7 +1279,7 @@ def test_the_partial_index_holds_max_asks() -> None:
 
     import agent_hub  # noqa: PLC0415
 
-    migration = Path(agent_hub.__file__).parent / "db/migrations/20261223191600_github_delivery_redelivery.sql"
+    migration = Path(agent_hub.__file__).parent / "db/migrations/20261223202833_github_delivery_redelivery.sql"
     text = migration.read_text()
     assert f"asks < {askstore.MAX_ASKS}" in text
     assert "gh_delivery_gap_to_arm" in text

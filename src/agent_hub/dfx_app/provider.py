@@ -183,15 +183,24 @@ def _folded(query: str) -> str:
 
 class DfxAppError(Exception):
     """A refusal of the provider or a failed call (module docstring): `code`, GitHub's `status` when there was one,
-    `reset_at` (epoch seconds) of a rate limit and GitHub's `message`; never a body, header, key or token."""
+    `reset_at` (epoch seconds) of a rate limit and GitHub's `message`; never a body, header, key or token.
+    `named_at` is the time GitHub's answer itself names (`Retry-After`, or the reset with no points
+    left), None when `reset_at` is the client's own hold of an answer that names none."""
 
     def __init__(
-        self, code: str, status: int | None = None, *, reset_at: float | None = None, message: str | None = None
+        self,
+        code: str,
+        status: int | None = None,
+        *,
+        reset_at: float | None = None,
+        named_at: float | None = None,
+        message: str | None = None,
     ) -> None:
         super().__init__(code if status is None else f"{code} ({status})")
         self.code = code
         self.status = status
         self.reset_at = reset_at
+        self.named_at = named_at
         self.message = message
 
 
@@ -580,7 +589,8 @@ class DfxAppProvider:
             else:
                 self.guard.hold(until)
                 self.held(resource, until, now, app=app, installation=installation)
-            raise DfxAppError("rate_limited", status, reset_at=until, message=_rest_message(body))
+            named = ledger_listing.answered(status, answer_headers, now).retry_at
+            raise DfxAppError("rate_limited", status, reset_at=until, named_at=named, message=_rest_message(body))
         return status, answer_headers, body
 
     def _app_get(self, path: str) -> tuple[int, Any]:
@@ -871,8 +881,9 @@ class DfxAppProvider:
     def hook_redeliver(self, attempt_id: int) -> ledger_listing.Answered:
         """GitHub's answer to the redelivery of the App webhook's attempt `attempt_id` (`POST
         /app/hook/deliveries/{id}/attempts`, ADR-2032 S1c) with the App's JWT, as `hook_page` sends: a rate limit
-        answer, which `_send` raises after holding the ledger only, is GitHub's status with the time it names; every
-        other failure raises its `DfxAppError`."""
+        answer, which `_send` raises after holding the ledger only, is GitHub's status with the time
+        GitHub's answer names (`named_at`), None when it names none, so the ledger holds the hook by
+        its own waits; every other failure raises its `DfxAppError`."""
         try:
             status, headers, _body = self._send(
                 "POST",
@@ -883,7 +894,7 @@ class DfxAppProvider:
             )
         except DfxAppError as failed:
             if failed.code == "rate_limited" and failed.status is not None:
-                return ledger_listing.Answered(failed.status, failed.reset_at, True)
+                return ledger_listing.Answered(failed.status, failed.named_at, True)
             raise
         return ledger_listing.answered(status, headers, self._clock())
 
