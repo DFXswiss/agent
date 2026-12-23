@@ -10,22 +10,16 @@ Status: Proposed (2026-12-21); amends [ADR-788](788-one-rule-for-the-subscriptio
 
 (Numbered after its pull request, `adr/README.md`.)
 
-## Owner decision of 2026-12-21
+## Scope
 
-The owner ordered on 2026-12-21, verbatim:
+- An active admin of an organization has the same subscriptions in the admin's own private organization as in that organization: a session of the private organization may use every subscription the admin's tasks in that organization may use.
+- This holds for active admins only; a member who is no admin gains nothing.
+- Every access counts: the organization's own subscriptions (also its subscription of the second program), the operator's pool granted to it and the subscriptions members own personally and released to it.
+- The runner and the central relay admit such an order through their own verified logs (section 4).
 
-> "Es darf keinen Unterschied geben zwischen Abos, die mir im DFX-Workspace zur Verfügung stehen, und Abos, die mir privat zur Verfügung stehen.
-> (Gilt nur für mich als Admin, nicht für andere Teammitglieder, die nicht Admin sind.)
-> Mein privater Workspace muss genau so Zugriff auf alle Abos im DFX-Workspace haben."
+## The device keeps its admission check
 
-The coordinating session recorded the decisions of the same order on 2026-12-21: every access counts (the organization's own subscriptions, the operator's pool granted to it and the subscriptions members own personally and released to it), and the runner and the relay admit it through their own verified logs.
-
-## Owner decision of 2026-12-22: the device keeps its admission check
-
-A review counted the runner's and the relay's check of such an order against their own verified logs (section 4) as a new admission rule on the device under rule E-76 (`REVIEW.md`, "A device decides nothing").
-The owner decided on 2026-12-22, verbatim:
-
-> "agent#1907: yes, runner and central relay keep their admission check of a private-organization order, as a check against a dishonest hub; record it."
+The runner's and the relay's check of such an order against their own verified logs (section 4) is an admission check on the device in the sense of rule E-76 (`REVIEW.md`, "A device decides nothing"); it stays on the device as a check against a dishonest hub.
 
 - The ground is [ADR-820](820-a-device-decides-nothing.md) section 3 point 3: a cryptographic check that protects the device from a dishonest hub (signatures, the verified log; zero trust) stays on the device.
   The check decides nothing the hub does not decide first: the hub chooses the record and orders it (section 2).
@@ -34,18 +28,18 @@ The owner decided on 2026-12-22, verbatim:
 - The part of the central relay (`agent_runner.relay.resolver.ExecutorResolver.served`) runs on the central executor, which is central and no device in the sense of ADR-820 section 1; it is recorded with the runner's part because both share `agent_runner.model.hosted.admin_orgs`.
 - The inventory records the check as item AP-01 with the verdict `stays` (`docs/platform/runner-logic-inventory.md`, [additions-admin-private.md](../runner-logic-inventory/additions-admin-private.md)): `agent_runner.orgs.book.admin_member`, `agent_runner.model.hosted.admin_private_on`, `admin_orgs` and `private_served`, and the relay's `ExecutorResolver.served`.
   None of these names has the shape the guard's scan flags, so `tests/platform/runner_decisions/stays.json` holds no entry for them; the module table names AP-01 for their three modules.
-- The like checks of the hosted orchestrator's private organization (RV-03, `book.private_refusal`) and of the sealed use (MQ-24) keep their verdicts; this decision covers the check of this order only.
+- The like checks of the hosted orchestrator's private organization (RV-03, `book.private_refusal`) and of the sealed use (MQ-24) keep their verdicts; this section covers the check of this order only.
 
-## Decision of 2026-12-23: the organization's own subscription of the second program
+## The organization's own subscription of the second program
 
-Develop's #1979 (ADR-1882 as amended on 2026-12-21) brought a further access of an organization into this branch with its merge: the organization's own subscription of the second program, one primary `openai_subscription` record held under the organization's credential key.
-  Since develop's amendment of ADR-1882 of 2026-12-23 it is released and opened exactly like the organization's first-program subscriptions: to a session whose device holds the organization's credential key (`access.released_owners`), opened there by its runner (`agent_runner.model.ordered._program_org`); before, only the relay of a central executor opened it.
-Its three readers - the decision's step `agent_hub.models.access.org_program_step` (`org_record`), the model picker's `agent_hub.models.choice._family_access` and the opening of the record (then the relay's `agent_runner.relay.resolver.ExecutorResolver._organization`, now also the device's `agent_runner.model.ordered._program_org`) - read only the session's own organization.
-So a session of P did not get X's record, while the owner's order of 2026-12-21 names every subscription of X.
-Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, following the owner's words, to extend the one rule to it and not to narrow the order.
+The organization's own subscription of the second program (ADR-1882 as amended) is one primary `openai_subscription` record held under the organization's credential key.
+It is released and opened like the organization's first-program subscriptions: to a session whose device holds the organization's credential key (`access.released_owners`), opened there by its runner (`agent_runner.model.ordered._program_org`).
+Its readers are the decision's step `agent_hub.models.access.org_program_step` (`org_record`), the model picker's `agent_hub.models.choice._family_access` and the opening of the record (the device's `agent_runner.model.ordered._program_org`, the relay's `agent_runner.relay.resolver.ExecutorResolver._organization`).
+They read the session's own organization; for a session of P they also read the organizations X, as the scope above requires.
 
 - A session of P may use the organization subscription of the second program of every X, with the same selection, limits and accounting as a session of X, behind the same switch and through the same readings of `shared.PAIRS` (sections 2, 4, 5 and 7).
-- The device that opens the record - the session's runner (`ordered._program_org`), and the relay where it still opens one (`ExecutorResolver._ordered_shared`) - admits it from its own verified logs and opens the record with X's credential key; this is the admission check of the owner's decision of 2026-12-22, on the same ground (ADR-820 section 3 point 3), recorded under the inventory item AP-01.
+- The device that opens the record - the session's runner (`ordered._program_org`), and the relay where it still opens one (`ExecutorResolver._ordered_shared`) - admits it from its own verified logs and opens the record with X's credential key.
+  This is the admission check of the section "The device keeps its admission check", on the same ground (ADR-820 section 3 point 3), recorded under the inventory item AP-01.
 - While the switch is off every reader runs exactly develop's statements and parameters.
 
 ## Context
@@ -73,7 +67,7 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
 - The device must also be assigned to a workgroup of X (`shared.ASSIGNED`, `hub.wg_device`): the device state lists a device's shared rows only for the organizations it is assigned in, and the runner admits a shared order only when its row names X, so a device that is a member of X without a workgroup there would refuse the order (`not_released`).
 - A record keeps one access key (its ID) whoever uses it, so `hub.access_limit`, the readings, the placements and the probation of X's records count a session of P exactly as one of X.
 - P stays the organization of the decision: `access_decision.org_id`, its DFX access (`platform_step`), its credit and the notices of an outage are P's.
-- The organization's own subscription of the second program (ADR-1882 as amended, the decision of 2026-12-23 above): a session of P pinned to that program's subscription takes P's own record first (`access.org_program_step`, unchanged).
+- The organization's own subscription of the second program (ADR-1882 as amended, the section "The organization's own subscription of the second program" above): a session of P pinned to that program's subscription takes P's own record first (`access.org_program_step`, unchanged).
   Then it takes the record of each X of `admin_served` - the decision's reading with its device conditions - in the order of X's ID, the first free one (`access.org_program_steps`, `admin_program_steps`).
   The walk is lazy: the records of all X are found in one statement (`ORG_RECORDS`) and their release in one batched `released_owners` call (two statements, `_ELIGIBLE_OWNERS` and `_ORG_OWNERS` of `eligibility.eligible_owners`).
   Both are read once per pass of `decide_again` (`Pass.shared`), but a record's own two reads (its limits, its newest reading) are made only up to the first free record; a later record is read only for the reason of a move off it (`Reader.org_program_of`).
@@ -99,7 +93,7 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
 - The hub names the switch in the device state: `subscriptions.admin_private` (`contracts/changes/ADR-1907.md`).
 - While it is true, the runner's check of an order (`model.ordered.entry`, the renewal of `model.gateways`) and the central relay (`relay.resolver.ExecutorResolver`) take, besides the session's own organization, every organization `agent_runner.model.hosted.admin_orgs` names.
 - That function reads this device's verified logs only: the session's organization is private with the owner as its only active user member, and the owner is an active admin of the other organization, which this device acts in.
-  It is a check against a dishonest hub under ADR-820 section 3 point 3, kept on the device by the owner's decision of 2026-12-22 (above; inventory item AP-01, verdict `stays`).
+  It is a check against a dishonest hub under ADR-820 section 3 point 3 and stays on the device (the section "The device keeps its admission check" above; inventory item AP-01, verdict `stays`).
 - The runner still requires the hub's row to release the record for that organization (`Pool.lists`), and both still require the sealed use to allow it (`sealed_allows`: named, or the pool by the rule of ADR-090 section 3); nothing else is widened.
 - The relay checked the sealed use against the session's organization only and reads no rows; it now checks it against those organizations as well, with the same sealed-use rule.
 - The organization's own subscription of the second program has no sealed use: the session's runner opens P's record first, exactly as before.
@@ -154,7 +148,7 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
   A Review 2 reviewer's access of a task of P (`review_child._access`) follows the walk's order: P's record first, then, only when P holds none or P's is used up, `ADMIN_ORGS` without a device and one `ORG_RECORDS`.
   Then each X's record by ID is checked up to the first free one (`review2_fallback.quota_used_up`: its limits and its newest family reading), before the owner's own record, an API key or the base model.
   Figures: `test_the_second_programs_decision_of_the_private_organization_answers_within_100_ms` of the timing test below, 3 organizations X each holding a record, one-core work VM, one run under the `timing` job's command on 2026-12-23.
-  The release is real, no stub: the session's device holds each X's key, so the decision reads `released_owners` itself (since develop's amendment of ADR-1882 of 2026-12-23 no relay takes part).
+  The release is real, no stub: the session's device holds each X's key, so the decision reads `released_owners` itself (no relay takes part).
   Each of 20 calls of `access.decide` is timed around the hub's function and held to 100 ms; on the merge e2c0a48 (develop d1ad0a5 into 57d87ad): P's session 1.2 to 4.8 ms, a session of an X 3.7 to 6.1 ms; P's model picker 7.5 to 12.7 ms by the hub's measure of each request ([V7](../hub-call-inventory/V7.md)).
   The earlier figures were taken while a relay opened the record (2.1 to 7.6 ms after ac0e68a; 6.3 ms on 6bad653 with the relay's reads replaced by constants) and are superseded; the CI timing job's verdict is outstanding like the others.
   The request that carries it is `POST /v1/tasks` of a task of P pinned to the second program (`test_a_second_program_task_of_the_private_organization_is_measured`).
@@ -187,7 +181,7 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
   V6, V7 and V33 remain violations; 180 candidates is the only volume measured for them, with these recorded overruns, until the CI timing job (`platform timing N/M` of `platform-runner.yml` on GitHub's runners) measures it, and so the threshold of the Consequences.
   At 1,000 candidates V7 does not hold (above); between them nothing is measured.
 - This overrun at 1,000 candidates is this feature's own: one private organization adds up the releases of several organizations, so it reaches a volume none of them has alone.
-  No decision of the owner covers it; it is neither held nor granted.
+  It is neither held nor granted.
   It is recorded in the hub call inventory under the calls that run the decision ([V6](../hub-call-inventory/V6.md), [V7](../hub-call-inventory/V7.md), [V33](../hub-call-inventory/V33.md)) with its figures and its cause, the decision's cost per candidate (the verdict of each record).
   Its repair is option C, the precomputed candidate lists of a pull request of its own (#1963).
   Until that repair is merged, the switch must not be on in an environment where a private organization reaches that volume (Consequences).
@@ -199,7 +193,7 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
   So every reader of the row puts it under P: `urgency_holds` of P's owner's `GET /v1/me/subscriptions/summary` (P's readable workgroups), `urgency_hold` of `GET /v1/tasks/{task}`, the attention state, and P's backup export (`ORG_ROWS`); none of them puts it under X or leaves it out.
   The live figure these readers show next to the hold is the one kept for the hold's organization, P's figure (below), which counts X's subscriptions; with no subscription of P's own and one organization X it is X's figure, otherwise it may differ from the one that begins and ends the hold, whose value at the hold stays in the row (`free_percent`, `measured_at`).
 - P's own views follow what its sessions may use, for P's owner only and never the other way: `GET /v1/orgs/{org}/quotas` (the operator's subscriptions granted through X) and the figure of P (`summary.org_rows`).
-  The health state of a configured organization (`agent_hub.health.subscriptions.scope_waiting`) is no such view since develop's #2282 (owner decision of 2026-12-23): it counts only the records the organization owns itself, never another organization's or a member's release, so P's state counts nothing of X, with the switch on as off.
+  The health state of a configured organization (`agent_hub.health.subscriptions.scope_waiting`) is no such view (#2282): it counts only the records the organization owns itself, never another organization's or a member's release, so P's state counts nothing of X, with the switch on as off.
 - X's views keep counting P's use under P (the costs and value of ADR-1164, the usage per hour).
 
 ## Consequences
@@ -215,8 +209,8 @@ Review 1 of fd3df5b found it; the coordinating session decided on 2026-12-23, fo
   Until option C (#1963) is merged, no other figure lets it be on.
   The figure of an environment is the first row of the read-only statement below, run against that environment's database: per private organization of the rule (`shared.PAIRS`), the further subscriptions the rule of `shared.released_in` releases for it and its admin organizations.
   It leaves out the device conditions of the decision (`ON_DEVICE`) and counts every record whose use releases the operator's pool, so it counts at least as many as any decision sees.
-  Since the decision of 2026-12-23 it also counts the organizations' own records of the second program a private organization can reach - its own and each admin organization's, at most one each (`access.ORG_RECORDS`) - as candidates of their own; a session pinned to that program reads those and no further subscription, so the sum is an upper bound for either kind of session.
-  No session of the task that built this feature can read a hub database, so no figure of any environment was known when it was merged: switching it on in an environment is a one-line change of its own in `src/agent_hub/features.json`, made only after the owner or an operator with read access to that environment's hub database has run the statement below there.
+  It also counts the organizations' own records of the second program a private organization can reach - its own and each admin organization's, at most one each (`access.ORG_RECORDS`) - as candidates of their own; a session pinned to that program reads those and no further subscription, so the sum is an upper bound for either kind of session.
+  Switching it on in an environment is a one-line change of its own in `src/agent_hub/features.json`, made only after the owner or an operator with read access to that environment's hub database has run the statement below there.
   The condition is checked at that change only, and releases grow without bound: a private organization that later passes 180 candidates falls under this feature's recorded overrun (section 7; V6, V7 and V33 of the inventory) until option C (#1963) is merged.
   Until then, whoever switched an environment on runs the statement there again before each release of that environment (`staging` to `main`), as part of the release review.
 

@@ -6,7 +6,7 @@ and an admin who lost the role get nothing new, and with the switch `admin_priva
 decision and the hold stay the private organization's (`access_decision.org_id`, `urgency_hold.org_id`). Only a device
 whose runner announced `model.admin_private` gets such an order, and the private organization's views (its model
 picker, its quotas, its default access kind, its figure) count an organization only while a device of the private
-organization can serve it; its health state counts only its own records (develop's #2282). Every switch is read from
+organization can serve it; its health state counts only its own records (#2282). Every switch is read from
 the configuration of the request, the job or the decision's binding - also right after a start, before the first
 binding."""
 
@@ -938,9 +938,8 @@ def test_the_health_state_of_a_private_organization_counts_nothing_of_an_admin_o
     keys: Keys, states: StateStore
 ) -> None:
     """`health.jobs.refresh_subscription_state` for a configured private organization counts only the records the
-    private organization owns itself (develop's #2282, owner decision of 2026-12-23): a member's record released to the
-    admin's organization that waits for its owner leaves it ok, with the switch `admin_private_accesses` on as off -
-    the health state is no view of ADR-1907 since that change."""
+    private organization owns itself (#2282): a member's record released to the admin's organization that waits for its
+    owner leaves it ok, with the switch `admin_private_accesses` on as off - the health state is no view of ADR-1907."""
     private, _record, _session_id = _scene(keys)
     writer = keys.bill.scene.writer.id
     waiting = _further(keys, writer, 20)
@@ -1110,9 +1109,10 @@ def _pinned_session(keys: Keys, **columns: Any) -> str:
 def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_subscription_of_the_second_program(
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The coordinator's decision of 2026-12-23 on the owner's order of 2026-12-21 (every subscription of X): a session
-    of the admin's private organization pinned to the second program's subscription is ordered X's record (`shared`
-    with its ID), as a session of X is; the decision stays the private organization's. The private organization's own
+    """Every subscription of X serves the admin's private organization (ADR-1907, "The organization's own subscription
+    of the second program"): a session of the admin's private organization pinned to the second program's
+    subscription is ordered X's record (`shared` with its ID), as a session of X is; the decision stays the private
+    organization's. The private organization's own
     record of the family comes first, as for every organization. The hold by urgency judges such a session by no
     figure of the first program's subscriptions, so `figure_org` reads no release for it."""
     private, record, session = _program_scene(keys)

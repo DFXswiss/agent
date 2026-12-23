@@ -712,7 +712,8 @@ def test_a_second_program_task_of_the_private_organization_is_measured(
     keys: Keys, program_task_scene: tuple[str, str], caplog: pytest.LogCaptureFixture
 ) -> None:
     """`POST /v1/tasks` of a task of the private organization pinned to the second program's subscription (its
-    workgroup's default), the request that carries the extended decision (ADR-1907, the decision of 2026-12-23): its
+    workgroup's default), the request that carries the extended decision (ADR-1907, "The organization's own
+    subscription of the second program"): its
     placement decides the new main session over the records of `count` organizations the writer is an active admin of,
     each holding its own record, released to the session's device by its keys (`_key_holder`, no stub). Every one of
     `TRIES` requests by
