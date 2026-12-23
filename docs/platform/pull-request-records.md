@@ -352,6 +352,15 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Then the earlier heads, folded, newest first, a page at a time.
 - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
 
+What the web client reads and writes for the page and for the list of a task (behind `pull_records` and `task_todos`, [web specification](spec/06-web.md) sections 5.2b and 5.6b):
+
+- The texts are handed with each answer as `texts`, a map from the row's ID to its newest sealed event, as the checklist items of a milestone are handed; the kinds are `pull.record` for the sealed half of a record and `task.todo` for the text of a to-do.
+- The sealed half of a review record holds `summary` and `findings`, each finding with its `position`, `file`, `line` and `text`.
+- A page answers its cursor as `next_cursor`, a text the client hands back unread as `cursor`.
+- The first row of the API answers the review record of each run and the newest record of each other kind at the head as `head_records`, the counts as `counts` with `open_blockers` and `todos_left`, and the stored decision, once served, as `decision` with `verdict`, `blockers`, `head_sha` and `assessed_at`.
+- A person writes a to-do with `POST /v1/tasks/{task}/todos` (`org_id`, `id`, `event`), marks one done with `POST …/todos/{todo}/done` (`org_id`, `repo`, `number`, `head_sha`) and drops one with `POST …/todos/{todo}/drop` (`org_id`); each answers `{todo}`.
+- The page marks the to-dos a pull request left by their pull request of origin, so it needs no read of `…/pulls/{owner}/{name}/{number}/todos`.
+
 ## Shapes
 
 The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); no route and no operation uses them yet.

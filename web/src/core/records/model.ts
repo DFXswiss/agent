@@ -1,0 +1,211 @@
+// The shapes of the records of a pull request and the to-dos of a task in the web client
+// (docs/platform/pull-request-records.md, "Shapes"; the twin of `agent_hub.records.lists` and the `api()` of the rows of
+// `agent_hub.records.store`). Every answer of the hub is checked against them before a page shows it; an answer of
+// another form is refused as a whole (`unavailable`), never shown in part.
+//
+// The closed lists are those of the hub, in its order: a value the hub adds is added here in the same change of the
+// shared contract.
+import { isRecord } from '../registry';
+
+/** `hub.pull_record.kind`. */
+export const RECORD_KINDS = ['review', 'local_ci', 'visual_review', 'release', 'closing', 'notice'] as const;
+export type RecordKind = (typeof RECORD_KINDS)[number];
+
+/** `hub.pull_finding.class`, in the order the page shows them: merge blockers first. */
+export const FINDING_CLASSES = ['merge_blocker', 'task_todo', 'hint'] as const;
+export type FindingClass = (typeof FINDING_CLASSES)[number];
+
+/** `hub.pull_finding.harm`: what a merge blocker makes worse. */
+export const HARMS = ['build', 'regression', 'security', 'data', 'money', 'rule', 'false_rule'] as const;
+export type Harm = (typeof HARMS)[number];
+
+/** `hub.task_todo_item.origin` and `.state`. */
+export const TODO_ORIGINS = ['order', 'review', 'person', 'session'] as const;
+export type TodoOrigin = (typeof TODO_ORIGINS)[number];
+export const TODO_STATES = ['open', 'done', 'dropped'] as const;
+export type TodoState = (typeof TODO_STATES)[number];
+
+/** The verdicts of the stored decision (`hub.core_pull_decision.verdict`, ADR-1869). */
+export const VERDICTS = ['merge', 'person', 'wait', 'blocked', 'unknown', 'ended'] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+/** Rows of one page (`agent_hub.records.lists.PAGE`), findings of one record (`MAX_FINDINGS`), lanes of a review
+ *  (`MAX_LANES`) and complete passes (`MAX_PASSES`). */
+export const PAGE = 50;
+export const MAX_FINDINGS = 50;
+export const MAX_LANES = 8;
+export const MAX_PASSES = 5;
+
+export interface ReviewFacts {
+  readonly run: 1 | 2;
+  readonly passes: number;
+  /** The model number of each lane, in lane order. */
+  readonly models: readonly string[];
+  readonly counts: Readonly<Record<FindingClass, number>>;
+}
+
+/** A record in an answer ("Shapes"). */
+export interface PullRecord {
+  readonly id: string;
+  readonly number: number;
+  readonly kind: RecordKind;
+  readonly head_sha: string;
+  /** Null for a record of the hub (`closing`, `notice`). */
+  readonly session_id: string | null;
+  readonly task_id: string | null;
+  readonly at: string;
+  /** Null for every kind but `review`. */
+  readonly review: ReviewFacts | null;
+}
+
+/** A finding in an answer ("Shapes"). */
+export interface Finding {
+  readonly record_id: string;
+  readonly position: number;
+  readonly class: FindingClass;
+  /** Only for a merge blocker. */
+  readonly harm: Harm | null;
+  readonly todo_id: string | null;
+}
+
+/** A pull request a to-do names, by `owner/name` as the route names it. */
+export interface TodoPull {
+  readonly repo: string;
+  readonly number: number;
+}
+
+export interface TodoDone extends TodoPull {
+  readonly head_sha: string;
+  readonly session_id: string | null;
+  readonly by: string | null;
+}
+
+/** A to-do in an answer ("Shapes"). */
+export interface Todo {
+  readonly id: string;
+  readonly task_id: string;
+  readonly position: number;
+  readonly origin: TodoOrigin;
+  readonly record_id: string | null;
+  readonly finding_position: number | null;
+  /** The pull request of origin (a review's to-do). */
+  readonly pull: TodoPull | null;
+  readonly session_id: string | null;
+  readonly created_by: string | null;
+  readonly created_at: string;
+  readonly state: TodoState;
+  readonly state_at: string;
+  /** Null unless done. */
+  readonly done: TodoDone | null;
+  readonly dropped_by: string | null;
+}
+
+/** The stored decision of a pull request, once a route serves it (ADR-1869; no route serves it today). */
+export interface Decision {
+  readonly verdict: Verdict;
+  readonly blockers: readonly string[];
+  readonly head_sha: string;
+  readonly assessed_at: string;
+}
+
+/** The counts the hub keeps for a pull request (`hub.core_pull`). */
+export interface PullCounts {
+  readonly open_blockers: number;
+  readonly todos_left: number;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
+const REPO = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+/** A blocker of the stored decision: a code, never a name or a text (E-67). */
+const CODE = /^[a-z][a-z0-9_.:-]{0,63}$/;
+
+export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value);
+export const isSha = (value: unknown): value is string => typeof value === 'string' && SHA.test(value);
+const isTime = (value: unknown): value is string => typeof value === 'string' && !Number.isNaN(Date.parse(value));
+const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+const isNumber = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) > 0;
+const isId = (value: unknown): value is string | null => value === null || isUuid(value);
+const among = <T extends string>(list: readonly T[], value: unknown): value is T =>
+  typeof value === 'string' && (list as readonly string[]).includes(value);
+
+function isReview(value: unknown): value is ReviewFacts {
+  if (!isRecord(value) || !(value.run === 1 || value.run === 2)) return false;
+  if (!Number.isSafeInteger(value.passes) || (value.passes as number) < 1 || (value.passes as number) > MAX_PASSES)
+    return false;
+  const models = value.models;
+  if (!Array.isArray(models) || models.length < 1 || models.length > MAX_LANES) return false;
+  if (!models.every((model) => typeof model === 'string' && MODEL.test(model))) return false;
+  const counts = value.counts;
+  return isRecord(counts) && FINDING_CLASSES.every((name) => isCount(counts[name]));
+}
+
+export function isPullRecord(value: unknown): value is PullRecord {
+  if (!isRecord(value) || !isUuid(value.id) || !isNumber(value.number) || !among(RECORD_KINDS, value.kind))
+    return false;
+  if (!isSha(value.head_sha) || !isId(value.session_id) || !isId(value.task_id) || !isTime(value.at)) return false;
+  return value.kind === 'review' ? isReview(value.review) : value.review === null;
+}
+
+export function isFinding(value: unknown): value is Finding {
+  if (!isRecord(value) || !isUuid(value.record_id) || !isNumber(value.position)) return false;
+  if ((value.position as number) > MAX_FINDINGS || !among(FINDING_CLASSES, value.class) || !isId(value.todo_id))
+    return false;
+  // a merge blocker names its harm, no other class has one
+  return value.class === 'merge_blocker' ? among(HARMS, value.harm) : value.harm === null || value.harm === undefined;
+}
+
+const isPull = (value: unknown): value is TodoPull =>
+  isRecord(value) && typeof value.repo === 'string' && REPO.test(value.repo) && isNumber(value.number);
+
+function isDone(value: unknown): value is TodoDone {
+  return (
+    isPull(value) &&
+    isRecord(value) &&
+    isSha(value.head_sha) &&
+    isId(value.session_id) &&
+    isId(value.by) &&
+    // a session of the task or a person marked it
+    (value.session_id !== null || value.by !== null)
+  );
+}
+
+export function isTodo(value: unknown): value is Todo {
+  if (!isRecord(value) || !isUuid(value.id) || !isUuid(value.task_id) || !isNumber(value.position)) return false;
+  if (!among(TODO_ORIGINS, value.origin) || !among(TODO_STATES, value.state)) return false;
+  if (!isId(value.record_id) || !(value.finding_position === null || isNumber(value.finding_position))) return false;
+  if (!(value.pull === null || isPull(value.pull)) || !isId(value.session_id) || !isId(value.created_by)) return false;
+  if (!isTime(value.created_at) || !isTime(value.state_at) || !isId(value.dropped_by)) return false;
+  // `done` exactly for a done to-do, `dropped_by` exactly for a dropped one
+  if (value.state === 'done' ? !isDone(value.done) : value.done !== null) return false;
+  return value.state === 'dropped' ? value.dropped_by !== null : value.dropped_by === null;
+}
+
+export function isDecision(value: unknown): value is Decision {
+  return (
+    isRecord(value) &&
+    among(VERDICTS, value.verdict) &&
+    Array.isArray(value.blockers) &&
+    value.blockers.length <= 64 &&
+    value.blockers.every((code) => typeof code === 'string' && CODE.test(code)) &&
+    isSha(value.head_sha) &&
+    isTime(value.assessed_at) &&
+    // a stored `merge` has no blocker (the CHECK of `hub.core_pull_decision`)
+    (value.verdict !== 'merge' || value.blockers.length === 0)
+  );
+}
+
+export const isPullCounts = (value: unknown): value is PullCounts =>
+  isRecord(value) && isCount(value.open_blockers) && isCount(value.todos_left);
+
+/** The findings in the page's order: merge blockers first, then the to-dos, then the hints; each class by position. */
+export function blockersFirst(findings: readonly Finding[]): Finding[] {
+  return [...findings].sort(
+    (a, b) => FINDING_CLASSES.indexOf(a.class) - FINDING_CLASSES.indexOf(b.class) || a.position - b.position,
+  );
+}
+
+/** Whether `todo` was left by the pull request `repo#number` (its pull request of origin), compared without case. */
+export const leftBy = (todo: Todo, repo: string, number: number): boolean =>
+  todo.pull !== null && todo.pull.number === number && todo.pull.repo.toLowerCase() === repo.toLowerCase();

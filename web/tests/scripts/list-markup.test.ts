@@ -687,6 +687,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
   },
   // milestones (ADR-1049 section 9)
+  'src/ui/records/PullRecords.tsx': {
+    count: 2,
+    reason:
+      'the section of the records per organisation that links the pull request (a handful), and the to-do list of ' +
+      'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page")',
+  },
   'src/ui/milestones/TaskMilestones.tsx': {
     count: 1,
     reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',

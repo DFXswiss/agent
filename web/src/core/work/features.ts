@@ -190,6 +190,23 @@ export const COORDINATOR_DEFAULT = 'coordinator_default';
 /** Whether this hub has the coordinator as the chosen default of a new task switched on. */
 export const coordinatorDefaultOn = (state: StoreState): boolean => featureOn(state.config.config, COORDINATOR_DEFAULT);
 
+/** The records of a pull request (docs/platform/pull-request-records.md, "The page"): on, the page
+ *  `/github/:owner/:repo/pull/:number` shows per organization that links the pull request the reviews of its head, the
+ *  other records of the head and the earlier heads (`ui/records/PullRecords.tsx`). Off, the page is as before; no new
+ *  route is behind it. */
+export const PULL_RECORDS = 'pull_records';
+
+/** Whether this hub has the records of a pull request switched on. */
+export const pullRecordsOn = (state: StoreState): boolean => featureOn(state.config.config, PULL_RECORDS);
+
+/** The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): on, the tab "Details"
+ *  of a task shows its to-dos with add, done and drop by the person's rights, and the page of a pull request shows the
+ *  to-dos of its task with those it left marked (`ui/records/TodoList.tsx`). Off, neither is shown. */
+export const TASK_TODOS = 'task_todos';
+
+/** Whether this hub has the to-do list of a task switched on. */
+export const taskTodosOn = (state: StoreState): boolean => featureOn(state.config.config, TASK_TODOS);
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;
