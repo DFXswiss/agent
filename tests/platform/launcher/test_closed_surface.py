@@ -80,6 +80,14 @@ def test_the_network_is_one_of_the_closed_list_loaded_at_the_installation() -> N
     assert "Network: a.Config.Network" in go_files()["internal/agent/agent.go"]
 
 
+def test_only_the_evidence_snapshot_reads_the_whole_process_table() -> None:
+    """ADR-2020 section 3: KERN_PROC_ALL only when the watchdog fires or a limactl call hits its deadline; the report
+    counts the account's processes by KERN_PROC_RUID (`host.ProcessesOf`)."""
+    readers = {path for path, text in go_files().items() if re.search(r"host\.Processes(?!Of)", text)}
+    assert readers == {"internal/watchdog/evidence.go"}, readers
+    assert "host.ProcessesOf(m.UID)" in go_files()["internal/agent/meter.go"]
+
+
 def test_the_vm_gets_nothing_of_the_host() -> None:
     template = go_files()["internal/lima/template.go"]
     for needed in ("plain: true", "mounts: []", "loadDotSSHPubKeys: false", "forwardAgent: false"):

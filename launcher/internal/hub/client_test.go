@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -56,18 +57,27 @@ func (h *hubDouble) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write(answer)
 }
 
+// setup serves h over TLS; the client trusts only the test server's certificate (as ca_file pins the hub's roots).
 func setup(t *testing.T, h *hubDouble) *Client {
+	t.Helper()
+	client, _ := setupServer(t, h)
+	return client
+}
+
+func setupServer(t *testing.T, h *hubDouble) (*Client, *httptest.Server) {
 	t.Helper()
 	devicePublic, device, _ := ed25519.GenerateKey(nil)
 	hubPublic, hub, _ := ed25519.GenerateKey(nil)
 	h.devicePublic, h.hubKey = devicePublic, hub
-	server := httptest.NewServer(h)
+	server := httptest.NewTLSServer(h)
 	t.Cleanup(server.Close)
-	client, err := New(server.URL, "device.0193002d000070008000000000000001", device, hubPublic, nil)
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	client, err := New(server.URL, "device.0193002d000070008000000000000001", device, hubPublic, roots)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return client
+	return client, server
 }
 
 func TestASignedRequestGetsTheVerifiedAnswer(t *testing.T) {
@@ -105,7 +115,7 @@ func TestAnUnsignedAnswerIsRefusedAndASignedRefusalNamesItsCode(t *testing.T) {
 
 func TestEveryCallHasADeadline(t *testing.T) {
 	h := &hubDouble{sign: true, status: 200, body: `{}`, delay: 3 * time.Second}
-	client := setup(t, h)
+	client, server := setupServer(t, h)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 	start := time.Now()
@@ -116,22 +126,42 @@ func TestEveryCallHasADeadline(t *testing.T) {
 		t.Fatalf("the call took %v", time.Since(start))
 	}
 	var out bytes.Buffer
-	if _, err := client.Download(context.Background(), "/v1/device/launcher/images/x", &out, 10, 300*time.Millisecond); err == nil {
-		t.Fatal("a stalled download ended without its deadline")
+	if _, err := client.Fetch(context.Background(), server.URL+"/archive/v1/images/x", &out, 10, 300*time.Millisecond); err == nil {
+		t.Fatal("a stalled image fetch ended without its deadline")
 	}
 }
 
-func TestADownloadIsBoundedByItsSize(t *testing.T) {
+// The image is fetched from the order's address with a request signed for that address's host (the double checks
+// the signature over its own host line), bounded by the size of the order.
+func TestAnImageIsFetchedFromItsAddressBoundedByItsSize(t *testing.T) {
 	h := &hubDouble{status: 200, body: "0123456789abc"}
-	client := setup(t, h)
+	client, server := setupServer(t, h)
+	address := server.URL + "/archive/v1/images/" + strings.Repeat("ab", 32) + "?part=1"
 	var out bytes.Buffer
-	if _, err := client.Download(context.Background(), "/v1/device/launcher/images/x", &out, 10, time.Minute); err == nil {
+	if _, err := client.Fetch(context.Background(), address, &out, 10, time.Minute); err == nil {
 		t.Fatal("an image larger than its order was taken")
 	}
 	h.body = "0123456789"
 	out.Reset()
-	if n, err := client.Download(context.Background(), "/v1/device/launcher/images/x", &out, 10, time.Minute); err != nil || n != 10 {
+	if n, err := client.Fetch(context.Background(), address, &out, 10, time.Minute); err != nil || n != 10 {
 		t.Fatalf("%d %v", n, err)
+	}
+	if h.seen.URL.RequestURI() != "/archive/v1/images/"+strings.Repeat("ab", 32)+"?part=1" {
+		t.Fatalf("fetched %s", h.seen.URL.RequestURI())
+	}
+}
+
+func TestAnImageAddressMustBeHTTPSAndARedirectIsNotFollowed(t *testing.T) {
+	h := &hubDouble{status: 302, body: ""}
+	client, server := setupServer(t, h)
+	var out bytes.Buffer
+	for _, address := range []string{"http://127.0.0.1:1/x", "https://user@127.0.0.1/x", "ftp://x/y", "https:///x"} {
+		if _, err := client.Fetch(context.Background(), address, &out, 10, time.Second); err == nil {
+			t.Fatalf("%s was fetched", address)
+		}
+	}
+	if _, err := client.Fetch(context.Background(), server.URL+"/x", &out, 10, time.Second); err == nil {
+		t.Fatal("a redirect was taken as the image")
 	}
 }
 

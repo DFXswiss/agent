@@ -1,4 +1,4 @@
-"""The release build of the launcher (`agent_runner.install.launcher_build`, ADR-2020 ML-04): the commit's tree, the
+"""The release build of the launcher (`scripts/release/launcher_build.py`, ADR-2020 ML-04): the commit's tree, the
 pinned Go for darwin/arm64 without cgo, the optional Developer ID signature and the manifest signed with a listed
 release key."""
 
@@ -46,6 +46,7 @@ def tree(keys: str = KEYS_FILE, config: str = CONFIG) -> dict[str, bytes]:
         "launcher/internal/config/config.go": config.encode(),
         "src/agent_runner/install/release_keys.py": keys.encode(),
         "images/launcher/swiss.dfx.agent-launcher.plist": b"<plist/>\n",
+        "images/launcher/hub-roots.pem": b"-----BEGIN CERTIFICATE-----\n",
         "scripts/launcher/go.sh": b"#!/bin/sh\n",
     }
 
@@ -110,6 +111,7 @@ def test_a_build_writes_the_binary_the_plist_and_the_signed_manifest(tmp_path: P
     assert document["schema"] == "launcher-release/v1" and document["uid"] == document["gid"] == 470
     assert document["files"]["agent-launcher"] == {"sha256": release.sha256_file(out / "agent-launcher"), "size": 11}
     assert (out / launcher_build.PLIST).read_bytes() == b"<plist/>\n"
+    assert document["files"]["hub-roots.pem"]["sha256"] == release.sha256_file(out / "hub-roots.pem")
     build = next(call for call in fake.calls if "build" in call)
     for needed in ("GOOS=darwin", "GOARCH=arm64", "CGO_ENABLED=0", "-trimpath", "-buildvcs=false"):
         assert needed in build

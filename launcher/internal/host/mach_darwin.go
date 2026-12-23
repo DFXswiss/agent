@@ -31,6 +31,53 @@ var libc_proc_pid_rusage_trampoline_addr uintptr
 
 //go:cgo_import_dynamic libc_proc_pid_rusage proc_pid_rusage "/usr/lib/libSystem.B.dylib"
 
+var libc_sysctl_trampoline_addr uintptr
+
+//go:cgo_import_dynamic libc_sysctl sysctl "/usr/lib/libSystem.B.dylib"
+
+const (
+	ctlKern      = 1  // CTL_KERN of <sys/sysctl.h>
+	kernProc     = 14 // KERN_PROC
+	kernProcRUID = 6  // KERN_PROC_RUID: the processes of one real user ID
+)
+
+// sysctlMIB is sysctl(2) by a numeric name: the size with a nil buffer, else the bytes it wrote into buffer.
+func sysctlMIB(mib []int32, buffer []byte) (int, error) {
+	size := uintptr(len(buffer))
+	var data uintptr
+	if len(buffer) > 0 {
+		data = uintptr(unsafe.Pointer(&buffer[0]))
+	}
+	r, _, errno := syscall_syscall6(libc_sysctl_trampoline_addr, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)),
+		data, uintptr(unsafe.Pointer(&size)), 0, 0)
+	if int32(r) != 0 {
+		return 0, errno
+	}
+	return int(size), nil
+}
+
+// processesOfRUID is the number of processes whose real user ID is uid (sysctl KERN_PROC_RUID): the report's count of
+// the launcher account's processes, without reading the whole process table.
+func processesOfRUID(uid uint32) (int, error) {
+	mib := []int32{ctlKern, kernProc, kernProcRUID, int32(uid)}
+	for attempt := 0; attempt < 3; attempt++ {
+		size, err := sysctlMIB(mib, nil)
+		if err != nil {
+			return 0, err
+		}
+		buffer := make([]byte, size+16*kinfoSize)
+		written, err := sysctlMIB(mib, buffer)
+		if err == syscall.ENOMEM {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		return written / kinfoSize, nil
+	}
+	return 0, syscall.ENOMEM
+}
+
 const (
 	hostCPULoadInfo  = 3  // HOST_CPU_LOAD_INFO of <mach/host_info.h>
 	cpuStateMax      = 4  // CPU_STATE_MAX: user, system, idle, nice

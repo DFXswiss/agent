@@ -155,8 +155,35 @@ func readProcEntry(dir string) (Proc, bool) {
 	return proc, true
 }
 
-// Processes is the process table of /proc.
+// ProcessesOf is the number of processes of one real user ID.
+func ProcessesOf(uid uint32) (int, error) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0, err
+	}
+	found := 0
+	for _, entry := range entries {
+		if _, err := strconv.Atoi(entry.Name()); err != nil {
+			continue
+		}
+		status, err := readProc(filepath.Join("/proc", entry.Name(), "status"))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(status), "\n") {
+			if value, ok := strings.CutPrefix(line, "Uid:"); ok {
+				if ids := strings.Fields(value); len(ids) > 0 && ids[0] == strconv.FormatUint(uint64(uid), 10) {
+					found++
+				}
+			}
+		}
+	}
+	return found, nil
+}
+
+// Processes is the process table of /proc, read only for an evidence snapshot; TableReads counts the reads.
 func Processes() ([]Proc, error) {
+	TableReads.Add(1)
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err

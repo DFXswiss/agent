@@ -53,8 +53,8 @@ def test_the_one_process_start_kills_its_group_at_a_timer() -> None:
 def test_every_http_request_carries_a_timeout() -> None:
     for path, text in go_files().items():
         for name, body in functions(text).items():
-            if "c.request(" in body or "http.NewRequest" in body:
-                if name == "request":
+            if "c.request(" in body or "c.requestTo(" in body or "http.NewRequest" in body:
+                if name in ("request", "requestTo"):
                     assert "http.NewRequestWithContext(ctx" in body, path
                     continue
                 assert "context.WithTimeout(ctx" in body, (path, name)

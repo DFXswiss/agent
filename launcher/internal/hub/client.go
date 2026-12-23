@@ -25,6 +25,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -139,6 +140,12 @@ type signed struct {
 }
 
 func (c *Client) request(ctx context.Context, method, target string, body []byte) (*http.Request, signed, error) {
+	return c.requestTo(ctx, c.origin, c.host, method, target, body)
+}
+
+// requestTo is a request signed with the device key for the host line host of origin (the hub's, or the host of an
+// image address the hub signed into an order).
+func (c *Client) requestTo(ctx context.Context, origin, host, method, target string, body []byte) (*http.Request, signed, error) {
 	if !strings.HasPrefix(target, "/") {
 		return nil, signed{}, errors.New("hub: target must be an absolute path")
 	}
@@ -147,8 +154,8 @@ func (c *Client) request(ctx context.Context, method, target string, body []byte
 		return nil, signed{}, err
 	}
 	sign := signed{nonce: b64u(nonceRaw), agentTime: stamp(c.Now())}
-	text := RequestText(c.keyID, method, c.host, target, sign.agentTime, sign.nonce, sha256Hex(body))
-	request, err := http.NewRequestWithContext(ctx, method, c.origin+target, bytes.NewReader(body))
+	text := RequestText(c.keyID, method, host, target, sign.agentTime, sign.nonce, sha256Hex(body))
+	request, err := http.NewRequestWithContext(ctx, method, origin+target, bytes.NewReader(body))
 	if err != nil {
 		return nil, signed{}, err
 	}
@@ -236,12 +243,30 @@ func (c *Client) Call(ctx context.Context, method, target string, body any, into
 	return json.Unmarshal(answer, into)
 }
 
-// Download writes the body of a signed GET of target to out, at most limit bytes, within timeout. The bytes are not
-// signed by the hub: the caller checks them by their SHA-256 (D-2020-8).
-func (c *Client) Download(ctx context.Context, target string, out io.Writer, limit int64, timeout time.Duration) (int64, error) {
+// Fetch writes the body of a GET of an image address to out, at most limit bytes, within timeout (ADR-2020 section 3
+// point 1, D-2020-8). The address comes from the hub's signed start order (`$defs/image` address): https only, no
+// user information, the host taken from the address; the request is signed with the device key like a request to the
+// hub (agent-request-v1 with that host's line), no proxy is used and no redirect is followed. The bytes are not
+// signed: the caller checks their size and SHA-256 before use. The hub itself serves no image.
+func (c *Client) Fetch(ctx context.Context, address string, out io.Writer, limit int64, timeout time.Duration) (int64, error) {
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil || parsed.Fragment != "" || parsed.Host == "" {
+		return 0, errors.New("hub: an image address must be https without user information")
+	}
+	origin, host, err := config.Origin(parsed.Scheme + "://" + parsed.Host)
+	if err != nil {
+		return 0, err
+	}
+	target := parsed.EscapedPath()
+	if target == "" {
+		target = "/"
+	}
+	if parsed.RawQuery != "" {
+		target += "?" + parsed.RawQuery
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	request, _, err := c.request(ctx, http.MethodGet, target, nil)
+	request, _, err := c.requestTo(ctx, origin, host, http.MethodGet, target, nil)
 	if err != nil {
 		return 0, err
 	}

@@ -2,20 +2,28 @@ package lima
 
 // The Lima template of one start (ADR-2020 section 3 point 1, L8): the instance is created from the image with exactly
 // the order's values and nothing else of the host reaches it - Lima's plain mode (no mounts, no port forwards, no
-// containerd, no guest agent), no SSH key of the host, no display. The boot data reach the VM unchanged as one file of
-// its cloud-init provisioning (BootPath); the launcher writes the template for the one create call and removes it
-// after, so it keeps the boot data in no file of its own (D-2020-9). Lima keeps the instance's own copy in the
-// instance directory until the VM is deleted.
+// containerd, no guest agent), no SSH key of the host, no display.
+//
+// The boot data: Lima writes the VM's cloud-init user data itself (its cidata template) and takes no user data of the
+// template's own, and its template is YAML, whose strings cannot carry arbitrary bytes unchanged. So the boot data
+// reach the VM as one file of Lima's provisioning (BootPath) in the encoding the signed order carries them (b64u),
+// which is ASCII and passes unchanged; the launcher neither decodes nor reads them, and the guest decodes the file
+// (ML-06). The launcher writes the template for the one create call and removes it after, so it keeps the boot data in
+// no file of its own (D-2020-9); Lima keeps the instance's own copy in the instance directory until the VM is deleted.
 
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"runtime"
 	"strings"
 )
 
-// BootPath is where the boot data land inside the VM (root-owned, 0600); the guest reads them there (ML-06).
-const BootPath = "/var/lib/agent/boot"
+// BootPath is where the boot data land inside the VM (root-owned, 0600), b64u as the order carries them; the guest
+// reads and decodes them there (ML-06).
+const BootPath = "/var/lib/agent/boot.b64u"
+
+var b64uText = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // Networks are the YAML of the networks the installation may load (config.Networks).
 var Networks = map[string]string{
@@ -32,7 +40,8 @@ type Spec struct {
 	MemoryMiB   int
 	DiskGiB     int
 	Network     string
-	Boot        []byte
+	// BootB64u are the boot data in the order's b64u text.
+	BootB64u string
 }
 
 func quote(text string) string {
@@ -54,7 +63,8 @@ func Template(spec Spec) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("lima: unknown network %q", spec.Network)
 	}
-	if spec.CPUs < 1 || spec.MemoryMiB < 1 || spec.DiskGiB < 1 || spec.ImagePath == "" || len(spec.ImageSHA256) != 64 {
+	if spec.CPUs < 1 || spec.MemoryMiB < 1 || spec.DiskGiB < 1 || spec.ImagePath == "" || len(spec.ImageSHA256) != 64 ||
+		!b64uText.MatchString(spec.BootB64u) {
 		return nil, fmt.Errorf("lima: incomplete start")
 	}
 	var out strings.Builder
@@ -70,7 +80,7 @@ func Template(spec Spec) ([]byte, error) {
 	out.WriteString("video:\n  display: \"none\"\n")
 	out.WriteString(network)
 	fmt.Fprintf(&out, "provision:\n- mode: data\n  path: %s\n  owner: \"root:root\"\n  permissions: \"600\"\n"+
-		"  overwrite: true\n  content: %s\n", quote(BootPath), quote(string(spec.Boot)))
+		"  overwrite: true\n  content: %s\n", quote(BootPath), quote(spec.BootB64u))
 	return []byte(out.String()), nil
 }
 

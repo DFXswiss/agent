@@ -7,9 +7,14 @@ package host
 
 import (
 	"os"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
+
+// TableReads counts the reads of the whole process table (Processes): ADR-2020 section 3 allows them only for the
+// evidence snapshot of a stall or of a limactl deadline (D-2020-17), never for a report.
+var TableReads atomic.Uint64
 
 // CPUTicks is one reading of the kernel's cumulative CPU time over all cores; Wrap is the modulus of counters that
 // wrap (0: they only grow).

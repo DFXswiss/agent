@@ -1,7 +1,7 @@
 #!/bin/sh
 # The installation of the launcher on the macOS of a runner device (ADR-2020 sections 1, 5 and 6, L6; package ML-08
 # runs it, this change runs it nowhere). Run as root, once per device, with a release directory that holds the
-# release's agent-launcher, swiss.dfx.agent-launcher.plist and launcher-release.json with its signature, checked before
+# release's agent-launcher, swiss.dfx.agent-launcher.plist, hub-roots.pem and launcher-release.json with its signature, checked before
 # this script runs (docs/platform/runbooks/launcher.md section 5).
 #
 #   install.sh <release dir> <hub origin> <limactl path> <max VMs> <network: user|vznat>
@@ -48,9 +48,12 @@ fi
 # the program (root-owned) and the launcher's own home (its account's, 0700)
 install -d -o root -g wheel -m 0755 "$prefix/bin" "$settings"
 install -o root -g wheel -m 0755 "$release/agent-launcher" "$prefix/bin/agent-launcher"
+# the pinned roots of the hub's certificate chain (signed in launcher-release.json): with ca_file Go verifies the hub
+# itself and no system service (Security.framework, trustd) takes part in a request (L4)
+install -o root -g wheel -m 0644 "$release/hub-roots.pem" "$settings/hub-roots.pem"
 install -d -o "$uid" -g "$gid" -m 0700 "$home" "$home/identity" "$home/identity/keys" "$home/lima" "$home/images" "$home/run"
 cat > "$settings/config.json.new" <<EOF
-{"schema":"launcher-config/v1","hub_url":"$hub","home":"$home","limactl":"$limactl","max_vms":$max_vms,"network":"$network"}
+{"schema":"launcher-config/v1","hub_url":"$hub","home":"$home","limactl":"$limactl","max_vms":$max_vms,"network":"$network","ca_file":"$settings/hub-roots.pem"}
 EOF
 chown root:wheel "$settings/config.json.new"
 chmod 0644 "$settings/config.json.new"

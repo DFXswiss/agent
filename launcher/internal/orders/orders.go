@@ -10,9 +10,10 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"regexp"
+	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // Fault is a closed fault of a failed order (contracts/launcher/objects.json#/$defs/fault).
@@ -43,7 +44,7 @@ const (
 	SchemaOrder = "launcher-order/v1"
 	// SignedPrefix is the domain of the hub's signature of an order (agent_hub.launcher.orders.SIGNED_PREFIX).
 	SignedPrefix = "agent-launcher-order/v1\n"
-	// BootMax is the largest boot data of a start in bytes.
+	// BootMax is the largest boot data of a start in bytes (21,846 characters of b64u).
 	BootMax = 16384
 	// TimeLayout is the time form of the contract.
 	TimeLayout = "2006-01-02T15:04:05.000Z"
@@ -61,13 +62,17 @@ var (
 	orderKeys     = []string{"schema", "id", "device_id", "kind", "created_at", "expires_at", "params", "key_id", "sig"}
 	startKeys     = []string{"vm_id", "image", "cpus", "memory_mib", "disk_gib", "network", "boot"}
 	imageKeys     = []string{"sha256", "size_bytes"}
+	addressKeys   = []string{"sha256", "size_bytes", "address"}
 	maxImageBytes = int64(1) << 40
+	// addressPattern is the image address of the contract (#2231, ML-05: `$defs/image` address, https only).
+	addressPattern = regexp.MustCompile(`^https://[^\s]{1,2000}$`)
 )
 
-// Image is an image by its digest and size.
+// Image is an image by its digest and size and, where the hub names one, the address it is fetched from.
 type Image struct {
-	SHA256 string `json:"sha256"`
-	Size   int64  `json:"size_bytes"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size_bytes"`
+	Address string `json:"address,omitempty"`
 }
 
 // Start are the parameters of a start.
@@ -78,8 +83,19 @@ type Start struct {
 	MemoryMiB int
 	DiskGiB   int
 	Network   string
-	// Boot are the VM's boot data; they pass to the VM and are not kept (D-2020-9).
-	Boot []byte
+	// BootB64u are the VM's boot data in the order's own encoding (b64u, checked by the contract's pattern and
+	// length). The launcher never decodes or reads them: they pass to the VM unchanged and are not kept (D-2020-9).
+	BootB64u string
+}
+
+// validAddress is an https address with a host and no user information or fragment.
+func validAddress(text string) bool {
+	if !addressPattern.MatchString(text) {
+		return false
+	}
+	parsed, err := url.Parse(text)
+	return err == nil && parsed.Scheme == "https" && parsed.Host != "" && parsed.User == nil &&
+		parsed.Fragment == "" && !strings.Contains(text, "#")
 }
 
 // Order is a checked order of one of the three kinds.
@@ -247,8 +263,14 @@ func parseStart(order *Order, params map[string]any) bool {
 		return false
 	}
 	image, ok := params["image"].(map[string]any)
-	if !ok || !exactKeys(image, imageKeys) {
+	if !ok || !(exactKeys(image, imageKeys) || exactKeys(image, addressKeys)) {
 		return false
+	}
+	if _, named := image["address"]; named {
+		address, isText := image["address"].(string)
+		if !isText || !validAddress(address) {
+			return false
+		}
 	}
 	start := &Start{Network: "platform"}
 	var okVM, okSHA, okSize, okCPUs, okMemory, okDisk, okBoot bool
@@ -264,15 +286,12 @@ func parseStart(order *Order, params map[string]any) bool {
 	if !okVM || !okSHA || !okSize || !okCPUs || !cpusAllowed[cpus] || !okMemory || !okDisk || !okBoot {
 		return false
 	}
+	// the pattern and the length bound 1 to BootMax bytes of any kind; nothing is decoded
 	if params["network"] != "platform" || len(bootText) < 2 || len(bootText) > 21846 {
 		return false
 	}
-	boot, err := base64.RawURLEncoding.Strict().DecodeString(bootText)
-	if err != nil || len(boot) < 1 || len(boot) > BootMax || !utf8.Valid(boot) {
-		// the boot data reach the VM as one file of its cloud-init data, written as text (lima.Template)
-		return false
-	}
-	start.CPUs, start.MemoryMiB, start.DiskGiB, start.Boot = int(cpus), int(memory), int(disk), boot
+	start.Image.Address, _ = image["address"].(string)
+	start.CPUs, start.MemoryMiB, start.DiskGiB, start.BootB64u = int(cpus), int(memory), int(disk), bootText
 	order.Start = start
 	return true
 }

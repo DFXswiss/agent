@@ -3,13 +3,19 @@
 Scope: the one program of the platform on the macOS of a runner device ([ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), rule E-96), built by package ML-04.
 Its code is `launcher/` (Go, no module beyond the standard library), its device files are `images/launcher/`.
 Package ML-04 builds and signs it and installs it nowhere; package ML-08 installs it beside the runner, reporting only.
-Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (staging and production).
+Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (its value per environment is in `src/agent_hub/features.json`).
 
 ## 1. What it does and what it never does
 
 - It carries out the hub's signed orders `start`, `stop` and `delete` and refuses every other order (`order_unknown`, `signature`, `schema`, `order_expired`).
 - It reports every 15 seconds and after every order (`POST /v1/device/launcher/report`), fetches the orders when the hub has some (`GET /v1/device/launcher/orders`) and posts each result (`POST /v1/device/launcher/orders/{id}/result`).
-- At a start it fetches the image by its SHA-256 from the hub (`GET /v1/device/launcher/images/{sha256}`, the route of package ML-05) when it does not hold it, and checks every image by its SHA-256 before use.
+- At a start it fetches the image from the address the signed start order names (`$defs/image` `address`, which pull request #2231 of package ML-05 adds and the hub fills from its image registry) when it does not hold the digest.
+- The fetch is https only, to the host of the signed address, with no redirect followed, within its deadline and bounded by `size_bytes`, signed with the device key like a request to the hub; the bytes lie at the central executor's archive channel, and that the executor accepts such signed requests is part 2 of ML-05.
+- The hub serves no image bytes and the launcher has no lookup route for an address: an order without an address for an image the launcher does not hold fails `image_fetch`.
+- One fetch per digest runs at a time, into a temporary file of its own that is synced and hashed again from the disk before it takes the image's name; every image is checked by its size and SHA-256 before use, also one the launcher holds already.
+- The boot data of a start reach the VM unchanged in the order's own encoding (b64u) as the root-owned file `/var/lib/agent/boot.b64u` of Lima's provisioning, which the guest decodes (ML-06); the launcher neither decodes nor reads nor keeps them.
+- This deviates from the sentence of ADR-2020 section 3 point 1 that an amendment must change to name the file and its encoding: "The boot data reach the VM unchanged (cloud-init user data); the launcher neither reads nor keeps them (decision D-2020-9)."
+- Reason: the pinned Lima writes the VM's cloud-init user data itself from its own template and takes no user data of its own, and its template is YAML, whose strings cannot carry arbitrary bytes unchanged.
 - It decides nothing: no retry, no queue, no clean-up by its own rule, and no stop of a VM because the hub is unreachable.
 - It opens no listening socket, keeps no database, starts only `limactl` (at most 4 at once and 60 a minute) and resolves no account.
 
@@ -19,6 +25,9 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (s
 - L2 and L3: `limits.Apply` lowers `RLIMIT_NPROC` (3 per VM of the class table plus 4 plus 16), `RLIMIT_NOFILE` (4096) and `RLIMIT_CORE` (0), soft and hard alike; the runtime has a memory limit of 48 MiB with an exit above 96 MiB and an exit above 48 threads.
 - L4: every `limactl` call runs in its own process group and is killed with it at its deadline; each order has at most 840 seconds, below the hub's grace of 900 seconds for a result.
 - L5: the state is Lima's instance directories (`<home>/lima/vm-*`) and the image files (`<home>/images/<sha256>`); a restart reads both again.
+- A start writes its order's ID before `limactl create` (`<home>/run/<vm>.order`) and moves it into the instance directory (`agent-order`) after it, so a re-delivered start after a restart at any point is finished instead of failing `exists`; a re-delivered stop finds the stopped VM, and the results of the newest orders are read back from the log (`order_ended`), so a re-delivered delete answers its result as well.
+- Each round sends the report first and then at most five results (the deadlines of its calls, 30 seconds each, stay below its limit of four minutes); a call that fails for the connection ends the round, and the rest waits for the next one.
+- The report counts the account's processes with `sysctl` `KERN_PROC_RUID`; the whole process table (`KERN_PROC_ALL`) is read only for an evidence snapshot.
 - L7: the main loop beats every second; the watchdog ends the process after 30 seconds without a beat, with one evidence snapshot first (D-2020-17).
 - L8: the VM is created from a template in Lima's plain mode: no mount, no port forward, no SSH key of the host, the network of the configuration (`user` or `vznat`, O-2020-2).
 - L9: one log of 8 MiB at `<home>/launcher.log`, overwritten in a ring; each record is one JSON line (`event` and its fields).
@@ -38,18 +47,23 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (s
 
 - The release key is the runner package's key of [own-device-release.md](own-device-release.md) section 1; it must be listed in the commit's `src/agent_runner/install/release_keys.py`.
 - The version is the commit time in UTC as `<year>.<month and day>.<hour and minute>` without leading zeros, for example `2026.1223.1130`.
-- Outputs: `agent-launcher`, `swiss.dfx.agent-launcher.plist`, `launcher-release.json` (version, commit, UID, GID, the SHA-256 and size of both files) and `launcher-release.json.sig`.
+- Outputs: `agent-launcher`, `swiss.dfx.agent-launcher.plist`, `hub-roots.pem`, `launcher-release.json` (version, commit, UID, GID, the SHA-256 and size of the three files) and `launcher-release.json.sig`.
 - Reproducibility: build twice without `--sign-identity` into two scratch directories and compare the two `launcher-release.json` with `cmp`; publish only when they are equal.
 - With a Developer ID the binary is signed with the hardened runtime and a time stamp before the manifest is written.
 
 ## 5. Installation (package ML-08) and the way back
 
-- Check first: the signature of `launcher-release.json` with a listed release key, then the SHA-256 of both files against it.
+- Check first: the signature of `launcher-release.json` with a listed release key, then the SHA-256 of the three files against it.
 - Install as root: `images/launcher/install.sh <release dir> https://<hub origin> <limactl path> <max VMs of the class table> user`.
-- It creates the one account `_agentlauncher` (UID and GID 470; it stops when either is taken), the program at `/opt/dfx-agent-launcher/bin/agent-launcher`, the home `/var/db/dfx-agent-launcher` (0700, the account's), the configuration and the LaunchDaemon `swiss.dfx.agent-launcher`.
+- It creates the one account `_agentlauncher` (UID and GID 470; it stops when either is taken), the program at `/opt/dfx-agent-launcher/bin/agent-launcher`, the home `/var/db/dfx-agent-launcher` (0700, the account's), the configuration, the pinned roots `hub-roots.pem` beside it as the configuration's `ca_file`, and the LaunchDaemon `swiss.dfx.agent-launcher`.
+- The pinned roots: with `ca_file` (required by the launcher's configuration) Go verifies the certificates of the hub and of the image addresses itself, so no system service (Security.framework, `trustd`) takes part in a request.
+- The binary still links `SecTrustEvaluateWithError` of Security.framework, because Go's `crypto/x509` keeps the system verifier for a configuration without roots; with `RootCAs` set it is never called.
+- `images/launcher/hub-roots.pem` holds ISRG Root X1 and ISRG Root X2, the roots the hub's chain ended in on 2026-12-23; it must also hold the root of the central executor's archive channel once that has another one.
+- Renewal: a pull request replaces the roots in `images/launcher/hub-roots.pem` before the hub's chain moves to a root not listed (or before a listed root expires, X1 in 2035); the next release signs the file with the binary, and the release's device step installs it with the binary and restarts the launcher.
 - The device's identity goes to `<home>/identity/device.json` and `<home>/identity/keys/device.key` in the runner's format, 0600, owned by UID 470; ML-08 decides whether it is the runner's identity.
 - Check: `launchctl print system/swiss.dfx.agent-launcher` shows the job running; the log shows `start` and then `reported` every 15 seconds.
-- Way back: `images/launcher/uninstall.sh` ends the job and removes the program, the configuration, the job and the account; running VMs keep running; `uninstall.sh --vms` also removes the home with the VMs and images.
+- Way back: `images/launcher/uninstall.sh` ends the job and removes the program, the job, the configuration and the pinned roots; running VMs keep running, and the account with its home stays, because the VMs, their host agents and the images belong to it.
+- `uninstall.sh --vms` also ends every process of UID 470 (the host agents, with their VMs), removes the home with the instance directories, the images and the log, and only then removes the account and its group; it refuses and keeps the account while a process or a file of UID 470 is left, so nothing is left to an orphaned UID.
 
 ## 6. Exit codes
 
@@ -60,6 +74,7 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (s
 
 - Run once per macOS release and Lima version, before a release that changes either, on a test device only.
 - From a root shell opened before (`sudo -i`): `images/launcher/stall-rehearsal.sh <running VM> 10`.
+- During the freeze the script names no account to any program: the launcher's process ID comes from `launchctl print`, and `launchctl`, `pgrep`, `pkill` and `limactl` run under a bound of 20 seconds.
 - The script freezes `opendirectoryd` for ten minutes and checks that the launcher keeps reporting, that the VM's host agent lives, that a `launchctl kickstart -k` and a `kill -9` are both followed by a running launcher within 30 seconds and that the last exit code is not 78; it resumes `opendirectoryd` at its end, also when interrupted.
 - During the freeze queue one stop or delete of a scratch VM on the hub: its result must be `failed` with the fault `deadline`.
 - It also measures whether the pinned `limactl` looks up its user (section 8).

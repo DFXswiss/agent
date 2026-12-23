@@ -4,7 +4,8 @@
 [--sign-identity ID] [--trust-build-key]`
 
 Done by the release operator like the runner package (`runbooks/own-device-release.md`, `agent_runner.install.build`),
-from the repository's environment, on a Mac when the binary is signed with a Developer ID; nothing is installed anywhere (package ML-08 installs it):
+from the repository's environment, on a Mac when the binary is signed with a Developer ID; nothing is installed
+anywhere (package ML-08 installs it):
 
 1. the commit's tree is exported (`git archive`) and its version is the commit time in UTC,
    `<year>.<month and day>.<hour and minute>` without leading zeros (`2026.1223.1130`, the report's pattern
@@ -13,11 +14,12 @@ from the repository's environment, on a Mac when the binary is signed with a Dev
    `-trimpath`, no VCS stamp and no build ID, so two builds of one commit give the same bytes;
 3. with `--sign-identity` the binary is signed with the hardened runtime and a time stamp;
 4. `launcher-release.json` (`launcher-release/v1`: version, commit, the numeric IDs of the launcher account and the
-   SHA-256 and size of the binary and of its LaunchDaemon plist) is written in canonical JSON and signed with the
+   SHA-256 and size of the binary, its LaunchDaemon plist and the pinned roots of the hub, `hub-roots.pem`) is written in canonical JSON and signed with the
    release key (`launcher-release.json.sig`), a key the commit's `release_keys.py` lists (`--trust-build-key`: the
    build's own key, test builds only).
 
-Outputs in `--out`: `agent-launcher`, `swiss.dfx.agent-launcher.plist`, `launcher-release.json` and its signature.
+Outputs in `--out`: `agent-launcher`, `swiss.dfx.agent-launcher.plist`, `hub-roots.pem`, `launcher-release.json` and its
+signature.
 """
 
 from __future__ import annotations
@@ -47,6 +49,9 @@ SCHEMA = "launcher-release/v1"
 MANIFEST = "launcher-release.json"
 BINARY = "agent-launcher"
 PLIST = "swiss.dfx.agent-launcher.plist"
+ROOTS = "hub-roots.pem"
+"""The pinned roots of the hub's certificate chain that install.sh installs as the launcher's ca_file."""
+COPIED = (PLIST, ROOTS)
 PARTS = ("launcher", "scripts/launcher", "images/launcher", "src/agent_runner/install/release_keys.py")
 """What the build reads of the commit."""
 IDS = re.compile(r"^\s*(UID|GID)\s*=\s*(\d+)\s*$", re.M)
@@ -193,7 +198,7 @@ def compile_binary(tools: Tools, options: Options, source: Path, tag: str) -> Pa
 def manifest(options: Options, tag: str, commit: str, ids: dict[str, int]) -> bytes:
     files = {
         name: {"sha256": release.sha256_file(options.out / name), "size": (options.out / name).stat().st_size}
-        for name in (BINARY, PLIST)
+        for name in (BINARY, *COPIED)
     }
     data = release.canonical({"schema": SCHEMA, "v": 1, "version": tag, "commit": commit, **ids, "files": files})
     (options.out / MANIFEST).write_bytes(data)
@@ -208,7 +213,8 @@ def build(options: Options, tools: Tools) -> dict[str, object]:
     ids = account(source)
     tag = version(seconds)
     compile_binary(tools, options, source, tag)
-    shutil.copyfile(source / "images/launcher" / PLIST, options.out / PLIST)
+    for name in COPIED:
+        shutil.copyfile(source / "images/launcher" / name, options.out / name)
     data = manifest(options, tag, commit, ids)
     tools.log.append(f"launcher build version={tag} signed={options.sign_identity is not None}")
     return {"ok": True, "version": tag, "commit": commit, "manifest_sha256": hashlib.sha256(data).hexdigest()}

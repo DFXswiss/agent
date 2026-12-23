@@ -5,6 +5,7 @@ package lima
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -145,16 +146,24 @@ func TestTheTailIsBounded(t *testing.T) {
 }
 
 func TestTheTemplateCarriesExactlyTheOrder(t *testing.T) {
+	// boot data of any bytes, not text: they pass in the order's b64u unchanged and decode to the same bytes
+	boot := []byte{0x00, 0xff, 0xfe, '\n', '"', '\\', 0x80, 0x01, 'x'}
+	encoded := base64.RawURLEncoding.EncodeToString(boot)
 	yaml, err := Template(Spec{VMID: "vm-0000abcd", ImagePath: "/x/images/" + strings.Repeat("a", 64),
 		ImageSHA256: strings.Repeat("a", 64), CPUs: 2, MemoryMiB: 4096, DiskGiB: 40, Network: "vznat",
-		Boot: []byte("#cloud-config\ncode: \"x\"\n")})
+		BootB64u: encoded})
 	if err != nil {
 		t.Fatal(err)
 	}
 	text := string(yaml)
+	line := text[strings.Index(text, "  content: \"")+len("  content: \""):]
+	carried := line[:strings.IndexByte(line, '"')]
+	if decoded, err := base64.RawURLEncoding.DecodeString(carried); err != nil || string(decoded) != string(boot) {
+		t.Fatalf("the boot data changed on their way: %q", carried)
+	}
 	for _, want := range []string{"plain: true\n", "cpus: 2\n", "memory: \"4096MiB\"\n", "disk: \"40GiB\"\n",
 		"mounts: []\n", "- vzNAT: true\n", "digest: \"sha256:" + strings.Repeat("a", 64) + "\"",
-		`content: "#cloud-config\ncode: \"x\"\n"`, "path: \"" + BootPath + "\"", "loadDotSSHPubKeys: false"} {
+		"path: \"" + BootPath + "\"", "loadDotSSHPubKeys: false"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in\n%s", want, text)
 		}
@@ -164,5 +173,10 @@ func TestTheTemplateCarriesExactlyTheOrder(t *testing.T) {
 	}
 	if _, err := Template(Spec{Network: "bridged"}); err == nil {
 		t.Fatal("an unknown network was written")
+	}
+	bad := Spec{VMID: "vm-0000abcd", ImagePath: "/x", ImageSHA256: strings.Repeat("a", 64), CPUs: 1, MemoryMiB: 1024,
+		DiskGiB: 1, Network: "user", BootB64u: "not b64u\"\n- mode: system"}
+	if _, err := Template(bad); err == nil {
+		t.Fatal("boot text outside b64u reached the template")
 	}
 }

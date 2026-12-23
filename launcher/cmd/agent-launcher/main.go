@@ -10,10 +10,8 @@ package main
 import (
 	"context"
 	"crypto/x509"
-	"io"
 	"os"
 	"syscall"
-	"time"
 
 	"github.com/DFXswiss/agent/launcher/internal/agent"
 	"github.com/DFXswiss/agent/launcher/internal/config"
@@ -99,13 +97,9 @@ func run(cfg config.Config) int {
 		Budget:     budget,
 		OnDeadline: func() { taker.Take("deadline") },
 	}
-	store := &images.Store{
-		Dir: cfg.Images(),
-		Download: func(ctx context.Context, sha string, out io.Writer, limit int64, timeout time.Duration) (int64, error) {
-			return client.Download(ctx, agent.ImagesTarget+sha, out, limit, timeout)
-		},
-	}
+	store := &images.Store{Dir: cfg.Images(), Fetch: client.Fetch}
 	store.Clean()
+	launcher.Note("restored", map[string]any{"results": launcher.Restore()})
 	launcher.DeviceID, launcher.HubKey, launcher.Hub = id.DeviceID, id.HubKey, client
 	launcher.Lima, launcher.Images, launcher.Evidence = runner, store, taker
 	launcher.Watchdog = watchdog.New(taker.Take)

@@ -115,8 +115,13 @@ func parseProcs(raw []byte) []Proc {
 	return table
 }
 
-// Processes is the process table (sysctl kern.proc.all, KERN_PROC_ALL).
+// ProcessesOf is the number of processes of one real user ID (sysctl KERN_PROC_RUID), the count of the report.
+func ProcessesOf(uid uint32) (int, error) { return processesOfRUID(uid) }
+
+// Processes is the process table (sysctl kern.proc.all, KERN_PROC_ALL), read only for an evidence snapshot
+// (D-2020-17); TableReads counts the reads.
 func Processes() ([]Proc, error) {
+	TableReads.Add(1)
 	raw, err := sysctlBytes("kern.proc.all", kinfoSize)
 	if err != nil {
 		return nil, err

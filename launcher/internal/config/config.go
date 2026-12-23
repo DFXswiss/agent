@@ -55,9 +55,9 @@ type Config struct {
 	MaxVMs int `json:"max_vms"`
 	// Network is one of Networks, loaded once at the installation (L8).
 	Network string `json:"network"`
-	// CAFile is an optional PEM file of the roots the launcher trusts for the hub; with it the TLS check needs no
-	// system service (section 4, L4).
-	CAFile string `json:"ca_file,omitempty"`
+	// CAFile is the PEM file of the pinned roots the launcher trusts for the hub and the image addresses
+	// (images/launcher/hub-roots.pem, installed by install.sh); with it the TLS check needs no system service (L4).
+	CAFile string `json:"ca_file"`
 }
 
 // LimaHome is LIMA_HOME: Lima's instance directories are the state of the VMs (L5).
@@ -138,7 +138,9 @@ func Parse(data []byte) (Config, error) {
 			return Config{}, fmt.Errorf("config: %s must be a clean absolute path", name)
 		}
 	}
-	if config.CAFile != "" && (!filepath.IsAbs(config.CAFile) || filepath.Clean(config.CAFile) != config.CAFile) {
+	// the pinned roots of the hub's chain: with them Go verifies the hub's certificate itself, no system service
+	// (Security.framework, trustd) takes part in a request (L4)
+	if !filepath.IsAbs(config.CAFile) || filepath.Clean(config.CAFile) != config.CAFile {
 		return Config{}, errors.New("config: ca_file must be a clean absolute path")
 	}
 	if config.MaxVMs < 1 || config.MaxVMs > MaxVMs {

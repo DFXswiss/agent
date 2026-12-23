@@ -30,7 +30,10 @@ import (
 	"github.com/DFXswiss/agent/launcher/internal/state"
 )
 
-const device = "0193002d-0000-7000-8000-000000000001"
+const (
+	device       = "0193002d-0000-7000-8000-000000000001"
+	imageAddress = "https://executor.example/archive/v1/images/the-image"
+)
 
 // limactlDouble keeps instance directories like Lima: create copies the template, start writes the pid of a living
 // stand-in of the host agent, stop ends it, delete removes the directory. Every call is appended to calls.
@@ -109,7 +112,10 @@ func newWorld(t *testing.T) *world {
 	store := &images.Store{
 		Dir:  cfg.Images(),
 		Free: func(string) (uint64, error) { return 1 << 40, nil },
-		Download: func(_ context.Context, sha string, out io.Writer, limit int64, _ time.Duration) (int64, error) {
+		Fetch: func(_ context.Context, address string, out io.Writer, limit int64, _ time.Duration) (int64, error) {
+			if address != imageAddress {
+				return 0, errors.New("no such address")
+			}
 			n, err := out.Write(w.image)
 			return int64(n), err
 		},
@@ -160,7 +166,8 @@ func (w *world) order(t *testing.T, kind string, params map[string]any) string {
 
 func (w *world) start(t *testing.T, vm string) string {
 	return w.order(t, "start", map[string]any{
-		"vm_id": vm, "image": map[string]any{"sha256": w.digest(), "size_bytes": len(w.image)}, "cpus": 2,
+		"vm_id": vm, "image": map[string]any{"sha256": w.digest(), "size_bytes": len(w.image), "address": imageAddress},
+		"cpus":       2,
 		"memory_mib": 4096, "disk_gib": 40, "network": "platform", "boot": "I2Nsb3VkLWNvbmZpZwo",
 	})
 }
@@ -225,7 +232,7 @@ func TestStartStopAndDeleteAVMAndTheReportShowsIt(t *testing.T) {
 		t.Fatal("the template with the boot data stayed in the launcher's files")
 	}
 	yaml, _ := os.ReadFile(filepath.Join(w.agent.Config.LimaHome(), "vm-0000abcd", "lima.yaml"))
-	if !strings.Contains(string(yaml), `content: "#cloud-config\n"`) || !strings.Contains(string(yaml), "cpus: 2") {
+	if !strings.Contains(string(yaml), `content: "I2Nsb3VkLWNvbmZpZwo"`) || !strings.Contains(string(yaml), "cpus: 2") {
 		t.Fatalf("the instance was not created from the order:\n%s", yaml)
 	}
 	stop := w.order(t, "stop", map[string]any{"vm_id": "vm-0000abcd"})
@@ -304,12 +311,20 @@ func TestTheFaultsOfTheContract(t *testing.T) {
 	}
 	w.image = []byte("other bytes")
 	digest := w.order(t, "start", map[string]any{
-		"vm_id": "vm-0000abce", "image": map[string]any{"sha256": strings.Repeat("1", 64), "size_bytes": 11}, "cpus": 1,
-		"memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA",
+		"vm_id": "vm-0000abce", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA",
+		"image": map[string]any{"sha256": strings.Repeat("1", 64), "size_bytes": 11, "address": imageAddress},
+	})
+	// an image the launcher does not hold and whose order names no address cannot be fetched (#2231 fills it in)
+	noAddress := w.order(t, "start", map[string]any{
+		"vm_id": "vm-0000abcf", "cpus": 1, "memory_mib": 1024, "disk_gib": 10, "network": "platform", "boot": "eA",
+		"image": map[string]any{"sha256": strings.Repeat("2", 64), "size_bytes": 11},
 	})
 	w.settle(t)
 	if faultOf(w.result(t, digest)) != "image_digest" {
 		t.Fatalf("a wrong image gave %+v", w.result(t, digest))
+	}
+	if faultOf(w.result(t, noAddress)) != "image_fetch" {
+		t.Fatalf("a start without an address gave %+v", w.result(t, noAddress))
 	}
 	unsigned, _ := json.Marshal(map[string]any{"schema": orders.SchemaOrder, "id": "0193002d-0000-7000-8000-000000000999"})
 	w.hub.orders = append(w.hub.orders, unsigned)

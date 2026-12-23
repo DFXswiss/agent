@@ -10,7 +10,7 @@ from __future__ import annotations
 import plistlib
 import re
 
-from tests.platform.launcher.source import LAUNCHER, PLIST, built_binary, go_files, imported_symbols
+from tests.platform.launcher.source import IMAGES, LAUNCHER, PLIST, built_binary, go_files, imported_symbols
 
 DIRECTORY_FUNCTIONS = (
     "getpwnam",
@@ -66,6 +66,19 @@ def test_the_built_binary_imports_no_directory_function() -> None:
     # the system calls the ADR names are there, by the runtime's own path or the launcher's trampolines
     for name in ("setgroups", "setgid", "setuid", "sysctl", "host_statistics", "host_statistics64", "proc_pid_rusage"):
         assert name in symbols, name
+
+
+def test_the_stall_rehearsal_names_no_account_and_bounds_every_service_call() -> None:
+    """L10: while opendirectoryd is frozen the rehearsal itself must not hang on a lookup."""
+    text = (IMAGES / "stall-rehearsal.sh").read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
+    for word in ("pgrep -U", "pgrep -u", "pkill -U", "pkill -u", "ps -u", "ps -U", "sudo ", "id -un", "whoami", "dscl"):
+        assert word not in code, word
+    for program in ("launchctl", "pkill", "pgrep"):
+        for line in code.splitlines():
+            if re.search(rf"(^|[\s;(|]){program}\s", line):
+                assert "bounded 20 " + program in line, line
+    assert re.search(r'"\$limactl" --version', code) and "bounded 20 env -i" in code
 
 
 def test_the_plist_names_no_account() -> None:

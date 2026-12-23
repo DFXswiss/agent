@@ -14,10 +14,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/DFXswiss/agent/launcher/internal/config"
+	"github.com/DFXswiss/agent/launcher/internal/hub"
 	"github.com/DFXswiss/agent/launcher/internal/images"
 	"github.com/DFXswiss/agent/launcher/internal/lima"
 	"github.com/DFXswiss/agent/launcher/internal/limits"
@@ -49,12 +52,21 @@ const (
 	Remembered = 256
 	// ResultSchema is the version of a result.
 	ResultSchema = "launcher-result/v1"
-	// The routes of ML-03 and the image route of ML-05.
+	// The routes of ML-03; the hub serves no image (the image's address is in the signed start order, #2231).
 	ReportTarget = "/v1/device/launcher/report"
 	OrdersTarget = "/v1/device/launcher/orders"
-	ImagesTarget = "/v1/device/launcher/images/"
 	// ExitLimits is the exit above a bound of L3.
 	ExitLimits = 74
+	// CallDeadline is the deadline of one call to the hub (hub.RequestTimeout).
+	CallDeadline = hub.RequestTimeout
+	// MaxResultsPerRound bounds the results one round posts, so the deadlines of its calls - the report, the fetch
+	// of the orders and the results - sum to less than RoundLimit with one call to spare: a hub that stalls every call
+	// never makes a round outlive it, and the watchdog never ends the launcher for it. The rest waits for the next
+	// round.
+	MaxResultsPerRound = int(RoundLimit/CallDeadline) - 3
+	// orderMarker is the suffix of the file in the run directory that names the start order of a VM before its create
+	// (the instance directory exists only once limactl create made it).
+	orderMarker = ".order"
 )
 
 // Caller is the signed connection to the hub (hub.Client).
@@ -117,6 +129,66 @@ func (a *Agent) Init() {
 	a.kick = make(chan struct{}, 1)
 	a.running, a.busy = map[string]string{}, map[string]bool{}
 	a.outbox, a.recorded = map[string]Result{}, map[string]Result{}
+}
+
+// Restore reads the results of the newest orders back from the log (L9, the only state of the launcher's own besides
+// its key and configuration, L5): after a restart a re-delivered order answers its recorded result - also a delete,
+// whose instance directory is gone - instead of being carried out again. Starts and stops find what they did in the
+// instance directories as well (Execute).
+func (a *Agent) Restore() int {
+	if a.Log == nil {
+		return 0
+	}
+	records, _ := a.Log.Records()
+	restored := 0
+	for _, line := range records {
+		if !strings.Contains(string(line), `"event":"order_ended"`) {
+			continue
+		}
+		var record struct {
+			Event   string `json:"event"`
+			OrderID string `json:"order_id"`
+			Outcome string `json:"outcome"`
+			Fault   string `json:"fault"`
+		}
+		if json.Unmarshal(line, &record) != nil || record.Event != "order_ended" || orders.ID(
+			[]byte(`{"id":"`+record.OrderID+`"}`)) == "" {
+			continue
+		}
+		result := done()
+		if record.Outcome != "done" {
+			result = failed(orders.Fault(record.Fault), nil)
+			if !knownFault(result.Fault) {
+				continue
+			}
+		}
+		a.remember(record.OrderID, result)
+		restored++
+	}
+	return restored
+}
+
+func knownFault(fault *orders.Fault) bool {
+	for _, known := range orders.Faults {
+		if fault != nil && *fault == known {
+			return true
+		}
+	}
+	return false
+}
+
+// remember keeps a result for a repeated order, the newest Remembered of them.
+func (a *Agent) remember(id string, result Result) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, known := a.recorded[id]; !known {
+		a.order = append(a.order, id)
+		if len(a.order) > Remembered {
+			delete(a.recorded, a.order[0])
+			a.order = a.order[1:]
+		}
+	}
+	a.recorded[id] = result
 }
 
 // Note writes one record into the log.
@@ -200,9 +272,10 @@ func (a *Agent) startRound(ctx context.Context) bool {
 	return true
 }
 
-// Round posts the waiting results, sends the report and, when the hub has orders, fetches and begins them.
+// Round sends the report first, then at most MaxResultsPerRound waiting results and, when the hub has orders, fetches
+// and begins them; a call that fails for the connection ends the round (the next one tries again), so a stalling hub
+// costs one call's deadline per round and never more than RoundLimit.
 func (a *Agent) Round(ctx context.Context) {
-	a.postResults(ctx)
 	var answer struct {
 		OpenOrders int `json:"open_orders"`
 	}
@@ -211,6 +284,9 @@ func (a *Agent) Round(ctx context.Context) {
 		return
 	}
 	a.Note("reported", map[string]any{"open_orders": answer.OpenOrders})
+	if !a.postResults(ctx) {
+		return
+	}
 	if answer.OpenOrders > 0 {
 		a.fetch(ctx)
 	}
@@ -234,33 +310,42 @@ func (a *Agent) Report() report.Report {
 	return report.Build(a.Version, a.started, a.Now(), instances, held, capacity, health, running, evidence)
 }
 
-func (a *Agent) postResults(ctx context.Context) {
+// postResults posts at most MaxResultsPerRound waiting results, oldest order ID first; false when a call failed for
+// the connection (the round ends, the results wait).
+func (a *Agent) postResults(ctx context.Context) bool {
 	a.mu.Lock()
-	waiting := make(map[string]Result, len(a.outbox))
-	for id, result := range a.outbox {
-		waiting[id] = result
+	ids := make([]string, 0, len(a.outbox))
+	for id := range a.outbox {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	if len(ids) > MaxResultsPerRound {
+		ids = ids[:MaxResultsPerRound]
+	}
+	waiting := make(map[string]Result, len(ids))
+	for _, id := range ids {
+		waiting[id] = a.outbox[id]
 	}
 	a.mu.Unlock()
-	for id, result := range waiting {
+	for _, id := range ids {
 		var answer struct {
 			State string `json:"state"`
 		}
-		err := a.Hub.Call(ctx, "POST", OrdersTarget+"/"+id+"/result", result, &answer)
-		var refusal interface{ Error() string }
+		err := a.Hub.Call(ctx, "POST", OrdersTarget+"/"+id+"/result", waiting[id], &answer)
 		if err != nil && !isRefusal(err) {
 			a.Note("result_unsent", map[string]any{"order_id": id, "error": err.Error()})
-			continue
+			return false
 		}
-		refusal = err
 		a.mu.Lock()
 		delete(a.outbox, id)
 		a.mu.Unlock()
 		fields := map[string]any{"order_id": id, "state": answer.State}
-		if refusal != nil {
-			fields["refused"] = refusal.Error()
+		if err != nil {
+			fields["refused"] = err.Error()
 		}
 		a.Note("result_sent", fields)
 	}
+	return true
 }
 
 // refused is implemented by hub.Refusal: a signed refusal of the hub, which a repeat would not change.
@@ -292,15 +377,8 @@ func (a *Agent) fetch(ctx context.Context) {
 
 // record keeps the result of an order and queues it for the hub.
 func (a *Agent) record(id string, result Result) {
+	a.remember(id, result)
 	a.mu.Lock()
-	if _, known := a.recorded[id]; !known {
-		a.order = append(a.order, id)
-		if len(a.order) > Remembered {
-			delete(a.recorded, a.order[0])
-			a.order = a.order[1:]
-		}
-	}
-	a.recorded[id] = result
 	a.outbox[id] = result
 	a.mu.Unlock()
 	fields := map[string]any{"order_id": id, "outcome": result.Outcome}
@@ -392,21 +470,49 @@ func limaResult(text string, err error) Result {
 
 func (a *Agent) instanceDir(vm string) string { return filepath.Join(a.Config.LimaHome(), vm) }
 
+// marker is the file in the run directory that names the start order of a VM from before its create until the
+// instance directory holds the order's ID (state.OrderFile).
+func (a *Agent) marker(vm string) string { return filepath.Join(a.Config.Run(), vm+orderMarker) }
+
+// startOrder is the ID of the start order that made the instance of vm: its file in the instance directory, else the
+// marker written before the create (a restart between the create and the move of the marker).
+func (a *Agent) startOrder(dir, vm string) string {
+	if id := state.ReadInstance(dir, vm).Order; id != "" {
+		return id
+	}
+	raw, err := os.ReadFile(a.marker(vm))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+// adopt moves the marker of vm into its instance directory.
+func (a *Agent) adopt(dir, vm, id string) error {
+	if err := os.WriteFile(filepath.Join(dir, state.OrderFile), []byte(id+"\n"), 0o600); err != nil {
+		return err
+	}
+	_ = os.Remove(a.marker(vm))
+	return nil
+}
+
 func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 	spec := order.Start
 	dir := a.instanceDir(spec.VMID)
 	if _, err := os.Lstat(dir); err == nil {
-		instance := state.ReadInstance(dir, spec.VMID)
-		if instance.Order != order.ID {
+		if a.startOrder(dir, spec.VMID) != order.ID {
 			return failed(orders.Exists, nil)
 		}
 		// the same start order after a restart: what is missing of it
-		if instance.State == state.Running {
+		if err := a.adopt(dir, spec.VMID, order.ID); err != nil {
+			return failed(orders.Disk, nil)
+		}
+		if state.ReadInstance(dir, spec.VMID).State == state.Running {
 			return done()
 		}
 		return limaResult(a.Lima.Run(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID))
 	}
-	path, err := a.Images.Ensure(ctx, spec.Image.SHA256, spec.Image.Size, step(ctx, FetchDeadline))
+	path, err := a.Images.Ensure(ctx, spec.Image.SHA256, spec.Image.Size, spec.Image.Address, step(ctx, FetchDeadline))
 	switch {
 	case errors.Is(err, images.ErrDisk):
 		return failed(orders.Disk, nil)
@@ -419,10 +525,14 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 	}
 	yaml, err := lima.Template(lima.Spec{
 		VMID: spec.VMID, ImagePath: path, ImageSHA256: spec.Image.SHA256, CPUs: spec.CPUs,
-		MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB, Network: a.Config.Network, Boot: spec.Boot,
+		MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB, Network: a.Config.Network, BootB64u: spec.BootB64u,
 	})
 	if err != nil {
 		return failed(orders.Schema, nil)
+	}
+	// the order's ID before the create: a restart while limactl creates finds it and finishes the same order
+	if err := os.WriteFile(a.marker(spec.VMID), []byte(order.ID+"\n"), 0o600); err != nil {
+		return failed(orders.Disk, nil)
 	}
 	template := filepath.Join(a.Config.Run(), spec.VMID+".yaml")
 	if err := os.WriteFile(template, yaml, 0o600); err != nil {
@@ -431,9 +541,12 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 	text, err := a.Lima.Run(ctx, step(ctx, CreateDeadline), "--tty=false", "create", "--name="+spec.VMID, template)
 	_ = os.Remove(template)
 	if err != nil {
+		if _, missing := os.Lstat(dir); missing != nil {
+			_ = os.Remove(a.marker(spec.VMID))
+		}
 		return limaResult(text, err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, state.OrderFile), []byte(order.ID+"\n"), 0o600); err != nil {
+	if err := a.adopt(dir, spec.VMID, order.ID); err != nil {
 		return failed(orders.Disk, nil)
 	}
 	return limaResult(a.Lima.Run(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID))
@@ -454,7 +567,11 @@ func (a *Agent) deleteVM(ctx context.Context, vm string) Result {
 	if _, err := os.Lstat(a.instanceDir(vm)); err != nil {
 		return failed(orders.NotFound, nil)
 	}
-	return limaResult(a.Lima.Run(ctx, step(ctx, DeleteDeadline), "--tty=false", "delete", "--force", vm))
+	result := limaResult(a.Lima.Run(ctx, step(ctx, DeleteDeadline), "--tty=false", "delete", "--force", vm))
+	if _, err := os.Lstat(a.instanceDir(vm)); err != nil {
+		_ = os.Remove(a.marker(vm))
+	}
+	return result
 }
 
 func (a *Agent) deleteImage(sha string) Result {

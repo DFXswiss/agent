@@ -88,7 +88,8 @@ func TestTheHubsSignedOrdersAreAccepted(t *testing.T) {
 	}
 	if start.Kind != "start" || start.Start.VMID != "vm-0000abcd" || start.Start.CPUs != 2 || start.Start.MemoryMiB != 4096 ||
 		start.Start.DiskGiB != 40 || start.Start.Image.Size != 1048576 || start.Start.Image.SHA256 != strings.Repeat("ab", 32) ||
-		!strings.HasPrefix(string(start.Start.Boot), "#cloud-config\n") || start.ID != ID(f.raw["start"]) {
+		!strings.HasPrefix(decode(t, start.Start.BootB64u), "#cloud-config\n") || start.ID != ID(f.raw["start"]) ||
+		start.Start.Image.Address != "" {
 		t.Fatalf("start read as %+v", start.Start)
 	}
 	stop, fault := Parse(f.raw["stop"], f.file.DeviceID, f.key, f.now)
@@ -102,6 +103,38 @@ func TestTheHubsSignedOrdersAreAccepted(t *testing.T) {
 	image, fault := Parse(f.raw["delete_image"], f.file.DeviceID, f.key, f.now)
 	if fault != "" || image.ImageSHA256 != strings.Repeat("ab", 32) || image.Target() != "image:"+image.ImageSHA256 {
 		t.Fatalf("delete image %v %s", image, fault)
+	}
+}
+
+func decode(t *testing.T, text string) string {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// The start of #2231's contract names the image's address (covered by the signature); the vector is signed by the
+// hub's own code (tests/platform/launcher/test_order_vectors.py).
+func TestAStartWithTheImagesAddressIsAccepted(t *testing.T) {
+	f := load(t)
+	start, fault := Parse(f.raw["start_with_address"], f.file.DeviceID, f.key, f.now)
+	if fault != "" || start.Start.Image.Address != "https://executor.example/archive/v1/images/"+strings.Repeat("ab", 32) {
+		t.Fatalf("%v %s", start, fault)
+	}
+}
+
+// Boot data of any bytes pass: the launcher checks only the pattern and the length of their b64u and decodes nothing.
+func TestBootDataOfAnyBytesAreAcceptedUnchanged(t *testing.T) {
+	f := load(t)
+	for _, boot := range [][]byte{{0xff}, {0x00, 0x01, 0x02}, []byte("\x80\xfe text"), make([]byte, BootMax)} {
+		encoded := base64.RawURLEncoding.EncodeToString(boot)
+		raw := f.resign(t, "start", func(o map[string]any) { o["params"].(map[string]any)["boot"] = encoded })
+		start, fault := Parse(raw, f.file.DeviceID, f.key, f.now)
+		if fault != "" || start.Start.BootB64u != encoded || decode(t, start.Start.BootB64u) != string(boot) {
+			t.Fatalf("boot of %d bytes: %s", len(boot), fault)
+		}
 	}
 }
 
@@ -157,8 +190,12 @@ func TestAnOrderOutsideTheSchemaIsRefusedSchemaEvenWhenSigned(t *testing.T) {
 		"disk zero":      {"start", params(func(p map[string]any) { p["disk_gib"] = json.Number("0") })},
 		"network":        {"start", params(func(p map[string]any) { p["network"] = "host" })},
 		"no boot":        {"start", params(func(p map[string]any) { delete(p, "boot") })},
-		"binary boot":    {"start", params(func(p map[string]any) { p["boot"] = "_w" })},
+		"boot not b64u":  {"start", params(func(p map[string]any) { p["boot"] = "a b" })},
+		"boot too long":  {"start", params(func(p map[string]any) { p["boot"] = strings.Repeat("A", 21848) })},
 		"image extra":    {"start", params(func(p map[string]any) { p["image"].(map[string]any)["url"] = "https://x" })},
+		"address http":   {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = "http://x/i" })},
+		"address user":   {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = "https://u@x/i" })},
+		"address number": {"start", params(func(p map[string]any) { p["image"].(map[string]any)["address"] = json.Number("1") })},
 		"both targets":   {"delete_vm", params(func(p map[string]any) { p["image_sha256"] = strings.Repeat("ab", 32) })},
 		"other device":   {"stop", func(o map[string]any) { o["device_id"] = "0193002d-0000-7000-8000-000000000999" }},
 		"bad time":       {"stop", func(o map[string]any) { o["created_at"] = "2026-12-23T12:00:00Z" }},

@@ -13,6 +13,9 @@ import (
 	"github.com/DFXswiss/agent/launcher/internal/watchdog"
 )
 
+// maxCount is the bound of a count of the report (contracts/launcher/objects.json `$defs/count`).
+const maxCount = 1_000_000
+
 // Meter measures; it keeps the previous CPU reading for the busy share since the last report.
 type Meter struct {
 	LimaHome string
@@ -78,18 +81,19 @@ func (m *Meter) Measure() (report.Capacity, report.Health) {
 	}
 	health.Threads = min(limits.Measure().Threads, 1_000_000)
 	health.OpenFiles, _ = host.OpenFiles()
-	if table, err := host.Processes(); err == nil {
-		health.Processes = host.Count(table, m.UID)
+	// the launcher account's processes by KERN_PROC_RUID, never the whole table (that is the snapshot's alone)
+	if count, err := host.ProcessesOf(m.UID); err == nil {
+		health.Processes = min(count, maxCount)
 	}
 	if m.Budget != nil {
 		running, minute, refusals := m.Budget.Counts()
-		health.SpawnsRunning, health.SpawnsLastMinute, health.SpawnRefusals = running, minute, refusals
+		health.SpawnsRunning, health.SpawnsLastMinute, health.SpawnRefusals = running, minute, min(refusals, maxCount)
 	}
 	if m.Lima != nil {
-		health.Deadlines = m.Lima.Deadlines()
+		health.Deadlines = min(m.Lima.Deadlines(), maxCount)
 	}
 	if m.Evidence != nil {
-		health.WatchdogSnapshots = m.Evidence.Taken()
+		health.WatchdogSnapshots = min(m.Evidence.Taken(), maxCount)
 	}
 	return capacity, health
 }

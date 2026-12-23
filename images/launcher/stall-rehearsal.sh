@@ -10,8 +10,11 @@
 # fails by its deadline.
 #
 # What it stops: opendirectoryd is frozen with SIGSTOP (it answers no lookup, as in the stall of 2026-12-22) and
-# resumed with SIGCONT at the end, also when the script is interrupted. Every command the script runs itself that could
-# look up an account is bounded by `bounded`, so the script cannot hang either.
+# resumed with SIGCONT at the end, also when the script is interrupted. During the freeze the script names no account
+# and no user by name or number to any program (no `pgrep -U`, `ps -u`, `id <name>`, `sudo`): the launcher's process ID
+# comes from `launchctl print`, and every program that asks a system service (`launchctl`, `pgrep`, `pkill`, limactl)
+# runs under `bounded`, so the script cannot hang either. The rest are shell built-ins and file reads (`kill`, `sleep`,
+# `grep`, `sed`, `cat`, `date`), which ask no directory service.
 set -u
 
 vm=${1:?usage: stall-rehearsal.sh <running VM> [minutes]}
@@ -33,7 +36,8 @@ bounded() {
 	shift
 	"$@" &
 	pid=$!
-	( sleep "$limit"; kill -9 "$pid" 2>/dev/null ) &
+	# the watcher writes nowhere, so a command substitution around `bounded` ends with the command, not the watcher
+	( sleep "$limit"; kill -9 "$pid" ) > /dev/null 2>&1 &
 	watcher=$!
 	wait "$pid"
 	status=$?
@@ -43,11 +47,13 @@ bounded() {
 }
 
 reports() { grep -c '"event":"reported"' "$log" 2>/dev/null || echo 0; }
-launcher_pid() { pgrep -U 470 -x agent-launcher | head -n 1; }
+# the launcher's process ID from launchd (`pid = <n>` of `launchctl print`), never by its account: `pgrep -U` resolves
+# the user and hangs while opendirectoryd is frozen
+launcher_pid() { bounded 20 launchctl print "$label" | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1; }
 host_agent_alive() { kill -0 "$(cat "$home/lima/$vm/ha.pid" 2>/dev/null || echo 0)" 2>/dev/null; }
 
 resume() {
-	pkill -CONT -x opendirectoryd
+	bounded 20 pkill -CONT -x opendirectoryd
 	say "opendirectoryd resumed"
 }
 trap resume EXIT INT TERM
@@ -56,7 +62,7 @@ host_agent_alive || { echo "stall-rehearsal: $vm runs no host agent" >&2; exit 2
 [ -n "$(launcher_pid)" ] || { echo "stall-rehearsal: the launcher does not run" >&2; exit 2; }
 
 say "freezing opendirectoryd for $minutes minutes"
-pkill -STOP -x opendirectoryd || { echo "stall-rehearsal: opendirectoryd not found" >&2; exit 2; }
+bounded 20 pkill -STOP -x opendirectoryd || { echo "stall-rehearsal: opendirectoryd not found" >&2; exit 2; }
 
 # the measurement of ADR-2020 section 6, last paragraph: does the pinned limactl look up its user?
 if bounded 20 env -i HOME="$home" LIMA_HOME=/tmp/stall-rehearsal-lima "$limactl" --version > /dev/null 2>&1; then
@@ -75,12 +81,13 @@ while [ "$(date +%s)" -lt "$end" ]; do
 	[ "$after" -gt "$before" ] || fail "no report within 30 s"
 	host_agent_alive || fail "the host agent of $vm ended"
 	if [ "$restarted" = 0 ]; then
-		say "restart: launchctl kickstart -k"
+		say "restart by launchd (kickstart -k)"
 		bounded 20 launchctl kickstart -k "$label" || fail "kickstart did not return within 20 s"
 		restarted=1
 	elif [ "$killed" = 0 ]; then
 		say "kill -9 of the launcher: KeepAlive starts it again"
-		kill -9 "$(launcher_pid)"
+		pid=$(launcher_pid)
+		[ -n "$pid" ] && kill -9 "$pid"
 		killed=1
 	fi
 	sleep 30

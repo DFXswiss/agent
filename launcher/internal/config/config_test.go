@@ -10,7 +10,8 @@ import (
 )
 
 const good = `{"schema":"launcher-config/v1","hub_url":"https://hub.example","home":"/var/agent-launcher",` +
-	`"limactl":"/opt/agent-launcher/lima/bin/limactl","max_vms":16,"network":"user"}`
+	`"limactl":"/opt/agent-launcher/lima/bin/limactl","max_vms":16,"network":"user",` +
+	`"ca_file":"/Library/Application Support/DFXAgentLauncher/hub-roots.pem"}`
 
 func TestTheConfigurationIsClosed(t *testing.T) {
 	config, err := Parse([]byte(good))
@@ -25,6 +26,9 @@ func TestTheConfigurationIsClosed(t *testing.T) {
 		strings.Replace(good, `https://hub.example`, `https://hub.example/path`, 1),
 		strings.Replace(good, `}`, `,"user_name":"agent"}`, 1),
 		strings.Replace(good, `launcher-config/v1`, `launcher-config/v2`, 1),
+		// without the pinned roots the TLS check would ask a system service
+		strings.Replace(good, `,"ca_file":"/Library/Application Support/DFXAgentLauncher/hub-roots.pem"`, ``, 1),
+		strings.Replace(good, `"ca_file":"/Library`, `"ca_file":"Library`, 1),
 	} {
 		if _, err := Parse([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)

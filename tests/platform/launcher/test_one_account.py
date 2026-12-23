@@ -37,5 +37,9 @@ def test_no_sudo_rule_no_wrapper_and_no_slot_account() -> None:
 
 def test_the_uninstallation_removes_the_one_account() -> None:
     text = (IMAGES / "uninstall.sh").read_text(encoding="utf-8")
-    assert "dscl . -delete /Users/_agentlauncher" in text
-    assert "dscl . -delete /Groups/_agentlauncher" in text
+    assert re.search(r"^name=_agentlauncher$", text, re.M)
+    assert 'dscl . -delete "/Users/$name"' in text and 'dscl . -delete "/Groups/$name"' in text
+    # the account goes only with --vms, after its processes and files: nothing is left to an orphaned UID
+    vms = text.index('if [ "${1:-}" != --vms ]')
+    assert text.index('dscl . -delete "/Users/$name"') > text.index('rm -rf "$home"') > vms
+    assert 'find / -xdev -user "$uid"' in text and 'pgrep -U "$uid"' in text

@@ -30,5 +30,7 @@ def test_the_files_the_launcher_writes_are_the_closed_list() -> None:
     assert writers == {"internal/agent/agent.go", "internal/images/images.go", "internal/logs/ring.go"}
     agent = go_files()["internal/agent/agent.go"]
     written = re.findall(r"os\.WriteFile\(([^,]+),", agent)
-    assert sorted(written) == ["filepath.Join(dir, state.OrderFile)", "template"]
+    # the order's ID beside the instance (before the create in the run directory, after it in the instance directory)
+    # and the template of one create
+    assert sorted(written) == ["a.marker(spec.VMID)", "filepath.Join(dir, state.OrderFile)", "template"]
     assert "_ = os.Remove(template)" in agent
