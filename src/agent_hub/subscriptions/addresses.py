@@ -96,8 +96,7 @@ LOCK_ORGS = "SELECT id FROM hub.org WHERE id = ANY(%(orgs)s::uuid[]) ORDER BY id
 who leaves, an admin who loses the right, a new epoch of its scope key - holds the row `FOR UPDATE`
 (`agent_hub.orgs.logs.org_row`), so it waits for the write or the write waits for it and then sees it."""
 RECORD = (
-    "SELECT owner_id, owner_kind, version, sig FROM hub.credential"
-    " WHERE id = %(id)s AND kind = ANY(%(kinds)s::text[])"
+    "SELECT owner_id, owner_kind, version, sig FROM hub.credential WHERE id = %(id)s AND kind = ANY(%(kinds)s::text[])"
 )
 """The owner, the stored version and its signature of the record a write names (a probe of the primary key)."""
 LOCK_RECORD = RECORD + " FOR SHARE"

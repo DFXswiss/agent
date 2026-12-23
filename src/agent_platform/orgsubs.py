@@ -142,7 +142,7 @@ def _own_program_record(account: Account) -> tuple[str, int, str, dict[str, Any]
         if error.fields.get("hub_error") == "not_found":
             return None
         raise
-    record = answer.get("record")
+    record: Any = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (account.user_id, PROGRAM_KIND):
         raise subscriptions.Unverifiable("header_invalid")

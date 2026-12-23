@@ -218,7 +218,12 @@ def test_the_own_program_login_is_opened_and_its_body_cleared(monkeypatch: pytes
     assert subaddresses._own_program_opened(Account()) == (PROGRAM, (2, SIG, "gpt@example.com"))
     assert body == {}
     # Review 2 of #2355, finding 3: a body that does not pass its contract is never taken for one without an address
-    for malformed in ({}, {"token": 5}, {"token": jwt({"email": "gpt@example.com"}), "kind": "oauth"}):
+    malformed_bodies: list[dict[str, Any]] = [
+        {},
+        {"token": 5},
+        {"token": jwt({"email": "gpt@example.com"}), "kind": "oauth"},
+    ]
+    for malformed in malformed_bodies:
         body.update(malformed)
         assert subaddresses._own_program_opened(Account()) == "unopened"
         assert body == {}
