@@ -261,7 +261,7 @@
         },
         "pull_page_link": {
           "type": "boolean",
-          "description": "PR-2279 (docs/platform/pull-request-records.md, the link at the top of the pull request text): the address of a pull request's page is the first line of its text in every coordinated repository - the registration of github.create_pull_request and of github.update_pull_request answers the address without its number, which the device puts first; a job of the hub for a text opened or edited on GitHub follows as its own pull request; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "PR-2279 (docs/platform/pull-request-records.md, the link at the top of the pull request text): the address of a pull request's page is the first line of its text in every coordinated repository - the registration of github.create_pull_request and of github.update_pull_request answers the address without its number, which the device puts first; the hub's job pulls.page_link (#2319) puts it first in a text opened or edited on GitHub; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "pull_supervision": {
           "type": "boolean",
