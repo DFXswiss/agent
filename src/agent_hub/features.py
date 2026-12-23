@@ -162,9 +162,9 @@ PULL_PAGE_LINK = "pull_page_link"
 """The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`
 "The link at the top of the pull request text"): on, the registration of a `github.create_pull_request` or of a
 `github.update_pull_request` that changes the text answers the address without its number for a coordinated repository
-(`agent_hub.operations.pullpage`), which the device puts first in the text it writes, and the job `pullpage.link` puts it
-first in the text of a pull request opened or edited on GitHub itself (`agent_hub.pullpage`). Off, the registration
-answers nothing of it and the job writes nothing. No route is behind it."""
+(`agent_hub.operations.pullpage`), which the device puts first in the text it writes, and the job `pulls.page_link` puts
+it first in the text of a pull request opened or edited on GitHub itself (`agent_hub.pulls.page_link`). Off, the
+registration answers nothing of it and the job notes and writes nothing. No route is behind it."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the

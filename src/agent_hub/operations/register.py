@@ -364,7 +364,7 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/ready_target"]})
         if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
             raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
-        handed =(self.handover, self.boot_key, self.boot_sig)
+        handed = (self.handover, self.boot_key, self.boot_sig)
         if any(part is not None for part in handed) and (None in handed or self.local_check != "passed"):
             raise HubError("request_invalid", detail={"pointers": ["/handover"]})
 

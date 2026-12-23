@@ -71,6 +71,13 @@ https://agent.dfx.swiss/github/DFXswiss/agent/pull/2029
   Both copies of the rule, the device's and the hub's, change together, and their parity test covers the line.
 - The cost is one more write per created pull request; the measured hour had 14 creations.
 
+How the line is built (pull request #2279, behind the switch `pull_page_link`):
+
+- The hub decides at the registration: the runner names the repository of a creation or of a change of the text, and the hub answers the address without its number while the switch is on and it coordinates the repository (`agent_hub.operations.pullpage`); the runner appends the number and applies the answer, nothing more.
+- A second write of a creation that fails leaves the pull request as it is: the runner logs it, and the job of the `opened` or `edited` delivery puts the line first.
+- A creation of the session found again after a lost answer gets the line; a pull request somebody else opened is left to the job of its `opened` delivery.
+- The job (`pulls.page_link`) takes the text from the delivery, never from a read, waits a few seconds so that a newer delivery of the same pull request replaces the older one, and writes through the hub's coordination writer with the operation `pull.text`, which sends nothing but the text.
+
 ### What a record is
 
 A record is one entry of the platform about one pull request at one head.

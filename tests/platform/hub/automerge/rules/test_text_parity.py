@@ -152,6 +152,76 @@ def test_the_branches_the_device_tests_reach_only_with_long_texts_agree() -> Non
         )
 
 
+PAGE = "https://agent.example.org/github/DFXswiss/agent/pull/2279"
+PAGE_BODIES = [
+    f"{PAGE}\n\nEN:\nOne.",
+    f"{PAGE}\r\n\r\nEN:\r\nOne.",
+    f"{PAGE}\nEN:\nOne.",
+    f"{PAGE} \n\nEN:\nOne sentence.\nTwo sentences.",
+    PAGE,
+    f"{PAGE}\n",
+    f"{PAGE}\n{PAGE}\n\nEN:\nOne.",
+    f"EN:\n{PAGE}",
+    f"x {PAGE}\n\nEN:\nOne.",
+    f"{PAGE}0x\n\nEN:\nOne.",
+    "http://localhost:8788/github/o/r/pull/1\n\nEN:\nOne.",
+    "https://agent.example.org/github/o/r/pull/0\n\nEN:\nOne.",
+    "https://agent.example.org/github/o/pull/1\n\nEN:\nOne.",
+    f"{PAGE}\n\nEN:\nOne.\n\n## Production impact\n\n- Running processes: none - no process changes here at all.\n",
+]
+"""Pull request texts with and without the page line first (PR-2279, ADR-702 amendment of 2026-12-23)."""
+
+
+@pytest.mark.parametrize("body", PAGE_BODIES)
+def test_the_page_line_is_judged_alike_by_both_copies(body: str) -> None:
+    """Both copies skip exactly the same first line and judge the rest alike: summary, sections and the whole text."""
+    rule = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text("utf-8"), "CONTRIBUTING.md")
+    assert rule is not None
+    hub_rule = as_hub({"__rule__": dataclasses.asdict(rule)})
+    assert text.unlinked(body) == text_rules.unlinked(body)
+    assert text.PAGE_LINE.pattern == text_rules.PAGE_LINE.pattern
+    for found_rule, hub_found in ((rule, hub_rule), (text_rules.TEAM, text.TEAM)):
+        assert plain(text.summary(body, hub_found, pull=True)) == plain(text_rules.summary(body, found_rule, pull=True))
+        assert plain(text.summary(body, hub_found)) == plain(text_rules.summary(body, found_rule))
+        for markdown_only in (False, True):
+            assert plain(text.required(body, hub_found, markdown_only=markdown_only)) == plain(
+                text_rules.required(body, found_rule, markdown_only=markdown_only)
+            )
+            assert plain(
+                text.pull_request(TITLE, body, hub_found, markdown_only=markdown_only, release=False)
+            ) == plain(text_rules.pull_request(TITLE, body, found_rule, markdown_only=markdown_only, release=False))
+
+
+def test_the_page_line_stands_before_the_summary_and_counts_for_no_limit() -> None:
+    """The amended rule (CONTRIBUTING.md "Pull request text"): with the line first, a text keeps the rule exactly as
+    it keeps it without; any other first line, or the line further down, is judged as before."""
+    rule = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text("utf-8"), "CONTRIBUTING.md")
+    assert rule is not None
+    for judged in (text_rules.pull_request, as_hub_call):
+        assert judged(TITLE, GOOD, rule, markdown_only=False, release=False) == []
+        assert judged(TITLE, f"{PAGE}\n\n{GOOD}", rule, markdown_only=False, release=False) == []
+        assert judged(TITLE, f"{PAGE}\r\n{GOOD}", rule, markdown_only=False, release=False) == []
+        # a summary of one line too many fails with the line as without it
+        longer = GOOD.replace("EN:\n", "EN:\nOne.\nTwo.\nThree.\nFour.\n", 1)
+        codes = {
+            item[0] for item in plain(judged(TITLE, f"{PAGE}\n\n{longer}", rule, markdown_only=False, release=False))
+        }
+        assert codes == {"summary_too_long"}
+        # another first line is the summary's: the labels come too late
+        codes = {
+            item[0] for item in plain(judged(TITLE, f"See {PAGE}\n\n{GOOD}", rule, markdown_only=False, release=False))
+        }
+        assert "summary_labels" in codes
+    assert text_rules.unlinked(f"{PAGE}\nrest") == "rest"
+    assert text_rules.unlinked(f"rest\n{PAGE}") == f"rest\n{PAGE}"
+    assert text_rules.unlinked("") == ""
+
+
+def as_hub_call(title: str, body: str, rule: Any, **kwargs: Any) -> list[Any]:
+    """`text.pull_request` with the device's rule turned into the hub's."""
+    return text.pull_request(title, body, as_hub({"__rule__": dataclasses.asdict(rule)}), **kwargs)
+
+
 def test_the_codes_the_message_and_the_constants_agree() -> None:
     assert text.CODES == text_rules.CODES
     for name in ("MESSAGE_LIMIT", "SECTION_LIMIT", "LABEL_LIMIT", "NONE_REASON", "MANY_FILES", "EN", "DE"):

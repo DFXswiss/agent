@@ -448,7 +448,7 @@ async def _open_pull(
     unless the session opened it itself (`posted`: this operation may have sent its `POST`). The session's own creation
     found again (an earlier attempt's answer was lost) gets the page line its creation would have written (`page_line`,
     PR-2279, from the text GitHub's list names); a pull request somebody else opened is left as it is - the hub's job
-    of its `opened` delivery is the one that writes its line (`agent_hub.pullpage`)."""
+    of its `opened` delivery is the one that writes its line (`agent_hub.pulls.page_link`)."""
     label = head if ":" in head else f"{repo.split('/', 1)[0]}:{head}"
     params = {"head": label, "base": base, "state": "open"}
     answer = await client.request("GET", f"/repos/{repo}/pulls", params=params)
@@ -504,7 +504,7 @@ async def page_line(ctx: OperationContext, client: GitHubClient, repo: str, numb
     the line already; without the hub's answer nothing. The pull request exists whatever this write does: a refusal or
     a failure is logged with GitHub's kind (`runner.github page_line ... outcome=refused:<kind>`) and the creation's
     result stands - the hub's job puts the line first when the `opened` or `edited` delivery shows it missing
-    (`agent_hub.pullpage`)."""
+    (`agent_hub.pulls.page_link`)."""
     prefix = pull_page.kept(getattr(ctx.operation, "checked", None))
     if prefix is None:
         return
