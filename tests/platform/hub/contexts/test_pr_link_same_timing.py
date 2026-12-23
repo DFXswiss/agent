@@ -5,8 +5,10 @@ The volume of `test_pr_stale_people_timing` - 620 open links (400 older than 24 
 that ended - with 100 of the open links marked with another open link of their pull request (`same_epoch`, `same_tag`),
 so the open list counts 520. Measured: the first open page (rows, `counts` with `untold`, `stale_people`,
 `open_people`), the same page of one responsible person, and `POST /v1/workgroups/{wg}/pr-links/same` (a mark and an
-unchanged repeat in turn). Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked
-`timing`")."""
+unchanged repeat in turn). The seed, its marks, the second key epoch and the links the route names are written by the
+fixtures `marked` and `pending` before the test's call, as marked fixture setup
+(`tests/platform/hub/statement_budget.py`): the test's own bulk SQL, reported with the test when it is slow, not hub
+work. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -34,13 +36,15 @@ from tests.platform.hub.quiet import quiet
 
 MARKED = 100
 """Open links marked with the open link before them (`i` even, `i <= 2 * MARKED`): each pair is one pull request."""
+PAIRS = 200
+"""New pull requests of `pending`, each with a link under epoch 1 and one under epoch 2."""
 SECOND_KEY = bytes(range(32, 64))
 
 
-def marked(checkpoints: Checkpoints) -> str:
-    """`seed` and the marks of `MARKED` open links, as marked fixture setup (`tests/platform/hub/statement_budget.py`,
-    as `test_pr_stale_people_timing.seeded`): the bulk writes are the test's own SQL, not hub work; the task a session
-    opened."""
+@pytest.fixture
+def marked(checkpoints: Checkpoints, migrated_db: HubDatabase) -> str:
+    """`seed` and the marks of `MARKED` open links before the test's call as marked fixture setup, in the shape of
+    `test_pr_stale_people_timing.seeded`; the task a session opened."""
     with statement_budget.fixture_setup("marked"):
         task = seed(checkpoints)
         desk, wg = checkpoints.outbox.desk, checkpoints.scene.wg
@@ -51,17 +55,47 @@ def marked(checkpoints: Checkpoints) -> str:
             2 * MARKED,
             wg,
         )
-        desk.execute("ANALYZE hub.pr_link")
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return task
 
 
+@pytest.fixture
+def pending(checkpoints: Checkpoints, migrated_db: HubDatabase, marked: str) -> list[list[dict[str, Any]]]:
+    """On top of `marked`, before the test's call as marked fixture setup: the workgroup's second key epoch and `PAIRS`
+    new pull requests of the task, each with two links under epoch 1 and 2 as a person's client stores them; the places
+    of each pair."""
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    pairs: list[list[dict[str, Any]]] = []
+    with statement_budget.fixture_setup("pending"):
+        desk.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('wg', %s, 2, %s)",
+            scene.wg,
+            checkpoints.outbox.hub.clock(),
+        )
+        for number in range(200_000, 200_000 + PAIRS):
+            places = []
+            for epoch, key in ((1, WK), (2, SECOND_KEY)):
+                tag = context.pr_link_tag(context.pr_link_key(key), "o/r", number)
+                desk.execute(
+                    "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, sealed, created_at)"
+                    " VALUES (%s, %s, %s, %s, %s, %s, now() - make_interval(secs => %s))",
+                    scene.wg,
+                    epoch,
+                    tag,
+                    marked,
+                    scene.writer.id,
+                    BODY,
+                    3 - epoch,
+                )
+                places.append({"epoch": epoch, "tag": tag})
+            pairs.append(places)
+    quiet(migrated_db, "hub.pr_link", "hub.scope_epoch")
+    return pairs
+
+
 @pytest.mark.timing
-def test_the_open_list_of_counted_links_answers_within_100_ms(
-    checkpoints: Checkpoints, migrated_db: HubDatabase
-) -> None:
+def test_the_open_list_of_counted_links_answers_within_100_ms(checkpoints: Checkpoints, marked: str) -> None:
     scene = checkpoints.scene
-    marked(checkpoints)
-    quiet(migrated_db, *SEEDED)
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 
     def read(**query: str) -> dict[str, Any]:
@@ -82,40 +116,10 @@ def test_the_open_list_of_counted_links_answers_within_100_ms(
 
 @pytest.mark.timing
 def test_naming_the_tags_of_one_pull_request_answers_within_100_ms(
-    checkpoints: Checkpoints, migrated_db: HubDatabase
+    checkpoints: Checkpoints, pending: list[list[dict[str, Any]]]
 ) -> None:
-    scene, desk = checkpoints.scene, checkpoints.outbox.desk
-    task = marked(checkpoints)
-    desk.execute(
-        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('wg', %s, 2, %s)",
-        scene.wg,
-        checkpoints.outbox.hub.clock(),
-    )
-    quiet(migrated_db, *SEEDED)
-    numbers = itertools.count(200_000)
+    scene = checkpoints.scene
     path = f"/v1/workgroups/{scene.wg}/pr-links"
-
-    def pair() -> list[dict[str, Any]]:
-        """Two links of a new pull request, under epoch 1 and 2, as a person's client stores them."""
-        number = next(numbers)
-        places = []
-        for epoch, key in ((1, WK), (2, SECOND_KEY)):
-            tag = context.pr_link_tag(context.pr_link_key(key), "o/r", number)
-            desk.execute(
-                "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, sealed, created_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s, now() - make_interval(secs => %s))",
-                scene.wg,
-                epoch,
-                tag,
-                task,
-                scene.writer.id,
-                BODY,
-                3 - epoch,
-            )
-            places.append({"epoch": epoch, "tag": tag})
-        return places
-
-    pending = [pair() for _ in range(200)]
     calls = itertools.cycle(range(2))
     current: list[list[dict[str, Any]]] = []
     changed: list[int] = []
