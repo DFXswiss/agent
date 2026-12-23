@@ -1570,7 +1570,9 @@ audit row.
     `review2_model` NULL (migration `20261221172108_core_review_model`: the policy's Review 2 model the runs were counted under; another one now makes a reconciliation read the pull request again),
     `responsible_task` uuid NULL (migration `20261222190503_core_pull_responsible_task`, ADR-1137 section 6 amendment of 2026-12-22: the responsible task of the rule, kept by the database),
     `changed_files` NULL and `changed_files_head` NULL (both or neither, migration `20261222223012_core_pull_changed_files`, ADR-1417 addendum of 2026-12-22: GitHub's `changedFiles` of the reader's read of the pull request and the head SHA of that answer; the coordinator reads a head without change only while the count is 0 for exactly the row's `head_sha`),
-    `open_blockers`, `todos_left` and `contained_open_todos` integer default 0, each CHECK >= 0 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)): the merge blockers of the review records of runs 1 and 2 at the current head, the to-dos the pull request's records opened, and for a release pull request the open to-dos of the tasks it contains; each changed in the transaction that changes what it counts (`agent_hub.records.store`; the last by a job of the part that builds it), 0 for every existing row;
+    `open_blockers`, `todos_left` and `contained_open_todos` integer default 0, each CHECK >= 0 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)):
+    the merge blockers of the review records of runs 1 and 2 at the current head, the to-dos the pull request's records opened, and for a release pull request the open to-dos of the tasks it contains;
+    each changed in the transaction that changes what it counts (`agent_hub.records.store`; the last by a job of the part that builds it), 0 for every existing row;
     `open_blockers` is written only for a record at the current head, and resetting it when the head moves belongs to the part that first reads it
   - Keys: UNIQUE (`repo_id`, `number`), index `core_pull_open_counts` (`repo_id`, `class`) INCLUDE (`counted`, `merge_ready`, `release`) WHERE `state` = `open`, index (`head_sha`), index (`repo_id`, `number`) WHERE `state` = `open` AND NOT `claimed` (`core_pull_unclaimed`),
     index (`responsible_task`, `repo_id`) WHERE `state` = `open` (`core_pull_open_responsible`, the filter by responsible person, ADR-1516 section 6)
@@ -1658,17 +1660,20 @@ audit row.
     CHECK the six facts of a review set exactly on a `review` record (`pull_record_review_facts`), `session_id` null exactly for `closing` and `notice` (`pull_record_giver`), a session's record names its task (`pull_record_task`)
   - Notes: since migration `20261223134000_pull_records`: the clear half of one record of the platform about a core pull request at one head; its sealed half (summary, findings with file and line, prompt, evidence) is an event of the workgroup whose reference is the row's ID, as a milestone's checklist item, and a record the hub gives (`closing`, `notice`) has none.
     Written only by `agent_hub.records.store.insert_record`, with its findings and to-dos in one transaction; nothing calls it while the switches `pull_records`, `task_todos`, `finding_classes` and `records_decide` are off.
-    Append-only (`hub.refuse_change()`, E-66): a newer record of a kind at a head stands beside the older one; the uniqueness of the review record of a run and head replaces the claim of the one review comment of a head (ADR-1145). Exported with its organization.
+    Append-only (`hub.refuse_change()`, E-66): a newer record of a kind at a head stands beside the older one; the uniqueness of the review record of a run and head replaces the claim of the one review comment of a head (ADR-1145).
+    Exported with its organization.
 - Table: `pull_finding` [AO] **(new, [pull request records](../pull-request-records.md))**
   - Columns: (`record_id` → `pull_record`, `position` smallint 1 to 50) PK, `org_id`, `class` (`merge_blocker`, `task_todo`, `hint`), `harm` NULL (`build`, `regression`, `security`, `data`, `money`, `rule`, `false_rule`), `todo_id` NULL → `task_todo_item`
   - Keys: CHECK `harm` set exactly for a `merge_blocker` (`pull_finding_harm`), `todo_id` only on a `task_todo` (`pull_finding_todo`)
-  - Notes: since the same migration: one finding of a review record, its text sealed; `todo_id` the to-do it opened, or the done to-do it opened again, of the task responsible for the pull request. Append-only; exported with its organization.
+  - Notes: since the same migration: one finding of a review record, its text sealed; `todo_id` the to-do it opened, or the done to-do it opened again, of the task responsible for the pull request.
+    Append-only; exported with its organization.
 - Table: `task_todo_item` **(new, [pull request records](../pull-request-records.md))**
   - Columns: `id` PK, `org_id`, `wg_id`, `task_id` → `task`, `position` (>= 1), `origin` (`order`, `review`, `person`, `session`), `record_id` NULL → `pull_record`, `record_position` smallint NULL, `repo_id` NULL → `core_repo`, `number` NULL (the four set exactly for `review`),
     `session_id` NULL (set for `session`), `created_by` NULL (set for `person`), `created_at`, `state` (`open`, `done`, `dropped`), `state_at`, `done_repo_id` NULL → `core_repo`, `done_number` NULL, `done_head_sha` NULL (the three set exactly for `done`), `done_session_id` NULL, `done_by` NULL (one of them at least for `done`, none otherwise), `dropped_by` NULL (set exactly for `dropped`)
   - Keys: unique (`task_id`, `position`) (`task_todo_item_position`); index (`record_id`, `record_position`) WHERE `record_id` IS NOT NULL (`task_todo_item_record`); index (`repo_id`, `number`, `id`) WHERE `repo_id` IS NOT NULL (`task_todo_item_pull`, the to-dos a pull request left, newest first)
   - Notes: since the same migration: one to-do of a task, its text a sealed event of the workgroup whose reference is the row's ID; written only by `agent_hub.records.store` (a review's to-dos in the transaction of its record), each change of its state with `task.open_todos` in one transaction, the task's row first.
-    Never deleted; every change of a watched column is kept in `row_history` (trigger `task_todo_item_history`, E-66). Exported with its organization.
+    Never deleted; every change of a watched column is kept in `row_history` (trigger `task_todo_item_history`, E-66).
+    Exported with its organization.
 - Table: `core_pull_ignore` **(new, ADR-1035 amendment 1 as ADR-1137 re-keys it)**
   - Columns: `id` PK, `org_id`, `user_id`, `core_pull_id` → `core_pull`, `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither)
   - Keys: UNIQUE (`user_id`, `core_pull_id`) WHERE `removed_at` IS NULL
