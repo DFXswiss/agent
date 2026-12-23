@@ -446,8 +446,9 @@ def _admit_run(
     checks, in the order of ADR-1452 (`_run_ranked`: the points a test VM needs, never those of a new session; the
     occupancy read after the placement lock):
     it offers the size in its own class and holds no other open grant (`_offering`), is not strained, holds the disk of
-    the size in its class now (`disk.judge` with the hub's reservations of #1855, read again after the placement lock;
-    a placed run reserves its disk on its target, `diskroom.RESERVED_SQL`), and its reported RAM covers the size and
+    the size in its class now (`disk.judge` with the hub's reservations of #1855, read once after the placement lock,
+    which `dispatch` holds already, and taken by the candidates' refresh as well, `disk.Reads`; a placed run reserves
+    its disk on its target, `diskroom.RESERVED_SQL`), and its reported RAM covers the size and
     everything booked on it (`room.has_room` with `room.booked_many`: the bookings of every ranked device read at
     once, so the last ranked device is weighed exactly like the first - no device is skipped for the cost of reading
     it, ADR-1191). Only the
@@ -522,8 +523,6 @@ def _admit_run(
         target_need, target_disk = sizes[item.device_id]
         if not room.has_room(item, target_need, booked[item.device_id]):
             continue
-        if disk.judge(item.capacity, target_disk, reserved=item.reserved) != disk.FITS:
-            continue  # the reservations read again after the placement lock (`load.refreshed`): taken meanwhile
         attempt = runplace.place(
             db,
             work_start=seq,

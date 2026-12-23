@@ -240,8 +240,10 @@ def reservations(
 class Reads:
     """The disk reservations of one call (`reservations`), each device's read at most once (V23 of the hub call
     inventory): for a caller that takes the placement lock (`agent_hub.scheduler.occupancy.lock`) before it makes one,
-    the work start's judgement (`agent_hub.capacity.starts`), whose reads of the same devices in the same transaction
-    otherwise repeat the statement two to three times. Every promise of disk the hub makes - a grant, a placed run, a
+    the work start's judgement (`agent_hub.capacity.starts`, `agent_hub.workplace.store`), whose reads of the same
+    devices in the same transaction otherwise make the statement up to four times per call (V23: four in a main
+    session's admission, three on the disk paths, the due poll, a pinned start without a grant and a work VM placed
+    anywhere, two for a placed run). Every promise of disk the hub makes - a grant, a placed run, a placed work VM, a
     session placement - is written under that lock, so a read after it already sees each of them, and the read stays
     the deciding one (#1855, ADR-1452); a later read could only add a device's own report, which moves a promise into
     its measurement. Each read asks only the devices not read yet, at the one hub clock `now`, and always with

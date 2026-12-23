@@ -1,13 +1,15 @@
 """`POST /v1/device/work-start` reads the disk reservations of a device once per call (V23 of the hub call inventory,
 `agent_hub.scheduler.diskroom.Reads`).
 
-Measured at production volume by #2163: the judgement read the reservations (`diskroom.RESERVED_SQL`) two to three times
-in one call - for the caller, with the workgroup's candidates and again in their refresh - 25.9, 22.1 and 12.9 ms in one
-call of 151.3 ms. Every read of them in a judgement - `starts._admit`, `starts._admit_run` and the work VM placed
-anywhere (`agent_hub.workplace.store.admit`) - comes after the placement lock (`starts.dispatch` takes it first),
-and every promise of disk is written under that lock, so the first read of a device is the deciding one (#1855,
-ADR-1452). Here each path of a judgement reads each device's reservations at most once, and two starts judged at the
-same time on a device with the disk for one still give exactly one grant: the other sees the first one's disk taken.
+#2163 caught three reads of the reservations (`diskroom.RESERVED_SQL`) in one call of 151.3 ms (25.9, 22.1 and 12.9 ms).
+Counted per request at production volume (V23): a main session's admission read them four times - for the caller, with
+the workgroup's candidates, in their refresh and in the refresh of the plan of a move - the disk paths, the due poll and
+a pinned start without a grant three times, a placed run twice and a work VM placed anywhere three times. Every read
+of them in a judgement - `starts._admit`, `starts._admit_run` and the work VM placed anywhere
+(`agent_hub.workplace.store.admit`) - comes after the placement lock (`starts.dispatch` takes it first), and every
+promise of disk is written under that lock, so the first read of a device is the deciding one (#1855, ADR-1452). Here
+each path of a judgement reads each device's reservations at most once, and two starts judged at the same time on a
+device with the disk for one still give exactly one grant: the other sees the first one's disk taken.
 """
 
 from __future__ import annotations
@@ -69,7 +71,7 @@ def test_a_main_session_reads_the_reservations_once_whether_it_moves_waits_or_is
     scene: Moves, reads: list[list[str]]
 ) -> None:
     """The judgement of a main session reads the workgroup's candidates, refreshes them under its turn and may plan a
-    move: one statement of the reservations for all of it, the caller's own disk included - before, three."""
+    move: one statement of the reservations for all of it, the caller's own disk included - before, four."""
     _, moving = scene.task(state="working")
     _, waiting = scene.task(state="working")
     _, granted = scene.task(state="working")
