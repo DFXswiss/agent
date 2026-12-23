@@ -47,6 +47,7 @@
     ["claimed", "boolean"],
     ["changed_at", "timestamp with time zone"],
     ["review2_model", "text"],
+    ["node_id", "text"],
     ["responsible_task", "uuid"],
     ["changed_files", "integer"],
     ["changed_files_head", "text"]
@@ -64,19 +65,38 @@
     "review1_result",
     "review2_result",
     "labels",
-    "review_decision"
+    "review_decision",
+    "node_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_pull_claimed", "O", ["row", "before", "insert"], "core_pull_claimed"],
+    ["core_pull_changed", "O", ["row", "before", "insert", "update"], "core_pull_changed"],
+    ["core_pull_responsible", "O", ["row", "before", "update"], "core_pull_claimed"]
+  ],
   "notes": {
     "columns": [
       "the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)",
       "the Review 2 model of the policy the runs were counted under (migration 20261221172108_core_review_model)",
+      "GitHub's node ID, which the hub's Ready write needs (WP-29b, migration 20261221230824_core_pull_node_id)",
       "the responsible task of ADR-1137 section 6, kept by the database (ADR-1191 V47, migration 20261222190503_core_pull_responsible_task)"
     ],
     "plaintext_allowed": [
       "closed list no_defect/defects/invalid",
       "the names of a pull request's labels (ADR-1137 sections 4 and 8)",
-      "GitHub's closed list APPROVED/CHANGES_REQUESTED/REVIEW_REQUIRED, display only"
+      "GitHub's closed list APPROVED/CHANGES_REQUESTED/REVIEW_REQUIRED, display only",
+      "GitHub's node ID of a pull request, an opaque public identifier (WP-29b, 20261221230824_core_pull_node_id)"
+    ],
+    "triggers": [
+      "and the claim of a core pull request by its links: before the insert of the pull request, after the insert of a",
+      "link and after a task is closed or opened again (ADR-1137 section 7, migration 20261214231556_core_pull_claimed;",
+      "4 = insert, 16 = update)",
+      "and the time of the newest change of a core pull request: set before an insert or update of the pull request, and",
+      "after an insert or update of one of its check runs or review comments (ADR-1316 P5, migration",
+      "20261215213012_core_pull_facts; 4 = insert, 16 = update)",
+      "and the stored responsible task of a core pull request: before an update of its title, after the insert",
+      "of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of",
+      "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)"
     ]
   }
 }

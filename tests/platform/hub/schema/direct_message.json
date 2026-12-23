@@ -15,9 +15,17 @@
     ["read_at", "timestamp with time zone"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["direct_message_kept", "A", ["row", "before", "delete", "update"], "direct_message_kept"],
+    ["direct_message_no_truncate", "A", ["before", "truncate"], "direct_message_kept"]
+  ],
   "notes": {
     "columns": [
       "direct messages between members (ADR-1050, migration 20261212154500_direct_messages)"
+    ],
+    "triggers": [
+      "rule E-66: a direct message is never deleted or changed but for its read time, set once, before every update and",
+      "delete and before a truncate, also by the previous hub code (ADR-1050, migration 20261212154500_direct_messages)"
     ]
   }
 }

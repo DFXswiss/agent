@@ -177,7 +177,17 @@ The hub's answer tells the device what to tell the task's live session, and the 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
 - `refused` with GitHub's code, and `stopped` after three refusals of one head;
 - the reason that holds a head whose Review 1 and Review 2 are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
-- `readied` once a finished draft was marked ready, and the device's own notices of a call that failed: the draft could not be marked ready (`not_ready`), the device's own Ready rule of ADR-1298 refused the hub's order for the head (`ready_refused` with `ready_rule=<code>`), the repository has no CI gate (`no_workflow`), or the start of the light checks failed otherwise (`dispatch_failed`).
+- `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
+  it cannot write for the organization by the order of before to a runner without `ready.hub` -, and `not_ready` when
+  the hub's own Ready of the head ended without the write (`merge_outdated` when the pull request or the hub's facts
+  no longer allowed it, else `upstream_error`; the hub wants it again on its next report, at most three hub Ready
+  intents per head, and the third failure is told with the reason `stopped`: a person marks it ready or pushes a new
+  head), or with the reason `ready_writer_unavailable` once per head where the hub has no writer for the organization
+  and the device writes no Ready (a person marks it ready; the hub writes it itself once it has the writer); the
+  hub's writer is the organization's pull request lifecycle writer of the coordinator role, never the merge
+  executor's `merge` token; `not_ready` with the reason `ready_reverted` once when a push during the hub's Ready made
+  a newer, unreviewed head ready and the hub set it back to draft (ADR-1939 section 2);
+  the device's own notices of a call that failed: the repository has no CI gate (`no_workflow`), or the start of the light checks failed otherwise (`dispatch_failed`); a runner before WP-29b still adds its own `not_ready` and `ready_refused` for a `ready` order it carried out.
 
 Each is told once per head and reason, like its audit row `pr.auto_merge`; a session that cannot take it now gets it after the next report while the link is assigned, and a closed task is told nothing.
 Notices that wait are handed in the order the hub told them, and a newer one never replaces one that waits.
@@ -262,9 +272,27 @@ every pull request a person set `off`.
 - Shown: `merge_method`
   - Meaning: GitHub allows neither a merge commit nor a squash on the base, or the methods could not be read
   - Remedy: allow a squash or a merge commit in the base's ruleset
-- Told: the draft is still a draft (`not_ready`), or the start of the light checks failed (`dispatch_failed`), each with GitHub's code
-  - Meaning: the device's call with the merge account failed, for example with `403` for a merge account without `Pull requests: write` or `Actions: write`; the hub does not order the Ready step or the start again for the same head
+- Told: the hub stopped asking for the Ready of the head (`not_ready` with `stopped`) or has no writer for the
+  organization (`not_ready` with `ready_writer_unavailable`)
+  - Meaning: three hub Ready intents of the head ended without the write, or no pull request lifecycle writer of the
+    coordinator role is registered for the organization (`prflow.live.WRITER`, `OrgWriters.writer_of`, ADR-1759
+    section 7; the merge executor's `merge` token never writes Ready, ADR-1939 section 2)
+  - Remedy: a person marks the draft ready (or pushes a new head); for the writer an operator registers the
+    organization's coordinator-role writer, after which the hub writes the Ready of a head still a draft by itself
+- Told: the hub set a newer head back to draft (`not_ready` with `ready_reverted`)
+  - Meaning: a push reached the pull request while the hub wrote the Ready of the older head, so GitHub marked the
+    unreviewed newer head ready; the hub converted it back to draft through the same writer (ADR-1939 section 2)
+  - Remedy: the task's session posts Review 1 and Review 2 of the new head; the hub then writes its Ready
+- Told: the start of the light checks failed (`dispatch_failed`) with GitHub's code, or - only on a runner before WP-29b
+  (a runner without the raise file `ADR-1939.json`, which does not announce `ready.hub`), which still carries out an older hub's Ready order - the draft is still a draft (`not_ready` with
+  GitHub's code)
+  - Meaning: the device's call with the merge account failed, for example with `403` for a merge account without `Actions: write` (or, on such an older runner, `Pull requests: write`); the hub does not order the start again for the same head
   - Remedy: an admin of the organization grants the merge account the missing right; then a new head, a person who marks the draft ready, or a start of the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) goes on
+- Told: the hub's own Ready of the head did not happen (`not_ready` with `merge_outdated` or `upstream_error`), only
+  through a runner of WP-29b
+  - Meaning: the hub's job `prflow.ready` ended without the write; the hub asks for it again, at most three times per
+    head
+  - Remedy: nothing to do; after the third, `not_ready` with `stopped` above
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")
