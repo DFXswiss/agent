@@ -1759,6 +1759,8 @@ audit row.
     Never deleted; every change of a watched column is kept in `row_history` (trigger `task_todo_item_history`, E-66).
     Exported with its organization.
     `pull_id` NULL → `pull_record_pull` (migration `20261223213000_pull_record_pull`): a review's to-do of a pull request outside the core repositories names its row instead of `repo_id`; CHECK `task_todo_item_review` names exactly one of the two for a review's to-do, none otherwise; index (`pull_id`, `id`) WHERE `pull_id` IS NOT NULL (`task_todo_item_outside`).
+    `done_pull_id` NULL → `pull_record_pull` (same migration): a to-do done in a pull request outside the core repositories names its row instead of `done_repo_id`, the head checked against the row's head and the row's task the to-do's task.
+    CHECK `task_todo_item_done` names exactly one of the two with number and head for `done`, none otherwise; the trigger `task_todo_item_history` watches the column as well.
 - Table: `core_pull_ignore` **(new, ADR-1035 amendment 1 as ADR-1137 re-keys it)**
   - Columns: `id` PK, `org_id`, `user_id`, `core_pull_id` → `core_pull`, `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither)
   - Keys: UNIQUE (`user_id`, `core_pull_id`) WHERE `removed_at` IS NULL

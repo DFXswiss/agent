@@ -231,10 +231,19 @@ async def post_todo_done(
 ) -> dict[str, Any]:
     user, task_id, todo_id = cast(UUID, principal.principal_id), path_id(task), path_id(todo)
     now = context.clock()
+    beyond = outside.on(context.config.features)
 
     def work(connection: Any, found: Any) -> dict[str, Any]:
         return todos.done(
-            connection, found, user, todo_id, repo=body.repo, number=body.number, head=body.head_sha, now=now
+            connection,
+            found,
+            user,
+            todo_id,
+            repo=body.repo,
+            number=body.number,
+            head=body.head_sha,
+            now=now,
+            beyond=beyond,
         )
 
     return await asyncio.to_thread(_write, context, user, task_id, work)

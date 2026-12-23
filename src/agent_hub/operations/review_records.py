@@ -52,15 +52,18 @@ review comment alone keeps writing.
 
 Outside the core repositories (switch `pull_records_all_repositories`, acting only with `pull_records`,
 `agent_hub.records.outside`): a repository the organization does not coordinate is decided against the row of
-`hub.pull_record_pull` the registrations of `github.create_pull_request` and `github.push` wrote, in the same order of
+`hub.pull_record_pull` the registrations of `github.create_pull_request`, `github.push` and `github.rebase` wrote, in
+the same order of
 reasons: a repository the organization lists only for the overview keeps its review comments (`not_core`, its own
 workflows read them); the facts (`store.check`); no row (`not_kept`, held `FOR NO KEY UPDATE` after the task's row);
 another head than the row's (`stale_head`); a session whose task is not the row's task (`not_reviewer`); a review
 record of the run at the head (`store.review_recorded_outside`, `review_recorded`). An accepted record names the row
 (`NewRecord.outside`), and its counts go into the row in the same transaction (`store.insert_record`). No comparison
 with a review comment runs for it, and the record decides nothing of Ready, CI or merge there: `record` calls no
-`store.decide_review` and sends no frame `pulls`, which carries the core pull requests only. While the switch is off
-such a repository answers `not_core` as before.
+`store.decide_review` and sends no frame `pulls`, which carries the core pull requests only. This step lands in two
+pull requests: the switch stays off until the second builds the light checks on the record, Ready and the prompts, and
+until then the review is still posted as a comment and also stored as a record, without a comparison of the two.
+While the switch is off such a repository answers `not_core` as before.
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
@@ -341,9 +344,11 @@ def record(
     stored = store.insert_record(connection, decision.record)
     found = stored.record
     if found.outside:
-        # outside the core repositories (`pull_records_all_repositories`) the review is a record only: no decision of
-        # the hub (`store.decide_review` coordinates nothing there), no comparison with a comment, and no frame -
-        # `pulls` carries the core pull requests only, and the page of such a pull request reads its records anew
+        # outside the core repositories (`pull_records_all_repositories`) the review is stored as a record without a
+        # comparison with its comment: no decision of the hub (`store.decide_review` coordinates nothing there) and no
+        # frame - `pulls` carries the core pull requests only, and the page of such a pull request reads its records
+        # anew. This step lands in two pull requests; the switch stays off until the second builds the light checks
+        # on the record, Ready and the prompts, and until then the review is still posted as a comment as well
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
     # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing

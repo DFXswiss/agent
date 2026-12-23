@@ -21,7 +21,8 @@
     ["done_session_id", "uuid"],
     ["done_by", "uuid"],
     ["dropped_by", "uuid"],
-    ["pull_id", "uuid"]
+    ["pull_id", "uuid"],
+    ["done_pull_id", "uuid"]
   ],
   "unique": [
     "task_id, \"position\""
@@ -46,7 +47,8 @@
       "and its state with the pull request and head that did it or the person who dropped it; its text is a sealed",
       "event; never deleted, every change kept by `hub.keep_row()` (docs/platform/pull-request-records.md, migration",
       "20261223134000_pull_records); a review's to-do of a pull request outside the core repositories names its row of",
-      "`hub.pull_record_pull` (`pull_id`) instead of a repository (migration 20261223213000_pull_record_pull)"
+      "`hub.pull_record_pull` (`pull_id`) instead of a repository, and a to-do done in such a pull request names it",
+      "(`done_pull_id`) (migration 20261223213000_pull_record_pull)"
     ],
     "plaintext_allowed": [
       "the row IDs of listed core repositories (`hub.core_repo`), as every table of ADR-1137"

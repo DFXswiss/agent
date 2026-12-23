@@ -233,9 +233,9 @@ class PullRef(BaseModel):
     repo: Annotated[str, StringConstraints(pattern=f"^{core_repos.REPO_RE.pattern}$")]
     number: int = Field(ge=1, le=MAX_EPOCH)
     head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")] | None = None
-    """The head of a pull request outside the core repositories, for `created`, `adopted` and `pushed` only (another
-    role is refused at `/pull/head_sha`), while the hub publishes `all_repositories` (`agent_hub.records.outside`; with
-    the switch off again the route drops such a `pull`)."""
+    """The head of a pull request outside the core repositories, for `created`, `adopted`, `pushed` and `rebased` only
+    (another role is refused at `/pull/head_sha`), while the hub publishes `all_repositories`
+    (`agent_hub.records.outside`; with the switch off again the route drops such a `pull`)."""
 
 
 class InvolvementRequest(BaseModel):

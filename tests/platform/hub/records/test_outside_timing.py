@@ -7,7 +7,8 @@ earlier heads) and `TODOS` to-dos of their records; the measured pull request wi
 
 Measured, `ROUNDS` times each: the involvement row of a push that names the head (`POST /v1/device/pr-involvement`, the
 row moves to the round's head), the review record of the round's head (`POST /v1/device/operations`, H3f outside,
-accepted), the first page of its records with the row and the page after it, and the first page of its to-dos. Every
+accepted), the first page of its records with the row and the page after it, the first page of its to-dos, and a
+person's to-do of the task done by it at the round's head (`POST /v1/tasks/{task}/todos/{todo}/done`). Every
 request and every statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints
 the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing."""
 
@@ -29,6 +30,7 @@ from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
 PULLS, RECORDS, TODOS, BUSY = 20_000, 4, 2, 400
@@ -68,6 +70,7 @@ ROUTES = (
     "POST /v1/device/operations",
     "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records",
     "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos",
+    "POST /v1/tasks/{task}/todos/{todo}/done",
 )
 
 
@@ -110,7 +113,7 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
     owner.execute("ANALYZE " + ", ".join(SEEDED))
     quiet(migrated_db, *SEEDED)
     base = f"/v1/orgs/{ops.desk.org}/pulls/{REPO}/1"
-    reader = ops.scene.reader.browser
+    reader, writer = ops.scene.reader.browser, ops.scene.writer.browser
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     took: dict[str, list[float]] = {}
@@ -135,6 +138,13 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
         todos, ms = _timed(partial(reader.get, base + "/todos"))
         assert todos.status_code == 200, todos.text
         took.setdefault("todos", []).append(ms)
+        # a person's to-do of the task (not measured), done by the pull request at the round's head
+        added = writer.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()})
+        assert added.status_code == 200, added.text
+        path = f"/v1/tasks/{task}/todos/{added.json()['todo']['id']}/done"
+        marked, ms = _timed(partial(writer.post, path, json={"repo": REPO, "number": 1, "head_sha": head}))
+        assert marked.status_code == 200, marked.text
+        took.setdefault("todo done", []).append(ms)
     _report(figures, took)
 
 

@@ -763,6 +763,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "state",
                     "state_at",
                     "done_repo_id",
+                    "done_pull_id",
                     "done_number",
                     "done_head_sha",
                     "done_session_id",

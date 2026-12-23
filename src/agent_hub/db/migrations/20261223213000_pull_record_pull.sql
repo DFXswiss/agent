@@ -26,6 +26,10 @@
 -- - `task_todo_item.pull_id`: a to-do a review record of such a pull request opened names that row as its pull
 --   request of origin instead of a core repository; a review's to-do names exactly one of the two
 --   (`task_todo_item_review` replaced), and `task_todo_item_outside` reads the to-dos such a pull request left.
+-- - `task_todo_item.done_pull_id`: a to-do a task did in such a pull request names its row instead of a core
+--   repository; a done to-do names exactly one of `done_repo_id` and `done_pull_id` with number and head
+--   (`task_todo_item_done` replaced), an open or dropped one neither. The history trigger `task_todo_item_history` is
+--   recreated with the new column among the columns whose change keeps a version.
 --
 -- No grant holds DELETE and no foreign key cascades; no index or constraint of an existing table takes the name
 -- `pull_record_pull`.
@@ -62,6 +66,19 @@ ALTER TABLE hub.task_todo_item
     AND num_nonnulls(repo_id, pull_id) = CASE WHEN record_id IS NULL THEN 0 ELSE 1 END
   );
 CREATE INDEX task_todo_item_outside ON hub.task_todo_item (pull_id, id) WHERE pull_id IS NOT NULL;
+
+ALTER TABLE hub.task_todo_item
+  ADD COLUMN done_pull_id uuid NULL REFERENCES hub.pull_record_pull (id),
+  DROP CONSTRAINT task_todo_item_done,
+  ADD CONSTRAINT task_todo_item_done CHECK (
+    (state = 'done') = (num_nonnulls(done_repo_id, done_pull_id) = 1) AND num_nonnulls(done_repo_id, done_pull_id) <= 1
+    AND num_nonnulls(done_number, done_head_sha) = 2 * num_nonnulls(done_repo_id, done_pull_id)
+    AND (state = 'done') = (num_nonnulls(done_session_id, done_by) > 0)
+  );
+
+DROP TRIGGER task_todo_item_history ON hub.task_todo_item;
+CREATE TRIGGER task_todo_item_history AFTER UPDATE OR DELETE ON hub.task_todo_item
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'id', '', 'state,state_at,done_repo_id,done_pull_id,done_number,done_head_sha,done_session_id,done_by,dropped_by', '');
 
 REVOKE ALL ON hub.pull_record_pull FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.pull_record_pull TO {writer};

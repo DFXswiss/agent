@@ -77,7 +77,7 @@ Pull requests outside the core repositories (switch `pull_records_all_repositori
   (`OUTSIDE_COUNTS`), its to-dos name the row (`task_todo_item.pull_id`); `records_of_pull` and `todos_of_pull` read
   the ranges of the row with `outside`; `outside_of` reads the row by key, `outside_names` names rows of a page of
   to-dos, `review_recorded_outside` probes the review record of a run. The registration calls no `decide_review` for
-  such a record (which would write nothing for it either), and no comparison with a review comment runs for it.
+  such a record, and no comparison with a review comment runs for it.
 
 Records in addition (switch `pull_records`; while `records_decide` is off the review comment decides)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
@@ -116,7 +116,8 @@ request outside the core repositories names instead of a repository (migration `
 FINDING_COLUMNS: LiteralString = "record_id, position, class, harm, todo_id"
 TODO_COLUMNS: LiteralString = (
     "id, task_id, position, origin, record_id, record_position, repo_id, number, session_id, created_by, created_at,"
-    " state, state_at, done_repo_id, done_number, done_head_sha, done_session_id, done_by, dropped_by, pull_id"
+    " state, state_at, done_repo_id, done_number, done_head_sha, done_session_id, done_by, dropped_by, pull_id,"
+    " done_pull_id"
 )
 
 INSERT_RECORD: LiteralString = (
@@ -170,7 +171,7 @@ another transaction does not hold it up, and the caller refuses a missing or for
 inserted or any to-do is changed."""
 REOPEN_DONE: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'open', state_at = %(now)s, done_repo_id = NULL, done_number = NULL,"
-    " done_head_sha = NULL, done_session_id = NULL, done_by = NULL"
+    " done_head_sha = NULL, done_session_id = NULL, done_by = NULL, done_pull_id = NULL"
     " WHERE id = ANY(%(ids)s) AND task_id = %(task)s AND org_id = %(org)s AND state = 'done' RETURNING id"
 )
 """The done to-dos of the named task and organization that findings of a review record find not done, by their keys
@@ -222,8 +223,8 @@ INSERT_TODO: LiteralString = (
 """The new to-do; nothing for an ID that exists already (primary key), which the caller refuses (`todo_exists`)."""
 FINISH: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'done', state_at = %(now)s, done_repo_id = %(repo)s,"
-    " done_number = %(number)s, done_head_sha = %(head)s, done_session_id = %(session)s, done_by = %(by)s"
-    " WHERE id = %(todo)s AND state = 'open' RETURNING " + TODO_COLUMNS
+    " done_pull_id = %(pull)s, done_number = %(number)s, done_head_sha = %(head)s, done_session_id = %(session)s,"
+    " done_by = %(by)s WHERE id = %(todo)s AND state = 'open' RETURNING " + TODO_COLUMNS
 )
 DROP: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'dropped', state_at = %(now)s, dropped_by = %(by)s"
@@ -231,7 +232,7 @@ DROP: LiteralString = (
 )
 REOPEN: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'open', state_at = %(now)s, done_repo_id = NULL, done_number = NULL,"
-    " done_head_sha = NULL, done_session_id = NULL, done_by = NULL, dropped_by = NULL"
+    " done_head_sha = NULL, done_session_id = NULL, done_by = NULL, dropped_by = NULL, done_pull_id = NULL"
     " WHERE id = %(todo)s AND state IN ('done', 'dropped') RETURNING " + TODO_COLUMNS
 )
 
@@ -472,6 +473,9 @@ class Todo:
     dropped_by: UUID | None
     pull: UUID | None = None
     """The pull request of origin outside the core repositories (its row of `hub.pull_record_pull`), else None."""
+    done_pull: UUID | None = None
+    """The pull request outside the core repositories a done to-do is done by (its row of `hub.pull_record_pull`;
+    `done_repo` is None then), else None."""
 
     def api(self) -> dict[str, Any]:
         """The to-do in an answer of the Agent API; the route names `repo` and `done.repo` by `owner/name` (the pull
@@ -828,13 +832,16 @@ def _close(
     statement: LiteralString,
     params: dict[str, Any],
     repo: UUID | None = None,
+    pull: UUID | None = None,
 ) -> Todo:
     """An open to-do done or dropped and the task's count, the task's row first; a done to-do names a repository of
-    the organization."""
+    the organization, or a row of `hub.pull_record_pull` of the organization (`pull`)."""
     with connection.transaction():
         _todo_of(connection, org, task, todo)
         if repo is not None:
             _repo_of(connection, org, repo)
+        if pull is not None and not _owns(connection, OUTSIDE_ORG, pull, org):
+            raise HubError("not_found")
         if connection.execute(COUNT_CLOSED, (task,)).fetchone() is None:
             raise _refuse("conflict", "todo_state")
         row = connection.execute(statement, {**params, "todo": todo}).fetchone()
@@ -849,18 +856,21 @@ def finish_todo(
     task: UUID,
     todo: UUID,
     *,
-    repo: UUID,
+    repo: UUID | None,
     number: int,
     head: str,
     now: datetime,
     session: UUID | None = None,
     by: UUID | None = None,
+    pull: UUID | None = None,
 ) -> Todo:
-    """An open to-do done by the pull request `number` of `repo` at `head`, marked by a session or a person."""
-    if (session is None and by is None) or number <= 0 or SHA_RE.fullmatch(head) is None:
+    """An open to-do done by the pull request `number` of `repo` at `head` - or, outside the core repositories, by the
+    pull request of the row `pull` of `hub.pull_record_pull` (`repo` None) -, marked by a session or a person."""
+    named = (repo is None) != (pull is None)  # exactly one of the two (`task_todo_item_done`)
+    if (session is None and by is None) or number <= 0 or SHA_RE.fullmatch(head) is None or not named:
         raise _refuse("params_invalid", "done")
-    params = {"now": now, "repo": repo, "number": number, "head": head, "session": session, "by": by}
-    return _close(connection, org, task, todo, statement=FINISH, params=params, repo=repo)
+    params = {"now": now, "repo": repo, "pull": pull, "number": number, "head": head, "session": session, "by": by}
+    return _close(connection, org, task, todo, statement=FINISH, params=params, repo=repo, pull=pull)
 
 
 def drop_todo(connection: Any, org: UUID, task: UUID, todo: UUID, *, by: UUID, now: datetime) -> Todo:
@@ -902,8 +912,6 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
     record = stored.record
     if record.kind != "review" or record.counts is None or not switches.enabled(RECORDS_DECIDE):
         return Decided(False, False, "off")
-    if record.outside:  # no repository of the hub: nothing it coordinates
-        return Decided(False, False, "outside")
     if connection.execute(COORDINATED, (record.repo, record.org)).fetchone() is None:
         return Decided(False, False, "outside")
     blockers = record.counts["merge_blocker"]

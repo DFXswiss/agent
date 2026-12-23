@@ -417,7 +417,7 @@
         },
         "pull_records_all_repositories": {
           "type": "boolean",
-          "description": "docs/platform/pull-request-records.md, \"Order of the work\", last step: with pull_records on as well, a device names a pull request it creates or pushes to with its head also outside the core repositories, the hub keeps it as a row of hub.pull_record_pull, stores its review records against that row and serves its row, records and to-dos; off, such a pull request behaves as before and its review stays a comment; absent from a hub older than the feature, which a client reads as off"
+          "description": "docs/platform/pull-request-records.md, \"Order of the work\", last step: with pull_records on as well, a device names a pull request it creates, pushes to or rebases with its head also outside the core repositories, the hub keeps it as a row of hub.pull_record_pull, stores its review records against that row and serves its row, records and to-dos; off, such a pull request behaves as before and its review stays a comment; absent from a hub older than the feature, which a client reads as off"
         },
         "work_through": {
           "type": "boolean",

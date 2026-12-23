@@ -421,11 +421,12 @@ Clear columns only; every text is a sealed event.
 - `hub.pull_record` is unique on repository, number, head and run where the kind is `review`, so a head has one review record per run and any number of records of the other kinds.
   It has an index on repository, number, head, kind and time, and an index on repository, number and time.
 - `hub.task_todo_item` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
+  A to-do of a pull request outside the core repositories names the row of `hub.pull_record_pull` instead of a repository, both as its pull request of origin and as the pull request it was done by.
   The table is not named `hub.task_todo`, because an index of that name on `hub.task` exists already.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
 - `hub.core_review`, `hub.core_pull`, `hub.core_pull_task` and `hub.core_pull_decision` exist for the core repositories only.
   From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear, and `hub.pull_record_pull` holds one row per such pull request.
-  That row holds its head and its task as the device names them in clear when a session of that task creates the pull request or pushes to it (the registrations of `github.create_pull_request` and `github.push`), never as a review names them, and the counts of open merge blockers and to-dos left.
+  That row holds its head and its task as the device names them in clear when a session of that task creates the pull request, pushes to it or rebases it (the registrations of `github.create_pull_request`, `github.push` and `github.rebase`), never as a review names them, and the counts of open merge blockers and to-dos left.
 
 - The tables are append-only in the sense of the rule that the hub does not delete: a state changes, a row stays, and each table is registered for history, bounds and backup like every other.
 - A record has at most 50 findings and a task at most 200 open to-dos.
@@ -554,9 +555,9 @@ Every switch stays off until the one activation turns them on together; no step 
   It reads the current text right before it writes and writes exactly that text with the line first (`put_first`) once; a request without a decision is tried again with a fresh read, a bounded number of times.
   Its one gap is accepted: an edit of a person between the read and the write is overwritten, and GitHub keeps the earlier text in the edit history of the description.
 - The other kinds of record follow the review, one kind at a time, each behind its own switch and all of them built before the activation.
-- All other repositories, after the activation: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request` and `github.push`.
+- All other repositories, after the activation: the hub keeps repository and number in clear for every pull request a task creates or pushes to through the platform, from the registrations of `github.create_pull_request`, `github.push` and `github.rebase`.
   It keeps them in a row of its own per pull request (`hub.pull_record_pull`), because `hub.core_pull`, `hub.core_pull_task` and the route `GET …/pulls/{owner}/{name}/{number}` serve the core repositories only.
-  That row holds its head and its task as the device names them in clear when a session of that task creates the pull request or pushes to it (the registrations of `github.create_pull_request` and `github.push`), never as a review names them, and the counts of open merge blockers and to-dos left.
+  That row holds its head and its task as the device names them in clear when a session of that task creates the pull request, pushes to it or rebases it (the registrations of `github.create_pull_request`, `github.push` and `github.rebase`), never as a review names them, and the counts of open merge blockers and to-dos left.
   It records them like those of the core repositories.
   Their light checks start on the Review 1 record and their Ready follows the record (section "The rules that change").
   In a repository whose workflows still read review comments, the light checks start on the comment, as today, until the hub decides CI there.
@@ -566,7 +567,11 @@ Every switch stays off until the one activation turns them on together; no step 
   The row is keyed by organization, repository and number, so a public repository's records stay visible to the members of the organization only.
   The hub tells every device in its answer of the core repositories that it keeps these rows, and a device names the head only then and only for a creation or push it knows the head of; a push without an open pull request names none and fills no row.
   The row moves only to a later registration, and at a new head its count of open merge blockers is that of the review records of the new head.
-  With the switch on a review of such a pull request is a record only and no comparison with a comment runs; without a row it is accepted as today, at another head it is refused as `stale_head`, from a session of another task as `not_reviewer`, and a second one of the same run as `review_recorded`.
+  This step lands in two pull requests: the first builds the rows, the records, their routes and the to-dos, and the second builds the light checks on the record, Ready from the record and the prompts of the sessions.
+  The switch `pull_records_all_repositories` stays off until the second pull request is merged.
+  Until then a review of such a pull request is still posted as a comment and is also stored as a record, without a comparison of the two.
+  With the switch on a review of such a pull request is stored as a record and no comparison with a comment runs; without a row it is accepted as today, at another head it is refused as `stale_head`, from a session of another task as `not_reviewer`, and a second one of the same run as `review_recorded`.
+  A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row.
   The first page of the records of the pull request names the row with its head and counts, and its findings and to-dos come through the same calls as those of a core repository.
   With the switch off a pull request outside the core repositories behaves as before, and its routes answer as for an unknown pull request.
 

@@ -35,10 +35,11 @@ before the runners (ADR-027, additive), so an older hub only delays the registra
 
 **Outside the core repositories** (docs/platform/pull-request-records.md, "Order of the work", last step): while the
 hub's answer names `all_repositories: true` (its switch `pull_records_all_repositories`; an older hub never does), a row
-of role `created`, `adopted` or `pushed` that names no listed core repository of the core organization - also a row of
-another organization - carries `pull {repo, number, head_sha}`, so the hub keeps the pull request's head and task for
-its review records. The head is the push's commit, and for a creation the commit of the task's newest push to its
-branch before it (`head_of`); without a known head the row goes out without `pull`, as before. A push to a branch
+of role `created`, `adopted`, `pushed` or `rebased` that names no listed core repository of the core organization -
+also a row of another organization - carries `pull {repo, number, head_sha}`, so the hub keeps the pull request's head
+and task for its review records. The head is the push's commit or the rebase's new head, and for a creation the head of
+the task's newest push or rebase of its branch before it (`head_of`); without a known head the row goes out without
+`pull`, as before. A push to a branch
 without a pull request waits as above and names none.
 
 A read counts once per session and pull request (the first one). A `github.create_pull_request` that found the pull
@@ -146,7 +147,7 @@ Core = tuple[str | None, frozenset[str], bool]
 device), its listed repositories, `owner/name` in lower case, and whether the hub keeps pull requests outside them
 (`all_repositories`, absent from an older hub: False). Only the hub's answer gives it; the device has no default of its
 own."""
-NOTED = frozenset({"created", "adopted", "pushed"})
+NOTED = frozenset({"created", "adopted", "pushed", "rebased"})
 """The roles whose row names the head of a pull request outside the core repositories (module docstring)."""
 
 
@@ -171,14 +172,15 @@ async def core_repos(env: ContextEnv) -> Core | str:
 
 
 async def head_of(env: ContextEnv, touch: Touch, repo: str) -> str | None:
-    """The head of the pull request a creation or a push names (module docstring, "Outside the core repositories"):
-    the push's commit (`result.sha`, else `params.commit_sha`); for a creation the commit of the task's newest push to
-    its branch (`params.head`) before it (`store.head_of_branch`); None without one or for another type."""
+    """The head of the pull request a row of a role in `NOTED` names (module docstring, "Outside the core
+    repositories"): the push's commit (`result.sha`, else `params.commit_sha`), the rebase's new head
+    (`result.new_sha`); for a creation - the one other type of those roles - the head of the task's newest push or
+    rebase of its branch (`params.head`) before it (`store.head_of_branch`). None without one."""
     if touch.type == "github.push":
         return _sha(touch.result.get("sha")) or _sha(touch.params.get("commit_sha"))
-    branch = _text(touch.params.get("head"))
-    if touch.type != "github.create_pull_request" or branch is None:
-        return None
+    if touch.type == "github.rebase":
+        return _sha(touch.result.get("new_sha"))
+    branch = str(touch.params.get("head"))
     async with env.sessions.transaction() as conn:
         found = await store.head_of_branch(conn, touch.task_id, repo, branch, at=touch.created_at)
     return _sha(found)

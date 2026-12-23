@@ -2,14 +2,17 @@
 switch `pull_records_all_repositories`, `agent_hub.records.outside`), through the device API on a real PostgreSQL:
 
 - `GET /v1/device/core-repos` names `all_repositories` while the switch is on;
-- the involvement rows of `github.create_pull_request` and `github.push` that name `pull {repo, number, head_sha}`
-  write the pull request's row of `hub.pull_record_pull` - also for a session outside the core organization -, a newer
-  one moves it, a replay and a repository listed only for the overview write none, another role is refused;
+- the involvement rows of `github.create_pull_request`, `github.push` and `github.rebase` that name
+  `pull {repo, number, head_sha}` write the pull request's row of `hub.pull_record_pull` - also for a session outside
+  the core organization -, a newer one moves it, a replay and a repository listed only for the overview write none,
+  another role is refused;
 - check H3f decides a review record of such a pull request against that row (`not_kept`, `stale_head`, `not_reviewer`,
   `review_recorded`, `not_core` for an overview repository) and stores an accepted one with the row's counts, without
   a comparison with a review comment;
+- a to-do of the row's task is done by such a pull request at the row's head (`task.todo_done` and the route; the
+  to-do names the row in `done_pull_id`), another task's to-do or another head is refused;
 - with the switch off the device is asked for no head, a `pull` with one is dropped and the review stays a comment
-  (`not_core`), as before."""
+  (`not_core`) and a to-do is done by no such pull request (`not_found` with the reason `repo`), as before."""
 
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ from tests.platform.hub.operations.test_review_records import ACCEPTED, refused,
 from tests.platform.hub.orgs.support import new_id
 
 REPO = "Example-Org/Outside"
-HEAD, NEWER = "a" * 40, "e" * 40
+HEAD, NEWER, REBASED = "a" * 40, "e" * 40, "f" * 40
 OUTSIDE_OFF = without(features.PULL_RECORDS_ALL_REPOSITORIES)
 outside_off = pytest.mark.parametrize("switches", [OUTSIDE_OFF], ids=["outside-off"])
 
@@ -96,6 +99,10 @@ def test_a_creation_and_a_push_keep_the_row_of_the_pull_request(ops: Ops) -> Non
     # a replay writes nothing, also one that names another head
     assert involve(ops, pusher, pushed, "pushed", pull={**pull, "head_sha": HEAD}) == (200, {"replayed": True})
     assert rows(ops) == [(REPO.lower(), 544, NEWER, other, 0, 0)]
+    # a rebase, later: the row follows its new head
+    ops.hub.clock.advance(5)
+    assert noted(ops, session, "github.rebase", "rebased", head=REBASED) == (200, {"replayed": False})
+    assert rows(ops) == [(REPO.lower(), 544, REBASED, task, 0, 0)]
     # another role never names a head
     commented = done(ops, session, "github.comment")
     refusal = (400, {"error": "request_invalid", "detail": {"pointers": ["/pull/head_sha"]}})
@@ -131,6 +138,75 @@ def test_a_review_record_outside_is_decided_against_the_row(ops: Ops) -> None:
     # both records carry the fixed clock's millisecond, so their IDs do not order them
     assert sorted(row[2] for row in records(ops)) == [1, 2]
     assert told(ops.register(verdict(ops, session, repo=REPO, number=545)).json()) == stored_none("not_kept")
+
+
+def added(ops: Ops, session: str) -> str:
+    """A session's to-do: the ID of its accepted `task.todo_add`."""
+    body = {**ops.request(session, "task.todo_add"), "task_todo": {}}
+    answer = ops.register(body).json()
+    assert answer["state"] == "accepted", answer
+    return str(answer["todo"]["todo"]["id"])
+
+
+def marked(ops: Ops, session: str, todo: str, *, head: str = HEAD) -> Any:
+    """The answer of the session's `task.todo_done` naming the pull request `REPO#544` at `head`."""
+    fields = {"todo_id": todo, "repo": REPO, "number": 544, "head_sha": head}
+    answer = ops.register({**ops.request(session, "task.todo_done"), "task_todo": fields}).json()
+    assert answer["state"] == "accepted", answer
+    return answer["todo"]
+
+
+def done_rows(ops: Ops, task: str) -> list[tuple[Any, ...]]:
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT state, done_repo_id IS NULL, done_pull_id IS NOT NULL, done_number, done_head_sha"
+        " FROM hub.task_todo_item WHERE task_id = %s ORDER BY position",
+        task,
+    )
+    return found
+
+
+def test_a_todo_is_done_by_a_pull_request_outside_of_its_task_at_its_head(ops: Ops) -> None:
+    task, session = ops.session()
+    todo = added(ops, session)
+    # no row yet: the pull request is unknown
+    assert marked(ops, session, todo) == {"error": "not_found", "reason": "pull"}
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    # another head than the row's
+    assert marked(ops, session, todo, head=NEWER) == {"error": "conflict", "reason": "head"}
+    # a to-do of another task: the row's task is not its task
+    _other, stranger = ops.session()
+    assert marked(ops, stranger, added(ops, stranger)) == {"error": "not_found", "reason": "pull"}
+    assert done_rows(ops, task) == [("open", True, False, None, None)]
+    answer = marked(ops, session, todo)
+    assert (answer["todo"]["done"]["repo"], answer["todo"]["done"]["number"], answer["open_todos"]) == (
+        REPO.lower(),
+        544,
+        0,
+    )
+    assert done_rows(ops, task) == [("done", True, True, 544, HEAD)]
+    # a person marks one done the same way, through the route
+    writer = ops.scene.writer
+    person = writer.browser.post(f"/v1/tasks/{task}/todos", json={"todo_id": new_id()}).json()["todo"]["id"]
+    path = f"/v1/tasks/{task}/todos/{person}/done"
+    stale = writer.browser.post(path, json={"repo": REPO, "number": 544, "head_sha": NEWER})
+    assert (stale.status_code, stale.json()) == (409, {"error": "conflict", "detail": {"reason": "head"}})
+    shown = writer.browser.post(path, json={"repo": REPO, "number": 544, "head_sha": HEAD})
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["todo"]["done"]["repo"] == REPO.lower()
+    assert done_rows(ops, task) == [("done", True, True, 544, HEAD), ("done", True, True, 544, HEAD)]
+
+
+@outside_off
+def test_with_the_switch_off_no_todo_is_done_outside(ops: Ops) -> None:
+    task, session = ops.session()
+    todo = added(ops, session)
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    assert marked(ops, session, todo) == {"error": "not_found", "reason": "repo"}
+    writer = ops.scene.writer
+    path = f"/v1/tasks/{task}/todos/{todo}/done"
+    answer = writer.browser.post(path, json={"repo": REPO, "number": 544, "head_sha": HEAD})
+    assert (answer.status_code, answer.json()) == (404, {"error": "not_found", "detail": {"reason": "repo"}})
+    assert done_rows(ops, task) == [("open", True, False, None, None)]
 
 
 @outside_off

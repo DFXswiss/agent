@@ -21,6 +21,9 @@ The storage is `agent_hub.records.store`; this module adds what both ways around
   `hub.core_pull_task`), else `not_found` with the reason `pull`, also for a pull request the hub does not know; and
   the named head is the head the hub keeps for it (`core_pull.head_sha`), else `conflict` with the reason `head` - a
   head the hub has not read yet is refused until it has (pull-request-records.md, "How the to-do list is built").
+  While `pull_records_all_repositories` is on, a pull request of a repository the organization does not list at all
+  names its row of `hub.pull_record_pull` instead (`task_todo_item.done_pull_id`): the row's task is the to-do's task
+  and the named head is the row's head, with the same reasons.
 
 The text of a to-do is a sealed event of the task's workgroup whose `ref` is the to-do's ID: kind `task.todo` for a
 person's to-do (the client stores it through the event routes), the `operation.params` of the `task.todo_add` of a
@@ -82,17 +85,19 @@ def repo_names(connection: Connection, repos: Sequence[UUID]) -> dict[UUID, str 
 
 
 def shown(connection: Connection, todos: Sequence[store.Todo]) -> list[dict[str, Any]]:
-    """The to-dos in the shape of an answer (module docstring). A to-do of a pull request outside the core repositories
-    (`Todo.pull`, switch `pull_records_all_repositories`) is named by its row of `hub.pull_record_pull`: one more
-    statement on that primary key, only when the page holds such a to-do."""
+    """The to-dos in the shape of an answer (module docstring). A pull request outside the core repositories a to-do
+    was left or done by (`Todo.pull`, `Todo.done_pull`, switch `pull_records_all_repositories`) is named by its row of
+    `hub.pull_record_pull`: one more statement on that primary key, only when the page holds such a to-do."""
     repos = [repo for todo in todos for repo in (todo.repo, todo.done_repo) if repo is not None]
     names = repo_names(connection, repos)
-    pulls = store.outside_names(connection, [todo.pull for todo in todos if todo.pull is not None])
+    rows = [row for todo in todos for row in (todo.pull, todo.done_pull) if row is not None]
+    pulls = store.outside_names(connection, rows)
     answer = []
     for todo in todos:
         item = todo.api()
         origin = names.get(todo.repo) if todo.repo is not None else pulls.get(todo.pull) if todo.pull else None
-        for part, name in (("pull", origin), ("done", names.get(todo.done_repo) if todo.done_repo else None)):
+        done_by = names.get(todo.done_repo) if todo.done_repo else pulls.get(todo.done_pull) if todo.done_pull else None
+        for part, name in (("pull", origin), ("done", done_by)):
             found = item[part]
             if found is not None:
                 found.pop("repo_id")
@@ -115,16 +120,37 @@ def _count(connection: Connection, task: TaskRow) -> int:
     return store.open_todos(connection, task.org_id, task.id) or 0
 
 
-def done_pull(connection: Connection, task: TaskRow, repo: str, number: int, head: str) -> UUID:
-    """The repository of the pull request `repo#number` at `head` that a to-do of `task` is done by, checked against
-    the hub's facts (module docstring): two statements, before anything is written."""
-    repo_id = listed_repo(connection, task.org_id, repo)
+def done_pull(
+    connection: Connection, task: TaskRow, repo: str, number: int, head: str, *, beyond: bool = False
+) -> tuple[UUID | None, UUID | None]:
+    """The pull request `repo#number` at `head` that a to-do of `task` is done by, checked against the hub's facts
+    (module docstring), before anything is written: `(repository, None)` of a core repository, two statements. With
+    `beyond` (switch `pull_records_all_repositories` on) a repository the organization does not list at all names its
+    row of `hub.pull_record_pull` instead, `(None, row)` (`_outside_pull`)."""
+    try:
+        repo_id = listed_repo(connection, task.org_id, repo)
+    except HubError:
+        if not beyond or outside.listed(connection, task.org_id, repo) is not None:
+            raise
+        return None, _outside_pull(connection, task, repo, number, head)
     row = connection.execute(TASK_PULL, (repo_id, number, task.id)).fetchone()
     if row is None:
         raise HubError("not_found", detail={"reason": "pull"})
     if row[0] != head:
         raise HubError("conflict", detail={"reason": "head"})
-    return repo_id
+    return repo_id, None
+
+
+def _outside_pull(connection: Connection, task: TaskRow, repo: str, number: int, head: str) -> UUID:
+    """The row of a pull request outside the core repositories a to-do of `task` is done by (`store.outside_of`, one row
+    by key): the row's task - the task that created or last pushed to it - is the to-do's task, else `not_found` with
+    the reason `pull`, also without a row; the named head is the row's head, else `conflict` with the reason `head`."""
+    found = store.outside_of(connection, task.org_id, repo.lower(), number)
+    if found is None or found.task != task.id:
+        raise HubError("not_found", detail={"reason": "pull"})
+    if found.head != head:
+        raise HubError("conflict", detail={"reason": "head"})
+    return found.id
 
 
 def lock_audit(connection: Connection) -> None:
@@ -172,12 +198,23 @@ def done(
     number: int,
     head: str,
     now: datetime,
+    beyond: bool = False,
 ) -> dict[str, Any]:
-    """A person marks an open to-do done by a pull request of the task at its head (`POST .../todos/{todo}/done`)."""
+    """A person marks an open to-do done by a pull request of the task at its head (`POST .../todos/{todo}/done`);
+    `beyond` as of `done_pull`."""
     lock_audit(connection)
-    repo_id = done_pull(connection, task, repo, number, head)
+    repo_id, pull_id = done_pull(connection, task, repo, number, head, beyond=beyond)
     todo = store.finish_todo(
-        connection, task.org_id, task.id, todo_id, repo=repo_id, number=number, head=head, now=now, by=user
+        connection,
+        task.org_id,
+        task.id,
+        todo_id,
+        repo=repo_id,
+        pull=pull_id,
+        number=number,
+        head=head,
+        now=now,
+        by=user,
     )
     _audit(connection, DONE, task, user, todo, now=now)
     return {"todo": shown(connection, [todo])[0], "open_todos": _count(connection, task)}

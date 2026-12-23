@@ -12963,7 +12963,7 @@
         "updated_at"
       ],
       "additionalProperties": false,
-      "description": "a pull request outside the core repositories in the first page of its records (switch pull_records_all_repositories, migration 20261223213000_pull_record_pull): owner/name in lower case, number, the head and the task of the newest registration of github.create_pull_request or github.push, the merge blockers of the review records at that head and the to-dos its records opened"
+      "description": "a pull request outside the core repositories in the first page of its records (switch pull_records_all_repositories, migration 20261223213000_pull_record_pull): owner/name in lower case, number, the head and the task of the newest registration of github.create_pull_request, github.push or github.rebase, the merge blockers of the review records at that head and the to-dos its records opened"
     },
     "pull_finding": {
       "type": "object",

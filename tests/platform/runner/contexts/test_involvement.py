@@ -401,6 +401,30 @@ def test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_h
     run(rig, body)
 
 
+def test_a_rebase_outside_the_core_repositories_names_its_new_head(rig: Rig) -> None:
+    """Switch `pull_records_all_repositories`: a rebase that moved the branch names its new head (`result.new_sha`), a
+    creation after it takes that head as the branch's newest, and a creation that names no branch and has no push or
+    rebase before it names none."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos, ck.store.all_repositories = ORG, ["owner/core"], True
+        moved = "d" * 40
+        created = await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH}, {"number": 545})
+        rebase = {"upstream": REPO, "branch": BRANCH, "up_to_date": False, "new_sha": moved}
+        rebased = await op(ck, "github.rebase", {"repo": REPO, "branch": BRANCH, "onto": "develop"}, rebase)
+        reopened = await op(ck, "github.create_pull_request", {"repo": REPO, "head": BRANCH}, {"number": 546})
+        unnamed = await op(ck, "github.create_pull_request", {"repo": REPO}, {"number": 547})
+        assert await involvement.round(ck.contexts) == 4
+        assert "pull" not in ck.store.involved[created]
+        assert ck.store.involved[rebased]["role"] == "rebased"
+        assert ck.store.involved[rebased]["pull"] == {"repo": REPO, "number": 545, "head_sha": moved}
+        assert ck.store.involved[reopened]["pull"] == {"repo": REPO, "number": 546, "head_sha": moved}
+        assert "pull" not in ck.store.involved[unnamed]
+
+    run(rig, body)
+
+
 def test_the_core_list_read_fails(rig: Rig) -> None:
     """Without the hub's list - a transport failure or any refusal - the round sends nothing, logs the failure once and
     gives every due row the backoff of a failing hub: a round right after it sends no second list read, and the rows go
