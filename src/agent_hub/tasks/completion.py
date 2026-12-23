@@ -301,10 +301,18 @@ _OUTCOMES = (
     " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
 )
 _STORE_ALL = (
-    "UPDATE hub.pr_link l SET outcome = k.outcome, outcome_at = k.at, outcome_seen_at = k.seen"
+    "WITH locked AS (SELECT l.wg_id, l.epoch, l.tag FROM hub.pr_link l"
+    " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
+    " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
+    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR UPDATE OF l)'
+    " UPDATE hub.pr_link l SET outcome = k.outcome, outcome_at = k.at, outcome_seen_at = k.seen"
     " FROM unnest(%b::uuid[], %b::int[], %b::text[], %b::text[], %b::timestamptz[], %b::timestamptz[])"
-    " AS k(wg_id, epoch, tag, outcome, at, seen) WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
+    " AS k(wg_id, epoch, tag, outcome, at, seen), locked WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch"
+    " AND l.tag = k.tag AND locked.wg_id = l.wg_id AND locked.epoch = l.epoch AND locked.tag = l.tag"
 )
+"""The outcomes of a page in one statement; its links are locked first in key order (`locked`), the order the writers
+of the links of one pull request lock in (`agent_hub.contexts.same`, contracts/changes/PR-LINK-SAME.md), so the update
+never holds a higher key of a pull request while such a writer holds a lower one."""
 
 
 KeptOutcomes = dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]]
@@ -352,7 +360,8 @@ def _record(
         audited.append(_audited(device, item, scope, now))
     if written:
         rows = [(*key, *values) for key, values in written.items()]
-        connection.execute(_STORE_ALL, tuple([row[index] for row in rows] for index in range(6)))
+        columns = [[row[index] for row in rows] for index in range(6)]
+        connection.execute(_STORE_ALL, (*columns[:3], *columns))
     return audited
 
 

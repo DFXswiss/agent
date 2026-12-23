@@ -82,6 +82,8 @@ FROM generate_series(1, %(count)s) i
 """
 ROTATIONS = 3
 """Rotations of the organization's key, each a single request measured on its own (a rotation is no repeat)."""
+HISTORY = 100_000
+"""Finished transfer items of the moved login itself (`_transfer`): the reservation's lookup reads none of them."""
 
 
 def _central_executor(studio: Studio) -> Actor:
@@ -245,6 +247,52 @@ def _rotations(
     return worst
 
 
+HOLD = 0.02
+"""How long another transaction keeps holding the person's lock once a request is seen waiting on it
+(`_while_held`)."""
+
+
+def _while_held(studio: Studio, person: str, call: Callable[[], Any]) -> tuple[float, float]:
+    """`call` (one request) while another transaction holds the person's row (`records.lock_owner`, the first lock
+    of every transfer write, `orgowned._lock_owners`): that transaction waits until a backend waits behind the row
+    (`pg_locks` of the kind `tuple` on `hub.principal`, `pg_stat_activity` `Lock`), holds it `HOLD` longer and
+    commits. The request's whole time from its start, the lock wait included, and the time the row was held after the
+    request began to wait - both in seconds."""
+    import threading  # noqa: PLC0415
+
+    locked, seen, held = threading.Event(), threading.Event(), []
+
+    def holder() -> None:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (person,))
+            mine = connection.info.backend_pid
+            locked.set()
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and not seen.is_set():
+                with studio.hub.pool.connection() as watch:
+                    row = watch.execute(
+                        "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                        " JOIN pg_stat_activity a ON a.pid = l.pid WHERE l.locktype = 'tuple'"
+                        " AND c.relname = 'principal' AND l.pid <> %s AND a.wait_event_type = 'Lock'",
+                        (mine,),
+                    ).fetchone()
+                if row is not None and int(row[0]) > 0:
+                    seen.set()
+                else:
+                    time.sleep(0.002)
+            began = time.perf_counter()
+            time.sleep(HOLD)
+            held.append(time.perf_counter() - began)
+
+    thread = threading.Thread(target=holder)
+    thread.start()
+    assert locked.wait(10)
+    total = slowest_once(call)
+    thread.join(10)
+    assert seen.is_set(), "the request never waited on the person's lock"
+    return total, held[0]
+
+
 def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[str, float]:
     """The move of the admin's own login of the second program (`agent-platform subscriptions transfer --program`) at
     the volume: first refused while the organization holds its record (`409 conflict` `exists`, the probe
@@ -257,18 +305,50 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
     base = f"/v1/orgs/{studio.org}/subscription-transfers"
     found: dict[str, float] = {}
 
-    def job(direction: str, filter_text: str, code: int) -> str:
+    def job(direction: str, filter_text: str, code: int, label: str = "") -> str:
         made = str(uuid7())
         body = {"id": made, "direction": direction, "filter": filter_text, "subscriptions": [moved_id]}
-        found[f"POST /v1/orgs/{{org}}/subscription-transfers ({direction}, {code})"] = slowest_once(
+        found[f"POST /v1/orgs/{{org}}/subscription-transfers ({direction}, {code}{label})"] = slowest_once(
             lambda: status(admin.browser.post(base, json=body), code)
         )
         return made
 
-    job("to_org", "program", 409)
+    job("to_org", "program", 409, " exists")
     with owner.transaction():
         owner.execute("DELETE FROM hub.credential WHERE id = %s", (record_id,))
-    forth = job("to_org", "program", 200)
+        # a long finished history of the same login (`HISTORY` jobs, each with its one done or failed item), which
+        # the reservation's lookup never reads (`orgowned._PENDING_PROGRAM`, its partial index)
+        owner.execute(
+            "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
+            " created_at, updated_at) SELECT gen_random_uuid(), %s, %s, 'to_org', 'history', 1, g %% 2, 1 - g %% 2,"
+            " '2026-01-01'::timestamptz, '2026-01-01'::timestamptz FROM generate_series(1, %s) g",
+            (studio.org, admin.id, HISTORY),
+        )
+        owner.execute(
+            "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+            " updated_at) SELECT id, %s, %s, %s, CASE WHEN done = 1 THEN 'done' ELSE 'failed' END, updated_at"
+            " FROM hub.subscription_transfer WHERE filter = 'history'",
+            (moved_id, admin.id, studio.org),
+        )
+        owner.execute("ANALYZE hub.subscription_transfer_item")
+    left = job("to_org", "program", 200)
+    # a second job of the same login while the first one's item is pending: `duplicate` (`orgowned._reserve_program`)
+    job("to_org", "program", 409, " duplicate")
+    # the first job's item an hour old (aged by the owner connection, outside the measure): the next start releases it
+    # (`released`, `orgowned.RESERVATION_S`) and reserves the login for itself
+    with owner.transaction():
+        owner.execute(
+            "UPDATE hub.subscription_transfer_item SET updated_at = updated_at - interval '1 hour'"
+            " WHERE transfer_id = %s",
+            (left,),
+        )
+    forth = job("to_org", "program", 200, " releasing an hour-old reservation")
+    # contended: a start of the login while another transaction holds the person's lock (`_while_held`), the whole
+    # request from its start, the lock wait included; the hub's own figure of the route takes the same request
+    again = {"id": str(uuid7()), "direction": "to_org", "filter": "program", "subscriptions": [moved_id]}
+    total, held = _while_held(studio, admin.id, lambda: status(admin.browser.post(base, json=again), 409))
+    found["POST /v1/orgs/{org}/subscription-transfers (to_org, 409 duplicate, contended)"] = total
+    found["held: the person's lock after that start began to wait"] = held
     sealed = studio.desk.record(
         studio.org_actor, KIND, record_id=moved_id, version=2, epoch=epoch, author=admin, key=studio.org_key(epoch),
         body=PROGRAM_LOGIN,
@@ -279,11 +359,13 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
     )
     back = job("to_user", f"back={forth}", 200)
     returned = {"record": studio.desk.record(admin, KIND, record_id=moved_id, version=3, body=PROGRAM_LOGIN)}
-    found["PUT .../items/{id} (the program's login back to the person)"] = slowest_once(
-        lambda: status(
-            admin.browser.put(f"{base}/{back}/items/{moved_id}", json={**returned, "expected_version": 2}), 200
-        )
+    url = f"{base}/{back}/items/{moved_id}"
+    # contended: the item back while another transaction holds the person's lock, the lock wait included
+    total, held = _while_held(
+        studio, admin.id, lambda: status(admin.browser.put(url, json={**returned, "expected_version": 2}), 200)
     )
+    found["PUT .../items/{id} (the program's login back to the person, contended)"] = total
+    found["held: the person's lock after that item began to wait"] = held
     return found
 
 
@@ -422,4 +504,74 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
     figures.update(_at_hub(at_hub))
     report(figures)
     assert "at the hub: POST /v1/orgs/{org}/credentials/rotate" in figures, figures
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(300)
+def test_a_write_that_waited_for_an_owners_lock_ends_within_100_ms_after_it(desk: Any) -> None:
+    """ADR-1191 for the contended writes of a transfer (`orgowned._lock_owners`): each write below waits on an owner's
+    row while another one's transaction holds it (`test_org_program_subscription._concurrent` shows the wait in
+    `pg_locks` before the first one commits), and ends within 100 ms after that commit - a second start of the login,
+    an item after a renewal of the login, a rotation of the organization's key after an item, and an item back after
+    an item forth of another record of the same person."""
+    from tests.platform.hub.subscriptions import test_org_program_subscription as moves  # noqa: PLC0415
+
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    first_program._first_key(studio)
+    record_id = moves._own(studio, admin)
+    figures: dict[str, float] = {}
+
+    def contended(label: str, first: Any, second: Any) -> Any:
+        measured: list[float] = []
+        result = moves._concurrent(studio, first, second, waits_on=moves.OWNER_RELATIONS, measured=measured)
+        figures[f"contended: {label}, after the first one committed"] = measured[0]
+        return result
+
+    job = UUID(uuid7())
+    contended(
+        "a second start of the login",
+        moves._start(studio, admin, job, record_id),
+        moves._start(studio, admin, UUID(uuid7()), record_id),
+    )
+    _online(studio, studio.scene.device)
+    renewed = studio.desk.record(admin, KIND, author=studio.scene.device, version=2, record_id=record_id)
+    item = moves._put_item(studio, admin, str(job), moves._record(studio, admin, version=2, record_id=record_id), 1)
+    contended("an item after a renewal of the login", moves._renewal(studio, renewed, 1), item)
+    sealed = moves._record(studio, admin, version=3, record_id=record_id)
+    assert moves._item(studio, admin, str(job), sealed, 2).json() == {"state": "done", "version": 3}
+    back = moves._job(studio, admin, "to_user", record_id, f"back={job}")
+    returned = studio.desk.record(admin, KIND, record_id=record_id, version=4, body=PROGRAM_LOGIN)
+    contended(
+        "a rotation of the organization's key after an item",
+        moves._put_item(studio, admin, back, returned, 3),
+        moves._rotation(studio, 2, []),
+    )
+    forth, other = moves._further(studio, admin), moves._further(studio, admin)
+    first = moves._job(studio, admin, "to_org", other, "domain=example.com")
+
+    def org_sealed(rid: str, version: int) -> dict[str, Any]:
+        return studio.desk.record(
+            studio.org_actor,
+            "claude_subscription",
+            version=version,
+            epoch=2,
+            author=admin,
+            key=studio.org_key(2),
+            body={"kind": "oauth_login"},
+            record_id=rid,
+        )
+
+    assert moves._item(studio, admin, first, org_sealed(other, 2), 1).json() == {"state": "done", "version": 2}
+    to_org = moves._job(studio, admin, "to_org", forth, "domain=example.com")
+    to_user = moves._job(studio, admin, "to_user", other, f"back={first}")
+    home = studio.desk.record(admin, "claude_subscription", record_id=other, version=3, body={"kind": "oauth_login"})
+    contended(
+        "an item back after an item forth",
+        moves._put_item(studio, admin, to_org, org_sealed(forth, 2), 1),
+        moves._put_item(studio, admin, to_user, home, 2),
+    )
+    report(figures)
+    assert len(figures) == 4
     assert all(seconds < BOUND for seconds in figures.values()), figures

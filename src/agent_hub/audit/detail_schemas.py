@@ -1916,6 +1916,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -1987,6 +1988,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2058,6 +2060,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2129,6 +2132,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2200,6 +2204,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2271,6 +2276,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2342,6 +2348,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2413,6 +2420,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -2484,6 +2492,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "merge_release_base",
                         "runner_outdated",
                         "params_lost",
+                        "question_needs_reason",
                     ],
                 },
                 {"type": "null"},
@@ -3108,6 +3117,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["event", "pull", "state", "reason", "count"],
     },
+    "pr.same": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "same_epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+            "same_tag": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}, {"type": "null"}],
+        },
+        "required": ["epoch", "same_epoch", "same_tag"],
+    },
     "pr.unattended": {
         "properties": {
             "pull_id": [
@@ -3144,6 +3161,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
+    "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
     "read.device.github_events": {"properties": {}, "required": []},
     "read.device.github_identities": {"properties": {}, "required": []},
@@ -3658,6 +3676,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["topic_id", "trigger", "trigger_field", "state", "actions", "version", "created"],
     },
+    "run_stream.close": {
+        "properties": {
+            "phase": [{"type": "string", "enum": ["workspace", "result"]}],
+            "reason": [{"type": "string", "enum": ["source_left", "target_left", "flow", "expired"]}],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["phase", "reason", "seconds", "bytes"],
+    },
+    "run_stream.connect": {
+        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result"]}]},
+        "required": ["phase"],
+    },
     "runner.alert": {
         "properties": {
             "alert": [{"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "minLength": 1, "maxLength": 64}],
@@ -3749,21 +3780,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["fact", "at"],
     },
-    "session.target_moved": {
-        "properties": {
-            "rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "at": [
-                {
-                    "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
-                        ":[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
-                }
-            ],
-        },
-        "required": ["rule", "at"],
-    },
     "session.context_fallback": {
         "properties": {
             "reason": [
@@ -3830,6 +3846,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "session.control": {
         "properties": {"action": [{"type": "string", "enum": ["interrupt", "stop", "suspend"]}]},
         "required": ["action"],
+    },
+    "session.early_stop": {
+        "properties": {
+            "case_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "step": [{"type": "string", "enum": ["ordered", "final", "delivered"]}],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "answers": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+        },
+        "required": ["case_id", "step", "reason", "answers"],
     },
     "session.failed": {
         "properties": {
@@ -3898,17 +3925,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["offline_since"],
     },
     "session.interruption_ended": {"properties": {}, "required": []},
-    "session.moved_target": {
-        "properties": {
-            "case_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
-            ],
-            "step": [{"type": "string", "enum": ["ordered", "final", "delivered"]}],
-            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
-            "answers": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
-        },
-        "required": ["case_id", "step", "reason", "answers"],
-    },
     "session.model_switched": {
         "properties": {
             "from_access": [{"type": "string", "enum": ["subscription", "api_key", "platform", "operator"]}],
@@ -3930,6 +3946,17 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["from_access", "to_access", "from_model", "to_model", "cause", "until"],
+    },
+    "session.moved_target": {
+        "properties": {
+            "case_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "step": [{"type": "string", "enum": ["ordered", "final", "delivered"]}],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "answers": [{"type": "integer", "minimum": 1, "maximum": 2147483647}, {"type": "null"}],
+        },
+        "required": ["case_id", "step", "reason", "answers"],
     },
     "session.orchestrator": {"properties": {}, "required": []},
     "session.pr_linked": {
@@ -4132,6 +4159,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "model_access", "model_id"],
     },
+    "session.stopped_early": {
+        "properties": {
+            "rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "cause": [{"type": "string", "enum": ["question", "announced", "open"]}],
+            "at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["rule", "cause", "at"],
+    },
     "session.stopping": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
@@ -4147,6 +4190,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
         },
         "required": ["reason", "model_access", "model_id"],
+    },
+    "session.target_moved": {
+        "properties": {
+            "rule": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["rule", "at"],
     },
     "session.urgency_held": {
         "properties": {
@@ -5158,24 +5216,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "requested": [{"type": "boolean"}],
         },
         "required": ["vm_id", "device_id", "requested"],
-    },
-    "run_stream.close": {
-        "properties": {
-            "phase": [{"type": "string", "enum": ["workspace", "result"]}],
-            "reason": [
-                {
-                    "type": "string",
-                    "enum": ["source_left", "target_left", "flow", "expired"],
-                }
-            ],
-            "seconds": [{"type": "integer", "minimum": 0}],
-            "bytes": [{"type": "integer", "minimum": 0}],
-        },
-        "required": ["phase", "reason", "seconds", "bytes"],
-    },
-    "run_stream.connect": {
-        "properties": {"phase": [{"type": "string", "enum": ["workspace", "result"]}]},
-        "required": ["phase"],
     },
     "vnc.close": {
         "properties": {

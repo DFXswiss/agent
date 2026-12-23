@@ -479,12 +479,24 @@ def mac_field(op_type: str, params: Mapping[str, Any]) -> dict[str, Any]:
     return {MAC_BOOKING: {"duration_minutes": minutes} if isinstance(minutes, int) else {}}
 
 
+REASON_LINE = "\n\nWhy only a person can settle it (ADR-2194): {reason}"
+"""The line that carries the `reason` of a `person.request` to the person it asks: the end of the captured task's
+description, so the recipient sees why only a person can answer (ADR-2194, "Question gate"). The reason's name as the
+session gave it; which names count is the hub's rule, the device names none of its own (rule E-76)."""
+
+
+def described(params: Mapping[str, Any]) -> str:
+    """The description of the task captured for the person: the request's text, then its reason when it names one."""
+    text, reason = str(params["text"]), params.get("reason")
+    return text if not isinstance(reason, str) else text + REASON_LINE.format(reason=reason)
+
+
 async def person_request(
     conn: AsyncConnection[Any], sealer: Sealer, op: Operation, *, at: str, params: Mapping[str, Any]
 ) -> dict[str, Any]:
     """The `person_request` of a checked `person.request` (ADR-351): a new task ID, the person, the urgency and the
-    task's `task.meta` `{title, description}` sealed and signed by this device, written once with the registration so
-    that every retry names the same task."""
+    task's `task.meta` `{title, description}` sealed and signed by this device (the description with the request's
+    reason, `described`), written once with the registration so that every retry names the same task."""
     task_id = uuid7()
     draft = event_draft(
         id=uuid7(),
@@ -495,7 +507,7 @@ async def person_request(
         task=task_id,
         kind="task.meta",
         ts=at,
-        body={"title": params["title"], "description": params["text"]},
+        body={"title": params["title"], "description": described(params)},
     )
     meta = await sealer.seal(conn, draft)
     if meta is None:

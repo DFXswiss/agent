@@ -329,7 +329,11 @@
         },
         "e93_agent_db_authority": {
           "type": "boolean",
-          "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "KONZEPT E-93, ADR-1869 part 1: the job evaluation.decide keeps one stored decision per open pull request of a core repository, read only from the Agent DB; no route of its own: only together with pull_decision_read does the answer of one pull request carry it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pull_decision_read": {
+          "type": "boolean",
+          "description": "docs/platform/pull-request-records.md, the Agent API: while it and e93_agent_db_authority are both on, the answer of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} carries the stored decision of the pull request (decision, ADR-1869 part 1); with either off, the answer has no decision; absent from a hub older than the feature, which a client reads as off"
         },
         "pulls_age_filter": {
           "type": "boolean",
@@ -402,6 +406,10 @@
         "records_decide": {
           "type": "boolean",
           "description": "docs/platform/pull-request-records.md, the record decides: the hub takes reviews from records only and the light checks start on the record; nothing is behind it yet; absent from a hub older than the feature, which a client reads as off"
+        },
+        "work_through": {
+          "type": "boolean",
+          "description": "ADR-2194, the owner's order of 2026-12-23: sessions work their task through to the end - the device state names the question rule question_rule, so human.question, human.approval and person.request of a main session need a reason a person alone can give (sign_in, missing_access, reserved_approval, order_conflict) and AskUserQuestion is refused with the same text, and the hub continues an early stop of a main session - the route GET /v1/device/early-stop-rule, the device-state fields question_rule and early_stop_rule_version, the job earlystop.decide and the notice kind early_stop are behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "github_mirror_checks_model": {
           "type": "boolean",

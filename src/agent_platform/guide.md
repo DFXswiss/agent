@@ -1284,6 +1284,7 @@ agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
+agent-platform pr same --wg <wg_id>                     # count each open pull request once: one linked again after a key rotation is one row with the age of its first open link; --dry-run lists them
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
 agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
@@ -1464,7 +1465,8 @@ each task of `involved`.
 same text the web client's "Fix conflicts" button sends).
 The task's own session then merges the base branch into
 the pull request's branch with a merge commit, resolves the conflicts and pushes the branch; it never merges, closes
-or force-pushes the pull request, and asks your user (`human.question`) when a resolution needs their decision.
+or force-pushes the pull request, decides a resolution it is unsure of itself and records it in the pull request, and
+asks your user (`human.question`, reason `order_conflict`) only when a resolution would change the core they decided.
 Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
@@ -1708,7 +1710,8 @@ printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
 agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
-                                             # the organization's key on a central executor that holds it, for every session
+                                             # the organization's key by a device that holds it (as `claude login` of
+                                             # the organization), for every session; only its quota is read centrally
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
@@ -2348,9 +2351,9 @@ queries).
 The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
 series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
 the series of a metric query; `truncated` when the answer would exceed 200 KiB.
-Only a session that runs on an Anthropic
-model reads logs, and only while every running session of its task does; once a task read logs, its sessions stay on
-Anthropic models.
+Only a session that runs on an own model access of the first or the second agent program reads logs (not DFX access
+or another provider), and only while every running session of its task does; once a task read logs, its sessions stay
+on such accesses.
 A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
 `rights_denied`; at most 2 queries of a task owner run at once, 20 per minute per task owner and per task, 4 on the
 whole platform (`limit_exceeded`).
@@ -2554,7 +2557,12 @@ request per subscription, and the hub shows the job to every admin (`--dry-run` 
 interruption; `--back --job` moves them back to you).
 `subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
-whose renewal is due is not moved (`renewal_due` names when), and `--back --job` brings it back to you.
+whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
+(`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.
+Every refusal after the job's start names its `transfer_id` (a lost answer to the start: `transfer_unconfirmed`, look
+it up with `--job`); a new transfer while an earlier job's item is pending is
+`transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
+login to another organization - then a new transfer releases it.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
 `subscriptions org-rotate --org`.
 A member that is no admin sees none of it.
