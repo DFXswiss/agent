@@ -166,23 +166,27 @@ def test_the_stop_waits_for_the_running_pass_and_leaves_no_thread() -> None:
     assert alive(began) == []
 
 
-def test_the_jobs_of_one_interval_start_apart() -> None:
-    """The start offsets of the hub's jobs (`spread_offsets`): the jobs of one interval start in even steps of
-    `min(interval, OFFSET_MAX_SECONDS) / n`, each offset below that span, the same for the same jobs in any order. So
-    they start 150 ms apart or more wherever the span holds that many steps; more jobs of one interval than fit (seven
-    every second at this head) take the widest even spread there is."""
+def test_no_two_jobs_start_together() -> None:
+    """The start offsets of the hub's jobs (`spread_offsets`), each below `min(interval, OFFSET_MAX_SECONDS)` and the
+    same for the same jobs in any order: no two first passes (`initial_delay_seconds` plus offset) of all registered
+    jobs begin within 50 ms of each other, never more than two within 150 ms, and the jobs of one interval keep their
+    passes 50 ms apart or more after the first one too (their starts modulo the interval). Before, jobs of different
+    intervals shared a start: `automation.rules` (every 5 s) and `ciplace.place` (every 2 s) both at 0.1818 s."""
     found = [job for job in concat_sequences(JOBS) if isinstance(job, Job)]
     offsets = spread_offsets(found)
     assert JobRunner(found, None).offsets == offsets == spread_offsets(list(reversed(found)))
     assert set(offsets) == {job.name for job in found}
+    assert all(0 <= offsets[job.name] < min(job.interval_seconds, OFFSET_MAX_SECONDS) for job in found)
+    firsts = sorted((job.initial_delay_seconds + offsets[job.name], job.name) for job in found)
+    close = [(a, b) for a, b in itertools.pairwise(firsts) if b[0] - a[0] < 0.05]
+    assert close == [], "first passes within 50 ms"
+    starts = [start for start, _name in firsts]
+    assert max(sum(1 for later in starts if start <= later < start + 0.15) for start in starts) <= 2
     for interval in {job.interval_seconds for job in found}:
-        starts = sorted(offsets[job.name] for job in found if job.interval_seconds == interval)
-        span = min(interval, OFFSET_MAX_SECONDS)
-        assert all(0 <= start < span for start in starts), interval
-        steps = [later - earlier for earlier, later in itertools.pairwise(starts)]
-        assert all(abs(step - span / len(starts)) < 1e-9 for step in steps), interval
-        if len(starts) * 0.15 <= span:
-            assert all(step >= 0.15 - 1e-9 for step in steps), interval
+        members = [job for job in found if job.interval_seconds == interval]
+        phases = sorted((job.initial_delay_seconds + offsets[job.name]) % interval for job in members)
+        gaps = [later - earlier for earlier, later in itertools.pairwise(phases)] + [phases[0] + interval - phases[-1]]
+        assert len(phases) == 1 or min(gaps) >= 0.05, interval
     assert no_offsets(found) == dict.fromkeys(offsets, 0.0)
 
 
