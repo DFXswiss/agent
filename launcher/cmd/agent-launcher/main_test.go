@@ -1,21 +1,27 @@
 package main
 
-// The wiring after the drop and the limits (run): each exit code of a failed start, and a launcher that runs until its
-// context ends, reaping what its predecessor left first. main itself - the drop, the configuration at its fixed path
-// and the limits - runs only as root on a device (identity/drop_test.go, limits/rlimit_test.go, the device rehearsal).
+// The wiring after the drop (launch, run): the configuration, the limits and each exit code of a failed start, and a
+// launcher that runs until its context ends, reaping what its predecessor left first. main itself is the drop and the
+// call of launch with the fixed path and limits.Apply; the drop runs only as root (identity/drop_test.go), the kernel
+// limits are limits/rlimit_test.go.
 
 import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/DFXswiss/agent/launcher/internal/agent"
 	"github.com/DFXswiss/agent/launcher/internal/config"
+	"github.com/DFXswiss/agent/launcher/internal/limits"
 )
 
 const roots = "../../../images/launcher/hub-roots.pem"
@@ -91,5 +97,70 @@ func TestALauncherRunsUntilItsContextEndsAfterItCleanedUp(t *testing.T) {
 	code := run(context.Background(), cfg, func(launcher *agent.Agent) { launcher.Bounds = func() error { return crossed } })
 	if code != agent.ExitLimits {
 		t.Fatalf("exit %d", code)
+	}
+}
+
+// keepRuntime restores the bounds of the runtime and the umask that launch sets for the process.
+func keepRuntime(t *testing.T) {
+	t.Helper()
+	memory := debug.SetMemoryLimit(-1)
+	procs := runtime.GOMAXPROCS(0)
+	mask := syscall.Umask(0o022)
+	syscall.Umask(mask)
+	t.Cleanup(func() {
+		debug.SetMemoryLimit(memory)
+		// the runtime's default cap of threads
+		debug.SetMaxThreads(10000)
+		runtime.GOMAXPROCS(procs)
+		syscall.Umask(mask)
+	})
+}
+
+// launch reads the configuration, applies the limits of its class and runs the launcher: a missing or broken
+// configuration exits exitConfig, a refused limit exitLimits, and a good start sets the runtime's bounds and runs until
+// its context ends.
+func TestLaunchReadsTheConfigurationAppliesTheLimitsAndRuns(t *testing.T) {
+	keepRuntime(t)
+	cfg := home(t)
+	ca, err := filepath.Abs(roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.CAFile = ca
+	raw, _ := json.Marshal(cfg)
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var applied []limits.Figures
+	apply := func(figures limits.Figures) error {
+		applied = append(applied, figures)
+		return nil
+	}
+	if code := launch(context.Background(), filepath.Join(t.TempDir(), "missing.json"), apply); code != exitConfig {
+		t.Fatalf("a missing configuration exited %d", code)
+	}
+	broken := filepath.Join(t.TempDir(), "broken.json")
+	os.WriteFile(broken, []byte(`{"schema":"other"}`), 0o600)
+	if code := launch(context.Background(), broken, apply); code != exitConfig || len(applied) != 0 {
+		t.Fatalf("a broken configuration exited %d after %d applies", code, len(applied))
+	}
+	refused := func(limits.Figures) error { return errors.New("setrlimit RLIMIT_NPROC: operation not permitted") }
+	if code := launch(context.Background(), path, refused); code != exitLimits {
+		t.Fatalf("a refused limit exited %d", code)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	if code := launch(ctx, path, apply); code != 0 {
+		t.Fatalf("a good start exited %d", code)
+	}
+	if len(applied) != 1 || applied[0] != limits.For(cfg.MaxVMs) {
+		t.Fatalf("the limits of the class were not applied: %+v", applied)
+	}
+	if runtime.GOMAXPROCS(0) != limits.Procs || debug.SetMemoryLimit(-1) != limits.MemorySoft {
+		t.Fatal("launch did not set the runtime's bounds")
+	}
+	if mask := syscall.Umask(0o077); mask != 0o077 {
+		t.Fatalf("launch left the umask %o", mask)
 	}
 }

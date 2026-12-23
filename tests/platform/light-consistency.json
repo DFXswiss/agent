@@ -41,6 +41,8 @@
     "tests/platform/launcher/test_one_account.py",
     "tests/platform/launcher/test_order_vectors.py",
     "tests/platform/launcher/test_plist.py",
+    "tests/platform/launcher/test_portable_shell.py",
+    "tests/platform/launcher/test_script_scenarios.py",
     "tests/platform/migrations/test_export_rules.py",
     "tests/platform/migrations/test_positions.py",
     "tests/platform/migrations/test_released.py",

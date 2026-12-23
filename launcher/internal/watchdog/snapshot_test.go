@@ -52,4 +52,10 @@ func TestTheNewestSnapshotOfALogWithOtherRecords(t *testing.T) {
 	if taker.Table == nil || taker.Kernel == nil || taker.Now == nil || !taker.last.Equal(LastSnapshot(ring)) {
 		t.Fatal("a taker over the real system calls reads the newest snapshot of its log")
 	}
+	if taker.Pending() == nil || taker.Pending().TakenAt != "2026-12-23T11:00:00.000Z" {
+		t.Fatalf("the newest snapshot no report carried is not pending: %+v", taker.Pending())
+	}
+	if newest, unsent := Restore(nil); !newest.IsZero() || unsent != nil {
+		t.Fatal("a launcher without a log restores a snapshot")
+	}
 }

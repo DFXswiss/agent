@@ -59,5 +59,7 @@ def test_the_job_runs_the_one_program_and_writes_no_output_of_its_own() -> None:
 
 def test_the_installation_installs_exactly_this_plist() -> None:
     text = INSTALL.read_text(encoding="utf-8")
-    assert '"$release/swiss.dfx.agent-launcher.plist" "$plist"' in text
+    # `$root` is empty on a device (LAUNCHER_TEST_ROOT is set only by tests/platform/launcher/test_script_scenarios.py)
+    assert '"$release/swiss.dfx.agent-launcher.plist" "$root$plist"' in text
     assert "plist=/Library/LaunchDaemons/swiss.dfx.agent-launcher.plist" in text
+    assert "root=${LAUNCHER_TEST_ROOT:-}" in text

@@ -80,6 +80,12 @@ def test_the_stall_rehearsal_names_no_account_and_bounds_every_service_call() ->
                 assert "bounded 20 " + program in line, line
     assert re.search(r'"\$limactl" --version', code)
     assert "bounded 20 env -i" in code
+    # no false PASS (tests/platform/launcher/test_script_scenarios.py runs it): a host agent only by a positive process
+    # ID, records only of this rehearsal, an interrupt ends it after the verified resume
+    assert "/^[1-9][0-9]*$/p" in code
+    assert "fresh " in code
+    assert "trap interrupted INT TERM" in code
+    assert "exit 130" in code
 
 
 def test_the_plist_names_no_account() -> None:

@@ -9,33 +9,60 @@
 # It creates exactly one account, `_agentlauncher`, with the fixed numeric IDs of launcher/internal/config/config.go
 # (UID and GID), and nothing else: no sudo rule, no wrapper, no slot account. The directory service is asked here, at
 # the installation, never at run time. The way back is uninstall.sh.
+#
+# It fails closed before it changes anything: a directory that cannot be read, a UID or GID held by another account or
+# group, or an account or group `_agentlauncher` with other IDs refuse the installation (exit 3). Every holder of an ID
+# is examined, not only the first. LAUNCHER_TEST_ROOT (tests only, tests/platform/launcher/test_script_scenarios.py)
+# puts every written path below a scratch directory; the configuration still names the device's paths.
 set -eu
 
 release=$1 hub=$2 limactl=$3 max_vms=$4 network=$5
 uid=470
 gid=470
 name=_agentlauncher
+root=${LAUNCHER_TEST_ROOT:-}
 home=/var/db/dfx-agent-launcher
 prefix=/opt/dfx-agent-launcher
 settings="/Library/Application Support/DFXAgentLauncher"
 plist=/Library/LaunchDaemons/swiss.dfx.agent-launcher.plist
 
+refuse() {
+	echo "install.sh: $*; nothing was changed" >&2
+	exit 3
+}
+
 [ "$(id -u)" = 0 ] || { echo "install.sh: run as root" >&2; exit 2; }
 case "$network" in user | vznat) ;; *) echo "install.sh: network is user or vznat" >&2; exit 2 ;; esac
 
-# the IDs must be free or already the launcher's
-taken_uid=$(dscl . -search /Users UniqueID "$uid" | awk 'NR==1 {print $1}')
-taken_gid=$(dscl . -search /Groups PrimaryGroupID "$gid" | awk 'NR==1 {print $1}')
-if [ -n "$taken_uid" ] && [ "$taken_uid" != "$name" ]; then echo "install.sh: UID $uid is taken" >&2; exit 3; fi
-if [ -n "$taken_gid" ] && [ "$taken_gid" != "$name" ]; then echo "install.sh: GID $gid is taken" >&2; exit 3; fi
+# every account and group of the local directory with its numeric IDs; a directory that cannot be read refuses
+users=$(dscl . -list /Users UniqueID) || refuse "the accounts of the directory cannot be read"
+primary=$(dscl . -list /Users PrimaryGroupID) || refuse "the primary groups of the accounts cannot be read"
+groups=$(dscl . -list /Groups PrimaryGroupID) || refuse "the groups of the directory cannot be read"
+[ -n "$users" ] && [ -n "$primary" ] && [ -n "$groups" ] || refuse "the directory answered no accounts or no groups"
+
+# the names that hold an ID, and the IDs that a name holds (one line each)
+holders() { printf '%s\n' "$1" | awk -v id="$2" '$NF == id { print $1 }'; }
+ids_of() { printf '%s\n' "$1" | awk -v n="$2" '$1 == n { print $NF }'; }
+
+uid_holders=$(holders "$users" "$uid")
+gid_holders=$(holders "$groups" "$gid")
+user_uid=$(ids_of "$users" "$name")
+user_gid=$(ids_of "$primary" "$name")
+group_gid=$(ids_of "$groups" "$name")
+# the IDs must be free or already the launcher's, and the launcher's account and group must hold exactly its IDs
+[ -z "$uid_holders" ] || [ "$uid_holders" = "$name" ] || refuse "UID $uid is taken by $(echo $uid_holders)"
+[ -z "$gid_holders" ] || [ "$gid_holders" = "$name" ] || refuse "GID $gid is taken by $(echo $gid_holders)"
+[ -z "$user_uid" ] || [ "$user_uid" = "$uid" ] || refuse "the account $name exists with UID $(echo $user_uid)"
+[ -z "$user_uid" ] || [ "$user_gid" = "$gid" ] || refuse "the account $name exists with the group ID $(echo $user_gid)"
+[ -z "$group_gid" ] || [ "$group_gid" = "$gid" ] || refuse "the group $name exists with GID $(echo $group_gid)"
 
 # the one account and its group
-if [ -z "$taken_gid" ]; then
+if [ -z "$group_gid" ]; then
 	dscl . -create "/Groups/$name"
 	dscl . -create "/Groups/$name" PrimaryGroupID "$gid"
 	dscl . -create "/Groups/$name" RealName "DFX agent launcher"
 fi
-if [ -z "$taken_uid" ]; then
+if [ -z "$user_uid" ]; then
 	dscl . -create "/Users/$name"
 	dscl . -create "/Users/$name" UniqueID "$uid"
 	dscl . -create "/Users/$name" PrimaryGroupID "$gid"
@@ -46,21 +73,22 @@ if [ -z "$taken_uid" ]; then
 fi
 
 # the program (root-owned) and the launcher's own home (its account's, 0700)
-install -d -o root -g wheel -m 0755 "$prefix/bin" "$settings"
-install -o root -g wheel -m 0755 "$release/agent-launcher" "$prefix/bin/agent-launcher"
+install -d -o root -g wheel -m 0755 "$root$prefix/bin" "$root$settings"
+install -o root -g wheel -m 0755 "$release/agent-launcher" "$root$prefix/bin/agent-launcher"
 # the pinned roots of the hub's certificate chain (signed in launcher-release.json): with ca_file Go verifies the hub
 # itself and no system service (Security.framework, trustd) takes part in a request (L4)
-install -o root -g wheel -m 0644 "$release/hub-roots.pem" "$settings/hub-roots.pem"
-install -d -o "$uid" -g "$gid" -m 0700 "$home" "$home/identity" "$home/identity/keys" "$home/lima" "$home/images" "$home/run"
-cat > "$settings/config.json.new" <<EOF
+install -o root -g wheel -m 0644 "$release/hub-roots.pem" "$root$settings/hub-roots.pem"
+install -d -o "$uid" -g "$gid" -m 0700 "$root$home" "$root$home/identity" "$root$home/identity/keys" "$root$home/lima" \
+	"$root$home/images" "$root$home/run"
+cat > "$root$settings/config.json.new" <<EOF
 {"schema":"launcher-config/v1","hub_url":"$hub","home":"$home","limactl":"$limactl","max_vms":$max_vms,"network":"$network","ca_file":"$settings/hub-roots.pem"}
 EOF
-chown root:wheel "$settings/config.json.new"
-chmod 0644 "$settings/config.json.new"
-mv "$settings/config.json.new" "$settings/config.json"
+chown root:wheel "$root$settings/config.json.new"
+chmod 0644 "$root$settings/config.json.new"
+mv "$root$settings/config.json.new" "$root$settings/config.json"
 
 # the LaunchDaemon: no UserName, so launchd resolves no account (L1)
-install -o root -g wheel -m 0644 "$release/swiss.dfx.agent-launcher.plist" "$plist"
-launchctl bootout system "$plist" 2>/dev/null || true
-launchctl bootstrap system "$plist"
+install -o root -g wheel -m 0644 "$release/swiss.dfx.agent-launcher.plist" "$root$plist"
+launchctl bootout system "$root$plist" 2>/dev/null || true
+launchctl bootstrap system "$root$plist"
 echo "install.sh: installed; the identity files go to $home/identity (device.json, keys/device.key, 0600, UID $uid)"

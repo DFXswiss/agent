@@ -3,8 +3,9 @@
 Its only files are its key, its fixed configuration and one log of bounded size; Lima's instance directories are the
 state of the VMs (launcher/internal/state/rebuild_test.go rebuilds the report from them alone). Checked here: no
 database dependency, no database file, and the files the source writes are exactly the log ring, the image store, the
-template of one create (removed after it and at the start), the order ID beside an instance and the record of a running
-limactl call (removed when it ends, and at the start after its group was ended).
+template of one create (removed after it and at the start), the order ID beside an instance, the ID of a delete order
+until its result is recorded and the record of a running limactl call (removed when it ends, and at the start after its
+group was ended).
 """
 
 from __future__ import annotations
@@ -44,9 +45,15 @@ def test_the_files_the_launcher_writes_are_the_closed_list() -> None:
     agent = go_files()["internal/agent/agent.go"]
     written = WRITTEN.findall(agent)
     assert len(written) == agent.count("os.WriteFile(")
-    # the order's ID beside the instance (before the create in the run directory, after it in the instance directory)
-    # and the template of one create
-    assert sorted(written) == ["a.marker(spec.VMID)", "filepath.Join(dir, state.OrderFile)", "template"]
+    # the order's ID beside the instance (before the create in the run directory, after it in the instance directory),
+    # the template of one create and the ID of a delete order before its removal (removed once its result is recorded)
+    assert sorted(written) == [
+        "a.deleteMarker(target)",
+        "a.marker(spec.VMID)",
+        "filepath.Join(dir, state.OrderFile)",
+        "template",
+    ]
+    assert "_ = os.Remove(a.deleteMarker(target))" in agent
     assert "_ = os.Remove(template)" in agent
     # the image store writes one temporary file per fetch, removed in every case once the fetch ended
     store = go_files()["internal/images/images.go"]

@@ -1,0 +1,479 @@
+"""The installation, the way back and the stall rehearsal run (ADR-2020 L6, L10; ML-04).
+
+images/launcher/install.sh, uninstall.sh and stall-rehearsal.sh run here on Linux against stand-ins on PATH for the
+programs of macOS they call (dscl, id, install, chown, launchctl, pgrep, pkill, ps, find, sleep and limactl). Each
+stand-in records its call and answers from a state directory the test writes, so a test can make the directory service
+fail, an ID collide, a process stay alive or a file be left. LAUNCHER_TEST_ROOT puts every path the scripts write below
+the test's directory.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from tests.platform.launcher.source import IMAGES
+
+ORDER = "0193002d-0000-7000-8000-000000000a01"
+OLD = "2020-01-01T00:00:00.000Z"
+LAUNCHER_HOME = "var/db/dfx-agent-launcher"
+SETTINGS = "Library/Application Support/DFXAgentLauncher"
+ARGS = ("https://hub.example", "/opt/lima/bin/limactl", "4", "user")
+ACCOUNT = "_agentlauncher 470\n"
+SYSTEM_USERS = "root 0\nnobody -2\n_www 70\n"
+SYSTEM_PRIMARY = "root 0\nnobody -2\n_www 70\n"
+SYSTEM_GROUPS = "wheel 0\nnobody -2\n_www 70\n"
+
+RECORD = 'echo "$(basename "$0") $*" >> "$STANDIN_CALLS"'
+STANDINS = {
+    "dscl": r"""
+state=$STANDIN_STATE
+case "$2" in
+-list)
+  if [ -f "$state/dscl-list-fails" ]; then
+    echo "dscl: DS Error: -14009 (eDSUnknownNodeName)" >&2
+    exit 70
+  fi
+  case "$3 $4" in
+  "/Users UniqueID") cat "$state/users" ;;
+  "/Users PrimaryGroupID") cat "$state/primary" ;;
+  "/Groups PrimaryGroupID") cat "$state/groups" ;;
+  esac ;;
+-delete)
+  if [ -f "$state/dscl-delete-fails" ]; then
+    echo "dscl: DS Error: -14120 (eDSPermissionError)" >&2
+    exit 70
+  fi ;;
+esac
+exit 0
+""",
+    "id": r"""
+[ "$*" = "-u root" ] && [ -f "$STANDIN_STATE/lookups-fail" ] && exit 1
+echo 0
+""",
+    "install": r"""
+dir=no
+while [ $# -gt 0 ]; do
+  case "$1" in -d) dir=yes; shift ;; -o | -g | -m) shift 2 ;; *) break ;; esac
+done
+if [ "$dir" = yes ]; then mkdir -p "$@"; else cp "$1" "$2"; fi
+""",
+    "chown": "\n",
+    "launchctl": r"""
+state=$STANDIN_STATE
+# a process that ended: gone, or a zombie its new parent did not reap yet
+alive() { kill -0 "$1" 2> /dev/null && ! command -p ps -o stat= -p "$1" | grep -q Z; }
+restart() {
+  "$STANDIN_SLEEP" 300 > /dev/null 2>&1 < /dev/null &
+  echo $! > "$state/launcher"
+  echo $! >> "$state/pids"
+  [ -f "$state/silent" ] && return 0
+  format='{"at":"%s","event":"reported","open_orders":0}\n'
+  printf "$format" "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" >> "$STANDIN_LOG"
+}
+case "$1" in
+print)
+  pid=$(cat "$state/launcher" 2> /dev/null)
+  # KeepAlive: launchd starts the launcher again once it ended
+  if [ -n "$pid" ] && ! alive "$pid"; then restart; pid=$(cat "$state/launcher"); fi
+  printf 'system/swiss.dfx.agent-launcher = {\n\tpid = %s\n\tlast exit code = 0\n}\n' "$pid" ;;
+kickstart)
+  [ -f "$state/interrupt" ] && kill -TERM "$PPID"
+  kill "$(cat "$state/launcher")"
+  restart ;;
+esac
+exit 0
+""",
+    "pkill": r"""
+state=$STANDIN_STATE
+now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+case "$1" in
+-STOP)
+  # the scratch order the operator queued ends by its deadline during the freeze
+  if [ -f "$state/scratch" ]; then
+    format='{"at":"%s","event":"order_ended","fault":"deadline","order_id":"%s","outcome":"failed"}\n'
+    printf "$format" "$now" "$(cat "$state/scratch")" >> "$STANDIN_LOG"
+    if [ ! -f "$state/no-evidence" ]; then
+      format='{"event":"evidence","evidence":{"taken_at":"%s","trigger":"deadline"}}\n'
+      printf "$format" "$now" >> "$STANDIN_LOG"
+    fi
+  fi
+  exit 0 ;;
+-CONT) [ -f "$state/cont-fails" ] && exit 1; exit 0 ;;
+-KILL) exit "$(cat "$state/pkill-status" 2> /dev/null || echo 1)" ;;
+esac
+exit 0
+""",
+    "pgrep": r"""
+case "$1" in
+-x) echo 4242 ;;
+-U) exit "$(cat "$STANDIN_STATE/pgrep-status" 2> /dev/null || echo 1)" ;;
+esac
+exit 0
+""",
+    "ps": r"""
+if [ -f "$STANDIN_STATE/still-stopped" ]; then echo T; else echo Ss; fi
+""",
+    "find": r"""
+if [ -f "$STANDIN_STATE/find-fails" ]; then
+  echo "find: /System/Volumes/Data: Operation not permitted" >&2
+  exit 1
+fi
+[ -f "$STANDIN_STATE/left" ] && cat "$STANDIN_STATE/left"
+exit 0
+""",
+    "sleep": r"""
+case "$1" in
+20) exec "$STANDIN_SLEEP" 5 ;;
+1) exec "$STANDIN_SLEEP" 0.1 ;;
+esac
+exit 0
+""",
+}
+"""The stand-ins by name; `sleep 20` (the watcher of `bounded`) sleeps 5 s, `sleep 1` a tenth, any other none."""
+
+
+@dataclass
+class Device:
+    """A scratch macOS of stand-ins below one directory."""
+
+    root: Path
+    bin: Path
+    state: Path
+
+    @property
+    def log(self) -> Path:
+        return self.root / LAUNCHER_HOME / "launcher.log"
+
+    def flag(self, name: str, text: str = "") -> None:
+        (self.state / name).write_text(text, encoding="utf-8")
+
+    def calls(self) -> list[str]:
+        path = self.state / "calls"
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+    def run(self, script: str, *args: str) -> subprocess.CompletedProcess[str]:
+        env = {
+            **os.environ,
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "LAUNCHER_TEST_ROOT": str(self.root),
+            "STANDIN_STATE": str(self.state),
+            "STANDIN_CALLS": str(self.state / "calls"),
+            "STANDIN_LOG": str(self.log),
+            "STANDIN_SLEEP": sleep(),
+        }
+        return subprocess.run(
+            [shell(), str(IMAGES / script), *args], env=env, capture_output=True, text=True, timeout=120, check=False
+        )
+
+    def spawn(self) -> int:
+        """A process that is no child of the test (its shell ends at once), so it is reaped when it is killed."""
+        line = f'"{sleep()}" 300 > /dev/null 2>&1 < /dev/null & echo $!'
+        started = subprocess.run([shell(), "-c", line], capture_output=True, text=True, check=True)
+        pid = int(started.stdout.strip())
+        with (self.state / "pids").open("a", encoding="utf-8") as pids:
+            pids.write(f"{pid}\n")
+        return pid
+
+
+def shell() -> str:
+    found = shutil.which("sh")
+    assert found
+    return found
+
+
+def sleep() -> str:
+    found = shutil.which("sleep")
+    assert found
+    return found
+
+
+@pytest.fixture
+def device(tmp_path: Path) -> Iterator[Device]:
+    found = Device(root=tmp_path / "root", bin=tmp_path / "bin", state=tmp_path / "state")
+    for path in (found.root, found.bin, found.state):
+        path.mkdir()
+    for name, body in STANDINS.items():
+        script = found.bin / name
+        script.write_text("#!/bin/sh\n" + RECORD + "\n" + body.lstrip("\n"), encoding="utf-8")
+        script.chmod(0o755)
+    yield found
+    pids = found.state / "pids"
+    for line in pids.read_text(encoding="utf-8").split() if pids.exists() else []:
+        # only a stand-in process that still lives: an ID of one that ended may belong to another process by now
+        with contextlib.suppress(OSError):
+            if Path(f"/proc/{line}/cmdline").read_bytes().split(b"\0")[1:2] == [b"300"]:
+                os.kill(int(line), signal.SIGKILL)
+
+
+def directory(device: Device, users: str, primary: str, groups: str) -> None:
+    device.flag("users", users)
+    device.flag("primary", primary)
+    device.flag("groups", groups)
+
+
+def install(device: Device, tmp_path: Path) -> subprocess.CompletedProcess[str]:
+    release = tmp_path / "release"
+    release.mkdir()
+    for name in ("agent-launcher", "swiss.dfx.agent-launcher.plist", "hub-roots.pem"):
+        (release / name).write_text(name, encoding="utf-8")
+    return device.run("install.sh", str(release), *ARGS)
+
+
+def created(device: Device) -> list[str]:
+    return [call for call in device.calls() if call.startswith("dscl . -create")]
+
+
+def test_a_clean_installation_creates_the_one_account_and_writes_its_files(device: Device, tmp_path: Path) -> None:
+    directory(device, SYSTEM_USERS, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    result = install(device, tmp_path)
+    assert result.returncode == 0, result.stderr
+    made = created(device)
+    assert "dscl . -create /Groups/_agentlauncher PrimaryGroupID 470" in made
+    assert "dscl . -create /Users/_agentlauncher UniqueID 470" in made
+    assert "dscl . -create /Users/_agentlauncher PrimaryGroupID 470" in made
+    config = json.loads((device.root / SETTINGS / "config.json").read_text(encoding="utf-8"))
+    assert config["home"] == "/var/db/dfx-agent-launcher"
+    assert config["ca_file"] == "/Library/Application Support/DFXAgentLauncher/hub-roots.pem"
+    assert (config["limactl"], config["max_vms"], config["network"]) == ("/opt/lima/bin/limactl", 4, "user")
+    assert (device.root / "opt/dfx-agent-launcher/bin/agent-launcher").is_file()
+    for sub in ("identity/keys", "lima", "images", "run"):
+        assert (device.root / LAUNCHER_HOME / sub).is_dir(), sub
+    plist = device.root / "Library/LaunchDaemons/swiss.dfx.agent-launcher.plist"
+    assert plist.is_file()
+    assert f"launchctl bootstrap system {plist}" in device.calls()
+
+
+def test_a_second_installation_over_the_account_creates_nothing(device: Device, tmp_path: Path) -> None:
+    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY + ACCOUNT, SYSTEM_GROUPS + ACCOUNT)
+    result = install(device, tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert created(device) == []
+
+
+@pytest.mark.parametrize(
+    ("users", "primary", "groups", "reason"),
+    [
+        ("_agentlauncher 501\n", ACCOUNT, "", "the account _agentlauncher exists with UID 501"),
+        (ACCOUNT, "_agentlauncher 20\n", "", "the account _agentlauncher exists with the group ID 20"),
+        ("", "", "_agentlauncher 471\n", "the group _agentlauncher exists with GID 471"),
+        ("_other 470\n", "_other 470\n", "", "UID 470 is taken by _other"),
+        # every holder of the ID is examined, not only the first one
+        (ACCOUNT + "_second 470\n", ACCOUNT, "", "UID 470 is taken by _agentlauncher _second"),
+        ("", "", "staff 470\n", "GID 470 is taken by staff"),
+    ],
+    ids=["account-uid", "account-group", "group-gid", "uid-taken", "uid-twice", "gid-taken"],
+)
+def test_a_collision_refuses_before_anything_changes(
+    device: Device, tmp_path: Path, users: str, primary: str, groups: str, reason: str
+) -> None:
+    directory(device, SYSTEM_USERS + users, SYSTEM_PRIMARY + primary, SYSTEM_GROUPS + groups)
+    result = install(device, tmp_path)
+    assert result.returncode == 3, result
+    assert reason in result.stderr
+    assert "nothing was changed" in result.stderr
+    assert created(device) == []
+    assert not (device.root / "opt").exists()
+    assert not (device.root / "Library").exists()
+
+
+@pytest.mark.parametrize("answer", ["fails", "empty"])
+def test_a_directory_that_cannot_be_read_refuses_the_installation(device: Device, tmp_path: Path, answer: str) -> None:
+    if answer == "fails":
+        directory(device, SYSTEM_USERS, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+        device.flag("dscl-list-fails")
+    else:
+        directory(device, "", "", "")
+    result = install(device, tmp_path)
+    assert result.returncode == 3, result
+    assert "nothing was changed" in result.stderr
+    assert created(device) == []
+    assert not (device.root / "opt").exists()
+
+
+def installed(device: Device) -> None:
+    for path in (
+        "opt/dfx-agent-launcher/bin/agent-launcher",
+        f"{SETTINGS}/config.json",
+        "Library/LaunchDaemons/swiss.dfx.agent-launcher.plist",
+        f"{LAUNCHER_HOME}/lima/vm-0000abcd/lima.yaml",
+    ):
+        target = device.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("x", encoding="utf-8")
+
+
+def test_the_way_back_without_vms_keeps_the_account_and_its_home(device: Device) -> None:
+    installed(device)
+    result = device.run("uninstall.sh")
+    assert result.returncode == 0, result.stderr
+    assert not (device.root / "opt/dfx-agent-launcher").exists()
+    assert not (device.root / SETTINGS).exists()
+    assert (device.root / LAUNCHER_HOME / "lima/vm-0000abcd/lima.yaml").is_file()
+    assert [call for call in device.calls() if call.startswith(("pkill", "dscl"))] == []
+
+
+def test_the_way_back_with_vms_removes_the_account_after_its_processes_and_files(device: Device) -> None:
+    installed(device)
+    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    result = device.run("uninstall.sh", "--vms")
+    assert result.returncode == 0, result.stderr
+    calls = device.calls()
+    order = [
+        calls.index("pkill -KILL -U 470"),
+        calls.index("pgrep -U 470"),
+        calls.index("find / /System/Volumes/Data -xdev -user 470 -print -quit"),
+        calls.index("dscl . -delete /Users/_agentlauncher"),
+        calls.index("dscl . -delete /Groups/_agentlauncher"),
+    ]
+    assert order == sorted(order)
+    assert not (device.root / LAUNCHER_HOME).exists()
+
+
+@pytest.mark.parametrize(
+    ("setup", "reason"),
+    [
+        ({"users": SYSTEM_USERS + "_someone 470\n"}, "UID 470 is not the account _agentlauncher"),
+        ({"users": SYSTEM_USERS}, "held by: nobody"),
+        ({"dscl-list-fails": ""}, "the accounts of the directory cannot be read"),
+    ],
+    ids=["other-account", "no-account", "unreadable"],
+)
+def test_the_way_back_ends_no_process_of_another_account(device: Device, setup: dict[str, str], reason: str) -> None:
+    installed(device)
+    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    for name, text in setup.items():
+        device.flag(name, text)
+    result = device.run("uninstall.sh", "--vms")
+    assert result.returncode == 1, result
+    assert reason in result.stderr
+    assert "the account stays" in result.stderr
+    assert [call for call in device.calls() if call.startswith(("pkill", "pgrep", "find", "dscl . -delete"))] == []
+    assert (device.root / LAUNCHER_HOME).exists()
+
+
+@pytest.mark.parametrize(
+    ("flag", "text", "reason"),
+    [
+        ("pkill-status", "2", "the processes of UID 470 cannot be ended"),
+        ("pgrep-status", "0", "processes of UID 470 are still alive"),
+        ("pgrep-status", "3", "the processes of UID 470 cannot be listed"),
+        ("find-fails", "", "the search for files of UID 470 failed"),
+        ("left", "/Users/Shared/left-behind\n", "files of UID 470 are left (first: /Users/Shared/left-behind)"),
+    ],
+    ids=["pkill-error", "alive", "pgrep-error", "find-error", "residual-file"],
+)
+def test_the_way_back_keeps_the_account_when_it_cannot_prove_it_is_unused(
+    device: Device, flag: str, text: str, reason: str
+) -> None:
+    installed(device)
+    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    device.flag(flag, text)
+    result = device.run("uninstall.sh", "--vms")
+    assert result.returncode == 1, result
+    assert reason in result.stderr
+    assert "the account stays" in result.stderr
+    assert [call for call in device.calls() if call.startswith("dscl . -delete")] == []
+    if flag == "find-fails":
+        # the error of the search stays visible
+        assert "Operation not permitted" in result.stderr
+
+
+def test_a_deletion_the_directory_refuses_fails_the_way_back_visibly(device: Device) -> None:
+    installed(device)
+    directory(device, SYSTEM_USERS + ACCOUNT, SYSTEM_PRIMARY, SYSTEM_GROUPS)
+    device.flag("dscl-delete-fails")
+    result = device.run("uninstall.sh", "--vms")
+    assert result.returncode != 0
+    assert "eDSPermissionError" in result.stderr
+    assert "removed the program, the VMs" not in result.stdout
+
+
+def rehearsal(device: Device, *, limactl_answers: bool = True) -> None:
+    """A device with an installed, reporting launcher and a VM whose host agent lives."""
+    limactl = device.bin / "limactl-pinned"
+    limactl.write_text("#!/bin/sh\nexit 0\n" if limactl_answers else "#!/bin/sh\nexit 1\n", encoding="utf-8")
+    limactl.chmod(0o755)
+    settings = device.root / SETTINGS
+    settings.mkdir(parents=True)
+    config = json.dumps({"limactl": str(limactl)}, separators=(",", ":"))
+    (settings / "config.json").write_text(config, encoding="utf-8")
+    vm = device.root / LAUNCHER_HOME / "lima" / "vm-0000abcd"
+    vm.mkdir(parents=True)
+    (vm / "ha.pid").write_text(f"{device.spawn()}\n", encoding="utf-8")
+    device.flag("launcher", f"{device.spawn()}\n")
+    # records of earlier runs: never evidence of this one
+    device.log.write_text(
+        f'{{"at":"{OLD}","event":"reported","open_orders":0}}\n'
+        f'{{"at":"{OLD}","event":"order_ended","fault":"deadline","order_id":"{ORDER}","outcome":"failed"}}\n'
+        f'{{"event":"evidence","evidence":{{"taken_at":"{OLD}","trigger":"deadline"}}}}\n',
+        encoding="utf-8",
+    )
+
+
+def test_the_rehearsal_passes_on_fresh_evidence_of_every_step(device: Device) -> None:
+    rehearsal(device, limactl_answers=False)
+    device.flag("scratch", ORDER)
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "PASS" in result.stdout
+    calls = device.calls()
+    assert calls.index("pkill -STOP -x opendirectoryd") < calls.index("pkill -CONT -x opendirectoryd")
+    assert "launchctl kickstart -k system/swiss.dfx.agent-launcher" in calls
+    # the rehearsal names no account to any program; `id -u root` is the check of the resumed directory service
+    named = [call for call in calls if call != "id -u root" and (" -U " in call or " -u " in call)]
+    assert named == []
+
+
+@pytest.mark.parametrize(
+    ("setup", "answers", "failure"),
+    [
+        ({}, True, "no result of the scratch order"),
+        ({"scratch": ORDER, "no-evidence": ""}, False, "no evidence snapshot since the freeze"),
+        ({"scratch": ORDER, "silent": ""}, True, "kickstart: no new launcher with a new report within 30 s"),
+        ({"scratch": ORDER, "cont-fails": ""}, True, "opendirectoryd was not resumed"),
+        ({"scratch": ORDER, "still-stopped": ""}, True, "opendirectoryd was not resumed"),
+        ({"scratch": ORDER, "lookups-fail": ""}, True, "lookups do not answer"),
+    ],
+    ids=["stale-scratch-result", "no-evidence", "no-report-after-restart", "resume-fails", "still-stopped", "lookups"],
+)
+def test_the_rehearsal_fails_on_missing_or_stale_evidence(
+    device: Device, setup: dict[str, str], answers: bool, failure: str
+) -> None:
+    rehearsal(device, limactl_answers=answers)
+    for name, text in setup.items():
+        device.flag(name, text)
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert failure in result.stdout
+    assert "PASS" not in result.stdout
+
+
+def test_the_rehearsal_refuses_a_host_agent_without_a_positive_process_id(device: Device) -> None:
+    rehearsal(device)
+    (device.root / LAUNCHER_HOME / "lima" / "vm-0000abcd" / "ha.pid").write_text("0\n", encoding="utf-8")
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 2, result
+    assert "runs no host agent" in result.stderr
+    assert "pkill -STOP -x opendirectoryd" not in device.calls()
+
+
+def test_an_interrupted_rehearsal_resumes_the_directory_service_and_ends(device: Device) -> None:
+    rehearsal(device)
+    device.flag("scratch", ORDER)
+    device.flag("interrupt")
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0")
+    assert result.returncode == 130, result.stdout + result.stderr
+    assert "interrupted" in result.stdout
+    assert "PASS" not in result.stdout
+    assert device.calls().count("pkill -CONT -x opendirectoryd") == 1
+    assert "kill -9" not in result.stdout

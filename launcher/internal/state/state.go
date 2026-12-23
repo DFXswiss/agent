@@ -44,6 +44,26 @@ var (
 	shaPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
+// DiskNames are the names of an instance's writable disk, the first regular file wins: the pinned Lima 2.3.0 with vz
+// keeps one raw `disk`, an older Lima a `diffdisk` beside the `basedisk` of the image (the layout DISK_NAMES of
+// src/agent_runner/workvm/shell.py reads for today's runner).
+var DiskNames = []string{"disk", "diffdisk"}
+
+// allocated is what the disks of an instance take on the volume: its writable disk and, beside an older one, the
+// basedisk; false without a writable disk.
+func allocated(dir string) (uint64, bool) {
+	for _, name := range DiskNames {
+		path := filepath.Join(dir, name)
+		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		disk, _ := host.Allocated(path)
+		base, _ := host.Allocated(filepath.Join(dir, "basedisk"))
+		return disk + base, true
+	}
+	return 0, false
+}
+
 // Instance is one VM.
 type Instance struct {
 	VMID  string
@@ -87,12 +107,11 @@ func ReadInstance(dir, vmID string) Instance {
 	if size, ok := lima.DiskGiB(config); ok {
 		instance.DiskMiB = uint64(size) * 1024
 	}
-	disk, err := host.Allocated(filepath.Join(dir, "diffdisk"))
-	if err != nil {
+	disks, ok := allocated(dir)
+	if !ok {
 		return instance
 	}
-	base, _ := host.Allocated(filepath.Join(dir, "basedisk"))
-	instance.AllocatedMiB = (disk + base) / mib
+	instance.AllocatedMiB = disks / mib
 	instance.State = Stopped
 	if alive(filepath.Join(dir, "ha.pid")) {
 		instance.State = Running

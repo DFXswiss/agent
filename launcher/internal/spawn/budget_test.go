@@ -29,6 +29,8 @@ func (c *clock) advance(d time.Duration) {
 func TestTheFifthConcurrentStartIsRefusedAndReported(t *testing.T) {
 	c := &clock{now: time.Unix(1_800_000_000, 0)}
 	budget := New(c.Now)
+	// a process past its first minute: the bounds of L2 alone
+	c.advance(Settle)
 	var releases []func()
 	for i := 0; i < MaxConcurrent; i++ {
 		release, err := budget.Acquire()
@@ -57,6 +59,7 @@ func TestTheFifthConcurrentStartIsRefusedAndReported(t *testing.T) {
 func TestTheSixtyFirstStartInAMinuteIsRefusedAndReported(t *testing.T) {
 	c := &clock{now: time.Unix(1_800_000_000, 0)}
 	budget := New(c.Now)
+	c.advance(Settle)
 	for i := 0; i < PerMinute; i++ {
 		release, err := budget.Acquire()
 		if err != nil {
@@ -78,6 +81,52 @@ func TestTheSixtyFirstStartInAMinuteIsRefusedAndReported(t *testing.T) {
 		t.Fatalf("a start after the window moved was refused: %v", err)
 	}
 	release()
+}
+
+// A process that ends after 60 starts and the process launchd starts at once in its place: the new one starts no
+// fresh 60 at once but at most one a second until its first minute has passed, then its bounds of L2 alone; a budget
+// for tests (NewBounded) has no such spacing.
+func TestTwoProcessesWithinOneMinuteNeverStartAFreshMinuteAtOnce(t *testing.T) {
+	c := &clock{now: time.Unix(1_800_000_000, 0)}
+	first := New(c.Now)
+	c.advance(Settle)
+	for i := 0; i < PerMinute; i++ {
+		release, err := first.Acquire()
+		if err != nil {
+			t.Fatalf("start %d of the first process refused: %v", i+1, err)
+		}
+		release()
+		c.advance(100 * time.Millisecond)
+	}
+	second := New(c.Now)
+	admitted := 0
+	for i := 0; i < 10*PerMinute; i++ {
+		if release, err := second.Acquire(); err == nil {
+			admitted++
+			release()
+		}
+		c.advance(100 * time.Millisecond)
+	}
+	// 60 s of tries every 100 ms: one a second, the first at once
+	if admitted != int(Settle/Spacing) {
+		t.Fatalf("the new process started %d calls in its first minute", admitted)
+	}
+	if _, _, refusals := second.Counts(); refusals != uint64(10*PerMinute-admitted) {
+		t.Fatalf("refusals %d", refusals)
+	}
+	// past its first minute the spacing ends: four at once, once the starts of that minute left the window
+	c.advance(Settle)
+	for i := 0; i < MaxConcurrent; i++ {
+		if _, err := second.Acquire(); err != nil {
+			t.Fatalf("start %d after the first minute refused: %v", i+1, err)
+		}
+	}
+	plain := NewBounded(c.Now, MaxConcurrent, PerMinute)
+	for i := 0; i < MaxConcurrent; i++ {
+		if _, err := plain.Acquire(); err != nil {
+			t.Fatalf("a budget without spacing refused start %d: %v", i+1, err)
+		}
+	}
 }
 
 func TestTheBudgetHoldsUnderRacingStarts(t *testing.T) {

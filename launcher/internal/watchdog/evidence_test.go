@@ -57,8 +57,12 @@ func TestAStallWritesOneBoundedSnapshotAndASecondWithinTheMinuteNone(t *testing.
 		t.Fatal("no snapshot was written")
 	}
 	evidence := first.Pending()
-	if evidence == nil || first.Pending() != nil {
-		t.Fatal("the snapshot must reach the next report exactly once")
+	if evidence == nil || first.Pending() != evidence {
+		t.Fatal("the snapshot must stay pending until a report carried it")
+	}
+	first.Acknowledge(evidence)
+	if first.Pending() != nil {
+		t.Fatal("an accepted report did not end the snapshot")
 	}
 	if evidence.ProcessCount != 5000 || len(evidence.Processes) != MaxProcesses || evidence.Omitted != 5000-MaxProcesses {
 		t.Fatalf("counts %d %d %d", evidence.ProcessCount, len(evidence.Processes), evidence.Omitted)
@@ -90,6 +94,68 @@ func TestAStallWritesOneBoundedSnapshotAndASecondWithinTheMinuteNone(t *testing.
 	}
 	if second.Taken() != 1 || first.Taken() != 1 {
 		t.Fatal("the counters of snapshots are wrong")
+	}
+}
+
+// restarted is the taker of a new process over the same log, as NewTaker builds it.
+func restarted(t *testing.T, path string, now *time.Time) *Taker {
+	t.Helper()
+	taker := taker(t, path, now, storm(3))
+	taker.last, taker.pending = Restore(taker.Log)
+	return taker
+}
+
+func TestASnapshotNoReportCarriedIsSentAfterARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launcher.log")
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	first := taker(t, path, &now, storm(4))
+	// the watchdog takes its snapshot right before it ends the process: no report carried it
+	if !first.Take("watchdog") {
+		t.Fatal("no snapshot was written")
+	}
+	taken := first.Pending().TakenAt
+	first.Log.Close()
+	now = now.Add(10 * time.Second)
+	second := restarted(t, path, &now)
+	if second.Pending() == nil || second.Pending().TakenAt != taken || second.Pending().Trigger != "watchdog" {
+		t.Fatalf("the unsent snapshot is lost after the restart: %+v", second.Pending())
+	}
+	if second.Take("deadline") {
+		t.Fatal("the restart lifted the minute between two snapshots")
+	}
+	// a report that failed acknowledges nothing; the accepted one ends it, also for the next restart
+	second.Acknowledge(second.Pending())
+	second.Log.Close()
+	third := restarted(t, path, &now)
+	if third.Pending() != nil {
+		t.Fatalf("a snapshot a report carried is sent again: %+v", third.Pending())
+	}
+}
+
+func TestTheAcknowledgementOfAnOlderReportKeepsANewerSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "launcher.log")
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	taker := taker(t, path, &now, storm(4))
+	taker.Take("deadline")
+	older := taker.Pending()
+	// the report with the older snapshot is on its way while a newer snapshot is taken
+	now = now.Add(Every)
+	if !taker.Take("watchdog") {
+		t.Fatal("no snapshot after the minute")
+	}
+	newer := taker.Pending()
+	taker.Acknowledge(older)
+	if taker.Pending() != newer {
+		t.Fatal("the acknowledgement of an older report dropped the newer snapshot")
+	}
+	taker.Acknowledge(nil)
+	if taker.Pending() != newer {
+		t.Fatal("a report without a snapshot ended the pending one")
+	}
+	taker.Log.Close()
+	again := restarted(t, path, &now)
+	if again.Pending() == nil || again.Pending().TakenAt != newer.TakenAt {
+		t.Fatalf("after a restart the newer snapshot is not pending: %+v", again.Pending())
 	}
 }
 

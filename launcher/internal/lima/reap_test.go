@@ -42,7 +42,7 @@ func TestTheNextLauncherKillsTheGroupOfACallItsPredecessorLeft(t *testing.T) {
 	path, pids := double(t)
 	dir := t.TempDir()
 	first := &Runner{Limactl: path, Env: Environment("/nonexistent/lima", "/nonexistent"), Dir: "/",
-		Budget: spawn.New(nil), Records: dir}
+		Budget: spawn.NewBounded(nil, spawn.MaxConcurrent, spawn.PerMinute), Records: dir}
 	ended := make(chan error, 1)
 	go func() {
 		_, err := first.Run(context.Background(), time.Hour, "--tty=false", "hang")
@@ -140,19 +140,22 @@ func TestARecordOfAnotherProcessIsRemovedWithoutAKill(t *testing.T) {
 
 func TestARecordIsKeptOnlyWhereItCanBe(t *testing.T) {
 	alive := startAlone(t, true)
-	if (&Runner{}).record(alive.Process.Pid) != "" {
+	if path, err := (&Runner{}).record(alive.Process.Pid); path != "" || err != nil {
 		t.Fatal("a runner without a record directory wrote one")
 	}
-	if (&Runner{Records: filepath.Join(t.TempDir(), "missing")}).record(alive.Process.Pid) != "" {
-		t.Fatal("a record in a missing directory")
+	if path, err := (&Runner{Records: filepath.Join(t.TempDir(), "missing")}).record(alive.Process.Pid); path != "" || err == nil {
+		t.Fatal("a record in a missing directory passed")
 	}
 	ended := exec.Command("/bin/true")
 	_ = ended.Run()
-	if (&Runner{Records: t.TempDir()}).record(ended.Process.Pid) != "" {
-		t.Fatal("a record of a process that ended")
+	if path, err := (&Runner{Records: t.TempDir()}).record(ended.Process.Pid); path != "" || err == nil {
+		t.Fatal("a record of a process whose start time cannot be read passed")
 	}
 	dir := t.TempDir()
-	path := (&Runner{Records: dir}).record(alive.Process.Pid)
+	path, err := (&Runner{Records: dir}).record(alive.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	raw, _ := os.ReadFile(path)
 	start, _ := host.StartTime(alive.Process.Pid)
 	if string(raw) != strconv.Itoa(alive.Process.Pid)+" "+start+"\n" {
@@ -165,5 +168,106 @@ func TestARecordIsKeptOnlyWhereItCanBe(t *testing.T) {
 	state, err := alive.Process.Wait()
 	if err != nil || state.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		t.Fatalf("the recorded leader ended with %v %v", state, err)
+	}
+}
+
+// A call whose record cannot be kept would outlive a launcher that ends meanwhile without a deadline: it is ended at
+// once with its whole group, and the call fails ErrRecord; the next call with a record directory runs.
+func TestACallWhoseRecordCannotBeKeptIsEndedAtOnce(t *testing.T) {
+	path, pids := double(t)
+	r, _ := runner(path)
+	r.Records = filepath.Join(t.TempDir(), "missing")
+	start := time.Now()
+	if _, err := r.Run(context.Background(), time.Hour, "--tty=false", "hang"); !errors.Is(err, ErrRecord) {
+		t.Fatalf("a call without its record gave %v", err)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Fatal("the call without its record was not ended at once")
+	}
+	raw, _ := os.ReadFile(pids)
+	for _, field := range strings.Fields(string(raw)) {
+		pid, _ := strconv.Atoi(field)
+		if !gone(pid) {
+			t.Fatalf("process %d of the call lives on", pid)
+		}
+	}
+	// a start time that cannot be read is the same
+	replace(t, &startTime, func(int) (string, error) { return "", errors.New("sysctl refused") })
+	r.Records = t.TempDir()
+	if _, err := r.Run(context.Background(), time.Hour, "--tty=false", "list"); !errors.Is(err, ErrRecord) {
+		t.Fatalf("a call whose leader cannot be read gave %v", err)
+	}
+	startTime = host.StartTime
+	if text, err := r.Run(context.Background(), time.Minute, "--tty=false", "list"); err != nil || text != "ok --tty=false list" {
+		t.Fatalf("%q %v", text, err)
+	}
+	if left := records(t, r.Records); len(left) != 0 {
+		t.Fatalf("records left: %v", left)
+	}
+}
+
+// replace sets a function variable of the package for one test.
+func replace[T any](t *testing.T, variable *T, value T) {
+	t.Helper()
+	saved := *variable
+	*variable = value
+	t.Cleanup(func() { *variable = saved })
+}
+
+// A record whose inspection or kill failed stays for the next start and counts no kill; an unreadable record stays.
+func TestARecordWhoseInspectionOrKillFailedStays(t *testing.T) {
+	alive := startAlone(t, true)
+	start, err := host.StartTime(alive.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	writeRecord(t, dir, "call-1.group", strconv.Itoa(alive.Process.Pid)+" "+start+"\n")
+	if err := os.MkdirAll(filepath.Join(dir, "call-2.group", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	replace(t, &startTime, func(int) (string, error) { return "", errors.New("sysctl refused") })
+	if Reap(dir) != 0 || len(records(t, dir)) != 2 {
+		t.Fatal("a record whose inspection failed was removed or counted")
+	}
+	startTime = host.StartTime
+	replace(t, &signal, func(int, syscall.Signal) error { return syscall.EPERM })
+	if Reap(dir) != 0 || len(records(t, dir)) != 2 {
+		t.Fatal("a record whose kill failed was removed or counted as a kill")
+	}
+	if syscall.Kill(alive.Process.Pid, 0) != nil {
+		t.Fatal("the recorded leader was hit by a failed kill")
+	}
+	signal = syscall.Kill
+	if Reap(dir) != 1 || len(records(t, dir)) != 1 {
+		t.Fatal("the record was not settled once the kill worked; the unreadable one must stay")
+	}
+}
+
+// The leader of a left call ended, a child of its group lives: no process can have the group's ID while the group
+// lives, so the group is the call's and is killed; once it is gone, its record goes without a kill.
+func TestTheGroupOfALeaderThatEndedIsKilled(t *testing.T) {
+	leader := exec.Command("/bin/sh", "-c", "sleep 300 > /dev/null 2>&1 & echo $!")
+	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, err := leader.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	dir := t.TempDir()
+	writeRecord(t, dir, "call-1.group", strconv.Itoa(leader.Process.Pid)+" 1.0\n")
+	if killed := Reap(dir); killed != 1 {
+		t.Fatalf("%d groups killed", killed)
+	}
+	if !gone(child) {
+		t.Fatal("the child of the ended leader lives on")
+	}
+	writeRecord(t, dir, "call-1.group", strconv.Itoa(leader.Process.Pid)+" 1.0\n")
+	if Reap(dir) != 0 || len(records(t, dir)) != 0 {
+		t.Fatal("the record of a group that is gone stayed or counted a kill")
 	}
 }

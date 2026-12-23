@@ -6,6 +6,10 @@ package watchdog
 // per parent) and the kernel's counts and limits of files and processes. System calls only: no program is started and
 // no account is resolved; numeric IDs stay numbers. At most one snapshot a minute and a fixed size each (the largest
 // entries first, the rest counted). The minute survives a restart: the newest snapshot's time is read back from the log.
+// A snapshot stays pending until a report that carried it was accepted (Acknowledge, which notes `evidence_sent` in the
+// log); a newer snapshot is never dropped for the acknowledgement of an older one, and the newest snapshot of the log
+// that no `evidence_sent` names is pending again after a restart - also the one the watchdog wrote right before it
+// ended the process.
 
 import (
 	"bytes"
@@ -25,7 +29,9 @@ const (
 	MaxProcesses = 200
 	MaxGroups    = 32
 	// Event marks a snapshot record in the log.
-	Event      = "evidence"
+	Event = "evidence"
+	// SentEvent marks the record of a snapshot a report brought to the hub.
+	SentEvent  = "evidence_sent"
 	timeLayout = "2006-01-02T15:04:05.000Z"
 )
 
@@ -78,19 +84,45 @@ type Taker struct {
 	taken   uint64
 }
 
-// NewTaker is a taker over the real system calls that reads the time of the newest snapshot from the log.
+// sent is the log line of a snapshot a report brought to the hub.
+type sent struct {
+	Event   string `json:"event"`
+	TakenAt string `json:"taken_at"`
+}
+
+// NewTaker is a taker over the real system calls that reads the time of the newest snapshot from the log, and that
+// snapshot as pending when no report brought it to the hub yet.
 func NewTaker(log *logs.Ring) *Taker {
 	taker := &Taker{Log: log, Table: host.Processes, Kernel: host.KernelCounts, Now: time.Now}
-	taker.last = LastSnapshot(log)
+	taker.last, taker.pending = Restore(log)
 	return taker
 }
 
 // LastSnapshot is the time of the newest snapshot in the log (zero without one).
 func LastSnapshot(log *logs.Ring) time.Time {
+	newest, _ := Restore(log)
+	return newest
+}
+
+// Restore reads the newest snapshot of the log: its time (zero without one) and the snapshot itself when no
+// `evidence_sent` record names it (nil otherwise); without a log, neither.
+func Restore(log *logs.Ring) (time.Time, *Evidence) {
 	var newest time.Time
+	var unsent *Evidence
+	if log == nil {
+		return newest, unsent
+	}
+	delivered := map[string]bool{}
 	records, _ := log.Records()
 	for _, line := range records {
-		if !bytes.HasPrefix(line, []byte(`{"event":"evidence"`)) {
+		if bytes.HasPrefix(line, []byte(`{"event":"`+SentEvent+`",`)) {
+			var found sent
+			if json.Unmarshal(line, &found) == nil {
+				delivered[found.TakenAt] = true
+			}
+			continue
+		}
+		if !bytes.HasPrefix(line, []byte(`{"event":"`+Event+`",`)) {
 			continue
 		}
 		var found record
@@ -98,10 +130,13 @@ func LastSnapshot(log *logs.Ring) time.Time {
 			continue
 		}
 		if at, err := time.Parse(timeLayout, found.Evidence.TakenAt); err == nil && at.After(newest) {
-			newest = at
+			newest, unsent = at, found.Evidence
 		}
 	}
-	return newest
+	if unsent != nil && delivered[unsent.TakenAt] {
+		unsent = nil
+	}
+	return newest, unsent
 }
 
 func groups(counts map[uint64]int) []Group {
@@ -192,13 +227,29 @@ func (t *Taker) Take(trigger string) bool {
 	return true
 }
 
-// Pending hands the snapshot taken since the last report to the next report, once.
+// Pending is the newest snapshot no accepted report carried yet (nil for none); it stays pending until Acknowledge.
 func (t *Taker) Pending() *Evidence {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	found := t.pending
-	t.pending = nil
-	return found
+	return t.pending
+}
+
+// Acknowledge ends the snapshot a report the hub accepted carried, and notes it in the log; a newer snapshot taken
+// meanwhile stays pending for the next report.
+func (t *Taker) Acknowledge(evidence *Evidence) {
+	if evidence == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.pending == evidence {
+		t.pending = nil
+	}
+	if t.Log != nil {
+		line, _ := json.Marshal(sent{Event: SentEvent, TakenAt: evidence.TakenAt})
+		_ = t.Log.Write(line)
+		_ = t.Log.Sync()
+	}
 }
 
 // Taken is the number of snapshots since the start.

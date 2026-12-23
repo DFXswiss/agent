@@ -46,7 +46,7 @@ func runner(path string) (*Runner, *atomic.Int32) {
 		Limactl:    path,
 		Env:        Environment("/nonexistent/lima", "/nonexistent"),
 		Dir:        "/",
-		Budget:     spawn.New(nil),
+		Budget:     spawn.NewBounded(nil, spawn.MaxConcurrent, spawn.PerMinute),
 		OnDeadline: func() { deadlines.Add(1) },
 	}, &deadlines
 }

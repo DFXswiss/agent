@@ -26,9 +26,9 @@ func write(t *testing.T, path, text string) {
 func home(t *testing.T) (lima, images string) {
 	root := t.TempDir()
 	lima, images = filepath.Join(root, "lima"), filepath.Join(root, "images")
-	// a running VM: its host agent lives (this test process stands for it)
+	// a running VM of the pinned Lima 2.3.0 (one raw `disk`): its host agent lives (this test process stands for it)
 	write(t, filepath.Join(lima, "vm-0000000a", "lima.yaml"), "disk: \"40GiB\"\n")
-	write(t, filepath.Join(lima, "vm-0000000a", "diffdisk"), strings.Repeat("d", 3<<20))
+	write(t, filepath.Join(lima, "vm-0000000a", "disk"), strings.Repeat("d", 3<<20))
 	write(t, filepath.Join(lima, "vm-0000000a", "ha.pid"), strconv.Itoa(os.Getpid())+"\n")
 	write(t, filepath.Join(lima, "vm-0000000a", OrderFile), "0193002d-0000-7000-8000-000000000042\n")
 	// a stopped VM: its host agent ended and left its pid file
@@ -36,11 +36,16 @@ func home(t *testing.T) (lima, images string) {
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}
+	// of an older Lima's layout: a diffdisk beside the basedisk of the image, both counted
 	write(t, filepath.Join(lima, "vm-0000000b", "lima.yaml"), "disk: \"20GiB\"\n")
 	write(t, filepath.Join(lima, "vm-0000000b", "diffdisk"), "x")
+	write(t, filepath.Join(lima, "vm-0000000b", "basedisk"), strings.Repeat("b", 2<<20))
 	write(t, filepath.Join(lima, "vm-0000000b", "ha.pid"), strconv.Itoa(dead.Process.Pid)+"\n")
 	// a broken VM: no disk
 	write(t, filepath.Join(lima, "vm-0000000c", "lima.yaml"), "disk: \"20GiB\"\n")
+	// a broken VM: its `disk` is no file
+	write(t, filepath.Join(lima, "vm-0000000d", "lima.yaml"), "disk: \"20GiB\"\n")
+	write(t, filepath.Join(lima, "vm-0000000d", "disk", "x"), "x")
 	// no VM of the hub: Lima's own directories and other names
 	write(t, filepath.Join(lima, "_config", "user"), "key")
 	write(t, filepath.Join(lima, "default", "lima.yaml"), "")
@@ -59,10 +64,12 @@ func TestARestartRebuildsTheReportFromTheInstanceDirectoriesAlone(t *testing.T) 
 	}
 	// a new process reads the same from the same files
 	second, _ := Instances(lima)
-	if len(first) != 3 || len(second) != 3 {
+	if len(first) != 4 || len(second) != 4 {
 		t.Fatalf("instances %v", first)
 	}
-	want := []struct{ id, state string }{{"vm-0000000a", Running}, {"vm-0000000b", Stopped}, {"vm-0000000c", Broken}}
+	want := []struct{ id, state string }{
+		{"vm-0000000a", Running}, {"vm-0000000b", Stopped}, {"vm-0000000c", Broken}, {"vm-0000000d", Broken},
+	}
 	for index, instance := range first {
 		if instance.VMID != want[index].id || instance.State != want[index].state || second[index] != instance {
 			t.Fatalf("instance %d: %+v", index, instance)
@@ -70,6 +77,9 @@ func TestARestartRebuildsTheReportFromTheInstanceDirectoriesAlone(t *testing.T) 
 	}
 	if first[0].Order != "0193002d-0000-7000-8000-000000000042" || first[0].DiskMiB != 40*1024 || first[0].AllocatedMiB < 2 {
 		t.Fatalf("running VM %+v", first[0])
+	}
+	if first[1].AllocatedMiB < 1 || first[3].AllocatedMiB != 0 {
+		t.Fatalf("the allocated space of the older layout %+v, of a disk that is no file %+v", first[1], first[3])
 	}
 	held, err := Images(images)
 	if err != nil || len(held) != 1 || held[0].SHA256 != strings.Repeat("ab", 32) || held[0].Size != 11 {

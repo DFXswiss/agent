@@ -20,6 +20,7 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - Its reason: the pinned Lima writes the VM's cloud-init user data itself from its own template and takes no user data of its own, and its template is YAML, whose strings cannot carry arbitrary bytes unchanged.
 - It decides nothing: no retry, no queue, no clean-up by its own rule, and no stop of a VM because the hub is unreachable.
 - It opens no listening socket, keeps no database, starts only `limactl` (at most 4 at once and 60 a minute) and resolves no account.
+- The calls of the minute before a restart are not logged one by one, so a new launcher starts at most one call a second during its first minute; two launchers within one minute thus start at most 60 calls of the first and one a second of the second.
 
 ## 2. The limits and where each is enforced
 
@@ -27,12 +28,19 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - L2 and L3: `limits.Apply` lowers `RLIMIT_NPROC` (3 per VM of the class table plus 4 plus 16), `RLIMIT_NOFILE` (4096) and `RLIMIT_CORE` (0), soft and hard alike; the runtime has a memory limit of 48 MiB with an exit above 96 MiB and an exit above 48 threads.
 - L4: every `limactl` call runs in its own process group and is killed with it at its deadline; each order has at most 840 seconds, below the hub's grace of 900 seconds for a result.
 - While a call runs, its record `<home>/run/call-<group>.group` holds its group's ID and the start time of its leader; it goes when the call ends.
-- At its start, before its first round, a launcher kills every recorded group whose leader still has the recorded start time and still leads that group (a call a launcher before it left when it ended), and removes every record; a reused ID, a Lima host agent included, is never hit.
-- At its start it also removes every template of a create (`<home>/run/<vm>.yaml`, with the boot data) and every start marker older than 30 minutes.
+- A call whose record cannot be written is ended at once with its group, and its order fails `disk`: no call runs that a restart could not end.
+- At its start, before its first round, a launcher kills every recorded group whose leader still has the recorded start time, or whose leader ended while its group lives on (the kernel gives no new process that ID while the group lives), and removes those records.
+- A record whose leader has another start time (a reused ID, a Lima host agent included) or whose group is gone is removed without a kill; a record whose inspection or kill failed for another reason stays for the next start.
+- At its start it also removes every template of a create (`<home>/run/<vm>.yaml`, with the boot data) and every start or delete marker older than 30 minutes.
 - L5: the state is Lima's instance directories (`<home>/lima/vm-*`) and the image files (`<home>/images/<sha256>`); a restart reads both again.
 - A start writes its order's ID before `limactl create` (`<home>/run/<vm>.order`) and moves it into the instance directory (`agent-order`) after it, so a re-delivered start after a restart at any point is finished instead of failing `exists`.
 - A re-delivered stop finds the stopped VM, and the results of the newest orders are read back from the log (`order_ended`), so a re-delivered delete answers its result as well.
+- A delete writes its order's ID before the removal (`<home>/run/<vm>.delete`, `<home>/run/image-<sha256>.delete`) and removes it once `order_ended` is in the log; after a restart between the removal and that record, the re-delivered delete finds its target gone and its marker and answers `done`, while a delete of another order answers `not_found`.
 - A result that ended but was not sent before a restart (an `order_ended` without a later `result_sent`) is sent by the next launcher, also when the hub no longer hands the order out.
+- An order that ends keeps its result and leaves the running orders under one lock, so an order the hub hands out again at that moment is either still running or answered with its result, never carried out twice.
+- An image a start uses, from its check until `limactl create` read it, is never removed: a delete of it waits within its deadline and then fails `deadline`, and starts of one image never wait for each other.
+- A check of a held image that its deadline cut short removes nothing; a fetch is admitted only when the volume has room for it, for every fetch in flight and for the reserve of 8 GiB.
+- An evidence snapshot stays pending until a report the hub accepted carried it (`evidence_sent` in the log); the snapshot the watchdog writes before it ends the process is sent by the next launcher.
 - Each round sends the report first and then at most five results (the deadlines of its calls, 30 seconds each, stay below its limit of four minutes); a call that fails for the connection ends the round, and the rest waits for the next one.
 - The report counts the account's processes with `sysctl` `KERN_PROC_RUID`; the whole process table (`KERN_PROC_ALL`) is read only for an evidence snapshot.
 - L7: the main loop beats every second; the watchdog ends the process after 30 seconds without a beat, with one evidence snapshot first (D-2020-17).
@@ -45,9 +53,12 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - The guards of `tests/platform/launcher/` read the source, the plist, the installation and the build (L1 to L8) and the order vectors the hub's own code signs (`test_order_vectors.py`).
 - After a change of the hub's signing or of `contracts/launcher/objects.json`: `python3 -I tests/platform/launcher/test_order_vectors.py` writes `launcher/internal/orders/testdata/vectors.json` anew; the Go tests then show whether the launcher still reads every order.
 - The Go tests run on Linux; everything the darwin system calls answer is read by untagged code (`launcher/internal/host/parse.go`) that they test on synthetic buffers.
-- What the Linux CI does not reach are the darwin raw calls alone: `syscall.Sysctl` by name, `sysctl(2)` by number (`KERN_PROC_RUID`, `KERN_PROC_PID`), `mach_host_self`, `host_statistics`, `host_statistics64` and `proc_pid_rusage` in `host_darwin.go` and `mach_darwin.go`.
-- Also not reached there: `main` itself (the drop as root at the fixed configuration path and the limits; `run`, the wiring after it, is tested), and the error returns of `setgid` and `setuid` after a successful `setgroups` and of `setuid(0)` succeeding, which only a broken kernel gives.
-- They are proven on a device: package ML-08 installs the launcher beside the runner and compares its report with the runner's, and `images/launcher/stall-rehearsal.sh` runs it through a frozen directory service.
+- The darwin raw calls - `syscall.Sysctl` by name, `sysctl(2)` by number (`KERN_PROC_RUID`, `KERN_PROC_PID`), `mach_host_self`, `host_statistics`, `host_statistics64` and `proc_pid_rusage` - have their own tests (`launcher/internal/host/host_darwin_test.go`), which run only on a Mac.
+- The pull request's CI runs on Linux only (ADR-902: every light job runs on `ubuntu-latest`), so those tests run by hand on a Mac (`go test ./internal/host/` there) until a person allows a macOS job.
+- `main` is the drop and the call of `launch`; `launch` (the configuration, the limits and the runtime's bounds) and `run` are tested on Linux, and the drop itself runs as root in `TestDropAsRoot`.
+- Not reached anywhere are the error returns of `setgid` and `setuid` after a successful `setgroups` and of `setuid(0)` succeeding, which only a broken kernel gives.
+- The scripts of `images/launcher/` run on Linux against stand-ins of the macOS programs (`tests/platform/launcher/test_script_scenarios.py`), and `tests/platform/launcher/test_portable_shell.py` keeps every launcher script free of constructs the bash 3.2 of macOS lacks.
+- The rest is proven on a device: package ML-08 installs the launcher beside the runner and compares its report with the runner's, and `images/launcher/stall-rehearsal.sh` runs it through a frozen directory service.
 
 ## 4. Build and signature (the release operator)
 
@@ -66,7 +77,8 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 
 - Check first: the signature of `launcher-release.json` with a listed release key, then the SHA-256 of the three files against it.
 - Install as root: `images/launcher/install.sh <release dir> https://<hub origin> <limactl path> <max VMs of the class table> user`.
-- It creates the one account `_agentlauncher` (UID and GID 470; it stops when either is taken), the program at `/opt/dfx-agent-launcher/bin/agent-launcher`, the home `/var/db/dfx-agent-launcher` (0700, the account's), the configuration, the pinned roots `hub-roots.pem` beside it as the configuration's `ca_file`, and the LaunchDaemon `swiss.dfx.agent-launcher`.
+- Before it changes anything it reads every account and group with its numeric IDs and stops (exit 3) when the directory cannot be read, when UID or GID 470 is held by anything else (every holder is examined) or when an account or group `_agentlauncher` exists with other IDs.
+- It creates the one account `_agentlauncher` (UID and GID 470), the program at `/opt/dfx-agent-launcher/bin/agent-launcher`, the home `/var/db/dfx-agent-launcher` (0700, the account's), the configuration, the pinned roots `hub-roots.pem` beside it as the configuration's `ca_file`, and the LaunchDaemon `swiss.dfx.agent-launcher`.
 - The pinned roots: with `ca_file` (required by the launcher's configuration) Go verifies the certificates of the hub and of the image addresses itself, so no system service (Security.framework, `trustd`) takes part in a request.
 - The binary still links `SecTrustEvaluateWithError` of Security.framework, because Go's `crypto/x509` keeps the system verifier for a configuration without roots; with `RootCAs` set it is never called.
 - `images/launcher/hub-roots.pem` holds ISRG Root X1 and ISRG Root X2, the roots the hub's chain ended in on 2026-12-23; it must also hold the root of the central executor's archive channel once that has another one.
@@ -74,7 +86,8 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - The device's identity goes to `<home>/identity/device.json` and `<home>/identity/keys/device.key` in the runner's format, 0600, owned by UID 470; ML-08 decides whether it is the runner's identity.
 - Check: `launchctl print system/swiss.dfx.agent-launcher` shows the job running; the log shows `start` and then `reported` every 15 seconds.
 - Way back: `images/launcher/uninstall.sh` ends the job and removes the program, the job, the configuration and the pinned roots; running VMs keep running, and the account with its home stays, because the VMs, their host agents and the images belong to it.
-- `uninstall.sh --vms` also ends every process of UID 470 (the host agents, with their VMs), removes the home with the instance directories, the images and the log, and only then removes the account and its group; it refuses and keeps the account while a process or a file of UID 470 is left, so nothing is left to an orphaned UID.
+- `uninstall.sh --vms` first checks that UID 470 is the account `_agentlauncher` and ends nothing otherwise; then it ends every process of UID 470 (the host agents, with their VMs), removes the home with the instance directories, the images and the log, and only then removes the account and its group.
+- It refuses and keeps the account when the processes cannot be ended or listed or one is left, and when the search for files of UID 470 fails (its errors stay visible) or finds one, so nothing is left to an orphaned UID; a deletion the directory refuses ends it with the error of `dscl`.
 
 ## 6. Exit codes
 
@@ -84,11 +97,12 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 ## 7. The stall rehearsal (L10)
 
 - Run once per macOS release and Lima version, before a release that changes either, on a test device only.
-- From a root shell opened before (`sudo -i`): `images/launcher/stall-rehearsal.sh <running VM> 10`.
+- From a root shell opened before (`sudo -i`): `images/launcher/stall-rehearsal.sh <running VM> <scratch order ID> 10`.
+- Right after the freeze starts, queue one stop or delete of a scratch VM on the hub and pass that order's ID as the second argument.
 - During the freeze the script names no account to any program: the launcher's process ID comes from `launchctl print`, and `launchctl`, `pgrep`, `pkill` and `limactl` run under a bound of 20 seconds.
-- The script freezes `opendirectoryd` for ten minutes and checks that the launcher keeps reporting, that the VM's host agent lives, that a `launchctl kickstart -k` and a `kill -9` are both followed by a running launcher within 30 seconds and that the last exit code is not 78; it resumes `opendirectoryd` at its end, also when interrupted.
-- During the freeze queue one stop or delete of a scratch VM on the hub: its result must be `failed` with the fault `deadline`.
-- It also measures whether the pinned `limactl` looks up its user (section 8).
+- It passes only on records written during the rehearsal: a host agent with a positive process ID that lives to the end, after `launchctl kickstart -k` and after `kill -9` each a launcher with a new process ID and a new report within 30 seconds, a report within every 30 seconds of the freeze, the scratch order's result, and a last exit code that is not 78.
+- When the pinned `limactl` looks up its user (it measures that, section 8), the scratch order must have failed with `deadline` and an evidence snapshot must be in the log; a missing record fails the rehearsal.
+- It resumes `opendirectoryd` at its end and when interrupted (INT or TERM end it with exit 130), then checks that no `opendirectoryd` stays stopped and that a lookup answers; if not, it says so and names `killall -CONT opendirectoryd` to run by hand.
 
 ## 8. Does the pinned limactl look up its user?
 

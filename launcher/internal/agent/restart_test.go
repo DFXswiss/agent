@@ -16,21 +16,52 @@ import (
 	"time"
 
 	"github.com/DFXswiss/agent/launcher/internal/host"
+	"github.com/DFXswiss/agent/launcher/internal/images"
+	"github.com/DFXswiss/agent/launcher/internal/lima"
 	"github.com/DFXswiss/agent/launcher/internal/logs"
 	"github.com/DFXswiss/agent/launcher/internal/orders"
 	"github.com/DFXswiss/agent/launcher/internal/spawn"
 	"github.com/DFXswiss/agent/launcher/internal/state"
+	"github.com/DFXswiss/agent/launcher/internal/watchdog"
 )
 
-// again is a new launcher process over the same home, hub double and log: nothing of the first one's memory.
+// again is a new launcher process over the same home, hub double and log file, built as run of cmd/agent-launcher builds
+// it: the log reopened, a new taker over it, a new runner with a new budget, a new image store and a new agent; then the
+// start path of run - the calls of the first process ended (lima.Reap), the run directory and the partial downloads
+// cleared, the recent results restored. Nothing of the first process's memory is kept.
 func (w *world) again(t *testing.T) *Agent {
 	t.Helper()
 	old := w.agent
+	var ring *logs.Ring
+	if old.Log != nil {
+		old.Log.Close()
+		reopened, err := logs.Open(filepath.Join(w.home, "launcher.log"), 1<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { reopened.Close() })
+		ring = reopened
+	}
+	taker := watchdog.NewTaker(ring)
+	runner := &lima.Runner{
+		Limactl:    old.Lima.Limactl,
+		Env:        old.Lima.Env,
+		Dir:        old.Lima.Dir,
+		Budget:     spawn.NewBounded(nil, spawn.MaxConcurrent, spawn.PerMinute),
+		Records:    old.Lima.Records,
+		OnDeadline: func() { taker.Take("deadline") },
+	}
+	store := &images.Store{Dir: old.Images.Dir, Fetch: old.Images.Fetch, Free: old.Images.Free}
 	next := &Agent{
-		Config: old.Config, DeviceID: old.DeviceID, HubKey: old.HubKey, Hub: old.Hub, Images: old.Images,
-		Version: old.Version, Measure: old.Measure, Log: old.Log, Lima: old.Lima,
+		Config: old.Config, DeviceID: old.DeviceID, HubKey: old.HubKey, Hub: old.Hub, Version: old.Version,
+		Measure: old.Measure, Log: ring, Lima: runner, Images: store, Evidence: taker,
 	}
 	next.Init()
+	if old.Lima.Records != "" {
+		lima.Reap(old.Lima.Records)
+	}
+	next.CleanRun()
+	store.Clean()
 	next.Restore()
 	w.agent = next
 	return next
@@ -81,7 +112,7 @@ func TestARestartDuringTheCreateFinishesTheSameStart(t *testing.T) {
 	dir := filepath.Join(w.agent.Config.LimaHome(), "vm-0000abcd")
 	os.MkdirAll(dir, 0o700)
 	os.WriteFile(filepath.Join(dir, "lima.yaml"), []byte("disk: \"40GiB\"\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "diffdisk"), []byte("disk"), 0o600)
+	os.WriteFile(filepath.Join(dir, "disk"), []byte("disk"), 0o600)
 	w.again(t)
 	w.redeliver(t, raw)
 	w.settle(t)

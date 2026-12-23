@@ -7,6 +7,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,12 +82,16 @@ func TestTheStartRemovesTheTemplatesAndTheOldMarkersAndKeepsTheYoungOnes(t *test
 	write(t, filepath.Join(run, "vm-0000000a.yaml"), "content: \"boot data\"\n")
 	write(t, filepath.Join(run, "vm-0000000a.order"), "young\n")
 	write(t, filepath.Join(run, "vm-0000000b.order"), "old\n")
+	write(t, filepath.Join(run, "vm-0000000c.delete"), "young\n")
+	write(t, filepath.Join(run, "image-"+strings.Repeat("d", 64)+".delete"), "old\n")
 	write(t, filepath.Join(run, "notes"), "kept\n")
 	old := time.Now().Add(-2 * MarkerAge)
-	if err := os.Chtimes(filepath.Join(run, "vm-0000000b.order"), old, old); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"vm-0000000b.order", "image-" + strings.Repeat("d", 64) + ".delete"} {
+		if err := os.Chtimes(filepath.Join(run, name), old, old); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if removed := w.agent.CleanRun(); removed != 2 {
+	if removed := w.agent.CleanRun(); removed != 3 {
 		t.Fatalf("%d removed", removed)
 	}
 	entries, _ := os.ReadDir(run)
@@ -94,7 +99,7 @@ func TestTheStartRemovesTheTemplatesAndTheOldMarkersAndKeepsTheYoungOnes(t *test
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	if strings.Join(names, " ") != "notes vm-0000000a.order" {
+	if strings.Join(names, " ") != "notes vm-0000000a.order vm-0000000c.delete" {
 		t.Fatalf("left %v", names)
 	}
 }
@@ -196,6 +201,10 @@ func TestTheFaultOfEveryFailedStep(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	if got := limaResult("stalled", lima.ErrDeadline); faultOf(got) != "deadline" || *got.Tail != "stalled" {
+		t.Fatalf("%+v", got)
+	}
+	// a call whose record could not be kept was ended at once: the closed fault of the launcher's own file
+	if got := limaResult("", fmt.Errorf("%w: no room", lima.ErrRecord)); faultOf(got) != "disk" || got.Tail != nil {
 		t.Fatalf("%+v", got)
 	}
 	if got := limaResult("ok", nil); got.Outcome != "done" {

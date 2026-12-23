@@ -35,14 +35,15 @@ const (
 	imageAddress = "https://executor.example/archive/v1/images/the-image"
 )
 
-// limactlDouble keeps instance directories like Lima: create copies the template, start writes the pid of a living
+// limactlDouble keeps instance directories like the pinned Lima (its VZ layout: one file `disk`, no `diffdisk` and
+// `basedisk`): create copies the template, start writes the pid of a living
 // stand-in of the host agent, stop ends it, delete removes the directory. Every call is appended to calls.
 const limactlDouble = `#!/bin/sh
 echo "$*" >> "$LIMA_HOME/../calls"
 cmd="$2"
 case "$cmd" in
 create) name="${3#--name=}"; [ "$name" = vm-0000fa11 ] && { echo "FATA[0000] the disk is full" >&2; exit 3; }
-  mkdir -p "$LIMA_HOME/$name"; cp "$4" "$LIMA_HOME/$name/lima.yaml"; echo disk > "$LIMA_HOME/$name/diffdisk"
+  mkdir -p "$LIMA_HOME/$name"; cp "$4" "$LIMA_HOME/$name/lima.yaml"; echo disk > "$LIMA_HOME/$name/disk"
   if [ "$name" = vm-0000dead ]; then mkdir -p "$LIMA_HOME/$name/agent-order"; fi ;;
 start) sleep 60 >/dev/null 2>&1 & echo $! > "$LIMA_HOME/$3/ha.pid" ;;
 stop) kill "$(cat "$LIMA_HOME/$3/ha.pid")"; rm -f "$LIMA_HOME/$3/ha.pid" ;;
@@ -126,7 +127,7 @@ func newWorld(t *testing.T) *world {
 	w.agent = &Agent{
 		Config: cfg, DeviceID: device, HubKey: public, Hub: w.hub, Images: store, Version: "2026.1223.1200",
 		Lima: &lima.Runner{Limactl: limactl, Env: lima.Environment(cfg.LimaHome(), home), Dir: home,
-			Budget: spawn.New(nil)},
+			Budget: spawn.NewBounded(nil, spawn.MaxConcurrent, spawn.PerMinute)},
 		Measure: func() (report.Capacity, report.Health) {
 			return report.Capacity{CPUCores: 8, MemoryMiB: 16384}, report.Health{}
 		},
@@ -259,6 +260,10 @@ func TestStartStopAndDeleteAVMAndTheReportShowsIt(t *testing.T) {
 	got = w.agent.Report()
 	if len(got.Instances) != 0 || len(got.Images) != 0 || len(got.Running) != 0 {
 		t.Fatalf("after the deletes %+v", got)
+	}
+	// the markers of the deletes went with their recorded results
+	if entries, _ := os.ReadDir(w.agent.Config.Run()); len(entries) != 0 {
+		t.Fatalf("markers stayed after the results were recorded: %v", entries)
 	}
 }
 

@@ -39,6 +39,16 @@ var (
 	ErrDeadline = errors.New("lima: deadline")
 	// ErrBudget is a call the spawn budget refused.
 	ErrBudget = spawn.ErrBudget
+	// ErrRecord is a call whose record could not be kept: it was ended at once, since a launcher that ended meanwhile
+	// would leave it running without a deadline (the fault disk).
+	ErrRecord = errors.New("lima: record")
+)
+
+// startTime and signal are host.StartTime and syscall.Kill; the tests replace them to reach a failed inspection and a
+// failed kill.
+var (
+	startTime = host.StartTime
+	signal    = syscall.Kill
 )
 
 // Failed is a call that ended with an exit code other than 0.
@@ -130,8 +140,15 @@ func (r *Runner) Run(ctx context.Context, timeout time.Duration, args ...string)
 		return "", &Failed{Exit: -1, Tail: err.Error()}
 	}
 	group := command.Process.Pid
-	// the record outlives the launcher, the call's timer does not: the next launcher ends the group (Reap)
-	if record := r.record(group); record != "" {
+	// the record outlives the launcher, the call's timer does not: the next launcher ends the group (Reap); a call
+	// whose record cannot be kept is ended now, before the wait could reap its leader
+	record, err := r.record(group)
+	if err != nil {
+		_ = syscall.Kill(-group, syscall.SIGKILL)
+		_ = command.Wait()
+		return output.String(), fmt.Errorf("%w: %v", ErrRecord, err)
+	}
+	if record != "" {
 		defer os.Remove(record)
 	}
 	done := make(chan error, 1)
@@ -161,55 +178,78 @@ const (
 	recordSuffix = ".group"
 )
 
-// record writes the record of the running call whose group (and leader) is group; "" when it keeps none (no record
-// directory, a leader that ended already, a directory it cannot write).
-func (r *Runner) record(group int) string {
+// record writes the record of the running call whose group (and leader) is group: its path, "" without a record
+// directory (no record is kept), and an error when the leader's start time cannot be read or the record cannot be
+// written.
+func (r *Runner) record(group int) (string, error) {
 	if r.Records == "" {
-		return ""
+		return "", nil
 	}
-	start, err := host.StartTime(group)
+	start, err := startTime(group)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	path := filepath.Join(r.Records, recordPrefix+strconv.Itoa(group)+recordSuffix)
-	if os.WriteFile(path, []byte(strconv.Itoa(group)+" "+start+"\n"), 0o600) != nil {
-		return ""
+	if err := os.WriteFile(path, []byte(strconv.Itoa(group)+" "+start+"\n"), 0o600); err != nil {
+		_ = os.Remove(path)
+		return "", err
 	}
-	return path
+	return path, nil
 }
 
-// Reap ends the limactl calls a launcher that ended left behind (L4: their deadline died with that launcher's timer):
-// it reads every record of dir and kills the call's whole group with SIGKILL only when the process of the recorded ID
-// still has the recorded start time and still leads a group of that ID - a process ID can be reused, also by a Lima
-// host agent of the same account, which leads a group of its own and is never hit. Every record is removed; a call
-// whose leader ended already is not killed (its group cannot be told from a new one). It returns the groups killed.
+// Reap ends the limactl calls a launcher that ended left behind (L4: their deadline died with that launcher's timer)
+// and returns the groups it killed. A record names the call's group (the ID of its leader) and the leader's start time.
+// The kernel gives no process an ID that is still the ID of a living group, so while any process of the recorded group
+// lives, the group is the call's: when the process of the ID still has the recorded start time, or no process has the
+// ID any more, the whole group is killed with SIGKILL (a group without a process is gone already); when another
+// process has the ID now (a different start time, also a Lima host agent of the same account, which leads a group of
+// its own), the call's group ended before the ID came free, and nothing is killed. A record is removed only when its
+// group is gone or was killed, or when it is no record of a call; a record whose inspection or kill failed stays for the
+// next start.
 func Reap(dir string) int {
 	entries, _ := os.ReadDir(dir)
 	killed := 0
 	for _, entry := range entries {
 		name := entry.Name()
-		if !strings.HasPrefix(name, recordPrefix) || !strings.HasSuffix(name, recordSuffix) {
-			continue
-		}
-		path := filepath.Join(dir, name)
-		raw, _ := os.ReadFile(path)
-		_ = os.Remove(path)
-		fields := strings.Fields(string(raw))
-		if len(fields) != 2 {
-			continue
-		}
-		group, err := strconv.Atoi(fields[0])
-		if err != nil || group <= 1 {
-			continue
-		}
-		start, err := host.StartTime(group)
-		leader, errGroup := syscall.Getpgid(group)
-		if err == nil && errGroup == nil && start == fields[1] && leader == group {
-			_ = syscall.Kill(-group, syscall.SIGKILL)
+		if strings.HasPrefix(name, recordPrefix) && strings.HasSuffix(name, recordSuffix) && reap(filepath.Join(dir, name)) {
 			killed++
 		}
 	}
 	return killed
+}
+
+// reap settles one record; whether it killed the group.
+func reap(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		// unreadable now: the next start reads it again
+		return false
+	}
+	fields := strings.Fields(string(raw))
+	group := 0
+	if len(fields) == 2 {
+		group, err = strconv.Atoi(fields[0])
+	}
+	if len(fields) != 2 || err != nil || group <= 1 {
+		_ = os.Remove(path)
+		return false
+	}
+	start, err := startTime(group)
+	switch {
+	case err == nil && start != fields[1]:
+		_ = os.Remove(path)
+		return false
+	case err != nil && !errors.Is(err, host.ErrNoProcess):
+		return false
+	}
+	switch err := signal(-group, syscall.SIGKILL); {
+	case err == nil:
+		_ = os.Remove(path)
+		return true
+	case errors.Is(err, syscall.ESRCH):
+		_ = os.Remove(path)
+	}
+	return false
 }
 
 func (r *Runner) ended(err error, output *tail) (string, error) {

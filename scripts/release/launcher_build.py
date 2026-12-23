@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import dataclasses
 import hashlib
 import json
 import re
@@ -206,7 +207,16 @@ def manifest(options: Options, tag: str, commit: str, ids: dict[str, int]) -> by
     return data
 
 
+def absolute(options: Options) -> Options:
+    """The options with absolute paths: `git -C` and `go -C` change the directory, so a relative --work or --out would
+    name another place under the checkout or the module than under the caller's directory."""
+    return dataclasses.replace(
+        options, checkout=options.checkout.resolve(), work=options.work.resolve(), out=options.out.resolve()
+    )
+
+
 def build(options: Options, tools: Tools) -> dict[str, object]:
+    options = absolute(options)
     options.work.mkdir(parents=True, exist_ok=True)
     commit, seconds, source = origin(tools, options)
     trust(options, source)
@@ -236,14 +246,16 @@ def parse(argv: Sequence[str]) -> Options:
         key = b64u_decode(Path(args.release_key_file).read_text(encoding="ascii").strip(), 32)
     except (OSError, UnicodeDecodeError, CryptoError):
         raise RunnerError("build_failed", "release_key") from None
-    return Options(
-        checkout=Path(args.checkout),
-        commit=args.commit,
-        release_key=key,
-        work=Path(args.work),
-        out=Path(args.out),
-        sign_identity=args.sign_identity,
-        trust_build_key=args.trust_build_key,
+    return absolute(
+        Options(
+            checkout=Path(args.checkout),
+            commit=args.commit,
+            release_key=key,
+            work=Path(args.work),
+            out=Path(args.out),
+            sign_identity=args.sign_identity,
+            trust_build_key=args.trust_build_key,
+        )
     )
 
 

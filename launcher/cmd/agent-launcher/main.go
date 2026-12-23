@@ -41,16 +41,23 @@ func main() {
 	if err := identity.Drop(config.UID, config.GID); err != nil {
 		os.Exit(exitIdentity)
 	}
+	os.Exit(launch(context.Background(), config.Path, limits.Apply))
+}
+
+// launch is main after the drop: the umask, the configuration at path, the limits of the kernel (apply, limits.Apply on
+// a device) and of the runtime, then run; its exit code. The tests drive it with a configuration of their own and an
+// apply that needs no root.
+func launch(ctx context.Context, path string, apply func(limits.Figures) error) int {
 	syscall.Umask(0o077)
-	cfg, err := config.Load(config.Path)
+	cfg, err := config.Load(path)
 	if err != nil {
-		os.Exit(exitConfig)
+		return exitConfig
 	}
-	if err := limits.Apply(limits.For(cfg.MaxVMs)); err != nil {
-		os.Exit(exitLimits)
+	if err := apply(limits.For(cfg.MaxVMs)); err != nil {
+		return exitLimits
 	}
 	limits.Start()
-	os.Exit(run(context.Background(), cfg, nil))
+	return run(ctx, cfg, nil)
 }
 
 // client is the signed connection to the hub over the pinned roots of ca_file.

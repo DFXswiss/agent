@@ -67,8 +67,12 @@ const (
 	// orderMarker is the suffix of the file in the run directory that names the start order of a VM before its create
 	// (the instance directory exists only once limactl create made it).
 	orderMarker = ".order"
+	// deleteSuffix is the suffix of the file in the run directory that names a delete order and its target before the
+	// removal (`<vm>.delete`, `image-<sha>.delete`): a restart between the removal and the record of the result answers
+	// the re-delivered order `done` instead of `not_found`.
+	deleteSuffix = ".delete"
 	// MarkerAge is the age beyond which a marker is removed at the start (CleanRun): the hub hands an order out for five
-	// minutes and the order runs at most OrderDeadline, so no start of an older marker comes again.
+	// minutes and the order runs at most OrderDeadline, so no order of an older marker comes again.
 	MarkerAge = 30 * time.Minute
 	// RoundFloor is the least time between the starts of two rounds, whatever asks for one: a round follows the
 	// previous one at once only after an order ended (Kick), else at the report period, and never sooner than this.
@@ -238,15 +242,16 @@ func knownFault(fault *orders.Fault) bool {
 
 // CleanRun clears the run directory at the start, before Restore and the first round: every template of a create
 // (`<vm>.yaml`, which holds a VM's boot data and its enrollment code, D-2020-9) that a launcher ended during its create
-// left goes, and so does every marker of a start older than MarkerAge, by when the hub hands that order out no more;
-// a younger marker stays for the restart path of its start. It returns the files it removed.
+// left goes, and so does every marker of a start or a delete older than MarkerAge, by when the hub hands that order out
+// no more; a younger marker stays for the restart path of its order. It returns the files it removed.
 func (a *Agent) CleanRun() int {
 	entries, _ := os.ReadDir(a.Config.Run())
 	removed := 0
 	for _, entry := range entries {
 		path := filepath.Join(a.Config.Run(), entry.Name())
 		info, err := entry.Info()
-		stale := strings.HasSuffix(entry.Name(), orderMarker) && err == nil && a.Now().Sub(info.ModTime()) > MarkerAge
+		marker := strings.HasSuffix(entry.Name(), orderMarker) || strings.HasSuffix(entry.Name(), deleteSuffix)
+		stale := marker && err == nil && a.Now().Sub(info.ModTime()) > MarkerAge
 		if (strings.HasSuffix(entry.Name(), ".yaml") || stale) && os.Remove(path) == nil {
 			removed++
 		}
@@ -258,6 +263,11 @@ func (a *Agent) CleanRun() int {
 func (a *Agent) remember(id string, result Result) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.keep(id, result)
+}
+
+// keep is remember for a caller that holds a.mu.
+func (a *Agent) keep(id string, result Result) {
 	if _, known := a.recorded[id]; !known {
 		a.order = append(a.order, id)
 		if len(a.order) > Remembered {
@@ -379,9 +389,14 @@ func (a *Agent) Round(ctx context.Context) {
 	var answer struct {
 		OpenOrders int `json:"open_orders"`
 	}
-	if err := a.Hub.Call(ctx, "POST", ReportTarget, a.Report(), &answer); err != nil {
+	rep := a.Report()
+	if err := a.Hub.Call(ctx, "POST", ReportTarget, rep, &answer); err != nil {
+		// the snapshot of the report stays pending for the next one
 		a.Note("report_failed", map[string]any{"error": err.Error()})
 		return
+	}
+	if a.Evidence != nil {
+		a.Evidence.Acknowledge(rep.Evidence)
 	}
 	a.Note("reported", map[string]any{"open_orders": answer.OpenOrders})
 	if !a.postResults(ctx) {
@@ -475,18 +490,31 @@ func (a *Agent) fetch(ctx context.Context) {
 	}
 }
 
-// record keeps the result of an order that ended, queues it for the hub and asks for a round at once (once per ended
-// order).
-func (a *Agent) record(id string, result Result) {
-	a.remember(id, result)
-	a.mu.Lock()
-	a.enqueue(id, result)
-	a.mu.Unlock()
+// record keeps the result of an order that ended without running (an order that cannot be read), queues it for the
+// hub and asks for a round at once (once per ended order).
+func (a *Agent) record(id string, result Result) { a.end(id, "", result) }
+
+// end notes `order_ended` with the result of an order, removes the order's delete marker once the result is in the log,
+// and then keeps the result, queues it for the hub and, for an order that ran on target, retires it from the running
+// orders - these three under one hold of a.mu, so a re-delivery of the order (take) finds it running or finds its
+// result, never neither, and is never carried out twice. Then it asks for a round at once.
+func (a *Agent) end(id, target string, result Result) {
 	fields := map[string]any{"order_id": id, "outcome": result.Outcome}
 	if result.Fault != nil {
 		fields["fault"] = string(*result.Fault)
 	}
 	a.Note("order_ended", fields)
+	if target != "" {
+		a.unmarkDelete(id, target)
+	}
+	a.mu.Lock()
+	a.keep(id, result)
+	a.enqueue(id, result)
+	if target != "" {
+		delete(a.running, id)
+		delete(a.busy, target)
+	}
+	a.mu.Unlock()
 	a.Kick()
 }
 
@@ -529,12 +557,7 @@ func (a *Agent) take(ctx context.Context, raw json.RawMessage) {
 	a.mu.Unlock()
 	a.Note("order_begun", map[string]any{"order_id": id, "kind": order.Kind, "target": order.Target()})
 	go func() {
-		result := a.Execute(context.WithoutCancel(ctx), order)
-		a.mu.Lock()
-		delete(a.running, id)
-		delete(a.busy, order.Target())
-		a.mu.Unlock()
-		a.record(id, result)
+		a.end(id, order.Target(), a.Execute(context.WithoutCancel(ctx), order))
 	}()
 }
 
@@ -548,9 +571,9 @@ func (a *Agent) Execute(ctx context.Context, order *orders.Order) Result {
 	case order.Kind == "stop":
 		return a.stop(ctx, order.VMID)
 	case order.VMID != "":
-		return a.deleteVM(ctx, order.VMID)
+		return a.deleteVM(ctx, order.ID, order.VMID)
 	}
-	return a.deleteImage(order.ImageSHA256)
+	return a.deleteImage(ctx, order.ID, order.ImageSHA256)
 }
 
 // step is the deadline of a step: its own, or what is left of the order's.
@@ -567,6 +590,9 @@ func limaResult(text string, err error) Result {
 		return done()
 	case errors.Is(err, lima.ErrBudget):
 		return failed(orders.Budget, nil)
+	case errors.Is(err, lima.ErrRecord):
+		// the call was ended at once: without its record a restart could not end its group (L4)
+		return failed(orders.Disk, nil)
 	case errors.Is(err, lima.ErrDeadline):
 		return failed(orders.Deadline, lima.TailOf(err, text))
 	}
@@ -632,25 +658,40 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 		}
 		return limaResult(a.Lima.Run(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID))
 	}
-	path, err := a.Images.Ensure(ctx, spec.Image.SHA256, spec.Image.Size, spec.Image.Address, step(ctx, FetchDeadline))
+	image := spec.Image
+	path, release, err := a.Images.Ensure(ctx, image.SHA256, image.Size, image.Address, step(ctx, FetchDeadline))
 	if fault := imageFault(err, errors.Is(ctx.Err(), context.DeadlineExceeded)); fault != "" {
 		return failed(fault, nil)
 	}
+	// the image stays in use until limactl create read it: a delete of it waits until then
+	result, created := a.create(ctx, order, path)
+	release()
+	if !created {
+		return result
+	}
+	return limaResult(a.Lima.Run(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID))
+}
+
+// create makes the instance of a start order from the image at path and moves the order's marker into it; false with
+// the result of the failure when it did not.
+func (a *Agent) create(ctx context.Context, order *orders.Order, path string) (Result, bool) {
+	spec := order.Start
+	dir := a.instanceDir(spec.VMID)
 	yaml, err := lima.Template(lima.Spec{
 		VMID: spec.VMID, ImagePath: path, ImageSHA256: spec.Image.SHA256, CPUs: spec.CPUs,
 		MemoryMiB: spec.MemoryMiB, DiskGiB: spec.DiskGiB, Network: a.Config.Network, BootB64u: spec.BootB64u,
 	})
 	if err != nil {
-		return failed(orders.Schema, nil)
+		return failed(orders.Schema, nil), false
 	}
 	// the order's ID before the create: a restart while limactl creates finds it and finishes the same order
 	if err := os.WriteFile(a.marker(spec.VMID), []byte(order.ID+"\n"), 0o600); err != nil {
-		return failed(orders.Disk, nil)
+		return failed(orders.Disk, nil), false
 	}
 	template := filepath.Join(a.Config.Run(), spec.VMID+".yaml")
 	if err := os.WriteFile(template, yaml, 0o600); err != nil {
 		_ = os.Remove(a.marker(spec.VMID))
-		return failed(orders.Disk, nil)
+		return failed(orders.Disk, nil), false
 	}
 	text, err := a.Lima.Run(ctx, step(ctx, CreateDeadline), "--tty=false", "create", "--name="+spec.VMID, template)
 	_ = os.Remove(template)
@@ -658,12 +699,12 @@ func (a *Agent) start(ctx context.Context, order *orders.Order) Result {
 		if _, missing := os.Lstat(dir); missing != nil {
 			_ = os.Remove(a.marker(spec.VMID))
 		}
-		return limaResult(text, err)
+		return limaResult(text, err), false
 	}
 	if err := a.adopt(dir, spec.VMID, order.ID); err != nil {
-		return failed(orders.Disk, nil)
+		return failed(orders.Disk, nil), false
 	}
-	return limaResult(a.Lima.Run(ctx, step(ctx, StartDeadline), "--tty=false", "start", spec.VMID))
+	return done(), true
 }
 
 func (a *Agent) stop(ctx context.Context, vm string) Result {
@@ -677,9 +718,46 @@ func (a *Agent) stop(ctx context.Context, vm string) Result {
 	return limaResult(a.Lima.Run(ctx, step(ctx, StopDeadline), "--tty=false", "stop", vm))
 }
 
-func (a *Agent) deleteVM(ctx context.Context, vm string) Result {
+// deleteMarker is the file in the run directory that names the delete order of target (a VM, or `image:<sha>`) from
+// before the removal until the order's result is in the log (end).
+func (a *Agent) deleteMarker(target string) string {
+	return filepath.Join(a.Config.Run(), strings.Replace(target, "image:", "image-", 1)+deleteSuffix)
+}
+
+// markDelete names the delete order id in the marker of target before the removal.
+func (a *Agent) markDelete(id, target string) error {
+	return os.WriteFile(a.deleteMarker(target), []byte(id+"\n"), 0o600)
+}
+
+// marked is whether the marker of target names the order id.
+func (a *Agent) marked(id, target string) bool {
+	raw, err := os.ReadFile(a.deleteMarker(target))
+	return err == nil && strings.TrimSpace(string(raw)) == id
+}
+
+// unmarkDelete removes the marker of target once the result of the order id is recorded; a marker of another order
+// stays.
+func (a *Agent) unmarkDelete(id, target string) {
+	if a.marked(id, target) {
+		_ = os.Remove(a.deleteMarker(target))
+	}
+}
+
+// gone is the result of a delete whose target is not there: `done` when the marker shows this order removed it before a
+// restart (the result was not yet recorded), else `not_found`.
+func (a *Agent) gone(id, target string) Result {
+	if a.marked(id, target) {
+		return done()
+	}
+	return failed(orders.NotFound, nil)
+}
+
+func (a *Agent) deleteVM(ctx context.Context, id, vm string) Result {
 	if _, err := os.Lstat(a.instanceDir(vm)); err != nil {
-		return failed(orders.NotFound, nil)
+		return a.gone(id, vm)
+	}
+	if err := a.markDelete(id, vm); err != nil {
+		return failed(orders.Disk, nil)
 	}
 	result := limaResult(a.Lima.Run(ctx, step(ctx, DeleteDeadline), "--tty=false", "delete", "--force", vm))
 	if _, err := os.Lstat(a.instanceDir(vm)); err != nil {
@@ -688,13 +766,26 @@ func (a *Agent) deleteVM(ctx context.Context, vm string) Result {
 	return result
 }
 
-func (a *Agent) deleteImage(sha string) Result {
-	err := a.Images.Delete(sha)
+// deleteImage removes an image no start uses; one a start holds until its create read it is waited for within
+// DeleteDeadline and the order's deadline, then the order fails `deadline` and the file stays.
+func (a *Agent) deleteImage(ctx context.Context, id, sha string) Result {
+	target := "image:" + sha
+	if _, err := os.Lstat(a.Images.Path(sha)); err != nil {
+		return a.gone(id, target)
+	}
+	if err := a.markDelete(id, target); err != nil {
+		return failed(orders.Disk, nil)
+	}
+	ctx, cancel := context.WithTimeout(ctx, step(ctx, DeleteDeadline))
+	defer cancel()
+	err := a.Images.Delete(ctx, sha)
 	switch {
 	case err == nil:
 		return done()
 	case errors.Is(err, images.ErrNotFound):
 		return failed(orders.NotFound, nil)
+	case errors.Is(err, images.ErrInUse):
+		return failed(orders.Deadline, nil)
 	}
 	return failed(orders.Disk, nil)
 }
