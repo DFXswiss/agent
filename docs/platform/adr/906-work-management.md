@@ -393,6 +393,9 @@ the contract changes `contracts/changes/WM-02.md`).
      and the audit padded (hub-call inventory [M-PR2190](../hub-call-inventory/M-PR2190.md)): the change, the archive,
      the move's read and its retry, and every step of the job (5 tasks); M-PR2190 names the figures and the cells over
      100 ms at 100,000 tasks, which spent almost all of their time reading pages from the work VM's disk.
+     Every request stayed within 100 ms there; 20 of 47,655 steps did not, mostly through the audit append, whose
+     unique index of the row's hash (`audit_hash_key`) reads one cold leaf per row: the hash is known only under the
+     audit lock, so no read before the lock can fetch that leaf, and no smaller step avoids it.
      That is open (priority 1): the archive, the change and the move's read are violations
      ([V-PR2190](../hub-call-inventory/V-PR2190.md), [V-PR2190-b](../hub-call-inventory/V-PR2190-b.md),
      [V-PR2190-c](../hub-call-inventory/V-PR2190-c.md)) until a volume-gate run a person starts on the CI's hardware
