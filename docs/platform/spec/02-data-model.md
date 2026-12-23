@@ -708,10 +708,10 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: the merge state of a link as the device of its watching task's newest main session last read it (ADR-608, migration `0093_pr_watch`, `POST /v1/device/pr-watch`): `conflict_key` is an opaque HMAC of the workgroup over base tip, head and tag (`04-crypto.md` §4.11b), never a SHA;
     `told_*` is the conflict a session was told of (it counts for the watching task only while `told_session_id` is one of its sessions); `reason` why the device's last report did not read the link or did not tell its conflict (null when it gave none and for a settled state).
     Shown as `watch` of `GET /v1/workgroups/{wg}/pr-links`, of the single link read and of the `link` of `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650); the list and the single read add `untold` (ADR-608, amendment of 2026-12-12)
-- Table: `pr_outcome_compare`
+- Table: `pr_link_outcome_compare`
   - Columns: (`wg_id`,`epoch`,`tag`) PK, `task_id` uuid, `kind` text (`same`, `hub_ahead`, `booked_ended`, `differs`, `time`), `hub_outcome` text NULL (`merged`, `closed`), `hub_at` NULL, `booked_outcome` text NULL (`merged`, `closed`), `booked_at` NULL, `hub_since`, `kind_since`, `changed_at`
   - Notes: since 2026-12-23 (ADR-1316 P8, first slice, hub migration `20261223040233_pr_outcome_compare`): the outcome the hub derives for a covered link from its reader's `core_pull` beside the outcome the link has booked (`pr_link.outcome`, `outcome_at`), with the kind of their difference (`agent_hub.tasks.hub_outcomes`).
-    Written only by the job `contexts.pr_outcomes_compare` while the switch `pr_outcomes_compare` is on, and only when a value changed; nothing reads it to decide; no row is deleted (E-66); exported with its workgroup
+    Written only by the job `contexts.pr_outcomes_compare` while the switch `pr_outcomes_compare` is on, and only when a value changed; nothing reads it to decide; no row is deleted (E-66); not exported (derived: a restored hub compares again in its next pass)
 - Table: `pr_link_notice`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `task_id` → `task` on delete cascade, `conflict_key` text, `sealed` text (b64u, at most 24000), `created_at`; index `pr_link_notice_task` (`task_id`)
   - Notes: the conflict notice that waits for a session of the task (ADR-608): sealed by the device under the workgroup key (`04-crypto.md` §4.11b, with the person its turn acts for), handed to the device of the task's next live main session and gone once a session took it, the conflict ended or a newer one replaced it
@@ -2185,7 +2185,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h`, `device_capacity_step`,
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
-  - Tables (ADR-1316 P8): `pr_outcome_compare` (compared again by the job `contexts.pr_outcomes_compare` from `core_pull` and `pr_link`, `20261223040233_pr_outcome_compare`)
+  - Tables (ADR-1316 P8): `pr_link_outcome_compare` (compared again by the job `contexts.pr_outcomes_compare` from `core_pull` and `pr_link`, `20261223040233_pr_outcome_compare`)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_member_span`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)

@@ -852,7 +852,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
-        "pr_outcome_compare": (
+        "pr_link_outcome_compare": (
             "3c",
             "the hub's own outcome of a covered link beside the booked one, derived from core_pull and pr_link and"
             " replaced only by the job's next comparison of the link (ADR-1316 P8, tasks.hub_outcomes,"

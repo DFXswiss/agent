@@ -30,9 +30,9 @@ section 5).
 - `time`: the same end at another second (a merge the watch booked at its own time of the read, until the device brings
   GitHub's).
 
-**Kept** (`record`, `hub.pr_outcome_compare`): one row per compared link, written only when its kind, an outcome or a
-time changed (`changed_at`); `hub_since` is the first pass that saw the hub's current outcome, `kind_since` the first
-pass that saw the current kind. Each pass logs the count of each kind of the links it compared.
+**Kept** (`record`, `hub.pr_link_outcome_compare`): one row per compared link, written only when its kind, an outcome
+or a time changed (`changed_at`); `hub_since` is the first pass that saw the hub's current outcome, `kind_since` the
+first pass that saw the current kind. Each pass logs the count of each kind of the links it compared.
 
 **Bounded** (ADR-1191): a pass walks the watch rows in windows of `PAGE` by their primary key, at most `MAX_PAGES`, each
 window one read and at most one write in a transaction of its own; it reads no row lock and takes no lock a request
@@ -64,7 +64,7 @@ MAX_PAGES = 1000
 """The windows of one pass at most; the rest of the watch rows wait for the next pass."""
 SAME, HUB_AHEAD, BOOKED_ENDED, DIFFERS, TIME = "same", "hub_ahead", "booked_ended", "differs", "time"
 KINDS = (SAME, HUB_AHEAD, BOOKED_ENDED, DIFFERS, TIME)
-"""The kinds of a comparison (module docstring, "The kinds"); the check of `hub.pr_outcome_compare.kind`."""
+"""The kinds of a comparison (module docstring, "The kinds"); the check of `hub.pr_link_outcome_compare.kind`."""
 START: tuple[UUID, int, str] = (UUID(int=0), -(2**31), "")
 """The cursor before the first watch row: no row has a smaller primary key."""
 Outcome = tuple[str | None, datetime | None]
@@ -87,8 +87,8 @@ _WINDOW = (
 """One window of watch rows after the cursor (module docstring, "Covered" and "Bounded"): every row of the window, so
 the last one is the next cursor; the reader's row (`cp.state`) only for a covered link, else NULL."""
 _RECORD = (
-    "INSERT INTO hub.pr_outcome_compare AS c (wg_id, epoch, tag, task_id, kind, hub_outcome, hub_at, booked_outcome,"
-    " booked_at, hub_since, kind_since, changed_at)"
+    "INSERT INTO hub.pr_link_outcome_compare AS c (wg_id, epoch, tag, task_id, kind, hub_outcome, hub_at,"
+    " booked_outcome, booked_at, hub_since, kind_since, changed_at)"
     " SELECT k.wg_id, k.epoch, k.tag, k.task_id, k.kind, k.hub_outcome, k.hub_at, k.booked_outcome, k.booked_at,"
     " %(now)s, %(now)s, %(now)s FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[], %(tasks)s::uuid[],"
     " %(kinds)s::text[], %(hub_outcomes)s::text[], %(hub_ats)s::timestamptz[], %(booked_outcomes)s::text[],"

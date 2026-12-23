@@ -128,7 +128,7 @@ def test_every_statement_of_a_compare_pass_stays_below_100_ms(
     again = measured("unchanged pass", lambda took: _pass(migrated_db, second, generic=False, took=took))
     assert again == first
     [(changed,)] = owner.execute(
-        "SELECT count(*) FROM hub.pr_outcome_compare WHERE changed_at = %s", (second,)
+        "SELECT count(*) FROM hub.pr_link_outcome_compare WHERE changed_at = %s", (second,)
     ).fetchall()
     assert changed == 0  # nothing changed, nothing written
     owner.execute(REOPEN, values)

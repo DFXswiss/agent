@@ -92,7 +92,7 @@ def kept(checkpoints: Checkpoints) -> list[dict[str, Any]]:
     columns = (
         "tag, kind, hub_outcome, hub_at, booked_outcome, booked_at, hub_since, kind_since, changed_at, task_id::text"
     )
-    rows = checkpoints.outbox.desk.rows(f"SELECT {columns} FROM hub.pr_outcome_compare ORDER BY tag")
+    rows = checkpoints.outbox.desk.rows(f"SELECT {columns} FROM hub.pr_link_outcome_compare ORDER BY tag")
     names = [name.strip().split("::")[0] for name in columns.split(",")]
     return [dict(zip(names, row, strict=True)) for row in rows]
 

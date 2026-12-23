@@ -649,8 +649,6 @@ RULES: tuple[TableRule, ...] = (
     # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
     TableRule("pr_link_watch", WG_ROWS),
     TableRule("pr_link_notice", WG_ROWS),
-    # the hub's own outcome of a link beside the booked one (ADR-1316 P8, `agent_hub.tasks.hub_outcomes`)
-    TableRule("pr_outcome_compare", WG_ROWS),
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),
@@ -694,6 +692,10 @@ EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
+    "pr_link_outcome_compare": (
+        "derived state: the hub's own outcome of a link beside the booked one, compared again from core_pull and"
+        " pr_link by the job contexts.pr_outcomes_compare (ADR-1316 P8); a restored hub compares again in its next pass"
+    ),
     "request_picture": (
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
         " pictures (ADR-100 amendment of 2026-12-12)"

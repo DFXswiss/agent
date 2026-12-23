@@ -337,9 +337,9 @@ stored. No route is behind it."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every link of an open
-task whose core pull request the hub's reader keeps and keeps it beside the booked outcome in `hub.pr_outcome_compare`,
-with the kind of their difference. It books, closes and answers nothing. Off, the job reads and writes nothing; the
-rows stay. No route is behind it."""
+task whose core pull request the hub's reader keeps and keeps it beside the booked outcome in
+`hub.pr_link_outcome_compare`, with the kind of their difference. It books, closes and answers nothing. Off, the job
+reads and writes nothing; the rows stay. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

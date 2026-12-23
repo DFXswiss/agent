@@ -16,7 +16,7 @@
 -- the hub's current outcome and `kind_since` the first pass that saw the current kind, so the time the hub knew an end
 -- before it was booked can be read from the rows. No row is deleted (E-66).
 
-CREATE TABLE hub.pr_outcome_compare (
+CREATE TABLE hub.pr_link_outcome_compare (
   wg_id          uuid        NOT NULL,
   epoch          integer     NOT NULL,
   tag            text        NOT NULL,
@@ -32,5 +32,5 @@ CREATE TABLE hub.pr_outcome_compare (
   PRIMARY KEY (wg_id, epoch, tag)
 );
 
-REVOKE ALL ON hub.pr_outcome_compare FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON hub.pr_outcome_compare TO {writer};
+REVOKE ALL ON hub.pr_link_outcome_compare FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.pr_link_outcome_compare TO {writer};
