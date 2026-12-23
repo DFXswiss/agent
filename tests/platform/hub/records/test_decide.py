@@ -516,14 +516,38 @@ def test_every_statement_of_the_decision_reads_by_key_or_one_index_range(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene, chained: None
 ) -> None:
     """ADR-1191: the statements `decide_review` adds to the transaction of a review record each read by a key or one
-    index range of the pull request - no scan of a table, no sort. The pull request has many kept review rows."""
+    index range of the pull request - no scan of a table, no sort. The pull request has many kept review rows, and the
+    other pull requests have many review records, as in production: a full scan of the partial index of the records
+    (`core_review_record`) is unbounded there and never an expected plan."""
     owner.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
         " at, read_at) SELECT gen_random_uuid(), %s, %s, %s, n, 1, %s, 'defects', 1, 'dev-one', %s, %s"
         " FROM generate_series(1, 400) AS n",
         (scene.org, scene.repo, NUMBER, OTHER, NOW - timedelta(days=1), NOW),
     )
-    owner.execute("ANALYZE hub.core_review")
+    # 4000 review records of 2000 other pull requests, each with its review row (`decide_review`'s rows)
+    owner.execute(
+        "WITH r AS (INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id,"
+        " task_id, at, run, passes, models, blockers, todos, hints) SELECT gen_random_uuid(), %(org)s, %(wg)s,"
+        " %(repo)s, %(number)s + n, 'review', %(head)s, %(session)s, %(task)s, %(at)s, k, 1, ARRAY['model-one'], 0, 0,"
+        " 0 FROM generate_series(1, 2000) AS n, generate_series(1, 2) AS k"
+        " RETURNING id, number, run, head_sha, at)"
+        " INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, model,"
+        " model_read, author, at, read_at, blocks_merge) SELECT gen_random_uuid(), %(org)s, %(repo)s, r.number, r.id,"
+        " r.run, r.head_sha, 'no_defect', 0, NULL, true, 'dev-one', r.at, r.at,"
+        " CASE WHEN r.run = 2 THEN false END FROM r",
+        {
+            "org": scene.org,
+            "wg": scene.wg,
+            "repo": scene.repo,
+            "number": NUMBER,
+            "head": OTHER,
+            "session": scene.session,
+            "task": scene.task,
+            "at": NOW - timedelta(days=1),
+        },
+    )
+    owner.execute("ANALYZE hub.core_review, hub.pull_record")
     facts_of(owner, scene)
     with writer.transaction():
         stored = store.insert_record(writer, review(scene))
