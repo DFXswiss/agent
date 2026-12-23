@@ -156,10 +156,13 @@ def _clean_head(round_: int) -> str:
     return f"e{round_:039x}"
 
 
-def _clean(owner: psycopg.Connection[Any], repo: Any, round_: int) -> str:
-    """The measured pull request, out of draft, moves to the round's clean head with fresh kept facts of it, so the
+WARM_CLEAN = "f" * 40
+"""The clean head of the warm-up: none of the seeded ones, nor a `_head` or a `_clean_head`."""
+
+
+def _clean(owner: psycopg.Connection[Any], repo: Any, head: str) -> str:
+    """The measured pull request, out of draft, moves to the clean head `head` with fresh kept facts of it, so the
     clean Review 1 of that head plans and records the dispatch of its light checks (not measured); that head."""
-    head = _clean_head(round_)
     owner.execute(
         "UPDATE hub.core_pull SET head_sha = %s, draft = false, class = 'waiting' WHERE repo_id = %s AND number = 7",
         (head, repo),
@@ -204,9 +207,11 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     task, session = ops.session()
     repo = _seed(owner, ops, task)
     quiet(migrated_db, *SEEDED)
-    # the warm-up, not measured: one accepted record on a head of its own
+    # the warm-up, not measured: one accepted record on a head of its own, and one clean Review 1 on a clean head of
+    # its own, so the assessor's and `record_new`'s statements do not run cold in round 0
     _round(owner, ops, repo, ROUNDS + 1)
     assert _timed(ops, verdict(ops, session, head_sha=_head(ROUNDS + 1)))[0] == ACCEPTED
+    assert _timed(ops, verdict(ops, session, head_sha=_clean(owner, repo, WARM_CLEAN), findings=[]))[0] == ACCEPTED
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     took: dict[str, list[float]] = {case: [] for case in CASES}
@@ -239,11 +244,12 @@ def test_every_registration_of_a_review_record_stays_below_100_ms(
     # two records per round (Review 1 and Review 2) and the warm-up's on the round's head, and one clean Review 1 on
     # the round's clean head; each Review 1 of a round's head is compared with the round's comment, which agrees (the
     # clean head has no comment: nothing is counted); with `records_decide` each record wrote its review row and the
-    # review columns, and each clean Review 1 recorded the dispatch of its head's light checks
+    # review columns, and each clean Review 1 recorded the dispatch of its head's light checks (the warm-up's clean
+    # head `WARM_CLEAN` is counted only among the decided records)
     assert stored == (2 * ROUNDS + 1,)
     assert clean == (ROUNDS,)
     assert agreed == (ROUNDS + 1, 0)
-    assert decided == (3 * ROUNDS + 1,)
+    assert decided == (3 * ROUNDS + 2,)
     assert dispatched == (ROUNDS,)
     assert columns is not None
     assert columns[:2] == ("no_defect", _clean_head(ROUNDS - 1))
@@ -280,7 +286,7 @@ def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connecti
         answer, ms = _timed(ops, body)
         assert answer == expected, case
         took[case] = ms
-    clean = verdict(ops, session, head_sha=_clean(owner, repo, round_), findings=[])
+    clean = verdict(ops, session, head_sha=_clean(owner, repo, _clean_head(round_)), findings=[])
     answer, ms = _timed(ops, clean)
     assert answer == ACCEPTED, "review 1 clean accepted"
     took["review 1 clean accepted"] = ms
