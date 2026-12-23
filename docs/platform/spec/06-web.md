@@ -5445,8 +5445,11 @@ The parts are `web/src/ui/screens/work-config/` and their reads and writes `web/
   What an action did is said in a line above the lists, politely, or as an alert when it failed; when the row whose menu
   was used leaves the list (an archive on the landing page) or moves, and the focus fell to the page's body, that line
   takes the focus; a focus the person moved elsewhere is never taken.
-  A row's menu opens above its button where below it it would end under the phone's bottom navigation
-  (`opensUp` of `ui/calm/ActionGroup.tsx`), so no entry is covered.
+  A row's menu of these pages opens above its button where below it it would end under the phone's bottom navigation,
+  the viewport's lower edge or the lower edge of the scroll frame that clips it, and only where above it, 8 px from
+  the button, it stays inside that frame (`opensUp` of `ui/calm/ActionGroup.tsx`), so no entry is covered or clipped.
+  It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that only these rows set; every other
+  menu of the client opens below as before, also while the switch is off.
 - **The switch** (invariants 10 and 11).
   Off, and on a hub from before it, the four routes are the not-found page, the two navigation entries do not render and
   nothing of them is read.

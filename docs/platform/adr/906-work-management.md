@@ -3055,9 +3055,12 @@ of work management").
      `LIVE_RESOLUTIONS`) the page says the bound instead of "New …"; a restore beyond it is the hub's refusal, said in
      words.
   6. **The focus after a row left the list**: the line that says what happened takes the focus when it fell to the
-     page's body, never when the person moved it elsewhere; and a row's menu opens above its button where below it the
-     phone's bottom navigation would cover its last entries (`opensUp` of `ui/calm/ActionGroup.tsx`, a change of the
-     shared menu that every row menu inherits; found by the end-to-end run on the short phone).
+     page's body, never when the person moved it elsewhere.
+     A row's menu of these pages opens above its button where below it the phone's bottom navigation, the viewport or
+     the scroll frame that clips it would cover its last entries and above it, 8 px from the button, it stays inside
+     that frame (`opensUp` of `ui/calm/ActionGroup.tsx`; found by the end-to-end run on the short phone).
+     It is an opt-in of the shared menu (`flipUp` of `ActionGroup` and `RowMenu`) that only the rows of these pages set:
+     every other menu opens below as before, so nothing changes while the switch is off (invariant 11).
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the routes are the not-found page, the entries do not render and nothing is read; a
   reader without the organization's scope sees no entry and, at the address, that the configuration is open to members
@@ -3570,15 +3573,16 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the kinds of the names, the reader without the organization's scope (invariant 16), and the store's own types every type icon reads, filled by the page's read
 - Reused: the codes `ICONS`, `COLORS` and `LEVELS` (`web/src/core/work/codes.ts:31`, `:52`, `:15`) and the drawings `TypeIcon`, `IconOfCode` and `COLOR_TEXT` (`web/src/ui/work/TypeIcon.tsx:52`, `:78`, `:22`)
   - For: the choice of a type's level, icon and colour and the icons of the rows
-- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `Overview` and `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `RowMenu` (`web/src/ui/calm/RowMenu.tsx:23`)
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `Overview` and `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`)
   - For: the landing pages with ten rows at most, the full lists with their search, the failed read and "Reload", the row's actions
 - Reused: the one dialog `Sheet` and `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `useReason` (`web/src/ui/settings/sections/github/reason.ts:10`), `workManagementOff` and `WORK_ROUTE` (`web/src/core/work/features.ts:36`, `:51`), `lazyScreen` (`web/src/ui/lazy/screen.tsx:53`)
   - For: the dialogs of a type and a resolution, whether the person is an admin, a refusal in words, the switch, the pages as lazy chunks
-- Changed: `ActionGroup` (`web/src/ui/calm/ActionGroup.tsx:71`) with the added `opensUp` (`web/src/ui/calm/ActionGroup.tsx:66`): the menu opens above its button where below it the phone's bottom navigation would cover it
+- Changed: `ActionGroup` and `ActionGroupProps` (`web/src/ui/calm/ActionGroup.tsx:103`, `:24`) with the added opt-in `flipUp` and `opensUp`, `clippingFrame` and `MENU_GAP` (`web/src/ui/calm/ActionGroup.tsx:81`, `:96`, `:71`): an opted-in menu opens above its button where below it the bottom navigation, the viewport or the clipping frame would cover it
+- Changed: `RowMenu` and `RowMenuProps` (`web/src/ui/calm/RowMenu.tsx:25`, `:15`), which pass `flipUp` on; only the rows of these pages set it, every other menu opens below as before
 - Added: `parseResolutionRows`, `parseIssueTypes`, `readResolutions`, `readIssueTypes`, `readConfigNames` (`web/src/core/work/config.ts:81`, `:94`, `:125`, `:134`, `:147`), `ConfigName`, `configName`, `configNames`, `checkedName`, `writeConfigName` (`web/src/core/work/config.ts:153`, `:160`, `:170`, `:179`, `:186`)
 - Added: `putResolution`, `putIssueType`, `archiveConfig`, `nextPosition`, `moveWrites`, `CONFIG_KIND` (`web/src/core/work/config.ts:197`, `:218`, `:232`, `:255`, `:268`, `:283`), `RESOLUTIONS_LIVE_MAX` and `TYPES_LIVE_MAX` (`web/src/core/work/config.ts:38`, `:39`)
 - Added: `useConfigPage`, `ConfigPage`, `readView`, `useConfigNames` (`web/src/ui/screens/work-config/hooks.ts:41`, `:27`, `:83`, `:93`), `nameText`, `Notice`, `NoticeLine`, `NotOpen` (`web/src/ui/screens/work-config/parts.tsx:17`, `:23`, `:35`, `:65`)
-- Added: `IssueTypesScreen`, `IssueTypesAllScreen`, `TypeDialog`, `useTypes`, `TypeRow` (`web/src/ui/screens/work-config/IssueTypesScreen.tsx:406`, `:508`, `:120`, `:329`, `:69`), `ResolutionsScreen`, `ResolutionsAllScreen`, `ResolutionDialog`, `useResolutions`, `ResolutionRowView` (`web/src/ui/screens/work-config/ResolutionsScreen.tsx:326`, `:420`, `:88`, `:215`, `:62`)
+- Added: `IssueTypesScreen`, `IssueTypesAllScreen`, `TypeDialog`, `useTypes`, `TypeRow` (`web/src/ui/screens/work-config/IssueTypesScreen.tsx:417`, `:519`, `:120`, `:336`, `:69`), `ResolutionsScreen`, `ResolutionsAllScreen`, `ResolutionDialog`, `useResolutions`, `ResolutionRowView` (`web/src/ui/screens/work-config/ResolutionsScreen.tsx:336`, `:430`, `:90`, `:221`, `:62`)
 - Added: `workConfigHidden` and `nav` (`web/src/ui/screens/work-config/nav.ts:11`, `:16`), `routes` (`web/src/ui/screens/work-config/routes.tsx:14`), the texts of the area workconfig, from `not-open` on (`web/src/core/i18n/lazy/workconfig.en.json:2`, `web/src/core/i18n/lazy/workconfig.de.json:2`) and `page.issue-types` (`web/src/core/i18n/catalog/shell.en.json:57`)
 
 ## 14. Open decisions of the owner
