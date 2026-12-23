@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import threading
 import time
 from collections.abc import Iterator
@@ -19,7 +20,8 @@ from agent_hub.http.jobs import JOBS as HTTP_JOBS
 from agent_hub.http.jobs import purge_request_nonces
 from agent_hub.http.nonces import insert_nonce
 from agent_hub.jobs import Job, JobRunner, check_jobs
-from agent_hub.registry import SIGNAL_SUBSCRIBERS, RegistryError, discover
+from agent_hub.jobs.runner import OFFSET_MAX_SECONDS, THREAD_PREFIX, no_offsets, spread_offsets
+from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, RegistryError, concat_sequences, discover
 from agent_hub.stream.publish import (
     Audience,
     MemoryPublisher,
@@ -83,11 +85,31 @@ def test_initial_delay_and_stop_before_the_first_run() -> None:
     assert runs == []
 
 
+def alive(threads: list[threading.Thread]) -> list[str]:
+    """The names of `threads` that still live."""
+    return [thread.name for thread in threads if thread.is_alive()]
+
+
+def wait_until_gone(threads: list[threading.Thread], seconds: float = 5.0) -> list[str]:
+    """The names of `threads` that still live once they are gone, or after `seconds`."""
+    deadline = time.monotonic() + seconds
+    while alive(threads) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return alive(threads)
+
+
 def test_stuck_job_is_cancelled_after_the_grace_period(caplog: pytest.LogCaptureFixture) -> None:
+    """The stop does not wait past the grace period; the stuck pass's thread ends alone once its pass ended, and the
+    pass ran once."""
     release = threading.Event()
+    runs: list[threading.Thread] = []
+
+    def stuck(_context: Any) -> None:
+        runs.append(threading.current_thread())
+        release.wait(5)
 
     async def scenario() -> bool:
-        runner = JobRunner([Job("test.stuck", 1, lambda _context: release.wait(5))], None)
+        runner = JobRunner([Job("test.stuck", 1, stuck)], None)
         runner.start()
         await asyncio.sleep(0.05)
         started = time.monotonic()
@@ -97,6 +119,79 @@ def test_stuck_job_is_cancelled_after_the_grace_period(caplog: pytest.LogCapture
 
     assert asyncio.run(scenario())
     assert "did not stop in time" in caplog.text
+    assert wait_until_gone(runs) == []
+    assert len(runs) == 1
+
+
+def test_the_stop_waits_for_the_running_pass_and_leaves_no_thread() -> None:
+    """A pass that runs when the stop begins ends within the grace period, once; no pass begins after the stop, and
+    the stop leaves no thread of the runner. A stopped runner starts again on new threads."""
+    release = threading.Event()
+    began: list[threading.Thread] = []
+    ended: list[threading.Thread] = []
+
+    def work(_context: Any) -> None:
+        began.append(threading.current_thread())
+        release.wait(5)
+        ended.append(threading.current_thread())
+
+    async def scenario() -> None:
+        runner = JobRunner([Job("test.running", 0.01, work)], None)
+        runner.start()
+        deadline = time.monotonic() + 5
+        while not began and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+        asyncio.get_running_loop().call_later(0.05, release.set)
+        await runner.stop(grace_seconds=5)
+        assert (len(began), len(ended), alive(began)) == (1, 1, [])
+        await asyncio.sleep(0.1)
+        assert len(began) == 1  # nothing after the stop
+        runner.start()
+        while len(began) < 2 and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+        await runner.stop(grace_seconds=5)
+
+    asyncio.run(scenario())
+    assert len(began) == len(ended) >= 2
+    assert began[0] is not began[1]  # the new start runs on a new thread
+    assert {thread.name.startswith(THREAD_PREFIX) for thread in began} == {True}
+    assert alive(began) == []
+
+
+def test_the_jobs_of_one_interval_start_apart() -> None:
+    """The start offsets of the hub's jobs (`spread_offsets`): the jobs of one interval start at least 150 ms apart,
+    each offset below its interval and `OFFSET_MAX_SECONDS`, the same for the same jobs in any order."""
+    found = [job for job in concat_sequences(JOBS) if isinstance(job, Job)]
+    offsets = spread_offsets(found)
+    assert JobRunner(found, None).offsets == offsets == spread_offsets(list(reversed(found)))
+    assert set(offsets) == {job.name for job in found}
+    for interval in {job.interval_seconds for job in found}:
+        starts = sorted(offsets[job.name] for job in found if job.interval_seconds == interval)
+        assert all(0 <= start < min(interval, OFFSET_MAX_SECONDS) for start in starts), interval
+        assert all(later - earlier >= 0.15 for earlier, later in itertools.pairwise(starts)), interval
+    assert no_offsets(found) == dict.fromkeys(offsets, 0.0)
+
+
+def test_the_first_pass_waits_its_offset() -> None:
+    """The first pass waits `initial_delay_seconds` and the job's offset; the passes after it the interval alone."""
+    starts: list[float] = []
+
+    async def scenario() -> float:
+        runner = JobRunner(
+            [Job("test.offset", 0.05, lambda _context: starts.append(time.monotonic()), initial_delay_seconds=0.1)],
+            None,
+            start_offsets=lambda jobs: dict.fromkeys((job.name for job in jobs), 0.2),
+        )
+        begun = time.monotonic()
+        runner.start()
+        while len(starts) < 3 and time.monotonic() - begun < 10:
+            await asyncio.sleep(0.01)
+        await runner.stop()
+        return begun
+
+    begun = asyncio.run(scenario())
+    assert starts[0] - begun >= 0.3
+    assert all(later - earlier >= 0.05 for earlier, later in itertools.pairwise(starts))
 
 
 def test_run_once() -> None:
@@ -104,6 +199,7 @@ def test_run_once() -> None:
         runner = JobRunner([], None)
         ok = await runner.run_once(Job("test.ok", 1, lambda _context: None))
         failed = await runner.run_once(Job("test.fail", 1, lambda _context: 1 / 0))
+        await runner.stop()  # ends the runner's threads
         return [ok, failed]
 
     assert asyncio.run(scenario()) == [True, False]

@@ -920,15 +920,94 @@ def test_a_new_connection_gets_the_timed_cursor(migrated_db: Any) -> None:
 
 
 def test_statements_of_a_job_are_attributed_to_it(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
+    """Also on the runner's own threads (`agent_hub.jobs.runner`): the pass runs in a copy of the context that names
+    the job."""
+    threads: list[str] = []
+
     def run(context: Any) -> None:
+        threads.append(threading.current_thread().name)
         with context.pool.connection() as connection:
             connection.execute("SELECT %s::text", (SECRET,))
 
     runner = JobRunner([Job("test.timing", 60.0, run)], SimpleNamespace(pool=hub_pool))
-    assert asyncio.run(runner.run_once(runner.jobs[0])) is True
+
+    async def once() -> bool:
+        try:
+            return await runner.run_once(runner.jobs[0])
+        finally:
+            await runner.stop()
+
+    assert asyncio.run(once()) is True
     owners = {item.owner for item in figures.snapshot().statements if item.shape.text == "SELECT %s::text"}
     assert owners == {"job test.timing"}
     assert timing.CURRENT.get() is None
+    assert [name.startswith("agent-hub-job") for name in threads] == [True]
+
+
+HOLD_SECONDS = 2.0
+"""How long the passes of `test_a_request_gets_a_thread_while_every_job_thread_is_busy` hold their threads."""
+
+
+def test_a_request_gets_a_thread_while_every_job_thread_is_busy(
+    timed: HubHarness,
+    hub_pool: ConnectionPool[Any],
+    figures: timing.Timings,
+    lines: pytest.LogCaptureFixture,
+    slow_bound: None,
+) -> None:
+    """Inventory F-PR2196, ADR-1191 section 3: the hub's loop runs on a `TimedExecutor` as served (`agent_hub.cli`),
+    and as many passes of jobs as it has general threads hold their thread for `HOLD_SECONDS`. A request still gets a
+    thread at once and answers while they hold. Before, the passes ran on the requests' threads: the request waited
+    until the first pass ended. The statements of the passes still name their jobs."""
+    portal = timed.base.portal
+    assert portal is not None
+    executor = timing.TimedExecutor(timing.default_workers())
+    release = threading.Event()
+    holding: list[threading.Thread] = []
+
+    def hold(context: Any) -> None:
+        with context.pool.connection() as connection:
+            connection.execute("SELECT %s::text AS job_pass", ("held",))
+        holding.append(threading.current_thread())
+        release.wait(30)
+
+    jobs = [Job(f"test.hold.n{number}", 3600.0, hold) for number in range(executor.max_workers)]
+    runner = JobRunner(jobs, SimpleNamespace(pool=hub_pool))
+    passes: list[asyncio.Task[bool]] = []
+
+    async def hold_every_thread() -> None:
+        asyncio.get_running_loop().set_default_executor(executor)
+        passes.extend(asyncio.create_task(runner.run_once(job)) for job in jobs)
+        deadline = time.monotonic() + 10
+        while len(holding) < len(jobs) and time.monotonic() < deadline:
+            await asyncio.sleep(0.005)
+
+    async def ended() -> list[bool]:
+        try:
+            return list(await asyncio.gather(*passes))
+        finally:
+            await runner.stop()
+
+    portal.call(hold_every_thread)
+    timer = threading.Timer(HOLD_SECONDS, release.set)
+    timer.start()
+    try:
+        assert len(holding) == len(jobs), "the passes never held their threads"
+        timing.configure(slow_seconds=1e-9)  # every request writes where its time went
+        response = timed.anon.get(f"/v1/test/timing/item/{PATH_ID}")
+        still_held = not release.is_set()
+    finally:
+        release.set()
+        timer.cancel()
+    assert portal.call(ended) == [True] * len(jobs)
+    assert response.status_code == 200
+    assert still_held, "the request answered only after the passes ended"
+    [line] = slow_lines(lines)
+    assert float(fields(line)["thread_wait_ms"]) < timing.BUDGET_SECONDS * 1000
+    assert {thread.name.startswith("agent-hub-job") for thread in holding} == {True}
+    owners = {item.owner for item in figures.snapshot().statements if item.shape.text.endswith("AS job_pass")}
+    assert owners == {f"job {job.name}" for job in jobs}
+    assert [thread.name for thread in holding if thread.is_alive()] == []  # the stop ended the runner's threads
 
 
 def test_a_slow_statement_writes_one_line(

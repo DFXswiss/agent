@@ -7,15 +7,35 @@ configuration binding of the budget hook must never be missing while requests ar
 is logged (no exception text that could carry values is returned anywhere) and the job continues with its next
 interval. `JobRunner.stop` ends the loops and waits for running jobs
 up to the grace period, so the process shuts down cleanly.
+
+**Threads of their own** (inventory F-PR2196, ADR-1191 section 2): every pass runs on the runner's own pool of
+`timing.default_workers()` threads (`agent-hub-job`), never on the event loop's default executor, whose threads serve
+the requests (`agent_hub.http.timing.TimedExecutor`). Measured before: 35 passes that began within 150 ms of each other
+held every thread of the requests, and a request of 13 ms in the database waited 155.6 ms for a thread. The pass runs
+in a copy of the caller's context, as `asyncio.to_thread` runs it, so `timing.attributed` still names the job as the
+owner of its statements. The jobs still share the general pool of connections with the requests
+(`agent_hub.db.pool.GENERAL_POOL_MAX`); a pool of their own is a later decision on the figures of the wait for a
+connection.
+
+**Start offset**: the first pass of each loop waits its `initial_delay_seconds` plus an offset of the job's own
+(`start_offsets`, by default `spread_offsets`: the jobs of one interval in even steps below `min(interval_seconds,
+OFFSET_MAX_SECONDS)`), so the loops of one interval no longer begin together. With the 88 jobs of the snapshot the
+smallest step is 167 ms (six jobs every second). The cadence after the first pass is the one before, the interval after
+each pass, so a one-second job starts within its first second and then runs about every second; passes of different
+durations move the loops against each other over time as before. Tests that need the first pass at once pass
+`start_offsets=no_offsets`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
+import functools
 import logging
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +43,9 @@ from agent_hub.http import timing
 
 LOG = logging.getLogger("agent_hub.jobs")
 STOP_GRACE_SECONDS = 10.0
+OFFSET_MAX_SECONDS = 5.0
+"""The span of the start offsets of one interval (`spread_offsets`): the 27 jobs every 60 s start 185 ms apart."""
+THREAD_PREFIX = "agent-hub-job"
 _NAME_RE = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*")
 
 
@@ -55,21 +78,64 @@ def check_jobs(jobs: Iterable[object]) -> list[Job]:
     return found
 
 
-class JobRunner:
-    """Runs every job in its own loop on the running event loop."""
+def spread_offsets(jobs: Sequence[Job]) -> dict[str, float]:
+    """The start offset of each job (module docstring): the jobs of one interval, in the order of their names, take
+    even steps of `min(interval_seconds, OFFSET_MAX_SECONDS) / n`, and the intervals, in their order, shift their steps
+    by a fraction of one step each, so jobs of different intervals do not share a start either. Every offset is below
+    `min(interval_seconds, OFFSET_MAX_SECONDS)`; the same jobs get the same offsets in every process."""
+    groups: dict[float, list[Job]] = {}
+    for job in jobs:
+        groups.setdefault(job.interval_seconds, []).append(job)
+    offsets: dict[str, float] = {}
+    for index, interval in enumerate(sorted(groups)):
+        members = sorted(groups[interval], key=lambda job: job.name)
+        step = min(interval, OFFSET_MAX_SECONDS) / len(members)
+        shift = index / len(groups)
+        for position, job in enumerate(members):
+            offsets[job.name] = (position + shift) * step
+    return offsets
 
-    def __init__(self, jobs: Iterable[Job], context: Any) -> None:
+
+def no_offsets(jobs: Sequence[Job]) -> dict[str, float]:
+    """No start offset: each first pass after `initial_delay_seconds` alone (tests)."""
+    return dict.fromkeys((job.name for job in jobs), 0.0)
+
+
+class JobRunner:
+    """Runs every job in its own loop on the running event loop, each pass on the runner's own threads."""
+
+    def __init__(
+        self,
+        jobs: Iterable[Job],
+        context: Any,
+        *,
+        workers: int | None = None,
+        start_offsets: Callable[[Sequence[Job]], Mapping[str, float]] = spread_offsets,
+    ) -> None:
         self.jobs = list(jobs)
         self._context = context
         self._stop = asyncio.Event()
         self._tasks: list[asyncio.Task[None]] = []
+        self.workers = timing.default_workers() if workers is None else workers
+        self.offsets = dict(start_offsets(self.jobs))
+        self._executor: ThreadPoolExecutor | None = None
+
+    @property
+    def executor(self) -> ThreadPoolExecutor:
+        """The runner's threads, made at the first pass (and again after a stop)."""
+        if self._executor is None:
+            self._executor = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix=THREAD_PREFIX)
+        return self._executor
 
     async def run_once(self, job: Job) -> bool:
-        """One pass of `job` in a worker thread, the owner of its statements (`agent_hub.http.timing.attributed`);
-        False when it failed (logged)."""
+        """One pass of `job` on the runner's threads, in a copy of this context with the job as the owner of its
+        statements (`agent_hub.http.timing.attributed`); False when it failed (logged)."""
         try:
             with timing.attributed(job.name):
-                await asyncio.to_thread(job.run, self._context)
+                context = contextvars.copy_context()
+                await asyncio.get_running_loop().run_in_executor(
+                    self.executor, functools.partial(context.run, job.run, self._context)
+                )
         except Exception:
             LOG.error("job %s failed", job.name, exc_info=True)
             return False
@@ -82,7 +148,7 @@ class JobRunner:
         return self._stop.is_set()
 
     async def _loop(self, job: Job) -> None:
-        if await self._wait(job.initial_delay_seconds):
+        if await self._wait(job.initial_delay_seconds + self.offsets.get(job.name, 0.0)):
             return
         while True:
             await self.run_once(job)
@@ -90,10 +156,24 @@ class JobRunner:
                 return
 
     async def prepare(self) -> None:
-        """Run every `at_start` job once, before the process serves requests; a failed one stops the start."""
-        for job in self.jobs:
-            if job.at_start and not await self.run_once(job):
-                raise RuntimeError(f"job {job.name} failed at start")
+        """Run every `at_start` job once, before the process serves requests; a failed one stops the start. Its threads
+        end with it (`start` makes new ones), so a start that fails or serves without the periodic jobs leaves none."""
+        try:
+            for job in self.jobs:
+                if job.at_start and not await self.run_once(job):
+                    raise RuntimeError(f"job {job.name} failed at start")
+        except asyncio.CancelledError:
+            self._end_threads(wait=False)  # a cancelled start does not wait for the pass it left
+            raise
+        finally:
+            self._end_threads(wait=True)  # every pass of `prepare` has ended here
+
+    def _end_threads(self, *, wait: bool) -> None:
+        """End the runner's threads: `wait` until they ended, else each after its pass. No pass is queued (a loop hands
+        over its next pass only after its last one ended), so nothing is cut."""
+        executor, self._executor = self._executor, None
+        if executor is not None:
+            executor.shutdown(wait=wait, cancel_futures=True)
 
     def start(self) -> None:
         """Start one loop per job (on the running loop)."""
@@ -101,13 +181,15 @@ class JobRunner:
         self._tasks = [asyncio.create_task(self._loop(job), name=f"agent-hub-job-{job.name}") for job in self.jobs]
 
     async def stop(self, grace_seconds: float = STOP_GRACE_SECONDS) -> None:
-        """Stop the loops; a job still running after the grace period is cancelled (its thread finishes alone)."""
+        """Stop the loops; a job still running after the grace period is cancelled (its thread finishes alone). Then
+        the runner's threads end: at once when every pass ended, else each after its pass, without a wait here."""
         self._stop.set()
         tasks, self._tasks = self._tasks, []
-        if not tasks:
-            return
-        _, pending = await asyncio.wait(tasks, timeout=grace_seconds)
-        for task in pending:
-            LOG.error("job loop %s did not stop in time", task.get_name())
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        pending: set[asyncio.Task[None]] = set()
+        if tasks:
+            _, pending = await asyncio.wait(tasks, timeout=grace_seconds)
+            for task in pending:
+                LOG.error("job loop %s did not stop in time", task.get_name())
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._end_threads(wait=not pending)
