@@ -6,7 +6,11 @@ rights profile, approving is no operation at all.
 
 1. `GET /repos/{r}/pulls/{n}`: `404` is `not_found` and nothing is changed; the answer gives the pull request's node
    id and its draft state.
-2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields.
+2. `title` or `body` given: `PATCH /repos/{r}/pulls/{n}` with exactly those fields; when the hub answered the
+   registration with the address of the pull request's page without its number (PR-2279, `pull_page`, kept with the
+   checks), the `body` sent has that address as its first line - every leading copy of it is taken off and it is put
+   first, whatever the session sent (`pull_page.put_first`). Without that answer the text is sent as the session wrote
+   it.
 3. `labels` given: `PATCH /repos/{r}/issues/{n} {labels}` (GitHub keeps a pull request's labels on its issue; the list
    replaces every label, `[]` removes them all) - with the operation's own account when the pre-check found that it
    may label (`labeller.MAY_LABEL`). For an account that may not (the role read: GitHub drops its labels silently) the
@@ -45,7 +49,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
-from agent_runner.github import labeller, ops, ready_rule, ready_target
+from agent_runner.github import labeller, ops, pull_page, ready_rule, ready_target
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.issues import label_names
 from agent_runner.github.label_names import has_ci, is_ci, names
@@ -85,6 +89,10 @@ async def update_pull_request(ctx: OperationContext, client: GitHubClient) -> di
     if params.get("draft") is False and ops.flag(current.get("draft")):
         ready(ctx)  # before any write: without the hub's acceptance nothing of the update is written
     texts = {name: params[name] for name in TEXT_FIELDS if name in params}
+    prefix = pull_page.kept(getattr(ctx.operation, "checked", None))
+    if "body" in texts and prefix is not None:
+        # PR-2279: the hub's page address stays the first line, whatever the session sent
+        texts["body"] = pull_page.put_first(str(texts["body"]), pull_page.address(prefix, number))
     if texts:
         await client.request("PATCH", path, body=texts)
     if "labels" not in params:

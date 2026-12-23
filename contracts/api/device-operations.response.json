@@ -261,6 +261,21 @@
             "accepted"
           ],
           "additionalProperties": false
+        },
+        "pull_page": {
+          "type": "object",
+          "description": "github.create_pull_request and github.update_pull_request (PR-2279), only to a registration that named pull_page, while the hub's switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization: the address of the pull request page without its number (the hub's public address, /github/, the repository as the hub keeps it, /pull/). The device appends the pull request's number and puts that line first in the text it writes; absent: the device writes the text as before",
+          "properties": {
+            "prefix": {
+              "type": "string",
+              "pattern": "^https?://[a-z0-9.-]{1,253}(:[0-9]{1,5})?/github/[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}/pull/$",
+              "maxLength": 600
+            }
+          },
+          "required": [
+            "prefix"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

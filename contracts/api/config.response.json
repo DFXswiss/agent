@@ -259,6 +259,10 @@
           "type": "boolean",
           "description": "ADR-1517 (contracts/changes/ADR-1517.md): the hub wakes the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull request waits for a named person; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "pull_page_link": {
+          "type": "boolean",
+          "description": "PR-2279 (docs/platform/pull-request-records.md, the link at the top of the pull request text): the address of a pull request's page is the first line of its text in every coordinated repository - the registration of github.create_pull_request and of github.update_pull_request answers the address without its number, which the device puts first, and the hub's job puts it first in a text opened or edited on GitHub; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "pull_supervision": {
           "type": "boolean",
           "description": "ADR-1490 (contracts/changes/PULL-SUPERVISION.md): the hub wakes a main session that ended its turn with review work of a pull request its task changed unfinished, and shows the task as blocked/pulls_unfinished when that does not help; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"

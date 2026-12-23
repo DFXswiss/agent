@@ -29,6 +29,12 @@ belongs to, `_block`) or HTML (`section_unknown`) - and no `EN:` / `DE:` label (
 after a closed `<details>` belongs to the summary, as before. Before the first section everything is the summary, as
 before; a section before the summary is refused (`summary_missing`). A comment has no sections.
 
+**The page line** (PR-2279, ADR-702 amendment of 2026-12-23; `PAGE_LINE`, `unlinked`): the first line of a pull
+request text that is exactly the address of the pull request's page on the platform
+(`https://<host>/github/<owner>/<repo>/pull/<number>`, which the platform puts there) stands before the summary and
+counts for no limit: the summary and the sections are judged on the rest of the text. Only the first line, and only
+the address alone on it; a comment has no such line.
+
 **Required parts** (owner decision of 2026-12-14, ADR-702 as amended; `pull_request`, `title_of`, `required`): a
 repository whose `CONTRIBUTING.md` also states the line `Title: the first eight characters of the session id, then
 ` - `, then the title.` requires that title (`TITLE`: eight lower-case hexadecimal characters, ` - `, the title;
@@ -374,6 +380,21 @@ TITLE = re.compile(r"^[0-9a-f]{8} - \S")
 title. Which session's id is not checked: a subagent may open the pull request of its main session's task."""
 DOCS_ONLY = re.compile(r"^none\s*[-\u2013\u2014]+\s*docs\s+only\.?$", re.IGNORECASE)
 """The production impact of a Markdown-only pull request: `none - docs only` (also with an en or em dash)."""
+PAGE_LINE = re.compile(
+    r"^https?://[a-z0-9.-]{1,253}(?::[0-9]{1,5})?/github/"
+    r"[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]{0,9}$"
+)
+"""The address of a pull request's page on the platform (`https://<host>/github/<owner>/<repo>/pull/<number>`), which
+the platform puts as the first line of a pull request text (PR-2279, ADR-702 amendment of 2026-12-23): as the first
+line of a pull request text it stands before the summary and counts for no limit (`unlinked`)."""
+
+
+def unlinked(body: str) -> str:
+    """A pull request text without its first line when that line is exactly a page address (`PAGE_LINE`, up to a
+    trailing carriage return, space or tab): the rules of the summary and the sections read the rest, so the line
+    counts for no limit; any other text unchanged. Only the first line: an address further down is text as before."""
+    line, _, rest = body.partition("\n")
+    return rest if PAGE_LINE.fullmatch(line.rstrip(" \t\r")) else body
 
 
 _RECORD_TITLE = re.compile(r"^(?:(?:First|Second) review\s+with\b|(?:Erster|Zweiter) Review\s+mit\b)")
@@ -718,8 +739,9 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
 
 def summary(body: str, rule: Rule, *, pull: bool = False) -> list[Broken]:
     """The broken visible rules of `body` under `rule`, empty when it keeps them; `pull`: a pull request text, which
-    needs the labels of a rule that has them also for one sentence and may show the sections (module docstring)."""
-    shown = visible(body, hidden=_HIDDEN)
+    needs the labels of a rule that has them also for one sentence and may show the sections (module docstring); the
+    first line of a pull request text that is exactly a page address counts for nothing (`unlinked`)."""
+    shown = visible(unlinked(body) if pull else body, hidden=_HIDDEN)
     if shown is None:
         return [PULL_UNCLOSED if pull else UNCLOSED]
     if pull:
@@ -1126,6 +1148,7 @@ def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) 
     impact)."""
     if not rule.sections:
         return []
+    body = unlinked(body)  # the first line that is exactly a page address counts for nothing (PR-2279)
     shown = visible(body, hidden=_HIDDEN)
     if shown is None:
         return []  # `details_unclosed` (`summary`)

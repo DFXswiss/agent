@@ -163,6 +163,11 @@ registration runs in one transaction:
    operation books the workgroup's Mac, takes it for the session or releases the session's hold, and the answer names
    the order (`mac_booking`), also on a repetition.
 
+5d. An accepted `github.create_pull_request` or `github.update_pull_request` whose registration names its repository
+   (`pull_page`, PR-2279) answers the address of the pull request's page without its number while the switch
+   `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization
+   (`agent_hub.operations.pullpage`), also on a repetition; the device puts that line first in the text it writes.
+
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
 After the commit the caller sends the recorded effects: the `operation` frame for the org's browsers (and, with a
@@ -220,6 +225,7 @@ from agent_hub.operations import (
     labels,
     limits,
     placement,
+    pullpage,
     readying,
     releases,
     remote,
@@ -319,6 +325,10 @@ class RegistrationRequest(Strict):
     ready_target: readying.ReadyFacts | None = None
     """For a `github.update_pull_request` that passed the local checks, only from a runner of WP-29b: whether it takes
     a draft out of draft and, if so, the pull request and head in plaintext (`agent_hub.operations.readying`, H3e)."""
+    pull_page: pullpage.PullPageFacts | None = None
+    """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
+    checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
+    switch `pull_page_link` is on (`agent_hub.operations.pullpage`)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -352,7 +362,9 @@ class RegistrationRequest(Strict):
             self.local_check != "passed" or self.type != readying.TYPE or not self.ready_target.complete()
         ):
             raise HubError("request_invalid", detail={"pointers": ["/ready_target"]})
-        handed = (self.handover, self.boot_key, self.boot_sig)
+        if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
+            raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
+        handed =(self.handover, self.boot_key, self.boot_sig)
         if any(part is not None for part in handed) and (None in handed or self.local_check != "passed"):
             raise HubError("request_invalid", detail={"pointers": ["/handover"]})
 
@@ -555,11 +567,14 @@ def _replay(
     now: datetime,
     *,
     switches: Switches = OFF,
+    origin: str | None = None,
 ) -> Outcome:
     """The original decision of a repeated registration, or `409 id_conflict` for other content; an accepted
     `milestone.link_pr` or `milestone.link_task` answers the answer kept with its decision and writes nothing, an
     accepted `milestone.list` or `milestone.show` reads again (as of now, writing nothing); `switches` are the hub's
-    features, which the reason of a refused light check of the CI gate reads as of now (`dispatch.replayed_refusal`)."""
+    features, which the reason of a refused light check of the CI gate reads as of now (`dispatch.replayed_refusal`),
+    and with `origin`, the hub's public address, the page address of an accepted pull request write
+    (`pullpage.answer`, PR-2279)."""
     operation = UUID(request.operation_id)
     row = _one(
         connection,
@@ -661,6 +676,12 @@ def _replay(
     body.update(dispatch.refused_field(refused))
     if decision[0] == "accepted":
         body.update(readying.answer(request.type, request.ready_target))
+        # PR-2279: the page address as the facts give it now
+        body.update(
+            pullpage.answer(
+                connection, request.type, request.pull_page, org=session.org_id, switches=switches, origin=origin
+            )
+        )
     readied = readying.replayed_reason(
         connection,
         request.type,
@@ -1301,10 +1322,12 @@ def _answer_work(
     *,
     now: datetime,
     switches: Switches,
+    origin: str | None = None,
 ) -> None:
     """The work an accepted operation does in its registration: a `person.request` captures its task, a `milestone.*`
-    answers its work, and a `mac.request` or `mac.release` whose registration decides a booking (step 5c, ADR-1106)
-    answers its order (`mac_booking`)."""
+    answers its work, a `mac.request` or `mac.release` whose registration decides a booking (step 5c, ADR-1106)
+    answers its order (`mac_booking`), and a pull request write that named its repository answers the page address
+    (`pull_page`, PR-2279, with `origin` the hub's public address)."""
     _answer_person_request(
         connection,
         outcome,
@@ -1332,6 +1355,12 @@ def _answer_work(
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
+        # PR-2279: the page address the device puts first in the text (`agent_hub.operations.pullpage`)
+        outcome.body.update(
+            pullpage.answer(
+                connection, request.type, request.pull_page, org=task.org_id, switches=switches, origin=origin
+            )
+        )
     if decided.accepted and decided.booking is not None:
         ordered = mac_registration.order(
             connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
@@ -1426,13 +1455,15 @@ def register(
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     switches: Switches = OFF,
+    origin: str | None = None,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
     presence window of a central executor (routing, step 4); a moving task refuses a registration and a child may
     start on another device (ADR-631, `agent_hub.operations.children`). `switches` are the hub's features: the types
     of a feature that is off are unknown (H3), and with `work_management` on, the task an accepted
     `person.request` captures gets its watchers
-    (`agent_hub.tasks.requests.create`)."""
+    (`agent_hub.tasks.requests.create`). `origin` is the hub's public address, the host of the page address an accepted
+    pull request write answers (`pullpage.answer`, PR-2279; None answers none)."""
     request.check_form()
     _fresh_review()  # this registration's review-child decision and its reviewer's device, each decided once
     requested_at = moment(request.requested_at)
@@ -1471,7 +1502,7 @@ def register(
         ),
     ).fetchone()
     if inserted is None:
-        return _replay(connection, request, stored.id, session, now, switches=switches)
+        return _replay(connection, request, stored.id, session, now, switches=switches, origin=origin)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
@@ -1626,6 +1657,7 @@ def register(
         ),
         now=now,
         switches=switches,
+        origin=origin,
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     attention.refresh(connection, task.id, now, outcome.effects)
