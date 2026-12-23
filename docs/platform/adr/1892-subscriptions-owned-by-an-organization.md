@@ -1,6 +1,8 @@
 # ADR-1892: A subscription can be owned by an organization, and every admin has the owner's full access
 
-Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members; amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row); amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
+Status: Proposed (2026-12-21); amended 2026-12-23 (section 6b: every subscription is titled with its address, sealed for the organization's members).
+Section 6b amends [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md) for the name of a row.
+The decision amends [ADR-078](078-github-identities.md) and rule KM-35 of the [key model](../key-model.md) for the `cred` scope of an organization, and [ADR-090](090-every-subscription-logged-in-centrally.md) section 1 (the owner of a subscription).
 
 - [KONZEPT](../KONZEPT.md): [E-31](../KONZEPT.md#e-31), [E-50](../KONZEPT.md#e-50), [E-62](../KONZEPT.md#e-62), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -162,7 +164,11 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
   No new cryptography, no new endpoint, no migration: `POST /v1/events` and the event reads take one more kind.
 - Writers: an active admin's browser for the organization's subscriptions (it lists them, opens only the records without an address with the organization's credential key and sends the addresses in one request, once per sign-in, `web/src/core/subscriptions/orgs.ts` `syncOrgAddresses`);
   the owner's browser for its own records whose use shares them, into each organization the use names and, for a holder of the platform role `operator`, each organization its pool reaches, whenever the address is missing or changed (`web/src/core/subscriptions/addresses.ts`).
-- Readers trust an author, not the hub: the hub takes the kind from every member (right `org_member`, so a person who shares a record needs no admin), and a reader takes the newest verified event of a `ref` only from an author who may open the record - an active admin of the scope's organization by its verified log for a subscription the organization owns (`owner_id` the organization), the owner or an agent of the owner for a person's share, a holder of the platform role `operator` by the verified platform log for one of the pool whose owner the hub does not name.
+- Readers trust an author, not the hub: the hub takes the kind from every member (right `org_member`, so a person who shares a record needs no admin).
+  A reader takes the newest verified event of a `ref` only from an author who may open the record:
+  an active admin of the scope's organization by its verified log for a subscription the organization owns (`owner_id` the organization);
+  the owner or an agent of the owner for a person's share;
+  a holder of the platform role `operator` by the verified platform log for one of the pool whose owner the hub does not name.
   Every other author is ignored, so no member can rename another's subscription.
 - Display: every place that names a subscription uses one function (`subscriptionNames` of `web/src/ui/subscriptions/texts.ts`): the address is the title, an own name, "own sessions" or the second program is its second line; never a person's name.
   Where no address can be shown the title says exactly that with the subscription's ID and the step that repairs it (which admin, owner or operator opens "My subscriptions", a new login of a record that names none, a reload).

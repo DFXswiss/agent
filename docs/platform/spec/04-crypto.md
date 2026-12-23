@@ -417,7 +417,8 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: org
   - Author: user
   - Right required at `lh` and at receipt: org admin
-- Kind: `subscription.address` (`ref` = the subscription's record ID; `wg`, `task` empty; the e-mail address of a subscription the organization's sessions may use, `{email}`, for its members, ADR-1892 amendment of 2026-12-23; a reader takes it only from an author who may open the record: an active admin for one the organization owns, the owner for a person's, a holder of the platform role `operator` for one of the pool)
+- Kind: `subscription.address` (`ref` = the subscription's record ID; `wg`, `task` empty; the e-mail address `{email}` of a subscription the organization's sessions may use, for its members, ADR-1892 amendment of 2026-12-23;
+  a reader takes it only from an author who may open the record: an active admin for one the organization owns, the owner for a person's, a holder of the platform role `operator` for one of the pool)
   - Scope: org
   - Author: user
   - Right required at `lh` and at receipt: org member
