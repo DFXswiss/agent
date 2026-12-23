@@ -22,6 +22,9 @@ from tests.platform.hub.tasks.support import Desk
 
 DONE = {"kind": "status", "status": "completed"}
 OFF: dict[str, Any] = {"extensions": {"contract": False}}
+HIGHEST = 1_000_000
+"""The highest version of a rule: the CHECK `automation_rule_version` of migration `20261219174512_automation_rules`
+and `objects.json` (`automation_rule.version`)."""
 
 
 def _refusal(response: Any) -> tuple[int, str, Any]:
@@ -94,6 +97,8 @@ def test_only_an_admin_switches_and_the_body_is_closed(desk: Desk) -> None:
         ({"enabled": False}, "/expected_version"),
         ({"enabled": False, "expected_version": 0}, "/expected_version"),
         ({"enabled": False, "expected_version": 2**31}, "/expected_version"),
+        # a rule's version is 1 to 1,000,000 (the CHECK `automation_rule_version`, `objects.json`): no higher one
+        ({"enabled": False, "expected_version": HIGHEST + 1}, "/expected_version"),
         ({"enabled": "no", "expected_version": 1}, "/enabled"),
         # a key the body does not take: refused as a whole (the hub's pointer of a closed body), nothing of a rule
         ({"enabled": False, "expected_version": 1, "actions": []}, ""),
@@ -101,6 +106,31 @@ def test_only_an_admin_switches_and_the_body_is_closed(desk: Desk) -> None:
         refused = _switch(desk, rule_id, body, **OFF)
         assert _refusal(refused) == (400, "request_invalid", {"pointers": [pointer]}), body
     assert _stored(desk, rule_id)[:2] == ("enabled", 1)
+
+
+def test_a_rule_at_the_highest_version_is_changed_no_more(desk: Desk) -> None:
+    """A rule's version is 1 to `HIGHEST` (1,000,000, the CHECK `automation_rule_version` of the shipped
+    migration). At that version a changing switch and a changing save are `409 conflict` with the reason
+    `version_exhausted`, before any audit row or update - never the database's refusal of the next version; a switch
+    and a save that change nothing still answer the rule as it is."""
+    rule_id = rule(desk, spec("task_created", DONE))
+    top = HIGHEST
+    desk.execute("UPDATE hub.automation_rule SET version = %s WHERE id = %s", top, rule_id)
+    stored, audited = _stored(desk, rule_id), len(_switches(desk, rule_id))
+    exhausted = (409, "conflict", {"reason": "version_exhausted"})
+    assert _refusal(_switch(desk, rule_id, {"enabled": False, "expected_version": top})) == exhausted
+    assert _refusal(save(desk, {**spec("task_created", {"kind": "offer"}), "expected_version": top}, rule=rule_id)) == (
+        exhausted
+    )
+    # without a version the save of before is refused the same way
+    assert _refusal(save(desk, spec("task_created", {"kind": "offer"}), rule=rule_id)) == exhausted
+    assert (_stored(desk, rule_id), len(_switches(desk, rule_id))) == (stored, audited)
+    # what changes nothing is answered as before, at the highest version too
+    assert ok(_switch(desk, rule_id, {"enabled": True, "expected_version": top}))["rule"]["version"] == top
+    assert ok(save(desk, {**spec("task_created", DONE), "expected_version": top}, rule=rule_id))["rule"]["version"] == (
+        top
+    )
+    assert _stored(desk, rule_id) == stored
 
 
 def test_a_rule_naming_a_person_who_left_is_switched_off_and_on(desk: Desk) -> None:

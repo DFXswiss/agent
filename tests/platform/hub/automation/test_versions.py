@@ -78,7 +78,7 @@ def test_a_save_names_the_version_it_replaces(desk: Desk) -> None:
     assert _stored(desk, rule_id) == (3, [FIVE], "archived")
 
 
-@pytest.mark.parametrize("version", [-1, 2**31, "1", 1.5, True, None])
+@pytest.mark.parametrize("version", [-1, 1_000_001, 2**31, "1", 1.5, True, None])
 def test_a_version_out_of_form_is_refused(desk: Desk, version: Any) -> None:
     """Out of the contract's form, also an explicit `null`: the field is left out for a save without the check, and
     `null` is no version (`org-rule-put.request.json` takes an integer when the field is there)."""
