@@ -2306,6 +2306,7 @@ until a cause is fixed; while it holds, a waiting start is logged (`start_queued
   - State pushed (`session_transition`): `agent_starting`
   - Action: register initial prompt hash; start tmux window + unit (no prompt on the command line, §4.1)
   - Budget: 120 s without progress of the agent (its CPU time), at most 1800 s; then a main session is set up again once on another VM, after that `failed` `capacity_exhausted` (the hub's next attempt); a subagent `failed` `agent_start_failed` (reconcile step 56, counted from the first reconcile that saw the state; KOR-02, HOT-42)
+    A start set up again whose new VM's golden lacks the guest change of the session's required model ends `failed` `agent_start_failed` with the details `step: model`, `model_guest_change` instead, and the checkpoint the first attempt restored is not refused for it (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
 - Step: 6
   - State pushed (`session_transition`): `prompt_delivering`
   - Action: the agent listed the platform tools (`tools/list` on `/mcp`, journal `session.tools_ready`, runner start step `tools_ready` ≤ 2 s from step 5) **and** the Claude TUI is up (input box visible); then the initial prompt is typed or pasted (§6.2).
@@ -2729,6 +2730,10 @@ Deltas of different subscriptions are not merged.
   itself, which writes no journal record) marks the checkpoint: the next start of the task on this device goes without
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
   such failures it is never used again (a start refused before it got a VM does not count as the previous start).
+  A failure at the step `model` - a required model the VM's golden does not know, or a decision of the hub the model
+  needs that is missing - marks no checkpoint and names none to the hub, also at a start set up again whose first
+  attempt restored one: it is decided before the request reaches the guest (`agent_runner.sessions.failure.model_step`,
+  decisions/CLI-355.md decision 9, amendment of 2026-12-23).
   The
   hub keeps the rule for every device of the workgroup (`agent_hub.contexts.start_failures`, migration
   `0073_context_start_failures`); as the previous start it skips a session that ended before it worked with a reason
@@ -3611,7 +3616,7 @@ gateway or the provider refuses ends the request instead of Claude Code stepping
 The guest fixes no model ID.
 For `subscription` and `api_key`: `ANTHROPIC_DEFAULT_OPUS_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` = the hub's
 `decisions.default_models` `{opus, sonnet}` (the catalog's `first_program_defaults`, today `claude-opus-5-6` and
-`claude-sonnet-5-5`; decisions/CLI-355.md decision 9 and its amendment of 2026-12-23), for every session of Claude Code:
+`claude-sonnet-5-5`; decisions/CLI-355.md decision 9, owner decision of 2026-12-23), for every session of Claude Code:
 a session started without `--model` stays unbound and Claude Code chooses between these two as before; a model passed
 by ID is not touched by them.
 The runner passes them unchanged (`agent_runner.sessions.start.model_body`) to a guest with the change
@@ -3631,6 +3636,10 @@ unbound preference (`model_required` false) is left out and the session starts w
 (`model_guest_unsupported`), a guard that a hub of this change does not reach -, and the default variables go only to a
 guest that holds the change of both default models.
 Without the field it refuses such a start (`decision_missing model_guest_changes`).
+Both failures are decided at the step `model`, before the request reaches the guest, so neither counts against a
+checkpoint the session restored (`agent_runner.sessions.failure.model_step`); the hub's next attempt after such a
+failed start (`agent_hub.sessions.recovery`, `agent_hub.scheduler.health.avoided`) goes to another device while one is
+eligible and restores the conversation.
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;

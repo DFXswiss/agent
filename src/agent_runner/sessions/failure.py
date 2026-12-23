@@ -13,7 +13,7 @@ task's chat, which the web and `task show` read:
   missing field) is left out;
 - `restored_from`: the checkpoint the request restored (`restore.object_id`), when it restored one;
 - `model_guest_change`: at the step `model`, the guest change the session's required model needs and the VM's golden
-  lacks (`model_details`);
+  lacks (`model_details`); a failure at that step never counts against a restored checkpoint (`model_step`);
 - `cause`: one English sentence of all that, for the tool (`task show` returns the event); the web composes its own
   text in the reader's language from the fields above.
 
@@ -86,6 +86,18 @@ def vm_details(code: str, name: str | None) -> dict[str, object] | None:
 
 MODEL_GUEST_CHANGE = "model_guest_change"
 """The detail of a start failure whose model the agent program of the VM's golden does not know."""
+MODEL_STEP = "model"
+"""The step of a start failure decided at the session's model (`model_details`; the hub's missing decision,
+`sessions.start._hub_value`)."""
+
+
+def model_step(details: Mapping[str, object] | None) -> bool:
+    """The failure was decided at the step `model` (`MODEL_STEP`): the VM's golden lacks the guest change of the
+    session's model, or the hub named no decision the model needs. Both are decided before the request of that attempt
+    reaches the guest, so no checkpoint restored into the session caused them - also not one an earlier attempt of the
+    same start restored: `sessions.events.fail` neither marks that checkpoint nor names it to the hub
+    (decisions/CLI-355.md decision 9, amendment of 2026-12-23)."""
+    return details is not None and details.get("step") == MODEL_STEP
 
 
 def model_details(model: str, change: str) -> dict[str, object]:
@@ -97,7 +109,7 @@ def model_details(model: str, change: str) -> dict[str, object]:
         f"The agent program of this VM's golden does not know the model {model}: it needs the guest change {change}"
         " (decisions/CLI-355.md decision 9)."
     )
-    return {"step": "model", MODEL_GUEST_CHANGE: _text(change), "cause": _text(cause)}
+    return {"step": MODEL_STEP, MODEL_GUEST_CHANGE: _text(change), "cause": _text(cause)}
 
 
 def log_text(details: Mapping[str, object] | None) -> str:

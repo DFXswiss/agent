@@ -170,12 +170,14 @@ def _first_on_credential(desired: Desired, choice: selection.Choice) -> bool:
 
 def _hub_value(name: str, what: str) -> Any:
     """The hub's decision `name`; without it the start fails `agent_start_failed` with `decision_missing` in its
-    details, never with a value of the device's own (ADR-820 section 4)."""
+    details, never with a value of the device's own (ADR-820 section 4), at the step `model`, which never counts
+    against a restored checkpoint (`failure.model_step`)."""
     try:
         return decisions.require(name)
     except decisions.DecisionMissing as missing:
         cause = f"The hub named no {what} (decision_missing {missing.field})."
-        raise StartFailed(UNEXPECTED, {"step": "model", "decision_missing": missing.field, "cause": cause}) from None
+        details = {"step": failure.MODEL_STEP, "decision_missing": missing.field, "cause": cause}
+        raise StartFailed(UNEXPECTED, details) from None
 
 
 def _unknown_model(model: str, change: str) -> StartFailed:
