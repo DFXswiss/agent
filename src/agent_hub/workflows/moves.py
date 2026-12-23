@@ -558,11 +558,15 @@ def _hold_configuration(connection: Connection, topic: UUID) -> None:
         connection.execute("SELECT 1 FROM hub.workflow WHERE id = %s FOR SHARE NOWAIT", (found[0],))
 
 
-def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) -> int | None:
+def step(
+    connection: Connection, move: Move, now: datetime, moved_tasks: Moved, taken: list[Move] | None = None
+) -> int | None:
     """One step of `move` (module docstring): the number of tasks it moved, 0 when it only found statuses without a
     task, None when the move ended (or another pass ended it meanwhile, or it is not due any more). Everything it acts
     on is read under its locks: the move's statuses and cursor as they are now, the configuration, the tasks; a change
-    that committed after `due` read the move is the one the step carries out. A step that moves tasks or ends the move
+    that committed after `due` read the move is the one the step carries out, and the move it took under the row's
+    lock, with that change's `generation`, joins `taken` - so a failure of the step counts against the move it carried
+    out (`_one_step`, `failed`, `busy`), never only against the one `due` read. A step that moves tasks or ends the move
     sets the failed steps in a row back to 0.
 
     The cursor (`cursor_status`, `cursor`) is the status the move works on and the highest task ID it moved of it: the
@@ -582,12 +586,14 @@ def step(connection: Connection, move: Move, now: datetime, moved_tasks: Moved) 
     # row at all: it holds its topic's configuration rows, which a change of that topic or its workflow waits for
     connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
     held = connection.execute(
-        "SELECT statuses, cursor_status, cursor, skipped FROM hub.topic_move WHERE topic_id = %s AND state = 'running'"
-        " AND next_at <= %s FOR UPDATE",
+        "SELECT statuses, cursor_status, cursor, skipped, generation FROM hub.topic_move WHERE topic_id = %s"
+        " AND state = 'running' AND next_at <= %s FOR UPDATE",
         (move.topic_id, now),
     ).fetchone()
     if held is None:
         return None
+    if taken is not None:
+        taken.append(Move(move.topic_id, move.org_id, int(held[4])))
     statuses: list[UUID] = list(held[0])
     cursor_status, cursor = cast(UUID | None, held[1]), cast(UUID | None, held[2])
     probes = 0
@@ -646,8 +652,9 @@ def backoff(attempts: int) -> timedelta:
 
 def failed(connection: Connection, move: Move, now: datetime) -> None:
     """A step of `move` failed: the move is taken again after its pause, or ends `failed` (`attempts_exhausted`). Only
-    the move `due` read counts the failure (`generation`): a change that replaced it meanwhile started a new move, which
-    this failure does not touch. The failed steps in a row are read under the row's lock."""
+    the move the step carried out counts the failure (`generation`, `_one_step`): a change that replaced it after the
+    step started a new move, which this failure does not touch. The failed steps in a row are read under the row's
+    lock."""
     found = connection.execute(
         "SELECT attempts FROM hub.topic_move WHERE topic_id = %s AND state = 'running' AND generation = %s FOR UPDATE",
         (move.topic_id, move.generation),
@@ -686,8 +693,8 @@ def busy(connection: Connection, move: Move, now: datetime) -> None:
     """A step of `move` found a lock it needs held by another transaction for longer than `ROW_LOCK_WAIT_MS` (the move's
     row, the audit a request appends to), or a held task while its skipped list was full (`SKIPPED_MAX`, `NOWAIT`): it
     was rolled back whole, and the move is taken again
-    after `BUSY_SECONDS` - no failure is counted, because the move is not broken, only waiting. Only the move `due` read
-    is touched (`generation`)."""
+    after `BUSY_SECONDS` - no failure is counted, because the move is not broken, only waiting. Only the move the step
+    carried out is touched (`generation`, `_one_step`)."""
     connection.execute(
         "UPDATE hub.topic_move SET next_at = %s WHERE topic_id = %s AND state = 'running' AND generation = %s",
         (now + timedelta(seconds=BUSY_SECONDS), move.topic_id, move.generation),
@@ -697,8 +704,10 @@ def busy(connection: Connection, move: Move, now: datetime) -> None:
 def _one_step(context: Any, move: Move) -> int:
     """One step of `move` in a transaction of its own, the pages it will touch read before (`warm`) and its frames after
     the commit; a step that found a row locked too long gives the move back for later (`busy`), any other failed step is
-    counted against its move (`failed`). The tasks it moved."""
+    counted against its move (`failed`) - the move the step took under the row's lock (`step`, `taken`), which a change
+    after `due` may have replaced with its next generation, else the one `due` read. The tasks it moved."""
     moved_tasks: Moved = []
+    taken: list[Move] = []
     # one time for the read ahead and the step: the audit rows `warm` builds are those the step appends
     now = context.clock()
     try:
@@ -709,17 +718,17 @@ def _one_step(context: Any, move: Move) -> int:
         LOG.warning("workflows.moves: the pages of a step could not be read ahead: %s", type(error).__name__)
     try:
         with transaction(context.pool) as connection:
-            count = step(connection, move, now, moved_tasks)
+            count = step(connection, move, now, moved_tasks, taken)
     except psycopg.errors.LockNotAvailable:
         with transaction(context.pool) as connection:
-            busy(connection, move, context.clock())
+            busy(connection, taken[-1] if taken else move, context.clock())
         return 0
     except Exception as error:
         if not isinstance(error, _TRANSIENT):
             # no failure a step expects: logged without its text, and counted like a transient one
             LOG.error("workflows.moves: a step failed with %s", type(error).__name__)
         with transaction(context.pool) as connection:
-            failed(connection, move, context.clock())
+            failed(connection, taken[-1] if taken else move, context.clock())
         return 0
     _announce_committed(context.pool, moved_tasks)
     return count or 0
