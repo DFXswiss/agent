@@ -97,6 +97,7 @@ ALL = frozenset(
         "finding_classes",
         "records_decide",
         "work_through",
+        "github_mirror_checks_model",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -211,6 +212,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "finding_classes",
         "records_decide",
         "work_through",
+        "github_mirror_checks_model",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.HUB_PULL_FACTS == "hub_pull_facts"
@@ -325,6 +327,14 @@ def test_the_github_mirror_feature_names_no_sealed_event_kind() -> None:
     assert features.GITHUB_MIRROR not in features.KIND_FEATURES.values()
 
 
+def test_the_checks_model_of_the_mirror_is_a_feature_of_its_own() -> None:
+    """ADR-2032 package S4: the mirror's check runs, statuses and workflow runs are a feature of their own beside
+    `github_mirror`; it names no sealed event kind and no route."""
+    assert features.GITHUB_MIRROR_CHECKS_MODEL == "github_mirror_checks_model"
+    assert features.GITHUB_MIRROR_CHECKS_MODEL in features.FEATURES
+    assert features.GITHUB_MIRROR_CHECKS_MODEL not in features.KIND_FEATURES.values()
+
+
 def test_the_pull_record_features_name_no_sealed_event_kind() -> None:
     """docs/platform/pull-request-records.md: the four switches of the records exist, each a feature of its own without
     a sealed event kind, and a hub built without the file has them off like every feature."""
@@ -409,7 +419,8 @@ def test_switches_of_an_environment() -> None:
             " coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
-            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror, github_write_echo,"
+            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror,"
+            " github_mirror_checks_model, github_write_echo,"
             " head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
@@ -619,6 +630,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "finding_classes",
                 "records_decide",
                 "work_through",
+                "github_mirror_checks_model",
             }
         ),
     )
