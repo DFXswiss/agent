@@ -347,6 +347,13 @@ every write the hub sends through the clients of its exits is matched in memory 
 `webhooks.relay` hands on after it, and the textfile shows how long each family's echo takes and how often it is late
 or missing. Off, nothing is recorded and no line is written. It switches no read off and feeds no decision; no route
 and no statement is behind it."""
+GITHUB_MIRROR = "github_mirror"
+"""The mirror of GitHub's pull request facts, in comparison (ADR-2032 package S3, `agent_hub.ghmirror`): the job
+`ghmirror.project` projects the stored GitHub deliveries into the mirror's tables, the job `ghmirror.compare` compares
+them with the pull reader's tables and counts each difference by cause, and the textfile shows their figures, as does
+`GET /v1/platform/github-mirror` (its field `mirror`). Nothing reads the mirror's facts yet, and no route is behind it.
+Off, both jobs read and write nothing, and neither the textfile nor the route names the mirror; the rows written while
+it was on stay, and the projector goes on from its position when it is on again."""
 PR_OUTCOMES_COMPARE = "pr_outcomes_compare"
 """The outcomes of a task's pull requests from the hub's own state, compared first (ADR-1316 P8, first slice,
 `agent_hub.tasks.hub_outcomes`): on, the job `contexts.pr_outcomes_compare` derives the outcome of every covered link -
@@ -354,6 +361,11 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+HUB_PULL_FACTS = "hub_pull_facts"
+"""The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
+request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
+which answers the facts of that operation's write. Off, the query is no parameter of the route and every device reads
+GitHub as before. No route of its own and nothing recorded behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -409,7 +421,9 @@ FEATURES = (
     WORK_VM_ANYWHERE,
     GITHUB_HOOK_KINDS,
     GITHUB_WRITE_ECHO,
+    GITHUB_MIRROR,
     PR_OUTCOMES_COMPARE,
+    HUB_PULL_FACTS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

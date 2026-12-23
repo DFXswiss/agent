@@ -373,7 +373,8 @@ runs, decision A of the ADR-1027 amendment), that program's login program: on a 
 still has the link `host/bin/codex` keeps it at the pin like a left-over `claude`, so the strip removes the link and
 its build folders, [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 4), otherwise the build of the release's
 `scripts/macos-package/lock.json` `codex` for the device's system and architecture (`darwin-arm64`,
-`darwin-x86-64`; the package's pin), downloaded as root, refused unless its SHA-256 is the pin's
+`darwin-x86-64`; the package's pin; `linux-arm64` for the central executor on the hub host, the golden's musl build of
+`images/versions.json`, which a test keeps equal), downloaded as root, refused unless its SHA-256 is the pin's
 (`program_digest`, nothing installed), installed root-owned 0755 at
 `/Library/Application Support/DFXAgentRunner/host/codex-<sha12>/codex` and linked as `host/bin/codex` (the runner's
 login command, an absolute path fixed in its code and no device setting), when that link does not point at the pin's build or it does not answer `--version` with

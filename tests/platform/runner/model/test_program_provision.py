@@ -317,10 +317,18 @@ def test_a_record_that_does_not_open_refuses_the_order(provide: Any, opened: str
 
 @pytest.mark.parametrize(
     "given",
-    [order("platform"), order("subscription", source=orders.SHARED), order("subscription", source=orders.FILE)],
+    [
+        order("platform"),
+        order("subscription", source=orders.FILE),
+        order("api_key", source=orders.SHARED),
+        orders.Order(seq=1, kind="subscription", source=orders.SHARED, subscription_id=None),
+    ],
 )
-def test_only_an_own_record_exists_for_the_family(provide: Any, given: orders.Order) -> None:
+def test_no_token_file_no_dfx_access_and_no_shared_order_without_its_record_exist_for_the_family(
+    provide: Any, given: orders.Order
+) -> None:
     env = Env(access.Opened(KEY, 1))
+    env.context = SimpleNamespace()
     with pytest.raises(ordered.Refused) as refused:
         provide(env, desired(), given)
     assert refused.value.reason == orders.ORDER_INVALID
@@ -329,6 +337,75 @@ def test_only_an_own_record_exists_for_the_family(provide: Any, given: orders.Or
 
 ORG_RECORD = "01930001-0000-7000-8000-0000000000r1"
 """The organization's record of the family an order `shared` names (ADR-1882 as amended on 2026-12-21)."""
+
+
+@pytest.fixture
+def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The organization's record as this device's credential cache opens it (`cache.opened_header`): its header and
+    body, or the reason it does not open; `asked` the owners and kinds it was asked for."""
+    from contextlib import asynccontextmanager  # noqa: PLC0415
+
+    from agent_runner.credentials import cache  # noqa: PLC0415
+
+    login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
+    state: dict[str, Any] = {"header": {"id": ORG_RECORD, "version": 5}, "body": login, "fails": None, "asked": []}
+
+    @asynccontextmanager
+    async def opened_header(_context: Any, owner: str, kind: str) -> Any:
+        state["asked"].append((owner, kind))
+        if state["fails"] is not None:
+            raise cache.CredentialUnavailable(state["fails"])
+        yield dict(state["header"]), dict(state["body"])
+
+    monkeypatch.setattr(cache, "opened_header", opened_header)
+    return state
+
+
+def test_the_direct_path_opens_the_organizations_subscription_with_its_key(
+    provide: Any, org_cache: dict[str, Any]
+) -> None:
+    """ADR-1882 amendment of 2026-12-23: an order `shared` of the family is the organization's subscription, opened on
+    this device with the organization's credential key (`cache.opened_header` with the organization as the owner), as
+    the organization's first-program subscriptions - no relay. Exactly the ordered record, never the owner's own; the
+    stamp names the organization, so a move between the two records is a new provisioning."""
+    env = Env(access.Opened(KEY, 1))
+    env.context = SimpleNamespace()
+    given = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    found = provide(env, desired(), given)
+    assert org_cache["asked"] == [(desired().org_id, "openai_subscription")]
+    assert env.asked == []  # the owner's own record is not opened
+    assert env.outside == [desired().session_id]  # not Anthropic's models: the check of production logs runs
+    assert found.stamp == access.Stamp(access="subscription", owner_id=desired().org_id, version=5)
+    assert (found.label, found.key) == ("subscription", None)
+    assert found.credential["wire"] == "openai-responses"
+    assert found.credential["auth_value"] == "Bearer " + TOKEN
+    assert found.credential["extra_headers"] == [{"name": "chatgpt-account-id", "value": ACCOUNT}]
+    assert schemas().errors(SCHEMA, found.credential) == []
+    assert TOKEN not in repr(found)
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ({"header": {"id": "01930001-0000-7000-8000-0000000000r2", "version": 5}}, orders.UNREADABLE),
+        ({"fails": "missing"}, orders.ABSENT),
+        ({"fails": "key_missing"}, orders.UNREADABLE),
+        ({"body": {"token": TOKEN, "kind": "oauth_login"}}, orders.UNREADABLE),
+    ],
+)
+def test_the_organizations_subscription_that_does_not_open_as_ordered_is_refused(
+    provide: Any, org_cache: dict[str, Any], change: dict[str, Any], reason: str
+) -> None:
+    """Another record than the ordered one (a new login replaced it), none, one this device holds no key of, or a
+    login without its account: refused with the reason, nothing provisioned, never the owner's own record instead."""
+    org_cache.update(change)
+    env = Env(access.Opened(KEY, 1))
+    env.context = SimpleNamespace()
+    given = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    with pytest.raises(ordered.Refused) as refused:
+        provide(env, desired(), given)
+    assert refused.value.reason == reason
+    assert env.asked == []
 
 
 def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_stored(
@@ -470,13 +547,13 @@ def test_a_running_session_of_the_program_is_renewed_from_its_familys_record(cac
     assert cached["asked"] == ["openai_subscription"]
 
 
-def test_the_direct_path_refuses_the_organizations_subscription(
-    cached: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+def test_a_renewal_under_the_organizations_order_opens_its_record_in_place(
+    cached: dict[str, Any], org_cache: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """KONZEPT E-95 (ADR-1892 section 6 as amended, ADR-1882 as amended on 2026-12-21): the organization's subscription
-    of the second program is opened only by a central executor's relay. On the direct path a renewal under an order
-    `shared` of a second-program session is refused (`order_invalid`, reported once) - the gateway keeps no token of it,
-    and the owner's own record, which the order does not name, is never taken instead."""
+    """ADR-1882 amendment of 2026-12-23: a running second-program session under an order `shared` is renewed on this
+    device's direct path from the organization's record (`ordered._program_org`), like the organization's
+    first-program subscriptions - no refusal, nothing reported; the owner's own record, which the order does not name,
+    is never opened instead. A renewal of the same version keeps what the gateway holds."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
     reported: list[tuple[int, str]] = []
@@ -487,7 +564,11 @@ def test_the_direct_path_refuses_the_organizations_subscription(
     async def family(_env: Any, _session: Any) -> str:
         return provision.OPENAI
 
+    async def relayed(_env: Any, _desired: Any) -> bool:
+        return False
+
     monkeypatch.setattr(ordered, "report", report)
+    monkeypatch.setattr(ordered, "_relayed", relayed)
     monkeypatch.setattr(gateways, "family_of_session", family)
     cached["rows"]["openai_subscription"] = (9, {})  # the owner's own record is cached here
     env = SimpleNamespace(
@@ -495,10 +576,16 @@ def test_the_direct_path_refuses_the_organizations_subscription(
     )
     session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER, depth=1, vm_id=None)
     given = orders.Order(seq=3, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
-    found = asyncio.run(gateways.target(env, session, (desired(), given)))  # type: ignore[arg-type]
-    assert found == gateways.REFUSED
-    assert reported == [(3, orders.ORDER_INVALID)]
-    assert cached["asked"] == []  # no record opened on this device
+    found = asyncio.run(gateways._ordered_entry(env, session, desired(), given))  # type: ignore[arg-type]
+    assert found is not None
+    assert not isinstance(found, str)
+    stamp, body = found
+    assert stamp == access.Stamp(access="subscription", owner_id=desired().org_id, version=5)
+    assert body is not None
+    assert body["auth_value"] == "Bearer " + TOKEN
+    assert reported == []
+    assert cached["asked"] == []  # the owner's own record is not opened
+    assert org_cache["asked"] == [(desired().org_id, "openai_subscription")]
 
 
 def test_the_stored_program_wins_over_an_entry_the_hub_no_longer_lists(

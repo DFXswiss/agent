@@ -371,9 +371,17 @@
           "type": "boolean",
           "description": "ADR-2032 S1b: the hub matches each of its own writes at GitHub to the webhook delivery that echoes it and measures in its monitoring how long the echo takes and how often it is late or missing, in comparison only; no read is switched off and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "github_mirror": {
+          "type": "boolean",
+          "description": "ADR-2032 package S3: the jobs ghmirror.project and ghmirror.compare project the stored GitHub deliveries into the hub's mirror and compare it with the pull reader's tables; nothing reads the mirror's facts yet and no route of the hub is behind it, GET /v1/platform/github-mirror adds the mirror's figures while it is on; absent from a hub older than the feature, which a client reads as off"
+        },
         "pr_outcomes_compare": {
           "type": "boolean",
           "description": "ADR-1316 P8, first slice: the hub's job derives the outcome of every covered link - a link a session made for which the watch serves its reader's state, also a closed task's link an open task adopted - and keeps it beside the booked outcome with the kind of their difference and the day's count of each new kind; it books, closes and answers nothing; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "hub_pull_facts": {
+          "type": "boolean",
+          "description": "ADR-2032, pull request B: the query operation of GET /v1/device/core-pulls/{owner}/{name}/{number} answers the facts of that operation's write, so the text rule and the first read of a session's github.update_pull_request, where no decision rests on it, take the pull request from the hub instead of GitHub; off, the query is refused like any unknown one and every device reads GitHub as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

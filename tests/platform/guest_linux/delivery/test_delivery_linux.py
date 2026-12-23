@@ -5,7 +5,8 @@
   trailing ``;`` at a chunk end, a mode character, Unicode and tabs must arrive exactly; ``Escape`` is the interrupt;
   the input box of the dummy is the TUI-ready signal; ``end_turn`` reads the running-turn line of the pane
   (CHECKPOINT-CAUSE).
-* Real agent: Claude Code 2.1.330 in a real session unit (GST-02's rig) against the model double, started without an
+* Real agent: the pinned Claude Code (`test_sessions_linux.CLAUDE_VERSION`; observed with 2.1.330 when this was written)
+  in a real session unit (GST-02's rig) against the model double, started without an
   initial prompt: once Claude Code listed the tools of the rig's MCP stand-in and the TUI is up, the pane watcher
   moves the session to ``prompt_delivering`` (HOT-09), then a typed and a pasted multi-line
   prompt are delivered and answered; the transcript holds the pasted text exactly.
@@ -492,8 +493,9 @@ def test_real_claude_code_takes_the_prompt_after_an_interrupt(
     claude_binary: str,
     delivery_gateway: ModelDouble,
 ) -> None:
-    """NA-01 against the real TUI: Claude Code 2.1.330 puts an interrupted prompt back into its input box (here the
-    plain three-line prompt, shown on several rows); the next prompt arrives alone and is answered."""
+    """NA-01 against the real TUI (the pin; observed with 2.1.330): Claude Code puts an interrupted prompt back into its
+    input box (here the plain three-line prompt, shown on several rows); the next prompt arrives alone and is
+    answered."""
     ctypes_so = next(Path(guest.lib_dynload).glob("_ctypes.cpython-*.so"))
     rig = make_rig(claude_binary, tuple(ldd_paths(claude_binary, guest.python, str(ctypes_so))))
     sid = new_id()

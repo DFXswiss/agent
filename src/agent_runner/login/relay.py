@@ -14,7 +14,8 @@
    the command must end within `token_wait`, and the token is read from its last screen (`setup_token.parse_token`).
    With `full` (`SUBSCRIPTION_LOGIN_ARGV`, a further subscription; ADR-092, `full_login.py`) the URL is read from the
    screen the same way, below `full_login.VISIT_LABEL`. A refusing `security` comes first in `PATH`, and `finish_full`
-   reads the login the program stored (`scope_missing` without `user:profile` and `user:inference`).
+   reads the login the program stored (`scope_missing` without `user:profile` and `user:inference`); a refused code
+   ends that program at once with `full_login.REFUSED_LABEL`, which is `code_invalid` as well.
 3. `close` kills the command's process group and removes the temporary directory; it is idempotent and runs on every
    path (success, failure, cancellation by the request service).
 
@@ -22,9 +23,9 @@ The login reads the reconstructed screen of the PTY (`screen.Screen`), never the
 with cursor positioning instead of spaces (KOR-21). Failures raise `LoginFailed(code)` with a code of
 `contracts/requests/objects.json`: `timeout` (no URL, no input field or no end of the command in time),
 `login_cli_failed` (cannot start, exits early, an unusable URL), `code_invalid` (the command refused the code:
-`OAuth error`), `token_invalid` (no token of the expected format). A failure after the start carries the `shape` of the
-screen (counts and flags, `setup_token.shape`) for the runner log. The URL, the code, the token and the screen text are
-never logged.
+`OAuth error`, or the full login's `full_login.REFUSED_LABEL`), `token_invalid` (no token of the expected format). A
+failure after the start carries the `shape` of the screen (counts and flags, `setup_token.shape`) for the runner log.
+The URL, the code, the token and the screen text are never logged.
 """
 
 from __future__ import annotations
@@ -233,8 +234,10 @@ class LoginSession:
         status = await process.reap()
         lines = process.screen.lines()
         if status != 0:
-            failed = "code_invalid" if setup_token.shown(lines, setup_token.ERROR_LABEL) else "login_cli_failed"
-            raise LoginFailed(failed, _shape(process))
+            refused = setup_token.shown(lines, setup_token.ERROR_LABEL) or (
+                self.full and setup_token.shown(lines, full_login.REFUSED_LABEL)
+            )
+            raise LoginFailed("code_invalid" if refused else "login_cli_failed", _shape(process))
         return process, lines
 
     def close(self) -> None:
