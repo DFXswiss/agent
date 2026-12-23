@@ -9,7 +9,9 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
 - **`automation catalog`** answers the triggers, actions and fields a rule takes and the three rules the order names,
   ready to save (`--template` of `automation save`).
 - **`automation list`** the rules of the organization with their names (`names_locked`: the newest profile cannot be
-  opened here), `--topic` those of one topic and of the whole organization, `--archived` the archived ones.
+  opened here), `--topic` those of one topic and of the whole organization, `--archived` the archived ones; with the
+  hub's figures of that scope (`figures`: switched on, switched off, archived) and `full` (the organization holds as
+  many rules as it may, so a new one is refused); both null from a hub of before them.
 - **`automation show`** one rule with its name and description.
 - **`automation save`** creates a rule (an admin of the organization) or replaces it (`--rule`): `--template`, or
   `--trigger` (with `--field` for `field_changed`), `--where` (the hub part of a query as JSON, `query_node`),
@@ -123,22 +125,33 @@ def catalog(account: Account, org: str) -> dict[str, Any]:
 
 
 def rule_list(account: Account, org: str, *, topic: str | None = None, archived: bool = False) -> dict[str, Any]:
-    """`automation list` (module docstring): every rule the filters select, newest first."""
+    """`automation list` (module docstring): every rule the filters select, newest first, with the hub's figures of
+    the scope and its `full` of the first page (the hub names the same on every page)."""
     params: dict[str, str] = {"limit": "200"}
     if topic is not None:
         params["topic"] = uuid_argument(topic)
     if archived:
         params["archived"] = "true"
     found: list[Any] = []
+    first: dict[str, Any] | None = None
     for _ in range(PAGES_MAX):
         page = _object(account.call("GET", _path(org, "rules") + "?" + urlencode(params)))
+        first = page if first is None else first
         found += [_object(item) for item in page.get("rules") or []]
         before = page.get("next_before")
         if not isinstance(before, str):
             break
         params["before"] = before
     names = profiles(account, org)
-    return {"org_id": org, "rules": [named(item, names) for item in found]}
+    # a hub of before the figures (a rolling deploy) names none: null, never a count of the tool's own
+    told = first or {}
+    figures, full = told.get("figures"), told.get("full")
+    return {
+        "org_id": org,
+        "figures": figures if isinstance(figures, dict) else None,
+        "full": full if isinstance(full, bool) else None,
+        "rules": [named(item, names) for item in found],
+    }
 
 
 def rule_show(account: Account, org: str, rule: str) -> dict[str, Any]:

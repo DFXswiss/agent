@@ -173,23 +173,50 @@ def list_rules(
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/rules?topic&archived&before&limit`: the rules of the organization, newest ID first - those
     of one topic and those of the whole organization when `topic` is named -, the archived ones only with `archived`;
-    at most `limit`, with the cursor of the next page."""
+    at most `limit`, with the cursor of the next page.
+
+    Every page names the figures of its scope (`figures`: the rules switched on, switched off and archived - the
+    organization's, or the topic's with the organization's) and whether the organization holds as many rules as it may
+    (`full`: a new rule is refused, as `_quota` counts). The figures and the rows are one statement, so they count the
+    same state of the rules (ADR-906 invariant 7); the count reads at most `STORED_MAX` + 1 rows of the organization,
+    which the bound of a new rule keeps it below (invariant 8)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     clauses = ["org_id = %(org)s", "state <> 'archived'" if not archived else "state = 'archived'"]
-    values: dict[str, Any] = {"org": org, "limit": limit + 1}
+    values: dict[str, Any] = {"org": org, "limit": limit + 1, "bound": STORED_MAX + 1}
+    scoped = "true"
     if topic is not None:
         clauses.append("(topic_id = %(topic)s OR topic_id IS NULL)")
+        scoped = "(topic_id = %(topic)s OR topic_id IS NULL)"
         values["topic"] = topic
     if before is not None:
         clauses.append("id < %(before)s")
         values["before"] = before
+    columns = ", ".join(f"r.{name.strip()}" for name in _RULE.split(","))
     rows = connection.execute(
-        f"SELECT {_RULE} FROM hub.automation_rule WHERE {' AND '.join(clauses)} ORDER BY id DESC LIMIT %(limit)s",
+        "SELECT f.enabled, f.disabled, f.archived, f.live, f.stored, "
+        + columns
+        + " FROM (SELECT count(*) FILTER (WHERE state = 'enabled' AND "
+        + scoped
+        + ") AS enabled, count(*) FILTER (WHERE state = 'disabled' AND "
+        + scoped
+        + ") AS disabled, count(*) FILTER (WHERE state = 'archived' AND "
+        + scoped
+        + ") AS archived, count(*) FILTER (WHERE state <> 'archived') AS live, count(*) AS stored"
+        " FROM (SELECT state, topic_id FROM hub.automation_rule WHERE org_id = %(org)s LIMIT %(bound)s) AS s) AS f"
+        f" LEFT JOIN LATERAL (SELECT {_RULE} FROM hub.automation_rule WHERE {' AND '.join(clauses)}"
+        " ORDER BY id DESC LIMIT %(limit)s) AS r ON true ORDER BY r.id DESC",
         values,
     ).fetchall()
-    page = rows[:limit]
-    more = len(rows) > limit
-    return {"rules": [rule_json(row) for row in page], "next_before": str(page[-1][0]) if more else None}
+    enabled, disabled, archived_count, live, stored = (int(value) for value in rows[0][:5])
+    found = [row[5:] for row in rows if row[5] is not None]
+    page = found[:limit]
+    more = len(found) > limit
+    return {
+        "rules": [rule_json(row) for row in page],
+        "next_before": str(page[-1][0]) if more else None,
+        "figures": {"enabled": enabled, "disabled": disabled, "archived": archived_count},
+        "full": live >= LIVE_MAX or stored >= STORED_MAX,
+    }
 
 
 def get_rule(connection: Connection, user: UUID, org: UUID, rule: UUID) -> dict[str, Any]:

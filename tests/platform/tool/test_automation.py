@@ -203,6 +203,24 @@ def test_lists_follow_every_page(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [item["run_id"] for item in automation.task_runs(hub, TASK)["runs"]] == ["a", "b"]  # type: ignore[arg-type]
 
 
+def test_the_list_prints_the_hub_s_figures_and_full_as_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`automation list` names the figures and `full` of the hub's first page, never a count of its own rows; a hub of
+    before them names none (null)."""
+    _events(monkeypatch, [])
+    figures = {"enabled": 7, "disabled": 2, "archived": 30}
+    pages = iter(
+        [
+            {"rules": [{"rule_id": RULE}], "next_before": RULE, "figures": figures, "full": True},
+            {"rules": [{"rule_id": OTHER}], "next_before": None, "figures": figures, "full": True},
+        ]
+    )
+    found = automation.rule_list(Hub({"GET /v1/orgs/": lambda _body: next(pages)}), ORG)  # type: ignore[arg-type]
+    assert (found["figures"], found["full"], len(found["rules"])) == (figures, True, 2)
+    older = Hub({"GET /v1/orgs/": {"rules": [{"rule_id": RULE}], "next_before": None}})
+    found = automation.rule_list(older, ORG)  # type: ignore[arg-type]
+    assert (found["figures"], found["full"]) == (None, None)
+
+
 def test_lists_stop_after_their_most_pages(monkeypatch: pytest.MonkeyPatch) -> None:
     """A hub that always names a next page is read `PAGES_MAX` pages far, no further; a list without filters names
     none."""

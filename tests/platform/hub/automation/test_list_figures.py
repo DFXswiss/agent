@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automation import store
-from tests.platform.hub.automation.support import ok, rule, spec
+from tests.platform.hub.automation.support import ok, rule, save, spec
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.workitems.support import topic
 
@@ -24,8 +24,8 @@ def _list(desk: Desk, **params: str) -> dict[str, Any]:
     return ok(desk.scene.reader.browser.get(f"/v1/orgs/{desk.org}/rules", params=params))
 
 
-def _off(desk: Desk, rule_id: str) -> None:
-    body = {**spec("task_created", DONE), "enabled": False}
+def _off(desk: Desk, rule_id: str, topic: str | None = None) -> None:
+    body = {**spec("task_created", DONE, topic=topic), "enabled": False}
     assert desk.scene.admin.browser.put(f"/v1/orgs/{desk.org}/rules/{rule_id}", json=body).status_code == 200
 
 
@@ -42,7 +42,7 @@ def test_the_list_names_the_figures_of_its_scope_on_every_page(desk: Desk) -> No
     own = [rule(desk, spec("task_created", DONE, topic=estate)) for _ in range(2)]
     _archive(desk, own[0])
     elsewhere = rule(desk, spec("task_created", DONE, topic=other))
-    _off(desk, elsewhere)
+    _off(desk, elsewhere, topic=other)
     # the organization: every rule; a topic: its own and the organization's, never another topic's
     organization = {"enabled": 2, "disabled": 2, "archived": 2}
     of_estate = {"enabled": 2, "disabled": 1, "archived": 2}
@@ -68,10 +68,8 @@ def test_full_is_the_organization_s_bound_also_on_a_topic(desk: Desk, monkeypatc
     rule(desk, spec("task_created", DONE, topic=other))
     assert (_list(desk, topic=estate)["figures"], _list(desk, topic=estate)["full"]) == (ZERO, True)
     assert _list(desk)["full"] is True
-    response = desk.scene.admin.browser.put(
-        f"/v1/orgs/{desk.org}/rules/{UUID(int=7)}", json=spec("task_created", DONE, topic=estate)
-    )
-    assert response.status_code == 413
+    response = save(desk, spec("task_created", DONE, topic=estate))
+    assert response.status_code == 413, response.text
     # an archived rule frees a place among the live ones, and counts among all
     monkeypatch.setattr(store, "STORED_MAX", 3)
     _archive(desk, str(_list(desk)["rules"][0]["rule_id"]))
