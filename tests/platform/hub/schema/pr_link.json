@@ -11,13 +11,16 @@
     ["outcome", "text"],
     ["outcome_at", "timestamp with time zone"],
     ["outcome_seen_at", "timestamp with time zone"],
-    ["assignee_id", "uuid"]
+    ["assignee_id", "uuid"],
+    ["same_epoch", "integer"],
+    ["same_tag", "text"]
   ],
   "primary_key": ["wg_id", "epoch", "tag"],
   "indexes": [
     "(wg_id, created_at DESC, epoch DESC, tag COLLATE \"C\" DESC)",
     "(session_id)",
-    "(wg_id, created_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE (outcome IS NULL)"
+    "(wg_id, created_at DESC, epoch DESC, tag COLLATE \"C\" DESC) WHERE (outcome IS NULL)",
+    "(wg_id, same_epoch, same_tag) WHERE (same_tag IS NOT NULL)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -25,11 +28,13 @@
       "KOR-48, migration 0028: the AEAD body naming the pull request (04-crypto.md section 4.11a)",
       "KOR-48, migration 0028: the user who linked it by its address",
       "HOT-53, migration 0058: what became of it (merged, closed)",
-      "PR-AGE-RESPONSIBLE, migration 20261214115742_pr_link_assignee: the person a member set for the link by hand"
+      "PR-AGE-RESPONSIBLE, migration 20261214115742_pr_link_assignee: the person a member set for the link by hand",
+      "PR-LINK-SAME, migration 20261222135500_pr_link_same: the oldest link of the same pull request"
     ],
     "indexes": [
       "spec 16 section 18.6, migration 0079_pr_link_session",
-      "the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open"
+      "the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open",
+      "the links marked with the oldest link of their pull request, migration 20261222135500_pr_link_same"
     ]
   }
 }

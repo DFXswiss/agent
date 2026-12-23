@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-todo-post.request.json",
+  "title": "POST /v1/tasks/{task}/todos request",
+  "description": "A person's to-do at the end of the task's list (origin person): todo_id is the ID the client sealed the text under (event task.todo, ref = todo_id).",
+  "type": "object",
+  "properties": {
+    "todo_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "todo_id"
+  ],
+  "additionalProperties": false
+}

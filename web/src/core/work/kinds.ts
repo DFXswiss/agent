@@ -13,7 +13,7 @@
 // feature, which runs only while the feature is on (`core/work/features.ts`); a test keeps every other module of the
 // client from naming such a kind (`tests/core/work/kinds.test.ts`).
 import type { PlatformConfig } from '../config/check';
-import { AUTO_FIX_CONFLICTS, featureOn, MILESTONES, WORK_MANAGEMENT } from './features';
+import { AUTO_FIX_CONFLICTS, featureOn, MILESTONES, TASK_TODOS, WORK_MANAGEMENT } from './features';
 
 /** The chat line of the hub's order "fix merge conflicts" (ADR-1088 section 10): other modules name it by this
  *  constant, never by its text. */
@@ -26,6 +26,8 @@ export const MILESTONE_ITEM = 'milestone.item';
 export const SPRINT_PROFILE = 'sprint.profile';
 /** The note of a work log (ADR-906 section 9; WM-16b): `ref` the log's ID. */
 export const TASK_WORKLOG = 'task.worklog';
+/** The text of a to-do a person adds to a task (pull-request-records.md): `ref` the to-do's ID. */
+export const TASK_TODO = 'task.todo';
 
 /** The sealed event kinds that belong to a feature: the kind and its feature. */
 export const KIND_FEATURES: Readonly<Record<string, string>> = {
@@ -45,6 +47,8 @@ export const KIND_FEATURES: Readonly<Record<string, string>> = {
   [MILESTONE_ITEM]: MILESTONES,
   // the note of a work log (ADR-906 section 9)
   [TASK_WORKLOG]: WORK_MANAGEMENT,
+  // the text of a to-do of a task (pull-request-records.md)
+  [TASK_TODO]: TASK_TODOS,
   // the name and goal of a sprint (ADR-906 section 4)
   [SPRINT_PROFILE]: WORK_MANAGEMENT,
   // the name and description of an automation rule (ADR-906 section 8)
