@@ -34,3 +34,14 @@ They use existing codes (`400 request_invalid`, `403 forbidden`, `404 not_found`
 
 - New kind `task.todo` (body `{text}`, 1 to 300 characters; header `task` and `ref` set), switch `task_todos`, not pulled by devices.
 - New audit actions `task.todo_add`, `task.todo_done`, `task.todo_drop` (`{todo_id, position, state}`, a done one also `number` and `head_sha`; never the text) and the reads `read.task.todos` and `read.org.pull_todos`, each with fixtures.
+
+## The second review of the list (PR-2322)
+
+- The four task routes are for members of the task's organization in addition to their right (`task:read`, `task:write`): a reader without membership, support under a workgroup release among them, gets `404 not_found` like a task it cannot see.
+- `POST /v1/tasks/{task}/todos/{todo}/done` and `task.todo_done` take only a pull request of the task at the head the hub keeps for it: another pull request is `404 not_found` with `detail.reason` `pull` (the operation error `not_found`, reason `pull`), another head `409 conflict` with `detail.reason` `head` (the operation error `params_invalid`, reason `head`).
+- A repeated registration whose clear field `task_todo` does not fit its type is `400 params_invalid` with the pointer `/task_todo`; one whose field differs from the first registration's, or that leaves it out, is `409 id_conflict`.
+- `audit/operation.accepted.json` gains the optional `task_todo`: the SHA-256 of the clear field of an accepted `task.todo_list`, `task.todo_add` or `task.todo_done`, never the field itself.
+  It also gains the optional boolean `task_todo_refused`: whether the work of that operation was refused (the hub does the work before it writes the row); fixtures `valid/task-todo.json`, `invalid/task-todo-not-a-digest.json` and `invalid/task-todo-refused-not-a-boolean.json`.
+- A repeated `task.todo_done` with the same field answers what its own operation did: the to-do as it stands now when its work was done, else the refusal the facts give now; one whose work was refused for facts that hold now answers `todo` `{error: params_invalid, reason: first_refused}`: the to-do stays open.
+- A repeated `task.todo_add` whose work was refused answers that refusal as the facts give it now (`todo_exists`, `open_todos_limit`, else `first_refused`), never a to-do of its ID as its success.
+- Existing codes only; no new route, request field, kind or type.
