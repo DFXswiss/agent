@@ -289,9 +289,10 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     # one request: the rows with every record sealed as stored (`records=sealed`), opened here - never a read per row
     answer = account.call("GET", f"{_base(org)}/subscriptions?records=sealed")
     rows = rows_of(answer, "subscriptions")
+    records = answer.get("records")
     sealed = {
         str(item.get("id")): item.get("record")
-        for item in (answer.get("records") if isinstance(answer.get("records"), list) else [])
+        for item in (records if isinstance(records, list) else [])
         if isinstance(item, dict)
     }
     keys = account.org_cred_keys(org)

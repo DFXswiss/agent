@@ -7,10 +7,12 @@ extension point `<area>/device_state.py:SECTION`).
   this hub (`AGENT_HUB_SUBAGENT_*`, 0 = no limit). The limits are the one source of the runner: its pre-check of
   `subagent.request`, the runtime end of children, `get_context.limits` and the harness context. `pull_page_link`
   (PR-2279) is the hub's switch of that name, which the device's rule of pull request texts takes
-  (`agent_runner.github.pull_page.publish`). `release_record` is whether the hub takes `release_record` in a
-  registration of `github.comment` now, true exactly while its switch `pull_records` is on
-  (`agent_hub.operations.release_records`), so with the switch off a device sends what it sent before. A runner that
-  gets no section (an older hub) does no local pre-check and shows the limits as unknown.
+  (`agent_runner.github.pull_page.publish`); `finding_classes` (ADR-2294) is the hub's switch of that name, with
+  which the guard's code on the device reads the review comments (`agent_runner.github.review_once.take`).
+  `release_record` is whether the hub takes `release_record` in a registration of `github.comment` now, true exactly
+  while its switch `pull_records` is on (`agent_hub.operations.release_records`), so with the switch off a device sends
+  what it sent before. A runner that gets no section (an older hub) does no local pre-check and shows the limits as
+  unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
@@ -29,7 +31,7 @@ from typing import Any
 
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.features import PULL_PAGE_LINK
+from agent_hub.features import FINDING_CLASSES, PULL_PAGE_LINK
 from agent_hub.operations import release_records, releases, remote
 
 API = 12
@@ -69,6 +71,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             "release_heads": list(releases.RELEASE_HEADS),
             # PR-2279: the hub's switch of the page line, which the device's text rules take (`pull_page.publish`)
             "pull_page_link": request.config.features.enabled(PULL_PAGE_LINK),
+            # ADR-2294: the hub's switch of the finding classes, which the guard's code on the device takes
+            # (`review_once.take`)
+            "finding_classes": request.config.features.enabled(FINDING_CLASSES),
             # the release record of a `github.comment`, taken while `pull_records` is on (`release_records.taken`)
             "release_record": release_records.taken(request.config.features),
         },
