@@ -325,6 +325,46 @@ def test_a_reader_of_one_of_two_workgroups_learns_no_figure(desk: Desk) -> None:
     assert (both["moved"], both["pending"], both["pending_more"]) == (0, 2, False)
 
 
+def _work(desk: Desk, subject: str, actor: Any) -> Json:
+    response = actor.browser.get(f"/v1/orgs/{desk.org}/topics/{subject}/work")
+    assert response.status_code == 200, response.text
+    return cast(Json, response.json()["topic"])
+
+
+def test_a_member_cannot_tell_zero_hidden_tasks_from_one(desk: Desk) -> None:
+    """Invariant 2 (ADR-906 section 12): whether a move exists depends on whether a task held a status that went - a
+    change that leaves no task to move records none. So the move's state, its times and `move_state` tell of a task a
+    member cannot read as much as a figure would: two topics given the same workflows, one with no task and one with a
+    single task in a workgroup the member does not read, must read the same to that member - in the move's read and in
+    the topic's read -, while a reader of every workgroup sees the move."""
+    old, (a1, _a2) = _flow(desk)
+    new, (b1, _b2) = _flow(desk)
+    empty, holding = topic(desk), topic(desk)
+    for subject in (empty, holding):
+        assert assign(desk, subject, old.id).status_code == 200
+    hidden = second_wg(desk)
+    task = capture(desk, actor=desk.scene.admin, wg=hidden)
+    response = fields(desk, task, {"topic_id": holding, "status_id": a1}, actor=desk.scene.admin)
+    assert response.status_code == 200, response.text
+    for subject in (empty, holding):
+        assert assign(desk, subject, new.id, {a1: b1}).status_code == 200
+    member = desk.scene.reader
+    assert member.browser.get(f"/v1/tasks/{task}").status_code == 404
+    for actor in (member, desk.scene.admin):
+        seen = [_read(desk, subject, actor)["move"] for subject in (empty, holding)]
+        states = [_work(desk, subject, actor)["move_state"] for subject in (empty, holding)]
+        if actor is member:
+            assert seen[0] == seen[1]
+            assert states[0] == states[1]
+        else:
+            assert (seen[0], seen[1]["state"]) == (None, "running")
+            assert states == [None, "running"]
+    _drain(desk)
+    assert _held(desk, [task]) == [b1]
+    assert _read(desk, empty, member)["move"] == _read(desk, holding, member)["move"]
+    assert _work(desk, empty, member)["move_state"] == _work(desk, holding, member)["move_state"]
+
+
 def test_a_small_move_of_another_organization_is_not_held_behind_a_large_one(
     desk: Desk, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
