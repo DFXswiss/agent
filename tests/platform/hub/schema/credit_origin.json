@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["purchased_micro_usd", "bigint"],
+    ["other_micro_usd", "bigint"],
+    ["deficit_micro_usd", "bigint"],
+    ["deficit_runtime_micro_usd", "bigint"],
+    ["entry_n", "integer"],
+    ["referral_earned_micro_usd", "bigint"],
+    ["referral_credited_micro_usd", "bigint"],
+    ["referral_day", "date"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

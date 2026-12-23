@@ -54,7 +54,7 @@ Why they passed:
    The approval policy names the model per base (`bases.<base>.review2_model`, only beside `reviews: a38`); a repository's override may not change it.
    The shipped policy names `claude-fable-5-2` for `develop`.
    Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md): a base may also name a preferred model with its agent program, which Review 2 must name instead once the hub decides from the release's acceptance that the program is accepted; the shipped policy prefers `gpt-6.3-astra` for `develop`.
-   Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: the preferred model applies only while every device the hub gives work also takes the decision.
+   Amended by [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: the preferred model applies only while every device the hub gives gate work also takes the decision.
 4. **The obligation of a merge outside the platform** (`agent_hub.tasks.obligations`, migration `20261214132141_merge_obligation`).
    The device that reports what became of a task's pull request (`POST /v1/device/pr-outcomes`) reports every merged one with its review facts at the merged head, two words (`review1`, `review2`), never a comment.
    The hub decides which facts the device reads: its answer asks for them (`read_reviews`) while none were read for the link, and again while the link's obligation waits for its reviews or its instruction, at most `FACTS_PER_ANSWER` links per answer.
@@ -81,7 +81,7 @@ Why they passed:
    The obligation and every change of it are append-only rows (E-66); nothing is removed.
 5. **The instruction.**
    The hub's answer orders the instruction and names the session it goes to (`session_id`: the task's newest main session on the reporting device).
-   The device hands that session the platform's instruction (sender line `PLATFORM_OBLIGATION`) through the branch keeper's way of handing a notice: run the missing reviews at the merged head, post them on the merged pull request, fix every defect in a follow-up pull request into the base branch.
+   The device hands that session the platform's instruction (sender line `PLATFORM_OBLIGATION`) through the branch keeper's way of handing a notice (`obligations.notify` since ADR-1316 P9a): run the missing reviews at the merged head, post them on the merged pull request, fix every defect in a follow-up pull request into the base branch.
    The device names the obligation `instructed` in its next report, which ends the order.
 6. **Not done while open.**
    A task with an open obligation, or with a merged link whose facts were never read, is not booked as completed by the system (waiting `obligation` or `reviews`), and its own `task.complete` does not close it.

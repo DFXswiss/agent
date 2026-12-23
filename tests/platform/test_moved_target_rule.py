@@ -5,17 +5,16 @@ platform's answer says the same; none of them tells a session to wait for a targ
 
 The owner's correction of 2026-12-19 (ADR-497, amendment of that day) deleted the restriction that a session merges its
 base into its own pull request's branch only on a conflict, a migration number or an order of the owner: no active
-instruction, no answer of the platform and no notice of the branch keeper may carry it, or an equivalent of it,
+instruction, no answer of the platform and no conflict notice of the watch may carry it, or an equivalent of it,
 again."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from agent_runner.github import keeper, moved_target
+from agent_runner.github import moved_target, watch
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXTS = ("images/harness/RULES.md", "CONTRIBUTING.md", "docs/pull-request-lifecycle.md")
@@ -76,12 +75,9 @@ def test_the_platforms_answer_says_the_same() -> None:
         assert words not in answer, words
 
 
-def test_no_keeper_notice_restricts_merging_the_base() -> None:
-    found = keeper.Candidate("01930005-0000-7000-8000-000000000001", "Octo-Org/Hello", 7)
-    pull = keeper.Pull("feature", "a" * 40, "develop", "b" * 40, "c" * 40)
-    stamp = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
-    for outcome in keeper.TEXTS:
-        notice = " ".join(keeper.notice_text(keeper.Row(outcome, "d" * 40, ["a"], stamp, False), found, pull).split())
-        assert "never wait for" in notice, outcome  # the separate no-wait principle stays
-        for words in DELETED:
-            assert words not in notice, (outcome, words)
+def test_no_conflict_notice_restricts_merging_the_base() -> None:
+    found = watch.Candidate("01930005-0000-7000-8000-000000000001", "Octo-Org/Hello", 7)
+    notice = " ".join(watch._notice(found, branch="feature", base_ref="develop", base_sha="b" * 40).split())
+    assert "never wait for" in notice  # the separate no-wait principle stays
+    for words in DELETED:
+        assert words not in notice, words

@@ -36,11 +36,12 @@ from agent_hub import __version__, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
-from agent_hub.db.pool import GENERAL_POOL_MAX, open_pool
+from agent_hub.db.pool import open_served_pool
 from agent_hub.dfx_app import socket_key as dfx_socket_key
 from agent_hub.dfx_app import tokens as dfx_tokens
 from agent_hub.events import store as event_store
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
+from agent_hub.health import restarts as hub_restarts
 from agent_hub.http import handlers, timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.headers import SecurityHeaders
@@ -56,6 +57,7 @@ from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.orgs import logs as org_logs
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
+from agent_hub.runplace import store as runplace_store
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
@@ -168,10 +170,27 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     return run_jobs and merge_engine.install(context)
 
 
+async def _shutdown_begun(context: HubContext, stream: StreamService) -> None:
+    """The first steps of the orderly shutdown: the row `stop` of `agent_hub.health.restarts` (before the jobs are
+    stopped, which may take up to 10 s, so Docker's stop timeout does not turn an orderly deploy into an unclean
+    start; only in a process that recorded its start, and a failure never holds the shutdown up), then the live
+    streams."""
+    await asyncio.to_thread(hub_restarts.stop, context)
+    await stream.stop()
+
+
 def _merging_stopped(*, installed: bool) -> None:
     if installed:
         merge_engine.uninstall()
     merging_policy.set_hand_over(False)
+
+
+def _context_started(app: FastAPI, context: HubContext) -> None:
+    """The app's context is in place; placed runs (ADR-1776): this app has served nothing yet, so a lease counts only
+    one whole lease after its first request of placed runs, and the hub's own downtime never ends a target's attempt
+    (`runplace_store`)."""
+    app.state.hub = context
+    runplace_store.started()
 
 
 def create_app(
@@ -202,9 +221,7 @@ def create_app(
         own_pool = pool is None
         if pool is None:
             # the device calls and every other borrower each get their own connections (`agent_hub.db.pool.HubPool`)
-            active = await asyncio.to_thread(
-                open_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS, general_size=GENERAL_POOL_MAX
-            )
+            active = await asyncio.to_thread(open_served_pool, config.database, timeout=POOL_OPEN_TIMEOUT_SECONDS)
         else:
             active = pool
         read_log = ReadLog(active, window=read_log_window, clock=clock)
@@ -219,7 +236,7 @@ def create_app(
             # the one App's tokens are in place before the merge assessment and before any job (ADR-1759 section 7)
             github_tokens=dfx_tokens.install(config, active),
         )
-        app.state.hub = context
+        _context_started(app, context)
         runner = JobRunner(job_list, context)
         try:
             # the whole platform log is verified here, before the hub serves, not in the first request (ADR-1300)
@@ -241,7 +258,7 @@ def create_app(
         try:
             yield
         finally:
-            await stream.stop()
+            await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
             await runner.stop()
             _merging_stopped(installed=installed)

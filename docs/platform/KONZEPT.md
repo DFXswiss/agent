@@ -1041,6 +1041,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Aufgaben und ist kein Ausführungsgerät.
   Stand 2026-12-12 (Stufe S4b): dazu `host.applescript` und
   `host.browser.*` (ein eigener Tab im Chrome des Nutzers über dessen lokales Entwicklerprotokoll).
+- **Nachtrag (Auftrag des Owners vom 2026-12-21, Task „Coordinator mode end to end“):** „Turn the mode on for every task by default“ – für die Arbeitsweise `coordinator`.
+  Das ändert den Satz „auch nicht über eine Voreinstellung“ für genau diese eine Arbeitsweise: Solange der Schalter `coordinator_default` an ist (`src/agent_hub/features.json`), ist `coordinator` im Feld „Arbeitsweisen“ einer neuen Aufgabe vorausgewählt, und `task create` des Agentenwerkzeugs nennt sie, ausser mit `--no-coordinator`.
+  Gewählt bleibt sie von der Person, die die Aufgabe anlegt: Sie sieht die Vorauswahl und kann sie abwählen, und der Hub schaltet nur ein, was diese Person schickt; von selbst aktiv wird weiterhin keine Arbeitsweise ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The chosen default“; [ADR-098](adr/098-working-modes.md) §§2-3).
 
 <a id="e-33"></a>
 
@@ -2467,6 +2470,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Wortlaut: „nein, zentrale stelle ist […], niemals ein runner“ und „auf […] löuft der agent api, das ist der hub, das ist die zentrale“.
   Wer den Hub-Host beherrscht, erreicht damit die Schlüssel des zentralen Ausführungsdienstes und die Zugangsdaten, die sie öffnen.
   Die Hub-Anwendung bleibt als Prozess blind (eigener Prozess, eigenes Konto, kein gemeinsamer Schlüssel), aber die Grenze des Hosts zwischen Hub und zentralem Ausführungsdienst entfällt.
+  **Geschärft durch [E-96](#e-96)** (2026-12-22): Auf dem macOS eines Runner-Geräts läuft nur der Starter von Lima-VMs; er leitet keine Daten zwischen Plattform und VM weiter, der Gast jeder VM spricht selbst mit dem Hub ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)).
 
 <a id="e-63"></a>
 
@@ -2706,6 +2710,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Die Wiederherstellung prüft weiter jede Signatur und jede Lücke (`event_pruned`), die Audit-Kette ist nicht berührt.
   - **Platzhalter:** Für jedes entfernte Ereignis bleibt eine Zeile in `hub.event_removed` (Stelle, Art, Zeit, Session, Autor, Grund `cleanup-2026-12`; kein Inhalt, keine Signatur); der Chat zeigt an seiner Stelle „Eintrag entfernt (Aufräumen 2026-12)“ ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15 zu den Ereignis-Inhalten; [Runbook hub-storage](runbooks/hub-storage.md) §3).
   - **Zurück** nur aus einer Kopie von vor dem Lauf.
+- **Ergänzt am 2026-12-22 – gefaltete GitHub-Budgetberichte werden gelöscht (ausdrückliche Ausnahme):**
+  - **Entscheid** des Auftraggebers vom 2026-12-22 zur Lücke G6 von [ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md), Option 1: Der Job `github_budgets.fold` löscht jede Zeile von `hub.github_budget_report` in derselben Transaktion, in der er sie faltet.
+  - **Was:** nur diese Zeilen, eine ausdrückliche Ausnahme von E-66; jede andere Zeile jeder Tabelle bleibt unter E-66.
+    Was eine Zeile enthielt, steht nach der Faltung in `hub.github_budget_hour`, `hub.github_limit_change`, `hub.github_call_hour`, `hub.github_task_hour` und im Mangelsignal (Zähler und Audit-Zeile `github.quota_wait`); ein Durchlauf, der scheitert, löscht nichts.
+  - **Warum:** Dauerhaft behalten wäre jede Zeile eine Kopie des Gefalteten, etwa 8.640 Zeilen am Tag je aktivem Ausführer, 16 bis 70 MB am Tag und 6 bis 26 GB im Jahr; das erlaubt die Regel von `agent_hub.storage.bounds` nicht.
+  - **Wo:** `agent_hub.github_budgets.store.FOLDED`, `agent_hub.storage.history.EXEMPT` (Klasse `owner-exception`), Migration `20261221151506_github_capacity` (der Writer darf auf dieser Tabelle löschen); erfasst unter [Offene Abweichungen](#d-offen).
 
 <a id="e-67"></a>
 
@@ -3057,6 +3067,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
   aufnahmefähiges Gerät nichts davon hat.
   Die Reihenfolge bleibt die Auslastung allein.
+- **Geändert am 2026-12-22 (Auftraggeber):** „die agent api muss doch wissen wie stark die runner frei sind, dafür braucht es doch diese zahl“ – gesagt über eine Zahl der freien Kapazität eines Geräts (1 ganz frei, 0 an der Grenze), die auch die Festplatte zählt.
+  Seither hat jedes Gerät alle 15 Sekunden neben der Auslastung diese Zahl: den kleinsten der drei freien Anteile von CPU, RAM und Festplatte ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-15).
+  Die Festplatte zählt als gemessener freier Platz des Containers weniger dem zugesagten Wachstum und den Zusagen des Hubs, bezogen auf die Grösse des Containers.
+  Der Hub berechnet und speichert die Zahl, das Gerät misst und meldet; die Agent API gibt sie in der Geräteliste aus.
+  Die Ja-Nein-Frage „Platz für die VM“ fragt seither auch nach dem Platz für die Arbeits-VM, die eine neue Session erwarten lässt, und unter Geräten gleicher Belegung entscheidet die freie Kapazität statt der Auslastung.
+  Anlass: Am 2026-12-22 um 13:44 UTC band auf allen zwölf Geräten die Festplatte; die Auslastung nannte das grösste Gerät zu 81 % frei, während von seinem gemessenen freien Plattenplatz nur ein Anteil von 0,02 noch nicht zugesagt war, und neue Sessions gingen weiter auf Geräte, auf denen keine Arbeits-VM mehr startete.
+  Umsetzung: Pakete ML-21 und ML-22 von [runner-host-inventory.md](runner-host-inventory.md), gleich nach ML-01 mit den Paketen der Platzierung.
 
 <a id="e-72"></a>
 
@@ -3293,6 +3310,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Für die Koordination entscheidet der Hub nicht nur, er führt sie auch selbst aus; das Gerät führt nur CI-Jobs, Sessions und VMs aus ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
   **Ausnahme des Owners vom 2026-12-21** ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), [E-59](#e-59)): Auf seine Anordnung „implement in the controller with tests“ startet der CI-Controller die aufwendigen Prüfungen des Release-Pull-Requests `staging` → `main` selbst.
   Diese Startregel gehört zu EE-02 der Bestandsaufnahme und wandert mit WP-20 an den Hub; sie ist keine Erlaubnis für weitere Regeln auf dem Gerät.
+  **Geschärft durch [E-96](#e-96)** (2026-12-22): Was nach ADR-820 §3 physisch auf dem Gerät bleibt, liegt im Starter von Lima-VMs oder in einer VM, nie in einem weiteren Programm auf macOS ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)).
 
 <a id="e-77"></a>
 
@@ -3502,6 +3520,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Ein Runner-Gerät führt CI-Jobs, Sessions und VMs aus und nichts anderes; jede Koordination läuft auf dem Hub ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
   **Geschärft durch [E-92](#e-92)** (2026-12-19): Auch die VMs untereinander hängen an keinem gemeinsamen Gerät; jede VM wird für sich platziert und bei fehlendem Platz ohne Umzug ihrer Session neu zugeteilt ([ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)).
   **Ergänzt am 2026-12-16 (Auftraggeber, D-538-2 geändert):** Der zentrale Ausführungsdienst, der nach [A25](#a-25) die Schlüssel hält, mit denen man Inhalte lesen kann, läuft auf dem Hub-Host, nie auf einem Runner-Gerät ([E-62](#e-62)).
+  **Geändert durch [E-96](#e-96)** (2026-12-22): Die Software von Punkt 2 ist auf macOS nur der Starter von Lima-VMs; die lokale Datenbank und ihr Abgleich liegen nicht auf macOS, sondern in den VMs, die ohne Hub weiterlaufen ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-4).
+  Der Runner mit seiner PostgreSQL auf macOS ist der heutige Stand, den ADR-2020 abbaut, nicht das Ziel.
+  **Geschärft am 2026-12-22 (Auftraggeber, Punkt 6):** „die anforderung ist klar! alle VM müssen austauschbar sein, es muss vollständig egal sein auf welchem gerät die vm läuft, sowas wie "ich starte nur auf meinem bestehenden gerät" darf es nicht geben“.
+  Jede VM ist austauschbar, Session-VMs, Arbeits-VMs, Test-, CI- und Browser-VMs und Kind-Sessions gleich: Auf welchem Gerät sie läuft, ist vollständig egal, und kein Start ist an das Gerät gebunden, auf dem seine Session schon läuft.
+  Jeder Text, der eine solche Bindung als Regel nennt, beschreibt den heutigen Stand, eine offene Abweichung (Zeile zu E-78 unter [Offene Abweichungen](#d-offen)), nie eine Regel.
+  Die Pakete der Platzierung von [runner-host-inventory.md](runner-host-inventory.md) kommen gleich nach ML-01 vor allen anderen ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-14).
 - **Nachtrag 2026-12-14 (Auftraggeber, Entscheid A, Pull Requests #1069 und #1176):**
   Die offene Abweichung von [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
   Grundlage: Der Auftraggeber entschied „codex und claude vollständig identisch machen“.
@@ -3831,6 +3855,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Ergänzung des Auftraggebers vom 2026-12-19, in seinen Worten: „Temporarily restrict ordinary work VMs to exactly 1 vCPU and identify dedicated test and GitHub CI VMs separately in statistics.“
      Und weiter: „Only platform-verified GitHub CI run VMs and explicit, isolated, one-run-only test VMs (test.run) keep normal multi-core sizing subject to existing limits.“
      Solange der Schalter `work_vm_one_core` an ist, hat jede gewöhnliche Arbeits-VM (Task- und Session-VM, die VM eines Subagenten, Browser-VM) genau 1 Kern; die Test-VM eines `test.run` und die VM eines CI-Laufs behalten die Grössen der Tabelle (Pull Request 1836, dort ADR-1836).
+     Geändert durch [E-97](#e-97) (Entscheid des Auftraggebers vom 2026-12-22): Jede Arbeits-VM, auch die Test-VM eines `test.run`, hat genau 1 Kern, und eine grössere wird nirgends angeboten; die Session-VM einer Workgroup und die VM eines CI-Laufs berührt diese Regel nicht, die VM eines CI-Laufs behält ihre Kerne.
   4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
      Seit Punkt 12 soll die grösste Grösse der Klasse M6 allen RAM bekommen, den das Gerät für VMs hat, und ein ganzes Gerät belegen; damit passt sie auf die Mindesthardware.
@@ -4056,6 +4081,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
   Am 2026-12-21 hat der Auftraggeber D-1 vom Merge auf die Schreibvorgänge des Pull-Request-Prozesses erweitert (Review-Kommentare, Label `ci`, Abschlusskommentar, Ready; [ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) Abschnitt 6).
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
+  **Geschärft durch [E-96](#e-96)** (2026-12-22): Auch die Ausführung, die auf dem Gerät bleibt, läuft in seinen VMs; auf macOS läuft nur der Starter von Lima-VMs ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)).
 
 <a id="e-89"></a>
 
@@ -4068,6 +4094,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Beide stehen einmal im Repository, nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
      Ergänzt am 2026-12-21 ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)), in den Worten des Auftraggebers: „sowas hat nichts auf einem runner software verloren, runner sind lim vm runner, sie lassen eine lim vm laufen“.
      Die Mindestversion steigt nur für den Betrieb von Lima-VMs (starten, stoppen, dimensionieren, verbinden), nie für eine Geschäftsregel; `runner_version.RAISES` nennt zu jeder Runner-Version Grund und Art (`vm` oder `rule`), und ein Test verweigert eine Mindestversion der Art `rule`.
+     Ergänzt am 2026-12-22 ([ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), Ergänzung vom 2026-12-22): die Runner-Versionen 2 bis 11 stehen fest in `RAISES`, jede spätere ist eine eigene Datei in `runner_raises/` mit Art und Grund, und die Runner-Version ist 11 plus die Zahl dieser Dateien.
   2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
      Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
   3. **Keine Aufträge unter der Mindestversion.**
@@ -4234,7 +4261,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der erwartete Kopf (`sha`) im Merge-Befehl bleibt: er ist Teil des Schreibbefehls und keine Lesung.
   Bestätigt [E-62](#e-62), [E-76](#e-76) und [E-78](#e-78): Ein Gerät liest GitHub für die Plattform nie.
   Hub-Aufrufe, die innerhalb der Anfrage bei GitHub nachlesen, sind zugleich Lücken von [E-87](#e-87) ([ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5), keine Ausnahmen.
-- **Umsetzung:** offen – ein ADR mit der vollständigen Bestandsaufnahme aller lesenden Stellen und der Aufteilung in Pull Requests ist noch nicht vergeben; die bekannten Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
+- **Umsetzung:** teilweise – [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1 (Pull Request #1869) baut je offenem Pull Request der koordinierten Core-Repositories eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen (`hub.core_pull_decision`).
+  Der Job `evaluation.decide` bewertet sie periodisch allein aus der Agent-Datenbank neu (Punkte 5 und 6), nur hinter dem Schalter `e93_agent_db_authority`; seine Umgebungen stehen in `src/agent_hub/features.json`.
+  Die Entscheidung umfasst die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, noch nicht die Bedingungen eines einzelnen Merge-Auftrags; noch liest kein Verbraucher sie.
+  Den Rest von E-93 schließen die Arbeitspakete von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md); die übrigen Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-93 Nur die zentrale Synchronisierung liest GitHub“).
+  Ergänzt am 2026-12-22: Die Bestandsaufnahme jeder Anfrage an GitHub mit dem Entscheid je Lesung und der Aufteilung in Pakete liegt als Vorschlag vor: [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) und [github-request-inventory.md](github-request-inventory.md).
 
 <a id="e-94"></a>
 
@@ -4276,6 +4307,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub nimmt jede Meldung jedes Ereignisses an, die ein aktiver Hook signiert hat, und speichert sie vollständig und im Klartext mit ihren Kopfzeilen in `hub.github_delivery_raw`.
   Die Leser von heute bekommen sie erst nach dem Speichern, außerhalb der Anfrage.
   Die Lücken stehen unter [Offene Abweichungen](#d-offen) (Zeile „E-94 Jede Webhook-Meldung annehmen und speichern“).
+  Ergänzt am 2026-12-22: Das Nutzen der gespeicherten Meldungen (Schritt 2) hat seinen Entscheid als Vorschlag in [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md).
 
 <a id="e-95"></a>
 
@@ -4292,6 +4324,59 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6 und [ADR-538](adr/538-a-runner-is-only-hardware.md) (Nachtrag vom 2026-12-21) und KM-35 des Schlüsselmodells.
   Die `CK` der Personen, für den Plattformschlüssel versiegelt, verlassen die Runner-Geräte erst mit P5 und P6 von ADR-538.
 - **Umsetzung:** offen – die Aktivierung ist central-executor.md §13, der Code ihr Gate 3.
+
+<a id="e-96"></a>
+
+### E-96 – Auf dem macOS eines Runner-Geräts läuft nur ein minimaler Starter von Lima-VMs; schlimmstenfalls blockiert eine VM, nie macOS
+
+- **Datum:** 2026-12-22
+- **Regel:**
+  1. **Ein Programm auf macOS.**
+     Auf dem macOS eines Runner-Geräts läuft höchstens ein ganz kleines Programm der Plattform, der Starter: Er startet, stoppt und löscht Lima-VMs im Auftrag des Hubs und meldet ihre Zustände, die Kapazität und seine Gesundheit.
+     Sonst läuft dort nichts der Plattform: kein weiterer Dienst, kein periodischer Job, keine Datenbank, kein weiteres Konto, keine sudo-Regel.
+  2. **Logik im Hub, sonst in der VM.**
+     Die ganze Agent-Logik gehört wenn immer möglich in den Hub, wenn nötig in eine Lima-VM, nie in das macOS.
+  3. **Schlimmstenfalls eine VM.**
+     Alles ist so robust gebaut, dass im schlimmsten Fall eine Lima-VM blockiert; eine Blockierung auf der Ebene von macOS ist durch die Bauweise ausgeschlossen.
+     Die harten Grenzen des Starters (keine Verzeichnisabfrage zur Laufzeit, begrenzte Prozesse, begrenzter Speicher, begrenzte Dateien und Threads, jeder Aufruf mit Frist, keine lokale Datenbank, keine Konten je VM, ein Wächter ohne Anmeldung) stehen mit ihrem Mechanismus und ihrem Test in [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) Abschnitt 6.
+  4. **Keine Ausnahme.**
+     Nur der Auftraggeber kann diese Regel ändern.
+     Was heute widerspricht, ist eine offene Abweichung, die abgebaut wird: Sie ist keine Erlaubnis, wird nirgends neu eingerichtet und nicht erweitert.
+- **Wortlaut:** „so ein hanger darf niemals passieren!“ – „die runner wie [a production runner device] dürfen auf dem macOS maximal eine ganz ganz kleine Software laufen haben die Lim VM Für Agent Hub startet und beendet bzw löscht. niemals mehr!“ –
+  „die gesamte Agent Logik gehört wenn immer möglich in agent core in die Zentrale oder wenn nötig in die Lim VM hinein, nicht ins MacOS.“ –
+  „Das ganze muss vollständig robust gebaut sein, so dass im schlimmsten Fall eine LIM VM Blockiert, aber eine Blockierung auf MacOS Ebene darf niemals passieren!“
+  (Entscheid des Auftraggebers vom 2026-12-22, nach dem Hänger eines Runner-Geräts der Produktion.)
+- **Bezug:** Anlass: Am 2026-12-22 ab 00:22 Uhr beantwortete der Verzeichnisdienst von macOS (`opendirectoryd`) auf einem Runner-Gerät der Produktion keine Abfrage von Benutzern und Gruppen mehr; Runner, `pg_ctl`, `sudo` und jede SSH-Anmeldung hingen, bis nach etwa 13 Stunden ein Neustart von Hand half (ADR-2020, Kontext; erste Behebung im Pull Request #2019).
+  Schärft [E-62](#e-62) (nur Hardware), [E-76](#e-76) (entscheidet nichts), [E-78](#e-78) (reine VM-Hoster) und [E-88](#e-88) (Hub-Arbeit nur auf dem Hub) für das Betriebssystem des Geräts.
+  Ändert [E-78](#e-78) Punkt 2: Die lokale Datenbank und ihr Abgleich liegen nicht auf macOS; was eine VM braucht, um ohne Hub weiterzulaufen, hält sie in sich selbst ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md), D-2020-4).
+  Ändert [E-62](#e-62): Der Starter leitet keine Daten zwischen Plattform und VM weiter; der Gast jeder VM spricht selbst mit dem Hub (D-2020-7).
+  Löst ab, soweit sie widersprechen: die Slot-Konten, den Wächter des Paketfilters und die Slot-Homes auf macOS ([ADR-059](adr/059-work-vm-on-request.md)), den Wartungsdienst und die Nutzlast des Runners auf einem Plattform-Gerät ([ADR-074](adr/074-own-device-without-terminal.md)) und die PostgreSQL des Runners ([ADR-022](adr/022-runner-local-stores.md)).
+  Sie beschreiben den heutigen Stand, den ADR-2020 abbaut.
+  Die Mindestversion von [E-89](#e-89) gilt dann für den Starter und steigt nur für den Betrieb von VMs ([ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
+  Offen für den Auftraggeber (ADR-2020 Abschnitt 9): was vom Grundbetrieb des Betreibers nach [A25](#a-25) Punkt 4 auf macOS bleibt (O-2020-1), die Netzgrenze der VMs ohne Slot-Konten ([E-10](#e-10), O-2020-2), die Wiederherstellung ohne Anmeldung (O-2020-3) und die Geräte einer Organisation (O-2020-4).
+- **Umsetzung:** offen – [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (Regel, Starter, harte Grenzen, Entscheide D-2020-1 bis D-2020-17, offene Punkte); Bestandsaufnahme und Arbeitspakete ML-01 bis ML-22 in [runner-host-inventory.md](runner-host-inventory.md); ML-01 ist der Pull Request #2019.
+  Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-96 Software auf dem macOS der Runner-Geräte“); `AGENTS.md` ergänzt eine Person.
+
+<a id="e-97"></a>
+
+### E-97 – Jede Arbeits-VM hat genau 1 Kern, auch die Test-VM eines test.run
+
+- **Datum:** 2026-12-22
+- **Regel:** Jede Arbeits-VM hat genau 1 Kern (2 GiB RAM, in der verkauften Klasse M6 15 GiB Festplatte); zur Laufzeit setzt der Hub das durch, solange der Schalter `work_vm_one_core_all` an ist.
+  Arbeits-VM ist jede VM, die das Gerät für eine Session startet: Task- und Session-VM von `workvm.request`, `workvm_exec` und `workvm_browse`, die VM eines Subagenten, die Browser-VM und die Test-VM eines `test.run`.
+  Keine Anforderung, keine Deklaration (`agent-resources`) und keine Einstellung bekommt eine grössere Arbeits-VM; eine grössere Anforderung wird abgelehnt, nie abgerundet ([E-84](#e-84) Punkt 2: keine Rundung, kein Ausweichwert).
+  Eine Anforderung von 1 Kern oder ohne Grösse bleibt, wie sie ist.
+  Der Hub entscheidet ([E-76](#e-76)): Er nennt die Grenze im Gerätezustand, und seine Zulassung der Arbeits-VM-Starts lehnt einen grösseren Start der Art `work` ab, was immer das Gerät verlangt.
+  Die VM eines CI-Laufs und die Login-VM eines Anbieters sind keine Arbeits-VMs: Diese Regel berührt sie nicht, die VM eines CI-Laufs behält ihre Kerne.
+  Eine grössere Arbeits-VM wird nirgends angeboten, unabhängig von den Schaltern: keine Beschreibung eines Werkzeugs, kein Schema, keine Regel der Session, kein Text des Agent-Werkzeugs, keine Fehlermeldung und kein Beispiel nennt eine Arbeits-VM über 1 Kern als erhältlich.
+  Der Katalog `contracts/vm/packages.json` trennt dafür das Angebot der Arbeits-VMs (`work_vm`: nur 1 Kern) von der Grössentabelle der Klassen; die Session-VM einer Workgroup, die CI-Läufe und die Geschichte berührt diese Regel nicht.
+  Die Eingabe `cpus` einer Arbeits-VM bleibt nur für die Verträglichkeit laufender Sessions bestehen und nimmt allein den Wert 1; gespeicherte Datensätze behalten die Grösse, die ihre VM wirklich hatte ([E-66](#e-66)).
+  Ein Test, der auf 1 Kern und 2 GiB RAM nicht laufen kann, ist ein offener Entscheid des Auftraggebers.
+- **Wortlaut:** „das ist ein problem, es sollen nur 1 core arbeits vm erlaubt sein“ (Entscheid des Auftraggebers vom 2026-12-22, auf die Zahlen der Produktion dieses Tages: in 24 Stunden fragten 411 von 2'930 Starts der Art `work` mehr als 1 Kern an).
+  Am selben Tag geschärft, in seinen Worten: „es sollen nur 1 core arbeits vm erlaubt sein, grössere arbeits vm dürfen gar nicht angeboten werden“.
+- **Bezug:** Ändert [E-84](#e-84) Punkt 3 und seine Ergänzung vom 2026-12-19: Die Test-VM eines `test.run` behält ihre Grösse nicht mehr, solange der Schalter an ist.
+  Ändert [ADR-1836](adr/1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md); hält [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht).
+- **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub und für die Deklaration eines `test.run` hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4542,6 +4627,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Gekürzt ist nur der Name eines Geräts in den beiden Zitaten zum Ausblick (Punkt 13), jeweils als „[…]“; gemeint ist der Mac Studio mit 512 GB.
   Im Wortlaut ist das Zitat zur Klasse M5 mit „[…]“ verkürzt, weil Punkt 11 es vollständig wiedergibt.
 - Die Zitate des Entscheids vom 2026-12-16 in der Umsetzung von [E-62](#e-62) sind schriftliche Anweisungen mit ihren Tippfehlern; der Name des Hub-Hosts ist durch „[…]“ ersetzt, gemeint ist der Hub-Host.
+- Die Zitate von [E-96](#e-96) sind schriftliche Anweisungen mit ihren Tippfehlern; im zweiten ist der Name eines Runner-Geräts durch „[a production runner device]“ ersetzt, gemeint ist das Runner-Gerät der Produktion, das am 2026-12-22 hing.
+  „Lim VM“ und „LIM VM“ stehen für Lima-VM, „agent core“ und „die Zentrale“ für den Hub.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags.
   Nicht wiedergegeben ist
@@ -4616,25 +4703,28 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Der Text des Harness-Blocks „Hosted orchestrator“ beschreibt noch gebaute Grenzen, und `AGENTS.md` nennt die Regel noch nicht.
     Geschlossen ist G4: Abschnitt 11a von [11-agent-access.md](spec/11-agent-access.md) und die Zeilen `telegram-unlink` und `telegram-disconnect` von [agent-parity.md](agent-parity.md) beschreiben den gebauten Stand.
     Geschlossen sind G3 (die Inventur der Operationen findet keine offene Lücke), G6 (`tests/platform/hub/agents/test_local_hosted_parity.py` hält die Gleichstellung fest) und die Merge-Steuerung des gehosteten Orchestrators ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 5).
+    G1 ist hinter dem Schalter `step_confirmation` geschlossen (Entscheid vom 2026-12-19 in ADR-1750 Abschnitt 5): jeder Agent eines Nutzers mit Passkey, lokal oder gehostet, macht diese Schritte nur mit der einmaligen Bestätigung der Person per frischer Passkey-Assertion für genau diese Anfrage; ohne den Schalter bleibt der gebaute Stand.
+    Von G1 offen bleiben `recovery new`, `vnc` und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
   - Schließt: die Lücken G1 bis G7 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
-  - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), der `test.run`, die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
-    Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und kein Test vergleicht einen Lauf auf einem Gerät mit einem auf zwei Geräten.
-    Nachtrag (Pull Request #1845, Lücke V5 teilweise): Die erste Platzierung eines Subagenten folgt der einen Reihenfolge aller Kandidaten, das Gerät des Elternteils ohne eigenen Vorzug; ohne geeignetes Gerät mit Platz wartet der Subagent ohne Gerät mit Grund oder wird abgelehnt, nie auf einem vollen oder ungeeigneten Gerät.
-    Offen bleiben ein später platzierter Subagent (nächster Versuch, wartender Subagent) auf dem Gerät des Elternteils (Protokoll des Runners), die geteilte Task-VM einer Testgruppe, der dedizierte Mac und ältere Runner ohne `capacity.move` (ADR-1774 Abschnitt 5, V5).
+  - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
+    Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist; er ist in `dev`, `stg` und `prd` aus, und solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
+    Ein CI-Check läuft auf dem Gerät seines Controllers, die Zugangsdaten eines Builds kommen aus dem Secrets-Socket eines Geräts, ein Checkpoint über der Grössengrenze des Hubs bleibt auf seinem Gerät, und nur für den `test.run` vergleicht ein Test einen Lauf auf einem Gerät mit einem auf zwei Geräten (`tests/platform/hub/stream/test_run_placed_end_to_end.py`, ohne echte VMs).
     Nachtrag (Pull Request #1988, Lücke V5 (d), Abweichung, die der Owner entscheidet): Ein Review-Subagent mit eigenem Programm ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md)) kommt nie auf das Gerät des Elternteils, weil dessen Runner ein behaltenes Kind aus der Antwort der Registrierung startet, die kein Programm nennt.
     Offen, bis die Antwort das Programm unter einem Runner-Feature nennt und der Runner das Kind damit startet.
     Beobachtet am 2026-12-19 (Pull Request #4234 eines DFX-Repositorys): zwei VMs mit je 50 GiB füllten die Quote von 100 GiB des Geräts der Session, frische Test-VMs mit 1 und 2 Kernen passten dort nicht, zwei Starts endeten vor dem Start mit einer Zeitüberschreitung, und eine unabhängige Platzierung gab es nicht.
     Ob ein bestimmtes anderes Gerät in diesem Moment für die Aufgabe geeignet war und Platz hatte, belegen die Aufzeichnungen nicht; andere Runner führten andere Tests von DFX aus.
     `AGENTS.md` nennt die Regel noch nicht.
-  - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person
+  - Schließt: die Lücken V1 bis V10 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md) Abschnitt 5, je mit einer eigenen Änderung, die keine Kopie von Code am Hub speichert, keine Zugangsdaten verschiebt und die Abnahme von ADR-1774 Abschnitt 6 zeigt; Paket noch nicht vergeben; `AGENTS.md` ergänzt eine Person.
+    V2, V3 und V9 (`test.run`) schließt [ADR-1776](adr/1776-placed-test-runs.md), sobald sein Schalter `placed_test_runs` an ist (in `dev`, `stg` und `prd` noch aus); offen bleiben V1, V4 bis V8 und V10.
 - Regel / Stelle: [E-93](#e-93) Nur die zentrale Synchronisierung liest GitHub
-  - Gebauter Stand heute (`develop` 6be6841): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
+  - Gebauter Stand nach Teil 1 von ADR-1869 (#1869): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Hintergrundsynchronisierung der Core-Repositories ([E-83](#e-83)) gibt es, aber nicht jede Lesung bei GitHub läuft über sie.
     Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
-    Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die vollständige Liste fehlt noch.
-    Die Agent-Datenbank führt je Pull Request noch nicht genau eine gespeicherte Entscheidung mit geprüftem Commit, Regelversion und allen Blockierungsgründen, und die periodische Neubewertung aller offenen Pull Requests ist nicht als Pflicht gebaut.
-  - Schließt: ein ADR mit der Bestandsaufnahme aller lesenden Stellen und je Lücke ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält; Paket noch nicht vergeben
+    Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
+    Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
+    Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit); kein Verbraucher liest sie, die Agent-API bietet sie nicht an, und die Repositories nur der Übersicht haben keine.
+  - Schließt: die Arbeitspakete S0 bis S12 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), je ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält (die Zuordnung der offenen Punkte von Teil 1 steht in ADR-1869 Abschnitt 4), und das Einschalten des Schalters `e93_agent_db_authority` durch eine Person
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
   - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Gebaut: Der Hub nimmt jedes Ereignis an, auch eines mit Ziffern im Namen (`projects_v2_item`) und eines, das der Code nicht kennt (`deliveries.EVENT_RE`), und speichert jede angenommene Meldung vollständig, unverändert und im Klartext: Kopfzeilen samt Signatur, Inhalt Byte für Byte, Größe und SHA-256 (`hub.github_delivery_raw`, nur Anfügen).
@@ -4900,6 +4990,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
     Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
+- Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – gefaltete GitHub-Budgetberichte ([ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md) Lücke G6)
+  - Gebauter Stand heute: Der Job `github_budgets.fold` löscht jede Zeile von `hub.github_budget_report` in der Transaktion, die sie in die Stunden, die Limitwechsel, die Aufschlüsselung und das Mangelsignal faltet (`agent_hub.github_budgets.store.FOLDED`); ein gescheiterter Durchlauf löscht nichts.
+    Nur diese Zeilen; der Writer darf auf dieser Tabelle löschen (Migration `20261221151506_github_capacity`), `agent_hub.storage.history.EXEMPT` führt sie in der Klasse `owner-exception`.
+    Die Tests `test_the_request_keeps_the_report_and_the_job_folds_it_once` und `test_a_failed_pass_neither_folds_nor_deletes_its_reports` (`tests/platform/hub/monitoring/test_github_capacity.py`) und das Recht des Writers in `tests/platform/hub/test_schema.py` halten sie fest.
+  - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat sie am 2026-12-22 ausdrücklich entschieden (Option 1, [E-66](#e-66), Ergänzung vom 2026-12-22); ändern kann sie nur ein neuer Entscheid des Auftraggebers
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
     Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen.
@@ -4933,12 +5028,20 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     der gehostete Orchestrator bleibt auf seinem Gerät – seit dem Entscheid des Owners vom 2026-12-22 ([ADR-940 §7](adr/940-monitor-mode.md), Nachtrag) auch bis zu 24 Stunden nach dem Ende seiner Hauptsitzung,
     damit die nächste Hauptsitzung derselben Aufgabe auf demselben Gerät sein Pairing ohne neue Freigabe übernimmt ("sealed under his credential key, the same way a VM switch already works");
     ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts);
-    ein `test.run` läuft auf dem Gerät seiner Session und ein CI-Check auf dem Gerät seines Controllers, kein anderes Gerät übernimmt sie, weil der Hub keine Kopie des Arbeitsverzeichnisses mehr speichert (seit c3d31e6, [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md), Nachtrag vom 2026-12-12)
+    ein CI-Check läuft auf dem Gerät seines Controllers, kein anderes Gerät übernimmt ihn, weil der Hub keine Kopie des Arbeitsverzeichnisses mehr speichert (seit c3d31e6, [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md), Nachtrag vom 2026-12-12); die VM eines `test.run` platziert der Hub selbst, ohne Kopie am Hub,
+    solange der Schalter `placed_test_runs` an ist ([ADR-1776](adr/1776-placed-test-runs.md); in `dev`, `stg` und `prd` noch aus)
   - Schließt: Weitergabe von Testläufen und CI-Checks an ein Gerät mit Platz: Entscheid des Auftraggebers zwischen einer Weitergabe durch den Hub ohne Speichern und dieser Bindung (offener Punkt 1A/1B des Nachtrags zu ADR-631), danach Paket noch nicht vergeben –
-    entschieden am 2026-12-19 durch [E-92](#e-92): die Bindung wird nicht hingenommen, die Weitergabe kommt ohne Kopie am Hub (Lücken V2 und V6 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)), Paket noch nicht vergeben;
+    entschieden am 2026-12-19 durch [E-92](#e-92): die Bindung wird nicht hingenommen, die Weitergabe kommt ohne Kopie am Hub (Lücken V2 und V6 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)); V2 für `test.run`: [ADR-1776](adr/1776-placed-test-runs.md);
+    für Arbeits-VM, Testlauf, Browser-VM, CI-Check und Kind-Session die Pakete ML-18, ML-19, ML-20 und ML-17 von [runner-host-inventory.md](runner-host-inventory.md), gleich nach ML-01 vor allen anderen (Schärfung von E-78 vom 2026-12-22),
+    mit dem Arbeitsverzeichnis nach [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-13 (Abschnitt „Placement of work on any device“, mit den Zahlen vom 2026-12-22);
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
-    Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach einem gescheiterten Fortsetzen, das der Runner selbst meldet, auf einem anderen Gerät: Paket noch nicht vergeben;
+    Arbeits-VM und Kind-Session nach gescheitertem Start auf einem anderen Gerät: ML-18 und ML-17; eine Session nach einem gescheiterten Fortsetzen, das der Runner selbst meldet, auf einem anderen Gerät: Paket noch nicht vergeben;
     Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
+- Regel / Stelle: [E-78](#e-78), [E-96](#e-96) Software auf dem macOS der Runner-Geräte
+  - Gebauter Stand heute (`develop` 5c5a013): Auf dem macOS jedes Runner-Geräts läuft der ganze Runner (LaunchDaemon `swiss.dfx.agent-runner`, 42 Aufgaben, seine eigene PostgreSQL), dazu der Wartungsdienst als root alle 15 Minuten, der Wächter des Paketfilters als root alle 2 Sekunden, auf einem Pool-Gerät der CI-Controller.
+    Dazu kommen bis zu 250 Slot-Konten mit ihrer Gruppe, zwei sudo-Regeln mit ihren Wrappern, das APFS-Volume `AgentWorkVM` mit seinem Eintrag in `/etc/fstab`, die Anmeldeprogramme und der Profiler.
+    Code auf dem Host fragt Benutzer und Gruppen ab (`id -u`, `pwd`, `grp`, `dscl`) und startet Prozesse als andere Konten (`sudo -n -u`); die vollständige Liste mit Stelle und Ziel steht in [runner-host-inventory.md](runner-host-inventory.md).
+  - Schließt: die Arbeitspakete ML-01 bis ML-22 von [runner-host-inventory.md](runner-host-inventory.md) ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)); ML-01 ist der Pull Request #2019, ML-02 der Pull Request #2031; ML-07 wartet auf den Entscheid O-2020-2, ML-13 auf O-2020-3, und was vom Grundbetrieb bleibt, entscheidet O-2020-1
 - Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis
   - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16); die einzige Grössenangabe einer Anforderung sind die Kerne, ohne sie 1 Kern ([E-84](#e-84) Punkt 2).
     Die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys nennt ihre Kerne (`cpus`, Pull Request #1173: `platform` 8, `legacy` 8, `static` 4, `web` 8; Grössen, die jede Klasse anbietet, sodass jeder Check auf jeder Geräteklasse läuft, E-78).

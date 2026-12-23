@@ -3,7 +3,8 @@ earlier rows of `hub.task_supervision`.
 
 `case(facts, now)` names what the facts say:
 
-- `RESOLVED`: nothing is to supervise - the task is closed, the working mode `coordinator` runs its pull requests, a
+- `RESOLVED`: nothing is to supervise - the task is closed, the working mode `coordinator` runs its pull requests (all
+  but those it handed back, `Pull.handed`, for which the task counts as a normal one), a
   person stopped the newest main session or interrupted its last turn, there is no input of a person, or no pull
   request the task changed after that input lacks a clean review at its current head - a head the guard of ADR-1517
   already ordered a notice or a start for (`Pull.guarded`) is the guard's and counts as none (the owner's decision of
@@ -91,6 +92,9 @@ class Pull:
     conflicted: bool = False
     """GitHub reported a conflict for exactly this head, and the hub has not had its answer since the base moved
     (`mergeable_current` false, `facts`): the head is never taken for a case, and it holds the decision (`case`)."""
+    handed: bool = False
+    """The task's working mode `coordinator` handed this pull request back to it (ADR-1417 addendum "The hand-back",
+    `agent_hub.coordinator.store.handed_back`): the task counts as a normal one for it (`case`)."""
 
     @property
     def unfinished(self) -> bool:
@@ -168,9 +172,13 @@ def key_of(pulls: Sequence[Pull]) -> str:
 
 def case(facts: Facts, now: datetime) -> Case | str:
     """What the facts say (module docstring): `RESOLVED`, `WAIT` or a `Case`."""
-    if not facts.task_open or facts.coordinator or facts.stopped or facts.interrupted or facts.person_at is None:
+    if not facts.task_open or facts.stopped or facts.interrupted or facts.person_at is None:
         return RESOLVED
-    pending = tuple(pull for pull in facts.pulls if pull.unfinished and not pull.guarded)
+    # the working mode `coordinator` runs every pull request of the task but those it handed back (`Pull.handed`)
+    pulls = tuple(pull for pull in facts.pulls if pull.handed) if facts.coordinator else facts.pulls
+    if facts.coordinator and not pulls:
+        return RESOLVED
+    pending = tuple(pull for pull in pulls if pull.unfinished and not pull.guarded)
     unfinished = tuple(pull for pull in pending if not pull.conflicted)
     ended = facts.turn_ended_at
     # an unread pull request and a stored conflict GitHub has not answered again since the base moved hold the decision

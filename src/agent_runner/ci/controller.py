@@ -144,7 +144,22 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   commits were each reviewed in their own pull request.
 - **queued**: started only while a CI VM of its cores (`cpus`) would start now (`capacity`, the device's admission):
   the controller takes a check only for capacity there is (spec 16 section 6.6); otherwise it waits
-  (`agent_ci_checks_deferred_total`). A check is never handed to another device (ADR-631, addendum of 2026-12-12).
+  (`agent_ci_checks_deferred_total`). Since ML-20 (spec 16 section 18.1a, `agent_runner.ci.placed`,
+  `agent_hub.ciplace`) a check whose device has no room may run on another device of the workgroup with room: while the
+  hub's switch `ci_check_anywhere` is on, `capacity` answers `elsewhere`, the controller names the head's download
+  link and the area hands the check to the hub, which places it; the target's CI VM downloads the head from GitHub
+  itself, so no copy of code passes the hub (ADR-631, addendum of 2026-12-12).
+  A check that may start but does not is never a silent "queued": its status - and the aggregate's - names why and
+  since when (`_wait`, `WAITS`, `agent_ci_checks_waiting_by_reason{reason}`): `no room for a 4-core CI VM on this
+  device (memory) since 11:50 UTC` (`capacity` names what keeps the VM, `area.ROOM_REASONS`: `cpu`, `memory`, `disk`,
+  `macos`, `turn`, `slot`, `image`; an older runner names nothing), `runner did not answer capacity in time`, `runner
+  not reachable` or `runner refused capacity (<code>)`, and after a `check` call without an answer `runner did not
+  answer check in time` or `runner not reachable`, `waiting for GitHub (quota)` (the head's archive could not be
+  fetched: GitHub's kind of failure), `owner of the pull request not known yet`, or `an earlier pull request waits for
+  room first` (the strict order below; behind an earlier head whose `capacity` the runner did not answer, the runner's
+  reason under `runner`). Another reason replaces the shown one only after `poll_seconds`, and an
+  unchanged text is not posted again, so a waiting check costs GitHub one status per change. The check starts on the
+  first tick on which `capacity` answers `fits`.
   Started (`check`, with a key of repository, pull request, head, digest of the definition and name, so a restarted
   controller joins a check that still runs, and with the head it checks -
   repository, pull request number, head SHA and base branch - which the runner gives the check's command as the
@@ -244,14 +259,25 @@ aggregate `agent/ci`, in each setting of `statuses` - links to that page (`targe
 takes no reports (`unknown_op`), to the task, since the page would stay empty. The status of an invalid definition
 (step 3, no checks) links to the task.
 
+**The runner's link** (`_call`): every call of the runner is answered within `RUNNER_ANSWER_S` (5 s), `capacity`,
+`check` and `pull` within `RUNNER_SLOW_ANSWER_S` (30 s, `SLOW_OPS`); a call without an answer by then counts as a
+runner that does not answer (`LinkTimeout`, log `ci.link_timeout op=<op>`, `agent_ci_link_failures_total{op}`) and is
+made again on a later tick or poll as when the runner is away, so one runner operation that hangs never stalls the loop
+and the other heads. An audit row the runner does not take (away or no answer in time) is sent again on every tick
+until it takes it (`unsent`, `_send_audits`; `ci.audit ... again=1`): a head whose `accepted` row failed gets it later,
+not never; a row the runner refuses is refused for good.
+
 Metrics: `<textfile dir>/agent_ci.prom` every tick (`Metrics.render`), labels are closed codes only - no repository,
 branch or person names: `agent_ci_heads_accepted_total`, `agent_ci_heads_refused_total{reason}`,
 `agent_ci_definitions_invalid_total`, `agent_ci_checks_deferred_total`, `agent_ci_checks_held_total`,
 `agent_ci_checks_ended_total{state}`, `agent_ci_release_pulls_total{outcome}` (`opened`, `branch_missing`),
-`agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_checks_running`,
+`agent_ci_check_failures_total{stage}`, `agent_ci_github_errors_total{call}`, `agent_ci_link_failures_total{op}`,
+`agent_ci_checks_waiting_by_reason{reason}` (`WAITS`), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (only checks
 whose Review 1 comment was found, ADR-817), `agent_ci_poll_age_seconds`,
-`agent_ci_pickup_seconds_{sum,count}` (queued -> started) and `agent_ci_check_seconds_{sum,count}`; and
+`agent_ci_pickup_seconds_{sum,count}` (queued -> started), `agent_ci_check_seconds_{sum,count}`,
+`agent_ci_github_requests_total{type,endpoint,outcome}` (every GitHub request of the controller by the runner's
+endpoint rule and outcome, `quota.Meter`, ADR-2032 S0); and
 `agent_ci_build_info{commit}` (always 1), the commit the controller runs (`running_commit`: the
 commit `install --source <commit>` built its program environment from; `unknown` when pip did not build the program
 environment from a git commit: a checkout, an editable install, or a `--program` whose environment was built another
@@ -287,6 +313,7 @@ from typing import Any, Protocol
 
 from cryptography.hazmat.primitives import hashes, hmac
 
+from agent_runner import rlimits
 from agent_runner.ci import aggregate, light
 from agent_runner.ci.area import (
     ATTEMPTS_MAX,
@@ -294,6 +321,7 @@ from agent_runner.ci.area import (
     CANCEL_REASONS,
     CHECK_ID,
     NOT_READY,
+    ROOM_REASONS,
     SCHEDULE_REASON,
     SHA,
     TIME,
@@ -312,15 +340,35 @@ from agent_runner.ci.definition import (
     version_of,
 )
 from agent_runner.ci.github import VENDOR_NAMES, Commands, GitHubUnavailable, Order, Pull
-from agent_runner.ci.link import LinkDown, LinkRefused
+from agent_runner.ci.link import LinkDown, LinkRefused, LinkTimeout
 from agent_runner.ci.migrations import MigrationGate
 from agent_runner.ci.repos import CiConfig, Repository
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
+from agent_runner.github import quota
 from agent_runner.install.release import COMMIT_RE
 from agent_runner.metrics.textfile import Metric, render
 
 TICK_S = 10.0
+RUNNER_ANSWER_S = 5.0
+"""How long the controller waits for the runner's answer to one call over the link (`Controller._call`): the
+look-ups (`review`, `result`, `retry`), the writes into the runner's own records (`audit`, `report`, `cancel`, `app`)
+have nothing to wait for. A call without an answer by then counts as the runner not answering (`LinkTimeout`) and is
+made again on a later tick, so one runner operation that hangs never holds the loop (and the other heads) longer."""
+RUNNER_SLOW_ANSWER_S = 30.0
+"""The same for the calls that do real work before they answer (`SLOW_OPS`): `capacity` looks at the device's one
+admission under its transaction (a CPU sample takes up to `admission.TOP_TIMEOUT_S`), `check` books the check under its
+key before it answers, `pull` asks the hub for the links of other devices' sessions."""
+SLOW_OPS = frozenset({"capacity", "check", "pull"})
+WAIT_BEHIND, WAIT_ROOM, WAIT_RUNNER, WAIT_GITHUB, WAIT_OWNER = "behind", "room", "runner", "github", "owner"
+WAITS = (WAIT_BEHIND, WAIT_ROOM, WAIT_RUNNER, WAIT_GITHUB, WAIT_OWNER)
+"""Why a queued check that may start (its Review 1 comment is there, no label is missing) did not start on a tick
+(`Run.waiting`, module docstring "queued"): a check of an earlier pull request waits for room first, the device has no
+room for its VM, the runner does not answer or refuses the look, the head's archive is not there (GitHub), the head has
+no owner. Its status names it, and `agent_ci_checks_waiting_by_reason` counts it."""
+AUDIT_UNSENT_MAX = 1000
+"""At most this many audit rows the runner has not taken wait to be sent again (`Controller.unsent`); a new one drops
+the oldest (`ci.audit_dropped`)."""
 ARCHIVE_KEEP_S = 6 * 3600.0
 ENDING_KEEP_S = 900.0
 """How long the last reports of a head that ended are asked again (the runner keeps a check's log for up to 300 s)."""
@@ -393,6 +441,47 @@ def priority_of(pull: Pull, release: bool) -> int:
     if UNBLOCKS_LABEL in pull.labels or UNBLOCKS_TITLE.match(pull.title):
         return PRIORITY_UNBLOCKS
     return PRIORITY_OTHER
+
+
+STAMP_LEN = len(stamped("0" * 12, ""))
+"""The characters `definition.stamped` puts in front of a status description."""
+
+
+def fitted(text: str) -> str:
+    """`text` cut so that it fits GitHub's description of a status behind the digest of `definition.stamped` (an
+    ellipsis marks the cut)."""
+    room = aggregate.DESCRIPTION_MAX - STAMP_LEN
+    return text if len(text) <= room else text[: room - 1] + "…"
+
+
+def clock_of(wall: float) -> str:
+    """`HH:MM UTC` of a wall-clock time: the "since" of a waiting check's status."""
+    return datetime.fromtimestamp(wall, UTC).strftime("%H:%M UTC")
+
+
+def room_text(cpus: int, reason: str | None) -> str:
+    """Why a check waits for room on the device (`WAIT_ROOM`), with what `capacity` named against its VM
+    (`area.ROOM_REASONS`; an older runner names nothing)."""
+    named = f" ({reason})" if reason in ROOM_REASONS else ""
+    return f"no room for a {cpus}-core CI VM on this device{named}"
+
+
+def runner_text(op: str, error: Exception) -> str:
+    """Why a check waits for the runner (`WAIT_RUNNER`): it did not answer `op` in time (`LinkTimeout`), is not there
+    (`LinkDown`), or refused `op` with a code (`LinkRefused`)."""
+    if isinstance(error, LinkRefused):
+        return f"runner refused {op} ({error.code})"
+    if isinstance(error, LinkTimeout):
+        return f"runner did not answer {op} in time"
+    return "runner not reachable"
+
+
+def github_text(kind: str | None) -> str:
+    """Why a check waits for the head's archive from GitHub (`WAIT_GITHUB`): GitHub's quota (`rate_limited`), another
+    failure of the last fetch by its kind, or no fetch yet."""
+    if kind == "rate_limited":
+        return "waiting for GitHub (quota)"
+    return f"waiting for GitHub ({kind or 'archive'})"
 
 
 class Link(Protocol):
@@ -532,6 +621,14 @@ class Run:
     """A heavy check that ended under an earlier start of the controller, restored as ended because the release rule
     `RELEASE_HEAVY` queued it again (`_new_run`, ADR-1929): a person's new command runs it again whatever its end, as
     after every restart (the escape hatch of #889, `_grow_runs`)."""
+    waiting: tuple[str, str] | None = None
+    """Why the queued check did not start on the last tick although it may (`WAITS`) and the text its status shows
+    after "queued: " (`Controller._wait`); None while it is held, paused, backs off or runs."""
+    wait_since: float | None = None
+    """Since when (wall clock) the check may start but waits; the status names it (`since HH:MM UTC`)."""
+    wait_at: float | None = None
+    """When (the controller's clock) the shown text of `waiting` last changed: another reason replaces it only a
+    `poll_seconds` later, so a reason that changes on every tick posts no status on every tick (GitHub's budget)."""
 
     @property
     def suffix(self) -> str:
@@ -596,6 +693,9 @@ class Head:
     running one (`Controller._pause`); leaving draft queues them on the next poll."""
     release_logged: bool = False
     """`ci.release_heavy` was logged for the head in this start (`Controller._log_release`)."""
+    archive_error: str | None = None
+    """The kind of GitHub's failure (`GitHubUnavailable.kind`) of the last fetch of the head's archive that failed,
+    None once one succeeded: a queued check without the archive names it (`WAIT_GITHUB`)."""
 
     @property
     def order(self) -> tuple[int, float]:
@@ -637,12 +737,23 @@ class Head:
         """The aggregate status of the head's checks (`aggregate.aggregate`). It stands for every light check of the
         definition: while one has no run (`unstarted`), checks that all passed leave it `pending`, so `agent/ci`
         `success` never covers a light check that did not run - the merge gate takes that `success` for every required
-        check (`merge.AGGREGATE`; post-merge Review 2 of #889)."""
+        check (`merge.AGGREGATE`; post-merge Review 2 of #889). A pending aggregate whose queued check waits although
+        it may start names why, as that check's own status does (`Run.waiting`, the first such check in the order of
+        the definition): "0 of 2 running, 2 queued: no room for a 4-core CI VM on this device (memory) since 11:50
+        UTC"."""
         held = any(self.held(run) for run in self.runs)
         state, description = aggregate.aggregate([(run.check.name, run.shown_state) for run in self.runs], held=held)
         unstarted = self.unstarted()
         if state == "success" and unstarted:
             return "pending", aggregate.shorten(f"{description}; {len(unstarted)} light not started: {PAUSED}")
+        # a held head has no waiting check: `Controller._wait` runs only for a check of a reviewed head, and `reviewed`
+        # never goes back to False (`Controller._advance_runs`), so the held aggregate never gets a reason. Only a
+        # queued check has a `waiting`: `_wait` sets it on a queued check alone, and every start and end clears it
+        # (`_start`, `_take_end`); the cancels of `_end_head` end every check of the head, so its aggregate is not
+        # pending.
+        why = next((run.waiting[1] for run in self.runs if run.waiting is not None), None)
+        if state == "pending" and why is not None:
+            return state, fitted(f"{description}: {why}")
         return state, description
 
 
@@ -898,6 +1009,8 @@ class Metrics:
     releases: Counter[str] = field(default_factory=Counter)
     failures: Counter[str] = field(default_factory=Counter)
     github: Counter[str] = field(default_factory=Counter)
+    link: Counter[str] = field(default_factory=Counter)
+    """Calls of the runner's link without an answer (`LinkDown`: not there; `LinkTimeout`: not in time), by op."""
     pickup: list[float] = field(default_factory=lambda: [0.0, 0.0])
     duration: list[float] = field(default_factory=lambda: [0.0, 0.0])
     commit: str = UNKNOWN_COMMIT
@@ -906,6 +1019,10 @@ class Metrics:
     started_at: float | None = None
     """When the controller started (its clock): before its first complete poll the poll age counts from here, so a
     controller that never completes one shows a growing age, not 0 (ADR-817, `ci-controller-polls-failing`)."""
+    requests: quota.Meter = field(default_factory=quota.Meter)
+    """The meter of the controller's GitHub clients (`ci.github.AppGitHub.meter`, `main` hands it over; ADR-2032 S0):
+    its requests by type of work, endpoint and outcome, `agent_ci_github_requests_total`, kept for the controller's
+    life whatever client made them."""
 
     @staticmethod
     def observe(pair: list[float], seconds: float) -> None:
@@ -955,6 +1072,14 @@ class Metrics:
         age = 0.0 if since is None else now - since
         build_info = Metric("agent_ci_build_info", "gauge", "The commit the controller runs (unknown: not recorded).")
         build_info.add((("commit", self.commit),), 1)
+        by_reason = Metric(
+            "agent_ci_checks_waiting_by_reason",
+            "gauge",
+            "Queued checks that may start but did not on the last tick, by why (closed codes).",
+        )
+        why = Counter(run.waiting[0] for run in waiting if run.waiting is not None)
+        for reason in WAITS:
+            by_reason.add((("reason", reason),), why[reason])
         metrics = [
             build_info,
             counter("agent_ci_heads_accepted_total", "Pull request heads whose checks run.", None, self.accepted),
@@ -973,6 +1098,13 @@ class Metrics:
             ),
             counter("agent_ci_check_failures_total", "Checks not started, by stage.", "stage", self.failures),
             counter("agent_ci_github_errors_total", "Calls at GitHub that failed, by call.", "call", self.github),
+            counter(
+                "agent_ci_link_failures_total",
+                "Calls of the runner without an answer (not there or not in time), by operation.",
+                "op",
+                self.link,
+            ),
+            by_reason,
             gauge("agent_ci_checks_running", "Checks running in a CI VM.", sum(run.state == "running" for run in runs)),
             gauge("agent_ci_checks_waiting", "Checks queued for capacity.", len(waiting)),
             gauge("agent_ci_oldest_waiting_seconds", "Age of the oldest queued check.", round(oldest, 3)),
@@ -990,6 +1122,14 @@ class Metrics:
             metrics.append(counter(f"{name}_sum", text, None, 0))
             metrics[-1].samples = [((), round(pair[0], 3))]
             metrics.append(counter(f"{name}_count", text, None, int(pair[1])))
+        requests = Metric(
+            "agent_ci_github_requests_total",
+            "counter",
+            "GitHub requests of the controller by type of work, endpoint and outcome (ADR-2032 S0).",
+        )
+        for (kind, endpoint, outcome), value in sorted(self.requests.calls.items()):
+            requests.add((("type", kind), ("endpoint", endpoint), ("outcome", outcome)), value)
+        metrics.append(requests)
         return render(metrics)
 
 
@@ -1058,6 +1198,16 @@ class RunnerPulls:
         ids = [value.get(key) for key in ("org_id", "wg_id", "task_id", "session_id")]
         texts = [ident for ident in ids if isinstance(ident, str)]
         return Owner(*texts) if len(texts) == len(ids) else None
+
+
+@dataclass
+class BoundedLink:
+    """The runner's link as the controller calls it (`Controller._call`): every call within its time."""
+
+    control: Controller
+
+    async def call(self, op: str, **body: Any) -> dict[str, Any]:
+        return await self.control._call(op, **body)
 
 
 @dataclass
@@ -1145,6 +1295,14 @@ class Controller:
     schedule_known: bool = False
     """The runner answered `retry` on this tick with a schedule or a definite none; False while it answers `not_ready`
     (no device state since its start) or is away: the retry decision of an `error` end then waits (`Run.awaiting`)."""
+    answer_s: float = RUNNER_ANSWER_S
+    """How long one call of the runner may take (`_call`, `RUNNER_ANSWER_S`)."""
+    slow_answer_s: float = RUNNER_SLOW_ANSWER_S
+    """How long one call of `SLOW_OPS` may take (`_call`, `RUNNER_SLOW_ANSWER_S`)."""
+    unsent: list[tuple[str, str, str, str, dict[str, Any]]] = field(default_factory=list)
+    """Audit rows the runner did not take (`_audit_row`): `(task, target, place, result, detail)`, sent again on every
+    tick until it takes them (`_send_audits`), at most `AUDIT_UNSENT_MAX`; in memory only (a restart starts with new
+    audit targets, `audit_key`)."""
 
     def __post_init__(self) -> None:
         if self.metrics.started_at is None:
@@ -1152,7 +1310,24 @@ class Controller:
 
     @property
     def pulls(self) -> Pulls:
-        return RunnerPulls(self.link, self.config)
+        """The pull requests sessions of the platform created, asked through the runner within `slow_answer_s`."""
+        return RunnerPulls(BoundedLink(self), self.config)
+
+    async def _call(self, op: str, **body: Any) -> dict[str, Any]:
+        """One call of the runner over the link, answered within `answer_s` (`slow_answer_s` for `SLOW_OPS`), else
+        `LinkTimeout`: the controller works on and asks again on a later tick, so one runner operation that hangs never
+        stalls the loop. A call the runner does not answer (`LinkDown`, also `LinkTimeout`) is counted by its op
+        (`agent_ci_link_failures_total`)."""
+        wait = self.slow_answer_s if op in SLOW_OPS else self.answer_s
+        try:
+            return await asyncio.wait_for(self.link.call(op, **body), wait)
+        except TimeoutError:
+            self.metrics.link[op] += 1
+            self.log(f"ci.link_timeout op={op} wait_s={wait:g}")
+            raise LinkTimeout(op) from None
+        except LinkDown:
+            self.metrics.link[op] += 1
+            raise
 
     # -- audit -----------------------------------------------------------------------------------------------------
 
@@ -1193,15 +1368,42 @@ class Controller:
 
     async def _audit_row(self, task_id: str, target: str, place: str, result: str, detail: Mapping[str, Any]) -> bool:
         """One audit row `ci.job` through the runner; `place` names it in the controller's own log line (a pull
-        request's number)."""
+        request's number). A row the runner does not take because it is away or does not answer in time (`LinkDown`)
+        is kept in `unsent` and sent again on every tick until it takes it (`_send_audits`), so no `accepted` or
+        `ended` row is lost while the runner is away; each call that timed out may have been taken, so the hub may
+        get such a row once per call that timed out. A row the runner refuses (`LinkRefused`) is refused for good
+        and only logged, as before."""
         stage = detail["stage"]
         try:
-            await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=dict(detail))
+            await self._call("audit", task_id=task_id, target_id=target, result=result, detail=dict(detail))
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.audit_failed {place} target={target} stage={stage} error={type(error).__name__}")
+            if isinstance(error, LinkRefused):
+                return False
+            self.unsent.append((task_id, target, place, result, dict(detail)))
+            if len(self.unsent) > AUDIT_UNSENT_MAX:
+                dropped = self.unsent.pop(0)
+                self.log(f"ci.audit_dropped {dropped[2]} target={dropped[1]} stage={dropped[4]['stage']}")
             return False
         self.log(f"ci.audit {place} target={target} stage={stage}")
         return True
+
+    async def _send_audits(self) -> None:
+        """Send the audit rows the runner did not take again (`unsent`), oldest first, until one finds the runner away
+        or without an answer: the rest waits for the next tick. A row the runner refuses now is refused for good (logged
+        and dropped)."""
+        while self.unsent:
+            task_id, target, place, result, detail = self.unsent[0]
+            try:
+                await self._call("audit", task_id=task_id, target_id=target, result=result, detail=detail)
+            except LinkDown:
+                return
+            except LinkRefused as refused:
+                self.unsent.pop(0)
+                self.log(f"ci.audit_failed {place} target={target} stage={detail['stage']} error={refused.code}")
+                continue
+            self.unsent.pop(0)
+            self.log(f"ci.audit {place} target={target} stage={detail['stage']} again=1")
 
     # -- polling ---------------------------------------------------------------------------------------------------
 
@@ -1868,7 +2070,7 @@ class Controller:
         no longer knows the check (`not_found`: nothing of it runs) or refuses it for good (logged)."""
         for check_id in list(self.cancels) if only is None else [only]:
             try:
-                await self.link.call("cancel", check_id=check_id, reason=self.cancels[check_id])
+                await self._call("cancel", check_id=check_id, reason=self.cancels[check_id])
             except LinkDown:
                 continue  # the runner is away: its check may still hold its VM, so the cancel is sent again
             except LinkRefused as refused:
@@ -2338,8 +2540,9 @@ class Controller:
             except GitHubUnavailable as error:
                 self.metrics.github["archive"] += 1
                 self.log(f"ci.github_failed call=archive error={error.kind}")
+                head.archive_error = error.kind  # a queued check of a followed head names it (`_start`)
                 return False
-            head.archive = target
+            head.archive, head.archive_error = target, None
         if not wanted:
             head.orders.clear()  # names the definition does not know, or checks that already ran: nothing to start
             return True
@@ -2376,7 +2579,8 @@ class Controller:
 
     async def _accepted(self, head: Head, checks: int) -> bool:
         """Audit the head `accepted` with its first runs in this start - added by `_grow_runs`, or taken over from the
-        ledger (`_adopt`) - and count it; False when it was accepted already or has no owner."""
+        ledger (`_adopt`) - and count it; False when it was accepted already or has no owner. A row the runner does not
+        take now is sent again on later ticks until it does (`_audit_row`, `_send_audits`)."""
         attribution = head.attribution
         if head.started or attribution is None:
             return False
@@ -2408,18 +2612,20 @@ class Controller:
                 self.log(f"ci.github_failed call=app error={error.kind}")
                 return
         try:
-            await self.link.call("app", slug=self.slug)
+            await self._call("app", slug=self.slug)
         except (LinkDown, LinkRefused):
             return  # the runner is away or refuses: the gate refuses until a later tick names the app
 
     async def advance(self) -> None:
         """Name the app (`announce`), post the leftovers of superseded heads again (`_flush`), report again what heads
         that ended still owe (`ending`), start queued checks while there is capacity and their head has its Review 1
-        comment, read the running ones, post the statuses. First, though, the cancels the runner has not taken yet are
-        sent again (`_send_cancels`), and last the ledger is written when it changed (`_save_ledger`)."""
+        comment, read the running ones, post the statuses. First, though, the cancels and the audit rows the runner has
+        not taken yet are sent again (`_send_cancels`, `_send_audits`), and last the ledger is written when it changed
+        (`_save_ledger`)."""
         self.advanced_at = self.clock()
         self._load_ledger()
         await self._send_cancels()
+        await self._send_audits()
         try:
             await self._advance()
         finally:
@@ -2431,7 +2637,7 @@ class Controller:
         `unknown_op`) - then no check is repeated; `(False, None)` while the runner has no device state yet
         (`not_ready`, after its start) or is away - then the retry decision of an `error` end waits (`Run.awaiting`)."""
         try:
-            answer = await self.link.call("retry")
+            answer = await self._call("retry")
         except LinkDown:
             return False, None
         except LinkRefused as refused:
@@ -2452,44 +2658,81 @@ class Controller:
             else:
                 self.log(f"ci.report_dropped number={head.number}")
         self.ending = ending
-        fits: dict[int, bool] = {}
+        fits: dict[int, tuple[str, str] | None] = {}
         # by rank, then by the time of the Review 1 comment (`Head.order`); `sorted` keeps the order of acceptance. Once
-        # a check of a head found no room, no later head starts a check in this tick: a smaller check of a lower rank
-        # never takes the room a larger one ahead of it waits for (ADR-817); the head's own other checks may start.
-        waiting = False
+        # a check of a head found no room, or no answer of the runner's `capacity`, no later head starts a check in this
+        # tick: a smaller check of a lower rank never takes the room a larger one ahead of it waits for (ADR-817); the
+        # head's own other checks may start. `ahead` is that first check's wait, which the later heads' checks name.
+        ahead: tuple[str, str] | None = None
         for head in sorted(self.heads.values(), key=lambda found: found.order):
             if any(head.held(run) for run in head.runs):
                 await self._review(head)
-            waiting = await self._advance_runs(head, fits, waiting) or waiting
+            found = await self._advance_runs(head, fits, ahead)
+            ahead = ahead or found
             await self._post(head)
             if head.done:
                 self._drop_archive(head)
 
-    async def _advance_runs(self, head: Head, fits: dict[int, bool], waiting: bool) -> bool:
-        """Hold, start or follow each check of the head (`advance`); `waiting`: a check of an earlier head found no
-        room, so none of this head starts. Whether a check of this head found no room."""
-        deferred = False
+    async def _advance_runs(
+        self, head: Head, fits: dict[int, tuple[str, str] | None], ahead: tuple[str, str] | None
+    ) -> tuple[str, str] | None:
+        """Hold, start or follow each check of the head (`advance`); `ahead`: the wait `(WAITS code, text)` of a check
+        of an earlier head that found no room or no answer of the runner, so none of this head starts. The wait of the
+        first check of this head that found either, else None. A queued check that may start but does not names why in
+        its status (`_wait`): behind an earlier head's wait for the runner the same runner reason (`WAIT_RUNNER`) - the
+        runner is away for every head alike -, behind its wait for room `WAIT_BEHIND`."""
+        deferred: tuple[str, str] | None = None
         for run in head.runs:
             if run.awaiting is not None:
                 self._judge(head, run, run.awaiting)
                 continue
             if head.held(run):
+                # a held check never waited: `_wait` runs only for a check that may start, and a head's `reviewed`
+                # never goes back to False (a new head, definition or start is a new `Head`)
                 run.want = ("pending", HELD)
                 self.metrics.held += 1
             elif head.paused(run):
+                self._unwait(run)
                 run.want = ("pending", PAUSED)
             elif run.state == "queued":
                 if run.want in (("pending", HELD), ("pending", PAUSED)):
                     run.want = ("pending", "queued")  # Review 1 or the label is there: it waits for capacity only
                 if run.not_before is not None and self.clock() < run.not_before:
                     continue  # the hub's schedule queued it again: it waits out its backoff, holding no room
-                if waiting:
+                if ahead is not None:
                     self.metrics.deferred += 1
-                elif not await self._start(head, run, fits):
-                    deferred = True
+                    if ahead[0] == WAIT_RUNNER:
+                        self._wait(run, *ahead)
+                    else:
+                        self._wait(run, WAIT_BEHIND, "an earlier pull request waits for room first")
+                else:
+                    kept = await self._start(head, run, fits)
+                    deferred = deferred or kept
             elif run.state == "running":
                 await self._follow(head, run)
         return deferred
+
+    def _wait(self, run: Run, code: str, why: str) -> None:
+        """The queued check may start but did not on this tick (`WAITS`): its status says why and since when, e.g.
+        `queued: no room for a 4-core CI VM on this device (memory) since 11:50 UTC`. Another reason replaces the shown
+        one only after `poll_seconds` (`Run.wait_at`), and an unchanged text posts nothing again (`_post`), so a waiting
+        check costs GitHub one status per change, not one per tick."""
+        now = self.clock()
+        if run.wait_since is None:
+            run.wait_since = self.wall()
+        text = fitted(f"{why} since {clock_of(run.wait_since)}")
+        if run.waiting == (code, text):
+            return
+        if run.waiting is not None and run.wait_at is not None and now - run.wait_at < self.config.poll_seconds:
+            return
+        run.waiting, run.wait_at = (code, text), now
+        run.want = ("pending", fitted(f"queued: {text}"))
+
+    @staticmethod
+    def _unwait(run: Run) -> None:
+        """The check no longer waits for room, the runner or GitHub (it started, ended or is paused): a later wait
+        counts its "since" anew and posts its reason again."""
+        run.waiting = run.wait_since = run.wait_at = None
 
     async def _review(self, head: Head) -> None:
         """Mark the head reviewed, and when, once its Review 1 comment exists (`_reviewed`)."""
@@ -2502,7 +2745,7 @@ class Controller:
         (`review`) every tick, else GitHub at most once per `poll_seconds` (`first_review`, a Review 1 comment posted
         on another device; spec 16 section 18.6). A runner or GitHub that does not answer holds the checks."""
         try:
-            answer = await self.link.call("review", repo=head.repository.repo, sha=head.sha)
+            answer = await self._call("review", repo=head.repository.repo, sha=head.sha)
         except (LinkDown, LinkRefused) as error:
             self.log(f"ci.review_unknown number={head.number} error={type(error).__name__}")
             answer = {}
@@ -2523,27 +2766,71 @@ class Controller:
             self.log(f"ci.review_found number={head.number} source=github")
         return found
 
-    async def _start(self, head: Head, run: Run, fits: dict[int, bool]) -> bool:
-        """Start the check when a VM of its cores fits; False when it waits for room (`advance` then starts no check of
-        a later head in this tick)."""
+    async def _room(self, cpus: int, size: Mapping[str, Any]) -> tuple[str, str] | None:
+        """Whether a CI VM of `cpus` cores would start now (`capacity`): None when it would, else why not as
+        `(WAITS code, text)` - no room and what the runner named against it (`area.ROOM_REASONS`; an older runner
+        names nothing), or the runner that did not answer in time, is away or refused the look."""
+        try:
+            answer = await self._call("capacity", **size)
+        except (LinkDown, LinkRefused) as error:
+            return WAIT_RUNNER, runner_text("capacity", error)
+        if answer.get("fits") is True:
+            return None
+        reason = answer.get("reason")
+        return WAIT_ROOM, room_text(cpus, reason if isinstance(reason, str) else None)
+
+    async def _elsewhere(self, head: Head, size: Mapping[str, Any]) -> str | None:
+        """ML-20: the head's download link when this device has no room for the check but another device of the pull
+        request's workgroup has (the runner's `capacity` with the owner answers `elsewhere`); None otherwise - also for
+        a head without its owner or archive, a GitHub client without the link and a link GitHub did not give, so the
+        check waits for room here as before."""
+        fetcher = getattr(self.github, "archive_url", None)
+        if fetcher is None or head.attribution is None or head.archive is None:
+            return None
+        try:
+            answer = await self._call("capacity", **size, owner=head.attribution.owner.body())
+        except (LinkDown, LinkRefused):
+            return None
+        if answer.get("elsewhere") is not True:
+            return None
+        try:
+            url = await fetcher(head.repository, head.sha)
+        except GitHubUnavailable as error:
+            self.metrics.github["archive"] += 1
+            self.log(f"ci.github_failed call=archive_url error={error.kind}")
+            return None
+        return url if isinstance(url, str) else None
+
+    async def _start(self, head: Head, run: Run, fits: dict[int, tuple[str, str] | None]) -> tuple[str, str] | None:
+        """Start the check when a VM of its cores fits; its wait `(WAITS code, text)` when it waits for room or for the
+        runner's answer to `capacity` (`advance` then starts no check of a later head in this tick, and their status
+        names it, `_advance_runs`), else None. A check that does not start names why (`_wait`)."""
         cpus = run.check.cpus
         # a former size name goes to the runner as it is: it reads it by its device's class (ADR-1085 D10)
         size: dict[str, Any] = {"cpus": cpus} if run.check.size is None else {"size": run.check.size}
         if cpus not in fits:
-            try:
-                fits[cpus] = (await self.link.call("capacity", **size)).get("fits") is True
-            except (LinkDown, LinkRefused):
-                fits[cpus] = False
-        if not fits[cpus]:
+            fits[cpus] = await self._room(cpus, size)
+        kept = fits[cpus]
+        url = None
+        if kept is not None and kept[0] == WAIT_ROOM:
+            url = await self._elsewhere(head, size)
+            kept = None if url is not None else kept
+        if kept is not None:
             self.metrics.deferred += 1
-            return False
+            self._wait(run, *kept)
+            return kept
         if head.archive is None or head.attribution is None:
             self.metrics.deferred += 1
-            return True  # nothing this head could start: it holds no room the heads after it need
-        fits.pop(cpus)  # this check takes the room: the next one asks again
+            if head.attribution is None:
+                self._wait(run, WAIT_OWNER, "owner of the pull request not known yet")
+            else:
+                self._wait(run, WAIT_GITHUB, github_text(head.archive_error))
+            return None  # nothing this head could start: it holds no room the heads after it need
+        if url is None:
+            fits.pop(cpus)  # this check takes the room: the next one asks again
         check = run.check
         try:
-            answer = await self.link.call(
+            answer = await self._call(
                 "check",
                 owner=head.attribution.owner.body(),
                 archive=head.archive.name,
@@ -2556,14 +2843,20 @@ class Controller:
                     **size,
                     "timeout_seconds": check.timeout_seconds,
                 },
+                # ML-20: no room here, another device has: the head's download link goes with the check
+                **({} if url is None else {"fetch": {"url": url}}),
             )
-        except LinkDown:
-            return True  # the runner is away: try again on the next tick (it answers no later head either)
+        except LinkDown as error:
+            # the runner is away or did not answer in time: asked again on the next tick under the same key, which joins
+            # a check the runner did take meanwhile (the area joins a key that runs or ran)
+            self._wait(run, WAIT_RUNNER, runner_text("check", error))
+            return None
         except LinkRefused as refused:
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
             await self._ended(head, run, {"state": "error", "reason": refused.code})
-            return True
+            return None
+        self._unwait(run)
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
         run.cpus = _reported_cpus(answer)
         run.not_before = run.not_before_wall = None
@@ -2571,11 +2864,11 @@ class Controller:
         run.want = ("pending", "running")
         self.metrics.observe(self.metrics.pickup, run.started_at - run.queued_at)
         self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
-        return True
+        return None
 
     async def _follow(self, head: Head, run: Run) -> None:
         try:
-            answer = await self.link.call("result", check_id=run.check_id)
+            answer = await self._call("result", check_id=run.check_id)
         except LinkDown:
             return
         except LinkRefused as refused:
@@ -2628,6 +2921,7 @@ class Controller:
         duration = answer.get("duration_ms")
         duration_ms = duration if isinstance(duration, int) and not isinstance(duration, bool) else 0
         run.state, run.reason = state, reason
+        self._unwait(run)
         run.want = (STATUS_OF[state], describe(state, reason, duration_ms, answer.get("summary")))
         self.metrics.ended[state] += 1
         if run.started_at is not None:
@@ -2832,7 +3126,7 @@ class Controller:
             if seen == run.reported:
                 continue
             try:
-                await self.link.call(
+                await self._call(
                     "report",
                     owner=owner,
                     run=head.run,
@@ -3137,13 +3431,14 @@ def main(  # noqa: PLR0911 - one return per command
         line("agent-ci: the GitHub App is not set up; run `agent-ci --config <file> setup` first")
         return 2
 
+    rlimits.bound_ci(line)  # ADR-2020 L2 and L3: the service bounds its account's processes and its own files
     github = AppGitHub(config, config.key_file.read_bytes)
     controller = Controller(
         config,
         RunnerLink(config.socket),
         github,
         line,
-        metrics=Metrics(commit=running_commit()),
+        metrics=Metrics(commit=running_commit(), requests=github.meter),
         app=github.app_slug,
         commands=github.orders,
     )

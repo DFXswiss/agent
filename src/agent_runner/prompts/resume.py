@@ -334,7 +334,7 @@ class Resumer:
         `retry`. It is never waited for here - a resume runs inside reconcile steps, and only the next device state
         brings the order - and it is not counted as an attempt: `model.ordered` bounds it (`NEXT_S`, `TRIES`). A
         session this resume took out of `suspended` goes back to `suspended` (`_suspended_again`): the callers that
-        resume a `suspended` session only - the continuation after a rate limit (`model.retry`), the GitHub keeper,
+        resume a `suspended` session only - the continuation after a rate limit (`model.retry`), the conflict watch,
         the next prompt - try again with the hub's next order, where a session left `resuming` would be tried by
         none of them. A failed step: `retry` for a guest that cannot be reached, `MAX_ATTEMPTS` times, else the
         session fails with the step's reason."""

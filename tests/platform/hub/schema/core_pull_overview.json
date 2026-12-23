@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repos", "ARRAY"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "an organization's list of repositories of the open pull request overview (ADR-1516 section 1, migration",
+      "20261217195912_pull_overview)"
+    ]
+  }
+}

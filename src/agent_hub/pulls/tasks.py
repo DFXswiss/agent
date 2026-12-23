@@ -143,12 +143,26 @@ def title_task(connection: Connection, org_id: UUID | str, title: str) -> UUID |
     return cast(UUID, rows[0][0]) if len(rows) == 1 else None
 
 
-def lock_claims(connection: Connection, repo_id: UUID) -> None:
+def lock_claims(connection: Connection, repo_id: UUID, *, org_id: UUID | None = None, title: str | None = None) -> None:
     """Take the transaction-level advisory lock of the repository that `hub.core_pull_claimed()` takes (migration
     `20261214231556_core_pull_claimed`) before a writer of a pull request locks its row: the close or reopen of a task
     takes that lock first and then updates the pull request rows, so a writer that locked a row first and took the lock
     after it (the trigger of its insert, or the row of its title link) could wait for it while it waits for the row.
-    The lock is reentrant within the transaction, so the trigger's own lock then holds already."""
+    The lock is reentrant within the transaction, so the trigger's own lock then holds already.
+
+    With the organization and the title to write, a title with a task prefix first takes the lock of the organization
+    and prefix shared (migration `20261222190503_core_pull_responsible_task`): the creation of a task of that prefix
+    takes it exclusive before it looks for the pull requests of its prefix, so the stored responsible task of the title
+    is the one of whichever of the two committed first. The key is the triggers' own, `hub.core_pull_title_lock` (one of
+    256 in all, the bucket of the organization and the prefix hashed together), so a transaction of many titles holds at
+    most 256 such locks, whatever the number of organizations. It comes before the repository's lock (the migration's
+    lock order)."""
+    found = None if title is None or org_id is None else TITLE_RE.match(title)
+    if found is not None:
+        connection.execute(
+            "SELECT pg_catalog.pg_advisory_xact_lock_shared(hub.core_pull_title_lock(%s::uuid, %s))",
+            (org_id, found.group(1)),
+        )
     connection.execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('core_pull_claimed:' || %s::uuid, 0))",
         (repo_id,),
@@ -232,8 +246,13 @@ RESPONSIBLE_BY_ROWS: LiteralString = (
 """The responsible task by a row (the rules `created`, `working`, `created_closed` and `title` of `responsible_join`,
 in that order) as an aggregate over the rows `x` of `hub.core_pull_task` of one pull request joined with their tasks
 `xt`, grouped by the pull request: the same newest rows as `_NEWEST`, for many pull requests in one grouped pass
-instead of one lateral read each (the filter by responsible person of ADR-1516 section 6). It is not null exactly for a
-`claimed` pull request; the title match of one without such a row is `responsible_join`'s alone."""
+instead of one lateral read each. No statement of the hub's code reads it since #2094: the database keeps the stored
+`hub.core_pull.responsible_task` with this rule word for word in the functions of migration
+`20261222190503_core_pull_responsible_task` - `hub.core_pull_responsible_now` (one pull request) and the grouped pass
+of a task closed or opened again in `hub.core_pull_claimed` - and `test_pull_overview.py`
+(`test_the_stored_rule_is_the_rule_of_the_code`) compares them with this text; the filter by responsible person of
+ADR-1516 section 6 (`agent_hub.pulls.overview`) reads the stored column. It is not null exactly for a `claimed` pull
+request; the title match of one without such a row is `responsible_join`'s alone."""
 
 
 def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:

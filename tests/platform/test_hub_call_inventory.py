@@ -1,7 +1,10 @@
-"""The inventory of the hub calls under rule E-87 (ADR-1191 section 7, `docs/platform/hub-call-inventory.md`) lists
-every route of the hub and nothing else: its section "Routes" holds exactly the rows `scripts/hub_routes.py` prints
-from the routes the app is built from, each with a state of the inventory's forms, and every entry a state names
-exists. So a new route, a removed one, or a changed auth class or kind fails here until the inventory names it."""
+"""The inventory of the hub calls under rule E-87 (ADR-1191 section 7, the index `docs/platform/hub-call-inventory.md`
+and its directory `docs/platform/hub-call-inventory/`, read by `tests/platform/hub_call_inventory.py`) lists every
+route of the hub and nothing else: its route files hold exactly the rows `scripts/hub_routes.py` prints from the
+routes the app is built from, each with a state of the inventory's forms, and every entry a state names exists. So a
+new route, a removed one, or a changed auth class or kind fails here until the inventory names it. Every entry file
+has the name of its ID and the lines its kind requires, the coverage counts are computed from the files, and every
+link into the inventory resolves."""
 
 from __future__ import annotations
 
@@ -14,26 +17,18 @@ from types import ModuleType
 import pytest
 
 from agent_hub.http.open_calls import OPEN_CALLS
+from tests.platform import hub_call_inventory as inventory
+from tests.platform import test_docs
 
-ROOT = Path(__file__).resolve().parents[2]
-INVENTORY = ROOT / "docs" / "platform" / "hub-call-inventory.md"
+ROOT = inventory.ROOT
 SCRIPT = ROOT / "scripts" / "hub_routes.py"
-ROW = re.compile(r"^\| (\S+) \| `([^`]+)` \| (\S+) \| (\S+) \| (.+) \|$")
-ENTRY = r"(violation|holds|partly measured) \[([VMP]\d+)\]\(#([vmp]\d+)\)"
+ENTRY_ID = r"[VMP](?:\d+|-PR\d+(?:-[b-z])?)"
+ENTRY = rf"(violation|holds|partly measured) \[({ENTRY_ID})\]\(\.\./({ENTRY_ID})\.md\)"
 STATE = re.compile(rf"^(not measured|open, section 5|{ENTRY}|open, section 5; {ENTRY})$")
 PREFIX = {"violation": "V", "holds": "M", "partly measured": "P"}
-OPEN = "open, section 5"
-HEADER = "| Method | Path | Auth | Kind | State |"
-SEPARATOR = "|---|---|---|---|---|"
-CELLS = "- Cells over 100 ms"
-VIOLATION_LINES = ("- Call: ", CELLS, "- Repair: ")
-"""The lines every violation entry has: its call, the cells over the bound (`- Cells over 100 ms: ...`, also
-`- Cells over 100 ms, <when>: ...`), and its repair (or none yet)."""
-SOURCE = re.compile(r"^- (Measured|Volume and measurement)\b", re.MULTILINE)
-"""The line that names where a violation was measured (`- Measured: ...`, `- Measured for ...`, or `- Volume and
-measurement: as V1 (...)`)."""
-FIGURE = re.compile(r"\b\d[\d,.]* m?s\b|\b\d+ of \d+\b")
-"""A measured figure: a duration (`121.77 ms`, `0.47 s`) or a count of requests (`19 of 20`)."""
+OPEN = inventory.OPEN
+LINKING = (ROOT / "CONTRIBUTING.md", ROOT / "REVIEW.md")
+"""The files outside `docs/` whose links into the inventory are checked as well."""
 SNAPSHOT_OPEN = frozenset(
     {
         # The open calls of ADR-1191 section 5, as they were at its snapshot `develop`
@@ -182,48 +177,9 @@ def _script() -> ModuleType:
     return module
 
 
-def _section(text: str, title: str) -> list[str]:
-    lines = text.splitlines()
-    start = lines.index(f"## {title}") + 1
-    end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
-    return lines[start:end]
-
-
-def _listed(text: str = "") -> dict[tuple[str, str, str, str], str]:
-    """The rows of the section \"Routes\" (of the inventory, or of `text`); a table line that is neither the header,
-    the separator nor a row of the row format fails."""
-    rows: dict[tuple[str, str, str, str], str] = {}
-    for line in _section(text or INVENTORY.read_text(encoding="utf-8"), "Routes"):
-        if not line.startswith("|") or line in (HEADER, SEPARATOR):
-            continue
-        found = ROW.match(line)
-        assert found is not None, f"a line of the table Routes without the row format: {line!r}"
-        key = (found.group(1), found.group(2), found.group(3), found.group(4))
-        assert key not in rows, f"listed twice: {key}"
-        rows[key] = found.group(5)
-    return rows
-
-
-def _violation_problems(text: str) -> list[str]:
-    """What a violation entry (`### V<n>`) of `text` lacks of the lines every entry has (`VIOLATION_LINES`, the line
-    of its source `SOURCE`) and of a measured figure (`FIGURE`)."""
-    parts = re.split(r"^### ([A-Z]\d+)$", text, flags=re.MULTILINE)
-    problems: list[str] = []
-    for entry, body in zip(parts[1::2], parts[2::2], strict=True):
-        if not entry.startswith("V"):
-            continue
-        own = body.split("\n## ")[0]
-        lines = own.splitlines()
-        problems += [
-            f"{entry}: no line {start.strip()}"
-            for start in VIOLATION_LINES
-            if not any(line.startswith(start) for line in lines)
-        ]
-        if not SOURCE.search(own):
-            problems.append(f"{entry}: no line of its source")
-        if not FIGURE.search(own.replace(CELLS, "")):  # the bound in the label is no figure
-            problems.append(f"{entry}: no figure")
-    return problems
+def _listed() -> dict[inventory.RouteKey, str]:
+    """The route files of the inventory as (method, path, auth, kind) -> state."""
+    return inventory.load().routes
 
 
 def test_the_inventory_lists_exactly_the_routes_of_the_hub() -> None:
@@ -234,14 +190,14 @@ def test_the_inventory_lists_exactly_the_routes_of_the_hub() -> None:
 
 
 def test_every_state_has_a_form_of_the_inventory_and_names_an_entry_it_has() -> None:
-    text = INVENTORY.read_text(encoding="utf-8")
-    entries = set(re.findall(r"^### ([VMPFAC]\d+)$", text, flags=re.MULTILINE))
+    found = inventory.load()
+    entries = set(found.entries)
     named: set[str] = set()
-    for key, state in _listed().items():
+    for key, state in found.routes.items():
         assert STATE.match(state), f"{key}: state {state!r} is none of the inventory's forms"
-        for kind, entry, anchor in re.findall(ENTRY, state):
+        for kind, entry, target in re.findall(ENTRY, state):
             assert entry.startswith(PREFIX[kind]), f"{key}: {kind} names {entry}"
-            assert anchor == entry.lower(), f"{key}: {entry} links to #{anchor}"
+            assert target == entry, f"{key}: {entry} links to ../{target}.md"
             assert entry in entries, f"{key}: no entry {entry} in the inventory"
             named.add(entry)
     # every entry of a call is named by a route's state, so an entry never outlives its call
@@ -249,16 +205,191 @@ def test_every_state_has_a_form_of_the_inventory_and_names_an_entry_it_has() -> 
     assert unused == [], f"entries no route names: {unused}"
 
 
-def duplicate_entries(text: str) -> list[str]:
-    """The entry IDs that head more than one entry (`### V1`, `### M8`, ...): a state, the volume test and `KNOWN_OVER`
-    name an entry by its ID, and a link `#m8` reaches only the first of two such headings."""
-    found = re.findall(r"^### ([VMPFAC]\d+)$", text, flags=re.MULTILINE)
-    return sorted({entry for entry in found if found.count(entry) > 1})
+def _write(directory: Path, files: dict[str, str]) -> Path:
+    (directory / inventory.ROUTES).mkdir(parents=True)
+    for name, text in files.items():
+        (directory / name).write_text(text, encoding="utf-8")
+    return directory
 
 
-def test_every_entry_id_heads_one_entry() -> None:
-    assert duplicate_entries(INVENTORY.read_text(encoding="utf-8")) == []
-    assert duplicate_entries("### M8\n\n- a\n\n### M9\n\n- b\n\n### M8\n\n- c\n### V1\n") == ["M8"]
+ROUTE_FILE = (
+    f"{inventory.HEADER}\n{inventory.SEPARATOR}\n| GET | `/x/{{task}}` | anon | plain | holds [M9](../M9.md) |\n"
+)
+
+
+def test_an_entry_file_is_named_by_its_id_and_opens_with_it(tmp_path: Path) -> None:
+    """One ID has one file: the file name is the ID (a kind of `KINDS` and a numbered ID of before the rule or the
+    number of its pull request), so a second entry of the same ID cannot exist; a malformed name, a heading of another
+    ID and an entry without a list item fail."""
+    good = {"M9.md": "# M9\n\n- Call: `GET /x/{task}`.\n", "routes/GET_x_task.md": ROUTE_FILE, "README.md": "# x\n"}
+    found = inventory.load(_write(tmp_path / "good", good))
+    assert found.entries == {"M9": "- Call: `GET /x/{task}`."}
+    assert found.routes == {("GET", "/x/{task}", "anon", "plain"): "holds [M9](../M9.md)"}
+    cases = {
+        "M09.md": "no entry file name",
+        "m9.md": "no entry file name",
+        "M9a.md": "no entry file name",
+        "X9.md": "no entry file name",
+        "M9.txt": "no entry file name",
+        "M-PR0.md": "no entry file name",
+        "M-PR02142.md": "no entry file name",
+        "M-pr2142.md": "no entry file name",
+        "M-PR2142b.md": "no entry file name",
+        "M-PR2142-a.md": "no entry file name",
+        "M-PR2142-B.md": "no entry file name",
+        "M-PR.md": "no entry file name",
+        "MPR2142.md": "no entry file name",
+    }
+    for index, (name, reason) in enumerate(cases.items()):
+        directory = _write(tmp_path / f"name{index}", {**good, name: "# M9\n\n- Call: `GET /y`.\n"})
+        with pytest.raises(inventory.InventoryError, match=reason):
+            inventory.load(directory)
+    for index, text in enumerate(("# M10\n\n- Call: x.\n", "## M9\n\n- Call: x.\n", "# M9\n- Call: x.\n")):
+        with pytest.raises(inventory.InventoryError, match="does not open with the line '# M9'"):
+            inventory.load(_write(tmp_path / f"head{index}", {**good, "M9.md": text}))
+    with pytest.raises(inventory.InventoryError, match=re.escape("M9.md: no list item")):
+        inventory.load(_write(tmp_path / "bare", {**good, "M9.md": "# M9\n\nA call.\n"}))
+    (tmp_path / "dir" / "V1.md").mkdir(parents=True)
+    with pytest.raises(inventory.InventoryError, match=re.escape("V1.md: neither an entry file nor routes/")):
+        inventory.load(_write(tmp_path / "dir", good))
+
+
+def test_a_route_file_holds_one_row_of_the_row_format_and_is_named_by_it(tmp_path: Path) -> None:
+    good = {"M9.md": "# M9\n\n- Call: x.\n"}
+    assert inventory.route_file("GET", "/") == "GET_.md"
+    assert inventory.route_file("GET", "/{rest:path}") == "GET_rest-path.md"
+    assert inventory.route_file("PUT", "/v1/tasks/{task}/modes/{mode}") == "PUT_v1_tasks_task_modes_mode.md"
+    with pytest.raises(inventory.InventoryError, match="a path of other characters"):
+        inventory.route_file("GET", "/x y")
+    row = "| GET | `/x/{task}` | anon | plain | holds [M9](../M9.md) |"
+    cases = {
+        ROUTE_FILE.replace(row, "| GET | /x/{task} | anon | plain | holds [M9](../M9.md) |"): "without the row format",
+        ROUTE_FILE.replace(row, "| GET | `/x/{task}` | anon | plain |"): "without the row format",
+        ROUTE_FILE + row + "\n": "not the table header, the separator and one row",
+        ROUTE_FILE.removesuffix("\n"): "not the table header, the separator and one row",
+        "Prose.\n" + ROUTE_FILE: "not the table header, the separator and one row",
+        ROUTE_FILE.replace("/x/{task}", "/x/{other}"): "the file of GET /x/{other} is named GET_x_other.md",
+    }
+    for index, (text, reason) in enumerate(cases.items()):
+        directory = _write(tmp_path / f"case{index}", {**good, "routes/GET_x_task.md": text})
+        with pytest.raises(inventory.InventoryError, match=re.escape(reason)):
+            inventory.load(directory)
+
+
+def test_every_entry_has_the_lines_of_its_kind() -> None:
+    found = inventory.load()
+    assert found.violations()
+    assert set(found.entries) == {ident for kind in inventory.KINDS for ident in found.of_kind(kind)}
+    assert [problem for ident, text in found.entries.items() for problem in inventory.entry_problems(ident, text)] == []
+
+
+def test_an_entry_without_the_lines_of_its_kind_fails() -> None:
+    assert inventory.entry_problems("M1", "- Since #1: x.\n- Measured: 1 ms.") == ["M1: no line - Call"]
+    assert inventory.entry_problems("P1", "- Calls: x.") == []
+    assert inventory.entry_problems("C1", "- Why: x.") == ["C1: no line - Call"]
+    assert inventory.entry_problems("F1", "- Call: x.") == ["F1: no line - What:"]
+    assert inventory.entry_problems("A1", "- `agent_hub.x`: a read.") == []
+
+
+def test_the_coverage_counts_are_computed_from_the_route_files() -> None:
+    """The counts the index's section Coverage held by hand: every row has exactly one state of the forms, so the rows
+    by state add up to all rows."""
+    found = inventory.counts(inventory.load())
+    assert found["routes"] == len(_listed()) > 0
+    parts = ("open calls without a figure", "violation", "held", "partly measured", "not measured")
+    assert sum(found[part] for part in parts) == found["routes"]
+    assert found["measured per request"] == found["violation"] + found["held"]
+    sample = inventory.Inventory(
+        {"V1": "- x", "M1": "- x", "A1": "- x"},
+        {
+            ("GET", "/a", "anon", "plain"): "open, section 5",
+            ("GET", "/b", "anon", "plain"): "open, section 5; violation [V1](../V1.md)",
+            ("GET", "/c", "anon", "plain"): "holds [M1](../M1.md)",
+            ("GET", "/d", "anon", "plain"): "not measured",
+        },
+    )
+    counted = inventory.counts(sample)
+    assert {key: counted[key] for key in (*parts, "routes", "open calls of section 5", "measured per request")} == {
+        "open calls without a figure": 1,
+        "violation": 1,
+        "held": 1,
+        "partly measured": 0,
+        "not measured": 1,
+        "routes": 4,
+        "open calls of section 5": 2,
+        "measured per request": 2,
+    }
+    assert counted["entries A (Statements)"] == 1
+
+
+def test_the_counts_are_printed(capsys: pytest.CaptureFixture[str]) -> None:
+    assert inventory.main() == 0
+    printed = capsys.readouterr().out.splitlines()
+    assert printed[0] == f"routes: {len(_listed())}"
+    assert printed == [f"{name}: {number}" for name, number in inventory.counts(inventory.load()).items()]
+
+
+def test_a_new_entry_is_named_after_its_pull_request(tmp_path: Path) -> None:
+    """A new entry takes its pull request's number (`M-PR2142`, a further one of the same kind `M-PR2142-b`), so two
+    pull requests never add the same file; a numbered entry of before the rule keeps its ID, and a new numbered ID such
+    as the next free `M74` is refused."""
+    route = ROUTE_FILE.replace("[M9](../M9.md)", "[M-PR2142](../M-PR2142.md)")
+    files = {
+        "M-PR2142.md": "# M-PR2142\n\n- Call: `GET /x/{task}`.\n",
+        "M-PR2142-b.md": "# M-PR2142-b\n\n- Calls of `GET /x/{task}`: see [M-PR2142](M-PR2142.md).\n",
+        "V1.md": "# V1\n\n- Call: x.\n",
+        "routes/GET_x_task.md": route,
+    }
+    found = inventory.load(_write(tmp_path / "named", files))
+    assert set(found.entries) == {"M-PR2142", "M-PR2142-b", "V1"}
+    assert set(found.of_kind("M")) == {"M-PR2142", "M-PR2142-b"}
+    assert inventory.entry_problems("M-PR2142", found.entries["M-PR2142"]) == []
+    assert found.routes == {("GET", "/x/{task}", "anon", "plain"): "holds [M-PR2142](../M-PR2142.md)"}
+    for index, ident in enumerate(("M74", "M56", "M8", "V13", "V68", "P3", "A13", "C5", "F5")):
+        directory = _write(tmp_path / f"new{index}", {**files, f"{ident}.md": f"# {ident}\n\n- Call: x.\n"})
+        reason = f"{ident}.md: a new entry is named after its pull request ({ident[0]}-PR<number>.md)"
+        with pytest.raises(inventory.InventoryError, match=re.escape(reason)):
+            inventory.load(directory)
+    with pytest.raises(inventory.InventoryError, match=re.escape("does not open with the line '# M-PR2142-b'")):
+        inventory.load(_write(tmp_path / "head", {**files, "M-PR2142-b.md": "# M-PR2142\n\n- Call: x.\n"}))
+    numbered = {ident for ident in inventory.load().entries if "-" not in ident}
+    assert numbered <= {f"{kind}{number}" for kind, numbers in inventory.NUMBERED.items() for number in numbers}
+    assert inventory.INDEX_ENTRY.match("### M-PR2142-b")
+
+
+def test_the_index_holds_no_entry_and_no_route_row() -> None:
+    """Entries and route rows are files; an entry heading or a table row left in the index by a move-over is refused,
+    since `load` never reads the index."""
+    assert inventory.index_problems(inventory.INDEX.read_text(encoding="utf-8")) == []
+    text = (
+        "# Index\n\n## Held\n\nProse with `| GET |` in code.\n\n### M9\n\n- Call: x.\n\n"
+        "| GET | `/x` | anon | plain | y |\n"
+    )
+    assert inventory.index_problems(text) == [
+        "line 7: '### M9' belongs in its file",
+        "line 11: '| GET | `/x` | anon | plain | y |' belongs in its file",
+    ]
+
+
+def _inventory_links(path: Path) -> list[str]:
+    """The link targets of `path` that point into the inventory: every link of a file of the inventory, and the links
+    of another file whose target names the inventory."""
+    own = path == inventory.INDEX or path.is_relative_to(inventory.DIRECTORY)
+    return [target for target in test_docs.links(path.read_text("utf-8")) if own or "hub-call-inventory" in target]
+
+
+def test_every_link_into_the_inventory_resolves() -> None:
+    """The links of the index and its files, and every link of the documentation, CONTRIBUTING.md and REVIEW.md into
+    them, reach a file and a heading that exist (an anchor of an entry moved with it into the entry's file)."""
+    sources = [*sorted((ROOT / "docs").rglob("*.md")), *LINKING]
+    problems = [
+        f"{path.relative_to(ROOT)}: {problem}"
+        for path in sources
+        for target in _inventory_links(path)
+        for problem in test_docs.link_problems(path, target, ROOT)
+    ]
+    assert problems == []
+    assert _inventory_links(inventory.INDEX)
 
 
 def test_only_the_open_calls_of_the_snapshot_are_open() -> None:
@@ -286,33 +417,25 @@ def test_the_script_prints_the_rows_of_the_inventory(capsys: pytest.CaptureFixtu
     assert script.main() == 0
     printed = capsys.readouterr().out.splitlines()
     assert printed == [route.row() for route in script.routes()]
-    assert all(ROW.match(f"{line} state |") for line in printed)
-
-
-def test_a_table_line_without_the_row_format_fails() -> None:
-    good = "| GET | `/x` | anon | plain | not measured |"
-    text = "\n".join(["## Routes", "", "Prose.", HEADER, SEPARATOR, good, ""])
-    assert _listed(text) == {("GET", "/x", "anon", "plain"): "not measured"}
-    for bad in ("| GET | /x | anon | plain | not measured |", "| GET | `/x` | anon | plain |"):
-        with pytest.raises(AssertionError, match="without the row format"):
-            _listed(text.replace(good, bad))
+    assert all(inventory.ROW.match(f"{line} state |") for line in printed)
+    assert all(inventory.PATH.match(route.path) for route in script.routes())
 
 
 def test_every_violation_names_its_call_figures_source_and_repair() -> None:
-    text = INVENTORY.read_text(encoding="utf-8")
-    assert re.search(r"^### V1$", text, flags=re.MULTILINE)
-    assert _violation_problems(text) == []
+    violations = inventory.load().violations()
+    assert "V1" in violations
+    assert [problem for ident, text in violations.items() for problem in inventory.entry_problems(ident, text)] == []
 
 
 def test_a_violation_without_figures_or_source_fails() -> None:
     whole = (
-        "### V1\n\n- Call: `GET /x`.\n- Cells over 100 ms: fully cold 120 ms, 3 of 20.\n"
-        "- Measured: 2026-12-16 by #1.\n- Repair: none yet.\n\n### M1\n\n- Call: `GET /y`.\n\n## Routes\n"
+        "- Call: `GET /x`.\n- Cells over 100 ms: fully cold 120 ms, 3 of 20.\n"
+        "- Measured: 2026-12-16 by #1.\n- Repair: none yet."
     )
-    assert _violation_problems(whole) == []
-    bare = "### V2\n\n- Call: `GET /z`.\n- Cells over 100 ms: warm, in a test.\n- Repair: none yet.\n"
-    assert _violation_problems(whole + bare) == ["V2: no line of its source", "V2: no figure"]
-    assert _violation_problems("### V3\n\n- Measured: 5 ms.\n") == [
+    assert inventory.entry_problems("V1", whole) == []
+    bare = "- Call: `GET /z`.\n- Cells over 100 ms: warm, in a test.\n- Repair: none yet."
+    assert inventory.entry_problems("V2", bare) == ["V2: no line of its source", "V2: no figure"]
+    assert inventory.entry_problems("V3", "- Measured: 5 ms.") == [
         "V3: no line - Call:",
         "V3: no line - Cells over 100 ms",
         "V3: no line - Repair:",

@@ -63,6 +63,9 @@ added what the first reading missed (the `additions-*` files):
 - **Settings** ([additions-settings.md](runner-logic-inventory/additions-settings.md)): the eight runner settings no
   item named (provider endpoints, login programs, the platform model key) are AM-01.
 
+Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory leaves on the device runs inside a Lima VM, and on macOS only the launcher of [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) runs.
+[runner-host-inventory.md](runner-host-inventory.md) lists what runs on macOS today and the packages ML-01 to ML-22 that move it.
+
 ## Verdicts
 
 - **moves**: the hub decides and sends the result (or, for content the hub must not read, the central executor of
@@ -75,13 +78,23 @@ added what the first reading missed (the `additions-*` files):
 
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
-| high | 145 | 10 | 4 | 159 |
-| medium | 195 | 24 | 13 | 232 |
-| low | 92 | 23 | 86 | 201 |
-| total | 432 | 57 | 103 | 592 |
+| high | 141 | 14 | 4 | 159 |
+| medium | 196 | 26 | 13 | 235 |
+| low | 93 | 23 | 89 | 205 |
+| total | 430 | 63 | 106 | 599 |
 
-592 items in 955 modules; 458 modules decide nothing (their line in the module table names why).
+599 items in 970 modules; 468 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
+They were counted again on 2026-12-22, when VM-58 (the device-wide bound of the runner's running processes in `spawner.py`, a line that had said "none - process start mechanics") was added: 958 module lines, one for each module of the device, of which 460 name no item.
+They were counted again on 2026-12-22 after the module line of `src/agent_runner/github/attribution.py` (#1767, it names no item) came in: 959 module lines, of which 461 name no item.
+On 2026-12-22 the item MI-45 (the device's copy of the orchestrator takeover bound, which #1993 added and the inventory had missed) was added with the verdict "moves" to WP-13; its line numbers refer to fdbfe1d, and it was MI-44 until develop gave that ID to the resource limits of `rlimits.py`.
+They were counted again on 2026-12-22 by #2052 after that item MI-44 (low, stays) and the module line of `src/agent_runner/rlimits.py`, MI-45 and GA-55 (`src/agent_runner/github/labeller.py` of #2050, verdict "moves", WP-26) came in: 596 items, 961 module lines, of which 461 name no item.
+They were counted again on 2026-12-22 by #1965 (ADR-1316 P9a, the branch keeper leaves the runner): GA-39 to GA-42, GA-44 and GA-45 became "removed", CT-44 (`contexts/obligations.py`, medium, moves) was added, the module lines of `keeper.py` and `keeper_migrations.py` went and `migration_note.py` came: 597 items, 960 module lines, of which 460 name no item.
+They were counted again on 2026-12-22 by #1939 (WP-29b) after its merge of develop at 0b5b14a, with the module line of `src/agent_runner/github/ready_target.py` (it names the target of a Ready and decides nothing): 597 items, 961 module lines, of which 461 name no item.
+They were counted again on 2026-12-22 by #1939 after its merge of develop at 6edd285, whose #2106 removed the module line of `src/agent_runner/github/checks_rule.py` (it named RG-03, which stays as an item): 597 items, 960 module lines, of which 461 name no item.
+On 2026-12-23 the item GB-50 (the daemon's bound of a hold below its own GitHub budget floors, `OWN_FLOOR_RECHECK_S`, which #2108 added and the inventory had missed) was added with the verdict "moves" to WP-30; its line numbers refer to a6bc5da, and the module line of `src/agent_runner/github/quota.py` names it.
+The figures were counted again from the summary and the module table at the head of #2145 after its merge of develop 2afa54e, which had brought in an item and module lines no count above included: 599 items, 970 module lines, of which 468 name no item.
+The new item is WV-51 (low, stays, #1776); the ten new module lines are `src/agent_runner/runplace/__init__.py`, `reconcile.py`, `seal.py`, `source.py`, `stream.py`, `target.py` and `wiring.py` (#1776), `src/agent_runner/ci/placed.py` and `src/agent_runner/ci/reconcile.py` (#2098) and `src/agent_runner/metrics/guestdisk.py` (#1865), seven of which name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -110,9 +123,9 @@ are their own tasks already and only referenced here.
 
 - Package: [WP-00](runner-logic-inventory/work-packages.md)
   - Title: Foundation: the `decisions` of the desired state, and the device settings that become its fields
-  - Items: 9
+  - Items: 8
   - Depends on: none
-  - State: planned
+  - State: in review (#1966)
 - Package: [WP-01](runner-logic-inventory/work-packages.md)
   - Title: The hub names the VM of a session and orders the life cycle of session VMs
   - Items: 19
@@ -120,7 +133,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-02](runner-logic-inventory/work-packages.md)
   - Title: The hub names the image version, orders golden switches and updates of the device
-  - Items: 11
+  - Items: 12
   - Depends on: WP-00, WP-01
   - State: planned
 - Package: [WP-03](runner-logic-inventory/work-packages.md)
@@ -240,7 +253,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-26](runner-logic-inventory/work-packages.md)
   - Title: GitHub identity and connection: one resolution, made centrally
-  - Items: 31
+  - Items: 32
   - Depends on: WP-00, ADR-538 P4, ADR-538 P5 (GA-34), ADR-538 P6 (GA-26, GA-33, GB-09, GB-10, GB-11)
   - State: planned
 - Package: [WP-27](runner-logic-inventory/work-packages.md)
@@ -541,6 +554,13 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, admit
   - Where: `src/agent_runner/github/ready_rule.py` `check` (137), `need_of`, `hold_of`, `own_accounts`, `refusal`, `permit`; `src/agent_runner/github/ready_shapes.py` (the permit the client requires); called from `text_gate.ready_checked` and `pull_update`
+    Moved by WP-29b (#1939, 2026-12-21): the hub decides Ready from its own facts at the registration of
+    `github.update_pull_request` (check H3e, `agent_hub.operations.readying`) and for auto-merge's Ready
+    (`agent_hub.automerge.store._readied`), and its own writer marks the draft ready (`agent_hub.prflow.ready`,
+    the organization's `pull.lifecycle` writer of the coordinator role, `prflow.live.GitHubWriter`); `check`, `need_of`, `hold_of`, `own_accounts`, `refusal` and `permit` are gone, the device only
+    names the target (`src/agent_runner/github/ready_target.py`), and `ready_shapes` stays as the backstop that no
+    runner path writes Ready (no permit for it is ever set, and `markPullRequestReadyForReview` left the allowlist of
+    mutations).
   - Decides: whether a pull request may leave draft (ADR-1298, as amended by ADR-1905): a person's draft hold in the issue timeline (the accounts the platform acts as hold nothing), a valid Review 1 and a clean Review 2 of exactly the head, the Review 2 model of the base, and fail-closed defaults where no rule serves the base.
     Added 2026-12-21 (owner: "runner sind lim vm runner"): the module table had called it "none - decides no work"; it is a business rule of the platform, and ADR-1882 had to raise the hub's minimum runner version for it.
   - Package: WP-29
@@ -560,6 +580,7 @@ covers that.
   - Where: `src/agent_runner/github/checks_rule.py` `light_of` (73), `judge` (89), `code_of` (115), `light_for` (151), `refusal` (165)
   - Decides: which light checks a merge and an auto-merge attempt need on the head and when a missing or failed run refuses them (ADR-1153 decision 10).
     Since WP-29c (2026-12-21) the pre-check of `github.merge` no longer calls it; its last caller is the auto-merge attempt that WP-29a removes.
+    Since #2106 (2026-12-22) the module is gone: #1938 (WP-29a) removed its last caller; the hub keeps the rule (`agent_hub.automerge.rules.light`), whose parity reference is the frozen test copy `tests/platform/hub/automerge/rules/checks_rule_original.py`.
   - Package: WP-29
 - ID: GA-01
   - Risk: high
@@ -635,35 +656,36 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, elect, local-state
-  - Where: `src/agent_runner/github/keeper.py` `run_once` (1484), `candidates` (392), `CANDIDATES` (289), `FORK_CANDIDATES` (300), `TICK_S` (201), `_one` (1461), `running` (1450); scheduled by `src/agent_runner/github/tasks.py` `run_keeper`
-  - Decides: a round every 120 s after the previous one ended; candidates are the pull requests whose `github.create_pull_request` succeeded on this device and whose task has a live main session here, plus the hub's assignment (`watch.extra`).
+  - Where: `src/agent_runner/github/events.py` `TICK_S`; scheduled by `src/agent_runner/github/tasks.py` `run_watch` (the task `github_pr_watch`); the branch keeper's own round and candidates (`keeper.run_once`, `candidates`) were removed by ADR-1316 work package P9a (pull request #1965)
+  - Decides: a tick of the conflict watch and the moved-target check every 120 s after the previous one ended (also the fallback of the fetches of fix orders and notices).
   - Package: WP-28
 - ID: GA-40
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: choose, policy-check, admit
-  - Where: `src/agent_runner/github/keeper.py` `act` (726), `told_only` (712), `_write` (795), `_merged` (815), `workspace_is_head` (487), `signer_of` (562), `merge_commit` (583), `compute` (464), `read` (442)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `act` (726), `told_only` (712), `_write` (795), `_merged` (815), `workspace_is_head` (487), `signer_of` (562), `merge_commit` (583), `compute` (464), `read` (442)
   - Decides: conflict → notice; clean without findings → nothing; findings without renames → notice; renames and a clean workspace and a signer → the keeper commits a merge, moves the branch ref and replaces the workspace; otherwise `behind`.
   - Package: WP-28
 - ID: GA-41
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: choose, admit, policy-check
-  - Where: `src/agent_runner/github/keeper.py` `keep` (1134-1149), `_client_data` (1105), `owner_writes` (1120), `Stand` (355), `_keep` (1409)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `keep` (1134-1149), `_client_data` (1105), `owner_writes` (1120), `Stand` (355), `_keep` (1409)
   - Decides: the acting person is the author of the session's last turn while that person still writes in the workgroup; the task owner must still write there; the repository must be on the workgroup's list; a protected head branch is never touched; the identity is resolved as for a `github.push`.
   - Package: WP-28
 - ID: GA-42
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: local-state, schedule, admit, policy-check
-  - Where: `src/agent_runner/github/keeper.py` `notify` (937), `_notice_vm` (917), `_hand_over` (1084), `notice_of` (1054), `prompt_id` (400), `_settled` (1296), `_late` (1346), `findings_told` (1226), `_untold_merge` (1380), `seen` (383), `quiet_heads` (1241), `TEXTS` (240), `NAMED_MAX` (202)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `notify` (937), `_notice_vm` (917), `_hand_over` (1084), `notice_of` (1054), `prompt_id` (400), `_settled` (1296), `_late` (1346), `findings_told` (1226), `_untold_merge` (1380), `seen` (383), `quiet_heads` (1241), `TEXTS` (240), `NAMED_MAX` (202);
+    the hand-over of an obligation's instruction (`notify`) moved to `src/agent_runner/contexts/obligations.py` (CT-44)
   - Decides: what a session is told and when: one notice per base tip, older conflict notices dropped, findings told once, a suspended session resumed (a VM start) for a notice, which rounds are skipped from memory (`Seen`, `quiet_heads`).
   - Package: WP-28
 - ID: GA-45
   - Risk: high
-  - Verdict: moves
+  - Verdict: removed
   - Kind: choose, policy-check, measure-decide, threshold
-  - Where: `src/agent_runner/github/keeper_migrations.py` `check` (386), `_numbered_renames` (310), `_id_renames` (333), `rivals` (241), `apply` (513), `stamp` (236), constants (102-106)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper_migrations.py` `check` (386), `_numbered_renames` (310), `_id_renames` (333), `rivals` (241), `apply` (513), `stamp` (236), constants (102-106)
   - Decides: which migrations of a branch get which new number or ID (IDs from the device's clock and the other open pull requests it read), which references are rewritten, when nothing is renamed (`held`, repair branch), and what the note says.
   - Package: WP-28
 - ID: GA-47
@@ -903,8 +925,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, schedule, measure-decide, elect
-  - Where: `src/agent_runner/ci/controller.py` `Controller._start` (814), `Controller.advance` (770-784); `src/agent_runner/ci/area.py` `Area.capacity` (352), `Area._run` (439)
-  - Decides: a check starts when `WorkVms.can_start(size, kind=CI)` says a CI VM fits now, in the insertion order of the controller's heads and their checks; always on the device where the controller is installed.
+  - Where: `src/agent_runner/ci/controller.py` `Controller._start` (814), `Controller.advance` (770-784); `src/agent_runner/ci/area.py` `Area.capacity` (352), `Area._run` (439), `Area._remote` (906)
+  - Decides: a check starts when `WorkVms.can_start(size, kind=CI)` says a CI VM fits now, in the insertion order of the controller's heads and their checks; on the controller's device, or since ML-20 on the device the hub places it on (`Area._remote`: back here only on the hub's answer `gone`, `BACK`; no deadline of the device, E-76).
   - Package: WP-20
 - ID: MQ-11
   - Risk: high
@@ -1125,7 +1147,8 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, threshold, fallback
   - Where: `src/agent_runner/operations/pipeline.py` `Pipeline._check` (500-540); `src/agent_runner/operations/checks.py` `check`, `effective`, `TYPES` (236-729); `src/agent_runner/operations/rules.py`; `src/agent_runner/subagents/target_checks.py`
-  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+  - Decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
+    A subagent's model against the device's model catalog left the device on 2026-12-22 (ADR-1882 amendment of that day): the hub's check H4b alone decides it, the device checks the model ID's form only.
   - Package: WP-08
 - ID: SE-52
   - Risk: high
@@ -1255,6 +1278,7 @@ covers that.
   - Kind: schedule, choose, admit, policy-check
   - Where: `src/agent_runner/vm/golden_switch.py` `judge` (188), `GoldenSwitch.run_pass` (249), `GoldenSwitch._switch` (337), `_pause` (425), `_release` (431), `_replace` (474); `src/agent_runner/vm/lifecycle.py` `replacement` (1143); `src/agent_runner/prompts/deliver.py` `Deliverer.pause`
   - Decides: which outdated VM moves when; that idle main sessions are paused for it (the hosted orchestrator's main session only when the hub marks it `orchestrator_kept` and its state is kept here, 2026-12-10), that resting subagents are ended, that a stopped VM is started for fresh checkpoints, and the order (requested VMs first, then by ID).
+    Since the ADR-093 addendum of 2026-12-22 also that a VM without paused sessions gets no successor and that the successor is left stopped.
   - Package: WP-02
 - ID: VM-33
   - Risk: high
@@ -1742,6 +1766,13 @@ covers that.
   - Where: `src/agent_runner/queries/tools/list_operations.py` `list_operations` (64-91); `src/agent_runner/queries/tools/get_operation.py` `get_operation` (33-36)
   - Decides: that `list_operations` and `get_operation` know only operations this device registered; one registered on another device is absent or `not_found`.
   - Package: WP-18
+- ID: CT-44
+  - Risk: medium
+  - Verdict: moves
+  - Kind: admit, schedule, local-state
+  - Where: `src/agent_runner/contexts/obligations.py` `ACTIVE` (54), `_waits` (228-239), `_vm` (242-259), `notify` (262-290); at the base 647f014 these were the branch keeper's `keeper._vm` and `keeper.notify` (GA-39, GA-42), moved here by ADR-1316 P9a (#1965)
+  - Decides: when the instruction of a merge obligation the hub orders is handed to the session: only while the session is `idle` or `suspended` (resumed for it, a VM start), never while a credit or model pause holds it, after any person's waiting or coming prompt (`HOLD_S`), never waiting for the deliverer's lock; otherwise a later round hands it while the hub still orders it.
+  - Package: WP-28
 - ID: DV-05
   - Risk: medium
   - Verdict: moves
@@ -1761,7 +1792,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, admit, choose
-  - Where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `merge_check` (621, 637), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/keeper_migrations.py` `merge_refusal` (772-797), `_renumbered` (330);
+  - Where: `src/agent_runner/github/merge.py` `migration_refusal` (592), `_assessed` (580), `merge_check` (621, 637), `MIGRATION_READS` (490, 614-616), `_own_permissions` (723, 740); `src/agent_runner/github/migration_note.py` `merge_refusal`, `_renumbered` (the branch keeper's note until ADR-1316 P9a);
     `src/agent_runner/github/migration_numbers.py` `requirements_only` (787, called at 783), `REPAIR_TEXT` (117)
   - Decides: that `github.merge`, in the pre-check and again right before the merge call, refuses `merge_outdated` with the number to take when the pull request's new or changed migrations, read against the current tip of the base, take a number the base took meanwhile, take one twice, leave a gap or change a base migration; that a base without a declaration that fits checks nothing;
     that a rename which keeps the file's bytes and belongs to a repair the review decides (`REPAIR_TEXT`), or in an ID series changes only its `-- requires:` lines, does not block the merge, although the status `agent/migrations` stays red for it;
@@ -1802,6 +1833,7 @@ covers that.
     Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`; `src/agent_runner/pings/note.py` `quiet`).
     The end of an operation the hub names in `quiet_operations` wakes nobody and its pending answer names no wake.
     With `wake_on_stopped_child` false the end of a child the session stopped itself wakes nobody.
+    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so every such end wakes it.
   - Package: WP-12
 - ID: EA-05
   - Risk: medium
@@ -1915,7 +1947,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide
-  - Where: `src/agent_runner/github/commit.py` `_attributed` (1018); `src/agent_runner/github/keeper.py` `merge_commit` (619), `act` (757); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
+  - Where: `src/agent_runner/github/commit.py` `_attributed` (1018); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
   - Decides: commit author and committer time, the key title's date, a record's `created_at`, the JWT validity window, the guard's `posted_at`, and the first migration ID of a restamp (GA-45): all from the device's wall clock.
   - Package: WP-27
 - ID: GA-23
@@ -1955,16 +1987,17 @@ covers that.
   - Package: WP-27
 - ID: GA-39
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, schedule, measure-decide, local-state
-  - Where: `src/agent_runner/github/keeper.py` `keep` (1128-1149), `_interrupted` (679), `_switch` (696), `_marker` (670), `_github_waiting` (1372), `_keep` (1399-1400), `_settled` (1341), `ACTIVE` (203)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `keep` (1128-1149), `_interrupted` (679), `_switch` (696), `_marker` (670), `_github_waiting` (1372), `_keep` (1399-1400), `_settled` (1341), `ACTIVE` (203);
+    the hand-over of an obligation's instruction (`ACTIVE`, `_vm`) moved to `src/agent_runner/contexts/obligations.py` (CT-44)
   - Decides: act only for `idle` / `suspended` sessions, give way to any person's prompt, never while a credit or model pause holds the session, skip while the account's budget is low or pipeline operations wait for GitHub.
   - Package: WP-28
 - ID: GA-44
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: local-state, fallback
-  - Where: `src/agent_runner/github/keeper.py` `_open` (1014), `_moved` (859), `opened_merge` (1003), `settle` (988), `drop` (996)
+  - Where: removed by ADR-1316 work package P9a (pull request #1965) with the branch keeper; was: `src/agent_runner/github/keeper.py` `_open` (1014), `_moved` (859), `opened_merge` (1003), `settle` (988), `drop` (996)
   - Decides: after a crash, whether the branch holds the keeper's merge (then `stale`, the session must check out again) or nothing happened (row dropped).
   - Package: WP-28
 - ID: GA-46
@@ -2002,6 +2035,13 @@ covers that.
   - Where: `src/agent_runner/github/merge_base.py` `import_merged` (534), `write_changes` (503), `merge_base` (808-829)
   - Decides: tries an import of changes and falls back to replacing the whole directory when the guest refuses; stores the preparation and the clean digest on this device.
   - Package: WP-27
+- ID: GA-55
+  - Risk: medium
+  - Verdict: moves
+  - Kind: choose, fallback, policy-check
+  - Where: `src/agent_runner/github/labeller.py` `labeller` (111), `company_app` (69), `may_act` (94), `may_label_of` (62), `WRITE_ROLES` (52); line numbers of `develop` 3df1f301 (#2050 added the module; the inventory had missed it)
+  - Decides: which account writes an operation's labels and the gate's dispatch: an App client as it is, else the author's account when the pre-check found it may label and the caller does not ask `always`, else the company App of the repository's owner that the operation may act with; without one the operation fails and nothing is written.
+  - Package: WP-26
 - ID: GB-01
   - Risk: medium
   - Verdict: moves
@@ -2023,6 +2063,7 @@ covers that.
   - Where: `src/agent_runner/github/moved_target.py` `reason`, `_excuse`, `_held`, `legitimate`, `state_of`, `conflicted`, `_github`, `check`, `_new_case` (374-411, 512-725)
   - Decides: whether a session's turn end is a forbidden "waiting for the target branch" case that is counted, reported and answered.
     Since the ADR-1417 addendum of 2026-12-21 it carries out the hub's turn rules of a mode on for the task (`runner.task_mode.turns`, `agent_hub.coordinator.turns`): with `answer_turn_end` false a case is still counted and reported but not answered, as the hub decided.
+    The hub sends no turn rules for a coordinator task that keeps a hand-back while the machine drives no open pull request of it (ADR-1417, "The hand-back"), so its case is answered.
   - Package: WP-28
 - ID: GB-07
   - Risk: medium
@@ -2133,8 +2174,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule
-  - Where: `src/agent_runner/github/tasks.py` `run_keeper`, `_watch` (20-43)
-  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the keeper's round, then the moved-target check, for its own sessions; a failing part is logged and the loop goes on.
+  - Where: `src/agent_runner/github/tasks.py` `run_watch`, `_watch` (20-43)
+  - Decides: that every 120 s after the previous tick ended, each enrolled device runs the conflict watch, then the moved-target check, for its own sessions (the branch keeper's round between them was removed by ADR-1316 P9a); a failing part is logged and the loop goes on.
   - Package: WP-28
 - ID: GB-41
   - Risk: medium
@@ -2157,29 +2198,39 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, local-state, threshold, fallback
-  - Where: `src/agent_runner/github/watch.py` `local_links`, `LOCAL`, `extra`, `run_once` (232-243, 305-366, 1175-1208)
-  - Decides: that besides the hub's assignment the device watches up to 200 pull requests its own journal shows a task merged its base into, never reported to the hub; that assigned links become keeper candidates (the keeper merges into them); that without an answer of the hub the keeper has no assigned candidates this tick.
+  - Where: `src/agent_runner/github/watch.py` `LOCAL`, `LOCAL_MAX`, `local_links`, `assignment`, `run_once` (577-668, 1804-1849)
+  - Decides: that besides the hub's assignment the device watches up to 200 pull requests its own journal shows a task brought its base into with `github.merge_base`, never reported to the hub (a local link has no row there, `_one`);
+    that without an answer of the hub no link is watched this tick (`assignment` answers None).
+    Since ADR-1316 P9a (#1965) no link is a keeper candidate any more: the keeper and its merge into the branch are gone.
   - Package: WP-28
 - ID: GB-45
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, local-state, fallback, admit
-  - Where: `src/agent_runner/github/watch.py` `_mergeable`, `_paths`, `_unconfirmed`, `_ended`, `_link_round` (465-531, 969-1027)
-  - Decides: the state reported for a link (`conflict`, `clean`, `checking`, `merged`, `closed`); that a conflict GitHub reports but the keeper's merge does not find is believed only in the second round on the same tip and head; that a merge too large to compute is told without files; that a low quota skips the link.
+  - Where: `src/agent_runner/github/watch.py` `_mergeable`, `_unconfirmed`, `_confirmed`, `_ended`, `_link_round`, `_github_round` (739-773, 1090-1093, 1190-1271)
+  - Decides: the state reported for a link read at GitHub (`conflict`, `clean`, `checking`, `merged`, `closed`);
+    that GitHub's `mergeable` false is a conflict only once GitHub reported it in two rounds of the watch in a row on the same base tip and head, with no merge of the device (`_confirmed`, watch.py:761; a round that reads no conflict forgets the first report), and null is `checking`;
+    that a low quota skips the link; that a link the hub's reader covers is not read here (P3).
+    The keeper's own three-way merge (`_paths`, files of the conflict, the "too large to compute" case) is gone with ADR-1316 P9a (#1965).
   - Package: WP-28
 - ID: GB-46
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, local-state, measure-decide
-  - Where: `src/agent_runner/github/watch.py` `_conflict_row`, `_row`, `_clean_since`, `_knows`, `_held` (540-619, 759-811, 957-966)
-  - Decides: whether a conflict is told (again): same files on a new head is the same conflict, a conflict after a clean read is new, a keeper notice not handed yet goes first, a merge in progress is left alone.
+  - Where: `src/agent_runner/github/watch.py` `ROW`, `_row`, `_conflict_row`, `KNOWS`, `_knows`, `_clean_since` (776-833, 922-946, 1078-1087)
+  - Decides: whether a conflict is told (again): a conflict row of the tip and head is the current one;
+    a conflict row on the tip made after the pull request was last read `clean` is the same conflict on a new head - only its head moves, it is not told again (`_conflict_row`, watch.py:794);
+    a row of the tip made before that clean read, or of another outcome (an older runner's keeper wrote it), is replaced by a new conflict with a new notice ID;
+    a session in a turn that took a notice of the conflict for an older tip and the same head is not asked again (`_knows`).
+    The keeper's decisions (`_held`: a keeper notice not handed yet goes first, a merge in progress is left alone) are gone with ADR-1316 P9a (#1965).
   - Package: WP-28
 - ID: GB-47
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, admit, threshold, retry-policy, choose
-  - Where: `src/agent_runner/github/watch.py` `_watch_tells`, `_deliver`, `_hand`, `_ready`, `_waits`, `_lost`, `relayed` (398-459, 723-730, 814-930, 1080-1113)
-  - Decides: whether the watch or the keeper hands the notice, that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
+  - Where: `src/agent_runner/github/watch.py` `_waits`, `_ready`, `_hand`, `_accepted`, `REHAND_S`, `_lost`, `_deliver`, `_hand_row`, `relayed` (674-733, 903-919, 949-954, 977-1058, 1496-1525)
+  - Decides: that the watch hands the notice itself in every live state (the keeper that handed it before is gone with ADR-1316 P9a, #1965),
+    that a suspended session is resumed for it (a VM start), that a person's prompt goes first, that a pause holds it, that a working session gets it held by the guest, that a notice untaken for 600 s is handed again, and that an ended session's notice goes sealed to the hub.
   - Package: WP-28
 - ID: GU-02
   - Risk: medium
@@ -2350,6 +2401,16 @@ covers that.
   - Where: `src/agent_runner/install/root.py` `maintain` (539), `ensure_golden` (445), `ensure_work_image` (462), `ensure_watcher` (498), `_started_status` (215), `postinstall` (230), `prune_versions` (129); `src/agent_runner/install/daemons.py` `maintenance_plist` (54)
   - Decides: Every 15 minutes: build a golden when no ready one has the installed pins (an own device only once a session needed one), build a work image when the newest is not from the installed sources, load the network-boundary watcher again when it does not run, and remove the whole installation when the runner's status says the hub removed the device.
   - Package: WP-02
+- ID: MI-45
+  - Risk: medium
+  - Verdict: moves
+  - Kind: threshold, schedule, local-state
+  - Where: `src/agent_runner/orchestrator/work.py` `TAKEOVER_SECONDS` (74), `sweep` (314); `src/agent_runner/orchestrator/moves.py` `_adoptable` (233), `adopt` (249); line numbers of `develop` fdbfe1d (#1993, 3f5d9044d, added the name; the inventory had missed it)
+  - Decides: How long the orchestrator row and the kept sealed state of an ended main session stay on the device (24 hours): `work.sweep` keeps them that long and then ends the guest's orchestrator and forgets the row, and `moves._adoptable` hands the state over to the next main session of the same task and owner only within that time (ADR-940 section 7).
+    It is a copy of the hub's `TAKEOVER_BOUND_SECONDS` (`agent_hub.agents.orchestrator`: `_parked_of`, `expire_restores`, the job `agents.restore_bound`), a policy threshold and a schedule, not a physical necessity (ADR-820 section 3).
+  - Why: the sweep's schedule and the takeover bound move to the hub, which orders the takeover and the forgetting; `_adoptable`'s copy of the bound is removed once the hub's order is authoritative.
+  - Allow-list: `tests/platform/runner_decisions/WP-13.json`, entry `agent_runner.orchestrator.work:TAKEOVER_SECONDS`, `ceiling` 4 (a decision the inventory had missed, so a new item may add it)
+  - Package: WP-13
 - ID: MQ-01
   - Risk: medium
   - Verdict: moves
@@ -2581,8 +2642,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, schedule, threshold, local-state
-  - Where: `src/agent_runner/operations/pipeline.py` `Pipeline._noted_check` (597-627), `_quota_wait` (653), `_attempts` (1153-1166), `github_waiting` (823)
-  - Decides: that an operation waits up to 2 hours for the quota's reset (not counted as an attempt), is checked again 30 s after GitHub failed, and that the branch keeper leaves GitHub alone meanwhile.
+  - Where: `src/agent_runner/operations/pipeline.py` `Pipeline._noted_check` (597-627), `_quota_wait` (653), `_attempts` (1153-1166); `github_waiting` (823) was removed by ADR-1316 work package P9a (pull request #1965), its only caller was the branch keeper
+  - Decides: that an operation waits up to 2 hours for the quota's reset (not counted as an attempt) and is checked again 30 s after GitHub failed; until ADR-1316 P9a also that the branch keeper left GitHub alone meanwhile.
   - Package: WP-08
 - ID: SE-45
   - Risk: medium
@@ -2969,13 +3030,13 @@ covers that.
   - Kind: schedule, retry-policy, threshold, local-state, policy-check
   - Where: `src/agent_runner/github/events.py` `PULL_S` (74), `LIVE_S` (75), `REFUSED_S` (76), `KEEPER_MIN_S` (77), `apply` (150), `opens` (209), `route` (217), `pull` (248), `run` (306), `keeper_pause` (318); `src/agent_runner/github/quota.py` `ResponseCache.set_live` (479), `ResponseCache.is_live` (484), `ResponseCache.touch` (466); `src/agent_runner/github/client.py` `GitHubClient._fresh` (577)
   - Decides: that the feed is read on every hint and at least every 60 s, from the feed's current end at a daemon's first read, and not for 3600 s after a `403`; that an owner's hooks count as live for 180 s after an answer, only while this device holds the key of the epoch the hub names and every event of that answer opened (then the fresh windows of GB-29 grow to 600 s);
-    which kept answers an event ends (a `push` all of the repository, a failed or new check event the commit's checks, a successful or running one nothing); and that a `push` or `pull_request` starts the keeper round early, at least 15 s after the event (GB-40).
+    which kept answers an event ends (a `push` all of the repository, a failed or new check event the commit's checks, a successful or running one nothing); and that a `push` or `pull_request` starts the conflict watch's next tick early (the keeper's round until ADR-1316 P9a), at least 15 s after the event (GB-40).
   - Package: WP-30
 - ID: GA-43
   - Risk: medium
   - Verdict: removed
   - Kind: measure-decide, schedule
-  - Where: `src/agent_runner/github/keeper.py` `watch` (1168), `_tell_conflict` (1189)
+  - Where: removed with the branch keeper (ADR-1316 P9a, pull request #1965); was: `src/agent_runner/github/keeper.py` `watch` (1168), `_tell_conflict` (1189)
   - Decides: reads GitHub's `mergeable` each round and tells the conflict once per base tip; never merges into a fork.
   - Package: WP-28
 - ID: MI-39
@@ -3333,7 +3394,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: local-state, policy-check
-  - Where: `src/agent_runner/github/keeper.py` `moved` (1250), `MOVED` (1243), `watch` (1204-1240); `src/agent_runner/github/watch.py` the link round (1026-1030)
+  - Where: `src/agent_runner/github/watch.py` `moved`, `MOVED`, `own_forks`, `FORK_CANDIDATES`, `_hub_conflict`, `_github_round` (the branch keeper's `moved` until ADR-1316 P9a)
   - Decides: that the conflict of a pull request from a fork is no longer told (the link is reported `checking`) once this device holds a succeeded `github.create_branch` of the task in the repository itself at the pull request's head commit; a new head counts as the old pull request again.
   - Package: WP-28
 - ID: DW-05
@@ -3522,9 +3583,21 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: fallback, threshold
-  - Where: `src/agent_runner/github/watch.py` `_notice`, `_sealed`, `_seal`, `report`, `_unread`, `run_once` (641-720, 1046-1062, 1151-1158, 1196)
-  - Decides: that a notice too long to seal is replaced by a short one without files, that a sealed notice is built once per conflict, row and person, that 8 links are read at a time, and that an unreadable link is reported `checking`.
+  - Where: `src/agent_runner/github/watch.py` `NOTICE`, `_notice`, `_sealed`, `report`, `_unread`, `run_once` (848-889, 1462-1478, 1763-1778, 1804-1849)
+  - Decides: that the notice of a conflict is one fixed text (`NOTICE`, watch.py:848) bound only to the pull request, its branch, its base and the base tip, naming no files and no fork (`github.merge_base` names the files), so one prompt ID carries one text;
+    that a sealed notice is built once per conflict, row and person; that 8 links are read at a time; and that an unreadable link is reported `checking`.
+    The short form without files of a notice too long to seal (`_seal`) is gone with ADR-1316 P9a (#1965): the text never holds files.
   - Package: WP-28
+- ID: GB-50
+  - Risk: low
+  - Verdict: moves
+  - Kind: threshold, schedule, fallback
+  - Where: `src/agent_runner/github/quota.py` `OWN_FLOOR_RECHECK_S` (126), `Budget.recheck` (528), `Budget.hold` (546); line numbers of `develop` a6bc5da (#2108 added the name; the inventory had missed it)
+  - Decides: How long a request held below the daemon's own floors of GB-28 waits before the scheduler judges it again (at most 60 s instead of until the reset): the daemon's own floors hold only while no view of the hub does, and the next report may bring a view with lower floors.
+    It is a copy of the hub's `agent_hub.github_budgets.view.VALID_FOR_S`, a policy threshold and a schedule of a fallback, not a physical necessity (ADR-820 section 3).
+  - Why: goes with the scheduler of GB-28: once the central executor holds the one budget of an account, no device holds a request below a floor of its own, and the bound of a hold is the hub's.
+  - Allow-list: `tests/platform/runner_decisions/WP-30.json`, entry `agent_runner.github.quota:OWN_FLOOR_RECHECK_S`, `ceiling` 18 (a decision the inventory had missed, so a new item may add it)
+  - Package: WP-30
 - ID: GU-13
   - Risk: low
   - Verdict: moves
@@ -3770,6 +3843,7 @@ covers that.
   - Kind: fallback, schedule, local-state
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager._lost` (1503), `rebuild_pass` (1543), `_restart_failed` (1252)
   - Decides: that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory.
+    Since the ADR-093 addendum of 2026-12-22 no VM is made either when no session of the lost VM waits to continue (`vm.rebuild_unneeded`).
   - Package: WP-01
 - ID: VM-31
   - Risk: low
@@ -4279,6 +4353,17 @@ covers that.
     The time limits bound one Docker call, one start or one proxy request, never a choice of the device.
     No runner device runs it.
   - Package: -
+- ID: MI-44
+  - Risk: low
+  - Verdict: stays
+  - Kind: bound
+  - Where: `src/agent_runner/rlimits.py` `bound`, `runner_process_need`, `runner_process_limit`, `bound_runner`, `bound_root`, `bound_ci`, `shell_limits`, `PROCESS_FACTOR`; used by `src/agent_runner/lifecycle.py` `run_daemon`, `src/agent_runner/install/root.py` `maintain`, `src/agent_runner/ci/controller.py` `main`, `src/agent_runner/workvm/firewall.py` `watch_script`
+  - Decides: the resource limits every daemon of the platform on a device sets for itself at its start with setrlimit(2), soft and hard alike (ADR-2020 L2 and L3, package ML-02).
+    The processes of the runner's account are twice its largest build-out, 1024 to 2048, on an own device up to 4096 with the owner's session; the CI controller's account gets 128.
+    The open files of each process are the runner's HOT-61 limit, 10240 for the other daemons, and no daemon writes a core file.
+    The limits are never set through launchd's plist keys, which also set the machine's `kern.max*`.
+    A physical necessity of ADR-820 section 3: only the device's kernel can refuse a process or a descriptor of a runaway on the device, so that a failure of the platform ends at its own account or process and never blocks macOS (owner decision of 2026-12-22); the values follow from the host and the code, nothing is chosen at run time.
+  - Package: -
 - ID: MQ-10
   - Risk: low
   - Verdict: stays
@@ -4584,6 +4669,29 @@ covers that.
   - Kind: bound
   - Where: `src/agent_runner/workvm/unquota.py` `COPY_TIMEOUT`
   - Decides: that `du` over the slot homes in `workvm unquota` (#1855), a command a person runs as root, ends after 12 hours; the source still serves, untouched.
+  - Package: -
+- ID: WV-51
+  - Risk: low
+  - Verdict: stays
+  - Kind: threshold
+  - Where: `src/agent_runner/runplace/source.py` `FOLLOW_POLL`, `STORED_SECONDS` (its ticket's poll is the work VM queue's own `QUEUE_POLL` of `src/agent_runner/workvm/manager.py`, a transport interval of not-decisions.json); `stream.py` `PAIR_SECONDS`, `CREDIT_SECONDS`, `WINDOW`, `HELD_RECORDS`, `FRAGMENT_BYTES`; `target.py` `REPORT_SECONDS`
+  - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
+    Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
+    Also how long a sender waits for its receiver's next credit, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, and how often a report to a hub that is away is tried again.
+    That count, `target.REPORT_TRIES`, is a transport retry of ADR-820 section 3 that the guard's word list does not name, so neither allow-list carries it; it bounds only `alive`, `refused` and `ended`, while `accepted` and `started`, which decide whether an attempt goes on, are asked until the hub answers (`target.UNTIL_ANSWERED`), so the hub's lease decides.
+    Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and until when a result stays open the hub decides (ADR-1776 sections 2, 3 and 6).
+    A target waits for a workspace while the hub keeps the attempt and keeps a sealed result until the hub's `keep_until`; a source offers the workspace whenever the hub answers that the attempt waits for it.
+    Its bounds are the placement, the start token, the lease, `TRANSFER_WINDOW`, `RUN_ATTEMPTS` and `RESULT_KEEP` of `agent_hub.runplace.store`; the device's bounds only end a wait of its own processes, sockets and files, like `MAX_PER_VM` of WV-47.
+  - Package: -
+- ID: VM-58
+  - Risk: low
+  - Verdict: stays
+  - Kind: bound
+  - Where: `src/agent_runner/spawner.py` `RUNNING`, `RUNNING_LIMIT`, `RUNNING_WAIT_S`, `run`, `start`
+  - Decides: that at most 256 processes the runner started run at once on the device, and that a start beyond waits at most 10 s for a place and is then refused (`spawn_refused process_limit`, log line `runner.spawn refused`).
+    A bound of the device's own processes (ADR-820 section 3 items 1 and 2, like WV-48): on 2026-12-22 a production runner device's directory service stopped answering, every helper of the runner hung in a user lookup, and the samplers and passes kept starting new ones.
+    A blocking start on the thread of a running event loop waits for no place, because only that loop frees the places of its processes.
+    The callers read a refusal as a command that could not run; the hub decides nothing by it, and a refusal code of its own in the answers and a metric for the hub are still missing (ADR-820 section 5).
   - Package: -
 
 ## Areas
@@ -5083,10 +5191,14 @@ covers that.
   - Items: MQ-04
 - Module: `src/agent_runner/ci/migrations.py`
   - Items: MQ-14
+- Module: `src/agent_runner/ci/placed.py`
+  - Items: none - runs a check the hub placed here and hands one without room to the hub (ML-20); where it runs and whether it comes back (`BACK`, also the hub's `unplaced`) are the hub's, no deadline of the device (E-76); `CLAIM_RETRY_S` is transport (`not-decisions.json`); the sealed parts and the ticket (key and run nonce) are crypto and format
 - Module: `src/agent_runner/ci/publish.py`
   - Items: none - checks the format of an image archive and pushes it by the registry protocol (format, transport)
 - Module: `src/agent_runner/ci/signing.py`
   - Items: none - signs an image's digest and verifies the signature read back in the simple signing form of `cosign` (format, crypto); the central executor calls it on the hub's order, nothing is chosen
+- Module: `src/agent_runner/ci/reconcile.py`
+  - Items: none - registers the reconcile step of the checks the hub placed on this device (ML-20)
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
@@ -5118,7 +5230,7 @@ covers that.
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/obligations.py`
-  - Items: none - reports the review facts of a merged pull request where the hub's answer asks for them (`read_reviews`, else `unread`) and hands the instruction of a merge obligation to the session the hub names (`session_id`); the hub decides what is read, who is instructed and what is owed (ADR-1153)
+  - Items: CT-44
 - Module: `src/agent_runner/contexts/outcomes.py`
   - Items: CT-23
 - Module: `src/agent_runner/contexts/prlinks.py`
@@ -5304,6 +5416,10 @@ covers that.
   - Items: none - test vectors only
 - Module: `src/agent_runner/crypto/wrap.py`
   - Items: none - wrap format only
+- Module: `src/agent_runner/decisions/__init__.py`
+  - Items: none - the one reader of the hub's decisions (ADR-820, WP-00): it holds and checks what the hub sent and keeps it in the home, deciding nothing
+- Module: `src/agent_runner/decisions/reconcile.py`
+  - Items: none - the reconcile step that takes the hub's decisions of each device state, deciding nothing
 - Module: `src/agent_runner/dfxdebug/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/dfxdebug/access.py`
@@ -5378,6 +5494,8 @@ covers that.
   - Items: GA-06
 - Module: `src/agent_runner/github/artefacts.py`
   - Items: GA-07
+- Module: `src/agent_runner/github/attribution.py`
+  - Items: none - pure derivation of the approval gate's attribution patterns from the vendor list of `vendor_names.py` at import, no I/O and no decision; the gate's use of them is the item of `approval_gate.py`
 - Module: `src/agent_runner/github/autofix.py`
   - Items: none - hands the hub's order "fix merge conflicts" with the hub's text, re-hand time and hold, and reports what happened; it reads no GitHub (ADR-1088; the hub decides)
 - Module: `src/agent_runner/github/automerge.py`
@@ -5390,8 +5508,6 @@ covers that.
   - Items: GA-09, GA-10
 - Module: `src/agent_runner/github/checkout.py`
   - Items: GA-09, GA-10, GA-11
-- Module: `src/agent_runner/github/checks_rule.py`
-  - Items: RG-03
 - Module: `src/agent_runner/github/client.py`
   - Items: DW-02, GA-12, GA-13, GA-14, GA-15
 - Module: `src/agent_runner/github/comments.py`
@@ -5409,7 +5525,7 @@ covers that.
 - Module: `src/agent_runner/github/dispatch_facts.py`
   - Items: none - the form of the facts of `github.workflow_dispatch` for the hub (the link tags of `crypto.pr_link_tag`, the fact `workflow`) and of the hub's answer (its tag, or the reason of its refusal and that reason's sentence), and the check that the executor got the hub's decision (ADR-1259 section 3, rule E-76); it admits nothing by a rule of its own and has no default
 - Module: `src/agent_runner/github/events.py`
-  - Items: DW-02, DW-03
+  - Items: DW-02, DW-03, GA-38
 - Module: `src/agent_runner/github/executors.py`
   - Items: none - registry table only (it fixes which `github.*` types this device executes; the routing is ADR-538 P1/P4)
 - Module: `src/agent_runner/github/fix_instruction.py`
@@ -5436,10 +5552,8 @@ covers that.
   - Items: none - reads the facts of the label `ci` at GitHub for the hub, which decides (ADR-983); refuses nothing
 - Module: `src/agent_runner/github/label_names.py`
   - Items: none - tells whether a label list or a request names the label `ci` (facts for the hub)
-- Module: `src/agent_runner/github/keeper.py`
-  - Items: DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44
-- Module: `src/agent_runner/github/keeper_migrations.py`
-  - Items: DY-01, GA-45
+- Module: `src/agent_runner/github/labeller.py`
+  - Items: GA-55
 - Module: `src/agent_runner/github/listing.py`
   - Items: GA-46
 - Module: `src/agent_runner/github/merge.py`
@@ -5456,6 +5570,8 @@ covers that.
   - Items: GB-01
 - Module: `src/agent_runner/github/merge_prep.py`
   - Items: GB-02, GB-03
+- Module: `src/agent_runner/github/migration_note.py`
+  - Items: DY-01
 - Module: `src/agent_runner/github/migration_numbers.py`
   - Items: DY-01, GB-04
 - Module: `src/agent_runner/github/moved_target.py`
@@ -5491,13 +5607,15 @@ covers that.
 - Module: `src/agent_runner/github/push.py`
   - Items: GB-17, GB-26, GB-27
 - Module: `src/agent_runner/github/quota.py`
-  - Items: DW-02, GB-28, GB-29, GB-30
+  - Items: DW-02, GB-28, GB-29, GB-30, GB-50
 - Module: `src/agent_runner/github/reach.py`
   - Items: GB-31
 - Module: `src/agent_runner/github/ready_rule.py`
   - Items: RG-01
 - Module: `src/agent_runner/github/ready_shapes.py`
   - Items: RG-01
+- Module: `src/agent_runner/github/ready_target.py`
+  - Items: none - names the target of a Ready for the hub (WP-29b of ADR-1932), which decides it and writes it; refuses nothing itself
 - Module: `src/agent_runner/github/rebase.py`
   - Items: GB-32, GB-33
 - Module: `src/agent_runner/github/reconcile.py`
@@ -5521,7 +5639,7 @@ covers that.
 - Module: `src/agent_runner/github/snapshot.py`
   - Items: GB-37, GB-38, RV-06
 - Module: `src/agent_runner/github/stand_in.py`
-  - Items: none - the nil ID of the branch keeper's stand-in operation for the identity resolution; it decides nothing
+  - Items: none - the stand-in operation of the identity resolution of the background reads (`Stand`, the nil ID) and its resolution (`client_data`, the branch keeper's until ADR-1316 P9a); it decides nothing
 - Module: `src/agent_runner/github/tarsafe.py`
   - Items: GB-39
 - Module: `src/agent_runner/github/tasks.py`
@@ -5711,6 +5829,8 @@ covers that.
   - Items: none - measures the CPU of every VM and reports it (physics, format)
 - Module: `src/agent_runner/metrics/device.py`
   - Items: none - measures own host
+- Module: `src/agent_runner/metrics/guestdisk.py`
+  - Items: none - measures the disk inside every VM and reports it (physics, format)
 - Module: `src/agent_runner/metrics/loopwatch.py`
   - Items: none - watches own process
 - Module: `src/agent_runner/metrics/memory.py`
@@ -5887,7 +6007,7 @@ covers that.
 - Module: `src/agent_runner/orchestrator/journal.py`
   - Items: MI-23
 - Module: `src/agent_runner/orchestrator/moves.py`
-  - Items: MI-22
+  - Items: MI-22, MI-45
 - Module: `src/agent_runner/orchestrator/reconcile.py`
   - Items: none - runs hub's items in order
 - Module: `src/agent_runner/orchestrator/store.py`
@@ -5895,7 +6015,7 @@ covers that.
 - Module: `src/agent_runner/orchestrator/vm_retire.py`
   - Items: MI-22
 - Module: `src/agent_runner/orchestrator/work.py`
-  - Items: MI-20, MI-24
+  - Items: MI-20, MI-24, MI-45
 - Module: `src/agent_runner/orgs/__init__.py`
   - Items: none - empty package marker
 - Module: `src/agent_runner/orgs/audit.py`
@@ -6142,10 +6262,29 @@ covers that.
   - Items: MI-33
 - Module: `src/agent_runner/reviews/store.py`
   - Items: MI-33
+- Module: `src/agent_runner/rlimits.py`
+  - Items: MI-44
 - Module: `src/agent_runner/rules/__init__.py`
   - Items: none - empty file
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
+- Module: `src/agent_runner/runplace/__init__.py`
+  - Items: none - the package of placed test runs (ADR-1776)
+    Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
+- Module: `src/agent_runner/runplace/reconcile.py`
+  - Items: none - follows the attempts the hub placed on this device from the desired state (ADR-1776 section 1)
+    The hub names them only while its switch `placed_test_runs` is on (`src/agent_hub/features.json`).
+- Module: `src/agent_runner/runplace/seal.py`
+  - Items: none - sealing and signing of the order, the workspace parts and the result (ADR-1776 section 5)
+    Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
+- Module: `src/agent_runner/runplace/source.py`
+  - Items: WV-51
+- Module: `src/agent_runner/runplace/stream.py`
+  - Items: WV-51
+- Module: `src/agent_runner/runplace/target.py`
+  - Items: WV-51
+- Module: `src/agent_runner/runplace/wiring.py`
+  - Items: none - builds the source and the target from the runner's keys and hub client
 - Module: `src/agent_runner/sealfile.py`
   - Items: none - sealed scratch file format (crypto, format)
 - Module: `src/agent_runner/selfcheck/__init__.py`
@@ -6229,7 +6368,7 @@ covers that.
 - Module: `src/agent_runner/skills/settings.py`
   - Items: AD-03
 - Module: `src/agent_runner/spawner.py`
-  - Items: none - process start mechanics
+  - Items: VM-58
 - Module: `src/agent_runner/startguard/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/startguard/counts.py`
@@ -6518,6 +6657,8 @@ covers that.
   - Items: WV-40, WV-41
 - Module: `src/agent_runner/workvm/lifetime.py`
   - Items: none - applies the hub's hard lifetime of a test or CI VM and its windows (`run_vm_lifetime` of the device state, ADR-1849) on the host's clock and has no value of its own; a value it cannot read refuses the run or check visibly (`decision_missing run_vm_lifetime`)
+    A placed run's target applies it to the run's VM and refuses its attempt `decision_missing` (`agent_runner.runplace.target`, ADR-1776).
+    Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Module: `src/agent_runner/workvm/manager.py`
   - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-38, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
@@ -6528,6 +6669,11 @@ covers that.
   - Items: WV-17, WV-24
 - Module: `src/agent_runner/workvm/records.py`
   - Items: WV-05, WV-28
+- Module: `src/agent_runner/workvm/remote.py`
+  - Items: none - carries the calls of a work VM the hub placed on another device (ML-18) as sealed, numbered records between the two devices and decides nothing: where the VM runs is the hub's placement (transport, format)
+  - `ATTEMPTS` (transport): the source reopens a broken stream for the same call under its ID, which the target runs at most once and answers again from its kept result, so a repetition never repeats an effect and is no retry policy
+  - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
+  - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
 - Module: `src/agent_runner/workvm/service.py`

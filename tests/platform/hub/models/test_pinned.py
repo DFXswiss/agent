@@ -641,9 +641,12 @@ def test_the_second_programs_family_is_left_out_once_the_task_read_production_lo
 
         monkeypatch.setattr(access_module, "program_step", never)
         read = dataclasses.replace(facts, logs=True)
-        assert access_module._program_order(connection, read) == Order(reason=access_module.QUOTA)
+        reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
+        assert access_module._program_order(connection, read, reader) == Order(reason=access_module.QUOTA)
+        # no step was read (`Reader.program`), so the former access is judged fail closed (`Reader._former_program`)
+        assert reader.program == {}
         # the first program's session is not this rule's (its walk keeps its own, `walk` with `logs`)
-        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None)) is None
+        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None), reader) is None
 
 
 def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -> None:
@@ -886,8 +889,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
             online_seconds=60,
         )
         assert [item.device_id for item in back.candidates] == [keys.device.id]
-    # a subagent on another device: only a device that runs the program; the parent's device has no room here, so with
-    # no other that runs it no device is named and the child waits (rule E-92: never a full device, `placement.Waits`)
+    # a subagent on another device: only a device that runs the program, else it stays with its parent
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
     keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
@@ -896,14 +898,13 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     monkeypatch.setattr(capacity_room, "eligible", lambda found, _now: [(item, room_fit) for item in found])
     parent = UUID(keys.device.id)
 
-    def child_device() -> UUID | child_placement.Waits | None:
+    def child_device() -> UUID | None:
         with keys.hub.pool.connection() as connection:
             pinned_task = lock_task(connection, task)
             assert pinned_task is not None
             return child_placement.device_for(connection, pinned_task, parent, now, 60)
 
-    # the other device does not run the program, the parent's has no room: nothing is named
-    assert child_device() == child_placement.Waits("capacity_exhausted", routable=True)
+    assert child_device() == parent  # the other device does not run the program
     # while the switch is off no device is asked for the runtime: the child goes to the device with room
     hub = keys.hub
     settings.bind(dataclasses.replace(hub.config, features=Switches("stg")))

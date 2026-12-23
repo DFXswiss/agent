@@ -612,17 +612,31 @@ def picture(account: Account, prepared: dict[str, Any], item: object) -> dict[st
     return cast(dict[str, Any], body) if valid else None
 
 
+ORG_SUBSCRIPTION_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
+"""The kinds a request about an organization's subscription may be of (ADR-1892, `agent_hub.requests.store.ORG_KINDS`;
+`program.login` the login of the organization's subscription of the second program, ADR-1882 as amended on
+2026-12-21): its device holds the organization's key, and its follow-ups and its screen name the organization again."""
+
+
 def resume(account: Account, request: str, kinds: tuple[str, ...], *, org: str | None = None) -> dict[str, Any]:
     """The prepared request of an earlier call, from the hub's view and the verified logs; `org`: a request about an
-    organization's subscription (ADR-1892), whose device holds the organization's key."""
+    organization's subscription (ADR-1892), whose device holds the organization's key - also without it when the hub's
+    view names the organization of such a request (`org_id`), so a follow-up (`claude login --request --code`,
+    `subscriptions check`) and the screen (`vnc --login`) of an admin's login find its device. A given `org` the view
+    contradicts is `invalid_argument`. The prepared request names it as `org` (None for a user's own)."""
     view = account.call("GET", f"/v1/device-requests/{segment(uuid_argument(request))}")
     kind, device = view.get("kind"), view.get("device_id")
     if kind not in kinds or not isinstance(device, str):
         raise PlatformError("invalid_argument", reason="request_kind")
+    named = view.get("org_id")
+    if kind in ORG_SUBSCRIPTION_KINDS and isinstance(named, str):
+        if org is not None and org != named:
+            raise PlatformError("invalid_argument", reason="org")
+        org = uuid_argument(named)
     keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
     if keys is None:
         raise PlatformError("no_device", reason="device_not_assigned")
-    return {"id": request, "kind": kind, "device": device, "keys": keys}
+    return {"id": request, "kind": kind, "device": device, "keys": keys, "org": org}
 
 
 def latest(view: dict[str, Any]) -> dict[str, Any] | None:

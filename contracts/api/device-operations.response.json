@@ -14,6 +14,30 @@
         "child_session_id": {
           "$ref": "../common.json#/$defs/uuid"
         },
+        "hold": {
+          "description": "WP-08/WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-19): whether and how long the device holds the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "wait": {
+          "description": "WP-08/WP-30 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-30): the wait of a step of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "workvm": {
+          "description": "WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-19): the size of the work VM of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "acting": {
+          "description": "WP-15 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-15): the acting person of the operation's turn; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "github_identity": {
+          "description": "WP-26 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-26): the GitHub identity the operation acts with; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "merge": {
+          "description": "WP-29 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-29): the merge gate's result for the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "pages": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the deployment, smoke test and retry of a Pages operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "mail": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the waits of a mail operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
         "replayed": {
           "type": "boolean"
         },
@@ -35,7 +59,7 @@
         "child_elsewhere": {
           "type": "boolean",
           "const": true,
-          "description": "subagent.request (ADR-631 section 7, rule E-92): the hub placed the child on another device with room, or the child waits without a device until the hub places it on one; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
+          "description": "subagent.request (ADR-631 section 7): the hub placed the child on another device with room; the requesting device keeps a record of the remote child and reaches it through the hub instead of starting it. Absent: the child starts on the requesting device as before"
         },
         "child_vm_cpus": {
           "$ref": "../common.json#/$defs/vm_cpus",
@@ -223,6 +247,20 @@
             "tag"
           ],
           "additionalProperties": false
+        },
+        "ready_target": {
+          "type": "object",
+          "description": "github.update_pull_request (WP-29b of ADR-1932), only to a registration whose ready_target wanted a draft out of draft: the hub accepted the Ready and its own writer marks the draft ready (agent_hub.prflow.ready); the device writes nothing. Without it (a hub below limits.api 9) the device refuses the update with rights_denied and ready_rule=hub_outdated",
+          "properties": {
+            "accepted": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "accepted"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -255,6 +293,30 @@
           ],
           "additionalProperties": false
         },
+        "hold": {
+          "description": "WP-08/WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-19): whether and how long the device holds the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "wait": {
+          "description": "WP-08/WP-30 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-30): the wait of a step of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "workvm": {
+          "description": "WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-19): the size of the work VM of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "acting": {
+          "description": "WP-15 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-15): the acting person of the operation's turn; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "github_identity": {
+          "description": "WP-26 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-26): the GitHub identity the operation acts with; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "merge": {
+          "description": "WP-29 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-29): the merge gate's result for the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "pages": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the deployment, smoke test and retry of a Pages operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "mail": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the waits of a mail operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
         "replayed": {
           "type": "boolean"
         }
@@ -279,6 +341,30 @@
         "error_code": {
           "$ref": "../common.json#/$defs/operation_error_code"
         },
+        "hold": {
+          "description": "WP-08/WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-19): whether and how long the device holds the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "wait": {
+          "description": "WP-08/WP-30 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-30): the wait of a step of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "workvm": {
+          "description": "WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-19): the size of the work VM of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "acting": {
+          "description": "WP-15 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-15): the acting person of the operation's turn; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "github_identity": {
+          "description": "WP-26 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-26): the GitHub identity the operation acts with; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "merge": {
+          "description": "WP-29 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-29): the merge gate's result for the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "pages": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the deployment, smoke test and retry of a Pages operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "mail": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the waits of a mail operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
         "replayed": {
           "type": "boolean"
         },
@@ -293,6 +379,33 @@
                 "workflow_changed",
                 "workflow_new",
                 "light_not_coordinated"
+              ]
+            }
+          },
+          "required": [
+            "refused"
+          ],
+          "additionalProperties": false
+        },
+        "ready_target": {
+          "type": "object",
+          "description": "github.update_pull_request rejected rights_denied by check H3e (WP-29b of ADR-1932), also on a repetition: the reason, so the session reads ready_rule=<reason> - not_own (the link tag is no link of the session's task, or the hub's own tie of exactly that tag - hub.pr_involvement and hub.core_pull_task - is missing or names another repository or number), not_coordinated (the hub keeps no facts of the repository), not_open, stale_head (the head moved since the pre-check), facts_unavailable (no fresh facts of exactly the head, the reader's row names no draft, or a person's hold that did not read yet), draft_hold (a person's convert_to_draft newer than a person's Ready, ADR-1905; who asks is no condition and lifecycle.auto_ready of the trusted .github/pr-guard.json refuses nothing), review_unreadable (the approval policy did not load when the hub built the facts, so no Review 2 model was decided), review1_missing, review2_defects, review2_missing (also a Review 2 without the model the hub decided), hub_writer_unavailable (the hub's writer cannot write for the organization now), replayed (a repetition the facts would pass now: the refusal stands)",
+          "properties": {
+            "refused": {
+              "type": "string",
+              "enum": [
+                "not_own",
+                "not_coordinated",
+                "not_open",
+                "stale_head",
+                "facts_unavailable",
+                "draft_hold",
+                "review_unreadable",
+                "review1_missing",
+                "review2_defects",
+                "review2_missing",
+                "hub_writer_unavailable",
+                "replayed"
               ]
             }
           },

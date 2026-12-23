@@ -21,18 +21,22 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub import features
 from agent_hub.agents import hosted, orchestrator, store
 from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.features import Switches
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import routes as org_routes
 from agent_hub.orgs.append import trust_entry
 from agent_hub.profiles import store as profiles_store
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
+from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.transitions import apply
-from agent_hub.tasks import service
+from agent_hub.stream.publish import CLOSE_KEYS
+from agent_hub.tasks import completion, service
 from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import agent_row, rows
 from tests.platform.hub.agents.test_orchestrator import (
@@ -53,6 +57,9 @@ from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 
 NOT_CONTRACT = {"contract": False}
+STEP_CONFIRMATION_OFF = Switches(features.LOCAL, frozenset(features.FEATURES) - {features.STEP_CONFIRMATION})
+"""Every feature on but `step_confirmation`: for the tests of the built refusal of a step of the person (ADR-1528
+section 3); with the switch on, `hub/stepconfirm/test_step_confirmation.py` holds the confirmation."""
 
 
 @pytest.fixture
@@ -597,6 +604,44 @@ def test_a_parked_orchestrator_is_never_taken_over_where_the_decision_does_not_a
     assert steps == (["parked", "dropped"] if case in dropped else ["parked"])
 
 
+def test_a_completing_page_ends_the_parked_orchestrator_of_the_task_it_closes(world: World, fleet: Fleet) -> None:
+    """ADR-1191 (V9) with ADR-940 section 7: the rule of `completion.complete_all` - a completing page of
+    `POST /v1/device/pr-outcomes` and the job `contexts.pulls_done` - closes a hosted orchestrator's task whose session
+    parked its pairing; the revocation `close_tasks` leaves to `completion._close_all` (`deferred`) runs after the stop
+    of the sessions: the agent is revoked `session_ended`, audited `agent.takeover` `dropped`, and its streams are
+    closed (`close_keys`)."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    transition(scene, "stopped")
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["vm_claim"]) == ("active", "missing")  # parked
+    world.hub.clock.advance(1)
+    now = world.hub.clock()
+    execute(
+        world.hub,
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
+        " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s, 'merged', %s, %s)",
+        scene.draft.default_wg,
+        f"w{0:041d}A",
+        scene.task,
+        scene.session,
+        now,
+        now,
+        now,
+    )
+    effects = Effects()
+    with world.hub.pool.connection() as connection, connection.transaction():
+        verdicts = completion.complete_all(connection, [uuid.UUID(scene.task)], now, effects)
+    assert verdicts == {uuid.UUID(scene.task): completion.Verdict(completion.COMPLETED)}
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"]) == ("revoked", "session_ended")
+    assert [detail["step"] for _agent, detail in _takeovers(scene)] == ["parked", "dropped"]
+    closing = [(audience.id, data) for audience, frame, data, _wg in effects.frames if frame == CLOSE_KEYS]
+    assert closing == [(scene.user_id, {"key_ids": [agent.key_id]})]
+
+
 FORMERLY_REFUSED_WRITES = [
     ("POST", "/v1/orgs/{org}/log"),  # members, workgroups, devices
     ("POST", "/v1/events"),  # whiteboards, profiles, the sealed fields of a task
@@ -662,6 +707,8 @@ def test_the_hosted_agent_edits_a_task_of_its_user_audited_as_its_agent(world: W
     assert rows(scene.hub, "SELECT urgency FROM hub.task WHERE id = %s", foreign) == [("normal",)]
 
 
+# the refusal as built without the step confirmation; with it on, `hub/stepconfirm/test_step_confirmation.py`
+@pytest.mark.parametrize("switches", [STEP_CONFIRMATION_OFF], ids=["step-confirmation-off"])
 def test_a_session_paired_agent_never_confirms_an_organization(
     world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -696,6 +743,7 @@ def test_a_session_paired_agent_never_confirms_an_organization(
     assert not trust_entry(None)
 
 
+@pytest.mark.parametrize("switches", [STEP_CONFIRMATION_OFF], ids=["step-confirmation-off"])  # the built refusal
 def test_the_hosted_agent_is_refused_only_the_steps_of_the_person(world: World, fleet: Fleet) -> None:
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
@@ -790,6 +838,7 @@ def test_the_hosted_agent_sets_a_monitor_as_its_user(world: World, fleet: Fleet)
     assert stored == [(300, 2)]
 
 
+@pytest.mark.parametrize("switches", [STEP_CONFIRMATION_OFF], ids=["step-confirmation-off"])  # the built limit
 def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World, fleet: Fleet) -> None:
     """The limit comes from the profile of the agent's own task, which never changes, not from the rows of the hosted
     orchestrators (`hosted_rows.ROWS`), of which `hub.hosted_orchestrator` names the newest task: the agent of the

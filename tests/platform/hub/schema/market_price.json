@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["resource", "text"],
+    ["unit", "text"],
+    ["price_pico_usd", "bigint"],
+    ["provider", "text"],
+    ["product", "text"],
+    ["region", "text"],
+    ["price_page", "text"],
+    ["read_on", "date"],
+    ["valid_from", "timestamp with time zone"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the market prices of the USD equivalent and the capacity reserved per session, VM, resource and price (ADR-477",
+      "section 7, migration 0070_task_consumption)"
+    ]
+  }
+}

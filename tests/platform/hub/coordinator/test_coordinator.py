@@ -90,18 +90,22 @@ def _tied(ops: Ops, task: str) -> str:
 
 def _pull(ops: Ops, task: str, *, repo: str | None = None, **columns: Any) -> str:
     """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137); in the
-    repository `repo` of `_tied` when given."""
+    repository `repo` of `_tied` when given. GitHub's merge state is `clean` for the head unless `columns` say
+    otherwise: no review is ordered on an unknown one (ADR-1417 point 4a), see `_head`."""
     repo = repo or _tied(ops, task)
     pull = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
-        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
-        " false, now(), 'reconcile')",
+        " mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted, merge_ready,"
+        " release, read_at, written_by, changed_files, changed_files_head) VALUES (%s, %s, %s, %s, 'Invented change',"
+        " 'dev-one', true, 'open', 'develop', 'feature', %s, 'clean', %s, true, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile', 1, %s)",
         pull,
         ops.desk.org,
         repo,
         NUMBER,
+        HEAD,
+        HEAD,
         HEAD,
     )
     _set(ops, repo, **columns)
@@ -109,6 +113,13 @@ def _pull(ops: Ops, task: str, *, repo: str | None = None, **columns: Any) -> st
 
 
 def _set(ops: Ops, repo: str, **columns: Any) -> None:
+    """Columns of the pull request's row; a new `head_sha` is read with a change, as the reader reads it (GitHub's
+    count of changed files for that head, ADR-1417 addendum of 2026-12-22), unless the count is named, and with
+    GitHub's merge state computed for it, unless `columns` name the merge state's head themselves."""
+    if "head_sha" in columns and "changed_files_head" not in columns:
+        columns = {**columns, "changed_files": 1, "changed_files_head": columns["head_sha"]}
+    if "head_sha" in columns and "mergeable_head_sha" not in columns:
+        columns = {**columns, "mergeable_head_sha": columns["head_sha"]}
     for name, value in columns.items():
         ops.desk.execute(f"UPDATE hub.core_pull SET {name} = %s WHERE repo_id = %s", value, repo)
 
@@ -150,7 +161,9 @@ def _checks(
     )
 
 
-def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: datetime, head: str = HEAD) -> None:
+def _review(
+    ops: Ops, repo: str, run: int, result: str, *, comment: int, at: datetime, head: str = HEAD, number: int = NUMBER
+) -> None:
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
     ops.desk.execute(
         "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
@@ -158,7 +171,7 @@ def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: dat
         str(uuid7()),
         ops.desk.org,
         repo,
-        NUMBER,
+        number,
         comment,
         run,
         head,
@@ -364,6 +377,7 @@ def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: M
     assert _post(ops, job["id"], session).json() == {"state": "delivered"}  # a repeat changes nothing
     assert _jobs(ops) == []
     assert _state(ops, task).order.delivered_at is not None  # type: ignore[union-attr]
+    _turn(ops, session)  # the session works the job (a delivered job holds until its `working`, #2055)
     _reviewed_and_closed(ops, task, session, repo, now)
 
 
@@ -375,6 +389,7 @@ def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: date
     assert review2 is not None
     assert (review2.kind, review2.comments, review2.labels, review2.report) == ("review_2", (501,), ("ci",), False)
     _post(ops, str(review2.id), session)
+    _turn(ops, session)
     _review(ops, repo, 2, "no_defect", comment=502, at=now)
     # the raw rollup counts the cancellers' skipped runs as success: never a reason to close
     _set(ops, repo, ci="success", labels=["ci"])
@@ -648,6 +663,7 @@ def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     first = _state(ops, task).order
     assert first is not None
     _post(ops, str(first.id), session)
+    _turn(ops, session)  # the session took the job; a delivered job without its `working` holds (#2055)
     other = "d" * 40
     _set(ops, repo, head_sha=other)
     assert _sweep(ops, now + timedelta(minutes=1)) == 1
@@ -658,17 +674,49 @@ def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     ]
 
 
+def test_a_head_without_change_gets_no_job_until_the_first_change(ops: Ops) -> None:
+    """ADR-1417 addendum of 2026-12-22: the reader's count of changed files of 0 for exactly the head (the signed empty
+    start commit of a new draft) gives no job and audits `no_change_yet` once; a count of another head is unknown; the
+    first head with a change gets `review_1`."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, changed_files=0)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 0
+    state = _state(ops, task)
+    assert (state.step, state.wait_reason, state.order) == ("observe", "no_change_yet", None)
+    assert _sweep(ops, now + timedelta(minutes=1)) == 0
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-2:] == [
+        {"mode": "coordinator", "step": "observe"},
+        {"mode": "coordinator", "step": "observe", "reason": "no_change_yet"},
+    ]
+    other = "d" * 40
+    _set(ops, repo, head_sha=other, changed_files=0, changed_files_head=HEAD)  # the hand-off moved the head first
+    assert _sweep(ops, now + timedelta(minutes=2)) == 0
+    assert (_state(ops, task).head, _state(ops, task).order) == (other, None)  # not counted yet: a while, no job
+    _set(ops, repo, changed_files=3, changed_files_head=other)  # the reader's read of the pushed change
+    assert _sweep(ops, now + timedelta(minutes=3)) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.head) == ("review_1", other)
+
+
 def _another(ops: Ops, task: str, repo: str, number: int, head: str) -> None:
-    """A further pull request `number` of the task in the repository `repo` of `_tied`, linked by its title."""
+    """A further pull request `number` of the task in the repository `repo` of `_tied`, linked by its title, read with
+    a change and clean for its head as `_pull`."""
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
-        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
-        " false, now(), 'reconcile')",
+        " mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted, merge_ready,"
+        " release, read_at, written_by, changed_files, changed_files_head) VALUES (%s, %s, %s, %s, 'Invented change',"
+        " 'dev-one', true, 'open', 'develop', 'feature', %s, 'clean', %s, true, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile', 1, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
         number,
+        head,
+        head,
         head,
     )
     ops.desk.execute(
@@ -703,6 +751,7 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     assert first.order is not None
     assert (first.number, first.order.kind) == (NUMBER, "review_1")
     _post(ops, str(first.order.id), session)
+    _turn(ops, session)  # its turn ended: the task's next job may follow (Review 1 of #2055)
     # the older pull request has counted 8 rounds: they stay its own (Review 1 of #1958)
     ops.desk.execute(
         "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{rounds}', '8') WHERE task_id = %s", task
@@ -730,6 +779,7 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     [job] = _jobs(ops)  # the newest one's job; the older one's job was delivered before
     assert job["id"] == str(newest.order.id)
     _post(ops, job["id"], session)
+    _turn(ops, session)
     # the older pull request NUMBER: Review 1 clean, a Review 2 record with defects
     _review(ops, repo, 1, "no_defect", comment=950, at=now + timedelta(minutes=2))
     _review(ops, repo, 2, "defects", comment=951, at=now + timedelta(minutes=2))
@@ -747,6 +797,42 @@ def test_every_open_pull_request_of_a_task_is_driven(ops: Ops) -> None:
     device = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "device"]
     assert device[-1] == {"mode": "coordinator", "step": "fixing", "number": NUMBER}
     _restored_and_kept_closed(ops, task, session, repo, second=second, newer=newer, now=now)
+
+
+def test_the_pull_request_before_keeps_its_state_when_its_new_job_waits_behind_the_newer_one(ops: Ops) -> None:
+    """Review 2 of #2144 at 4c2e688 (R2-2): a newer pull request becomes the task's while the one before gets a new job
+    in the same pass (Review 1 found defects); that job must wait behind the newer one's first job (`store._one_job`),
+    so the one before keeps its state under `others` - its step, its job and its rounds - and gets its fix job once the
+    newer one's turn ended."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    first = _state(ops, task)
+    assert first.order is not None
+    _post(ops, str(first.order.id), session)
+    _turn(ops, session)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{rounds}', '3') WHERE task_id = %s", task
+    )
+    _review(ops, repo, 1, "defects", comment=960, at=now + timedelta(minutes=1))
+    newer = NUMBER + 1
+    _another(ops, task, repo, newer, "e" * 40)
+    _sweep(ops, now + timedelta(minutes=2))
+    kept = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert kept.order is not None
+    assert (kept.step, kept.rounds, kept.order.id) == ("review_1", 3, first.order.id)
+    newest = _state(ops, task)
+    assert newest.order is not None
+    assert (newest.number, newest.order.kind) == (newer, "review_1")
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=3))
+    fixing = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.comment_id, fixing.rounds) == ("fix_review", 960, 4)
 
 
 def _restored_and_kept_closed(
@@ -815,6 +901,7 @@ def test_an_older_pull_request_seen_first_gets_no_second_closing_and_its_own_wai
     _review(ops, repo, 2, "no_defect", comment=963, at=now, head="d" * 40)
     ops.desk.execute("UPDATE hub.core_repo SET reader = 'not_configured', reconcile_seconds = NULL WHERE id = %s", repo)
     _post(ops, str(newest.order.id), session)
+    _turn(ops, session)
     _sweep(ops, now + timedelta(minutes=1))
     older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
     assert (older.step, older.wait_reason, older.wait_code) == ("checks", "read_failed", "not_configured")
@@ -856,6 +943,16 @@ def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing
     assert not [row for row in hub if row.get("number") == NUMBER]
     _session(ops, session, "idle")
     _sweep(ops, now + timedelta(minutes=1))
+    # one undelivered job of the task at a time (Review 2 of #1958): the newest one's job first, the older one waits
+    first = _state(ops, task).order
+    assert first is not None
+    assert first.kind == "review_1"
+    assert store.OTHERS not in _driver(ops, task)
+    _post(ops, str(first.id), session)  # delivered; the hub has no transition of the session since (Review 1 of #2055)
+    _sweep(ops, now + timedelta(minutes=1, seconds=15))
+    assert store.OTHERS not in _driver(ops, task)  # the delivered job's turn may still run: the older one still waits
+    _turn(ops, session)  # the session works the job and its turn ends
+    _sweep(ops, now + timedelta(minutes=1, seconds=30))
     older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
     assert older.order is not None
     assert (older.step, older.order.kind, older.closed_head) == ("review_1", "review_1", False)
@@ -892,9 +989,10 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     """Review 1 of #1958 (rounds 4 and 5): the global audit lock stays behind every read (ADR-1191 section 3) - every
     pull request is read and decided first, then the pass's one wake (a start audits its session), then the rows: in a
     pass in which the newest pull request's job starts a session while an older one is decided, no read of a pull
-    request follows the start and the older one's job wakes nothing more; in one in which the newest pull request
-    audits its `closed` and an older one's job starts a session, the start comes before every row. A kept older pull
-    request that is closed is decided `closed`, audited with its number, and stays kept, not read again."""
+    request follows the start and the older one's job waits (one undelivered job of the task at a time, Review 2 of
+    #1958); in one in which the newest pull request audits its `closed` and an older one's job starts a session, the
+    start comes before every row. A kept older pull request that is closed is decided `closed`, audited with its
+    number, and stays kept, not read again."""
     now = _now(ops)
     task, session = _on(ops)
     other, _other_session = ops.session()
@@ -920,23 +1018,22 @@ def test_the_audit_comes_after_every_wake_and_a_closed_older_pull_request_is_dec
     monkeypatch.setattr(store, "audit", audit)
     monkeypatch.setattr(openpulls, "start_main", start_main)
     monkeypatch.setattr(store, "_facts_of", facts_of)
-    # the newest one's job starts the session after both reads; the older one's job, decided too, wakes nothing more
+    # the newest one's job starts the session after both reads; the older one's job waits behind it
     _sweep(ops, now)
-    assert events == ["read", "read", "start", "audit review_1", "audit review_1", "audit review_1"]
+    assert events == ["read", "read", "start", "audit review_1", "audit review_1"]
     [started] = _main_sessions(ops, task)
-    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
-    assert older.order is not None
-    assert (older.order.kind, older.order.woken) == ("review_1", None)
+    assert store.OTHERS not in _driver(ops, task)  # its first decision is not taken: it stays unkept
     _ended(ops, started[0], "stopped", now)
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", second)  # the newest closes
     events.clear()
     _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(seconds=1))
-    # the newest one's `closed` and the older one's start: both read first, the start next, every row after it
-    assert events == ["read", "read", "start", "audit closed", "audit review_1"]
+    # the newest one's `closed` and the older one's first job with its start: both read first, the start next, every
+    # row after it
+    assert events == ["read", "read", "start", "audit closed", "audit review_1", "audit review_1"]
     assert _state(ops, task).step == "closed"
     hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
     review1 = {"mode": "coordinator", "step": "review_1", "job": "review_1", "head": HEAD, "number": NUMBER}
-    assert hub[-2:] == [{"mode": "coordinator", "step": "closed"}, {**review1, "reason": "session_ended"}]
+    assert hub[-3:] == [{"mode": "coordinator", "step": "closed"}, review1, {**review1, "reason": "session_ended"}]
     # the older one closes: decided `closed` with its number, its state kept; a later pass reads it no more
     ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", repo)
     _sweep(ops, now + openpulls.GUARD_AFTER + timedelta(minutes=1))
@@ -1000,6 +1097,234 @@ def test_a_kept_state_of_the_newest_pull_request_beside_its_own_is_dropped(ops: 
     _sweep(ops, now + timedelta(minutes=1))
     assert store.OTHERS not in _driver(ops, task)
     assert len(audit_rows(ops.desk, "task.mode_driver")) == rows
+
+
+def test_a_task_has_one_undelivered_job_at_a_time(ops: Ops) -> None:
+    """Review 2 of #1958: two open pull requests of a task that both have a job to get never hold two undelivered jobs
+    at once, so the device never hands a session a second prompt while the first job's turn runs - the newest one's
+    job first, the older one's once that job was delivered and the session's turn has ended; and the newest one's next
+    job waits while the older one's job is undelivered. A job that waits behind another one is no job yet, so it never
+    counts as undelivered (`machine._unconfirmed`)."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest one
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    [job] = _jobs(ops)  # one job of the task
+    newest = _state(ops, task)
+    assert newest.order is not None
+    assert job["id"] == str(newest.order.id)
+    assert store.OTHERS not in _driver(ops, task)  # the older one's job waits
+    # long after the first job: the older one waited without a job, so nothing is overdue or undelivered
+    assert _sweep(ops, now + DELIVERY_BOUND * 2) == 1  # the first job overdue: told again, nothing else
+    assert store.OTHERS not in _driver(ops, task)
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert not [row for row in hub if row.get("number") == NUMBER]
+    _post(ops, job["id"], session)
+    _turn(ops, session)  # the session works the job and its turn ends
+    _sweep(ops, now + DELIVERY_BOUND * 2 + timedelta(minutes=1))
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert older.order is not None
+    [second] = _jobs(ops)
+    assert second["id"] == str(older.order.id)
+    # the newest one gets a new head while the older one's job is undelivered: its job waits behind it
+    _set(ops, _repo_of(ops, NUMBER + 5), head_sha="d" * 40)
+    _sweep(ops, now + DELIVERY_BOUND * 2 + timedelta(minutes=2))
+    held = _state(ops, task)
+    assert held.order is not None
+    assert (held.order.id, held.head) == (newest.order.id, newest.head)  # the decision with the new job was not taken
+    [still] = _jobs(ops)
+    assert still["id"] == second["id"]
+    _post(ops, second["id"], session)
+    _turn(ops, session)
+    _sweep(ops, now + DELIVERY_BOUND * 2 + timedelta(minutes=3))
+    renewed = _state(ops, task)
+    assert renewed.order is not None
+    assert (renewed.order.kind, renewed.order.head) == ("review_1", "d" * 40)
+
+
+@pytest.mark.parametrize(
+    ("case", "holds"),
+    [("none", True), ("before", True), ("same_ms", True), ("after", False), ("bound", False), ("by_result", False)],
+)
+def test_a_delivered_job_holds_the_next_until_a_working_or_its_bound(ops: Ops, case: str, holds: bool) -> None:
+    """Reviews 1 of #2055: a job delivered to a session holds the task's next job of another pull request until the hub
+    received a `working` transition of that session after the delivery - the device reports the delivery before the
+    session's `working` arrives - and at the latest until `DELIVERY_BOUND` after it: no `working` yet, only one before
+    the delivery, one in the same millisecond (times compare at milliseconds) hold; one a millisecond later, the bound
+    and a job counted delivered by its result (no session, `machine._unconfirmed`) do not. Through `store.step` and
+    `store._ENTERED` against the database."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest one
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    order = _state(ops, task).order
+    assert order is not None
+    delivered = store.in_ms(cast(datetime, order.delivered_at))
+    later = now + timedelta(minutes=1)
+    if case in {"before", "same_ms", "after"}:
+        offset = {"before": -timedelta(seconds=5), "same_ms": timedelta(microseconds=600)}
+        _ended(ops, session, "working", delivered + offset.get(case, timedelta(milliseconds=1)))
+        _session(ops, session, "idle")  # its turn ended: only the transition's time decides
+    elif case == "bound":
+        later = delivered + DELIVERY_BOUND
+    elif case == "by_result":
+        ops.desk.execute(
+            "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,session_id}', 'null')"
+            " WHERE task_id = %s",
+            task,
+        )
+    _sweep(ops, later)
+    assert (store.OTHERS not in _driver(ops, task)) == holds
+    if not holds:
+        older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+        assert older.order is not None
+        assert str(older.order.id) in {item["id"] for item in _jobs(ops)}
+
+
+def test_a_closing_pull_request_s_delivered_job_holds_the_next(ops: Ops) -> None:
+    """Review 1 of #2055 at 5bf1801: an older pull request whose job was delivered and which closes before the
+    session's `working` arrived holds the newest one's next job - its closing job is not cut short - until the turn
+    ran; then the newest one's job follows."""
+    now = _now(ops)
+    task, session = _on(ops)
+    older_repo = _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest one
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=1))
+    [second] = _jobs(ops)  # the older one's job
+    ops.hub.clock.advance(30)  # delivered after the first job's turn: that `working` is no later one
+    assert _post(ops, second["id"], session).status_code == 200
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", older_repo)
+    newest = _state(ops, task)
+    _set(ops, _repo_of(ops, NUMBER + 5), head_sha="d" * 40)  # the newest one's new head: a new job to give
+    _sweep(ops, now + timedelta(minutes=2))
+    held = _state(ops, task)
+    assert (held.order, held.head) == (newest.order, newest.head)  # its decision with the new job was not taken
+    assert _jobs(ops) == []
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=3))
+    renewed = _state(ops, task)
+    assert renewed.order is not None
+    assert (renewed.order.kind, renewed.order.head) == ("review_1", "d" * 40)
+
+
+@pytest.mark.parametrize("case", ["closed", "merged", "new_head", "unread", "result", "invalid", "draft"])
+def test_a_decision_that_drops_or_replaces_a_delivered_job_waits(ops: Ops, case: str) -> None:
+    """Reviews 1 of #2055 at 7dd5b13 and 4d57f92, one rule for every way `machine.decide` drops or replaces a job: the
+    task's newest pull request holds a delivered job whose turn has not begun (no `working` after the delivery), and
+    its next decision would drop that job - `closed` (closed, merged), a new head, no pull request the hub keeps (the
+    start) - or replace it with a new job of its own - a Review 1 result, a fresh invalid record. That decision waits:
+    the state stays as it was, and the older pull request's first job waits too, until the turn ran; then it is taken.
+    A change that keeps the job (`draft`: the pull request leaves draft) is taken and the job still holds."""
+    now = _now(ops)
+    task, session = _on(ops)
+    older_repo = _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest one
+    newest = _repo_of(ops, NUMBER + 5)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    before = _state(ops, task)
+    assert before.order is not None
+    later = now + timedelta(seconds=30)
+    if case in {"closed", "merged"}:
+        _set(ops, newest, state=case)
+    elif case == "new_head":
+        _set(ops, newest, head_sha="d" * 40)
+    elif case == "unread":  # the hub keeps no pull request of the task any more: no facts, the start
+        ops.desk.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id IN (%s, %s)", newest, older_repo)
+    elif case in {"result", "invalid"}:
+        _review_of(ops, newest, NUMBER + 5, "no_defect" if case == "result" else "invalid", at=later)
+    else:
+        _set(ops, newest, draft=False)
+    _sweep(ops, now + timedelta(minutes=1))
+    held = _state(ops, task)
+    assert held.order is not None
+    assert held.order.id == before.order.id  # the job is kept: no decision dropped or replaced it
+    if case != "draft":
+        assert held == before  # the decision waits: the state stays as it was
+    assert store.OTHERS not in _driver(ops, task)  # the older one's first job waits
+    assert _jobs(ops) == []
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=2))
+    taken = _state(ops, task)
+    if case == "draft":  # the job's turn ran: the older one's first job follows
+        older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+        assert older.order is not None
+        assert [item["id"] for item in _jobs(ops)] == [str(older.order.id)]
+    else:  # the decision that waited is taken now
+        assert taken != before
+        assert taken.order is None or taken.order.id != before.order.id
+
+
+def _review_of(ops: Ops, repo: str, number: int, result: str, *, at: datetime) -> None:
+    """A Review 1 comment of pull request `number` at its head `e` * 40 (as `_review` for `NUMBER`)."""
+    defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, 977, 1, %s, %s, %s, 'dev-two', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        "e" * 40,
+        result,
+        defects,
+        at,
+        at,
+    )
+
+
+def test_a_resumed_session_holds_the_next_job_until_its_working(ops: Ops) -> None:
+    """Review 1 of #2055 at 942f8fe: a `suspended` session the device resumes for a delivered job reports `resuming` and
+    `idle` before its `working`; the task's next job of another pull request waits until the hub received that
+    `working`, and until the turn ended, so it never reaches the session while the first job's turn starts."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)  # the older pull request NUMBER
+    _another(ops, task, _second_repo(ops), NUMBER + 5, "e" * 40)  # the newest one
+    _session(ops, session, "suspended")
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    _post(ops, job["id"], session)
+    after = _now(ops) + timedelta(seconds=1)
+    _ended(ops, session, "resuming", after)
+    _ended(ops, session, "idle", after + timedelta(seconds=1))  # the resumed agent ready, its turn not begun
+    _sweep(ops, now + timedelta(minutes=1))
+    assert store.OTHERS not in _driver(ops, task)  # the older one still waits
+    assert _jobs(ops) == []
+    _ended(ops, session, "working", after + timedelta(seconds=2))
+    _ended(ops, session, "idle", after + timedelta(seconds=3))  # the turn ended
+    _sweep(ops, now + timedelta(minutes=2))
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][store.key_of(REPO, NUMBER)])
+    assert older.order is not None
+    [second] = _jobs(ops)
+    assert second["id"] == str(older.order.id)
+
+
+def _turn(ops: Ops, session: str) -> None:
+    """The session takes its delivered job: `working`, then `idle` again once its turn ended - both transitions received
+    by the hub after the delivery."""
+    after = _now(ops) + timedelta(seconds=1)
+    _ended(ops, session, "working", after)
+    _ended(ops, session, "idle", after + timedelta(seconds=1))
+
+
+def _repo_of(ops: Ops, number: int) -> str:
+    """The repository of the task's pull request `number` in the hub's state."""
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", number)
+    return cast(str, repo)
 
 
 def test_the_listing_gives_the_oldest_job_first_of_every_pull_request(ops: Ops) -> None:
@@ -1128,6 +1453,133 @@ def test_a_conflict_waits_for_auto_fix_or_is_given_to_the_session(ops: Ops) -> N
         found = store.facts(connection, UUID(task), None, now)
     assert found is not None
     assert (found[0].mergeable, found[0].fixer, str(found[1])) == ("unknown", False, str(ops.device.id))
+
+
+def _base(ops: Ops, repo: str, tip: str) -> None:
+    """The listed base branch `develop` of the repository at `tip`, as the hand-off of a push writes it."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha) VALUES (%s, %s, %s, 'develop',"
+        " now(), %s) ON CONFLICT (repo_id, name) DO UPDATE SET head_sha = EXCLUDED.head_sha",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        tip,
+    )
+
+
+def test_no_review_is_ordered_while_a_base_push_left_the_merge_state_unknown(ops: Ops) -> None:
+    """Evidence run of #2149 (2026-12-22, head bc96745): the sweep ordered Review 1 on a head that conflicted with the
+    moved base. A push to the base clears `mergeable_current` (`handoff._push`, `test_core_handoff`), and GitHub's
+    fresh answer keeps its recorded base (`baseRefOid`), older than the base's tip (Round 1 of #2159). While the state
+    is not current the machine orders no review and records `merge_unknown` once; after `MERGE_WAIT` the session merges
+    the base (the job `conflict` with that reason); a fresh clean answer on the old recorded base orders the review,
+    and a fresh conflicting one the job `conflict` (ADR-1417 point 4a, ADR-1469)."""
+    now = _now(ops)
+    task, session = _on(ops)
+    recorded, tip = "1" * 40, "2" * 40
+    # the base moved to `tip` and the hand-off cleared the answer computed on the recorded base
+    repo = _pull(ops, task, mergeable_base_sha=recorded, mergeable_current=False)
+    _base(ops, repo, tip)
+    _session(ops, session, "idle")
+    switches = ops.hub.app.state.hub.config.features
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), switches, now)
+    assert found is not None
+    assert found[0].mergeable == "unknown"
+    assert _sweep(ops, now) == 0
+    state = _state(ops, task)
+    assert (state.step, state.order, state.wait_reason) == ("observe", None, machine.MERGE_UNKNOWN)
+    assert _jobs(ops) == []
+    assert _sweep(ops, now + machine.MERGE_WAIT) == 0  # the same reason: no second row, within the bound
+    reasons = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert reasons.count({"mode": "coordinator", "step": "observe", "reason": "merge_unknown"}) == 1
+    # the bound passed: the session merges the base
+    assert _sweep(ops, now + machine.MERGE_WAIT + timedelta(seconds=1)) == 1
+    merging = _state(ops, task)
+    assert merging.order is not None
+    assert (merging.step, merging.order.kind, merging.order.reason) == ("conflict", "conflict", "merge_unknown")
+    [job] = _jobs(ops)
+    assert "so the hub orders no review: call github.merge_base" in job["text"]
+    _post(ops, str(merging.order.id), session)
+    _turn(ops, session)
+    _session(ops, session, "idle")
+    # GitHub's fresh answer, still on the old recorded base while the tip is newer: clean, and Review 1 comes
+    _set(ops, repo, mergeable_current=True)
+    with ops.hub.pool.connection() as connection:
+        fresh = store.facts(connection, UUID(task), switches, now)
+    assert fresh is not None
+    assert fresh[0].mergeable == "clean"
+    assert _sweep(ops, now + timedelta(minutes=30)) == 1
+    reviewed = _state(ops, task)
+    assert reviewed.order is not None
+    assert (reviewed.step, reviewed.order.kind, reviewed.merge_since) == ("review_1", "review_1", None)
+
+
+def test_a_fresh_conflicting_answer_on_an_old_recorded_base_gives_the_conflict_job(ops: Ops) -> None:
+    """Round 1 of #2159: GitHub's fresh answer of a conflict keeps its recorded base (`baseRefOid`), older than the base
+    branch's tip; it is a known conflict, so the job `conflict` comes with the hub's list (ADR-1469), never a review
+    and never the wait `merge_unknown`."""
+    now = _now(ops)
+    task, session = _on(ops)
+    recorded, tip = "1" * 40, "2" * 40
+    other = "d" * 40
+    repo = _pull(ops, task, mergeable="conflict", mergeable_base_sha=recorded)
+    _base(ops, repo, tip)
+    _set(ops, repo, head_sha=other)
+    _session(ops, session, "idle")
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) VALUES (%s, %s, 'off', %s, now())",
+        pull,
+        ops.desk.org,
+        ops.scene.writer.id,
+    )
+    later = now + timedelta(hours=1)
+    _checks(ops, repo, "pending", built=later, head=other, more={"conflict_paths": {"paths": ["src/a.py"], "total": 1}})
+    assert _sweep(ops, later) == 1
+    conflict = _state(ops, task)
+    assert conflict.order is not None
+    assert (conflict.step, conflict.order.kind, conflict.order.reason, conflict.order.head) == (
+        "conflict",
+        "conflict",
+        None,
+        other,
+    )
+    assert conflict.order.paths == ("src/a.py",)
+
+
+def test_the_first_review_1_job_of_a_new_pull_request_names_the_light_checks(ops: Ops) -> None:
+    """Evidence run of #2149 (2026-12-22, head 123f23a): the first `review_1` job of a new pull request - decided
+    before auto-merge built any facts of it - named no light checks, and it is the head's only job that names them.
+    Now it names them without a build; a build that says the head is a fork's names none (ADR-1478, amendment of
+    2026-12-23)."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    ops.desk.execute("UPDATE hub.core_repo SET full_name = 'dfxswiss/agent' WHERE id = %s", repo)
+    _session(ops, session, "idle")
+    assert ops.desk.rows("SELECT 1 FROM hub.core_pull_facts WHERE repo_id = %s", repo) == []  # no build yet
+    assert _sweep(ops, now) == 1
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.order.kind, state.order.light, state.order.branch, state.lit) == (
+        "review_1",
+        light.workflows_of("dfxswiss/agent"),
+        "feature",
+        True,
+    )
+    [job] = _jobs(ops)
+    for workflow in light.workflows_of("dfxswiss/agent"):
+        call = (
+            f'{{"repo": "dfxswiss/agent", "workflow": "{workflow}", "ref": "feature", "inputs": {{"pr": "{NUMBER}",'
+            f' "head": "{HEAD}"}}}}'
+        )
+        assert call in job["text"]
+    _checks(ops, repo, "pending", built=now, more={"fork": True})
+    with ops.hub.pool.connection() as connection:
+        forked = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+    assert forked is not None
+    assert forked[0].light == ()
 
 
 def test_a_conflict_job_waits_a_while_for_the_list_and_a_hub_without_the_switch_lists_nothing(ops: Ops) -> None:
@@ -1456,16 +1908,19 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
 
 
 def test_the_light_checks_are_those_of_the_repository_for_an_own_branch_with_the_switch() -> None:
-    """ADR-1478 (`store.light_of`): the repository's light workflows while the switch is on and the last build of the
-    facts, of any head, says no fork; none without a build, for a fork, with the switch off or another repository."""
+    """ADR-1478 (`store.light_of`) as amended on 2026-12-23: the repository's light workflows while the switch is on,
+    unless the last build of the facts, of any head, says a fork; also without a build or one that does not tell (the
+    first head of a new pull request, evidence run of #2149: check H4c refuses a fork's branch); none for a fork, with
+    the switch off or for another repository."""
     on = features.Switches("dev", frozenset({features.COORDINATOR_LIGHT_ON_PUSH}))
     own = {"fork": False}
-    assert store.light_of(own, "DFXswiss/agent", on) == ("platform-pr-check.yml", "platform-static.yml")
+    agent = ("platform-pr-check.yml", "platform-static.yml")
+    assert store.light_of(own, "DFXswiss/agent", on) == agent
     assert store.light_of(own, "dfxswiss/APP", on) == ("pr.yml",)
     assert store.light_of(own, REPO, on) == ()
     assert store.light_of({"fork": True}, "DFXswiss/agent", on) == ()
-    assert store.light_of({}, "DFXswiss/agent", on) == ()
-    assert store.light_of(None, "DFXswiss/agent", on) == ()
+    assert store.light_of({}, "DFXswiss/agent", on) == agent
+    assert store.light_of(None, "DFXswiss/agent", on) == agent
     assert store.light_of(own, "DFXswiss/agent", features.Switches("prd")) == ()
     assert store.light_of(own, "DFXswiss/agent", None) == ()
 
@@ -1532,6 +1987,7 @@ def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> 
     [job] = _jobs(ops)
     assert f'{{"repo": "{REPO}", "run_id": 77}} (attempt 1)' in job["text"]
     _post(ops, job["id"], session)
+    _turn(ops, session)
     assert _sweep(ops, now + timedelta(minutes=5)) == 0  # the re-run has not shown yet
     with ops.hub.pool.connection() as connection:
         off = store.facts(connection, UUID(task), features.Switches("prd"), now)

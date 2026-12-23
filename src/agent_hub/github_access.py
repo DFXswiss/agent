@@ -321,15 +321,27 @@ class _AppHttp:
     ) -> None:
         import httpx  # noqa: PLC0415 - the client library of the hub's GitHub calls
 
+        from agent_hub import github_calls  # noqa: PLC0415 - as the client library above
+
         self._installation = installation
         self._clock = clock
-        self._client = httpx.Client(
-            base_url=installation.api_url,
-            timeout=10.0,
-            transport=transport,
-            follow_redirects=False,
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
+        self._client = github_calls.counted(  # every request counted (ADR-2032 S0); the client is as before
+            httpx.Client(
+                base_url=installation.api_url,
+                timeout=10.0,
+                transport=transport,
+                follow_redirects=False,
+                headers={"Accept": "application/vnd.github+json", "User-Agent": "agent-hub-installation"},
+            ),
+            github_calls.INSTALLATION,
         )
+
+    @property
+    def meter_identity(self) -> str | None:
+        """The installation as the hub's meter names it (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a)."""
+        from agent_hub.github_budgets.hub_meter import identity_of  # noqa: PLC0415 - as the client module above
+
+        return identity_of(self._installation.credentials.installation_id)
 
     def _jwt(self) -> str:
         from agent_hub.pulls.github_app import app_jwt  # noqa: PLC0415 - the client module imports the configuration
@@ -344,8 +356,39 @@ class _AppHttp:
         if repo is not None:
             body["repositories"] = [repo.split("/", 1)[1]]
         path = f"/app/installations/{self._installation.credentials.installation_id}/access_tokens"
-        answer = self._client.post(path, json=body, headers={"Authorization": f"Bearer {self._jwt()}"})
+        from agent_hub import github_calls  # noqa: PLC0415 - as the client library of `__init__`
+
+        answer = self._client.post(  # the App's JWT: the App's own bucket, never the installation's
+            path,
+            json=body,
+            headers={"Authorization": f"Bearer {self._jwt()}"},
+            extensions=github_calls.identified(self.app_meter_identity),
+        )
+        self._measure(answer, app=True)
         return _minted(answer.json() if answer.status_code == 201 else None, permissions, repo, self._clock())
+
+    @property
+    def app_meter_identity(self) -> str | None:
+        """The App's own bucket as the hub's meter names it (`app:<id>`): every answer to a request with its JWT."""
+        from agent_hub.github_budgets.hub_meter import app_identity_of  # noqa: PLC0415 - as the client module above
+
+        return app_identity_of(self._installation.credentials.app_id)
+
+    def _measure(self, answer: Any, *, app: bool = False) -> None:
+        """An answer of the installation's own client in the hub's meter (`hub_meter.measure`, lane `read`, ADR-1914
+        section 2a): GitHub's word and a held request for GitHub's rate limit (the request itself ADR-2032 S0 counts
+        under the credential the request names); with `app` (a request with the App's JWT, the mint) under the App's
+        own bucket, else under the installation."""
+        from agent_hub.github_budgets import hub_meter  # noqa: PLC0415 - as the client module above
+
+        hub_meter.measure(
+            self.app_meter_identity if app else self.meter_identity,
+            answer.status_code,
+            answer.headers,
+            lane=hub_meter.READ,
+            resource=hub_meter.CORE,
+            now=self._clock(),
+        )
 
     def close(self) -> None:
         """Close the connections."""
@@ -394,6 +437,8 @@ class InstalledRepositories(_AppHttp):
     def __call__(self) -> frozenset[str] | None:
         import httpx  # noqa: PLC0415
 
+        from agent_hub import github_calls  # noqa: PLC0415 - as the client library above
+
         try:
             minted = self._mint({"metadata": "read"})
             if minted is None:
@@ -405,7 +450,9 @@ class InstalledRepositories(_AppHttp):
                     "/installation/repositories",
                     params={"per_page": 100, "page": page},
                     headers={"Authorization": f"token {token}"},
+                    extensions=github_calls.identified(self.meter_identity),
                 )
+                self._measure(answer)
                 data = answer.json() if answer.status_code == 200 else None
                 repos = data.get("repositories") if isinstance(data, dict) else None
                 if not isinstance(repos, list):

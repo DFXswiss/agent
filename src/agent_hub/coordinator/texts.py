@@ -37,10 +37,12 @@ REVIEW_PROMPT = (
     ' review comment of run {run} for exactly this head with github.comment and "a38_review": true and give'
     " review.verdict passed for exactly this head. If the pull request's head is no longer {head}, stop and say so."
 )
-"""The fixed prompt of a review run: Review 1 runs until it finds no defect and only then posts its comment, as today
-(images/harness/RULES.md before ADR-1417). Review 2 runs the same way under the rights profile `review` (ADR-1882):
-that profile writes nothing on GitHub, so its subagent answers with the comment and the session posts it
-(`REVIEW2_POSTING`, `REVIEW2_LOOP`)."""
+"""The fixed prompt of a review run: Review 1 runs until it finds no defect and only then gives its comment, as today
+(images/harness/RULES.md before ADR-1417). Review 1, and Review 2 where the central policy governs it (ADR-1882), run
+under the rights profile `review`, which writes nothing on GitHub, so the subagent answers with the comment and the
+session posts it (`REVIEW2_ANSWER`, `REVIEW2_LOOP`; for Review 1 the amendment of 2026-12-23 of ADR-1417 section 6:
+in the evidence run of #2149 the job told the subagent to post, which its profile refused). A Review 2 outside the
+policy keeps the job before it: its subagent posts its own comment (`REVIEW2_POSTING`, `REVIEW_LOOP`)."""
 REVIEW2_POSTING = (
     ' review comment of run {run} for exactly this head with github.comment and "a38_review": true and give'
     " review.verdict passed for exactly this head."
@@ -49,7 +51,8 @@ REVIEW2_ANSWER = (
     " review comment of run {run} for exactly this head as your whole answer, unchanged, and give review.verdict passed"
     " for exactly this head; post nothing on GitHub yourself (your rights profile review writes nothing there)."
 )
-"""Review 2's replacement of the posting sentence (`REVIEW2_POSTING`) of `REVIEW_PROMPT` (ADR-1882)."""
+"""The replacement of the posting sentence (`REVIEW2_POSTING`) of `REVIEW_PROMPT` for a subagent of the profile
+`review` (`answers`): Review 1, and Review 2 where the policy governs it (ADR-1882)."""
 REVIEW2_PROFILE = "review"
 """The rights profile of the Review 2 subagent (ADR-1882, `agent_hub.agents.review_child.PROFILE`): it reads, reviews
 and runs, writes nothing, and only with it does the preferred model of an accepted program get its own combination,
@@ -90,10 +93,58 @@ def _short(sha: str) -> str:
     return sha[:SHA_SHOWN]
 
 
-def text(order: Order, repo: str, number: int) -> str:
-    """The prompt of the job `order` (module docstring)."""
+def text(order: Order, repo: str | None, number: int | None) -> str:
+    """The prompt of the job `order` (module docstring); a `hand_back` names the pull request as far as the hub can
+    (`hand_back`)."""
+    if order.kind == machine.HAND_BACK:
+        return hand_back(order, repo, number)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
-    return "\n".join((head, *_steps(order, repo, number), END))
+    return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number)), END))
+
+
+HAND_BACK_REASON = {
+    "not_tied": "the hub ties it to no pull request this task opened or names in its title",
+    "not_core": "the hub does not coordinate its repository",
+    "read_failed": "the hub's reader cannot read it",
+    "read_throttled": "the hub's reader holds every read of its repository for now",
+    "not_read_yet": "the hub's reader has not read it yet",
+    "not_named": "the hub cannot name this pull request",
+}
+"""Why the hub gives no job for a pull request (`store.hand_backs`), by auto-merge's reasons of a link without facts
+(`agent_hub.automerge.reads.READ_REASONS`) and `not_named` (`store.HAND_BACK_REASONS`)."""
+HAND_BACK_HEAD = "Platform job hand_back of the working mode coordinator for {what} (job {id}):"
+HAND_BACK_STEPS = (
+    "1. The hub gives no job for this pull request ({reason}: {why}), so it hands the pull request back to you.",
+    "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
+    " the documents it names), Review 1 until it finds no defect and its comment, the light checks, Review 2 and Ready,"
+    " and the merge only where your task's instructions ask for it.",
+    "3. Wait for what you start inside your turn (a subagent's answer, an operation, checks with github.get_checks and"
+    " wait_seconds): no job of the hub follows for this pull request, and the hub counts this task as a normal one for"
+    " it from now on.",
+    "4. While the hub drives no other pull request of this task, it also answers an early end of your turn as for a"
+    " task without the mode; while it drives one, its jobs for that one continue the task.",
+)
+HAND_BACK_END = "Never open another pull request for it; a decision only a person can make: ask with human.question."
+"""The job `hand_back` (ADR-1417, the addendum "The hand-back"): the one job of a pull request the task takes part in
+that the hub's machine does not drive; the session's brief says the same (images/harness/RULES.md, "Working mode:
+coordinator")."""
+ROLES_SHOWN = 6
+"""The involvement rows a hand-back names at most: the first row of each working role, of which there are six."""
+
+
+def hand_back(order: Order, repo: str | None, number: int | None) -> str:
+    """The prompt of a `hand_back` job: the pull request by its name where the hub ties it to a core repository, else
+    by the task's involvement rows - the ID of a device's row is that of its operation - and the reason."""
+    if repo is not None and number is not None:
+        what = f"pull request {repo}#{number}" + (f" at head {_short(order.head)}" if order.head else "")
+    else:
+        rows = ", ".join(f"{row_id} ({role})" for row_id, role in order.involved[:ROLES_SHOWN])
+        what = f"the pull request this task took part in through {rows}"
+        what += " (the ID of an operation, or of a person's request for the role asked)"
+    reason = cast(str, order.reason)
+    first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
+    head = HAND_BACK_HEAD.format(what=what, id=order.id)
+    return "\n".join((head, first, *HAND_BACK_STEPS[1:], HAND_BACK_END))
 
 
 FIX_REVIEW_STEPS = (
@@ -132,8 +183,9 @@ RERUN_STEPS = (
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
 REVIEWING_STEP = (
-    "2. {title} of this head may still be running in your review subagent: let it run to its end - when it posted its"
-    " review comment there is nothing more to do; when it lists defects, fix them and push as its review job says."
+    "2. {title} of this head may still be running in your review subagent: let it run to its end - when it answers with"
+    ' its review comment, post that text unchanged with github.comment and "a38_review": true, and when it posted the'
+    " comment itself there is nothing more to do; when it lists defects, fix them and push as its review job says."
     " Change nothing else and read no logs: the hub reads the result of the re-run and gives a fix job only when a"
     " check of this head fails again."
 )
@@ -181,7 +233,16 @@ def _printable(path: str) -> str:
 
 
 def _conflict(order: Order, call: str) -> list[str]:
-    """The conflict job: with the hub's list of the files both sides changed (ADR-1469), else that of ADR-1417."""
+    """The conflict job: with the hub's list of the files both sides changed (ADR-1469), else that of ADR-1417; or the
+    base merge of a head whose merge state stayed unknown (`machine.MERGE_UNKNOWN`, point 4a)."""
+    if order.reason == machine.MERGE_UNKNOWN:
+        minutes = int(machine.MERGE_WAIT.total_seconds() // 60)
+        first = (
+            f"1. GitHub has not reported whether this head merges into its base for {minutes} minutes, so the hub"
+            f" orders no review: call github.merge_base with {call}. When it answers up_to_date, change nothing, say so"
+            " and end your turn."
+        )
+        return [first, CLEAN.replace("3. ", "2. ", 1), CLEAN_COMMIT.replace("4. ", "3. ", 1)]
     if order.paths is None:
         return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
     paths, total = order.paths, cast(int, order.overlap)
@@ -281,11 +342,7 @@ def review_prompt(order: Order, repo: str, number: int) -> str:
     """The fixed prompt of the review run of `order`; for a scoped Review 1 the fixed prompt with the hub's scope
     (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line and the touched files, one a line)."""
     run = cast(int, order.run)
-    prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=order.head)
-    if run == 2 and review2_model(repo, order.base) is not None:
-        # ADR-1882, only where the central policy governs Review 2 of the base: the subagent of the profile `review`
-        # answers with the comment, the session posts it
-        prompt = prompt.replace(REVIEW2_POSTING.format(run=run), REVIEW2_ANSWER.format(run=run))
+    prompt = run_prompt(run, repo, number, order.head, order.base)
     scope = order.scope
     if scope is None:
         return prompt
@@ -338,8 +395,8 @@ def _dispatches(order: Order, repo: str, number: int) -> str:
 
 def review2_model(repo: str, base: str | None) -> str | None:
     """The model Review 2 of a pull request into `base` must name now (ADR-1882 as amended by ADR-1932 section 2: the
-    preferred model of the base while its program is accepted and every device the hub gives work takes the decision,
-    else its `review2_model`, `agent_hub.automerge.rules.policy.decide`); None where the policy names
+    preferred model of the base while its program is accepted and every device the hub gives gate work takes the
+    decision, else its `review2_model`, `agent_hub.automerge.rules.policy.decide`); None where the policy names
     none for the base, does not serve the repository, the base is unknown or the policy does not load - the job then
     asks for an explicit model as before."""
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
@@ -390,13 +447,16 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
                 "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
                 " a clone of github.bundle)."
             )
-    # ADR-1882: the model, the profile `review` and the session's posting only where the central policy governs Review 2
-    # of the base; everywhere else the job is the one before
+    # ADR-1882: the model of Review 2 only where the central policy governs Review 2 of the base. The profile `review`
+    # and the session's posting for Review 1 (amendment of 2026-12-23) and for such a Review 2; a Review 2 outside the
+    # policy keeps the job before it
     model = review2_model(repo, order.base) if run == 2 else None
-    if model is None:
-        chosen = "an explicit model_id"
-    else:
+    if model is not None:
         chosen = f'the model_id "{model}" (the Review 2 model of the base now), the profile "{REVIEW2_PROFILE}"'
+    elif run == 1:
+        chosen = f'an explicit model_id, the profile "{REVIEW2_PROFILE}"'
+    else:
+        chosen = "an explicit model_id"
     steps.extend(
         (
             f'1. Request subagent.request with {chosen}, the purpose "{RUN_TITLE[run]} of {repo}#{number}'
@@ -404,10 +464,17 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
             "---",
             prompt,
             "---",
-            *(REVIEW_LOOP if model is None else REVIEW2_LOOP),
+            *(REVIEW2_LOOP if answers(run, repo, order.base) else REVIEW_LOOP),
         )
     )
     return steps
+
+
+def answers(run: int, repo: str, base: str | None) -> bool:
+    """The subagent of review run `run` runs under the profile `review` and answers with its comment, which the session
+    posts (`REVIEW2_ANSWER`, `REVIEW2_LOOP`): Review 1 always (amendment of 2026-12-23 of ADR-1417 section 6), Review 2
+    where the central policy governs it for the base (ADR-1882)."""
+    return run == 1 or review2_model(repo, base) is not None
 
 
 REVIEW_LOOP = (
@@ -498,10 +565,10 @@ CONFIRMED = "Auto-merge class confirmed: {klass}"
 
 
 def run_prompt(run: int, repo: str, number: int, head: str, base: str | None) -> str:
-    """The fixed prompt of review run `run` for exactly `head` (`REVIEW_PROMPT`, with Review 2's answering sentence
-    where the central policy governs Review 2 of the base, ADR-1882), as the record of the hub names it."""
+    """The fixed prompt of review run `run` for exactly `head` (`REVIEW_PROMPT`, with the answering sentence where the
+    subagent runs under the profile `review`, `answers`), as the job gives it and the record of the hub names it."""
     prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=head)
-    if run == 2 and review2_model(repo, base) is not None:
+    if answers(run, repo, base):
         prompt = prompt.replace(REVIEW2_POSTING.format(run=run), REVIEW2_ANSWER.format(run=run))
     return prompt
 

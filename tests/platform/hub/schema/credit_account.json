@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["balance_micro_usd", "bigint"],
+    ["booked_micro_usd", "bigint"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

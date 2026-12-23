@@ -22,12 +22,15 @@ from agent_hub.http.routing import (
 )
 from agent_hub.registry import (
     CLI,
+    DECISION_FIELDS,
     DEVICE_STATE_SECTIONS,
     JOBS,
     KEY_RESOLVERS,
+    OPERATION_DECISION_FIELDS,
     OUTBOX_HANDLERS,
     PROJECTION_REBUILDERS,
     ROUTERS,
+    SESSION_DECISION_FIELDS,
     SIGNAL_SUBSCRIBERS,
     ExtensionPoint,
     RegistryError,
@@ -74,6 +77,10 @@ def test_extension_points_of_adr_027() -> None:
     assert (PROJECTION_REBUILDERS.module, PROJECTION_REBUILDERS.attribute) == ("projections", "REBUILDERS")
     assert (SIGNAL_SUBSCRIBERS.module, SIGNAL_SUBSCRIBERS.attribute) == ("signals", "SUBSCRIBERS")
     assert (KEY_RESOLVERS.module, KEY_RESOLVERS.attribute) == ("keys", "RESOLVERS")
+    # ADR-820 (WP-00): the decisions of the device state, of a `sessions[]` entry and of a registration answer
+    assert (DECISION_FIELDS.module, DECISION_FIELDS.attribute) == ("decisions", "FIELDS")
+    assert (SESSION_DECISION_FIELDS.module, SESSION_DECISION_FIELDS.attribute) == ("session_decisions", "FIELDS")
+    assert (OPERATION_DECISION_FIELDS.module, OPERATION_DECISION_FIELDS.attribute) == ("operation_decisions", "FIELDS")
 
 
 def test_discovery_is_sorted_and_skips_modules_without_the_attribute(make_package: Any) -> None:

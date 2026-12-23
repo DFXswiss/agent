@@ -18,7 +18,9 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import metrics, store
+from agent_hub.automerge.rules.policy import GATE_WORK_MINIMUM
 from agent_hub.crypto.ids import uuid7
+from agent_hub.operations import readying
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automerge.support import device_attempt, hub_key, kept_facts, sha_of, translate
@@ -64,7 +66,6 @@ PINNED_PROTECTED_PATHS = (
     "src/agent_runner/github/merge.py",
     "src/agent_runner/github/merge_release.py",
     "src/agent_runner/github/review_rule.py",
-    "src/agent_runner/github/checks_rule.py",
     "src/agent_runner/crypto/prnotice.py",
     "src/agent_runner/reviews/criteria.py",
     "src/agent_runner/store/migrations/*_auto_merge*.sql",
@@ -1666,6 +1667,7 @@ def test_the_metric_counts_each_event() -> None:
         "waiting",
         "dispatched",
         "readied",
+        "not_ready",  # a hub Ready that ended without the write (WP-29b)
     }
 
 
@@ -2066,23 +2068,35 @@ def test_missing_light_checks_are_started_once_per_head_and_the_head_merges_once
     ]
 
 
-def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merges(checkpoints: Checkpoints) -> None:
+def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merges(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Owner decision of 2026-12-14 ("Ready", #1195): a draft whose only missing condition is that it is a draft - no
     person's hold, both reviews clean, no red check, its light checks not run and GitHub not reporting a draft mergeable
-    - is ordered marked ready once per head, and the task is told; the pull request no longer a draft gets its light
-    checks started, and is merged once they pass."""
+    - is marked ready once per head, and the task is told; the pull request no longer a draft gets its light checks
+    started, and is merged once they pass. Since WP-29b of ADR-1932 the hub writes the Ready itself (its `ready` intent,
+    `readying.ordered`, the writer's own tests) and orders no device: the answer's `ready` stays null."""
     desk = checkpoints.outbox.desk
     by_default(checkpoints)
+    recorded: list[tuple[Any, ...]] = []
+
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
+        recorded.append((number, head_key))
+        return readying.RECORDED
+
+    monkeypatch.setattr(readying, "ordered", ordered)
     draft = facts(
         draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
     )
     [first] = full(checkpoints, merge_item(draft))
     assert (first["state"], first["reason"], first["attempt"], first["dispatch"]) == ("waiting", "draft", None, None)
-    assert first["ready"] == {"head_key": HEAD}
+    assert first["ready"] is None
+    assert len(recorded) == 1  # the hub's own intent of exactly the head, once
     assert first["tell"] == {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD}
     # the same head again, still a draft (a lost answer): never a second order
     [again] = full(checkpoints, merge_item(draft))
     assert (again["ready"], again["tell"]) == (None, None)
+    assert len(recorded) == 1
     # marked ready: the light checks of the head are started next, then it merges once they pass
     ready = {**draft, "draft": False, "facts_key": OTHER_FACTS}
     [started] = full(checkpoints, merge_item(ready))
@@ -2098,6 +2112,106 @@ def test_a_finished_draft_is_marked_ready_once_then_its_checks_start_and_it_merg
         ("waiting", "executor_unavailable"),
     ]
     assert desk.rows("SELECT readied FROM hub.auto_merge_state") == [(hub_key(HEAD),)]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "features"),
+    [
+        ("not_now", []),  # no open draft at the head, or the hub's Ready rule refuses it (the guard, a hold)
+        ("not_now", ["ready.hub"]),
+        ("exhausted", []),  # the bound of hub Ready intents of the head is reached (`readying.MAX_ATTEMPTS`)
+    ],
+)
+def test_a_ready_the_hub_cannot_record_is_forgotten_and_wanted_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, outcome: str, features: list[str]
+) -> None:
+    """WP-29b of ADR-1932: when the hub does not record its own Ready, no device of WP-29b is ordered, nothing is
+    audited or told as `readied`, and the next report wants it again."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", features)
+    asked: list[int] = []
+
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
+        asked.append(number)
+        return outcome
+
+    monkeypatch.setattr(readying, "ordered", ordered)
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert (first["reason"], first["ready"]) == ("draft", None)
+    assert first["tell"] is None or first["tell"]["event"] != "readied"
+    assert ("readied", "draft", None) not in events(checkpoints)
+    [again] = full(checkpoints, merge_item(draft))
+    assert again["ready"] is None
+    assert len(asked) == 2
+
+
+def test_an_older_runner_keeps_its_ready_order_where_the_hub_cannot_write(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1939: where the hub cannot write for the organization, a runner that did not announce `ready.hub`
+    (every release without the raise file `ADR-1939.json` of this change - it judges Ready with its own rule) gets the
+    `ready` order it got before WP-29b, once per head, and the task is told `readied` as before."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", [])
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.NO_WRITER)
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["ready"] == {"head_key": HEAD}
+    assert first["tell"] == {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD}
+    [again] = full(checkpoints, merge_item(draft))
+    assert (again["ready"], again["tell"]) == (None, None)  # once per head, as before
+
+
+@pytest.mark.parametrize("version", [GATE_WORK_MINIMUM - 1, None])
+def test_a_runner_below_gate_work_gets_no_ready_order(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, version: int | None
+) -> None:
+    """ADR-1932, amendment of 2026-12-22 point 3: where the hub cannot write for the organization, a watching runner
+    below `policy.GATE_WORK_MINIMUM` (version 6, whose own Ready rule takes the base's `review2_model`) or of an unknown
+    version gets no `ready` order (`automerge.store.orders_ready`). The head stays marked and `not_ready` with
+    `ready_writer_unavailable` is audited once per head - a person marks it ready; the runner, which would word that
+    tell as its own failed call, is told nothing -, and once the hub can write, the head without a hub Ready is wanted
+    again (`readying.ORPHANED`) and the hub writes it itself."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s, runner_version = %s", [], version)
+    outcome = [readying.NO_WRITER]
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: outcome[0])
+    found: list[str | None] = [None]
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: found[0])
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert (first["ready"], first["tell"]) == (None, None)
+    [again] = full(checkpoints, merge_item(draft))
+    assert (again["ready"], again["tell"]) == (None, None)
+    audited = [row for row in events_with_codes(checkpoints) if row[0] in ("readied", "not_ready")]
+    assert audited == [("not_ready", "ready_writer_unavailable", None)]  # once per head, no `readied`
+    outcome[0], found[0] = readying.RECORDED, readying.ORPHANED
+    [written] = full(checkpoints, merge_item(draft))
+    assert written["ready"] is None  # the hub's own Ready, never the device's
+    assert ("readied", "draft", None) in events_with_codes(checkpoints)
+
+
+@pytest.mark.parametrize("version", [GATE_WORK_MINIMUM, 11])
+def test_a_runner_from_gate_work_keeps_its_ready_order(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, version: int
+) -> None:
+    """A runner of version 7 to 16 without `ready.hub` takes the hub's Review 2 model in its own Ready rule, so where
+    the hub cannot write it keeps the order it got before WP-29b (`orders_ready`)."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s, runner_version = %s", [], version)
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.NO_WRITER)
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["ready"] == {"head_key": HEAD}
 
 
 @pytest.mark.parametrize(
@@ -2370,3 +2484,232 @@ def test_the_facts_of_the_owners_rule_are_checked_like_their_contract(checkpoint
     assert decided(checkpoints, merge_item(older)) == [{"state": "waiting", "reason": "release_base", "attempt": None}]
     only = {**older, "head_release": False, "head_key": NEW_HEAD}
     assert decided(checkpoints, merge_item(only)) == [{"state": "waiting", "reason": "review1", "attempt": None}]
+
+
+@pytest.mark.parametrize(
+    ("outcome", "code", "features"),
+    [
+        ("stale", "merge_outdated", ["ready.hub"]),
+        ("expired", "upstream_error", ["ready.hub"]),
+        ("stale", "merge_outdated", []),  # a runner before WP-29b: audited, told nothing (Review 1 of #1939)
+    ],
+)
+def test_a_hub_ready_that_ended_without_the_write_is_told_and_wanted_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, outcome: str, code: str, features: list[str]
+) -> None:
+    """Review 2 of #1939: an accepted Ready is never lost silently. When the hub's own Ready of the head ended without
+    the write (`readying.failed`), the task is told `not_ready` with its code (audited), the head is no longer marked
+    readied, and the next report records a new attempt. A runner before WP-29b would word `not_ready` as its own failed
+    call with the merge account, so it is told nothing of it; the event stays audited (Review 1 of #1939)."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", features)
+    asked: list[str] = []
+
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
+        asked.append(head_key)
+        return readying.RECORDED
+
+    ended: list[str | None] = [None]
+    monkeypatch.setattr(readying, "ordered", ordered)
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: ended[0])
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["tell"]["event"] == "readied"
+    [waits] = full(checkpoints, merge_item(draft))  # written or still waiting: nothing more
+    assert (waits["tell"], len(asked)) == (None, 1)
+    ended[0] = outcome
+    [told] = full(checkpoints, merge_item(draft))
+    assert told["ready"] is None
+    if features:
+        assert told["tell"] == {"event": "not_ready", "reason": None, "code": code, "head_key": HEAD}
+    else:
+        assert told["tell"] is None
+    assert ("not_ready", None, code) in [(row[0], row[1], row[2]) for row in events_with_codes(checkpoints)]
+    ended[0] = None
+    [again] = full(checkpoints, merge_item(draft))
+    assert again["tell"]["event"] == "readied"
+    assert len(asked) == 2  # a new attempt of the same head
+
+
+def test_the_hubs_ready_of_one_head_is_bounded_and_its_end_told_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1939: a Ready whose outcome does not change (a pull request GitHub does not know, an expired one)
+    is not asked for again without end. Each failure is told once; the one that reaches `readying.MAX_ATTEMPTS` of the
+    head is told with the reason `stopped`, and afterwards nothing is recorded, written, audited or told for that
+    head."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    recorded: list[str] = []
+
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
+        if len(recorded) >= readying.MAX_ATTEMPTS:
+            return readying.EXHAUSTED
+        recorded.append(head_key)
+        return readying.RECORDED
+
+    monkeypatch.setattr(readying, "ordered", ordered)
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: "refused:not_found")
+    monkeypatch.setattr(readying, "attempts", lambda *_args, **_kwargs: len(recorded))
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    tells = [full(checkpoints, merge_item(draft))[0]["tell"] for _ in range(12)]
+    told = [(tell["event"], tell["reason"]) for tell in tells if tell is not None]
+    assert told == [
+        ("readied", "draft"),
+        ("not_ready", None),
+        ("readied", "draft"),
+        ("not_ready", None),
+        ("readied", "draft"),
+        ("not_ready", "stopped"),
+    ]
+    assert len(recorded) == readying.MAX_ATTEMPTS
+    audited = [row for row in events_with_codes(checkpoints) if row[0] in ("readied", "not_ready")]
+    assert audited[-1] == ("not_ready", "stopped", "upstream_error")
+    assert len(audited) == 2 * readying.MAX_ATTEMPTS
+
+
+def test_a_readied_head_the_hub_never_recorded_is_wanted_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1939: a head the state marks readied with no hub Ready at all (`readying.ORPHANED`: an older hub
+    ordered a device of WP-29b, which ignores the order, or the hub had no writer then) is wanted again at once once
+    the hub can write and the reporting device announced `ready.hub`; once recorded, the bound of the hub's Ready
+    applies. A runner before WP-29b carried out the older hub's order itself and is left untouched (Review 2 of #1939,
+    item 3)."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", [])
+    recorded: list[str] = []
+
+    def ordered(connection: Any, repo_id: Any, number: int, head_sha: str, *, head_key: str, now: Any) -> str:
+        recorded.append(head_key)
+        return readying.RECORDED
+
+    monkeypatch.setattr(readying, "ordered", ordered)
+    found: list[str | None] = [None]
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: found[0])
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    full(checkpoints, merge_item(draft))
+    # the state as an older hub left it: the head readied, its order to the device, no hub Ready recorded
+    head = recorded.pop()
+    found[0] = readying.ORPHANED
+    [older] = full(checkpoints, merge_item(draft))  # a runner before WP-29b: nothing wanted again for the head
+    assert (older["tell"], older["ready"], recorded) == (None, None, [])
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    [again] = full(checkpoints, merge_item(draft))
+    assert again["tell"] == {"event": "readied", "reason": "draft", "code": None, "head_key": HEAD}
+    assert again["ready"] is None
+    assert recorded == [head]
+    found[0] = None
+    [quiet] = full(checkpoints, merge_item(draft))
+    assert (quiet["tell"], recorded) == (None, [head])
+
+
+def test_a_device_of_wp29b_without_a_hub_writer_is_told_once_per_head(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1939: where the hub has no writer for the organization and the watching device announced
+    `ready.hub` (it writes no Ready), the finished draft is not left a draft silently: the task is told once per head
+    (`not_ready`, reason `ready_writer_unavailable`, audited) that a person marks it ready; the device gets no order.
+    Once the hub can write, the head without a hub Ready is wanted again (`readying.ORPHANED`)."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    outcome = [readying.NO_WRITER]
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: outcome[0])
+    found: list[str | None] = [None]
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: found[0])
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["ready"] is None
+    assert first["tell"] == {"event": "not_ready", "reason": "ready_writer_unavailable", "code": None, "head_key": HEAD}
+    assert ("not_ready", "ready_writer_unavailable", None) in events_with_codes(checkpoints)
+    assert ("readied", "draft", None) not in events_with_codes(checkpoints)
+    [again] = full(checkpoints, merge_item(draft))
+    assert (again["ready"], again["tell"]) == (None, None)  # once per head
+    outcome[0], found[0] = readying.RECORDED, readying.ORPHANED
+    [written] = full(checkpoints, merge_item(draft))
+    assert written["tell"]["event"] == "readied"
+
+
+def test_a_persons_hold_on_a_finished_draft_is_told_once_per_head(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1939 (ADR-1905): auto-merge's Ready names no session's account, so every person's draft event holds
+    (bots and apps, the merge account's App among them, hold nothing). Where a person's hold stands
+    (`readying.HELD`), the task is told once per head (`not_ready` with the reason `draft_hold`, audited) that only a
+    person's Ready ends it - never a silent stall -, nothing is recorded, and later reports tell nothing more."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.HELD)
+    found: list[str | None] = [None]
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: found[0])
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["ready"] is None
+    assert first["tell"] == {"event": "not_ready", "reason": "draft_hold", "code": None, "head_key": HEAD}
+    assert ("not_ready", "draft_hold", None) in events_with_codes(checkpoints)
+    assert ("readied", "draft", None) not in events_with_codes(checkpoints)
+    found[0] = readying.ORPHANED  # no hub Ready of the head: wanted again at each report, still held
+    for _ in range(3):
+        [again] = full(checkpoints, merge_item(draft))
+        assert (again["ready"], again["tell"]) == (None, None)
+    assert [row for row in events_with_codes(checkpoints) if row[0] == "not_ready"] == [
+        ("not_ready", "draft_hold", None)
+    ]
+
+
+def test_a_ready_that_reached_a_newer_head_is_set_back_to_draft_and_told_once(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1939 and of 8340779 (ADR-1298): the hub readied a head, and the link's next reports show a newer
+    head. Auto-merge asks whether the Ready reached the newer head (`readying.revert`); while the reader cannot tell
+    (`OPEN`, the newer head still a draft in its row) the mark stays and the next report asks again; once the
+    compensation is recorded (`REVERTED`, by the job from GitHub's answer or by the fallback) the task is told once
+    (`not_ready` with `ready_reverted`, audited), and no later report asks again."""
+    by_default(checkpoints)
+    checkpoints.outbox.desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    monkeypatch.setattr(readying, "ordered", lambda *_args, **_kwargs: readying.RECORDED)
+    monkeypatch.setattr(readying, "failed", lambda *_args, **_kwargs: None)
+    asked: list[str] = []
+    answers = [readying.OPEN, readying.REVERTED]
+
+    def revert(
+        connection: Any, repo_id: Any, number: int, head_sha: str, *, readied: str, now: Any, **_kwargs: Any
+    ) -> str:
+        assert readied != NEW_HEAD  # the head the link marks readied, never the newer one (Review 1 of 72ab7f8)
+        asked.append(head_sha)
+        return answers.pop(0)
+
+    monkeypatch.setattr(readying, "revert", revert)
+    draft = facts(
+        draft=True, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [first] = full(checkpoints, merge_item(draft))
+    assert first["tell"]["event"] == "readied"
+    assert asked == []
+    newer = facts(
+        head_key=NEW_HEAD, checks="none", light_missing=True, guard="missing", guard_source="approval", mergeable=False
+    )
+    [open_] = full(checkpoints, merge_item(newer))
+    assert open_["tell"] is None or open_["tell"]["event"] != "not_ready"
+    assert len(asked) == 1
+    [reverted] = full(checkpoints, merge_item(newer))
+    assert reverted["tell"] == {"event": "not_ready", "reason": "ready_reverted", "code": None, "head_key": NEW_HEAD}
+    assert ("not_ready", "ready_reverted", None) in events_with_codes(checkpoints)
+    assert len(asked) == 2
+    [later] = full(checkpoints, merge_item(newer))
+    assert (later["tell"] is None or later["tell"]["event"] != "not_ready", len(asked)) == (True, 2)
+
+
+def events_with_codes(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
+    rows = audit_rows(checkpoints.outbox.desk, store.AUDIT)
+    return [(row[3]["event"], row[3]["reason"], row[3].get("code")) for row in rows]

@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["events", "bigint"],
+    ["seq_xor", "bigint"],
+    ["bytes", "bigint"],
+    ["updated_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)"
+    ]
+  }
+}

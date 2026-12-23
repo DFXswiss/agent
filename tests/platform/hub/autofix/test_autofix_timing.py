@@ -32,7 +32,8 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.autofix import detect, store
+from agent_hub.audit import chain
+from agent_hub.autofix import detect
 from agent_hub.db.pool import transaction as pool_transaction
 from agent_hub.http import limits
 from agent_hub.sessions.effects import Effects
@@ -280,8 +281,8 @@ def test_a_sweep_step_holds_the_audit_lock_far_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 section 3 (ADR-1088 sections 11 and 14): a step of `autofix.sweep` holds the global audit lock, which
-    every write of the hub waits for, only from the moment it takes it (`store.try_audit_lock`: before its held rows
-    are appended, or before a wake creates the session) to the end of its commit. At the test's volume that hold is
+    every write of the hub waits for, only from the moment it takes it (`audit.chain.try_audit_lock`: before its held
+    rows are appended, or before a wake creates the session) to the end of its commit. At the test's volume that hold is
     measured for `STEPS` decide steps that order (each pass a new head: the old order `superseded`, a new one
     `ordered`) and `STEPS` wake steps (the task's newest main session failed: a new main session is started); every
     hold stays below 100 ms."""
@@ -290,7 +291,7 @@ def test_a_sweep_step_holds_the_audit_lock_far_below_100_ms(
     hub = checkpoints.outbox.hub
     holds: dict[str, list[float]] = {"decide": [], "wake": []}
     step: dict[str, Any] = {"kind": None, "locked": None}
-    tried, opened = store.try_audit_lock, pool_transaction
+    tried, opened = chain.try_audit_lock, pool_transaction
 
     def try_audit_lock(connection: Any) -> None:
         tried(connection)
@@ -312,7 +313,7 @@ def test_a_sweep_step_holds_the_audit_lock_far_below_100_ms(
 
         return run
 
-    monkeypatch.setattr(store, "try_audit_lock", try_audit_lock)
+    monkeypatch.setattr(chain, "try_audit_lock", try_audit_lock)
     monkeypatch.setattr(detect, "transaction", transaction)
     monkeypatch.setattr(detect, "_pull", kind("decide", detect._pull))
     monkeypatch.setattr(detect, "_wake", kind("wake", detect._wake))

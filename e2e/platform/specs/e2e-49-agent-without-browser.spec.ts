@@ -128,7 +128,12 @@ test('@E2E-49 @needs-vm the agent sets up a team, runs a task and removes a memb
   expect(log.state.member(bob.user.userId)).toMatchObject({ role: 'member' });
 
   // 5. A task with a prompt, followed to the answer.
-  const task = await agentTool(orchestrator, HOME, ['task', 'create', '--wg', wg, '--text', FIRST_PROMPT], 120_000);
+  const task = await agentTool(
+    orchestrator,
+    HOME,
+    ['task', 'create', '--no-coordinator', '--wg', wg, '--text', FIRST_PROMPT],
+    120_000,
+  );
   expect(task).toMatchObject({ org_id: org, wg_id: wg });
   const taskId = task.task_id as string;
   const events = await followUntil(orchestrator, taskId, ANSWER);

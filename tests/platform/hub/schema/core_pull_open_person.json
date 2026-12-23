@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["snapshot_id", "uuid"],
+    ["org_id", "uuid"],
+    ["slot", "timestamp with time zone"],
+    ["person_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["open", "integer"],
+    ["older_24h", "integer"],
+    ["older_3d", "integer"],
+    ["older_7d", "integer"]
+  ],
+  "primary_key": ["snapshot_id", "person_id", "wg_id"],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "snapshot_id": null,
+    "org_id": {"uuid": "new"},
+    "slot": {"time": "now"},
+    "person_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "open": 1
+  },
+  "notes": {
+    "primary_key": [
+      "the counts of one open-pull-request snapshot per person and workgroup (#1831, migration",
+      "20261219191842_core_pull_open_history)"
+    ],
+    "append_only_sample": [
+      "a snapshot of the open pull requests and its counts per person (#1831, migration",
+      "20261219191842_core_pull_open_history)",
+      "snapshot_id: the snapshot it counts (`_insert`, foreign key)"
+    ]
+  }
+}

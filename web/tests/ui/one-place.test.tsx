@@ -36,6 +36,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
   '/o/:org/t/:task/children':
     'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
+  '/o/:org/t/:task/watchers':
+    'the full list of the watchers of a task (work management, WM-17), below its task page: "Show all {n} watchers"',
+  '/o/:org/t/:task/worklogs':
+    'the full list of the work logs of a task (work management, WM-17), below its task page: "Show all work logs"',
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
@@ -49,6 +53,9 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 /** Each view and the one module that renders it. */
 const VIEWS: Readonly<Record<string, string>> = {
   SectionList: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  // the subscriptions of the user's organizations that wait for an admin (ADR-1892): on the landing page of "My
+  // subscriptions" (the first ten) and on its full list of the waiting ones (`?waiting=1`, all of them), one module
+  OrgSubscriptions: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, ADR-1189)
   FreeChart: 'src/ui/subscriptions/NetFree.tsx',
   // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the page
@@ -75,6 +82,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   TaskChildren: 'src/ui/screens/task/work/WorkDetails.tsx',
   DetailColumn: 'src/ui/screens/task/work/WorkDetails.tsx',
   ChildrenPage: 'src/ui/screens/task/work/ChildrenScreen.tsx',
+  // WM-17 (ADR-906 section 9): the full lists of the watchers and of the work logs of a task, each its own sub-page;
+  // the detail column shows the first of each and links there
+  WatchersPage: 'src/ui/screens/task/work/WatchersScreen.tsx',
+  WorkLogsPage: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only - a
@@ -86,6 +97,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   // their sub-pages lead there then, so every view of the pull requests has this one place
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
+  // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
+  // summary above the member card and a person's details in the dialog of its row's menu, no second list
+  AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
+  AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1660: asking the hub to merge one pull request, on that pull request's page only, and the merge grants, the
@@ -579,6 +594,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the account menu of the header (the DFX Work design's shell) names the devices of the active organization; the
   // monitoring page, which shows no device (ADR-760), links there from its head
   '/o/:org/devices': [
+    // the accounts and access of the members count the workspace's devices apart and lead to their details (ADR-1811)
+    'src/ui/screens/members/AccessParts.tsx',
     'src/ui/screens/home/Actions.tsx',
     'src/ui/screens/monitoring/MonitoringScreen.tsx',
     'src/ui/shell/AccountMenu.tsx',
@@ -768,6 +785,16 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/children': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/work/ChildrenScreen.tsx',
+  },
+  // every watcher of a task (WM-17): the detail column shows the hub's count and the first five
+  '/o/:org/t/:task/watchers': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/WatchersScreen.tsx',
+  },
+  // every work log of a task, live, voided and replaced (WM-17): the detail column shows the newest five
+  '/o/:org/t/:task/worklogs': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   },
   // every topic of the organization by name (WM-18): the landing page and the sidebar show the first ones
   '/o/:org/topics/all': {

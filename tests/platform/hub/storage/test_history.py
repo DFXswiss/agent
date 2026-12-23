@@ -120,7 +120,15 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
 
 def test_every_table_is_kept_exempt_or_append_only(owner: Connection) -> None:
     tables = _tables(owner)
-    append_only = {table for table, _ in _triggers(owner, "refuse_change")}
+    guards = _triggers(owner, "refuse_change")
+    # append-only: a table with a guard of its deletes or its truncation (tgtype bits 8 and 32); a guard of updates
+    # alone keeps a table of `EXEMPT` whose rows are never changed but deleted (ADR-1914 gap G6: the fold deletes a
+    # report, nothing updates it)
+    guarded = {table for table, _ in guards}
+    append_only = {table for (table, _), (kind, _, _) in guards.items() if kind & (8 | 32)}
+    updates_only = guarded - append_only
+    assert updates_only == {"github_budget_report"}
+    assert EXEMPT["github_budget_report"][0] == "owner-exception"
     groups = [set(HISTORY), set(ARCHIVED), set(EXEMPT), append_only - set(KEEP_TABLES), set(KEEP_TABLES)]
     assert set(KEEP_TABLES) <= append_only
     assert set().union(*groups) == tables
@@ -399,6 +407,106 @@ def test_a_session_keeps_only_the_changes_its_trigger_watches_and_its_delete(wri
     assert [row[:2] for row in kept] == [("update", {"id": str(session)}), ("delete", {"id": str(session)})]
     assert kept[0][2:] == ({"estimate_ms": None}, "session", session)
     assert (kept[1][2]["state"], kept[1][2]["estimate_ms"], kept[1][3:]) == ("stopped", 5, ("session", session))
+
+
+def test_a_work_start_keeps_the_grant_and_its_time_that_a_judgement_voids(writer: Connection) -> None:
+    """E-66 (20261222143700_work_start_history_granted_at): a ticket judged again loses its grant and its grant time
+    (`capacity/starts.py` `dispatch`, #1855); the history keeps both. A renewal of the lease changes neither and keeps
+    nothing; a close keeps the grant it ends and leaves the grant time in the row."""
+    org, owner, task, session = _org(writer), _principal(writer), uuid7(), uuid7()
+    device = _principal(writer, "device")
+    writer.execute(
+        "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os, arch,"
+        " updated_at) VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s)",
+        (device, secrets.token_bytes(32), secrets.token_bytes(32), org, FIXED_NOW, FIXED_NOW),
+    )
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, id, default_wg, %s, 'idle', %s, %s, %s FROM hub.org WHERE id = %s",
+        (task, owner, FIXED_NOW, FIXED_NOW, FIXED_NOW, org),
+    )
+    writer.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+        " SELECT %s, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'requested', %s FROM hub.task t WHERE t.id = %s",
+        (session, FIXED_NOW, task),
+    )
+    [(seq,)] = writer.execute(
+        "INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at,"
+        " expires_at, retry_at, target, granted_at) VALUES (%s, '00000000000000a1', %s, 'work', 1, 2048, 20480, %s,"
+        " %s, %s, %s, %s) RETURNING seq",
+        (session, device, FIXED_NOW, LATER, FIXED_NOW, device, FIXED_NOW),
+    ).fetchall()
+    writer.execute("UPDATE hub.work_start SET expires_at = %s WHERE seq = %s", (LATEST, seq))  # a renewal
+    assert _history(writer, "work_start") == []
+    writer.execute(  # judged again (`starts.py`): the grant and its time are void
+        "UPDATE hub.work_start SET target=NULL,granted_at=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s",
+        (LATEST, 20480, seq),
+    )
+    writer.execute(  # granted again, then closed
+        "UPDATE hub.work_start SET target = %s, granted_at = %s WHERE seq = %s", (device, LATER, seq)
+    )
+    writer.execute("UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s", (LATEST, seq))
+    kept = _history(writer, "work_start")
+    assert all(row[:2] == ("update", {"seq": seq}) and row[3:] == ("session", session) for row in kept), kept
+    assert [row[2] for row in kept] == [
+        {"target": str(device), "granted_at": T0},
+        {"target": None, "granted_at": None},
+        {"target": str(device), "closed_at": None},
+    ]
+    assert writer.execute("SELECT granted_at FROM hub.work_start WHERE seq = %s", (seq,)).fetchone() == (LATER,)
+
+
+def test_a_ci_placement_keeps_the_claim_time_a_refusal_clears(writer: Connection) -> None:
+    """E-66 (20261223022051_ci_placement_history_started_at): a VM refused after the claim makes the placement
+    `requested` again and clears its claim time (`ciplace/store.py` `report`, ML-20), and the placement anew on the next
+    device overwrites the placement's time and VM size (`decide`); the history keeps all three."""
+    org, owner, task, session, ident = _org(writer), _principal(writer), uuid7(), uuid7(), uuid7()
+    source, target, other = _principal(writer, "device"), _principal(writer, "device"), _principal(writer, "device")
+    for device in (source, target, other):
+        writer.execute(
+            "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
+            " arch, updated_at) VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'macos', 'arm64', %s)",
+            (device, secrets.token_bytes(32), secrets.token_bytes(32), org, FIXED_NOW, FIXED_NOW),
+        )
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, id, default_wg, %s, 'idle', %s, %s, %s FROM hub.org WHERE id = %s",
+        (task, owner, FIXED_NOW, FIXED_NOW, FIXED_NOW, org),
+    )
+    writer.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+        " SELECT %s, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'requested', %s FROM hub.task t WHERE t.id = %s",
+        (session, FIXED_NOW, task),
+    )
+    writer.execute(
+        "INSERT INTO hub.ci_placement (id, source_id, ticket, session_id, wg_id, epoch, cpus, memory_mib, order_sealed,"
+        " target_id, state, created_at, placed_at) VALUES (%s, %s, %s, %s, %s, 1, 1, 2048, 'sealed', %s, 'placed',"
+        " %s, %s)",
+        (ident, source, "a" * 32, session, uuid7(), target, FIXED_NOW, FIXED_NOW),
+    )
+    writer.execute(  # the claim
+        "UPDATE hub.ci_placement SET state = 'running', started_at = %s WHERE id = %s", (LATER, ident)
+    )
+    writer.execute(  # its VM refused after the claim: the next device takes it
+        "UPDATE hub.ci_placement SET state = 'requested', target_id = NULL, started_at = NULL,"
+        " refused = %s::uuid[] WHERE id = %s",
+        ([target], ident),
+    )
+    writer.execute(  # placed anew on the next device, of another VM size
+        "UPDATE hub.ci_placement SET state = 'placed', target_id = %s, memory_mib = 4096, refused = %s::uuid[],"
+        " placed_at = %s WHERE id = %s",
+        (other, [target], LATER + timedelta(seconds=15), ident),
+    )
+    kept = _history(writer, "ci_placement")
+    assert all(row[:2] == ("update", {"id": str(ident)}) and row[3:] == ("session", session) for row in kept), kept
+    assert [row[2] for row in kept] == [
+        {"state": "placed", "started_at": None},
+        {"state": "running", "target_id": str(target), "started_at": "2026-11-21T12:00:15.123+00:00"},
+        {"state": "requested", "target_id": None, "placed_at": "2026-11-21T12:00:00.123+00:00", "memory_mib": 2048},
+    ]
+    assert writer.execute(
+        "SELECT target_id, placed_at, memory_mib FROM hub.ci_placement WHERE id = %s", (ident,)
+    ).fetchone() == (other, LATER + timedelta(seconds=15), 4096)
 
 
 def test_the_selection_kinds(writer: Connection) -> None:
@@ -873,6 +981,9 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # ADR-1316 P5: a build of the facts of auto-merge that changes nothing but its times
         # (20261215213012_core_pull_facts)
         "core_pull_facts",
+        # E-93, ADR-1869 part 1: a pass that changes nothing but the times of a stored decision
+        # (20261222132748_e93_pull_decision)
+        "core_pull_decision",
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",

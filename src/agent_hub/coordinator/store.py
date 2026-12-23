@@ -50,6 +50,14 @@
   the hub may re-run once reach the machine (`Facts.rerun`); off, the facts are read as before.
 - The light checks on push of ADR-1478 (`light_of`): while the switch `coordinator_light_on_push` is on, the light
   workflows of the repository and the head branch reach the machine (`Facts.light`, `Facts.branch`).
+- The hand-back (ADR-1417 addendum "The hand-back", `hand_backs`): once the task's newest main session ended its turn
+  or is gone, every open pull request the task takes part in (`involved`, its `hub.pr_involvement` rows in a working
+  role) that the machine does not drive for it gets exactly one job `hand_back` naming why, kept in `others` under its
+  opaque place (`hand_key`); ADR-1517's guard and the supervision then count the task as a normal one for it
+  (`handed_back`).
+- A head without change (ADR-1417 addendum of 2026-12-22): the reader's count of the files of the pull request's diff
+  against the merge base (`hub.core_pull.changed_files`) is 0 for exactly the current head (`changed_files_head`), so
+  the machine orders no job of it (`Facts.unchanged`).
 
 A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
 and the machine no longer runs.
@@ -57,8 +65,10 @@ and the machine no longer runs.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -77,6 +87,7 @@ from agent_hub.features import (
 from agent_hub.modes import store as modes
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
+from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
 from . import basemerge, light, machine, texts
 
@@ -91,6 +102,73 @@ ROW = (
 )
 """The mode's row of a task with its task, taken for one decision (module docstring, `step`); also the carry-over's
 write (`agent_hub.coordinator.carry.keep`)."""
+OTHERS = "others"
+"""The key of the driver state that keeps the state of every other pull request of the task, open or `closed`, by
+`key_of`, and every hand-back by `hand_key`."""
+HANDED = "link:"
+"""The prefix of a hand-back's key in the driver state's `others` (`hand_key`); a key of the machine's pull requests
+(`key_of`) never starts with it."""
+
+
+def handed_back(*, task: str, repo: str, repo_id: str, number: str) -> str:
+    """The SQL condition that the task `task` handed the core pull request `(repo_id, number)` (its repository's name
+    `repo`) back (SQL expressions of the outer query): a hand-back the task keeps (`hand_backs`) names it by the
+    repository and number its state keeps, or by its place, which an involvement row of the pull request names in the
+    clear (`hand_key`; also a row written after the hand-back). While it is kept the machine gives that pull request no
+    job (`_PULLS`, `_WHY`), and ADR-1517's guard (its rule 2 and the listing of its notices) and the supervision
+    (`facts.coordinator`) count the task as a normal one for it. Not a format string: `_braced` escapes it for one."""
+    return (
+        f"EXISTS (SELECT 1 FROM hub.task_mode hm CROSS JOIN LATERAL jsonb_each(coalesce(hm.driver_state -> '{OTHERS}',"
+        f" '{{}}'::jsonb)) ho WHERE hm.task_id = {task} AND hm.mode = '{MODE}' AND hm.state = 'on'"
+        f" AND left(ho.key, {len(HANDED)}) = '{HANDED}' AND ((ho.value ->> 'repo' = {repo}"
+        f" AND ho.value ->> 'number' = ({number})::text) OR EXISTS (SELECT 1 FROM hub.core_pull_task hc"
+        f" JOIN hub.pr_involvement hi ON hi.id = hc.id WHERE hc.repo_id = {repo_id} AND hc.number = {number}"
+        f" AND ho.key = ('{HANDED}' || hi.epoch || ':' || hi.tag))))"
+    )
+
+
+def _braced(sql: str) -> str:
+    """`sql` as a part of a format string (`_PULLS`, `_WHY`): its braces doubled."""
+    return sql.replace("{", "{{").replace("}", "}}")
+
+
+UNHANDED = " AND NOT " + handed_back(task="ct.task_id", repo="r.full_name", repo_id="ct.repo_id", number="ct.number")
+"""The task's link `ct` (its repository `r`) names no pull request the task handed back (the addendum "The hand-back"):
+the machine never decides one, also once the reader reads it or a title link of the task names it; every statement
+that picks the task's pull request takes it (`_PULLS`, `_WHY`, `carry.TASK_PULL`)."""
+_UNHANDED = _braced(UNHANDED)
+"""`UNHANDED` for the format strings `_PULLS` and `_WHY`."""
+_TASK_LINK = (
+    "(ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
+    " AND r.coordinated"
+)
+"""A link `ct` of the task by which the machine drives its pull request (ADR-1417 section 2): `created` or by the title,
+in a listed, coordinated repository `r` (`_PULLS`, `drives_open`)."""
+
+
+def drives_open(task: str) -> str:
+    """The SQL condition that the machine drives an open pull request of the task `task` (an SQL expression of the outer
+    query): a link of `_TASK_LINK` to an open pull request the hub keeps that the task did not hand back - the rows
+    `_OPEN` reads. Not a format string."""
+    return (
+        "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
+        f" AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id WHERE ct.task_id = {task} AND {_TASK_LINK}"
+        f"{UNHANDED} AND p.state = 'open')"
+    )
+
+
+def normal_turns(task: str, state: str) -> str:
+    """The SQL condition that the hub gives the task `task` in the mode (its driver state `state`) the turn rules of a
+    task without the mode (`turns.of`, the addendum "The hand-back"): it keeps a hand-back (a key of `hand_key` in
+    `others`) and the machine drives no open pull request of it (`drives_open`), so no job of the hub continues the
+    task and an early turn end must be answered as for every task. While the machine drives one, its next job
+    continues the task and the mode's rules stay. Not a format string."""
+    return (
+        f"(EXISTS (SELECT 1 FROM jsonb_each(coalesce({state} -> '{OTHERS}', '{{}}'::jsonb)) ho"
+        f" WHERE left(ho.key, {len(HANDED)}) = '{HANDED}') AND NOT {drives_open(task)})"
+    )
+
+
 _PULLS = (
     "SELECT p.id, r.full_name, p.number, p.state, p.head_sha, p.draft, p.labels, coalesce(r.private, true),"
     " p.mergeable,"
@@ -98,22 +176,19 @@ _PULLS = (
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure, p.head, p.base FROM hub.core_pull_task ct"
+    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
-    " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
-    " AND r.unlisted_at IS NULL AND r.coordinated{open} ORDER BY p.number DESC, p.read_at DESC"
+    " WHERE ct.task_id = %s AND " + _TASK_LINK + _UNHANDED + "{open} ORDER BY p.number DESC, p.read_at DESC"
 )
-"""The pull requests of the task the hub keeps, the newest first (`_PULL`, `_OPEN`)."""
+"""The pull requests of the task the hub keeps, the newest first (`_PULL`, `_OPEN`), but those it handed back
+(`_UNHANDED`)."""
 _PULL = _PULLS.format(open="") + " LIMIT 1"
 """The task's pull request: the newest it opened or names (ADR-1417 section 2), the driver state's own."""
 _OPEN = _PULLS.format(open=" AND p.state = 'open'")
 """The task's open pull requests: each one besides the newest is decided with its state kept in the driver state's
 `others` (`others`, the addendum \"Every open pull request\"); a merged or closed one stays kept as `closed`
 (`_closed`)."""
-OTHERS = "others"
-"""The key of the driver state that keeps the state of every other pull request of the task, open or `closed`, by
-`key_of`."""
 
 
 def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
@@ -142,12 +217,15 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
 
 def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None) -> tuple[str, ...]:
     """The light workflows the session starts on push (ADR-1478): those of the repository (`light.workflows_of`) while
-    the switch `coordinator_light_on_push` is on and the hub's last build of the pull request's facts, of any head,
-    says it is no fork's (`fork` false: the head repository does not change with the head); none without a build. The
-    hub's check H4c admits the dispatch only for a task in the mode and an own branch, whatever this says."""
+    the switch `coordinator_light_on_push` is on, unless the hub's last build of the pull request's facts, of any head,
+    says it is a fork's (`fork` true: the head repository does not change with the head). Without a build, or one that
+    does not tell, they are named too (amendment of 2026-12-23: the first head of a new pull request is mostly decided
+    before auto-merge built its facts, and its first `review_1` job, the head's only one naming them, named none in the
+    evidence run of #2149); the hub's check H4c admits the dispatch only for a task in the mode and an own branch of
+    the repository itself, so a fork's branch is refused there, whatever this says."""
     if switches is None or not switches.enabled(COORDINATOR_LIGHT_ON_PUSH):
         return ()
-    if built is None or built.get("fork") is not False:
+    if built is not None and built.get("fork") is True:
         return ()
     return light.workflows_of(repo)
 
@@ -365,6 +443,11 @@ def _facts_of(
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
         review2_unread=unread,
+        # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
+        # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
+        # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before
+        unchanged=pull[24] == 0 and pull[25] == head,
+        change_read=pull[25] == head,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
     )
     return found, device
@@ -377,7 +460,7 @@ _WHY = (
     " FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id"
     " LEFT JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
-    " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title'){pull}"
+    " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title')" + _UNHANDED + "{pull}"
     " ORDER BY 1 DESC, ct.number DESC LIMIT 1"
 )
 """What the hub keeps of the task's pull request when `_PULL` finds none (`start_reason_of`): a listed one first; with
@@ -441,6 +524,238 @@ def wait_of(
     return machine.CHECKS_PENDING, None, ()
 
 
+NOT_TIED, NOT_CORE = "not_tied", "not_core"
+"""Two of auto-merge's reasons of a link without facts (`reads.reason_of`)."""
+NOT_NAMED = "not_named"
+"""The reason of a hand-back of a place no row names in the clear: the hub cannot name its pull request
+(`hand_backs`)."""
+HAND_BACK_REASONS = (*reads.READ_REASONS, NOT_NAMED)
+"""Every reason a hand-back names: auto-merge's reasons of a link without facts (the machine's start reasons) and
+`not_named`."""
+LASTING = (NOT_TIED, NOT_CORE, NOT_NAMED)
+"""The reasons that hold until a person or a row changes something (`not_tied`, `not_core`, `not_named`): their
+hand-back comes at once. Every other reason is the reader's - it has not read the pull request yet, or cannot read it
+now - while the task's own link of a coordinated repository names the pull request, which the machine drives once it is
+read (`hand_backs`)."""
+HAND_BACK_AFTER = READ_BOUND
+"""How long after the task's newest involvement row of such a pull request the hand-back waits for the machine: the
+supervision's bound of a pull request the hub has not read (`supervision.rules.READ_BOUND`), reused."""
+_INVOLVED = (
+    "SELECT g.epoch, g.tag, g.at, g.ids, g.roles, c.repo_id, c.number, r.full_name, p.head_sha FROM"
+    " (SELECT i.wg_id, i.epoch, i.tag, max(i.at) AS at, array_agg(i.id::text ORDER BY i.at, i.id) AS ids,"
+    " array_agg(i.role ORDER BY i.at, i.id) AS roles FROM hub.pr_involvement i WHERE i.task_id = %(task)s"
+    " AND i.role = ANY(%(roles)s) GROUP BY i.wg_id, i.epoch, i.tag) g"
+    " LEFT JOIN hub.pr_link l ON l.wg_id = g.wg_id AND l.epoch = g.epoch AND l.tag = g.tag"
+    # the pull request in the clear of the newest row of the place that carries one, whichever task's row it is (a
+    # person's row and a row of an older device carry none): one probe of `pr_involvement_pull`
+    " LEFT JOIN LATERAL (SELECT ct.repo_id, ct.number FROM hub.pr_involvement x JOIN hub.core_pull_task ct"
+    " ON ct.id = x.id WHERE x.wg_id = g.wg_id AND x.epoch = g.epoch AND x.tag = g.tag ORDER BY x.at DESC, x.id DESC"
+    " LIMIT 1) c ON true"
+    " LEFT JOIN hub.core_repo r ON r.id = c.repo_id"
+    " LEFT JOIN hub.core_pull p ON p.repo_id = c.repo_id AND p.number = c.number"
+    " WHERE l.outcome IS NULL AND coalesce(p.state, 'open') = 'open' ORDER BY g.at, g.epoch, g.tag"
+)
+"""The open pull requests the task takes part in (`involved`): its involvement rows in a working role by the index
+`pr_involvement_task`, one place `(epoch, tag)` each, whose link (if any) has no outcome and whose pull request, where
+the hub keeps it, is open."""
+_DRIVEN = "SELECT p.repo_id, p.number" + _PULLS[_PULLS.index(" FROM hub.core_pull_task") :].format(
+    open=" AND p.state = 'open'"
+)
+"""The open pull requests the machine drives for the task: every one of `_OPEN`, by repository and number."""
+
+
+def hand_key(epoch: int, tag: str) -> str:
+    """The key of a hand-back in the driver state's `others`: the pull request's opaque place, never its name."""
+    return f"{HANDED}{epoch}:{tag}"
+
+
+@dataclass(frozen=True)
+class Place:
+    """An open pull request the task takes part in (`involved`): its key (`hand_key`), the time of the task's newest
+    working row of it, the first row of each role, and - where a row of it names it in the clear - its repository's
+    row and number, the repository's name and the head the hub keeps."""
+
+    key: str
+    at: datetime
+    rows: tuple[tuple[str, str], ...]
+    pull: tuple[UUID, int] | None
+    repo: str | None
+    head: str | None
+
+
+def involved(connection: Connection, task_id: UUID) -> list[Place]:
+    """The open pull requests the task takes part in, in a working role (`contexts.watch.WORKING_ROLES`), the oldest
+    first (`_INVOLVED`)."""
+    from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pull request areas
+
+    found: list[Place] = []
+    for epoch, tag, at, ids, roles, repo_id, number, repo, head in connection.execute(
+        _INVOLVED, {"task": task_id, "roles": list(watch.WORKING_ROLES)}
+    ).fetchall():
+        first: dict[str, str] = {}
+        for row_id, role in zip(ids, roles, strict=True):
+            first.setdefault(str(role), str(row_id))
+        pull = None if repo_id is None else (cast(UUID, repo_id), int(number))
+        rows = tuple((row_id, role) for role, row_id in first.items())
+        found.append(Place(hand_key(int(epoch), str(tag)), cast(datetime, at), rows, pull, repo, head))
+    return found
+
+
+def hand_backs(
+    connection: Connection, task_id: UUID, handed: dict[str, Any], now: datetime, main: Newest
+) -> list[Decision]:
+    """The hand-back (the addendum "The hand-back" of ADR-1417): once the task's newest main session has ended its turn
+    (`TURN_ENDED`) or is `gone`, every open pull request the task takes part in (`involved`) that the machine does not
+    drive for it (`_DRIVEN`) gets exactly one job `hand_back` naming why: the machine's start reason of that pull
+    request (`start_reason_of`) where a row of it names it in the clear, else `not_named` - the hub cannot name it. A
+    place no row names waits while the machine drives an open pull request of the task that no place of the task names
+    (its title link has no involvement row, so the place may be that pull request), until a row names the place or no
+    such pull request is left. A reason of the reader (not one of `LASTING`) counts only `HAND_BACK_AFTER` after the
+    task's newest working row of it, so a pull request the machine is about to drive is not handed back. A hand-back is
+    kept under its
+    key (`hand_key`) and never given again; it stays handed back while its pull request is open - the machine gives it
+    no job (`_UNHANDED`), also once the reader reads it or a title link names it - and drops out once its link has an
+    outcome or the hub keeps it closed (`_held_backs` keeps one whose job may still run).
+
+    One pull request gets one job, whatever the order its places come in (the task's rows of it may lie under several
+    key epochs, each its own place), decided in three steps from one view of the pass:
+
+    1. Every kept hand-back is named as this pass's rows name it: a place a row names only now, or under a renamed
+       repository, puts that repository and number on its kept state, no new job.
+    2. The pull requests the task handed back are read from that complete view: every kept state that names one by
+       repository and number (also one whose place is no longer open). This is `handed_back`'s condition in Python:
+       its first half reads the same repository and number of the stored state, and its by-place half (an
+       involvement row of the place names the pull request) is the naming of step 1, which this pass writes.
+    3. Each new place, oldest first, is decided against that view: one of a pull request handed back already is kept
+       under its own key with that kept reason, without a job (`_WHY` leaves a handed-back pull request out, so its own
+       reason would be a false one); of several new places of one pull request not yet handed back, the oldest gets
+       the job and joins the view, the others are kept with its reason (`Decision.follows`: they drop with it when
+       the job must wait, `_followed`)."""
+    places = involved(connection, task_id)
+    if not places:
+        return []
+    ended = main is None or main[1] in TURN_ENDED or gone(main, now)
+    driven = {(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_DRIVEN, (task_id,)).fetchall()}
+    # a driven pull request no place names in the clear: an unnamed place may be it (its title link has no row)
+    unnamed = bool(driven - {place.pull for place in places if place.pull is not None})
+    kept, taken = _handed_view(places, handed)
+    # 3. each place decided against that view, the oldest first (`involved`)
+    found: list[Decision] = []
+    for place in places:
+        number = None if place.pull is None else place.pull[1]
+        extra = {} if number is None else {"number": number}
+        if place.key in kept:
+            found.append(
+                Decision(place.key, extra, machine.State.of(handed[place.key]), _unconfirmed(kept[place.key], now))
+            )
+            continue
+        # a pull request the machine drives is never a candidate: its waits (`machine.WAITS`, `no_change_yet` among
+        # them) are waits for the session or the reader, no outcome without a job
+        if not ended or (place.pull in driven if place.pull is not None else unnamed):
+            continue
+        name = None if number is None else (place.repo, number)
+        if name is not None and name in taken:
+            # kept under its own key with the kept reason, without a job; one of this pass's job follows it
+            state, leader = taken[name]
+            same = replace(state, order=None)
+            found.append(Decision(place.key, extra, same, same, follows=leader))
+            continue
+        why = (NOT_NAMED, None, ()) if place.pull is None else start_reason_of(connection, task_id, place.pull)
+        if why[0] not in LASTING and now - place.at < HAND_BACK_AFTER:
+            # the reader has not read it yet, or cannot read it now: the machine may still drive it; a later place of
+            # the same pull request has the same reason and a newer row (`involved` orders by it), so it waits too
+            continue
+        state = _handed(place, why, now)
+        found.append(Decision(place.key, extra, machine.State(), state))
+        if name is not None:
+            taken[name] = (state, place.key)
+    return found
+
+
+Taken = dict[tuple[str | None, int], tuple[machine.State, str | None]]
+"""The pull requests the task handed back, by repository and number: the kept state that names each, and the key of
+its place where its job is one of this pass (`hand_backs` step 3), else None."""
+
+
+def _handed_view(places: list[Place], handed: dict[str, Any]) -> tuple[dict[str, machine.State], Taken]:
+    """Steps 1 and 2 of `hand_backs`: every kept hand-back of an open place named as this pass's rows name it (by
+    key), and from that complete view the pull requests the task handed back - every kept state that names one, also
+    of a place no longer open; of several, the one that holds the job."""
+    kept: dict[str, machine.State] = {}
+    for place in places:
+        if place.key in handed:
+            was = machine.State.of(handed[place.key])
+            number = None if place.pull is None else place.pull[1]
+            named = place.pull is None or (was.repo, was.number) == (place.repo, number)
+            kept[place.key] = was if named else replace(was, repo=place.repo, number=number)
+    taken: Taken = {}
+    for key, value in handed.items():
+        state = kept.get(key) or machine.State.of(value)
+        if state.number is not None and ((state.repo, state.number) not in taken or state.order is not None):
+            taken[(state.repo, state.number)] = (state, None)
+    return kept, taken
+
+
+def _followed(decisions: list[Decision]) -> list[Decision]:
+    """The decisions after `_one_job`, without a place kept for a job of this pass (`Decision.follows`) that is not
+    taken because it must wait: that place is decided again with its job's place in the next pass, so the pull
+    request is never kept as handed back without its job."""
+    jobs = {item.key for item in decisions if _new(item.before.order, item.after.order)}
+    return [item for item in decisions if item.follows is None or item.follows in jobs]
+
+
+def _unconfirmed(state: machine.State, now: datetime) -> machine.State:
+    """The delivery wait of a kept hand-back (ADR-1417 addendum "No silent stall", the rule of
+    `machine._unconfirmed` without its `_answered`: a hand-back leaves no result the hub reads): a job not confirmed
+    within `DELIVERY_BOUND` becomes `overdue` once, which `_rows` audits `undelivered` and tells the device of again;
+    it stays listed, and holds the task's next job as every undelivered job does (`_running`)."""
+    order = state.order
+    if order is None or order.delivered_at is not None or order.overdue or now - order.at <= DELIVERY_BOUND:
+        return state
+    return replace(state, order=replace(order, overdue=True))
+
+
+def _held_backs(
+    handed: dict[str, Any], open_keys: set[str | None], running: Callable[[machine.State], bool]
+) -> list[Decision]:
+    """The kept hand-backs whose pull request dropped out of `involved` (its link has an outcome, or the hub keeps it
+    closed) while their delivered job's turn may still run (`_delivered`, `_running`): kept as they are and holding the
+    task's next job (`_one_job`), as a kept pull request of the machine that is no longer open (`step`'s `busy`). Every
+    other one drops out: an undelivered job of a pull request that is closed or merged is never handed."""
+    found: list[Decision] = []
+    for key, value in handed.items():
+        state = machine.State.of(value)
+        if key not in open_keys and _delivered(state) and running(state):
+            found.append(Decision(key, {} if state.number is None else {"number": state.number}, state, state))
+    return found
+
+
+def _handed(place: Place, why: machine.Why, now: datetime) -> machine.State:
+    """The state of a new hand-back: the step `handed_back` with its reason (`State.start_reason`, audited after the
+    job's row as the reason of `start` is) and the job `hand_back`. It keeps no head, so no carry-over or scope reads
+    it as a pull request's state (`carry._CARRIED`)."""
+    reason, code, read = why
+    order = machine.Order(
+        id=UUID(uuid7()),
+        kind=machine.HAND_BACK,
+        head=place.head or "",
+        at=now,
+        reason=reason,
+        involved=place.rows,
+    )
+    number = None if place.pull is None else place.pull[1]
+    return machine.State(
+        step=machine.HANDED_BACK,
+        repo=place.repo,
+        number=number,
+        since=now,
+        order=order,
+        start_reason=reason,
+        start_code=code,
+        start_read=read,
+    )
+
+
 def in_ms(now: datetime) -> datetime:
     """The time as the driver state keeps it (milliseconds, `format_time`)."""
     return now.replace(microsecond=now.microsecond // 1000 * 1000)
@@ -452,8 +767,9 @@ hub started a main session for it (`wake`)."""
 
 
 def _job(order: machine.Order) -> dict[str, str]:
-    """What an audit row names of a job: its kind and the head it is for (gap 2 of the second live test)."""
-    return {"job": order.kind, "head": order.head}
+    """What an audit row names of a job: its kind and the head it is for (gap 2 of the second live test); a hand-back
+    of a pull request the hub keeps no head of names none."""
+    return {"job": order.kind, **({"head": order.head} if order.head else {})}
 
 
 def _new(before: machine.Order | None, after: machine.Order | None) -> bool:
@@ -494,6 +810,32 @@ def wake(
     return replace(state, order=replace(order, woken=session))
 
 
+Kept = dict[str, dict[str, Any]]
+
+
+def _others_of(stored: dict[str, Any]) -> tuple[Kept, Kept, Kept]:
+    """The driver state's `others`, taken out of `stored`: all of them, the machine's other pull requests by `key_of`,
+    and the hand-backs by `hand_key` (the addendum "The hand-back")."""
+    found = {key: value for key, value in (stored.pop(OTHERS, None) or {}).items() if isinstance(value, dict)}
+    handed = {key: value for key, value in found.items() if key.startswith(HANDED)}
+    return found, {key: value for key, value in found.items() if key not in handed}, handed
+
+
+def _swapped(
+    before: machine.State, read: machine.Facts | None, kept: Kept, now: datetime
+) -> tuple[machine.State, bool]:
+    """The state to decide the task's newest pull request from, and whether a newer pull request became the task's:
+    the one before keeps its own state among the others (`kept`, changed in place), and a pull request kept there
+    before goes on from its own, any other one starts from its own empty state - its rounds are its own, never those
+    of the pull request before (the addendum "Every open pull request"); a closed one too: its carried runs count for
+    its merged head (`carry.covered`)."""
+    if read is None or before.number is None or (before.repo, before.number) == (read.repo, read.number):
+        return before, False
+    kept[key_of(cast(str, before.repo), before.number)] = before.json(now)
+    earlier = kept.pop(key_of(read.repo, read.number), None)
+    return (machine.State.of(earlier) if earlier is not None else machine.State()), True
+
+
 def step(
     connection: Connection,
     task_id: UUID,
@@ -510,25 +852,15 @@ def step(
         return None
     now = in_ms(now)
     stored: dict[str, Any] = dict(row[0] or {})
-    kept = {key: value for key, value in (stored.pop(OTHERS, None) or {}).items() if isinstance(value, dict)}
+    stored_others, kept, handed = _others_of(stored)
     before = machine.State.of(stored)
     read = facts(connection, task_id, switches, now, cast(UUID, row[2]))
     task = TaskRow(*row[1:])
-    stored_keys = set(kept)
-    swapped = (
-        read is not None
-        and before.number is not None
-        and (before.repo, before.number) != (read[0].repo, read[0].number)
-    )
-    if swapped:
-        # a newer pull request became the task's: the one before keeps its own state among the others, and a pull
-        # request kept there before goes on from its own, any other one starts from its own empty state - its rounds
-        # are its own, never those of the pull request before (the addendum "Every open pull request")
-        # a closed one too: its carried runs count for its merged head (`carry.covered`)
-        kept[key_of(cast(str, before.repo), cast(int, before.number))] = before.json(now)
-        earlier = kept.pop(key_of(read[0].repo, read[0].number), None)  # type: ignore[index]
-        before = machine.State.of(earlier) if earlier is not None else machine.State()
-    wakes = {"online_seconds": online_seconds, "effects": effects} if read is not None else None
+    main = newest_main(connection, task_id)
+    stored_keys = set(stored_others)
+    before, swapped = _swapped(before, None if read is None else read[0], kept, now)
+    # a state without a job wakes nothing (`wake`), so a task without facts passes them too: its hand-back may wake
+    wakes = {"online_seconds": online_seconds, "effects": effects}
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit
@@ -543,13 +875,32 @@ def step(
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
             decisions.append(Decision(key, {"number": found.number}, was, decided))
+    # every pull request the task takes part in that the machine gives no job for: one hand-back each, after the
+    # machine's own decisions, so a job of the machine comes first (`_one_job`)
+    decisions += hand_backs(connection, task_id, handed, now, main)
     open_keys = {item.key for item in decisions}
-    # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept
-    ended = [
-        _closed(connection, task_id, key, value, switches=switches, now=now)
-        for key, value in kept.items()
-        if key not in open_keys
+    # a kept pull request that is no longer open: its own decision `closed`, audited with its number, and kept - but
+    # while its delivered job's turn may still run it stays as it was and holds the task's next job (`_one_job`'s rule)
+    running = partial(_running, connection, now=now)
+    left = {key: machine.State.of(value) for key, value in kept.items() if key not in open_keys}
+    # only a delivered job whose turn may still run holds: an undelivered one of a closed pull request is never handed
+    # (its `closed` ends it), and a kept state of the task's newest pull request beside its own holds nothing
+    newest = key_of(read[0].repo, read[0].number) if read is not None else None
+    # a hand-back whose pull request dropped out under the same rule (`_held_backs`)
+    held = _held_backs(handed, open_keys, running)
+    busy = {key for key, state in left.items() if key != newest and _delivered(state) and running(state)}
+    # the keys the pass keeps after the swap (`_swapped` puts the pull request before into `kept`): a decision of one of
+    # them whose new job must wait keeps its state, it is never dropped
+    decisions = _followed(
+        _one_job(decisions, set(kept) | set(handed), running, busy | {cast(str, item.key) for item in held})
+    )
+    ended: list[Decision | None] = [
+        Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
+        if key in busy
+        else _closed(connection, task_id, key, kept[key], switches=switches, now=now)
+        for key, state in left.items()
     ]
+    ended += held
     decisions = _one_wake(connection, task, decisions, now, wakes)
     after = decisions[0].after
     rows: list[dict[str, Any]] = []
@@ -559,9 +910,9 @@ def step(
         more, new = _rows(item.before, item.after, extra=item.extra)
         rows, told = rows + more, told or new
         if item.key is not None:
-            unchanged = item.key in kept and item.after == item.before
-            others_after[item.key] = kept[item.key] if unchanged else item.after.json(now)
-    if after == before and not swapped and others_after == kept and set(others_after) == stored_keys:
+            unchanged = item.key in stored_others and item.after == item.before
+            others_after[item.key] = stored_others[item.key] if unchanged else item.after.json(now)
+    if after == before and not swapped and others_after == stored_others and set(others_after) == stored_keys:
         return None
     base = after.json(now) if after != before or swapped or not stored else stored
     state = {**base, OTHERS: others_after} if others_after else base
@@ -570,18 +921,105 @@ def step(
     for detail in rows:
         audit(connection, HUB, "task.mode_driver", task, now, detail=detail)
     # a new job, or one offered again once it became overdue, is told to the device of the newest main session
-    return Stepped(after.step, read[1] if read is not None and told else None)
+    return Stepped(after.step, main[2] if main is not None and told else None)
+
+
+_ENTERED = (
+    "SELECT s.state, (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id"
+    " AND t.state = 'working') FROM hub.session s WHERE s.id = %s"
+)
+"""The session's state (its row, by its key) and when the hub received its newest `working` transition, read through
+the partial index `session_transition_working` `(session_id, received_at) WHERE state = 'working'` (`_running`)."""
+
+
+def _delivered(state: machine.State) -> bool:
+    """The state's job was reported delivered (`step`: only such a job of a closed pull request holds)."""
+    return state.order is not None and state.order.delivered_at is not None
+
+
+def _keeps(before: machine.State, after: machine.State) -> bool:
+    """The decision keeps the state's job: the same job (`Order.id`), its fields perhaps changed (a label the hub
+    writes, `overdue`); not a dropped job (`order` None) or a new one (`_one_job`)."""
+    return before.order is not None and after.order is not None and after.order.id == before.order.id
+
+
+def _running(connection: Connection, state: machine.State, *, now: datetime) -> bool:
+    """The state holds a job whose turn may still run (`_one_job`): a job the device has not reported delivered (nor its
+    result counted as delivered), or one delivered to a session within `DELIVERY_BOUND` before `now` while the hub has
+    received no `working` transition of that session after the delivery - the turn of the delivered prompt has not
+    begun. The device reports the delivery as soon as the guest registered the prompt, and the session's transitions
+    reach the hub later through the outbox: a session that still reads `idle` holds, and so does a `suspended` one the
+    device resumed for the prompt, whose `resuming` and `idle` come before its `working` (Reviews 1 of #2055). The hold
+    ends at the latest after `DELIVERY_BOUND`, also when no `working` comes (a report the hub wrote after the turn's
+    transitions, a prompt that started no turn); a session that ended (`stopped`, `failed`: ADR-1517's
+    `openpulls.store.ENDED`) starts no turn any more, so its job holds nothing. Times compare at the driver state's
+    milliseconds (`in_ms`)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+
+    order = state.order
+    if order is None:
+        return False
+    if order.delivered_at is None:
+        return True
+    if order.session_id is None or order.delivered_at <= now - DELIVERY_BOUND:
+        return False
+    # the session of a delivered job is a row of the hub, which deletes none (E-66)
+    session, began = cast(tuple[str, Any], connection.execute(_ENTERED, (order.session_id,)).fetchone())
+    if session in openpulls.ENDED:
+        return False
+    return began is None or order.delivered_at >= in_ms(cast(datetime, began))
+
+
+def _one_job(
+    decisions: list[Decision], kept: set[str], running: Callable[[machine.State], bool], busy: set[str]
+) -> list[Decision]:
+    """At most one job of the task whose turn may still run at a time (ADR-1417 section 3, one bounded job at a time;
+    Review 2 of #1958): the decisions in their order - the task's newest pull request first - keep a new job only while
+    no other pull request of the task holds such a job (`running`: undelivered, or delivered without a `working`
+    transition of its session received since), its own from before or a new one of this pass; a decision whose new job
+    would be a second one is not taken, its pull request's state stays as it was (one seen for the first time stays
+    unkept), and the next pass decides it again - once the hub received the session's `working` after the delivery,
+    and the turn has ended (`machine.decide` decides nothing while it runs).
+    One rule keeps a delivered job whose turn may still run (`_delivered` and `running`): a decision that does not keep
+    that job (`_keeps`) is not taken, its state stays as it was and holds, whatever `machine.decide` did with the job -
+    dropped by `closed` (closed or merged), by a new head or by facts it cannot read (the start), or replaced by a new
+    job of its own pull request (a result, an invalid record, a red light check, a write given back, a wait that ran
+    out). A kept pull request that is no longer open (closed, merged, or its link gone) is under the same rule (`busy`,
+    decided by `step` before `_closed`). So a closing job delivered just before the merge is not cut short, a second
+    prompt never reaches the session while the first job's turn runs, and no job waits behind another one long enough
+    to count as undelivered (`machine._unconfirmed`)."""
+    started = [running(item.before) for item in decisions]  # one read per delivered job (`_ENTERED`)
+    held = {item.key for item, run in zip(decisions, started, strict=True) if run} | busy
+    found: list[Decision] = []
+    for item, run in zip(decisions, started, strict=True):
+        if run and _delivered(item.before) and not _keeps(item.before, item.after):
+            # the decision drops or replaces a delivered job whose turn may still run - whatever `machine.decide`
+            # decided (`_keeps`): it waits, the state stays as it was and holds (Reviews 1 of #2055 at 7dd5b13, 4d57f92)
+            found.append(replace(item, after=item.before))
+            continue
+        if _new(item.before.order, item.after.order) and held - {item.key}:
+            if item.key is None or item.key in kept:
+                found.append(replace(item, after=item.before))
+            continue
+        if running(item.after):
+            held.add(item.key)
+        else:
+            held.discard(item.key)
+        found.append(item)
+    return found
 
 
 @dataclass(frozen=True)
 class Decision:
     """One pull request's decision of a pass (`step`): its key in `others` (None: the task's newest), the extra of its
-    audit rows (its `number`), its state before and after."""
+    audit rows (its `number`), its state before and after, and - for a place kept for a hand-back of this pass - the
+    key of that hand-back (`hand_backs`, `_followed`)."""
 
     key: str | None
     extra: dict[str, int]
     before: machine.State
     after: machine.State
+    follows: str | None = None
 
 
 def _one_wake(
@@ -589,10 +1027,11 @@ def _one_wake(
     task: TaskRow,
     decisions: list[Decision],
     now: datetime,
-    wakes: dict[str, Any] | None,
+    wakes: dict[str, Any],
 ) -> list[Decision]:
     """The wake of the pass (`wake`), after every read: the decisions in their order until one starts a session; the
-    rest keep their state, since a started session is no `gone` one and their wake would start nothing."""
+    rest keep their state, since a started session is no `gone` one and their wake would start nothing. `wakes` holds
+    `step`'s `online_seconds` and `effects`, passed for every task; a start needs both (`_woken`)."""
     found: list[Decision] = []
     started = False
     for item in decisions:
@@ -610,7 +1049,8 @@ def _closed(
     connection: Connection, task_id: UUID, key: str, value: dict[str, Any], *, switches: Switches | None, now: datetime
 ) -> Decision | None:
     """The decision of a kept pull request `key` (`key_of`) that is no pull request of the pass's others (`step`):
-    merged or closed, it is decided once with its own facts - the machine's `closed`, its rows naming its number - and
+    merged or closed, it is decided once with its own facts - the machine's `closed`, its rows naming its number, once
+    no job of it may still run (`step` keeps it as it was meanwhile) - and
     its state stays kept, so its carried runs count for its merged head (`carry.covered`); a kept `closed` one is not
     read again. One the hub no longer keeps as the task's (its link or its repository gone) is no pull request of the
     task any more, and one still open is the task's newest (a kept state of it beside the newest one's own): both drop
@@ -634,7 +1074,8 @@ def first_seen(state: machine.State, found: machine.Facts) -> machine.State | No
     reviews of the head clean and its checks green (a closing job) may follow a closing step that ran before, by the
     hub or by hand (DFXswiss/agent#1899, comment 7921718825): it becomes `done` with `State.closed_head`, no closing
     job for that head. Every other first decision is kept as decided: a review or a check still missing means the
-    closing step cannot have run for the head, so its closing job comes as always."""
+    closing step cannot have run for the head, so its closing job comes as always - unless its new job would wait
+    behind another job of the task, then it is not kept (`_one_job`)."""
     if not found.turn_ended:
         return None
     order = state.order
@@ -648,11 +1089,12 @@ def _woken(
     task: TaskRow,
     state: machine.State,
     now: datetime,
-    wakes: dict[str, Any] | None,
+    wakes: dict[str, Any],
 ) -> machine.State:
-    """`wake` of a decided state when the sweep gives what a start needs (`online_seconds`, `effects`); at most one
-    start in a pass (`_one_wake`)."""
-    if wakes is None or wakes["online_seconds"] is None or wakes["effects"] is None:
+    """`wake` of a decided state when `step` was called with both values a start needs (`wakes`: its `online_seconds`
+    and `effects`, passed for every task, with facts or without; the sweep gives both, a call without them starts
+    nothing); at most one start in a pass (`_one_wake`)."""
+    if wakes["online_seconds"] is None or wakes["effects"] is None:
         return state
     return wake(connection, task, state, now, online_seconds=wakes["online_seconds"], effects=wakes["effects"])
 
@@ -727,7 +1169,9 @@ def delivered(
             return False
         other = replace(other, delivered_at=in_ms(now), session_id=session_id)
         kept = {**stored[OTHERS], key: {**value, "order": other.json()}}
-        detail: dict[str, str | int] = {"step": str(value["step"]), "number": int(value["number"])}
+        detail: dict[str, str | int] = {"step": str(value["step"])}
+        if value.get("number") is not None:  # a hand-back of a pull request the hub cannot name names none
+            detail["number"] = int(value["number"])
         modes.keep_hub_driver(connection, task, MODE, {**stored, OTHERS: kept}, now=now, delivered=(device, detail))
         return True
     return False

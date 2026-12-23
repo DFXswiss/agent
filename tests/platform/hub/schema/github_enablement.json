@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["identity_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["identity_id", "wg_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)"
+    ]
+  }
+}

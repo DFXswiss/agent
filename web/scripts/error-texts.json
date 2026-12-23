@@ -287,6 +287,18 @@
       "action": "Melde es dem Betreiber des Hubs."
     }
   },
+  "confirmation_required": {
+    "en": {
+      "title": "Confirmation needed",
+      "body": "This step of the person needs your confirmation of exactly this request with your passkey.",
+      "action": "Confirm it under Settings, Confirmations, then repeat the request."
+    },
+    "de": {
+      "title": "Bestätigung nötig",
+      "body": "Dieser Schritt der Person braucht deine Bestätigung genau dieser Anfrage mit deinem Passkey.",
+      "action": "Bestätige sie unter Einstellungen, Bestätigungen, und wiederhole dann die Anfrage."
+    }
+  },
   "combination_fixed": {
     "en": {
       "title": "Agent of the task is fixed",
@@ -381,6 +393,30 @@
       "title": "Guthaben aufgebraucht",
       "body": "Bezahlte Ressourcen sind pausiert, bis DFX Guthaben auflädt. Eigene Geräte mit eigenem Modellzugang arbeiten weiter.",
       "action": "Bitte DFX, Guthaben aufzuladen."
+    }
+  },
+  "decision_ignored": {
+    "en": {
+      "title": "The device would ignore this setting",
+      "body": "Devices whose runner is older than version 19 keep their own former settings, so this setting would not take effect there. Nothing was changed.",
+      "action": "Update the device's runner first; a default other than the former one can be set once every device runs version 19."
+    },
+    "de": {
+      "title": "Das Gerät würde diese Einstellung nicht übernehmen",
+      "body": "Geräte mit einem Runner älter als Version 19 behalten ihre bisherigen Einstellungen, deshalb würde diese Einstellung dort nicht wirken. Es wurde nichts geändert.",
+      "action": "Aktualisiere zuerst den Runner des Geräts; ein anderer als der bisherige Standard lässt sich setzen, sobald alle Geräte Version 19 haben."
+    }
+  },
+  "decision_missing": {
+    "en": {
+      "title": "Waiting for the platform's decision",
+      "body": "This device has not received the platform's decision this work needs, so it does not start it.",
+      "action": "Try again in a minute; if it stays, contact support with the error code."
+    },
+    "de": {
+      "title": "Entscheid der Plattform fehlt",
+      "body": "Dieses Gerät hat den Entscheid der Plattform, den diese Arbeit braucht, noch nicht erhalten und startet sie deshalb nicht.",
+      "action": "Versuche es in einer Minute erneut; bleibt es so, melde dich mit dem Fehlercode beim Support."
     }
   },
   "decrypt_failed": {

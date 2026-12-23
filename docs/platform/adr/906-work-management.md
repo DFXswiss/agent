@@ -456,11 +456,45 @@ the contract changes `contracts/changes/WM-03.md`).
   are strictly ordered, a tree has at most three levels and no cycle.
   The trigger `task_tree` guards the same for every
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
-  trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
-  `cause` `parent_moved`, with every value the move changed on it: the topic, `status`, `status_id` and
-  `resolution_id` of the new topic's workflow, `key_number`) and sends its frame; the moved task's own row names its
-  `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change a request makes is in an audit
-  row that names it (invariant 5).
+  moved task's own row names its `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change
+  a request makes is in an audit row that names it (invariant 5).
+  The sub-tasks of a task moved to another topic follow it after the request (inventory V39, owner decision of
+  2026-12-22: every request stays within 100 ms, longer work moves out of the request path and its status is exposed
+  through the Agent API).
+  The fields route moves the task, records the follow in the same transaction (`hub.task_follow`, one row per parent,
+  migration `20261222125420_task_follow`) and answers; a topic whose key numbers do not suffice for the task and its
+  sub-tasks still refuses the move (`409 conflict`, `keys_exhausted`).
+  The job `workitems.follow` (`agent_hub.workitems.follow`) then gives them the parent's topic in steps of at most 10,
+  each in the lock order below, and audits each as the route did before (`task.fields`, `cause` `parent_moved`, with
+  every value the move changed on it: the topic, `status`, `status_id` and `resolution_id` of the new topic's
+  workflow, `key_number`, `sprint_id`) and sends its frame.
+  Until a sub-task's step ran, readers see it in its old topic; `GET /v1/tasks/{task}/follow` says `running`, `done`
+  or `failed` with the counts of the parent's sub-tasks, which are tasks of the parent's workgroup (invariant 2).
+  A transient failure of a step is taken again after a pause, at most five times in a row (a step that moves
+  sub-tasks starts the count again), then the follow ends `failed` (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
+  left stay in their topic, and the next move of the parent starts a new follow (`done` in that request when every
+  sub-task has the new topic already).
+  Each follow has a `generation`, one above the follow it replaces; the job ends a follow and counts its failures
+  only while the row still has the generation it read, so a move that commits while the job ends the frames of the
+  previous follow is never marked `done` with its sub-tasks off the new topic; the task page and the agent tool never
+  hide sub-tasks without the parent's topic behind a state.
+  A second move of the parent replaces the follow (the job takes the parent's topic as it is at each step, under
+  `TREE_LOCK`), and while a follow runs a write that would change a sub-task's topic - its type or its parent - is
+  `409 conflict`, `follow_running`; every other write of a sub-task lands and leaves its topic to the job, so no
+  request of a sub-task takes the trees' lock after the sub-task's row while a step moves it.
+  A write does what it names: a write of a sub-task that names no field of the hierarchy never changes its topic,
+  whatever the state of the follow (none, running, failed, done); bringing a sub-task a failed follow left behind to
+  its parent's topic is the next move of the parent, or a write of that sub-task's topic, which takes `TREE_LOCK`
+  before its row.
+  The follow is the repair of a call of ADR-1191 and runs whatever the feature switch says (ADR-1191 section 6); only
+  its read route, the agent tool's `task subtasks-follow` and the line of the task page belong to the feature.
+  A writer that does not name the task in the setting `hub.subtask_follow` - the previous hub code, a session of the
+  owner - still moves the sub-tasks in its update through the trigger `task_subtask_topic`.
+  A move under another epic changes the epic every sub-task derives when its row is read: the request records that
+  their frames are owed (`frames` of the follow), and the job sends them in chunks of 50 once nothing is left to move,
+  without a lock of the trees - 500 frames read and sent in the request took 3 of 1,003 requests over 100 ms on a work
+  VM (V39); the job pauses 10 ms after each step and chunk, since it runs in the hub's process beside the requests.
+  A status and a sprint stay in the request: they hold 100 ms at 500 sub-tasks (V39).
   The epic of a task is derived when its row is read and stored nowhere.
   Invariant 3
   needs no exception.
@@ -1946,6 +1980,136 @@ Settled by the package WM-14 in its own pull request (the pages by WM-15): route
 route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
 options, tests.
 
+#### Built by WM-14
+
+Work package WM-14 built the rules - the hub with its contracts, its migration and the agent tool's side.
+The contracts are `contracts/changes/WM-14.md`; the routes are 03-api.md §4.6.15, the tables 02-data-model.md §2.4.12.
+What it settled beyond the decision above:
+
+- **The rule** (`hub.automation_rule`, `agent_hub.automation.catalog` and `.store`) is trigger, condition and 1 to 10
+  actions in codes and IDs, of one topic or of the whole organization.
+  Triggers: `task_created`, `status_changed`, `field_changed` (one field of the registry of task fields, not the
+  rank), `children_done`, `pull_opened` (a session of the task opened a pull request, `session.pr_linked`),
+  `pull_merged` (`pr.outcome` `merged`), `due_reached`.
+  Actions: `status` (a category or an own status), `assign` (a person, the actor or nobody), `field` (urgency, topic,
+  resolution, sprint, points, the dates and the estimates), `watch`, `notify`, `offer`.
+  The catalog refuses every function of a reader (`QueryFunction.reader`), every field of kind `task`, every function
+  with an argument or a result of kind `task`, and a clause over `parent`, `epic`, `number` or `key` other than for a
+  missing value (invariant 4).
+  The three rules the order names are the templates of `GET /v1/orgs/{org}/rule-catalog`.
+- **Who** (D-906-2 and D-906-7 by their recommendations): an admin of the organization saves and archives a rule
+  (`PUT /v1/orgs/{org}/rules/{rule}`, `POST …/archive`) and becomes its `saved_by`; every member reads the rules.
+  At every run the hub asks the saver's rights as they are then: an admin of the organization, read access to the
+  task's workgroup as a member (else `no_access`, the condition not judged), write access for an action (an archived
+  workgroup is read only).
+  A support release gives a rule nothing (invariant 16).
+  At most 200 rules of an organization are not archived and 2000 stored.
+- **The job `automation.rules`** (`agent_hub.automation.engine`, every 5 seconds) reads the events from the audit
+  chain, after its cursor `hub.automation_cursor`: every audit row takes the next `seq` under the audit lock, held to
+  its commit, so the order of `seq` is the order of the commits and a reader up to the newest `seq` misses no row.
+  The record of a due day is read through its audit row `task.due` for that reason: `hub.task_due_day.at` is the due-day
+  job's clock taken before its insert, so a cursor over `at` could pass a row a slower pass committed later.
+  A trigger therefore adds nothing to the write it rides on.
+  A step reads at most 20 events among the next 5000 audit rows, of organizations with an enabled rule; without one
+  it moves the cursor to the newest row.
+- **Off and on again** (invariant 10): while the feature is off the job runs no rule and moves no cursor; its one write
+  is the mark `paused` of its own cursor row, once.
+  The first pass after the feature is on again moves the cursor to the newest audit row: the events of the time off are
+  not run, so no rule acts late on a change made while rules were switched off.
+- **Once:** every run is its own transaction: its record, the changes of its actions and their audit rows commit
+  together, and the record is unique per rule, task and event (`automation_run_once`), so a pass after a crash acts
+  on no run twice.
+  An event is its audit row (`seq`), so no two changes are one event; a close by the fields route writes
+  `task.close` and `task.fields` in one request, and its `task.close` is no event.
+  Every run's transaction takes the cursor's row first (before the locks of `LOCK_ORDER`, which no request takes), so
+  two hub processes run rules one at a time and the loop protection reads every earlier run.
+- **One run never holds up the others:** a transient error of the database (a deadlock, a serialization failure, a
+  lock or a statement that timed out), a busy workflow or a running follow of the task's parent (`409 conflict`,
+  `follow_running`: the job `workitems.follow` ends every follow `done` or `failed` within bounded steps; once it
+  ended, the write is judged as any other) rolls the run back and tries it again, at most three times; after the last try the pass ends at the event and the cursor stays before
+  it, so a passing fault never consumes an event - the fifth pass that ends at the same event records the run `failed`
+  and moves on.
+  Any other refusal of the database or the hub in an action, and a stored condition the catalog no longer takes,
+  records the run `failed` at once; any other error - of an action, the loop protection, the rights, the condition,
+  the task's read or the record - is deterministic and recorded `failed` in a fresh transaction.
+  So no event stops the job.
+- **A rule's move of a parent:** a `field` action that moves a parent to another topic leaves its sub-tasks to the
+  job `workitems.follow` (section 2, inventory V39) like a person's move; the follow names the hub as its requester,
+  with the rule and the run (migration `20261222223457_task_follow_requester`), never the person who saved the rule:
+  a rule is no person, and that person did not act then.
+  The job writes the sub-tasks' rows as hub rows with `rule_id`, `run_id` and `cause` `parent_moved`; a row with
+  `cause` is no event, so no rule fires on them and nothing loops.
+- **Short under the locks:** a run reads everything its actions need before its first write; the global audit lock
+  and the task's row lock it then takes are held for a fixed number of statements - the fields, the watches, the offer
+  and one set-based write that tells every recipient of every `notify` action once - whatever the number of actions
+  and recipients (at the catalog's maxima: 10 actions, 200 watchers, figures in M-PR1837 of the hub-call inventory).
+  The catalog refuses an action named twice.
+- **A saved rule starts at its save:** a rule runs on events after the audit row of its last save (`since_seq`), so a
+  rule saved, changed or enabled never acts on a change made before it.
+- **Children done** is one event per transition "the last open child was completed" - the order's words "all
+  sub-tasks completed" read as a completion, so only a completion fires and a move never does:
+  - (a) the last open child of a parent is completed: fires, once, under the parent the child had at its completion;
+    children completed one after another before a pass are one event (the last completion's);
+  - (b) a completed child moved into a parent whose other children are all completed: does not fire - no child was
+    completed;
+  - (c) the last open child moved away from a parent, or made another parent's child, so that all children left are
+    completed: does not fire, for the same reason;
+  - (d) a child reopened and completed again: fires again, a new transition;
+  - (e) the archive of a child's status, or another consequence of the hub on a child (a row naming its `cause`: a
+    workflow change, a sprint completed or archived, a board archived): never fires and never hides a completion - the
+    status that takes over has the same category, so no child is completed or reopened by it;
+  - a child added open, or moved in open, after the last completion and before the job reads it: nothing fires, a child
+    is open; a completed child moved away after its completion: nothing fires for either parent.
+  One request of `PUT /v1/tasks/{task}/fields` writes one `task.fields` row, classified by what it names:
+  - `status` `completed` (or an own status of that category, which the row names with its category) with `parent_id`:
+    a move, case (b) or (c) - it fires for neither the parent the child left nor the one it joined;
+  - `status` `completed` with any other field - `urgency`, `assignee_id`, `topic_id` of a task that is no sub-task
+    (its sub-tasks follow with rows of their own that name `cause`, case (e)), `issue_type` and `type_id` within the
+    level, `resolution_id`, `sprint_id`, `points`, the dates, the estimates, `rank`: a completion, case (a) or (d);
+  - a request the hub refuses (another topic for a sub-task, a colour on a task that is no epic, an archived or unknown
+    status) writes no row and fires nothing.
+  The job judges the state at a completion where no child came, went or was completed since it: a change of the
+  parent's children between the completion and the job's read leaves that completion without an event (the job reads
+  every few seconds; it does not reconstruct the children of an earlier moment).
+  A child that left the parent after the completion is found among the organization's next 5000 audit rows: every
+  `task.fields` row that gives a task another parent names the parent it left (`from_parent_id`), so the job reads
+  nothing per moved task; a move without it (a row of an earlier hub) or more rows than 5000 cannot tell, and the
+  completion has no event.
+  Such a completion leaves the log line `automation.children_undecided` (WARNING, its audit row and the reason
+  `window` or `unnamed_move`), counted per reason; never a run record, which would tell the parent's readers that the
+  organization wrote many rows, also of workgroups they cannot read (invariant 2).
+  A parent and its children are in one workgroup (the trigger `hub.task_tree` refuses another), so a run on a parent
+  never stands in a chain of runs on tasks of another workgroup.
+- **The actor of a trigger** is the audit row's actor of kind `user` without an agent; a rule's change is the hub's,
+  and its audit rows `task.fields`, `task.close`, `task.watch` and `task.offer` name `rule_id` and `run_id`.
+  Its notifications leave nobody out.
+- **Loop protection:** a run caused by a rule's change is in the chain of that run one step deeper; deeper than 5 is
+  `depth`, a rule that ran on the task in the chain already is `loop`, and a rule that set out to act (`done`,
+  `unchanged`, `skipped`, `failed`) 100 times within an hour in the task's workgroup is `throttled`, each recorded
+  without acting.
+  The throttle counts per workgroup, so an outcome a reader sees on a task never depends on runs on tasks of a
+  workgroup the reader cannot read (invariant 2), and runs that did not match count for nothing.
+  It reads a partial index of the runs that acted (`automation_run_recent`), at most 100 of its entries.
+- **The record of every run** (`hub.automation_run`): `done`, `unchanged`, `not_matched`, `skipped` (a status the
+  topic's workflow does not have, a value the task does not take), `no_access`, `failed`, `depth`, `loop`,
+  `throttled`.
+  `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup=` lists the runs on the tasks of one workgroup the caller reads as a
+  member, one range of one index, whatever else the organization holds; `GET /v1/tasks/{task}/rule-runs` those on a
+  task.
+  The cursor of a page is a run's ID, a position the hub never looks up, so a page and its cursor tell nothing of a
+  run on a task the caller cannot read (invariant 2).
+- **The offer** (`hub.automation_offer`): at most one open offer per task, told to the assignee who may write the task,
+  else to its owner (`task.agent_offer`); `GET /v1/tasks/{task}/offers` and `POST …/offers/{offer}/answer`
+  (`taken` or `dismissed`, once, by the person it was made to; an offer made to nobody by whoever may write the task).
+  An open offer whose person may no longer write the task `lapsed` when a rule makes the next offer on the task (the
+  time in `answered_at`, nobody answered it): it never blocks the task's offers for good, and it is never deleted.
+  The hub starts nothing: after `taken` the person starts the agent with a prompt.
+- **Notification kinds** `task.agent_offer` (preference `offer`) and `automation.notice` (preference `rule`), ref
+  `<rule>:<offer>` and `<rule>:<run>`.
+- **The sealed kind** `rule.profile` `{name, description?}` of the organization, written by an admin.
+- **The agent tool** (`agent_platform.automation`): `automation catalog|list|show|save|archive|runs`, `task rule-runs`,
+  `task offers`, `task offer-answer`; `task history` names the rule and the run of a change a rule made.
+
 ### 9. Watchers, notifications, mentions, time logging and estimates
 
 **Decision.**
@@ -2159,8 +2323,10 @@ What it settled beyond the decision above:
   for every writer, also with the switch off (invariant 10).
   At most 2000 live logs per task (`413 quota_exceeded`,
   scope `task`); an edit adds none.
-- **The time spent** is the sum of a task's live logs, computed when it is read: a voided or replaced log counts
-  nowhere.
+- **The time spent** is the sum of a task's live logs: a voided or replaced log counts nowhere.
+  It is kept on the task's row as `task.spent_seconds` by the statement triggers `work_log_spent` and
+  `work_log_spent_void` (a live log that is inserted adds its seconds, its void subtracts them, once per task and
+  statement, for every writer; migration `20261222131500_task_spent_seconds`, ADR-1191), so the row and the query field `time_spent` read one column instead of summing the logs per task.
   `task_row.time {original, remaining, spent}`; the hub sends the task's frame after every log, edit and
   void.
   A log is no activity of the task: `last_activity_at` stays (the one rule of the Context).
@@ -2235,8 +2401,9 @@ Work package WM-09 built the notification kind of a due day and the one due-day 
   row the run inserted tells the assignee and writes the audit row `task.due {day, notified}`.
 - **Once.**
   The row is the record of "once": two runs at once and a run after a crash tell every task once per due day.
-  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 reads the rows in the order
-  of `at`, then `task_id`, and builds no second job.
+  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 builds no second job and
+  reads the row through its audit row `task.due`, written in the same transaction, in the order of the audit chain
+  (section 8, "Built by WM-14": the order of `at` is not the order of the commits).
 - **Bounded.**
   A step records at most 200 tasks and a run at most 10 steps; what is left is done by the next run.
 - **The day** is the UTC day (invariant 15): only the current one counts, so a due day that passed while the job did
@@ -2549,9 +2716,84 @@ of work management").
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; the full list uses the sub-page shell.
 - *Design acceptance.* [design-acceptance/WM-08](../design-acceptance/WM-08/README.md).
-- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17), the
-  offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
+- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17, built
+  below), the offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
   board's cards open this page (WM-20).
+- *Exceptions to the invariants:* none.
+
+**Built by WM-17: watchers, notifications, mentions and time on the task page** (the web side of sections 9 and 10).
+
+- *What it is.*
+  Two sections of `DETAIL_SECTIONS`: `WatchersField.tsx` (watch and stop watching, the hub's count and the first five watchers, adding a watcher) and `TimeField.tsx` (the hub's estimates and time spent, the sums with the children, changing the estimates, "Log time", the newest five work logs with their sealed notes, "Correct" and "Void").
+  The reads and writes are `web/src/core/work/watchers.ts`, `worklogs.ts` and `preferences.ts`; the client calls the routes of WM-16a and WM-16b and adds no hub route, table or event kind.
+- *The extension point of the notification kinds.*
+  `web/src/core/notifications/work-kinds.ts` maps every kind of the hub's registry to its preference key and its sentence; `core/notifications/text.ts` asks it for every kind it does not render itself.
+  It covers `task.assigned`, `task.status`, `task.changed`, `task.mentioned`, `task.due`, `sprint.state` and `pr.conflict_unfixable`.
+  `web/tests/core/notifications/work-kinds.test.ts` reads the hub's `notification_kinds.py` modules and the contract's `notification_kind`, and fails for a kind without a sentence or a preference key without a switch.
+  WM-14 and WM-15 add their kinds there.
+- *The preferences.*
+  The section "Notifications of tasks" of the page "Preferences" (`ui/settings/sections/work-notifications`), one switch per preference key, a section of the feature.
+- *Mentions.*
+  The chat's prompt offers "Mention a person" while the switch is on: the people of the verified log who read the task's workgroup (`nameable`), inserted as `@[<name>](user:<id>)`.
+  The writer is left out of the picker; the hub would skip a person naming themselves.
+  After the hub stored the prompt the client names them by ID (`POST /v1/tasks/{task}/mentions`) and says "Mentioned" for whom the hub took and "Not mentioned" for whom it skipped; it does not claim that a person was notified, which their preferences decide.
+  Every place that shows a prompt's text - the chat, the Claude Code look, the queued prompts - and a Markdown text show a mention as `@<name>`, never its raw form or the person's ID, and a clipped prompt never cuts a mention in half.
+- *The two new pages* are the full lists `/o/:org/t/:task/watchers` and `/o/:org/t/:task/worklogs`, routes of the feature, entered into the one-place check and measured by the volume gate (`e2e/volume/task-watchers.spec.ts`; the volume data give the big task 200 watchers and 250 work logs).
+- *Settled here because the design left it open.*
+  1. A work log's note is sealed after the hub accepted the log, so a refused log leaves no note; a note that could not be stored is said and stays in the form, to be saved again or left, and the log stands without it; a correction starts from the log and its note.
+  2. A log is sent with an ID chosen once per start, length and replaced log - what the hub compares to know a
+     repetition (`_same` of `worklogs/store.py`) -, so a send after a lost answer is the same log, also with another
+     note or another change of the remaining estimate, which the hub answers with the stored log.
+     The answer carries no mark of a repetition (`_repeated` answers the stored log and the task's time) and the log's
+     `created_at` is on the hub's clock, so the form claims an earlier send only where it is certain: a resend whose
+     "set" the hub did not take (a new log writes "set" in its own transaction) says that the log was already stored by
+     an earlier send and names the remaining estimate; any other resend says that the log is logged and what the
+     remaining estimate is now, with no word about an earlier send.
+     Another start or length is a new log with a new ID.
+  3. A voided log and a replaced log stay in every list, struck through and named; the replaced one reads as voided where its correction is on another page.
+  4. "Correct" and "Void" are offered on a person's own live log to a writer and on every live log to an admin of the organization (D-906-2), in the row's menu (`RowMenu`), "Void" last and in red and asked in the shared confirmation dialog, since it cannot be undone (calm pages C13); the hub judges again.
+  5. The add-a-watcher picker opens on request behind the button "Add a watcher" (calm pages C3/C6: the landing view
+     lists nobody to choose), is a list with its own "Add" button, so its arrow keys never write, and closes by Escape
+     and "Cancel" with the focus back on the button.
+  6. The sentence of a due day names the hub's UTC day as it came (invariant 15).
+  7. The changed fields of `task.changed` are said in words; a field the client cannot name gives the sentence without fields, never a code.
+  8. The notes of a list are read for the rows it renders, and only what is new: the newest page of notes once, an
+     older note by its log's ID batch after batch; a log, a void or a correction reads no page again.
+     The search of the full list covers every note the store holds of the loaded logs; while a search is on, the missing
+     notes of the loaded logs are read as well, and how many are still being read or could not be read is said above
+     the list.
+  9. A mention sent from the terminal tab's prompt is said there as in the chat ("Mentioned", "Not mentioned", or the
+     failure with "Try again").
+  10. A failure to name the people of a prompt is never dropped, whatever order the answers come in.
+      The notice belongs to the last prompt that named people; the failure of an earlier prompt stands above it with
+      its own "Try again", also when it arrives only after the later prompt was sent.
+      An answer that is no failure shows nothing once a later prompt took the notice.
+      At most three earlier notices stand one by one, in the order of their prompts, each keeping its place while it
+      waits and after its answer.
+      Beyond the bound an answered one goes; else the oldest failure moves into one folded line ("{n} earlier mentions
+      could not be named to the hub"), whose one "Try again" names the people of every folded prompt again, each
+      prompt its own request: an answered one leaves the fold, a failed one stays.
+      Only an answered notice is ever dropped, so the page shows at most 3 + 1 lines above the last prompt's notice.
+      A later prompt that names people clears the answered ones and keeps the failures, folded or not
+      (`noticesBefore` and `noticesAfter` of `Mentions.tsx`).
+      The fold has no cap and needs none: it gains at most one entry - the prompt's event and at most 20 people
+      (`MENTION_MAX`) - per prompt the person sent that named people and whose call failed, and the person sends
+      prompts one at a time.
+      The notices belong to the task, not to one composer: an answer that arrives after the person left the chat or the
+      terminal tab is kept, and the task's next composer shows it with its "Try again" (`useMentionNotices`); they are
+      kept per task for the signed-in page load, until the page is loaded anew or the person signs out.
+      So what bounds them is the prompts the person sent in this page load: no failure is lost, and the composer never
+      refuses a prompt for it.
+      While the switch is off they stay hidden and nothing of them is sent; once it is on again they stand as they were.
+  11. One prompt names at most 20 people, the most `POST /v1/tasks/{task}/mentions` takes (`USERS_MAX`); a prompt that
+      names more is not sent, and the composer says calmly how many it names and that some must go - nobody is cut
+      silently.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, no section, no switch, no picker and no page of this package renders, and nothing of it is read or sent; a prompt renders as before.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full lists use the sub-page shell.
+- *Design acceptance.* [design-acceptance/WM-17](../design-acceptance/WM-17/README.md).
+- *Reused and added:* section 13, "WM-17".
 - *Exceptions to the invariants:* none.
 
 **Built by WM-18: the navigation, the header search and "Create"** (pull request #1835; the specification is
@@ -3084,6 +3326,56 @@ three; a package that adds another names it in its pull request.
 - New: the saved filter
   - Existing element: the saved view (ADR-455 §6)
   - Its different job: a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not
+
+**WM-17** (the web side of section 9; places of the branch `feature/wm-17-watchers-time`, named with their function).
+
+Every entry below is checked against the branch by a script: the file exists, the line declares the name, and for a
+reused element of the web client a file of the package imports it and uses it beyond the import.
+
+- Reused (as they are):
+  - the hub routes of WM-16a and WM-16b, called over HTTP: `src/agent_hub/watchers/routes.py:104` (`put_watch`), `:139` (`post_mentions`), `src/agent_hub/worklogs/routes.py:128` (`post_worklog`), `src/agent_hub/me/routes.py:499` (`put_user_settings`, which takes `work_notifications`);
+  - the reads and writes of the task client: `web/src/core/tasks/tickets.ts:276` (`putFields`), `web/src/core/tasks/send.ts:571` (`loadTask`), `web/src/core/tasks/org-events.ts:58` (`readEvents`), `:76` (`postEvent`);
+  - the store: `web/src/core/store/slices/me.ts:38` (`setProfile`), `web/src/core/store/slices/readers.ts:119` (`staleReaders`), `web/src/core/store/slices/notifications.ts:187` (`detailText`), `web/src/core/store/slices/pulls.ts:122` (`AUTO_FIX_REASONS`);
+  - work management: `web/src/core/work/transitions.ts:169` (`pageRefusal`), `web/src/core/work/features.ts:19` (`featureOn`), `:33` (`workManagementOn`);
+  - the per-reader object and its read: `web/src/ui/work/hooks.ts:127` (`useReader`);
+  - the calm building blocks: `web/src/ui/calm/FullListPage.tsx:184` (`FullListPage`), `StateLabel.tsx:42` (`StateLabel`), `TimeLabel.tsx:43` (`TimeLabel`), `RowMenu.tsx:23` (`RowMenu`), `web/src/core/calm/time.ts:115` (`exactTime`);
+  - the confirmation of a destructive change: `web/src/ui/screens/members/ActionDialog.tsx:89` (`ActionDialog`);
+  - the searchable picker of a person, on `lists/Picker.tsx`: `web/src/ui/merges/parts.tsx:69` (`PersonPicker`);
+  - the shared parts of the task page: `web/src/ui/screens/task/work/parts.tsx:39` (`refusedText`), `:26` (`useSaid`), `:17` (`useTaskWords`), `:90` (`focusBack`);
+  - the shared parts of work management: `web/src/ui/work/DragDrop.tsx:737` (`PendingMark`), `:795` (`RefusalBox`), `web/src/ui/work/Avatar.tsx:40` (`Avatar`);
+  - the announcements and the failed read: `web/src/ui/a11y/LiveRegion.tsx:14` (`LiveRegion`), `web/src/ui/screens/errors/pages.tsx:61` (`LoadError`);
+  - names: `web/src/ui/names/names.tsx:16` (`personName`), `web/src/ui/screens/tasks/hooks.ts:36` (`useDirectory`), `:28` (`useOrgView`);
+  - the renderer of a prompt's text: `web/src/ui/task-tabs/chat/LinkedText.tsx:14` (`LinkedText`, inside `MentionText`).
+- Changed (existing elements this package extends):
+  - `web/src/core/tasks/tickets.ts:170` (`WorkFields`: `estimate_seconds`, `remaining_seconds`), `web/src/core/tasks/send.ts:181` (`sealWg`: the kind `task.worklog` and a `ref`);
+  - `web/src/core/chat/actions.ts:119` (`sendPromptEvent`: the stored event's ID for the mention), `web/src/core/notifications/text.ts:405` (`notificationNames`: the acting person and the sprint, and whether the switch is off), `:212` (`notificationMessage`: the kinds of the registry, a kind new with work management only while the switch is on);
+  - `web/src/ui/task-tabs/chat/ChatComposer.tsx:76` (`useComposer`: the mentions of a sent prompt, the failures of earlier prompts, the fold's "Try again" and the bound of 20 people), `:181` (`ChatComposer`: the picker and the notice), `web/src/ui/task-tabs/terminal/TerminalTab.tsx:145` (`ClaudeCodeView`: the notice of the mentions below the terminal's prompt);
+  - `web/src/ui/chat-items/prompt.tsx:55` (`Prompt`: a mention as `@<name>`, never cut by the clip, while the switch is on), `web/src/ui/screens/notifications/text.tsx:51` (`NotificationMessage`: the changed fields in words);
+  - every other place of a prompt's text reads a mention as `@<name>` while the switch is on, and renders as before while it is off: `web/src/ui/claude-items/prompt.tsx:26` (`ClaudePrompt`), `web/src/ui/task-tabs/chat/PromptQueue.tsx:115` (`ClaudeQueueRow`); `web/src/ui/lists/Clipped.tsx:41` (`useClipped`: an optional `boundary`, so a clip cuts no mention in half);
+  - the sub-page of the children (WM-08) uses the shared parts of the sub-pages below instead of its own copies: `web/src/ui/screens/task/work/ChildrenScreen.tsx:190` (`ChildrenScreen`: `TaskOfPage`; its first failed read `FailedRead`, with its own words and test IDs, its markup byte-identical to WM-08's);
+  - the end-to-end helper `web/e2e/helpers/whiteboard.ts:80` (`team`: Bob joins through `addReader`);
+  - `web/src/core/store/slices/notifications.ts:15` (`NOTIFICATION_KINDS`: the kinds of work management and `prompt.waiting_for_device`, a gap of develop), `web/src/core/store/slices/readers.ts:81` (`isTimeSums`);
+  - `web/src/ui/screens/task/work/DetailColumn.tsx:124` (`DETAIL_SECTIONS`), `web/src/ui/screens/task/work/parts.tsx:60` (`DetailItem`: `focusRef`, and `wide` for a section across the whole column), `web/src/ui/task-tabs/chat/Markdown.tsx:101` (`Markdown`: a mention as the marked name);
+  - the registries: `web/src/core/work/kinds.ts:31` (`KIND_FEATURES`: its two kinds by the constants below), `web/src/core/lists/ids.ts:3` (`LIST_IDS`: `task.watchers`, `task.worklogs`), `web/src/core/monitoring/views.ts:8` (`VIEW_PATTERNS`: the two routes), `web/src/ui/screens/task/routes.tsx:15` (`routes`: the two pages).
+- Added:
+  - the event kinds: `web/src/core/work/kinds.ts:26` (`SPRINT_PROFILE`), `:28` (`TASK_WORKLOG`);
+  - the registry of the notification kinds: `web/src/core/notifications/work-kinds.ts:68` (`fieldsOf`: the changed fields of a notification), `:91` (`WORK_KINDS`), `:180` (`preferencesOf`), `:189` (`PREFERENCES`), `:192` (`isWorkKind`);
+  - watchers and mentions: `web/src/core/work/watchers.ts:59` (`parseWatcherPage`), `:68` (`loadWatchers`), `:82` (`setWatching`), `:91` (`addWatcher`), `:99` (`nameable`), `:109` (`byName`), `:124` (`mentionText`), `:135` (`mentionClip`), `:145` (`mentionedIn`: every person, never cut), `:157` (`mentionParts`), `:180` (`postMentions`);
+  - time and the logs: `web/src/core/work/worklogs.ts:62` (`parseTaskTime`), `:80` (`rowTime`: the hub's time of a task row), `:119` (`loadWorkLogs`), `:153` (`logProblem`: what keeps a log from being sent), `:190` (`logWork`), `:215` (`writeNote`), `:230` (`voidWorkLog`);
+  - the notes and the durations: `web/src/core/work/worklogs.ts:252` (`noteOf`), `:265` (`notesOf`: the sealed notes of a log and of a list), `:284` (`NotesKnown`), `:298` (`loadNotes`), `:341` (`applyLogChange`), `:356` (`logState`: live, voided or replaced), `:363` (`mayCorrect`), `:378` (`formatDuration`), `:393` (`parseDuration`);
+  - the preferences: `web/src/core/work/preferences.ts:14` (`selectPreferences`), `:35` (`savePreference`), `web/src/ui/settings/sections/work-notifications/index.tsx:35` (`WorkNotificationsSection`: one change saved at a time, the others waiting in line);
+  - the sections: `web/src/ui/screens/task/work/WatchersField.tsx:52` (`useWatcherList`: the hub's count and first watchers), `:73` (`WatchersSection`), `TimeField.tsx:95` (`useLogPages`: a log applied while a page is read stands once), `:149` (`useNotes`), `:197` (`TimeSection`), `:448` (`LogForm`), `:921` (`LogRow`);
+  - the pages: `web/src/ui/screens/task/work/WatchersScreen.tsx:134` (`WatchersScreen`), `WorkLogsScreen.tsx:174` (`WorkLogsScreen`);
+  - the shared parts of the sub-pages of the task page (also used by the children's sub-page of WM-08): `web/src/ui/screens/task/work/TaskOfPage.tsx:24` (`FailedRead`), `:66` (`TaskOfPage`: the retries and their focus belong to the task of the address);
+  - the notices of the mentions of a prompt input: `web/src/ui/task-tabs/chat/Mentions.tsx:83` (`MentionNotices`: with the fold), `:92` (`NO_NOTICES`), `:95` (`EARLIER`: at most three earlier notices one by one), `:120` (`noticesBefore`), `:129` (`noticesAfter`: the rule of the earlier failures and the fold, section 10 item 10);
+  - the notices kept for the task beyond a composer: `web/src/ui/task-tabs/chat/Mentions.tsx:150` (`HeldNotices`), `:161` (`heldNotices`: per task for the signed-in page load, afresh after a sign-out), `:181` (`useMentionNotices`), `:205` (`heldLatest`);
+  - the mention in the prompt: `web/src/ui/task-tabs/chat/Mentions.tsx:213` (`MentionPicker`), `:403` (`MentionNotice`), `MentionText.tsx:11` (`MentionText`), `ChatComposer.tsx:292` (`ComposerMentions`: the notice of both prompt inputs and the folded line);
+  - the end-to-end helper of a further reader: `web/e2e/helpers/whiteboard.ts:60` (`addReader`);
+  - focus after a commit: `web/src/ui/a11y/focusAfter.ts:9` (`useFocusAfter`: the same function on every render, so a page drops a target it no longer wants).
+- New beside an existing element (`REVIEW.md`, "Deviation"):
+  - New: the mention picker of the prompt (`MentionPicker`)
+  - Existing element: the searchable picker (`web/src/ui/lists/Picker.tsx`, `Picker`)
+  - Its different job: `Picker` is a dialog's list of choices, its search shown only beyond its bound and every row a control of its own; the mention picker completes at the caret of the prompt - a combobox whose search field keeps the focus while the arrow keys move the active option and Enter inserts it; it is bounded the same way (eight people and the picker's note of how many match)
 
 **Reused and added by WM-18** (pull request #1835; places as on its branch).
 

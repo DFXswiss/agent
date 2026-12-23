@@ -842,6 +842,63 @@ REAL_SAMPLE_FIELDS = (
 """The float fields of `MetricSample` stored in `real` columns of `hub.metric_sample` (`MetricSample._real`)."""
 
 
+GUEST_DISK_FIELDS = (
+    "guest_root_total_bytes",
+    "guest_root_used_bytes",
+    "guest_root_avail_bytes",
+    "guest_root_inodes_free",
+    "guest_task_total_bytes",
+    "guest_task_used_bytes",
+    "guest_task_avail_bytes",
+    "guest_task_inodes_free",
+)
+"""The guest's file systems of a VM or work VM sample (DISK-SERIES)."""
+DEVICE_DISK_FIELDS = ("disk_avail_bytes", "host_work_total_bytes", "host_work_used_bytes", "host_work_avail_bytes")
+"""The device's volume figures beside `disk_used_bytes` and `disk_limit_bytes` (DISK-SERIES): device samples only."""
+
+
+def _guest_disk_consistent(sample: MetricSample) -> bool:
+    """The guest figures follow their rules (`MetricSample._guest_disk`)."""
+    figures = [getattr(sample, name) for name in GUEST_DISK_FIELDS]
+    root = (sample.guest_root_total_bytes, sample.guest_root_used_bytes)
+    task = (sample.guest_task_total_bytes, sample.guest_task_used_bytes)
+    task_given = any(
+        value is not None for value in (*task, sample.guest_task_avail_bytes, sample.guest_task_inodes_free)
+    )
+    read = sample.disk_guest_probe in ("ok", "task_unreadable")
+    if any(value is not None for value in figures):
+        if sample.entity_kind not in ("vm", "workvm") or not read or None in root:
+            return False
+        if task_given and (sample.entity_kind != "workvm" or None in task or sample.disk_guest_probe != "ok"):
+            return False
+    elif read:
+        return False  # a read that names figures carries the root's
+    for total, part in (
+        (sample.guest_root_total_bytes, sample.guest_root_used_bytes),
+        (sample.guest_root_total_bytes, sample.guest_root_avail_bytes),
+        (sample.guest_task_total_bytes, sample.guest_task_used_bytes),
+        (sample.guest_task_total_bytes, sample.guest_task_avail_bytes),
+    ):
+        if total is not None and part is not None and part > total:
+            return False
+    return True
+
+
+def _device_volume_consistent(sample: MetricSample) -> bool:
+    """A device's volume figures are at most their totals and its work volume comes whole."""
+    work = (sample.host_work_total_bytes, sample.host_work_used_bytes, sample.host_work_avail_bytes)
+    if any(value is not None for value in work) and None in work:
+        return False
+    for total, part in (
+        (sample.disk_limit_bytes, sample.disk_avail_bytes),
+        (sample.host_work_total_bytes, sample.host_work_used_bytes),
+        (sample.host_work_total_bytes, sample.host_work_avail_bytes),
+    ):
+        if total is not None and part is not None and part > total:
+            return False
+    return True
+
+
 class MetricSample(Strict):
     """One raw metric sample (02-data-model.md section 2.8)."""
 
@@ -888,6 +945,22 @@ class MetricSample(Strict):
     cpu_psi_some_total_usec: Count | None = None
     load1: Annotated[float, Field(ge=0, le=1_000_000, allow_inf_nan=False)] | None = None
     cpu_probe: Literal["ok", "unavailable"] | None = None
+    # DISK-SERIES (#1865): optional (an older runner sends none), the status of each disk read and the guest's file
+    # systems of a VM or work VM (`agent_runner.metrics.guestdisk`)
+    disk_host_probe: Literal["ok", "no_permission", "not_running", "failed"] | None = None
+    disk_guest_probe: Literal["ok", "task_unreadable", "not_running", "timeout", "failed", "no_channel"] | None = None
+    disk_avail_bytes: Count | None = None
+    host_work_total_bytes: Count | None = None
+    host_work_used_bytes: Count | None = None
+    host_work_avail_bytes: Count | None = None
+    guest_root_total_bytes: Count | None = None
+    guest_root_used_bytes: Count | None = None
+    guest_root_avail_bytes: Count | None = None
+    guest_root_inodes_free: Count | None = None
+    guest_task_total_bytes: Count | None = None
+    guest_task_used_bytes: Count | None = None
+    guest_task_avail_bytes: Count | None = None
+    guest_task_inodes_free: Count | None = None
     vm_queue: VmQueue | None = None
     """Device samples only (VM-QUEUE): the device's VM start queue."""
     purpose: Literal["work", "test_run", "ci"] | None = None
@@ -900,6 +973,35 @@ class MetricSample(Strict):
         which a `real` column refuses (the whole `metrics` item would be refused) or keeps as a subnormal whose
         average underflows in the rollup; rounded it is 0.0."""
         return None if value is None else round(value, REAL_DECIMALS)
+
+    @model_validator(mode="after")
+    def _guest_disk(self) -> MetricSample:
+        """The disk reads (DISK-SERIES, #1865). A reading that breaks its rules - guest figures without an `ok` or
+        `task_unreadable` read, a root without its total and used bytes, a task volume outside a work VM or without its
+        own read, used or available bytes above the total, a device volume's figures on another entity - is not stored
+        as a figure: its disk fields become a gap on this sample alone (with the status `failed` on a VM or work VM, no
+        status on another kind), and the sample with its
+        CPU and RAM and the rest of the item are kept (one bad reading never costs a batch). Only the status fields of
+        another kind than a VM are refused, as a wrong form."""
+        if self.disk_guest_probe is not None and self.entity_kind not in ("vm", "workvm"):
+            raise ValueError("only a VM or work VM sample has a guest read")
+        if not _guest_disk_consistent(self):
+            for name in GUEST_DISK_FIELDS:
+                object.__setattr__(self, name, None)
+            # a VM's reading is a gap with its reason; another kind has no guest read at all (the contract: null)
+            vm = self.entity_kind in ("vm", "workvm")
+            object.__setattr__(self, "disk_guest_probe", "failed" if vm else None)
+        if self.entity_kind != "device" or not _device_volume_consistent(self):
+            given = any(getattr(self, name) is not None for name in DEVICE_DISK_FIELDS)
+            for name in DEVICE_DISK_FIELDS:
+                object.__setattr__(self, name, None)
+            # a device's dropped volume figures are a gap of its host read, never an `ok` read without its figures
+            if self.entity_kind == "device" and given:
+                object.__setattr__(self, "disk_host_probe", "failed")
+        if self.entity_kind == "session":
+            # a session has no host read of a disk (the contract: null), whatever a runner sends
+            object.__setattr__(self, "disk_host_probe", None)
+        return self
 
     @model_validator(mode="after")
     def _id_of_the_kind(self) -> MetricSample:
@@ -942,9 +1044,20 @@ class MetricSample(Strict):
 
 
 class MetricsBody(Strict):
-    """`metrics`: 1 to 1000 samples."""
+    """`metrics`: 1 to 1000 samples that name at most `METRICS_WORKVMS` distinct work VMs."""
 
     samples: list[MetricSample] = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def _workvms(self) -> MetricsBody:
+        named = {sample.entity_id for sample in self.samples if sample.entity_kind == "workvm"}
+        if len(named) > METRICS_WORKVMS:
+            raise ValueError("the item names more work VMs than one push may lock")
+        return self
+
+
+METRICS_WORKVMS = 256
+"""The most distinct work VMs one `metrics` item names (`agent_hub.outbox.process.WORKVM_CAP`, the same number)."""
 
 
 JOB_MEMORY_POINTS = 4320
@@ -1040,6 +1153,16 @@ class LogMismatch(Strict):
 class RunnerAlert(Strict):
     alert: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", min_length=1, max_length=64)]
     value: Count | None
+    names: (
+        Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)*$", min_length=1, max_length=256)]
+        | None
+    ) = None
+    """`config_moved` (ADR-820): the former settings the device still sets, by name; absent for other alerts."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> RunnerAlert:
+        _absent_not_null(self, ("names",))
+        return self
 
 
 class ContextRestored(Strict):

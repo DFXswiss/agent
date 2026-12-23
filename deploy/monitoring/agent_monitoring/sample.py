@@ -210,13 +210,14 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         workvm_slots=slots,
         store=store,
         starts=QueueState(running=1 if step else 0, waiting=0, longest_wait_s=0.0),
-        # GitHub's quota of one account (HOT-52): requests of a task's operation and of the branch keeper
+        # GitHub's quota of one account (HOT-52): requests of a task's operation and of the watch (type `keeper`)
         github=Sample(
             calls=(("github.commit", "contents", "counted", 4 + step), ("keeper", "pulls", "not_modified", 9 + step)),
             sessions=((WORKING, 4 + step),),
             budgets=(("account:1001", "core", 5000, 4987 - step, wall + 1800.0),),
             fallbacks=(("GET /repos/{r}/commits/*/check-runs", 1 + step),),  # ADR-798 addendum 1
             webhooks=(("events", 12 + step),),
+            owners=(("keeper", "yes", 7 + step), ("keeper", "no", 2)),  # ADR-2032 S0: by the owner's hook
         ),
         # the lanes of the hub client (c92f3ca0): steering requests in flight, a bulk lane that rebuilt its pool once
         hub=(

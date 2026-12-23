@@ -109,8 +109,13 @@ class FakeFlow:
     responses: list[tuple[dict[str, Any], bool]] = field(default_factory=list)
     context: Any = None
     service: Any = None
+    person: bool | None = None
+    """The requester is a person (`Flow.person`): by default the owner itself (`requester == user`); an admin of the
+    organization whose login it is when given (ADR-1892)."""
 
     def __post_init__(self) -> None:
+        if self.person is None:
+            self.person = self.requester == self.user
         self.context = SimpleNamespace(log=io.StringIO(), vnc_options=self.options)
         client = SimpleNamespace(signer=Signer(), origin=SimpleNamespace(ws_base_url="ws://hub.test"))
         self.service = SimpleNamespace(sync=SimpleNamespace(client=client))

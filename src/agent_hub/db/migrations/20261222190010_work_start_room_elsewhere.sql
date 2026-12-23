@@ -1,0 +1,12 @@
+-- 20261222190010_work_start_room_elsewhere: Record whether another eligible device had room for a work start without a grant (ML-18)
+-- requires: 20261218034512_work_start_reason
+--
+-- ADR-2020 D-2020-14 and ML-18 of docs/platform/runner-host-inventory.md: every judgement of a work start that gives no
+-- grant records whether another eligible device of the task passed the tests a grant there would need (size, room and
+-- disk, `agent_hub.capacity.starts._room_elsewhere`); a judgement that asks a move records true. NULL before the first
+-- such judgement (also on every ticket written before this migration and on a ticket granted at once); once true it
+-- stays true (`starts.ELSEWHERE_SQL`), so the value is never lost and needs no history (rule E-66).
+--
+-- The figure of ML-18: the tickets of the kind `work` that waited more than 60 seconds, or got no grant, while this was
+-- true. The previous hub code runs on this schema unchanged: it never names the column.
+ALTER TABLE hub.work_start ADD COLUMN room_elsewhere boolean;

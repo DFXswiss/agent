@@ -169,21 +169,87 @@ def release(
     return Released(before, resident(), in_use, free, seconds)
 
 
+SMAPS_ROLLUP = "/proc/self/smaps_rollup"
+"""Linux's sums of the process's mappings (kB): `Rss` and its `Anonymous` part."""
+STATUS = "/proc/self/status"
+"""Linux's status of the process; its line `Threads` counts every thread, also those Python did not start."""
+
+
+def anon_file_bytes(path: str = SMAPS_ROLLUP) -> tuple[int, int] | None:
+    """The resident memory of the process split into its anonymous part (glibc's heaps and arenas, Python's own
+    small-object arenas, every large allocation glibc maps by itself, the threads' stacks) and the rest (mapped files:
+    the interpreter, the libraries); None where the file is missing or does not read as one."""
+    found: dict[str, int] = {}
+    try:
+        with open(path, encoding="ascii") as rollup:
+            for line in rollup:
+                name, _, rest = line.partition(":")
+                if name in ("Rss", "Anonymous"):
+                    found[name] = int(rest.split()[0]) * 1024
+    except (OSError, ValueError, IndexError):
+        return None
+    if len(found) != 2:
+        return None
+    return found["Anonymous"], max(0, found["Rss"] - found["Anonymous"])
+
+
+def thread_count(path: str = STATUS) -> int | None:
+    """The threads of the process (`Threads` of `STATUS`), None where it does not read."""
+    try:
+        with open(path, encoding="ascii") as status:
+            for line in status:
+                if line.startswith("Threads:"):
+                    return int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def kept_answers() -> tuple[int, int]:
+    """The addresses and bytes the ETag caches of the hub's GitHub clients keep now (`github_app.kept_totals`): the
+    holder that grew until the container's limit in production (2026-12-19 to 2026-12-22), bounded since."""
+    from agent_hub.pulls.github_app import kept_totals  # noqa: PLC0415 - the reader's client, loaded by its own jobs
+
+    return kept_totals()
+
+
+def read_windows(context: Any) -> tuple[int, int] | None:
+    """The read log's open windows and the ended ones that wait for their repeat rows (`ReadLog.sizes`), None for a
+    context without a read log."""
+    found = getattr(context, "read_log", None)
+    return None if found is None else found.sizes()
+
+
 def _mib(value: int | None) -> str:
     return "-" if value is None else f"{value / MIB:.1f}"
 
 
-def release_pass(_context: Any) -> bool:
-    """One pass of the job `health.memory_release`: `release`, then its line `hub.memory`; False where nothing ran."""
+def release_pass(context: Any) -> bool:
+    """One pass of the job `health.memory_release`: `release`, then its line `hub.memory`; False where nothing ran.
+    Besides the figures of the release the line names where the resident memory lies (`anon_file_bytes`), the threads
+    (`thread_count`), what the ETag caches of the GitHub clients keep (`kept_answers`) and the read log's windows
+    (`read_windows`): figures only, read from the process's own files and counters."""
     found = release()
     if found is None:
         return False
+    split = anon_file_bytes()
+    answers, kept_bytes = kept_answers()
+    threads = thread_count()
+    windows = read_windows(context)
     LOG.info(
-        "hub.memory resident_mib=%s released_mib=%s malloc_in_use_mib=%s malloc_free_mib=%s ms=%.1f",
+        "hub.memory resident_mib=%s released_mib=%s malloc_in_use_mib=%s malloc_free_mib=%s ms=%.1f anon_mib=%s"
+        " file_mib=%s threads=%s etag_answers=%d etag_mib=%s read_windows=%s read_ended=%s",
         _mib(found.resident_after),
         _mib(found.released),
         _mib(found.in_use),
         _mib(found.free),
         found.seconds * 1000,
+        _mib(None if split is None else split[0]),
+        _mib(None if split is None else split[1]),
+        "-" if threads is None else threads,
+        answers,
+        _mib(kept_bytes),
+        "-" if windows is None else windows[0],
+        "-" if windows is None else windows[1],
     )
     return True

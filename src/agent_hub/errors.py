@@ -65,6 +65,7 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "no_device_available": (409,),
     "invite_registered": (409,),
     "peer_outdated": (409,),
+    "decision_ignored": (409,),  # a decision a runner below `DECISIONS_VERSION` would ignore (ADR-820)
     "mode_needs": (409,),
     "mode_needs_instruction": (403,),
     "community_muted": (403,),
@@ -113,6 +114,7 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "combination_unavailable": (409,),
     "vm_size_invalid": (400,),
     "backup_unhealthy": (503,),
+    "confirmation_required": (403,),
 }
 
 # The detail keys of `contracts/common.json#/$defs/error` (closed).
@@ -135,6 +137,8 @@ DETAIL_KEYS = frozenset(
         "last_success_at",
         "last_dump_at",
         "generations_fit",
+        "confirmation_id",
+        "expires_at",
     }
 )
 INTERNAL_ERROR = "unavailable"

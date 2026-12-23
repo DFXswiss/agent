@@ -504,6 +504,224 @@
         "type"
       ],
       "additionalProperties": false
+    },
+    "run_open": {
+      "description": "device to hub: the end joins the phase of the attempt in the role it names (ADR-1776 section 4)",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.open"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "run_paired": {
+      "description": "hub to device: both ends joined; records may pass",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.paired"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "run_data": {
+      "description": "either direction: one fragment of a sealed record (base64url, at most 40 KiB raw; more while the record goes on); it costs the sender one credit the receiver granted",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.data"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        },
+        "data": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{0,54617}$"
+        },
+        "more": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role",
+        "data",
+        "more"
+      ],
+      "additionalProperties": false
+    },
+    "run_credit": {
+      "description": "either direction: the receiving end grants the other end n more fragments (at most 16 held)",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.credit"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role",
+        "n"
+      ],
+      "additionalProperties": false
+    },
+    "run_close": {
+      "description": "device to hub: the end leaves the phase",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.close"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "run_closed": {
+      "description": "hub to device: the phase ended for this end (not_found, role_taken, busy, unpaired, source_left, target_left, flow, expired)",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.closed"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role",
+        "reason"
+      ],
+      "additionalProperties": false
     }
   }
 }

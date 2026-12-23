@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import time
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.vnc import routes as vnc_routes
+from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.credentials.login_timing import BOUND, report, slowest, status
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE
@@ -268,6 +271,35 @@ def _device_routes(desk: Any, studio: Studio, ids: list[str], request_id: str) -
 
         worst = max(worst, slowest_once(push))
     found["POST /v1/device/outbox (a quota item of an organization)"] = worst
+    found.update(_screen_routes(desk, studio, request_id))
+    return found
+
+
+def _screen_routes(desk: Any, studio: Studio, request_id: str) -> dict[str, float]:
+    """The calls ADR-1892 section 6a changes, with the device holding an admin's open login request for every further
+    subscription of the organization: the admin's view of the organization's login (`org_id`, one more read of the
+    request), the admission of the admin's `vnc.open` of it (`ORG_SCREEN_KINDS`) and the device end of its tunnel
+    (`store.serves`: the admin right and the organization's key holders), measured in the hub's process."""
+    admin, device = studio.scene.admin, studio.scene.device
+    found = {
+        "GET /v1/device-requests/{id} (an organization's login)": slowest(
+            lambda: status(admin.browser.get(f"/v1/device-requests/{request_id}"), 200)
+        )
+    }
+    screen = desk.request(admin, device, "vnc.open", body={"kind": "login", "id": request_id, "owner": studio.org})
+    sent = {"envelope": screen, "org_id": studio.org, "slot": request_id}
+    found["POST /v1/device-requests (vnc.open of an organization's login)"] = slowest_once(
+        lambda: status(admin.browser.post("/v1/device-requests", json=sent), 200)
+    )
+
+    def tunnel() -> None:
+        with studio.hub.pool.connection() as connection, connection.transaction():
+            row = vnc_routes.device_row(
+                connection, UUID(device.id), UUID(screen["header"]["id"]), studio.hub.clock(), root_public()
+            )
+            assert row.user_id == UUID(admin.id)
+
+    found["GET /v1/device/vnc/{request} (device end of an organization's screen)"] = slowest(tunnel)
     return found
 
 

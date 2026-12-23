@@ -20,6 +20,8 @@ functions of #433, #524 and #608 to the central executor"); that finding is hand
 Amended 2026-12-14 (rule E-83): [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 3 and 6 decide that for a pull request of a core repository a device's involvement row (ADR-650 section 1) also carries `pull: {repo, number}` in the clear and that the hub reads that pull request's merge state itself;
 by that decision the links, their tags and the conflict watch of this ADR stay as they are for every pull request, and the watch's reports remain the source of the notices to sessions.
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (2026-12-14): behind the feature switch `auto_fix_conflicts` the hub orders the fix of a conflict of a task's pull request as priority 1 (its sections 4 to 6), and the assignment item carries `auto_fix {open, fixing}`, whose pull requests get no conflict notice of the device's own (its sections 6 and 13).
+Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone - no platform commit lands on a task branch, and the conflict watch itself tells every watching session in every live state (`watch.NOTICE`, in the tick of the daemon task `github_pr_watch`), where the summary,
+section 2 and the texts below say "through the keeper" or "the keeper's tick"; the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
@@ -100,6 +102,8 @@ The hub keeps no state and no notice for such a pull request, so a failed sessio
 that task is not started again for it; the task that holds the link is told as above.
 
 ### 2. The device reads and tells (`agent_runner.github.watch`, in the keeper's tick before the keeper)
+
+Superseded in part by ADR-1316 (work package P9a, #1965, decision D-4): there is no keeper and no keeper tick any more; the watch runs in the tick of the daemon task `github_pr_watch` (`events.TICK_S`), reads under the quota rules of HOT-52 itself and tells an idle or suspended session itself (`watch.NOTICE`); no platform commit lands on a task branch.
 
 Each tick (`keeper.TICK_S`, 120 s) the device reads each assigned pull request (`GET /pulls/{n}`, `304` while
 unchanged, under the keeper's quota rules of HOT-52) and, for a conflict, its base tip, acting for the person of the
@@ -425,6 +429,7 @@ The decision is now:
    The hub's own reasons come
    first: `unsealed`, `no_session`, `unplaced`, `device_away`, `session_ended` (the notice waits: a person's stop, a
    failure a person must change, HOT-51 gave up, or the restart for a notice was used).
+   Since ADR-1316 P3 the hub's own reason `reader` follows them: the hub's reader does not keep the repository of the link's covered pull request current, and `untold` carries its cause as `read` (GitHub's error, the reader's hold and the account's quota).
    Then comes the device's reason,
    else `unreported`, `untold` or `unread`.
    The job `contexts.pr_watch_untold` (every 60 seconds) audits such a link on

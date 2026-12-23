@@ -1,8 +1,7 @@
 """U-RUN-github (ADR-681 section 2): every move of a ref by a company account's GitHub App asks for `workflows: write`
-exactly when the move brings a change below `.github/workflows/` - the branch keeper's merge of a base that changed a
-workflow, `github.merge` of a pull request that changes one, `github.create_branch` at a commit that differs there
-from the default branch and the forced move of `github.rebase` - (the keeper writes nothing and leaves the merge to the
-session when the installation lacks `workflows`) and `github.rebase` of an App through the pipeline: the upstream read
+exactly when the move brings a change below `.github/workflows/` - `github.merge` of a pull request that changes one,
+`github.create_branch` at a commit that differs there from the default branch and the forced move of `github.rebase` -
+and `github.rebase` of an App through the pipeline: the upstream read
 with a token of its own (with the operation's token when the App is not installed on it), and a retried attempt that
 takes the commits the earlier attempt wrote.
 Against the GitHub double, whose installation tokens are refused such moves without `workflows` (and with
@@ -11,7 +10,6 @@ Against the GitHub double, whose installation tokens are refused such moves with
 from __future__ import annotations
 
 import copy
-import dataclasses
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,22 +19,19 @@ import pytest
 
 from agent_doubles.github.repos import CheckRun, CommitStatus
 from agent_runner.ci.definition import stamped
-from agent_runner.github import app, keeper, ops, rebase
+from agent_runner.github import app, ops, rebase, stand_in
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.sessions import records as session_records
 
-from ..credentials.identity_kit import ORG_A, choose, operation_of
+from ..credentials.identity_kit import ORG_A, operation_of
 from ..credentials.kit import ALICE
-from ..operations.kit import TASK, WG
 from .conftest import REPO, GitHub
 from .run10_kit import R10, run10
 from .run10_kit import world as run10_world
 from .test_app_pipeline import BOT, Kit, app_world
-from .test_keeper import MINE, THEIRS, guest, item, ready
 from .test_merge import BASE_CHECKS, VERSION
 from .test_merge import BOT as CI_BOT
-from .test_merge_base import advance, files_of, repo
-from .test_merge_base import world as keeper_base
+from .test_merge_base import advance, repo
 
 WORKFLOW = ".github/workflows/ci.yml"
 FORK = "octo-org/hello-fork"
@@ -60,87 +55,6 @@ def minted(github: GitHub) -> list[dict[str, Any]]:
 
 def asked_workflows(github: GitHub) -> bool:
     return any(body.get("permissions", {}).get("workflows") == "write" for body in minted(github))
-
-
-# --- the branch keeper -------------------------------------------------------------------------------------
-
-
-def test_the_keepers_merge_of_a_base_that_changed_a_workflow_asks_for_workflows(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """The base took the branch's migration number (the keeper merges) and changed a workflow: the App's merge commit
-    and the move of the branch use a token with `workflows: write`; the commit is GitHub's, the bot's, with the person
-    as co-author."""
-    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n"})))
-    advance(github, "main", {**THEIRS, WORKFLOW: "on: push\n"})
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        kit = Kit(r)
-        company = await kit.company()
-        sid, deliverer = await ready(r)
-        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
-        merged = repo(github).refs["refs/heads/feature"]
-        made = repo(github).objects.commit(merged)
-        assert (made.author.name, made.committer.name) == (BOT, BOT)
-        assert made.message.endswith("Co-authored-by: octo-user <101+octo-user@users.noreply.github.com>\n")
-        assert files_of(github, merged)[WORKFLOW][1] == b"on: push\n"
-        verification = repo(github).verification(merged)
-        assert (verification.verified, verification.reason) == (True, "valid")
-
-    run10(store_dsn, github, tmp_path, body, guest=files)
-    assert asked_workflows(github)
-
-
-def test_the_keepers_merge_of_a_workflow_change_the_installation_lacks_workflows_for_writes_nothing(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """The base changed a workflow but the installation does not grant `workflows`: GitHub would refuse the move, so
-    the keeper writes no blob, tree or commit and leaves the merge to the session (`behind`, as for a merge it may not
-    make)."""
-    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n"}), workflows=False))
-    advance(github, "main", {**THEIRS, WORKFLOW: "on: push\n"})
-    head = repo(github).refs["refs/heads/feature"]
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        kit = Kit(r)
-        company = await kit.company()
-        sid, deliverer = await ready(r)
-        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.BEHIND
-        async with kit.env.pool.connection() as conn:
-            row = await keeper.stored(conn, item(sid), repo(github).refs["refs/heads/main"])
-        assert row is not None
-        assert (row.outcome, row.conflicts) == (keeper.BEHIND, [".github/workflows/"])
-        (notice,) = [prompt[2] for prompt in files.prompts]
-        assert "may not write workflow files in this repository" in notice
-        assert "workspace holds work" not in notice
-
-    run10(store_dsn, github, tmp_path, body, guest=files)
-    assert repo(github).refs["refs/heads/feature"] == head
-    writes = [path for path in github.paths() if path.startswith(("POST", "PATCH"))]
-    assert not [path for path in writes if "/git/" in path]
-    assert not asked_workflows(github)  # the installation lacks it: the token was minted without
-
-
-def test_the_keepers_merge_without_a_workflow_change_asks_for_no_workflows(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n"})))
-    advance(github, "main", THEIRS)
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        kit = Kit(r)
-        company = await kit.company()
-        sid, deliverer = await ready(r)
-        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
-        assert await keeper.keep(deliverer, item(sid)) == keeper.MERGED
-
-    run10(store_dsn, github, tmp_path, body, guest=files)
-    assert not asked_workflows(github)
 
 
 # --- github.merge ------------------------------------------------------------------------------------------
@@ -428,8 +342,8 @@ def test_an_apps_brief_pull_request_answer_has_its_checks_and_background_reads_s
         params = {"repo": REPO, "number": 1, "brief": True, "github_identity": company}
         found = ok(await r.run(sid, "github.get_pull_request", params))
         assert found["checks"] == {"state": "success"}
-        # a background read for the keeper's stand-in (`github.push`), scoped as every background reader scopes it
-        operation = ops.on_repo(operation_of(ALICE, keeper.STAND_IN_TYPE), REPO, ops.READ_PULLS)
+        # a background read for the task's stand-in (`github.push`), scoped as every background reader scopes it
+        operation = ops.on_repo(operation_of(ALICE, stand_in.STAND_IN_TYPE), REPO, ops.READ_PULLS)
         data = {"github_identity": company, "identity_owner": ORG_A, "identity_kind": "org", "identity_primary": False}
         async with ops.identity_client(kit.env.context, operation, data) as client:
             await client.request("GET", f"/repos/{REPO}/pulls/1")
@@ -438,29 +352,3 @@ def test_an_apps_brief_pull_request_answer_has_its_checks_and_background_reads_s
     bodies = [body["permissions"] for body in minted(github)]
     assert {**app.PULLS, **app.CHECKS} in bodies  # the brief answer: the pull request and the head's checks
     assert dict(app.PULLS) in bodies  # the background read of the pull request
-
-
-def test_the_keepers_watch_of_a_pull_request_from_a_fork_reads_with_a_read_only_token(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """ADR-497 step 7 for a company account's App: the keeper only watches a pull request from a fork (it never merges
-    into a fork), so its round's client holds a token without `contents: write`."""
-    github = start_github(world=with_app(keeper_base(**{MINE: "CREATE TABLE mine ();\n"})))
-    files = guest(tmp_path)
-
-    async def body(r: R10) -> None:
-        kit = Kit(r)
-        company = await kit.company()
-        sid, deliverer = await ready(r)
-        await choose(kit.env.pool, defaults=[("wg", WG, company)], session_id=sid, task_id=TASK)
-        watched = dataclasses.replace(item(sid), fork="someone/hello")
-        assert await keeper.keep(deliverer, watched) is None  # it merges: nothing to tell
-
-    run10(store_dsn, github, tmp_path, body, guest=files)
-    assert f"GET /repos/{REPO}/pulls/1" in github.paths()
-    assert minted(github)
-    # the pull request (`pull_requests` read) and the base's ref (`contents` read), nothing to write; the reads go with
-    # the repository's read token, which writes nothing either
-    bodies = [body["permissions"] for body in minted(github)]
-    assert {**app.CONTENTS, "pull_requests": "read"} in bodies
-    assert all(set(found.values()) == {"read"} for found in bodies)

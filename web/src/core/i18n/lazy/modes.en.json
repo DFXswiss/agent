@@ -1,6 +1,6 @@
 {
   "field.label": "Working modes",
-  "field.hint": "Optional. None is chosen unless you choose it; a working mode adds a way of working to this task.",
+  "field.hint": "Optional. A working mode adds a way of working to this task; what is ticked goes with the task, and you can untick any of them.",
   "needs": "Needs: {modes}",
   "needs.add": "Choose together with {modes}",
   "list.label": "Working modes",

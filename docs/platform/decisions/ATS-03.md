@@ -66,7 +66,7 @@ Conventions of ATS-01 and ATS-02 apply.
    *Addendum 2026-12-02 (ADR-465 addendum):* two more root checks of the extended OS probe.
    `lima_sudo_rule` reads the
    image's sudo rule of the Lima default user (`/etc/sudoers.d/90-agent-guest`); the suite's clones start like an
-   organisation device's (`GUEST_OPERATOR_ROOT` off), so it must be the restricted rule, never `ALL`.
+   organisation device's (`guest_operator_root` false), so it must be the restricted rule, never `ALL`.
    `session_sudo`
    asks sudo itself (`sudo -n -l -U`) for every session user of the running attacks and requires "is not allowed to
    run sudo", and finds no rule naming a session user and no sudo group listing one.
