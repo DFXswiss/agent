@@ -1,6 +1,7 @@
 {
   "views.label": "Views of the topic {topic}",
   "view.summary": "Summary",
+  "view.timeline": "Timeline",
   "sidebar.topics": "Topics",
   "sidebar.all": "All topics",
   "topics.title": "Topics",

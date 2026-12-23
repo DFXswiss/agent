@@ -1,6 +1,7 @@
 {
   "views.label": "Ansichten des Themas {topic}",
   "view.summary": "Übersicht",
+  "view.timeline": "Zeitleiste",
   "sidebar.topics": "Themen",
   "sidebar.all": "Alle Themen",
   "topics.title": "Themen",
