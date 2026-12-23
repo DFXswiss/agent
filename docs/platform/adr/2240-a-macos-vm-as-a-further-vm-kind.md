@@ -6,7 +6,7 @@ A concept only: nothing is built and no rule changes until the owner takes the d
 - [KONZEPT](../KONZEPT.md): [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-96](../KONZEPT.md#e-96), [E-84](../KONZEPT.md#e-84), [E-97](../KONZEPT.md#e-97), [E-86](../KONZEPT.md#e-86), [E-88](../KONZEPT.md#e-88), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [E-89](../KONZEPT.md#e-89), [E-34](../KONZEPT.md#e-34), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
 - Summary: A release tag of an allowed app repository becomes an order "iOS build" at the hub, which places it on any runner device with room; the launcher starts a macOS VM from one central image with Xcode, and the VM builds, signs, uploads to TestFlight and is deleted.
-  The VM receives the signing secrets for this one order only, into its memory, never onto the device's disk or into the image; no device is prepared for iOS and none has a role; pull request code never runs in such a VM; a failed device only means the hub orders the same build on another one.
+  The VM receives the signing secrets for this one order only; their private keys stay in its memory, never on the device's disk or in the image; no device is prepared for iOS and none has a role; pull request code never runs in such a VM; a failed device only means the hub orders the same build on another one.
   Delivering the signing key into the VM contradicts [E-78](../KONZEPT.md#e-78) point 5 and [ADR-538](538-a-runner-is-only-hardware.md) section 4c, so it is built only after the owner's change of E-78 point 5 in KONZEPT (E-78 point 8) and the amendment of ADR-538 section 4c (D-2240-2); no ADR text grants an exception.
   Where the secrets are kept is open in D-2240-2; E-92 and E-93 point 10 point to the per-device secrets socket of the central executor's own device, the socket ADR-538 section 4c point 11 uses for the external image rules, not to a central record.
   The ADR answers the technical, licence and resource questions from sources and lists what only the owner decides, above all that rule change and the conflict with E-96 if Lima cannot run macOS guests unattended.
@@ -39,7 +39,7 @@ Meaning for this concept:
 - DFX wants to build its iOS apps on its own runner devices.
 - What exists:
   - [spec 16 section 8](../spec/16-ci-runners.md#8-macos-ci-profile) researched macOS VMs for CI on 2026-11-25 (licence 8.1, tools 8.2, technique 8.3, the licence limit counter 8.4, the recommendation 8.6, not decided, D-19) and [section 9](../spec/16-ci-runners.md#9-security) the security of CI VMs.
-  - [Spec 16 section 13](../spec/16-ci-runners.md#13-open-decisions) (read 2026-12-23) records the owner's change of D-2 of 2026-11-30, verbatim „Actions müssen vollständig über agent laufen, zwingend! kein Github!!!“.
+  - [Spec 16 section 13](../spec/16-ci-runners.md#13-open-decisions) (read 2026-12-23) records the owner's change of D-2 of 2026-11-30, which moved all CI to agent.dfx.swiss and away from GitHub Actions.
     Its text reads: "CI runs entirely on agent.dfx.swiss: no GitHub Actions workflow runs any more, neither self-hosted nor GitHub-hosted.
     GitHub is only the place of the code and of the pull requests."
     For D-2 itself it records "no scale set, no runner registration, no JIT configuration", and the platform starts its own check runs as `test.run` on a new pull request head.
@@ -68,18 +68,23 @@ Meaning for this concept:
    Nothing else is added to the macOS of the host: no Xcode, no keychain, no account, no certificate, no cache.
 4. **The VM builds, signs, uploads to TestFlight and is deleted.**
    The central executor fetches the tag's commit as an archive (ADR-538 section 4c) and hands it to the VM; the VM builds the app with Xcode, signs it with Apple's own tools, uploads it to TestFlight and is deleted with everything in it.
-   The VM receives the signing secrets for this one order only, from the place D-2240-2 decides (section "Security"); they are never stored on the device, in the image or in GitHub.
+   The VM receives the signing secrets for this one order only, from the place D-2240-2 decides (section "Security"); their private keys and other confidential parts are never stored on the device's disk, in the image or in GitHub.
    The delivery:
    - **Per-order release.**
      The hub orders the release of the repository's signing secrets to exactly this order and this VM, and only after the VM signed in with its own key created at its first boot (D-2020-9); a second VM, a repeated attempt or another order gets its own release, and every release is audited with its order.
    - **Directly into the VM.**
      The central executor sends them over the guest's own connection to the hub (D-2020-7), end to end encrypted to a key the VM created for this order; the launcher and the host see ciphertext only, as for the relay of D-2020-13.
-   - **Into memory only.**
-     The guest writes them only to a RAM disk of its own: the signing certificate with its private key into a temporary keychain on it, the App Store Connect API key as a file on it, the provisioning profile beside them; nothing of them is written to the VM's disk, which lies on the device's disk.
+   - **Confidential material never on a disk.**
+     The confidential material is the signing private key (with its certificate as a `.p12` while it is imported), the App Store Connect API private key and the password of the temporary keychain.
+     The guest keeps it only on a RAM disk of its own: the private key in a temporary keychain on that RAM disk, the `.p12` and the API key as files on it, and every intermediate or output path that holds the unencrypted key or the `.p12` on it as well.
+     None of it is written to the VM's disk, which lies on the device's disk.
+   - **Public signing material.**
+     The provisioning profile and the certificates are public signing material: the signed app carries its profile as `embedded.mobileprovision`, and every profile holds the certificates of the developers who may sign under it (`DeveloperCertificates`; Apple, TN3125, read 2026-12-23).
+     So they are part of the archive, the exported `.ipa` and the uploaded build, and the no-disk rule above does not cover them.
    - **As late as possible.**
      The release follows the build step, so the secrets are present only for signing, export and upload; the build scripts of the tagged commit run before them (section "Security" names what remains).
    - **Gone with the VM.**
-     After the upload the guest deletes the keychain and the RAM disk, and the hub orders the VM's deletion; a VM that fails takes them with it, and its disk never held them.
+     After the upload the guest deletes the keychain and the RAM disk, and the hub orders the VM's deletion; a VM that fails takes them with it, and its disk never held the confidential material.
    - **The rule change it needs.**
      This delivery puts a private key into a VM on a runner device, which [E-78](../KONZEPT.md#e-78) point 5 forbids and [ADR-538](538-a-runner-is-only-hardware.md) section 4c excludes for a build VM the hub orders.
      It is built only after the owner's change of E-78 point 5 in KONZEPT (E-78 point 8) and the amendment of ADR-538 section 4c, never as an exception of an ADR text, the same standard D-2240-1 applies to E-96.
@@ -88,9 +93,19 @@ Meaning for this concept:
    The hub fixes the version and the build number of the order before the first attempt and never changes them for that order.
    If the device or the VM fails, the hub orders the same build again on another device ([E-78](../KONZEPT.md#e-78) point 6, [E-92](../KONZEPT.md#e-92) point 4).
    Before every attempt after the first, and before the VM of any attempt uploads, the state of the build in App Store Connect is read by bundle ID, version and build number: by the central executor before a repeated attempt is ordered, by the VM right before its upload.
-   - It exists and is processing or processed: the order is done; no further attempt and no second upload.
-   - Only a failed delivery exists, or none: the attempt uploads with the same number, which App Store Connect allows after a failed delivery (Q6).
-   - App Store Connect refuses the upload as a duplicate (ITMS-90189, "Redundant Binary Upload") and the existing build is not this order's: the order ends as a conflict and is shown to a person; the hub never raises the number by itself.
+   Before each upload the order records the attempt and the identity of its archive (its SHA-256 and the UUIDs of its binaries); after it, the order records the identifiers App Store Connect returns for the delivery (Q-open 7 settles which).
+   A build with the same bundle ID, version and build number is no proof by itself that this order uploaded it.
+   - **This order's build.**
+     A build with that triple exists and matches a recorded attempt of this order by its delivery identifier or its archive identity: the order is done; no further attempt and no second upload.
+   - **Another build.**
+     A build with that triple exists but matches no recorded attempt, or the match cannot be shown: the hub stops the order for reconciliation by a person and uploads nothing.
+     A refusal of the upload as a duplicate (ITMS-90189, "Redundant Binary Upload") ends the same way.
+   - **Only a failed delivery, or none.**
+     The read succeeded and shows only a failed delivery of this order, or no upload of this order was ever sent: the attempt uploads with the same number, which App Store Connect allows after a failed delivery (Q6).
+   - **Unknown.**
+     The read failed, or an upload of this order was sent and no build or failed delivery of it is visible yet: this is never taken as absence.
+     The hub waits and reads again, and never uploads again blindly, because a build is processed before it appears in App Store Connect (Q6).
+   The hub never raises the number by itself.
 6. **Only a release tag of an allowed repository reaches a release build.**
    App repositories may be public; code of a pull request, of a fork or of any branch never runs in a VM of a release order, and a release order never runs code that is not the tagged commit (section "Security").
 7. **At most two macOS VMs per device.**
@@ -260,19 +275,20 @@ No legal advice.
 ### Q6 How does App Store Connect treat a repeated upload of the same build number?
 
 - "The build string is used to uniquely identify the build throughout the system" (Apple, App Store Connect Help "Upload builds", read 2026-12-23); "A build is uniquely identified by the combination of the bundle ID, version number, and build string" (Apple, App Store Connect Help "App and compliance information", seen through a search on 2026-12-23).
-- "You'll be able to reuse a build number should your app delivery fail with an error" (Apple, WWDC25 session 328 "What's new in App Store Connect", transcript at 3:16, read 2026-12-23).
+- Processing comes before visibility: "the build needs to be processed in Apple's system before it appears in App Store Connect" (Apple, App Store Connect Help "Upload builds", read 2026-12-23): a build that is not visible yet may still be processing, so a read that finds nothing right after an upload proves no absence.
+- "You'll be able to reuse a build number should your app delivery fail with an error" (Apple, WWDC25 session 328 "What's new in App Store Connect", transcript at 3:16, read 2026-12-23): reuse is allowed only after a failed delivery.
 - Builds can be uploaded with Xcode, `altool`, Transporter or the App Store Connect API (Help "Upload builds"; WWDC25 sessions 324 and 328); the VM uses one of them with the API key of its order, and the API also lets the central executor read a build's state without a Mac.
 - A second upload of a number App Store Connect already holds is refused as ITMS-90189 "Redundant Binary Upload" (secondary sources found by a search on 2026-12-23; Apple's own error list was not read).
 - Upload needs the role Account Holder, Admin, App Manager or Developer (Help "Upload builds").
-- Hence Decision point 5: the number is fixed per order, a confirmed upload is never repeated, and a refusal as a duplicate is resolved by reading the existing build, never by a new number chosen by the hub.
-  Which API answer distinguishes "this order's build" from another one with certainty is **open** (Q-open 7).
+- Hence Decision point 5: the number is fixed per order, a build counts as this order's only with a match to a recorded attempt, an unknown state is waited out and never taken as absence, and a build of the same number that is not shown to be this order's, or a refusal as a duplicate, goes to a person, never to a new number chosen by the hub.
+  Which identifiers of a delivery or a build the API returns, and whether they match a recorded archive with certainty, is **open** (Q-open 7).
 
 ### Q7 Could the app be signed outside macOS (the alternative of D-2240-2)?
 
 - `rcodesign` (apple-codesign, Apache-2.0 or MIT, written in Rust, "doesn't require any 3rd party or proprietary software") signs directory bundles such as `.app` on Linux with a certificate from a PKCS#12 file, a PEM file or a smartcard (its documentation 0.29.0, read 2026-12-23).
 - Its author wrote that iOS app bundles are reported to sign correctly, but "we don't yet have good end-user documentation for signing iOS apps", and its documentation lists a "Long Tail of Random Discrepancies from Apple's Tooling" (blog post of 2022-04-25 and documentation, read 2026-12-23).
 - Several open projects package and upload iOS apps from Linux with it (found by a search on 2026-12-23); none of them is a source for DFX's apps.
-- So signing at the central executor is plausible but **unproven** for DFX's apps: Q-open 6 and the optional check of MV-01 decide it.
+- So signing at the central executor is plausible but **unproven** for DFX's apps: Q-open 6 and the check of option (b) in MV-01b decide it.
   Apple supports only its own `codesign`; a rejection by App Store Connect would show at the first upload, never in production, because TestFlight processes and checks every build first (assumption from the upload flow of Q6).
 
 ## Security
@@ -282,7 +298,7 @@ No legal advice.
   No pull request, fork, branch or workflow can start a release order: the order comes from the hub's own rule on a tag, not from anything the repository's code asks for (way B).
   A tag counts only when the repository is on the release list the owner keeps, the tag matches its pattern, the tag is protected by a ruleset of the repository against creation by others, and its commit is contained in the repository's release branch (`main`), all read from the Agent database ([E-93](../KONZEPT.md#e-93)).
 - **Where the secrets live.**
-  The secrets are the signing certificate with its private key, the provisioning profile and the App Store Connect API key, DFX's own credentials.
+  The secrets are the signing private key and the App Store Connect API private key, DFX's own credentials; the provisioning profile and the certificates are public signing material that the signed product embeds (Decision point 4), kept beside them but not secret.
   Where they are kept is **open** and part of D-2240-2.
   [E-92](../KONZEPT.md#e-92) (its closing paragraph "Es bleibt") and [E-93](../KONZEPT.md#e-93) point 10 keep DFX's own credentials only in the per-device process: age files for the device's YubiKey behind its secrets socket, no vault; [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 11 does the same for the credentials of the external image rules.
   Point 11 takes those values only from the secrets socket of the executor's own device and never falls back to a central secret.
@@ -366,14 +382,15 @@ No legal advice.
   - Option (b): the VM builds an unsigned archive; the central executor signs it with `rcodesign`, a tool that is no Apple software, and uploads it with the App Store Connect API.
     For it: no secret ever reaches a runner device, which keeps E-78 point 5 literally and follows ADR-538 section 4c (a build VM without credentials).
     Against it: `rcodesign` is not Apple's tool, its iOS signing is not documented by its author and differs from Apple's tooling in details (Q7); no part of Xcode may run on the executor's Linux host (Q3), so every step there must do without Apple's tools.
-    Open check: Q-open 6, one TestFlight upload of a DFX app signed this way, with its extensions and frameworks.
+    Open check: Q-open 6 in MV-01b, one TestFlight upload of a DFX app signed this way, with its extensions and frameworks.
   - Option (c), where the secrets are kept: the secrets stay in the central executor's per-device secrets socket, the one [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 11 uses for the external image rules; the hub orders a per-order release from there.
     For it: it is the place [E-92](../KONZEPT.md#e-92), [E-93](../KONZEPT.md#e-93) point 10 and ADR-538 section 4c point 11 name for DFX's own credentials, and the hub holds no secret.
     For it: it keeps the runner devices interchangeable, because the socket is on the central executor's device, not on a runner device, and any runner device can take the order.
     Against it: the socket does not exist yet (the gap of section 4c point 11, Q-open 15), and point 11 serves only the external image rules today, so the signing secrets would be a new use of it.
     With (a) the key still enters a VM on a runner device, so (c) does not replace the owner's change of E-78 point 5 and of ADR-538 section 4c; with (b) the executor signs from the socket and no rule changes.
   - Recommendation for the owner: (c) in every case, once the executor's device is enrolled (Q-open 15).
-    With it, (a) as ordered, for the first releases, because it works with Apple's tools today, together with the owner's change of E-78 point 5 and of ADR-538 section 4c that (a) needs; and the check of (b) in MV-01, because if App Store Connect accepts it, (b) needs no rule change and removes the key from the runner devices entirely.
+    With it, (a) as ordered, for the first releases, because it works with Apple's tools today, together with the owner's change of E-78 point 5 and of ADR-538 section 4c that (a) needs.
+    And the check of (b) in MV-01b, which needs this decision and the place of the secrets but no rule change: if App Store Connect accepts it, (b) removes the key from the runner devices entirely.
     Without that change, only (b) can be built.
   - Also for the interim of `mac.request` (section "Relation to mac.request"): do its signing secrets come from agent vault items released for the task, or from DFX's per-device process of E-92?
     Until the owner decides this, the interim is not used.
@@ -407,15 +424,15 @@ Each with the check that settles it.
 2. How do the launcher's boot data and the guest's single-use enrollment code (D-2020-9) reach a macOS guest, which has no cloud-init?
    Check: MV-01, with Lima's provisioning of issue 5516 or a file on a second disk the guest reads at its first boot.
 3. Do build, signing and upload in the guest work without a login session, with only a temporary keychain on a RAM disk (M-12 of spec 16)?
-   Check: an unattended `xcodebuild archive`, `-exportArchive` and upload in MV-01, with a test certificate in a keychain created and unlocked over SSH on a RAM disk, and a look at the guest's disk afterwards for any trace of it.
+   Check: an unattended `-exportArchive` and upload of the MV-01 archive in MV-01b, with a test identity in a keychain created and unlocked over SSH on a RAM disk, and a look at the guest's disk afterwards for any trace of its private key.
 4. Size of the image (macOS, Xcode, tools) and of DerivedData of a release build, whether a release archive needs a simulator runtime, and whether two image generations fit beside the VMs on a device of each class.
    Check: MV-01 measures each with the release of one DFX app, and records the free disk of one M6 and one M5 device with two image generations on it.
 5. Cores, RAM and time a release build needs.
    Check: MV-01 builds the same tag on 4 and on 8 cores and records the duration and the peak memory.
 6. For the alternative (b) of D-2240-2: does App Store Connect accept an app built unsigned in the guest and signed with `rcodesign` at the executor, with its extensions and frameworks?
-   Check: one TestFlight upload of a test build of one DFX app in MV-01, beside the upload of the concept's own way.
-7. Which App Store Connect API answer identifies an existing build by bundle ID, version and build number, and its state, reliably enough for Decision point 5?
-   Check: MV-05 with a test app: upload, upload the same number again, fail a delivery on purpose, and read the answers.
+   Check: one TestFlight upload of a test build of one DFX app in MV-01b, signed at the central executor.
+7. Which identifiers does the App Store Connect API return for a delivery and a build, and does one of them, or the archive's SHA-256 or binary UUIDs, tie a build to a recorded attempt of an order with certainty, as Decision point 5 needs; and how long does a build stay invisible while it is processed?
+   Check: MV-05 with a test app: record an archive, upload it, read during processing and after, upload the same number again, fail a delivery on purpose, and record each answer and identifier.
 8. Transfer time and storage of the image to every device, and where it is kept within the Xcode agreement.
    Check: MV-02 measures the transfer on the network of the devices; D-2240-3 answers the place.
 9. Which App writes the statuses on the app repositories, and are their webhook deliveries stored (E-94)?
@@ -437,15 +454,22 @@ Each with the check that settles it.
 
 Each package is one pull request; none starts before the owner's decisions it depends on.
 
-- **MV-01 Spike on test devices.**
+- **MV-01 Feasibility spike on test devices, without credentials.**
   - Depends on: D-2240-1 (a) as the default; a Lima release with the headless mode.
+  - No signing key, certificate, profile or API key enters the VM or the device in this stage.
   - Acceptance:
     - a macOS guest of the pinned IPSW starts, runs and is deleted from a LaunchDaemon without a login session, also while `opendirectoryd` is stopped (ADR-2020 L10);
     - Xcode from the pinned archive (an `.aea` extracted with `archiveutil extractXcodeAEA`, or a `.xip` for Xcode 27.3 or older) is installed in the guest only, and nothing is added to the host;
     - the spike runs on one device of class M6 and one of class M5 and records the figures of Q-open 4 for each;
-    - one release tag of one DFX app builds, is signed with a test identity delivered into a keychain on a RAM disk, and reaches TestFlight from the guest; the figures of Q-open 4 and 5 are recorded and Q-open 3 is answered;
-    - after the VM's deletion no trace of the identity is on the device's disk;
-    - optional, for D-2240-2 (b): the same build, unsigned and signed with `rcodesign`, is uploaded and its acceptance by TestFlight is recorded (Q-open 6).
+    - one release tag of one DFX app builds an unsigned archive in the guest, with code signing switched off; the figures of Q-open 4 and 5 are recorded.
+- **MV-01b Signing and upload stage.**
+  - Depends on: MV-01 and the owner's D-2240-2, including the place of the secrets (option (c) needs the enrollment of Q-open 15).
+  - Depends on: an authorized delivery of a test identity and a test API key, released by the owner for this stage and kept like the real secrets.
+  - Depends on, for option (a) only: the owner's change of E-78 point 5 and the amendment of ADR-538 section 4c, because a test signing private key delivered into a runner VM is still a private key under E-78 point 5.
+  - Acceptance:
+    - for option (a): the archive of MV-01 is signed in the guest with the test identity in a temporary keychain on a RAM disk and reaches TestFlight; Q-open 3 is answered;
+    - for option (a): after the VM's deletion no trace of a private key, the `.p12` or the keychain password is on the VM's disk or the device's disk;
+    - for option (b): the unsigned archive of MV-01 is signed with `rcodesign` at the central executor and uploaded from there, with no key in any VM, and its acceptance by TestFlight is recorded (Q-open 6); this needs no rule change.
 - **MV-02 The macOS image, built centrally.**
   - Depends on: MV-01, ML-05, D-2240-3.
   - Acceptance:
@@ -453,7 +477,7 @@ Each package is one pull request; none starts before the owner's decisions it de
     - it checks the integrity and origin of the Xcode archive before the extraction, by the method that answers Q-open 13, and refuses an archive that fails it;
     - Q-open 14 is answered: whether `xcodes` downloads the `.aea` is recorded, and the download way of the runbook follows from it;
     - a device fetches it by its digest as part of a start and refuses a wrong digest;
-    - the image holds no Apple Account, no password, no key and no certificate (checked by a scan of the image).
+    - the image holds no Apple Account, no password, no signing private key, no API key and no other credential, checked by a scan of the image for private keys and credentials; the root and intermediate certificates that macOS and Xcode ship are public and expected.
 - **MV-03 The launcher starts macOS VMs.**
   - Depends on: ML-04, MV-01, D-2240-5.
   - Acceptance:
@@ -466,15 +490,17 @@ Each package is one pull request; none starts before the owner's decisions it de
     - a stored tag delivery of an allowed repository makes exactly one order; a second delivery of the same tag makes none;
     - a tag that fails a condition of section "Security" makes no order and is shown with its reason;
     - version and build number are fixed in the order before its first attempt;
-    - a failed device or VM leads to the same order on another device, never to a second upload of a build App Store Connect already holds;
+    - a failed device or VM leads to the same order on another device, never to a second upload of a build App Store Connect already holds, and an unknown state never leads to an upload;
+    - a build of the same number that matches no recorded attempt of the order stops the order for a person;
     - every request and statement stays within 100 ms ([E-87](../KONZEPT.md#e-87)).
 - **MV-05 Code, secrets and upload state through the central executor.**
-  - Depends on: D-2240-2, MV-01, the enrollment of the central executor's device of Q-open 15 (for D-2240-2 (c)), and the owner's change of E-78 point 5 and of ADR-538 section 4c (only for D-2240-2 (a)).
+  - Depends on: D-2240-2, MV-01, MV-01b, the enrollment of the central executor's device of Q-open 15 (for D-2240-2 (c)), and the owner's change of E-78 point 5 and of ADR-538 section 4c (only for D-2240-2 (a)).
   - Acceptance:
     - the executor fetches the tagged commit and hands it to the VM;
     - the executor reads the signing secrets from the place D-2240-2 decided (with (c) its device's secrets socket, into memory only) and releases them to exactly the VM of the order, after its build step, end to end encrypted to the VM's key; a second VM, a repeated attempt and another order each need their own release;
-    - the guest keeps them on a RAM disk only, signs, uploads and deletes them; a test shows that neither the VM's disk nor the device's disk nor the image holds them;
-    - the state check before a repeated attempt and before an upload follows Decision point 5, with a test for each of its three cases;
+    - the guest keeps the private keys, the `.p12` and the keychain password on a RAM disk only, every intermediate or output path that holds them unencrypted is RAM-backed, and it signs, uploads and deletes them;
+    - a test shows that neither the VM's disk nor the device's disk nor the image holds a private key, the `.p12` or the keychain password; the profile and certificates embedded in the signed product are expected there;
+    - the state check before a repeated attempt and before an upload follows Decision point 5, with a test for each of its four cases, including a read that fails and a build still processing;
     - with D-2240-2 (b) instead: the executor signs with `rcodesign` and uploads, and no secret reaches a runner device or a VM.
 - **MV-06 Security tests.**
   - Depends on: MV-04, MV-05.
@@ -508,7 +534,8 @@ Read on 2026-12-23 unless a date is named.
 - Xcode and Apple SDKs Agreement, EA2002: https://www.apple.com/legal/sla/docs/xcode.pdf
 - Xcode system requirements: https://developer.apple.com/xcode/system-requirements/
 - Xcode 27.3 release notes, section "Xcode AEA": https://developer.apple.com/documentation/xcode-release-notes/xcode-27_3-release-notes
-- App Store Connect Help, Upload builds: https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds
+- App Store Connect Help, Upload builds: https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/
+- TN3125, Inside Code Signing: Provisioning Profiles: https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles
 - App Store Connect Help, App and compliance information (through a search): https://developer.apple.com/help/app-store-connect/reference/app-information/app-and-compliance-information/
 - WWDC25 session 328, What's new in App Store Connect: https://developer.apple.com/videos/play/wwdc2025/328/
 - WWDC25 session 324, the App Store Connect API (through a search): https://developer.apple.com/videos/play/wwdc2025/324/
