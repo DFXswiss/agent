@@ -97,6 +97,7 @@
   "hub/pulls/routes/test_age_filter_timing.py": 40.0,
   "hub/pulls/routes/test_open_counts_audit_lock_timing.py": 3.0,
  "hub/pulls/routes/test_open_counts_device_load_timing.py": 9.0,
+  "hub/pulls/routes/test_open_counts_person_timing.py": 32.9,
   "hub/pulls/routes/test_open_history_timing.py": 8.6,
   "hub/pulls/routes/test_pull_overview_lock_timing.py": 2.3,
   "hub/pulls/routes/test_pull_overview_timing.py": 23.6,
