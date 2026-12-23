@@ -36,7 +36,12 @@ overflowed sessions and every main session of each task without a start of the r
 read none of them. The statement budget of the test run
 (`tests/platform/hub/statement_budget.py`) fails the test on any statement over 100 ms as well. Printed: every figure.
 The bound holds for every single request and statement, the cold one included; nothing is retried, averaged or
-skipped."""
+skipped.
+
+In every scene the preferred Review 2 model is in effect and no task of the estate holds a record of its family, beside
+`CREDENTIALS` records of other owners: the device state names the base's model for every listed task
+(`review2_task_models`, ADR-1882 second amendment of 2026-12-23), and the test asserts that its live read ran inside the
+statement of the fallbacks (`review2_fallback.OF_TASKS_LIVE`), so the route runs no statement more for it."""
 
 from __future__ import annotations
 
@@ -45,6 +50,8 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.agents import acceptance
+from agent_hub.automerge.rules import policy
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -167,6 +174,22 @@ OFFER_STATEMENTS = (
 """The starts of the statements of `start_failures.offered_many` (pinned, newest, sessions, failures, previous starts):
 the measurement asserts that each of them ran."""
 
+CREDENTIALS = 60_000
+"""Records of other owners in `hub.credential` (`_CREDENTIALS`): the live read of a task that cannot start the preferred
+Review 2 model (`review2_fallback.NO_ACCESS_OF_TASKS`) probes that table per listed task."""
+_CREDENTIALS = f"""
+INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,
+  is_primary)
+SELECT {V7}, {V7}, (ARRAY['github', 'openai_subscription', 'openai_api_key', 'claude'])[1 + i %% 4], 1, 1, '{{}}',
+  '\\x00', decode(repeat('00', 64), 'hex'), now(), now(), true
+FROM generate_series(1, %(count)s) i
+"""
+PREFERRED_READ = "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, ("
+"""The start of `review2_fallback.OF_TASKS_LIVE` with the column of the preferred model in effect: the measurement
+asserts that it ran, in place of the statement of the fallbacks alone."""
+SEPARATE_READ = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY"
+"""The start of `review2_fallback.NO_ACCESS_OF_TASKS`, which the route never runs (no statement more, ADR-1191)."""
+
 RESTARTS = 100
 """The ended main sessions each listed task had before the listed one (scene `restarts`)."""
 _EARLIER = """
@@ -283,7 +306,13 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
     _vms(owner, desk, elsewhere=scene == "device_600")
     restarts = _restarts(owner, desk) if scene == "restarts" else 0
     _checkpoints(owner, desk)
-    quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES)))
+    owner.execute(_CREDENTIALS, {"count": CREDENTIALS})
+    owner.execute("ANALYZE hub.credential")
+    quiet(migrated_db, *dict.fromkeys((*SEEDED, *TABLES, *CHECKPOINT_TABLES, "hub.credential")))
+    # ADR-1882 second amendment of 2026-12-23: the preferred Review 2 model is in effect, and no task of the estate
+    # holds a record of its family, so the device state names the base's model for every listed task
+    monkeypatch.setattr(acceptance, "accepted", lambda program: program == "codex-app-server")
+    monkeypatch.setattr(policy, "gates_take_decision", lambda: True)
     hub = desk.hub
     listed = desk.rows(
         "SELECT count(*) FROM hub.session WHERE device_id = %s AND state NOT IN ('stopped', 'failed')",
@@ -331,6 +360,9 @@ def test_the_device_state_of_a_device_with_hundreds_of_sessions_answers_within_1
         start for start in OFFER_STATEMENTS for shape, (count, _, _) in statements.items() if count and start in shape
     }
     assert ran == set(OFFER_STATEMENTS), "\n".join(lines)
+    assert any(count and PREFERRED_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
+    assert not any(count and SEPARATE_READ in shape for shape, (count, _, _) in statements.items()), "\n".join(lines)
+    assert response.json()["review2_task_models"], "the preferred model's live read named no task"
     assert (restarts > 0) == (scene == "restarts"), restarts
     statements_over = sum(over for _, over, _ in statements.values())
     assert (max(hub_time.seconds) <= BOUND, statements_over) == (True, 0), "\n".join(lines)

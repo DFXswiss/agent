@@ -90,11 +90,7 @@
   "counts": {
     "open_blockers": 1,
     "todos_left": 1,
-    "contained_open_todos": 0,
-    "agreement": {
-      "agreed": 1,
-      "differed": 0
-    }
+    "contained_open_todos": 0
   },
   "head_records": [
     {

@@ -363,12 +363,13 @@ GOVERNED_UNKNOWN = "<unknown>"
 on this device yet (`review2_decision.DecisionMissing`); no model number has this form (`approval_policy.MODEL_RE`)."""
 
 
-def governed_model(repo: str, base_ref: str) -> str | None:
+def governed_model(repo: str, base_ref: str, task: str | None = None) -> str | None:
     """The Review 2 model of the centrally governed scope (ADR-1882): for a base of a repository the central approval
-    policy serves that names a Review 2 model, that model - for a base with a preferred one the hub's decision - or
-    `GOVERNED_UNKNOWN` while that decision is not known; None where no central Review 2 model rule applies (a
-    repository the policy does not serve, a base it names no model for, or a policy that does not load), so a review
-    there goes on as before."""
+    policy serves that names a Review 2 model, that model - for a base with a preferred one the hub's decision, for a
+    pull request of `task` the base's model where the hub named the task as one that cannot start the preferred one
+    (`review2_decision.for_task`, second amendment of 2026-12-23) - or `GOVERNED_UNKNOWN` while that decision is not
+    known; None where no central Review 2 model rule applies (a repository the policy does not serve, a base it names no
+    model for, or a policy that does not load), so a review there goes on as before."""
     from agent_runner.github import approval_policy, review2_decision  # noqa: PLC0415
 
     try:
@@ -379,7 +380,7 @@ def governed_model(repo: str, base_ref: str) -> str | None:
     if base is None or base.reviews != "a38" or base.review2_model is None:
         return None
     try:
-        return review2_decision.model(base_ref, base)
+        return review2_decision.for_task(base_ref, base, task)
     except review2_decision.DecisionMissing:
         return GOVERNED_UNKNOWN
 

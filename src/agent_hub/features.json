@@ -457,6 +457,14 @@
         "local": true
       }
     },
+    "github_delivery_redelivery": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "github_mirror": {
       "environments": {
         "dev": true,

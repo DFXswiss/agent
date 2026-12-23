@@ -23,7 +23,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) - except a refusal
   for production logs (`logs_read`, ADR-775 section 3), a fact of the task that keeps no limit: the decision leaves
   every access outside the permitted provider families (DFX access) out for that task by itself - and decides again for
-  that session at once ("Deciding again" below); a
+  that session at once ("Deciding again" below). A refusal of the session's model (`model_not_served`) is kept as well,
+  but it holds for that session alone (`limits.MODEL_NOT_SERVED`, `limits.refuses`): the device's catalog lacks that
+  model, and the credential stays an access for every other session on the device; a
   new order is announced with the hint `reconcile {}`, as for every order the hub changes from an outbox item of this
   area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
