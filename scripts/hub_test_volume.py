@@ -609,9 +609,8 @@ class Seeder:
         self.pull_overview(org, founder, counts["pull_overview"])
         lap("pull overview")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
-        lap("children, watchers, work logs and topics")
         rule = self.automation(founder, org, topic, tasks, counts)
-        lap("automation rules and runs")
+        lap("children, watchers, work logs, topics and automation rules")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -1481,9 +1480,7 @@ class Seeder:
         self.topic_types(org, topic)
         return topic
 
-    def automation(
-        self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]
-    ) -> str:
+    def automation(self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]) -> str:
         """The automation rules of the organization (work management, WM-15a; `rules`, `rules_live` and `rule_runs` of
         `COUNTS`): the stored bound (2 000) with the live bound (200) not archived - every fourth live one switched off,
         every tenth of the first topic -, each live one named by its sealed `rule.profile`, so the landing pages show
@@ -1503,13 +1500,36 @@ class Seeder:
             gone = None if alive else start
             on_topic = topic if alive and index % 10 == 3 else None
             rows.append(
-                (ref, org.id, on_topic, Jsonb({}), actions, state, founder.id, start, founder.id, start,
-                 founder.id if gone else None, gone)
+                (
+                    ref,
+                    org.id,
+                    on_topic,
+                    Jsonb({}),
+                    actions,
+                    state,
+                    founder.id,
+                    start,
+                    founder.id,
+                    start,
+                    founder.id if gone else None,
+                    gone,
+                )
             )
         outcomes = ("done", "unchanged", "not_matched", "skipped", "no_access", "failed", "depth", "loop", "throttled")
         runs = [
-            (str(uuid7()), newest, org.id, org.wg, tasks[2 + index % 400], f"task:{index}", str(uuid7()),
-             index % 3, outcomes[index % len(outcomes)], founder.id, start + timedelta(minutes=index))
+            (
+                str(uuid7()),
+                newest,
+                org.id,
+                org.wg,
+                tasks[2 + index % 400],
+                f"task:{index}",
+                str(uuid7()),
+                index % 3,
+                outcomes[index % len(outcomes)],
+                founder.id,
+                start + timedelta(minutes=index),
+            )
             for index in range(counts["rule_runs"])
         ]
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
