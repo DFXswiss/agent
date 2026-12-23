@@ -146,6 +146,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   The hub takes no driver report for it (`404 not_found`) and sends its `driver` in `task_modes` as null: a state the
   hub keeps for such a mode (the coordinator's, ADR-1417) stays at the hub.
   For the coordinator the hub sends the mode's turn rules in `turns` instead: the turn-end guard answers no turn end, and the end of `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` or of a child the session stopped itself wakes no session.
+  While the task keeps a hand-back and the machine drives no open pull request of it, `turns` is null: the turn-end guard answers and every such end wakes the session, as without the mode (ADR-1417, "The hand-back").
 
 ## 8. The mode `auto_merge`
 
