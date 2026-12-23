@@ -12,7 +12,9 @@ responsible task: a reviewer is not the author.
 1. it waits for a named person: one of its labels is `waits-for:<login>` (`LABEL_PREFIX`; the reason is the author's
    comment on the pull request), set by a person or by the task's session - the record is on the pull request, where
    every reader sees it;
-2. the task is in the working mode `coordinator` (its hub drives the pull request, ADR-1417);
+2. the task is in the working mode `coordinator` (its hub drives the pull request, ADR-1417) - unless the hub handed
+   this pull request back to the task (ADR-1417 addendum "The hand-back", `agent_hub.coordinator.store.handed_back`):
+   from then on the task counts as a normal one for it;
 3. an agent of the task works: a session of any depth in a running state (`completion.RUNNING`), or an operation the
    task's session waits for (`accepted`, `executing`);
 4. the newest main session is `stopping`, or ended its turn or ended less than `GUARD_AFTER` ago (a turn may end for
@@ -82,7 +84,7 @@ model in `review2_model`, which is the mark of that once, and its notice names t
 (`agent_hub.notices.pull.text`); the repeats of rule "Again" name it as well while the head stays so. It reads only
 stored rows, so the pass that follows a release that changes the decision, and every pass after it, finds the pull
 requests already in that state; a record whose model is unread (`model_read` false) is no ground, and a task in the
-working mode `coordinator` stays its hub's (rule 2).
+working mode `coordinator` stays its hub's (rule 2), unless it handed this pull request back.
 
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
@@ -106,6 +108,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.contexts import watch
+from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import tasks
 from agent_hub.scheduler import load
@@ -171,8 +174,13 @@ _NEWEST = (
 _BUSY = (
     "SELECT EXISTS (SELECT 1 FROM hub.session WHERE task_id = %(task)s AND state = ANY(%(running)s))"
     " OR EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %(task)s AND state = ANY(%(pending)s))"
-    " OR EXISTS (SELECT 1 FROM hub.task_mode WHERE task_id = %(task)s AND mode = %(mode)s AND state = 'on')"
+    " OR (EXISTS (SELECT 1 FROM hub.task_mode WHERE task_id = %(task)s AND mode = %(mode)s AND state = 'on')"
+    " AND NOT "
+    + coordinator.handed_back(task="%(task)s", repo="%(repo)s", repo_id="%(repo_id)s", number="%(number)s")
+    + ")"
 )
+"""Rules 2 and 3 (module docstring): a task in the working mode `coordinator` is left to its hub unless it handed
+this pull request back (`agent_hub.coordinator.store.handed_back`, ADR-1417 addendum "The hand-back")."""
 _SUPERVISED = (
     "SELECT EXISTS (SELECT 1 FROM hub.task_supervision s WHERE s.task_id IN (SELECT ct.task_id FROM hub.core_pull_task"
     " ct WHERE ct.repo_id = %s AND ct.number = %s AND ct.role = ANY(%s)) AND s.event IN ('woken', 'escalated')"
@@ -442,11 +450,16 @@ def _unlocked(connection: Connection, pull: Pull | None, now: datetime) -> Step 
     return pull.task_id
 
 
-def _held(connection: Connection, task: TaskRow, now: datetime) -> tuple[Step | None, tuple[Any, ...] | None]:
-    """Why the task is left alone (rules 2 to 4, for an open and a closed task alike), else None; and its newest main
-    session `(id, state, device, time of its newest transition)` (None without one)."""
+def _held(
+    connection: Connection, task: TaskRow, now: datetime, pull: Pull
+) -> tuple[Step | None, tuple[Any, ...] | None]:
+    """Why the task is left alone (rules 2 to 4, for an open and a closed task alike; rule 2 not for a pull request the
+    task handed back), else None; and its newest main session `(id, state, device, time of its newest transition)`
+    (None without one)."""
+    named = {"repo": pull.repo, "repo_id": pull.repo_id, "number": pull.number}
     busy = connection.execute(
-        _BUSY, {"task": task.id, "running": list(RUNNING), "pending": list(PENDING_OPERATIONS), "mode": COORDINATOR}
+        _BUSY,
+        {"task": task.id, "running": list(RUNNING), "pending": list(PENDING_OPERATIONS), "mode": COORDINATOR, **named},
     ).fetchone()
     if busy is not None and busy[0]:
         return Step("left", why="working"), None
@@ -543,7 +556,7 @@ def step(
     held = _rule_5(connection, pull) if supervision else None
     if held is not None:
         return held
-    held, newest = _held(connection, task, now)
+    held, newest = _held(connection, task, now, pull)
     if held is not None:
         return held
     return _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)

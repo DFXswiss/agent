@@ -1,0 +1,54 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["scope_seq", "bigint"],
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["author_id", "uuid"],
+    ["kind", "text"],
+    ["ts", "timestamp with time zone"],
+    ["size", "integer"],
+    ["received_at", "timestamp with time zone"],
+    ["reason", "text"],
+    ["removed_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["scope_id", "scope_seq"],
+  "writer": ["SELECT"],
+  "append_only": true,
+  "owner_written": true,
+  "append_only_sample": {
+    "scope_id": {"uuid": "new"},
+    "scope_seq": 1,
+    "id": {"uuid": "new"},
+    "org_id": {"uuid": "new"},
+    "wg_id": null,
+    "task_id": null,
+    "session_id": null,
+    "author_id": {"uuid": "new"},
+    "kind": "session.tool",
+    "ts": {"time": "now"},
+    "size": 9000,
+    "received_at": {"time": "now"},
+    "reason": "cleanup-2026-12",
+    "removed_at": {"time": "now"}
+  },
+  "notes": {
+    "columns": [
+      "the placeholders of the event contents the cleanup removed (owner's decision of 2026-12-15, migration",
+      "20261215135002_event_contents_cleanup, ADR-111 addendum 2026-12-15 on event contents)"
+    ],
+    "append_only": [
+      "the placeholders of removed event contents (owner's decision of 2026-12-15, migration",
+      "20261215135002_event_contents_cleanup)"
+    ],
+    "primary_key": [
+      "one placeholder per removed event (20261215135002)"
+    ],
+    "append_only_sample": [
+      "the placeholder of a removed event content (migration 20261215135002_event_contents_cleanup)"
+    ]
+  }
+}

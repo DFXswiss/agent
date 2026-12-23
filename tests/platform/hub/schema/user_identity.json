@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["kem_pub", "bytea"],
+    ["sig_pub", "bytea"],
+    ["recovery_id", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["id_sig", "bytea"],
+    ["id_invite_seq", "integer"]
+  ],
+  "unique": [
+    "recovery_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

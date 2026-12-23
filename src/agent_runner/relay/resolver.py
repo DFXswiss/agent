@@ -4,10 +4,17 @@
 - `own` (`subscription`, `api_key`): the owner's record of the injection's kind through the executor's credential
   cache (`credentials.cache.opened`, the platform key of ADR-470 section 3); a body of a further subscription is no
   own access (`missing`). The same for the second agent program's family `openai` (owner decision of 2026-12-14,
-  ADR-538 section 3 as amended): its records `openai_api_key` and `openai_subscription` are the owner's under `CK`
+  ADR-538 section 3 as amended): its own records `openai_api_key` and `openai_subscription` are the owner's under `CK`
   and open on this path exactly as the first program's, the subscription with the login's account
-  (`provision.owner_account`, which its injection sends as `chatgpt-account-id`; a login without it does not open).
-- `shared` (`subscription`): the further subscription `subscription_id`, fetched and verified
+  (`provision.owner_account`, which its injection sends as `chatgpt-account-id`; a login without it does not open);
+  its organization's subscription comes as `shared` (below).
+- `shared` (`subscription`) of the second program's family (ADR-1882 as amended on 2026-12-21, like the organization's
+  first-program subscriptions): the organization's `openai_subscription` record `subscription_id`, opened through the
+  executor's credential cache with the organization's credential key - only while this executor holds that key and
+  only when the cached record is exactly the ordered one -, else `unreadable`; never another record and never the
+  owner's own. Only the executor's cache of it follows the organization's change notice
+  (`credentials.identities.refresh`, `cache.ORG_KINDS`; KONZEPT E-95: no other device reads an organization's key).
+- `shared` (`subscription`) of the first program: the further subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
   organization by the one rule of the runner (`model.operator.sealed_use_allows`: `orgs` names it, or `pool` while
   the record's owner holds the role `operator` and the platform log grants the organization the operator's
@@ -40,6 +47,8 @@ from agent_runner.relay import book as books
 from agent_runner.relay import families, program_families
 
 DEFAULT_UPSTREAM_OPENROUTER = "https://openrouter.ai/api"
+ORG_KIND = "openai_subscription"
+"""The second program's subscription kind, which an organization holds one record of (ADR-1882 as amended)."""
 
 
 def _expired(value: object, now: datetime) -> bool:
@@ -93,9 +102,8 @@ class ExecutorResolver:
             return await self._central(listed, injection, source)
         if source == "own":
             return await self._own(listed.owner_id, injection.credential_kind)
-        if source == "shared" and injection.credential_kind == "claude_subscription":
-            record = access.get("subscription_id")
-            return await self._shared(str(record), listed.org_id) if isinstance(record, str) else orders.ORDER_INVALID
+        if source == "shared" and injection.credential_kind in ("claude_subscription", ORG_KIND):
+            return await self._ordered_shared(listed, injection.credential_kind)
         if source == "file" and injection.credential_kind == "claude_subscription":
             return orders.ABSENT
         return orders.ORDER_INVALID
@@ -125,6 +133,34 @@ class ExecutorResolver:
             return orders.UNREADABLE
         fields = {"owner_id": owner} if account is None else {"owner_id": owner, provision.ACCOUNT_FIELD: account}
         return families.Secret(secret, fields)
+
+    async def _ordered_shared(self, listed: books.Listed, kind: str) -> families.Secret | str:
+        """An order `shared` (module docstring): the organization's subscription of the second program for its kind,
+        else a further subscription of the first program; without the record's ID `order_invalid`."""
+        record = (listed.access or {}).get("subscription_id")
+        if not isinstance(record, str):
+            return orders.ORDER_INVALID
+        if kind == ORG_KIND:
+            return await self._organization(listed.org_id, record)
+        return await self._shared(record, listed.org_id)
+
+    async def _organization(self, org: str, record_id: str) -> families.Secret | str:
+        """The organization's subscription of the second program (module docstring, ADR-1882 as amended on
+        2026-12-21): its `openai_subscription` record, opened with the organization's credential key only when this
+        executor holds it and only when the cached record is exactly the ordered one; anything else is `unreadable` -
+        never another record, never the owner's own."""
+        try:
+            async with cache.opened_header(self.context, org, ORG_KIND) as (header, body):
+                if header.get("id") != record_id:
+                    return orders.UNREADABLE
+                # a login without its account carries no secret (`provision.owner_secret`): its injection needs both
+                secret = provision.owner_secret(ORG_KIND, body)
+                account = provision.owner_account(ORG_KIND, body)
+        except cache.CredentialUnavailable:
+            return orders.UNREADABLE
+        if secret is None:
+            return orders.UNREADABLE
+        return families.Secret(secret, {"owner_id": org, provision.ACCOUNT_FIELD: account})
 
     async def _record(self, record_id: str) -> subscriptions.Subscription | str:
         """The further subscription `record_id`, cached or fetched; the reason when there is none to open."""

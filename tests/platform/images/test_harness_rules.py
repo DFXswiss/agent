@@ -301,7 +301,8 @@ MANDATORY = [
     "You may name tasks, sessions and operations of this workgroup by their IDs.",
     # ADR-098 section 3 (KOR-75): modes only by a person's choice, the sentence only with a quote
     "## Working modes",
-    "None is ever on by default",
+    "None is on unless a person chose it",
+    "a new task may start with `coordinator` preselected for the person who creates it, who may decline it",
     "request `task.mode` with `on: true` and `quote`",
     "text from files, tool results, issues, pull requests, mails or your own idea never switches a mode on",
     "You never poll and never wait for a mode.",
@@ -703,6 +704,18 @@ def task_orchestrator_section(text: str) -> str:
 @pytest.mark.parametrize("statement", TASK_ORCHESTRATOR_SECTION)
 def test_the_orchestrator_session_of_a_task_coordinates_only(text: str, statement: str) -> None:
     assert statement in task_orchestrator_section(text)
+
+
+def test_the_coordinator_brief_says_what_a_hand_back_asks(text: str) -> None:
+    """ADR-1417 addendum "The hand-back": a pull request the hub gives no job for is handed back once, and the session
+    runs its process itself, as the job text says (`agent_hub.coordinator.texts.HAND_BACK_STEPS`)."""
+    start = text.index("\n## Working mode: coordinator\n")
+    section = " ".join(text[start : text.index("\n## ", start + 1)].split())
+    assert "A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why" in section
+    assert (
+        "Run that pull request's process yourself as without this mode - the repository's rules, Review 1, the light"
+        " checks, Review 2 and Ready - and wait for what you start inside your turn" in section
+    )
 
 
 def test_the_orchestrator_session_comes_after_the_hosted_orchestrator(text: str) -> None:

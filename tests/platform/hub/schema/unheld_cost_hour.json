@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["hour", "timestamp with time zone"],
+    ["device_id", "uuid"],
+    ["bearer_kind", "text"],
+    ["bearer_id", "text"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["vm_id", "text"],
+    ["vm_kind", "text"],
+    ["vm_class", "text"],
+    ["resource", "text"],
+    ["price_id", "bigint"],
+    ["quantity", "bigint"]
+  ],
+  "primary_key": ["hour", "device_id", "bearer_kind", "bearer_id", "vm_id", "resource", "price_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the consumption of VMs no session held per UTC hour (ADR-1085 D15, migration 20261214122510_unheld_cost_hour)"
+    ],
+    "primary_key": [
+      "ADR-1085 D15, migration 20261214122510_unheld_cost_hour"
+    ]
+  }
+}

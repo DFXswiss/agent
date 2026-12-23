@@ -289,7 +289,8 @@ def relay_serves(kind: str) -> bool:
 def has_usable(connection: Connection, owner: UUID, kind: str, root_key: bytes) -> bool:
     """The owner has a live record of `kind` sealed to at least one valid central executor now (module docstring,
     `Usable`): the question of the access order for the family `google` (ADR-1027). A row of `MOVED_KINDS` counts for
-    nothing: the second program's access is the owner's record under `CK` (`agent_hub.models.access`)."""
+    nothing: the second program's access is the organization's record under its credential key, else the owner's
+    record under `CK` (`agent_hub.models.access`, ADR-1882 as amended on 2026-12-21)."""
     if kind not in WRITE_KINDS:
         return False
     stored = _stored(connection, owner, kind)

@@ -16,6 +16,11 @@ of the device for such a task (`of`):
 
 The end of a child the session waits for (its reviewer) and of every other operation wakes the session as before. Every
 other mode gets null: the device does as before.
+
+Amended by the ADR-1417 addendum "The hand-back": while a task in the mode keeps a hand-back and the machine drives no
+open pull request of it (`store.normal_turns`), no job of the hub continues the task, so it gets null as well - the turn
+rules of a task without the mode; while the machine also drives one, its next job continues the task and the rules
+above stay.
 """
 
 from __future__ import annotations
@@ -34,8 +39,10 @@ TURNS: Mapping[str, Any] = MappingProxyType(
 )
 
 
-def of(mode: str) -> dict[str, Any] | None:
-    """The turn rules the device carries out for a task with `mode` on (module docstring); None: none."""
-    if mode != MODE:
+def of(mode: str, *, normal: bool = False) -> dict[str, Any] | None:
+    """The turn rules the device carries out for a task with `mode` on (module docstring); None: none. `normal`: the
+    task in the mode keeps a hand-back and the machine drives no open pull request of it (`store.normal_turns`), so it
+    gets the turn rules of a task without the mode."""
+    if mode != MODE or normal:
         return None
     return {**TURNS, "quiet_operations": list(TURNS["quiet_operations"])}

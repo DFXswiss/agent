@@ -283,6 +283,25 @@ def test_a_start_in_the_relay_form_checks_production_logs_outside_anthropic(
     assert len(seen) == (1 if checked else 0)
 
 
+def test_the_relay_form_of_the_organizations_subscription_keeps_the_label_subscription(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #1979: in the relay form an order `shared` of a further family (the organization's subscription,
+    ADR-1882 as amended) keeps the label `subscription` (`ordered.label_of`), never the first program's pool label
+    `operator`, which the first program's order `shared` keeps."""
+
+    async def outside(_env: Any, _found: Desired) -> None:
+        return None
+
+    monkeypatch.setattr(ordered, "outside", outside)
+    env = Env(access.Opened(KEY, 1))
+    choice = selection.Choice(access="subscription", model_id="m")
+    given = orders.Order(seq=1, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    assert asyncio.run(ordered._relay(env, desired(), given, choice, start=False)).label == "subscription"
+    first = desired(None, with_program=False)
+    assert asyncio.run(ordered._relay(env, first, given, choice, start=False)).label == orders.OPERATOR
+
+
 def test_a_renewal_makes_no_check_of_production_logs(provide: Any) -> None:
     env = Env(access.Opened(KEY, 3))
     provide(env, desired(), order("api_key"), start=False)
@@ -306,6 +325,46 @@ def test_only_an_own_record_exists_for_the_family(provide: Any, given: orders.Or
         provide(env, desired(), given)
     assert refused.value.reason == orders.ORDER_INVALID
     assert env.asked == []
+
+
+ORG_RECORD = "01930001-0000-7000-8000-0000000000r1"
+"""The organization's record of the family an order `shared` names (ADR-1882 as amended on 2026-12-21)."""
+
+
+def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #1979: a start on the organization's subscription stores the label `subscription` (`_program_own`),
+    and the renewal under the same order (`gateways.taken`) keeps it - never the label of the first program's pool
+    (`operator`); `outcome` names the same label. The first program's shared order keeps `operator`."""
+    from agent_runner.model import gateways, operator  # noqa: PLC0415
+
+    remembered: list[tuple[Any, ...]] = []
+
+    async def remember(_env: Any, *args: Any, program: str | None = None) -> None:
+        remembered.append(args)
+
+    async def stored(_env: Any, _session: Any) -> tuple[str, None]:
+        return ("none", None)
+
+    async def unbind(_context: Any, _session_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(access, "remember", remember)
+    monkeypatch.setattr(access, "stored_access", stored)
+    monkeypatch.setattr(operator, "unbind", unbind)
+    given = orders.Order(seq=4, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None, wall=lambda: 5000.0, catalog=None)
+    stamp = access.Stamp(access="subscription", owner_id=desired().org_id, version=2)
+    found = access.Resolved(
+        choice=selection.Choice(access="subscription", model_id="m"), credential={}, stamp=stamp, label="subscription"
+    )
+    asyncio.run(ordered._resolved(env, desired(), given, found))
+    session = SimpleNamespace(id=desired().session_id, model_access="subscription")
+    asyncio.run(gateways.taken(env, session, stamp, (desired(), given), None))  # type: ignore[arg-type]
+    assert [args[1] for args in remembered] == ["subscription", "subscription"]
+    assert ordered.label_of(desired(), given) == "subscription"
+    assert ordered.label_of(desired(None, with_program=False), given) == orders.OPERATOR
 
 
 def test_a_relay_only_program_has_no_direct_path(provide: Any) -> None:
@@ -409,6 +468,37 @@ def test_a_running_session_of_the_program_is_renewed_from_its_familys_record(cac
     cached["asked"].clear()
     assert asyncio.run(gateways.owner_target(env, session, desired())) is None  # type: ignore[arg-type]
     assert cached["asked"] == ["openai_subscription"]
+
+
+def test_the_direct_path_refuses_the_organizations_subscription(
+    cached: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-95 (ADR-1892 section 6 as amended, ADR-1882 as amended on 2026-12-21): the organization's subscription
+    of the second program is opened only by a central executor's relay. On the direct path a renewal under an order
+    `shared` of a second-program session is refused (`order_invalid`, reported once) - the gateway keeps no token of it,
+    and the owner's own record, which the order does not name, is never taken instead."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    reported: list[tuple[int, str]] = []
+
+    async def report(_env: Any, _session_id: str, given: orders.Order, reason: str) -> None:
+        reported.append((given.seq, reason))
+
+    async def family(_env: Any, _session: Any) -> str:
+        return provision.OPENAI
+
+    monkeypatch.setattr(ordered, "report", report)
+    monkeypatch.setattr(gateways, "family_of_session", family)
+    cached["rows"]["openai_subscription"] = (9, {})  # the owner's own record is cached here
+    env = SimpleNamespace(
+        db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None), desired=None, device_kind="org"
+    )
+    session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER, depth=1, vm_id=None)
+    given = orders.Order(seq=3, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
+    found = asyncio.run(gateways.target(env, session, (desired(), given)))  # type: ignore[arg-type]
+    assert found == gateways.REFUSED
+    assert reported == [(3, orders.ORDER_INVALID)]
+    assert cached["asked"] == []  # no record opened on this device
 
 
 def test_the_stored_program_wins_over_an_entry_the_hub_no_longer_lists(

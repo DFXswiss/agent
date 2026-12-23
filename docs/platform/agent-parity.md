@@ -1172,6 +1172,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/home, screens/tasks (task form field "Arbeitsweisen", empty by default: the modes chosen with the task, ADR-098 §§2-3)
   - Command: `task create --mode --auto-merge`
   - State: done
+- Action: task-modes-coordinator-default
+  - Screen: screens/home, screens/tasks (while the hub has `coordinator_default` on, the field "Arbeitsweisen" starts with `coordinator` ticked, which the person may untick, and the tool's task create names it unless told not to; ADR-1417 addendum "The chosen default")
+  - Command: `task create --no-coordinator`
+  - State: done
 - Action: task-mode-on
   - Screen: screens/task (switch a working mode on for the task; a mode that needs another offers to choose both, ADR-098 §§2-3)
   - Command: `task mode on --task --mode`
@@ -1280,7 +1284,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: work-navigation
   - Screen: screens/topics, shell/header/work, shell/Nav (the navigation of work management, WM-18: the topics of an organization (`/o/:org/topics`, `/o/:org/topics/all`, the sealed `topic.profile` and `topic.key` of `GET /v1/scopes/{scope}/events`) and the shell of a topic with its views (`/o/:org/topics/:topic`);
-    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (`GET /v1/orgs/{org}/tasks/counts` with `query` and `group=workgroup`, then the task list of the one workgroup it names), a title (the task overview's title search);
+    the header search - a key (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, `GET /v1/tasks/{task}`), a number (`GET /v1/orgs/{org}/tasks/counts` with `query` and `group=workgroup`, then the task list of the one workgroup it names), a title (the task overview's title search),
+    a query (WM-11b: resolved with the sealed names of `GET /v1/scopes/{scope}/events` that the query field reads, then led to the task overview's query field, `#query=`);
     "Create" - the capture form preset from the page (`POST /v1/tasks`) with type and parent (`GET /v1/orgs/{org}/issue-types`, `GET /v1/orgs/{org}/topics/{topic}/types`, the task list with `query`, `PUT /v1/tasks/{task}/fields`); behind the feature `work_management`; ADR-906 §§2, 10, 06-web.md §12.1a)
   - Command: `topic list --org`, `task key --key --org`, `task search --org --query`, `task overview --search`, `task capture --wg --topic` followed by `task hierarchy --task --type --parent`
   - State: done
@@ -1291,6 +1296,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: sprints
   - Screen: – (agent only until the backlog and sprint pages of work package WM-21: the sprints of a Scrum board with their sealed name and goal, created, started, completed into the next sprint or the backlog, archived and restored; sprint health; the backlog the hub computes; a task planned into a sprint with its story points; behind the feature `work_management`; ADR-906 §4, work package WM-07)
   - Command: `sprint list --org --board --state --archived`, `sprint show --org --sprint`, `sprint save --org --sprint --board --name --goal --start --end`, `sprint start --org --sprint --start --end`, `sprint complete --org --sprint --to`, `sprint archive|unarchive --org --sprint`, `board backlog --org --board --sprint --rest`, `task plan --task --sprint --backlog --points`
+  - State: done
+- Action: automation-rules
+  - Screen: – (agent only until the automation pages of work package WM-15: the rules of an organization and of a topic with their sealed name and description, the catalog with the three ready rules, saved, disabled and archived by an admin; the runs of a rule on the tasks the reader reads; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Command: `automation catalog --org`, `automation list --org --topic --archived`, `automation show --org --rule`, `automation save --org --rule --template --topic --trigger --field --where --actor --action --disabled --name --description`, `automation archive --org --rule`, `automation runs --org --rule`
+  - State: done
+- Action: automation-task
+  - Screen: – (agent only until WM-15 shows them on the task page: the runs of the rules on a task, the offers to start an agent on it and their answer; behind the feature `work_management`; ADR-906 §8, work package WM-14)
+  - Command: `task rule-runs --task`, `task offers --task`, `task offer-answer --task --offer --answer`
   - State: done
 - Action: task-rank
   - Screen: screens/task (a child of a task moved up or down among its children by anchor, WM-08: `POST /v1/tasks/rank`, 06-web.md §5.2e; the board and backlog pages of work packages WM-20 and WM-21 move tasks the same way; behind the feature `work_management`; ADR-906 §3)
@@ -1335,8 +1348,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
   - State: done
 - Action: task-subtasks-follow
-  - Screen: screens/task (the calm line under the heading of a task's children while its sub-tasks follow a move to another topic: how many are still to go, or how many stayed behind and why; inventory V39)
-  - Command: `task subtasks-follow --task --wait`
+  - Screen: screens/task (the calm line under the heading of a task's children while its sub-tasks follow a move to another topic: how many are still to go, or how many stayed behind and why; inventory V39; on a failed follow "Try again" for a person who may move the task)
+  - Command: `task subtasks-follow --task --wait`, `task subtasks-follow-retry --task --wait`
   - State: done
 - Action: task-mentions
   - Screen: screens/task (the tab "Chat": "Mention a person" in the prompt; the page names them to the hub after it stored the prompt and says who was mentioned and skipped; `@<name>` in a prompt and in Markdown; behind the switch of work management; ADR-906 §9, WM-16a, WM-17; open gap: the web names a prompt's mentions only, not a whiteboard entry's, which `--event` can)
@@ -1363,7 +1376,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map`
   - State: done
 - Action: task-query
-  - Screen: screens/tasks (`/o/:org/tasks`, the query field under the filter card since WM-11a: the hub part as the filter `query` of the task list and the counters with `tz`, the rest over the loaded rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6; the header search follows with WM-11b)
+  - Screen: screens/tasks (`/o/:org/tasks`, the query field under the filter card since WM-11a: the hub part as the filter `query` of the task list and the counters with `tz`, the rest over the loaded rows; saved filters, sealed `filter.profile`; behind the feature `work_management`; ADR-906 §6; the header search takes a query and leads it here since WM-11b)
   - Command: `task search --org --wg --query --filter --tz --state --group-by`, `task filter save --org --name --query --filter --shared`, `task filter list --org`, `task filter rename --org --filter --name`, `task filter share --org --filter --private`, `task filter delete --org --filter`
   - State: done
 - Action: milestones-overview
@@ -1683,6 +1696,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-watchers
 - Route: `GET /v1/tasks/{task}/follow`
   - Actions: task-subtasks-follow
+- Route: `POST /v1/tasks/{task}/follow/retry`
+  - Actions: task-subtasks-follow
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
 - Route: `GET /v1/tasks/{task}/worklogs`
@@ -1713,6 +1728,24 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: sprints
 - Route: `GET /v1/orgs/{org}/topics/{topic}/timeline`
   - Actions: topic-timeline
+- Route: `GET /v1/orgs/{org}/rule-catalog`
+  - Actions: automation-rules
+- Route: `GET /v1/orgs/{org}/rules`
+  - Actions: automation-rules
+- Route: `GET /v1/orgs/{org}/rules/{rule}`
+  - Actions: automation-rules
+- Route: `PUT /v1/orgs/{org}/rules/{rule}`
+  - Actions: automation-rules
+- Route: `POST /v1/orgs/{org}/rules/{rule}/archive`
+  - Actions: automation-rules
+- Route: `GET /v1/orgs/{org}/rules/{rule}/runs`
+  - Actions: automation-rules
+- Route: `GET /v1/tasks/{task}/rule-runs`
+  - Actions: automation-task
+- Route: `GET /v1/tasks/{task}/offers`
+  - Actions: automation-task
+- Route: `POST /v1/tasks/{task}/offers/{offer}/answer`
+  - Actions: automation-task
 - Route: `PUT /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `DELETE /v1/tasks/{task}/pin`

@@ -9,8 +9,8 @@ the hub names no order for keeps its place after the named ones, by ID.
 
 The inputs are what the hub stores already, read for the whole device in one statement (`STATEMENT`): the running VMs
 of the device (`hub.vm`), their occupying sessions (`hub.session` through the index `session_vm_occupying`) and the
-newest sample of each VM and of each of its sessions (`hub.metric_latest`, `hub.metric_sample` by their primary
-keys). No guest is asked anything for it.
+newest sample of each VM and of each of its sessions with its figures (`hub.metric_latest` by its primary key). No
+guest is asked anything for it.
 
 Only a package with a target takes part (`OPEN_TARGETS`): 12 open sessions for 4 cores and 8 GiB, from 21 days of
 8474 session assignments on 146 such VMs (2026-11-29 to 2026-12-19, ADR-1872). The target is no limit: no session is
@@ -91,23 +91,24 @@ STATEMENT = (
     "SELECT v.id, v.wg_id::text, v.cpus, v.memory_mib,"
     " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.vm_id IS NOT NULL"
     f" AND s.state IN ({_OCCUPYING_SQL})),"
-    " m.ts, m.guest_mem_available_bytes, m.mem_reserve_bytes, m.load1, m.mem_psi_some_avg60, m.mem_psi_full_avg60,"
+    " l.ts, l.guest_mem_available_bytes, l.mem_reserve_bytes, l.load1, l.mem_psi_some_avg60, l.mem_psi_full_avg60,"
     " t.largest, t.heavy"
     " FROM hub.vm v"
     " LEFT JOIN hub.metric_latest l ON l.entity_kind = 'vm' AND l.entity_id = v.id AND l.ts > %(fresh)s"
-    " LEFT JOIN hub.metric_sample m ON m.entity_kind = 'vm' AND m.entity_id = v.id AND m.ts = l.ts"
     " LEFT JOIN LATERAL (SELECT max(k.used) AS largest, sum(k.heavy) AS heavy FROM ("
-    "  SELECT sum(ms.mem_used_bytes) AS used, count(*) FILTER (WHERE ms.mem_used_bytes >= %(heavy)s) AS heavy"
+    "  SELECT sum(sl.mem_used_bytes) AS used, count(*) FILTER (WHERE sl.mem_used_bytes >= %(heavy)s) AS heavy"
     "  FROM hub.session s"
     "  JOIN hub.metric_latest sl ON sl.entity_kind = 'session' AND sl.entity_id = s.id::text AND sl.ts > %(fresh)s"
-    "  JOIN hub.metric_sample ms ON ms.entity_kind = 'session' AND ms.entity_id = sl.entity_id AND ms.ts = sl.ts"
     f"  WHERE s.vm_id = v.id AND s.vm_id IS NOT NULL AND s.state IN ({_OCCUPYING_SQL}) GROUP BY s.task_id) k) t ON true"
     f" WHERE v.device_id = %(device)s AND v.state = 'running' AND v.wg_id IS NOT NULL AND ({_PACKAGES})"
     " ORDER BY v.id"
 )
 """The running VMs of a package with a target on the device with their facts (module docstring), in one statement:
-the VMs by `vm_device`, the counts by `session_vm_occupying`, the newest samples by the primary keys of
-`metric_latest` and `metric_sample`. A task's sessions are summed to its use (main session and subagents together)."""
+the VMs by `vm_device`, the counts by `session_vm_occupying`, the newest sample of each VM and session with its figures
+by the primary key of `metric_latest` (`agent_hub.outbox.handlers_metrics.LATEST_VALUES`), never a raw sample of
+`metric_sample`: the raw rows lie each on a page of its own, and reading them cost the first device state after a cold
+cache one page per session (V1, migration `20261223013000_metric_latest_values`). A task's sessions are summed to its
+use (main session and subagents together)."""
 
 
 @dataclass(frozen=True)

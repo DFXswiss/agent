@@ -40,7 +40,8 @@ ADR-798: before every request (also a tarball's download) the budget scheduler a
 (`quota.Budget.hold`: writes always, background work and reads above their floors - the hub's shared view across the
 daemons of the identity, else 40 % and 15 % of the budget (ADR-1051) - and reads, below 50 % while the budget is
 behind its window, within their session's fair part), else it fails `rate_limited` until the reset (the fair share
-until the budget is on pace, a floor of the hub until its view runs out, `quota.Budget.recheck`), noted for the step
+until the budget is on pace, a floor of the hub until its view runs out, the daemon's own floor at most
+`quota.OWN_FLOOR_RECHECK_S`, `quota.Budget.recheck`), noted for the step
 and counted as a hold of its lane. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository
 or of a commit's checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends
 that), and a `GET` that is already on its way for the same token and URL is joined instead of sent again
@@ -55,9 +56,9 @@ caller reads with REST at once, nobody waits).
 ADR-1298: a write that would take a pull request out of draft or open one (the GraphQL mutation
 `markPullRequestReadyForReview`, any GraphQL write whose query text names `createPullRequest`, a REST create without
 `draft: true`, a REST update with `draft` other than `true`; `ready_shapes`) is refused before it is sent
-(`ReadyRefused`), unless the Ready rule passed for exactly that pull request and its permit is active
-(`ready_rule.permit`), or, for the REST create of a release pull request of the CI controller only, its sealed release
-permit (`ready_shapes.release_create`). A GraphQL create is never permitted: the platform opens pull requests over REST.
+(`ReadyRefused`) - since WP-29b no runner path takes a pull request out of draft (the hub writes Ready, ADR-1939) -,
+except, for the REST create of a release pull request of the CI controller only, under its sealed release permit
+(`ready_shapes.release_create`). A GraphQL create is never permitted: the platform opens pull requests over REST.
 
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
@@ -538,6 +539,9 @@ class GitHubClient:
         self.account: int | None = None
         """The GitHub account ID of the token (the credential body's `user_id`, confirmed by the identity check of
         ADR-078 section 4), set by `ops.client_of`; None when the body names none."""
+        self.login: str | None = None
+        """The login of that account (the credential body's `login`), set by `ops.client_of`; None when the body names
+        none. `ready_target` names both to the hub as the account the operation acts as (WP-29b, ADR-1939)."""
         self.oauth_client_id: str | None = None
         self.app_slug: str | None = None
         """The OAuth App's client ID and the GitHub App's URL name of the settings (`GitHubSettings.client`), for the
@@ -668,12 +672,18 @@ class GitHubClient:
     def _endpoint(self, method: str, target: str) -> str:
         return quota.endpoint_of(method, self._relative(target))
 
+    def count(self, resource: str, endpoint: str, outcome: str) -> None:
+        """One request in the daemon's meter (the monitoring textfile) and in the budget of `resource` (`resource_of`)
+        of this client's identity for the report to the hub (`quota.Budget.tally`, ADR-1914)."""
+        self.meter.count(endpoint, outcome)
+        self.gate.budget(resource).tally(endpoint, outcome)
+
     def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
         `rate_limited` for the scheduler's wait (until the reset, or below a floor of the hub until its view runs out,
-        `quota.Budget.recheck`), noted for the running step (the pipeline holds or waits it; the conflict
-        watch skips) and counted as a hold of its lane (`quota.Budget.waited`; not for a query with a REST fallback,
-        `_held`).
+        or below the daemon's own floor at most `quota.OWN_FLOOR_RECHECK_S`, `quota.Budget.recheck`), noted for the
+        running step (the pipeline holds or waits it; the conflict watch skips) and counted as a hold of its lane
+        (`quota.Budget.waited`; not for a query with a REST fallback, `_held`).
         The lane of the admitted request."""
         kind, session = quota.CALLER.get()
         lane = quota.lane_of(method, kind)
@@ -738,7 +748,7 @@ class GitHubClient:
         window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
         kept = quota.keeps(relative, cached.raw, app=self.company_app is not None)
         if self.cache.fresh(cached, window, self.wall()) and kept:
-            self.meter.count(endpoint, "fresh")
+            self.count(resource_of(self.api_url + relative), endpoint, "fresh")
             return _from_cache(cached)
         if live and window > 0 and self.cache.fallback(cached, window, self.wall()):
             self.meter.fallback(endpoint)  # no event ended this answer - only its window did (the slow poll)
@@ -775,7 +785,7 @@ class GitHubClient:
         key, fixed = self._cache_key(method, target, params)
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
-            self.meter.count(endpoint, "cached")
+            self.count(resource, endpoint, "cached")
             return _from_cache(cached)
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
@@ -811,7 +821,7 @@ class GitHubClient:
         if joined is not None:
             shared = await asyncio.shield(joined)
             if shared is not None:
-                self.meter.count(endpoint, "coalesced")
+                self.count(resource, endpoint, "coalesced")
                 return _from_cache(shared)
         future = self.flights.lead(flight)
         answer: quota.Cached | None = None
@@ -849,14 +859,14 @@ class GitHubClient:
             status, answer_headers, raw = await self._send(request, MAX_BODY_BYTES)
             exhausted = self._note_limit(answer_headers, resource)
             if status == 304 and cached is not None:
-                self.meter.count(endpoint, "not_modified")
+                self.count(resource, endpoint, "not_modified")
                 confirmed = replace(
                     cached, at=self.wall(), generation=ask.generation, scope=ask.scope, touched=ask.touched
                 )
                 assert key is not None  # a kept answer has a key
                 self.cache.put(key, confirmed)
                 return _from_cache(cached), confirmed
-            self.meter.count(endpoint, "counted")
+            self.count(resource, endpoint, "counted")
             self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
             if 200 <= status < 300:
                 data = _parse(raw)
@@ -988,6 +998,39 @@ class GitHubClient:
             raise self._refusal(status, answer_headers, None, None)
         return GitHubResponse(status, _parse(raw), answer_headers)
 
+    async def location(self, path: str, *, allowed: Callable[[str, str], bool] = codeload_allowed) -> str:
+        """The target of an API redirect (`GET path`, never followed): GitHub answers a tarball with a short-lived link
+        of its codeload host that carries its own grant for that one archive (ML-20: the device a CI check is placed
+        on downloads the head itself, and no token of this client leaves it). A target `allowed` refuses, or an answer
+        that is no redirect, is `invalid_response`; it is counted like `download`."""
+        lane = self._admit("core", "GET")
+        await self._gate_wait("core", lane)
+        request = self._client.build_request("GET", self.api_url + path, headers=self._headers(read=True))
+        try:
+            response = await self._client.send(request, stream=True)
+            try:
+                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
+                exhausted = self._note_limit(response.headers)
+                self._owned(quota.owner_of(self._relative(str(request.url)), b""))
+                if response.status_code in REDIRECTS:
+                    location = response.headers.get("location", "")
+                    if not allowed(self.web_url, location):
+                        raise GitHubError("invalid_response", status=response.status_code)
+                    return str(location)
+                raw = await response.aread()
+                if 200 <= response.status_code < 300:
+                    raise GitHubError("invalid_response", status=response.status_code)
+                refused = self._refusal(response.status_code, response.headers, _safe(raw[:MAX_BODY_BYTES]), exhausted)
+                if refused.kind == "rate_limited":
+                    self.gate.budget("core").waited(lane, refused.retry_after or 0.0)
+                raise refused
+            finally:
+                await response.aclose()
+        except httpx.HTTPError as error:
+            quota.unavailable()
+            raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
+
     async def download(
         self,
         path: str,
@@ -1006,7 +1049,7 @@ class GitHubClient:
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.count("core", self._endpoint("GET", self.api_url + path), "counted")
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
                 exhausted = self._note_limit(response.headers)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))  # by the owner's hook (ADR-2032 S0)

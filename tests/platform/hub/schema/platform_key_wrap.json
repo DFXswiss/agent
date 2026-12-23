@@ -1,0 +1,12 @@
+{
+  "columns": [
+    ["epoch", "integer"],
+    ["device_id", "uuid"],
+    ["wrap", "bytea"],
+    ["wrapped_by", "uuid"],
+    ["sig", "bytea"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["epoch", "device_id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-room-post.request.json",
+  "title": "POST /v1/device/ci-placements/room request",
+  "description": "ML-20 (agent_hub.ciplace): the controller's device asks whether a device of the session's workgroup has room for a CI check of cpus cores now; only for a session of a workgroup the device is assigned to whose pull request a session registered (else 403 forbidden).",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "cpus": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
+    }
+  },
+  "required": [
+    "session_id",
+    "cpus"
+  ],
+  "additionalProperties": false
+}

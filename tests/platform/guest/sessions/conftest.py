@@ -71,6 +71,9 @@ class FakeSystem:
     oom: set[str] = field(default_factory=set)
     oom_checked: list[tuple[str, float | None]] = field(default_factory=list)
     vm_short: set[str] = field(default_factory=set)
+    ends: dict[str, dict[str, str | bool]] = field(default_factory=dict)
+    """systemd's account of a unit's end (``unit_end``) by unit name."""
+    end_checked: list[tuple[str, float | None]] = field(default_factory=list)
 
     def used_ids(self) -> set[int]:
         return set(self.used) | set(self.users.values())
@@ -106,6 +109,10 @@ class FakeSystem:
 
     def vm_out_of_memory(self, name: str, since: float | None = None) -> bool:
         return name in self.vm_short
+
+    def unit_end(self, name: str, since: float | None = None) -> dict[str, str | bool]:
+        self.end_checked.append((name, since))
+        return dict(self.ends.get(name, {}))
 
 
 @dataclass

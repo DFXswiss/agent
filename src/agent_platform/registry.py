@@ -12,6 +12,7 @@ from typing import Any
 from agent_platform import (
     aivalue,
     alone,
+    automation,
     automerge,
     billing,
     boards,
@@ -29,6 +30,7 @@ from agent_platform import (
     deviceretire,
     devices,
     follow,
+    githubcapacity,
     githubhooks,
     handling,
     hostbridge,
@@ -102,6 +104,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     creds.register,
     identities.register,
     githubhooks.register,
+    githubcapacity.register,  # after `githubhooks`: `github capacity` joins the group `github`
     keywraps.register,
     workvm.register,
     mac.register,
@@ -167,4 +170,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     worklogs.register,
     sprints.register,
     dates.register,
+    automation.register,
 )

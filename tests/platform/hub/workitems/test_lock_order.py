@@ -344,3 +344,45 @@ def test_a_new_task_counts_the_occupancy_after_the_rows_of_its_events(
     order = _recorded(monkeypatch)
     desk.started()
     assert order.index("events") < order.index("placement")
+
+
+def test_a_rule_s_run_and_an_offer_s_answer_take_the_locks_in_the_one_order(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The two paths of the automation rules `LOCK_ORDER` names (ADR-906 section 8): a run of the job takes the row of
+    `hub.automation_cursor` first, then the task's row and the audit lock last - through the fields route's write for
+    a field, through its own row lock for an offer; the answer to an offer takes the task's row, then the audit lock,
+    and never the cursor."""
+    from agent_hub.automation import engine  # noqa: PLC0415
+    from agent_hub.automation import store as automation  # noqa: PLC0415
+    from tests.platform.hub.automation.support import rule, run, spec  # noqa: PLC0415
+
+    rule(desk, spec("task_created", {"kind": "field", "field": "urgency", "value": "high"}, {"kind": "offer"}))
+    task = capture(desk)
+    order = _recorded(monkeypatch)
+
+    def spy(name: str, module: Any, attribute: str) -> None:
+        original = getattr(module, attribute)
+
+        def recorded(*args: Any, **kwargs: Any) -> Any:
+            order.append(name)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(module, attribute, recorded)
+
+    spy("cursor", engine, "_cursor")
+    spy("row", engine, "lock_task")
+    spy("audit", engine, "audit")
+    spy("row", automation, "lock_task")
+    spy("audit", automation, "audit")
+    order.clear()
+    run(desk)
+    assert order.index("cursor") < order.index("row") < order.index("audit")
+    assert "tree" not in order
+    assert "keys" not in order
+    ((offer,),) = desk.rows("SELECT id::text FROM hub.automation_offer WHERE task_id = %s", task)
+    order.clear()
+    answer = desk.scene.writer.browser.post(f"/v1/tasks/{task}/offers/{offer}/answer", json={"answer": "dismissed"})
+    assert answer.status_code == 200, answer.text
+    assert order.index("row") < order.index("audit")
+    assert "cursor" not in order
