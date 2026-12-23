@@ -45,8 +45,8 @@ def test_every_case_of_the_behaviour_test_passes() -> None:
 def test_the_release_source_check_runs_the_script_after_the_check_of_the_facts() -> None:
     """The head is checked out only after the check of the pull request's facts passed, so only develop or staging of
     this repository opened by the automation is checked out, at the commit that check judged (the event's head, or the
-    dispatched commit); the ancestry step takes the base the first step checked and reads it fresh, and only the status of
-    a dispatched run follows it."""
+    dispatched commit); the ancestry step takes the base the first step checked and reads it fresh,
+    and only the status of a dispatched run follows it."""
     names = [step.get("name") or step.get("uses", "") for step in steps("platform-release-source.yml")]
     assert names[0] == "The head is the branch before the base on the release path"
     assert names[1].startswith("actions/checkout@")
