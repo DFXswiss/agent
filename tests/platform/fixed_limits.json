@@ -2457,7 +2457,6 @@
    "IGNORE_MAX": "open"
   },
   "src/agent_hub/pulls/store.py": {
-   "KEPT_LIMIT": "answer",
    "MAX_VALUE_BYTES": "size"
   },
   "src/agent_hub/pulls/routes.py": {

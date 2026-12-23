@@ -84,17 +84,26 @@ _OPEN = (
 _ROW = (
     "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
+    " r.org_id, r.full_name, p.base, p.state, (r.unlisted_at IS NULL AND r.coordinated)"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE p.repo_id = %s AND p.number = %s"
+)
+"""Step 2: the pull request, its repository and the kept facts of its head, by the pull request's key; the first 15
+columns are those of `engine._ROW` after its origin. The statement while the switch `records_decide` is off."""
+_ROW_RECORDED = (
+    "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure, f.built_at,"
+    " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
     " r.org_id, r.full_name, p.base, p.state, (r.unlisted_at IS NULL AND r.coordinated), "
     + review_columns.COLUMNS
     + " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
-"""Step 2: the pull request, its repository and the kept facts of its head, by the pull request's key; the first 15
-columns are those of `engine._ROW` after its origin, and from position `REVIEWS` on the review columns of the pull
-request (`review_columns.COLUMNS`, switch `records_decide`)."""
+"""`_ROW` with the review columns of the pull request from position `REVIEWS` on (`review_columns.COLUMNS`), read only
+while the switch `records_decide` is on."""
 REVIEWS = 20
-"""The position of the review columns in `_ROW`."""
+"""The position of the review columns in `_ROW_RECORDED`."""
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -154,9 +163,9 @@ def decision_of(
     records: bool = False,
 ) -> Decision:
     """The decision on `row` (the columns of `engine._ROW` after its origin; with `records` also the review columns
-    from `REVIEWS` on, as `_ROW` reads them) for the pull request's current head, fail closed: a failed assessment is
-    `unknown` with `assessment_failed`, a contradictory `merge` is `unknown`, and the closed `hub_gates` (`gates`)
-    come first among the blockers and turn `merge` and `person` into `blocked`. With `records` (the switch
+    from `REVIEWS` on, as `_ROW_RECORDED` reads them) for the pull request's current head, fail closed: a failed
+    assessment is `unknown` with `assessment_failed`, a contradictory `merge` is `unknown`, and the closed `hub_gates`
+    (`gates`) come first among the blockers and turn `merge` and `person` into `blocked`. With `records` (the switch
     `records_decide`) Review 1 and Review 2 are those of the review columns, which only review records set then, never
     those the kept facts carry from the comments (`engine.inputs_of`)."""
     head_sha = str(row[2])
@@ -193,7 +202,7 @@ def decide_one(
     """Assess one pull request and store its decision (steps 2 and 3); its verdict, or `not_open` for a pull request
     that is gone, closed or whose repository is no longer listed or coordinated (step 4 ends its decision). `records`:
     the switch `records_decide` (`decision_of`); the pull request is one of a listed coordinated repository here."""
-    row = connection.execute(_ROW, (repo_id, number)).fetchone()
+    row = connection.execute(_ROW_RECORDED if records else _ROW, (repo_id, number)).fetchone()
     if row is None or row[18] != "open" or not row[19]:
         return "not_open"
     decision = decision_of(row, str(row[16]), str(row[17]), now, hub_gates, records=records)

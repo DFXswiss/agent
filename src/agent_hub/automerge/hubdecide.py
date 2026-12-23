@@ -138,7 +138,8 @@ def finished_of(built: hubfacts.Built, *, records: bool = False) -> bool:
     the head clean. With `records` (the switch `records_decide`) the reviews the build parsed from the comments decide
     nothing: no draft is enough here, because the selection of `decide_finished` (`_FINISHED_PULLS`) takes only a pull
     request whose review columns name both reviews of the head clean, in a listed coordinated repository. The decision
-    checks every condition again."""
+    checks every condition again, the reviews only while a review record of the head carries them
+    (`review_columns.COLUMNS` through `hubfacts.kept_many`)."""
     facts = built.facts
     if records:
         return facts.get("draft") is False

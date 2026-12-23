@@ -385,12 +385,14 @@ def test_with_records_the_pass_assesses_by_the_review_columns(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch, records: bool
 ) -> None:
     """Switch `records_decide` (docs/platform/pull-request-records.md, "The record decides"): the pass takes the shipped
-    assessor of the hub's facts with its reviews from the review columns (`FactsAssessor.records`); off, as before.
-    Another assessor (the engine's, a test's) stays as it is."""
+    assessor of the hub's facts with its reviews from the review columns (`FactsAssessor.records`); off, as before - the
+    shipped assessor follows the process switch, which is off here (`records_switch_unbound`), so it reads the
+    statement from before the switch. Another assessor (the engine's, a test's) stays as it is. What is asserted is the
+    assessor's effective choice (`FactsAssessor.recording`), not its field."""
     seen: list[bool] = []
 
     def assess(self: Any, connection: Any, pull: store.Pull) -> Assessment | None:
-        seen.append(self.records)
+        seen.append(self.recording())
         return None
 
     monkeypatch.setattr(FactsAssessor, "assess", assess)

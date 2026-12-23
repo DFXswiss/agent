@@ -304,7 +304,7 @@ def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_c
 
 
 def _columns(first: Any = None, first_on: Any = None, second: Any = None, second_on: Any = None) -> Any:
-    """A row of `facts._FACTS` with only the review columns (from `row[13]` on)."""
+    """A row of `facts._FACTS_RECORDED` with only the review columns (from `row[13]` on)."""
     return (None,) * 13 + (first, first_on, second, second_on)
 
 
@@ -342,9 +342,53 @@ RECORDED = (
     "UPDATE hub.core_pull SET review1_result = 'no_defect', review1_on_head = true, review2_result = 'no_defect',"
     " review2_on_head = true WHERE repo_id = %s"
 )
-"""The review columns of a clean Review 1 and Review 2 of the head, as review records set them."""
+"""The review columns of a clean Review 1 and Review 2 of the head, as review records set them (`record_reviews` adds
+the records themselves)."""
 UNCOMMENTED = {"review1": "missing", "review2": "missing"}
 """The kept facts of a head without a review comment: the build parsed no review."""
+
+
+def record_reviews(
+    owner: psycopg.Connection[Any], repo: UUID, *, head: str = HEAD, number: int = 7, results: tuple[str, ...] = ()
+) -> None:
+    """The review records of `head` with their rows of `hub.core_review` as `records.store.decide_review` writes them -
+    one per run, `results` in the order of the runs (default: both clean) - and the kept facts of the head current
+    again: a review row moves the pull request's `changed_at` (trigger `core_review_changed`), and the build that
+    follows it would read the same facts. Only with such a record does a run of the review columns count while the
+    switch `records_decide` is on (`review_columns.COLUMNS`)."""
+    found = owner.execute("SELECT org_id FROM hub.core_repo WHERE id = %s", (repo,)).fetchone()
+    assert found is not None
+    for run, result in enumerate(results or ("no_defect", "no_defect"), start=1):
+        record, blockers = uuid7(), 0 if result == "no_defect" else 1
+        owner.execute(
+            "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+            " run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, now(), %s,"
+            " 1, %s, %s, 0, 0)",
+            (record, found[0], uuid7(), repo, number, head, uuid7(), uuid7(), run, ["model-one"], blockers),
+        )
+        owner.execute(
+            "INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects,"
+            " model, model_read, author, at, read_at, blocks_merge) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " true, 'dev-one', now(), now(), %s)",
+            (
+                uuid7(),
+                found[0],
+                repo,
+                number,
+                record,
+                run,
+                head,
+                result,
+                blockers,
+                "model-one" if run == 2 else None,
+                blockers > 0 if run == 2 else None,
+            ),
+        )
+    owner.execute(
+        "UPDATE hub.core_pull_facts f SET source_read_at = GREATEST(f.source_read_at, p.changed_at)"
+        " FROM hub.core_pull p WHERE p.repo_id = f.repo_id AND p.number = f.number AND f.repo_id = %s AND f.number = %s",
+        (repo, number),
+    )
 
 
 def _facts_set(owner: psycopg.Connection[Any], pulls: list[UUID], values: dict[str, Any]) -> None:
@@ -355,12 +399,49 @@ def _facts_set(owner: psycopg.Connection[Any], pulls: list[UUID], values: dict[s
 
 
 def _record_only(owner: psycopg.Connection[Any]) -> tuple[store.Pull, store.Pull]:
-    """Two seeded pull requests: one reviewed only by comments, one only by records (its review columns)."""
+    """Two seeded pull requests: one reviewed only by comments, one only by records (its review columns and the records
+    of its head)."""
     comment_only = _seed(owner, built_ago=timedelta(seconds=1))
     record_only = _seed(owner, built_ago=timedelta(seconds=1))
     owner.execute(RECORDED, (record_only.repo_id,))
+    record_reviews(owner, record_only.repo_id)
     _facts_set(owner, [record_only.repo_id], UNCOMMENTED)
     return comment_only, record_only
+
+
+def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
+    """Review 2 of #2296, defect 4: with the switch off every assessor reads exactly its statement from before the
+    switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
+    columns, rest = facts._FACTS.split(" FROM ", 1)
+    assert "review" not in columns
+    scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
+    assert facts._FACTS_RECORDED == columns + ", " + review_columns.COLUMNS + scope + " FROM " + rest
+    off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
+    assert "review" not in off.split(" FROM ", 1)[0]
+    assert on.replace(" " + review_columns.NAMED + ",", "").replace(
+        ", k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head", ""
+    ) == off
+
+
+def test_with_records_a_run_the_columns_name_without_a_record_of_the_head_counts_for_nothing(
+    owner: psycopg.Connection[Any],
+) -> None:
+    """Review 2 of #2296, defect 1: the review columns alone authorize nothing while the switch is on. A row whose
+    columns the reader counted from comments before the switch reads as missing until a record of exactly the head
+    carries the run with the same result; a record of another head or of another result does not."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    owner.execute(RECORDED, (pull.repo_id,))
+
+    def reviews() -> tuple[str, str]:
+        found = facts.FactsAssessor(records=True).assess(owner, pull)
+        assert found is not None
+        return found.review1, found.review2
+
+    assert reviews() == ("missing", "missing")
+    record_reviews(owner, pull.repo_id, head="b" * 40)
+    assert reviews() == ("missing", "missing")
+    record_reviews(owner, pull.repo_id, results=("no_defect", "defects"))
+    assert reviews() == ("clean", "missing")
 
 
 def test_the_default_assessor_follows_the_switch_of_the_process(

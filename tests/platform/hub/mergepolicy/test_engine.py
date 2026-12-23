@@ -17,6 +17,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.automerge import review_columns
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
@@ -275,15 +276,29 @@ def test_with_records_the_executor_takes_the_reviews_of_the_review_columns(recor
     are those of the pull request's review columns, which only review records set, never those the kept facts carry
     from the comments; off, the comments decide as before and the columns are not read."""
 
+    asked: list[str] = []
+
     def assessed(facts: Any, columns: tuple[Any, ...]) -> policy.Assessment:
         found = (*row(stored(facts)), *columns)
-        hub = engine.HubAssessor(FakePool(found), lambda: NOW, criteria_on_hub=True, criteria=held, records=records)
-        return hub.assess(request())
+        pool = FakePool(found)
+        hub = engine.HubAssessor(pool, lambda: NOW, criteria_on_hub=True, criteria=held, records=records)
+        answer = hub.assess(request())
+        asked.extend(sql for sql, _params in pool.asked)
+        return answer
 
     commented = feature_facts(APP, change_class="none")  # the facts were built from clean review comments
     uncommented = feature_facts(APP, change_class="none", review1="missing", review2="missing")
     assert assessed(commented, NO_RECORD).passes is not records  # on: a comment without a record counts for nothing
     assert assessed(uncommented, RECORDED).passes is records  # on: the record decides without a comment
+    # off: exactly the statement from before the switch; on: the same with the review columns appended
+    assert set(asked) == {engine._ROW_RECORDED if records else engine._ROW}
+
+
+def test_the_switched_statement_appends_the_review_columns_to_the_one_from_before() -> None:
+    """Review 2 of #2296, defect 4: the executor's statement of the switch off is the one from before the switch."""
+    columns, rest = engine._ROW.split(" FROM ", 1)
+    assert "review" not in columns
+    assert engine._ROW_RECORDED == columns + ", " + review_columns.COLUMNS + " FROM " + rest
 
 
 def test_install_takes_the_switch_records_decide() -> None:

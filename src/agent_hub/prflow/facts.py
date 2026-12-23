@@ -54,6 +54,14 @@ from .store import Pull
 
 _FACTS = (
     "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+    " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE p.repo_id = %s AND p.number = %s"
+)
+"""The statement while the switch `records_decide` is off: the one from before the switch."""
+_FACTS_RECORDED = (
+    "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, "
     + review_columns.COLUMNS
     + ", (r.unlisted_at IS NULL AND r.coordinated)"
@@ -61,14 +69,17 @@ _FACTS = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
+"""`_FACTS` with the review columns (`review_columns.COLUMNS`) and the scope of the switch, read only while the switch
+`records_decide` is on."""
 _IN_SCOPE = 13 + review_columns.COUNT
-"""The column of `_FACTS` that says whether the repository is listed and coordinated (the scope of `records_decide`)."""
+"""The column of `_FACTS_RECORDED` that says whether the repository is listed and coordinated (the scope of
+`records_decide`)."""
 
 
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
     """`facts` with Review 1 and Review 2 taken from the review columns of the pull request's row (from `row[13]` on,
-    `_FACTS`, switch `records_decide`, `review_columns.reviews_of`): the record decides, not the comment the build
-    read, and nothing stands for a missing Review 2 (the Ready rule's waiver stays in `fork_approval_allowed`)."""
+    `_FACTS_RECORDED`, switch `records_decide`, `review_columns.reviews_of`): the record decides, not the comment the
+    build read, and nothing stands for a missing Review 2 (the Ready rule's waiver stays in `fork_approval_allowed`)."""
     return review_columns.reviews_of(facts, row[13 : 13 + review_columns.COUNT])
 
 
@@ -134,12 +145,19 @@ class FactsAssessor:
 
     records: bool | None = None
 
+    def recording(self) -> bool:
+        """Whether this assessor takes the reviews from the review columns: `records`, or the switch of this process
+        while it is None (class docstring)."""
+        return review_columns.records() if self.records is None else self.records
+
     def assess(self, connection: Any, pull: Pull) -> Assessment | None:
         """The assessment of the head, None without fresh facts of exactly it and of the base the view names (a pull
         request retargeted without a push keeps fresh facts of its old base: they decide nothing until rebuilt, as the
         guard's `fresh_pull` refuses a changed base). The time is the transaction's (`now()` of the same statement),
         the instant every statement of the decision runs at."""
-        row = connection.execute(_FACTS, (pull.repo_id, pull.view.number)).fetchone()
+        records = self.recording()
+        statement = _FACTS_RECORDED if records else _FACTS
+        row = connection.execute(statement, (pull.repo_id, pull.view.number)).fetchone()
         if row is None:
             return None
         now = cast(datetime, row[11])
@@ -147,7 +165,6 @@ class FactsAssessor:
             return None
         kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
         facts = hubfacts.facts_of(kept, conditions.Conditions())
-        records = review_columns.records() if self.records is None else self.records
         if records and row[_IN_SCOPE] is True:
             facts = from_records(facts, row)
         return assessment_of(facts, now, kept.facts)

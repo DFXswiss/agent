@@ -21,6 +21,7 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.automerge import review_columns
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide as evaluation
 from agent_hub.prflow import jobs as flow
@@ -443,8 +444,8 @@ def test_off_the_reader_counts_the_review_comments(writer: psycopg.Connection[An
 
 
 def test_on_the_reader_sets_nothing_from_a_review_comment(writer: psycopg.Connection[Any], scene: Scene) -> None:
-    """The comment decides nothing: no row of `hub.core_review`, no review columns from it. The kept rows of the
-    records - and those of comments parsed before the switch - count; a later comment with defects changes nothing."""
+    """The comment decides nothing: no row of `hub.core_review`, no review columns from it. Only the records of the
+    head count; a later comment with defects changes nothing."""
     clean = comments.comment(comments.payload())
     read(writer, scene, pull_of(clean), records=True)
     assert reviews(writer, scene) == []
@@ -457,14 +458,55 @@ def test_on_the_reader_sets_nothing_from_a_review_comment(writer: psycopg.Connec
     assert [row[7] for row in reviews(writer, scene)] == [None]
 
 
-def test_on_the_rows_of_comments_parsed_before_the_switch_still_count(
+def test_on_the_rows_of_comments_parsed_before_the_switch_authorize_nothing(
     writer: psycopg.Connection[Any], scene: Scene
 ) -> None:
+    """A comment without a record counts for nothing: the reader's first pass with the switch on rewrites the review
+    columns from the records alone, so a clean Review 1 parsed from a comment before the switch no longer stands; its
+    row stays as history."""
     clean = comments.comment(comments.payload())
     read(writer, scene, pull_of(clean), records=False)
-    read(writer, scene, pull_of(clean, comments.comment(comments.payload(defects=2))), records=True)
     assert columns(writer, scene)[:4] == (1, "no_defect", comments.HEAD, True)
+    read(writer, scene, pull_of(clean, comments.comment(comments.payload(defects=2))), records=True)
+    assert columns(writer, scene)[:4] == (0, None, None, False)
     assert [row[7] for row in reviews(writer, scene)] == [100]
+    # a record of the head counts, the comment's row still does not
+    decide(writer, replace(review(scene), head=comments.HEAD))
+    assert columns(writer, scene)[:4] == (1, "no_defect", comments.HEAD, True)
+
+
+def test_on_the_assessors_read_no_run_of_a_comment_the_reader_counted_before_the_switch(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """Until the reader's next pass rewrites them, the review columns of a pull request may still hold the runs the
+    reader counted from comments before the switch; the assessors' columns (`review_columns.COLUMNS`) read such a run
+    as not on the head, and a run a record of exactly the head carries as on it."""
+    statement = "SELECT " + review_columns.COLUMNS + " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+    clean = comments.comment(comments.payload())
+    read(writer, scene, pull_of(clean), records=False)
+    found = writer.execute(statement, (scene.repo, NUMBER)).fetchone()
+    assert found is not None
+    assert review_columns.words(found) == ("missing", "missing")
+    decide(writer, replace(review(scene), head=comments.HEAD))
+    found = writer.execute(statement, (scene.repo, NUMBER)).fetchone()
+    assert found is not None
+    assert review_columns.words(found) == ("clean", "missing")
+
+
+def test_on_a_return_to_an_earlier_head_counts_that_heads_records_again(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """Each run counts the record of the current head, not the newest record of the pull request: A reviewed clean, B
+    reviewed with a merge blocker, back to A, and A's record decides again. The counts count every record."""
+    decide(writer, review(scene))
+    assert columns(writer, scene)[:4] == (1, "no_defect", HEAD, True)
+    writer.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", (OTHER, scene.repo))
+    decide(writer, review(scene, Finding("merge_blocker", "security"), head=OTHER, at=NOW + timedelta(minutes=1)))
+    assert columns(writer, scene)[:4] == (2, "defects", OTHER, True)
+    writer.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", (HEAD, scene.repo))
+    with writer.transaction():
+        assert kept.write_reviews(writer, scene.repo, NUMBER, NOW + timedelta(minutes=2))
+    assert columns(writer, scene)[:4] == (2, "no_defect", HEAD, True)
 
 
 # ------------------------------------------------------------------------------------------------ the statements
@@ -491,12 +533,21 @@ def test_every_statement_of_the_decision_reads_by_key_or_one_index_range(
         decided = store.decide_review(explaining, stored, switches=FLOW, now=NOW)
     assert decided.dispatch == "recorded"
     statements = {query for query, _ in explaining.plans}
-    assert {store.COORDINATED, kept.PULL, kept.REPO, pulls.KEPT_REVIEWS, kept.WRITE} <= statements
+    assert {
+        store.COORDINATED,
+        kept.PULL,
+        kept.REPO,
+        pulls.HEAD_REVIEWS,
+        pulls.RECORD_COUNTS,
+        kept.WRITE,
+    } <= statements
     expected = {
         store.COORDINATED: "core_repo_pkey",
         kept.PULL: "core_pull_repo_id_number_key",
         kept.REPO: "core_repo_pkey",
-        pulls.KEPT_REVIEWS: "core_review_number",
+        # the review row of each record of the head by the record's unique key
+        pulls.HEAD_REVIEWS: "core_review_record",
+        pulls.RECORD_COUNTS: "core_review_number",
         kept.WRITE: "core_pull_repo_id_number_key",
     }
     for query, found in explaining.plans:
@@ -504,3 +555,8 @@ def test_every_statement_of_the_decision_reads_by_key_or_one_index_range(
             assert "Seq Scan" not in found, found
             assert "Sort" not in found, found
             assert expected[query] in found, found
+        if query == pulls.HEAD_REVIEWS:
+            # the records of the head: one range of an index of `hub.pull_record` by pull request and head, never the
+            # pull request's many kept review rows
+            assert "pull_record_review" in found or "pull_record_head" in found, found
+            assert "core_review_number" not in found, found

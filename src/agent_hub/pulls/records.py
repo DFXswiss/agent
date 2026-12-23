@@ -3,9 +3,10 @@
 
 `write_reviews` runs in the transaction that stores a review record (`agent_hub.records.store.decide_review`), after the
 record's row of `hub.core_review` was written and while that transaction holds the pull request's row. It counts Review
-1 and Review 2 of the pull request from its kept review rows (`store.kept_reviews`: the rows of the records, and those
-of the comments the reader parsed before the switch, which stay where they are) as the reader counts them
-(`store.runs`: the newest of each run, a Review 2 only of the policy's model), derives the computed columns as the
+1 and Review 2 of the pull request from the review records of its current head alone (`store.recorded_runs`: one record
+per run and head, a Review 2 only of the policy's model, as `store.runs` counts them; the counts over all its review
+records), so a return to an earlier head finds that head's records again; the rows of comments the reader parsed
+before the switch stay as history and authorize nothing. It derives the computed columns as the
 webhook hand-off derives them from a stored row (`handoff.derived`, with the repository's one-review waiver), writes the
 review columns and the derived ones in one statement by the key, and - when the review state or the class changed -
 one row of `hub.core_pull_change` of the kind `review` or `class` each, as the reader writes them, so every reader of
@@ -14,7 +15,8 @@ read the review, from its record instead of from GitHub; the table knows no othe
 reconciliation.
 
 Statements: the pull request's row by its key, the repository with its listed branches by the repository's key, the
-kept review rows (one index range of `core_review_number`, at most `store.KEPT_LIMIT`), the update by the key, and the
+review rows of the head's records (`store.HEAD_REVIEWS`, unique keys), their counts (`store.RECORD_COUNTS`, one index
+range of `core_review_number`), the update by the key, and the
 change row; the approval policy's model and, only for a Review 2 of another model, the fallback of
 `store.fallback_model` (one statement). Nothing here reads GitHub.
 """
@@ -84,8 +86,8 @@ CHANGE = (
 
 
 def write_reviews(connection: Any, repo_id: UUID, number: int, now: datetime) -> bool:
-    """The review columns of the pull request from its kept review rows (module docstring); True when its review state
-    or a derived column changed. A pull request or repository the hub does not keep changes nothing."""
+    """The review columns of the pull request from the review records of its head (module docstring); True when its
+    review state or a derived column changed. A pull request or repository the hub does not keep changes nothing."""
     row = connection.execute(PULL, (repo_id, number)).fetchone()
     found = connection.execute(REPO, (repo_id,)).fetchone()
     if row is None or found is None:
@@ -105,8 +107,7 @@ def write_reviews(connection: Any, repo_id: UUID, number: int, now: datetime) ->
         tuple(branches),
         None if authors is None else tuple(authors),
     )
-    reviewed = store.kept_reviews(connection, repo_id, number)
-    first, second, model = store.runs(connection, repo, str(old["base"]), number, reviewed)
+    first, second, model = store.recorded_runs(connection, repo, str(old["base"]), number, str(old["head_sha"]))
     facts = derive.Facts(
         state=old["state"],
         draft=old["draft"],

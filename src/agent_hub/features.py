@@ -424,8 +424,9 @@ on). Every assessment by the kept facts takes Review 1 and Review 2 from the rev
 facts were built from (`agent_hub.automerge.review_columns`): the flow's passes (`prflow.facts`), the stored decision
 (`evaluation.decide`, recomputed by the job's next cycle, which assesses every open pull request of such a repository
 anyway), the merge executor's assessor (`mergepolicy.engine`) and auto-merge's decision of a task link
-(`automerge.store` through `hubfacts.facts_of`); only a review of exactly the head counts, and no Review 2 is waived
-for a merge (ADR-1153). The claim of the one review comment of a head
+(`automerge.store` through `hubfacts.facts_of`); only a review of exactly the head counts, and only while a review
+record of that head carries it (a comment without a record counts for nothing, rows of comments parsed before stay as
+history), and no Review 2 is waived for a merge (ADR-1153). The claim of the one review comment of a head
 (ADR-1145) is not written for a pull request of such a repository: the uniqueness of the review record takes its place
 (`agent_hub.operations.reviews.claim`). The workflow that listens for the comment stays. Never turn it on before the
 registration of review records (the operation that stores them and calls `decide_review`) is merged: until then no

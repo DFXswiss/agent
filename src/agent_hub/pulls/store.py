@@ -31,9 +31,9 @@ with its model.
 
 While the switch `records_decide` is on (`Context.records_decide`, docs/platform/pull-request-records.md, "The record
 decides"), a review comment decides nothing: `write_pull` parses none, writes no row of `hub.core_review` for it and
-counts the runs from the rows the hub keeps (`kept_reviews`: those of the review records and those of the comments
-parsed before the switch); the review records write their rows and the review columns themselves
-(`agent_hub.pulls.records`).
+counts the runs from the review records of the current head alone (`recorded_runs`); the rows of comments parsed
+before the switch stay as history and authorize nothing. The review records write their rows and the review columns
+themselves (`agent_hub.pulls.records`).
 """
 
 from __future__ import annotations
@@ -367,33 +367,45 @@ class Context:
     records_decide: bool = False
     """The switch `records_decide` for a coordinated repository (the reader sets it only for an entry of
     `core_repos.json`; docs/platform/pull-request-records.md, "The record decides"): the review columns
-    come from the review rows the hub keeps (`kept_reviews`), and a parsed review comment writes no row of
+    come from the review records of the current head (`recorded_runs`), and a parsed review comment writes no row of
     `hub.core_review` and sets nothing; off, the comments decide as before."""
 
 
-KEPT_REVIEWS = (
-    "SELECT comment_id, run, head_sha, result, defects, model, at FROM hub.core_review"
-    " WHERE repo_id = %s AND number = %s ORDER BY at DESC LIMIT %s"
+HEAD_REVIEWS = (
+    "SELECT v.run, v.head_sha, v.result, v.defects, v.model, v.at FROM hub.pull_record x"
+    " JOIN hub.core_review v ON v.record_id = x.id WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s"
+    " AND x.kind = 'review'"
 )
-"""The review rows of a pull request, newest first (index `core_review_number`, read backwards): those of the review
-records and those of the comments the reader parsed before the switch `records_decide`, which stay where they are."""
-KEPT_LIMIT = 1000
-"""The most review rows `kept_reviews` reads in one statement, the newest first: the runs take the newest row of each
-run, so only the counts of a pull request with more review rows than this stop at it (`fixed_limits.json`: an
-answer's bound)."""
+"""The review rows of the review records of a head: at most one per run (the unique index `pull_record_review` of the
+records, each record's row by the unique index `core_review_record`), so at most two rows. A row of a comment has no
+record and is never read here: it stays as history and authorizes nothing."""
+RECORD_COUNTS = (
+    "SELECT count(*) FILTER (WHERE run = 1), count(*) FILTER (WHERE run = 2) FROM hub.core_review"
+    " WHERE repo_id = %s AND number = %s AND record_id IS NOT NULL"
+)
+"""How many review records of each run the pull request has over all its heads (one index range of
+`core_review_number`): the counts of the review columns, apart from the runs of the head, so no limit drops a run."""
 
 
-def kept_reviews(connection: Any, repo_id: UUID, number: int) -> list[tuple[rules.ReviewComment, a38_reviews.Review]]:
-    """The review rows the hub keeps for the pull request (`KEPT_REVIEWS`) as the pairs `write_pull` counts runs by; a
-    row of a record has no comment and orders by its time alone (comment ID 0)."""
-    rows = connection.execute(KEPT_REVIEWS, (repo_id, number, KEPT_LIMIT)).fetchall()
-    return [
+def recorded_runs(
+    connection: Any, repo: Repo, base: str, number: int, head_sha: str
+) -> tuple[rules.RunState, rules.RunState, str | None]:
+    """Review 1 and Review 2 of the pull request from the review records of its current head `head_sha` alone
+    (`HEAD_REVIEWS`; a run without a record there has no result), counted as `runs` counts them (a Review 2 only of the
+    policy's model), with the counts of all its review records (`RECORD_COUNTS`). A return to an earlier head finds
+    that head's records again; a comment counts for nothing."""
+    rows = connection.execute(HEAD_REVIEWS, (repo.id, number, head_sha)).fetchall()
+    reviewed = [
         (
-            rules.ReviewComment(int(comment or 0), int(run), head, result, at),
+            rules.ReviewComment(0, int(run), head, result, at),
             a38_reviews.Review(int(run), head, result, None if defects is None else int(defects), model),
         )
-        for comment, run, head, result, defects, model, at in rows
+        for run, head, result, defects, model, at in rows
     ]
+    first, second, model = runs(connection, repo, base, number, reviewed)
+    counted = connection.execute(RECORD_COUNTS, (repo.id, number)).fetchone()
+    count1, count2 = (0, 0) if counted is None else (int(counted[0]), int(counted[1]))
+    return replace(first, count=count1), replace(second, count=count2), model
 
 
 def runs(
@@ -520,7 +532,7 @@ def _review_text(first: str | None, first_on_head: bool, second: str | None, sec
 
 
 review_text = _review_text
-"""`_review_text` for the writer of the review columns from the kept review rows (`agent_hub.pulls.records`)."""
+"""`_review_text` for the writer of the review columns from the review records (`agent_hub.pulls.records`)."""
 
 
 def _value(value: Any) -> str | None:
@@ -644,14 +656,14 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
-    reviewed: Sequence[tuple[Any, a38_reviews.Review]]
+    reviewed: Sequence[tuple[Any, a38_reviews.Review]] = ()
     if context.records_decide:
-        # the record decides: the runs come from the kept review rows, and no comment is parsed into them
-        reviewed = kept_reviews(connection, repo.id, pull.number)
+        # the record decides: the runs come from the review records of the head, and no comment is parsed into them
+        first, second, model = recorded_runs(connection, repo, pull.base, pull.number, pull.head_sha)
     else:
         found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
         reviewed = [(comment, review) for comment, review in found if review is not None]
-    first, second, model = runs(connection, repo, pull.base, pull.number, reviewed)
+        first, second, model = runs(connection, repo, pull.base, pull.number, reviewed)
     ci, counts = _ci(pull.checks)
     facts = derive.Facts(
         state=pull.state,

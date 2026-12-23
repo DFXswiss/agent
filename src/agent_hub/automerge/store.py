@@ -1171,7 +1171,7 @@ def prefetch(
     statement per report instead of four per link); the executor's requests follow in one more only for a report with
     a handed link (`Prefetched.executed_of`). `fresh`: the links whose watch rows the report stored already."""
     wanted = list(dict.fromkeys(keys))
-    kept = hubfacts.kept_many(connection, wanted, now)
+    kept = hubfacts.kept_many(connection, wanted, now, records=review_columns.records())
     locked = _locked_many(connection, wanted)
     return Prefetched(
         kept,

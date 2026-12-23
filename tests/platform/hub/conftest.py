@@ -563,12 +563,14 @@ is the test hub's own state, and with this mark the `404`, the refused fields an
 
 @pytest.fixture(autouse=True)
 def records_switch_unbound() -> Iterator[None]:
-    """The process switch `records_decide` (`agent_hub.automerge.review_columns.bind`) starts and ends every hub test
-    off, as for code that runs without an app: a test hub built by the test binds its own switches when the app is
-    built, and no test inherits the binding of a hub an earlier test built."""
+    """The process switch `records_decide` (`agent_hub.automerge.review_columns.bind`) starts every hub test off, as
+    for code that runs without an app: a test hub built by the test binds its own switches when the app is built. After
+    the test the binding from before it is restored, so no test inherits the binding of a hub an earlier test built
+    and a hub that outlives one test (a module's or session's) keeps its own."""
+    before = review_columns._BOUND[0]
     review_columns._BOUND[0] = False
     yield
-    review_columns._BOUND[0] = False
+    review_columns._BOUND[0] = before
 
 
 @pytest.fixture

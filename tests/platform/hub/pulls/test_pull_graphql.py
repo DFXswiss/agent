@@ -567,6 +567,17 @@ def test_a_stored_class_or_merge_ready_the_current_waiver_list_no_longer_gives_d
     assert not reader._differs(draft, listed(), base, (), no_model)
 
 
+def test_with_records_a_row_of_a_comment_orders_no_read_for_its_model_or_flag() -> None:
+    """Switch `records_decide` (Review 2 of #2296): a row of a comment without its model or flag would order a read in
+    every reconciliation, since a read with the switch on parses no comment and writes neither; it counts for nothing
+    then, so it orders none. Off, it orders its read as before; anything else that differs still does."""
+    base = "develop"
+    for row in (stored(unmodelled=True), stored(unflagged=True)):
+        assert reader._differs(row, listed(), base, (), no_model)
+        assert not reader._differs(row, listed(), base, (), no_model, records=True)
+        assert reader._differs(row, listed(comments=1), base, (), no_model, records=True)
+
+
 def no_model(base: str) -> str | None:
     """The policy names no Review 2 model for any base (`reader._differs`' `model_of`)."""
     return None

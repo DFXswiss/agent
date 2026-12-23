@@ -287,6 +287,8 @@ class Reader:
         changed = False
         waiver: tuple[str, ...] = ()
         known: dict[str, str | None] = {}
+        # the record decides (as `read_pull`'s `Context.records_decide`): the rows of comments neither count nor heal
+        records = self.entries.get(repo.key) is not None and context.config.features.enabled(RECORDS_DECIDE)
 
         def models(base: str) -> str | None:
             """The policy's Review 2 model of a base, read once per base and reconciliation."""
@@ -322,7 +324,7 @@ class Reader:
                 waiver = self._waiver(repo)
             for listed in page.pulls:
                 seen.add(listed.number)
-                if _differs(stored.get(listed.number), listed, counting_base, waiver, models):
+                if _differs(stored.get(listed.number), listed, counting_base, waiver, models, records=records):
                     queued.add(Key.pull(repo.id, listed.number))
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
             if page.cursor is None:
@@ -457,6 +459,8 @@ def _differs(
     counting_base: str | None,
     waiver: tuple[str, ...],
     model_of: Callable[[str], str | None],
+    *,
+    records: bool = False,
 ) -> bool:
     """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
     `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
@@ -464,11 +468,15 @@ def _differs(
     changed `one_review_authors`), its head has a Review 2 row whose model was never read (`Stored.unmodelled`), its
     runs were counted under another Review 2 model than the one the policy names for its base now (`model_of`,
     `Stored.review2_model`: a release changed the policy or accepted the preferred model's program), or its head has a
-    valid Review 2 row with defects whose `blocks_merge` is not written yet (`store.Stored.unflagged`, read once)."""
+    valid Review 2 row with defects whose `blocks_merge` is not written yet (`store.Stored.unflagged`, read once).
+    With `records` (the switch `records_decide` for a coordinated repository) `unmodelled` and `unflagged` order no
+    read: only a row of a comment lacks them (a record's row has both), and such a row counts for nothing then, while
+    a read writes neither for it (`store.write_pull`), so it would order a read in every reconciliation."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
-    if stored is None or stored.state != "open" or stored.unmodelled or stored.unflagged:
+    healing = not records and (stored is not None and (stored.unmodelled or stored.unflagged))
+    if stored is None or stored.state != "open" or healing:
         return True
     # the runs rest on another model of the policy than the current one: count them again under it
     remodelled = stored.review2_seen and stored.review2_model != model_of(stored.base)

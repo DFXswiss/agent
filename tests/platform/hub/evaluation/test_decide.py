@@ -106,7 +106,7 @@ class FakePool:
                 pool.asked.append((sql, params))
                 if sql == decide._OPEN:
                     return SimpleNamespace(fetchall=lambda: pool.opened)
-                if sql == decide._ROW:
+                if sql in (decide._ROW, decide._ROW_RECORDED):
                     return SimpleNamespace(fetchone=lambda: pool.rows.get(params[1]))
                 return SimpleNamespace(rowcount=pool.ended if sql == decide._END else 1)
 
@@ -154,7 +154,7 @@ def test_the_decision_is_the_executors_own_assessment_with_every_blocker() -> No
 
 
 NO_RECORD = (None, None, None, None)
-"""The review columns of `decide._ROW` (from `decide.REVIEWS` on) without a review record."""
+"""The review columns of `decide._ROW_RECORDED` (from `decide.REVIEWS` on) without a review record."""
 RECORDED = ("no_defect", True, "no_defect", True)
 """The review columns of a clean Review 1 and Review 2 record of the head."""
 ONLY_REVIEW1 = ("no_defect", True, None, False)
@@ -174,7 +174,16 @@ def test_with_records_the_stored_verdict_follows_the_record_not_the_comment(reco
     merged = decide.Decision("merge", HEAD, ())
     assert (by_comment == merged, by_record == merged) == (not records, records)
     assert (by_record if not records else by_comment).blockers  # what does not count names why
-    assert len(decide._ROW.split(" FROM ")[0].split(",")) == decide.REVIEWS + review_columns.COUNT
+
+
+def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched_one_adds_the_review_columns() -> None:
+    """Review 2 of #2296, defect 4: with the switch off the job reads exactly the statement from before the switch
+    (`_ROW`, `REVIEWS` columns); only with it on does it read `_ROW_RECORDED`, the same statement with the review
+    columns appended (`review_columns.COLUMNS`)."""
+    columns, rest = decide._ROW.split(" FROM ", 1)
+    assert len(columns.split(",")) == decide.REVIEWS
+    assert "review" not in columns
+    assert decide._ROW_RECORDED == columns + ", " + review_columns.COLUMNS + " FROM " + rest
 
 
 @pytest.mark.parametrize("review2", ["missing", "waived"])
@@ -285,6 +294,8 @@ def test_a_pass_stores_the_verdict_of_the_record_with_the_switch_on(records: boo
     decide.sweep(context(pool, *switches))
     verdicts = [params[5] for params in pool.written()]
     assert (verdicts[0] == "merge", verdicts[1] == "merge") == (not records, records)
+    read = {sql for sql, _params in pool.asked if sql in (decide._ROW, decide._ROW_RECORDED)}
+    assert read == {decide._ROW_RECORDED if records else decide._ROW}
 
 
 def test_a_full_batch_moves_the_position_on(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -312,6 +323,8 @@ def test_every_statement_is_by_a_key_or_bounded() -> None:
     assert "LIMIT %s)" in decide._END
     assert "d.verdict <> 'ended'" in decide._END
     assert decide._ROW.endswith("WHERE p.repo_id = %s AND p.number = %s")
+    assert decide._ROW_RECORDED.endswith("WHERE p.repo_id = %s AND p.number = %s")
     assert "ON CONFLICT (repo_id, number)" in decide._WRITE
-    assert "DELETE" not in " ".join((decide._OPEN, decide._ROW, decide._WRITE, decide._END)).upper()
+    statements = (decide._OPEN, decide._ROW, decide._ROW_RECORDED, decide._WRITE, decide._END)
+    assert "DELETE" not in " ".join(statements).upper()
     assert {*contract.VERDICTS, "ended"} == decide.VERDICTS

@@ -1141,12 +1141,12 @@ class Kept:
 _KEPT_MANY = (
     "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
     " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
-    " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head"
+    " k.base, k.in_scope"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
     " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
-    " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope, " + review_columns.COLUMNS + ","
+    " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope,"
     # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
     " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.kind, c.name, c.status, c.conclusion)), '[]'::jsonb)"
     " FROM hub.core_check c WHERE c.repo_id = ct.repo_id AND c.kind IN ('check_run', 'status')"
@@ -1157,6 +1157,28 @@ _KEPT_MANY = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
     " WHERE i.wg_id = w.wg AND i.epoch = w.epoch AND i.tag = w.tag ORDER BY i.at DESC, i.id DESC LIMIT 1) k ON true"
 )
+"""The kept facts of many links (`kept_many`); the statement while the switch `records_decide` is off."""
+_KEPT_MANY_RECORDED = (
+    "SELECT w.wg, w.epoch, w.tag, k.repo_id, k.number, k.pull_head, k.built_head, k.facts, k.checks_read, k.failure,"
+    " k.built_at, k.source_read_at, k.changed_at, k.reader, k.read_error, k.read_failure, k.checks, k.repo_name,"
+    " k.base, k.in_scope, k.review1_result, k.review1_on_head, k.review2_result, k.review2_on_head"
+    " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
+    " JOIN LATERAL (SELECT ct.repo_id, ct.number, p.head_sha AS pull_head, f.head_sha AS built_head, f.facts,"
+    " f.checks_read, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
+    " r.read_failure AS read_failure, r.full_name AS repo_name, p.base,"
+    " (r.unlisted_at IS NULL AND r.coordinated) AS in_scope, " + review_columns.NAMED + ","
+    # the check runs and statuses of the head and of the merge commit (E-67: `hub.core_check`, the unique key)
+    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.kind, c.name, c.status, c.conclusion)), '[]'::jsonb)"
+    " FROM hub.core_check c WHERE c.repo_id = ct.repo_id AND c.kind IN ('check_run', 'status')"
+    " AND (c.head_sha = p.head_sha OR c.head_sha = f.merge_sha)) AS checks"
+    " FROM hub.pr_involvement i JOIN hub.core_pull_task ct ON ct.id = i.id"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " JOIN hub.core_repo r ON r.id = ct.repo_id"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = ct.repo_id AND f.number = ct.number"
+    " WHERE i.wg_id = w.wg AND i.epoch = w.epoch AND i.tag = w.tag ORDER BY i.at DESC, i.id DESC LIMIT 1) k ON true"
+)
+"""`_KEPT_MANY` with the review columns of each pull request (`review_columns.NAMED`, `Kept.reviews`), read only while
+the switch `records_decide` is on."""
 
 
 def fresh(row: Sequence[Any], now: datetime) -> bool:
@@ -1177,16 +1199,17 @@ def fresh(row: Sequence[Any], now: datetime) -> bool:
 
 
 def kept_many(
-    connection: Connection, keys: Sequence[tuple[str, int, str]], now: datetime
+    connection: Connection, keys: Sequence[tuple[str, int, str]], now: datetime, *, records: bool = False
 ) -> dict[tuple[str, int, str], Kept]:
     """The kept facts of every link of `keys` in one statement (a report of many candidates, ADR-1191), by `(wg_id as
     text, epoch, tag)`; a link whose facts are not `fresh` is absent - the decision then names why
-    (`agent_hub.automerge.reads`)."""
+    (`agent_hub.automerge.reads`). With `records` (the switch `records_decide`) each also carries the review columns of
+    its pull request (`_KEPT_MANY_RECORDED`, `Kept.reviews`); without, none (`_KEPT_MANY`)."""
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
     rows = connection.execute(
-        _KEPT_MANY,
+        _KEPT_MANY_RECORDED if records else _KEPT_MANY,
         {
             "wgs": [wg for wg, _epoch, _tag in wanted],
             "epochs": [epoch for _wg, epoch, _tag in wanted],
@@ -1210,7 +1233,7 @@ def kept_many(
             str(row[18]),
             bool(row[19]),
             cast(datetime | None, row[10]),
-            tuple(row[20 : 20 + review_columns.COUNT]),
+            tuple(row[20 : 20 + review_columns.COUNT]) if records else None,
         )
     return found
 
