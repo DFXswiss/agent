@@ -5,13 +5,23 @@ adds the live image builds to the work units. Every call that counts the occupan
 with the switch off and on (`central_images`, a fixture of two runs): on, with `seed`'s image builds - one live build on
 every device and `ENDED` ended ones, the rows a long use leaves -, and `Switched.check` asserts that the run executed
 `IMAGE_BUILDS` exactly once per `COUNTS` (switch on) or never (switch off), counted from the hub's own statement timing
-(`agent_hub.http.timing.TIMINGS`). The scenes import the fixture:
+(`agent_hub.http.timing.TIMINGS`). The twelve request paths that reach `occupancy.counts` and the scenes that import
+the fixture for them:
 
-- `tests/platform/hub/scheduler/test_placement_routes_timing.py` (`POST /v1/tasks`, `POST /v1/tasks/{task}/prompts`);
-- `tests/platform/hub/capacity/test_work_start_timing.py` (`POST /v1/device/work-start`);
-- `tests/platform/hub/capacity/test_run_placement_timing.py` (the calls of placed runs);
-- `tests/platform/hub/capacity/test_work_start_placed_timing.py` (the paths of a placed work VM);
-- `tests/platform/hub/ciplace/test_routes_timing.py` (the routes and the job of a placed CI check).
+- `POST /v1/tasks` and `POST /v1/tasks/{task}/prompts`: `tests/platform/hub/scheduler/test_placement_routes_timing.py`;
+- `POST /v1/device/work-start`: `test_work_start_timing.py`, `test_run_placement_timing.py` (the calls of placed runs)
+  and `test_work_start_placed_timing.py` (the paths of a placed work VM) of `tests/platform/hub/capacity`;
+- `POST /v1/device/ci-placements/room`: `tests/platform/hub/ciplace/test_routes_timing.py` (also the job's steps);
+- `POST /v1/device/operations` with a `subagent.request`: `tests/platform/hub/models/test_review_child_timing.py`;
+- `POST /v1/device/outbox` with a `session_transition`: `tests/platform/hub/models/test_review2_fallback_timing.py`;
+- `POST /v1/me/telegram/test`: `tests/platform/hub/monitorops/test_notices_timing.py`;
+- `PUT /v1/tasks/{task}/placement`, `PUT /v1/tasks/{task}/model`, `PUT /v1/me/credentials/{kind}`,
+  `PUT /v1/device/credentials/{owner}/{kind}` and `POST /v1/device/pr-watch`: one `test_occupancy_*_timing.py` each
+  in `tests/platform/hub/scheduler`, on the estate of `occupancy_calls.py` there.
+
+The jobs that reach it are no calls (ADR-1191 section 3): `scheduler.reschedule` and the scheduler's signal thread,
+`capacity.rebalance`, `ciplace.place`, `centralbuilds.loop`, `images.loop`, `failover.watchdog`, `sessions.overflow`,
+`monitor.sweep`, `openpulls.sweep`, `coordinator.sweep` and `autofix.sweep`.
 """
 
 from __future__ import annotations
