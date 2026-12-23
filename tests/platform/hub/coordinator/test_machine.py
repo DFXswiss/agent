@@ -566,9 +566,10 @@ def test_while_the_record_decides_the_fix_jobs_name_the_record_s_findings() -> N
 
 
 def test_while_the_record_decides_a_red_light_check_names_the_findings_of_the_review_1_record() -> None:
-    """ADR-1478 with `records_decide`: the review row of a Review 1 record names no comment (`hub.core_review.comment_id`
-    null), so the fix job of a red light check names the record's findings by `Order.findings`, once per head, and a
-    fix job given before those findings arrived is replaced by one that names them; off, nothing of this applies."""
+    """ADR-1478 with `records_decide`: the review row of a Review 1 record names no comment
+    (`hub.core_review.comment_id` null), so the fix job of a red light check names the record's findings by
+    `Order.findings`, once per head, and a fix job given before those findings arrived is replaced by one that names
+    them; off, nothing of this applies."""
     record = Review(machine.DEFECTS, cast(int, None), NOW)  # the row of a record: no comment ID
     plain = facts(light=LIGHT, branch="feature", ci="failure", records=True)
     red = replace(plain, review1=record)
