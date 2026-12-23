@@ -201,8 +201,8 @@ def test_a_lost_lease_between_the_ask_and_its_answer_leaves_an_unrecorded_ask(sc
 
 
 def test_a_pass_asks_at_most_its_bound_the_rest_in_the_next_passes(scene: Scene) -> None:
-    """The bound of a run of the job: `PER_PASS["app"]` a pass, in the order the gaps became due."""
-    bound = redelivery.PER_PASS["app"]
+    """The bound of a run of the job: `PER_PASS` a pass, in the order the gaps became due."""
+    bound = redelivery.PER_PASS
     lost = lost_ones(scene, bound + 3)
     scene.run()
     assert len(scene.source.redeliveries) == bound
@@ -218,15 +218,15 @@ def test_the_pass_bound_is_shared_by_every_hook_of_an_identity(scene: Scene) -> 
     nothing more, another identity asks."""
     lost_ones(scene, 2)
     spent = redelivery.Spent()
-    for _ in range(redelivery.PER_PASS["app"]):
+    for _ in range(redelivery.PER_PASS):
         spent.add(HOOK)
     pool = scene.watch.hub.app.state.hub.pool
     ledger.pass_hook(pool, scene.source, scene.watch.hub.clock, redeliver=True, address=ADDRESS, spent=spent)
     assert scene.source.redeliveries == []
     scene.watch.hub.clock.advance(ledger.PASS_SECONDS)
     spent = redelivery.Spent()
-    for _ in range(redelivery.PER_PASS["app"]):
-        spent.add("installation:1")
+    for _ in range(redelivery.PER_PASS):
+        spent.add(f"app:{APP_ID + 1}")
     ledger.pass_hook(pool, scene.source, scene.watch.hub.clock, redeliver=True, address=ADDRESS, spent=spent)
     assert len(scene.source.redeliveries) == 2
     assert spent.used(HOOK) == 2
@@ -236,7 +236,7 @@ def test_the_rolling_hour_bounds_the_asks_of_an_identity(scene: Scene, monkeypat
     """`PER_HOUR` per identity in a rolling hour, kept in `gh_redelivery_budget` across passes: never more than the
     bound within any hour - the passes right after a clock hour's boundary add nothing - and the hour before counts
     by its share still inside the rolling hour."""
-    monkeypatch.setattr(redelivery, "PER_HOUR", {"app": 5, "installation": 5})
+    monkeypatch.setattr(redelivery, "PER_HOUR", 5)
     start = at_hour(scene, 10)
     lost_ones(scene, 9)
     times: list[datetime] = []
@@ -455,17 +455,6 @@ def test_the_hold_grows_with_each_hold_in_a_row_up_to_its_longest() -> None:
     assert redelivery.hold_until(exact, 0, now) == now + timedelta(seconds=redelivery.HOLD_SECONDS)
 
 
-def test_a_token_mint_that_failed_before_the_redelivery_takes_the_ask_back(scene: Scene) -> None:
-    """An owner's webhook whose token could not be minted (`token_unavailable`, `DfxAppProvider._owner_token_before`)
-    sent no redelivery: `not_sent`, the gap's asks unchanged, no record in `gh_redelivery`, never `no_answer`."""
-    lost = scene.push(drop=True)
-    scene.source.redelivery_failure = "token_unavailable"
-    scene.run()
-    assert asks(scene) == []
-    assert ledger.STATS.asked == {(HOOK, "not_sent"): 1}
-    assert gap_state(scene, lost.delivery.delivery_id)[0] == 0
-
-
 def test_a_redelivery_the_source_did_not_send_records_nothing_and_takes_the_ask_back(scene: Scene) -> None:
     lost = {attempt.id: attempt for attempt in lost_ones(scene, 2)}
     scene.source.redelivery_failure = "throttled"
@@ -659,7 +648,7 @@ def test_a_signature_gap_whose_asks_are_spent_is_never_made_due_again(scene: Sce
 
 def test_signature_gaps_are_made_due_in_batches(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "BATCH", 2)
-    monkeypatch.setattr(redelivery, "PER_PASS", {"app": 10, "installation": 10})
+    monkeypatch.setattr(redelivery, "PER_PASS", 10)
     for index in range(5):
         scene.push(secret=WRONG, after=f"{index + 1:040x}")
     scene.run()
@@ -828,7 +817,7 @@ def test_the_deadline_ends_the_asks(scene: Scene) -> None:
 # --- what the operator sees ---
 
 
-def test_the_route_shows_the_asks_of_each_gap_the_hold_the_budgets_and_the_owners_reads(scene: Scene) -> None:
+def test_the_route_shows_the_asks_of_each_gap_the_hold_and_the_budgets(scene: Scene) -> None:
     scene.hooks.refuse = 400
     lost = scene.push(drop=True)
     scene.run()
@@ -841,7 +830,6 @@ def test_the_route_shows_the_asks_of_each_gap_the_hold_the_budgets_and_the_owner
     assert "ask_at" in gap
     [budget] = body["budgets"]
     assert (budget["identity"], budget["this_hour"], budget["last_hour"]) == (HOOK, 1, 0)
-    assert body["owner_hooks"] == []
     for wait in redelivery.WAITS:
         scene.later(wait)
     [gap] = mirror(scene)["gaps"]
@@ -855,20 +843,6 @@ def test_the_route_shows_the_asks_of_each_gap_the_hold_the_budgets_and_the_owner
     scene.watch.hub.clock.advance(redelivery.HOLD_SECONDS)
     [hook] = mirror(scene)["hooks"]
     assert hook["redelivery"] == {"address": "ours"}  # a hold that ended is no longer shown
-    with scene.watch.hub.app.state.hub.pool.connection() as connection:
-        askstore.note_owner_hooks(
-            connection, askstore.OwnerHooks("dfx-org", 5, 3, 2, True, None), scene.watch.hub.clock()
-        )
-        askstore.note_owner_hooks(
-            connection, askstore.OwnerHooks("other", 0, 0, 0, False, "permission_missing"), scene.watch.hub.clock()
-        )
-    owners = mirror(scene)["owner_hooks"]
-    assert [(o["org"], o["listed"], o["posting_here"], o["followed"], o["cut"]) for o in owners] == [
-        ("dfx-org", 5, 3, 2, True),
-        ("other", 0, 0, 0, False),
-    ]
-    assert "error" not in owners[0]
-    assert owners[1]["error"] == "permission_missing"
 
 
 def test_the_textfile_shows_the_redeliveries_from_zero(scene: Scene) -> None:
@@ -900,8 +874,6 @@ def test_the_job_redelivers_only_while_its_switch_is_on(scene: Scene, monkeypatc
     lost_ones(scene, 1)
     monkeypatch.setattr(sources, "of", lambda config: [scene.source])
     monkeypatch.setattr(sources, "webhook_address", lambda config: ADDRESS)
-    reads: list[askstore.OwnerHooks] = [askstore.OwnerHooks("dfx-org", 1, 1, 1, False)]
-    monkeypatch.setattr(sources, "refresh", lambda config, now: reads)
     hub = scene.watch.hub.app.state.hub
 
     def context(*names: str) -> SimpleNamespace:
@@ -911,7 +883,6 @@ def test_the_job_redelivers_only_while_its_switch_is_on(scene: Scene, monkeypatc
 
     ledger.run_job(context(GITHUB_DELIVERY_LEDGER))
     assert scene.source.redeliveries == []
-    assert [o["org"] for o in mirror(scene)["owner_hooks"]] == ["dfx-org"]  # the owners' read is recorded
     scene.watch.hub.clock.advance(ledger.PASS_SECONDS)
     ledger.run_job(context(GITHUB_DELIVERY_REDELIVERY))  # the ledger off: nothing
     assert scene.source.redeliveries == []
@@ -924,18 +895,17 @@ def test_the_job_redelivers_only_while_its_switch_is_on(scene: Scene, monkeypatc
 
 def test_the_bounds_are_pinned() -> None:
     """The bounds of the module docstring, reasoned against GitHub's secondary limits (80 content writes a minute,
-    500 an hour per identity): half the hour for the App's JWT, an eighth for an installation."""
-    assert redelivery.PER_PASS == {"app": 4, "installation": 2}
-    assert redelivery.PER_HOUR == {"app": 240, "installation": 60}
+    500 an hour per identity): about half the hour for the App's JWT."""
+    assert redelivery.PER_PASS == 4
+    assert redelivery.PER_HOUR == 240
     assert redelivery.WAITS == (120, 900, 7200, 43200)
     assert askstore.MAX_ASKS == 5 == len(redelivery.WAITS) + 1
     assert sum(redelivery.WAITS) < ledger.WINDOW_SECONDS
     assert (redelivery.HOLD_SECONDS, redelivery.MAX_HOLD_SECONDS, redelivery.ADDRESS_SECONDS) == (300, 3600, 3600)
     assert redelivery.SENT_CODES == ("timeout", "unreachable", "invalid_answer")
     assert redelivery.HOOK_OUTCOMES == ("rate_limited", "unauthorized", "forbidden", "server_error")
-    for kind in ("app", "installation"):
-        assert redelivery.PER_PASS[kind] * 60 / ledger.PASS_SECONDS <= 80 / 4  # a quarter of a minute's limit
-        assert redelivery.PER_HOUR[kind] <= 500 / 2
+    assert redelivery.PER_PASS * 60 / ledger.PASS_SECONDS <= 80 / 4  # a quarter of a minute's limit
+    assert redelivery.PER_HOUR <= 500 / 2
 
 
 @pytest.mark.parametrize(("asked", "expected"), [(0, 120), (1, 900), (2, 7200), (3, 43200), (4, None)])
@@ -950,8 +920,6 @@ def test_the_hour_and_its_rest() -> None:
     assert redelivery.hour_of(now) == datetime(2026, 12, 23, 10, tzinfo=UTC)
     assert redelivery.rest_of(now.replace(microsecond=0)) == 0.75
     assert redelivery.rest_of(datetime(2026, 12, 23, 10, tzinfo=UTC)) == 1.0
-    assert redelivery.kind_of("app:12") == "app"
-    assert redelivery.kind_of("installation:7") == "installation"
 
 
 def test_the_outcome_of_github_s_answer() -> None:

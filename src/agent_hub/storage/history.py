@@ -1236,12 +1236,6 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per identity, replaced by each redelivery: the asks of this hour and the hour before; every ask"
             " stays in gh_redelivery (ADR-2032 S1c, 20261223170407_github_delivery_redelivery)",
         ),
-        "gh_owner_hooks": (
-            "cursor",
-            "one row per organization, replaced by each read of its webhooks: what the read found; the webhooks the"
-            " ledger follows have their own rows in gh_hook_health (ADR-2032 S1c,"
-            " 20261223170407_github_delivery_redelivery)",
-        ),
         "github_budget_word": (
             "cursor",
             "each executor's newest word on a GitHub budget, replaced by its next report; github_budget_count keeps"

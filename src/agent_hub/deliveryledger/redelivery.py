@@ -1,6 +1,6 @@
 """The redelivery of the deliveries the ledger found missing: step 5 of a pass (ADR-2032 S1c, `ledger.pass_hook`).
 
-A redelivery is a write at GitHub (`POST /app/hook/deliveries/{id}/attempts`, or an owner's webhook's), so every part
+A redelivery is a write at GitHub (`POST /app/hook/deliveries/{id}/attempts`), so every part
 of it is bounded, and it runs only where nothing else decides the gap: while the switch `github_delivery_redelivery`
 is on, in a pass whose walk ended (no saved cursor, no failed or held list request) and with no import of the hook
 pending, since a gap an import closes is never asked (`ledger._redeliver`, which guards it: a failure is logged and
@@ -11,8 +11,7 @@ counted `error` and never stops the comparison).
 2. **Only where the webhook posts to this hub.** The App's webhook's address is read at most once in
    `ADDRESS_SECONDS` (`GET /app/hook/config`, under the App's budget like every request of the ledger) and compared
    with this hub's public webhook address; a webhook that posts elsewhere is `foreign_address` on the hook's row and
-   in the route, and nothing is asked for it. An owner's webhook is followed only when it posts here
-   (`sources.refresh`). Without a read yet nothing is asked.
+   in the route, and nothing is asked for it. Without a read yet nothing is asked.
 3. **No ask while the hook is held** (`ask_hold_until`, below).
 4. **Which gaps.** A `failed` or `unstored` gap is due when it opens. A `signature` gap is due only once the hook
    accepted a delivery sent after it (`accepted_at`: the newest delivery the hub stored that GitHub lists accepted, kept
@@ -33,19 +32,17 @@ counted `error` and never stops the comparison).
    `MAX_HOLD_SECONDS` - so nothing is asked every pass. A request the source did not send (its own hold, an unverified
    provider) is counted `not_sent`, its ask taken back, and ends the pass's asks.
 
-**The bounds, per identity GitHub counts the asks against** (`Source.identity`): GitHub's secondary limits for content
-writes are 80 a minute and 500 an hour per identity, shared by every write of that identity. The App's JWT (`app:<App
-ID>`) writes nothing else that counts as content, so its asks may take half of the hour: `PER_PASS["app"]` = 4 a pass (8
-a minute) and `PER_HOUR["app"]` = 240 a rolling hour. An installation (`installation:<ID>`) is the identity of every
-owner's webhook of an organization and of the hub's own writes there (merges, statuses, comments, labels), so its asks
-take an eighth: `PER_PASS["installation"]` = 2 and `PER_HOUR["installation"]` = 60, summed over all its hooks. The pass
-bound counts across the hooks of one run of the job (`Spent`); the hour bound is kept in the database per identity
-(`gh_redelivery_budget`: this hour of the hub's clock and the hour before, the rolling hour the sum of this hour and the
-share of the hour before still inside it, rounded up, so a clock hour's boundary never doubles it), checked in the same
-statement that counts the ask. So the plan's 90 seconds of section 5.2 hold for the first 4 missing deliveries of an
-App's webhook in a pass (2 of an organization's), and a burst of `n` takes `ceil(n / 4)` passes while the hour has room:
-240 in the first half hour, then 240 an hour, so the 2 000 a walk still redelivers (above `ledger.MAX_MISSING` the owner
-is imported instead) take about 8.3 hours, and 5 000 are an import, never asks.
+**The bounds, per identity GitHub counts the asks against** (`Source.identity`, the App's JWT `app:<App ID>`): GitHub's
+secondary limits for content writes are 80 a minute and 500 an hour per identity, shared by every write of that
+identity. The App's JWT writes nothing else that counts as content, so its asks may take half of the hour: `PER_PASS` =
+4 a pass (8 a minute) and `PER_HOUR` = 240 a rolling hour. The pass bound counts across the hooks of one run of the job
+(`Spent`); the hour bound is kept in the database per identity (`gh_redelivery_budget`: this hour of the hub's clock
+and the hour before, the rolling hour the sum of this hour and the share of the hour before still inside it, rounded
+up, so a clock hour's boundary never doubles it), checked in the same statement that counts the ask. So the plan's 90
+seconds of section 5.2 hold for the first 4 missing deliveries of an App's webhook in a pass, and a burst of `n` takes
+`ceil(n / 4)` passes while the hour has room: 240 in the first half hour, then 240 an hour, so the 2 000 a walk still
+redelivers (above `ledger.MAX_MISSING` the owner is imported instead) take about 8.3 hours, and 5 000 are an import,
+never asks.
 """
 
 from __future__ import annotations
@@ -61,10 +58,10 @@ from agent_hub.deliveryledger import askstore, listing, store
 LOG = logging.getLogger("agent_hub.deliveryledger")
 WAITS = (120, 900, 7200, 43200)
 """Seconds before a gap is asked again after its 1st, 2nd, 3rd and 4th ask (module docstring, step 5)."""
-PER_PASS = {"app": 4, "installation": 2}
-"""Asks of one identity in one run of the job at most, by the identity's kind (module docstring)."""
-PER_HOUR = {"app": 240, "installation": 60}
-"""Asks of one identity in a rolling hour at most, by the identity's kind (module docstring)."""
+PER_PASS = 4
+"""Asks of one identity in one run of the job at most (module docstring)."""
+PER_HOUR = 240
+"""Asks of one identity in a rolling hour at most (module docstring)."""
 HOLD_SECONDS = 300
 """The first hold of a hook after an answer of the hook that names no time (ten passes); it doubles with each hold in a
 row: 5, 10, 20, 40 minutes, then `MAX_HOLD_SECONDS`."""
@@ -124,11 +121,6 @@ def hold_until(answer: listing.Answered | None, holds: int, now: datetime) -> da
         if named > now:
             return min(named, longest)
     return min(now + timedelta(seconds=HOLD_SECONDS * 2 ** min(holds, 12)), longest)
-
-
-def kind_of(identity: str) -> str:
-    """`app` or `installation`, the kind of an identity (module docstring)."""
-    return identity.partition(":")[0]
 
 
 def _later(first: datetime | None, second: datetime | None) -> datetime | None:
@@ -241,9 +233,8 @@ def _next(gap: askstore.Due, now: datetime) -> datetime | None:
 def _asks(run: Any, claimed: store.Claimed, spent: Spent) -> None:
     """Step 5's loop: the due gaps in their order while the pass's and the hour's bounds have room."""
     identity = run.source.identity
-    kind = kind_of(identity)
     sent = 0
-    while not run.late() and spent.used(identity) < PER_PASS[kind]:
+    while not run.late() and spent.used(identity) < PER_PASS:
         with run.write() as connection:
             found = askstore.due(connection, run.hook, run.now_of(), 1)
         if not found:
@@ -260,7 +251,7 @@ def _asks(run: Any, claimed: store.Claimed, spent: Spent) -> None:
                     run.hook,
                     gap,
                     identity=identity,
-                    bound=PER_HOUR[kind],
+                    bound=PER_HOUR,
                     next_at=_next(gap, now),
                     hour=hour_of(now),
                     rest=rest_of(now),

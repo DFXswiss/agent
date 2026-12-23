@@ -745,7 +745,6 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   Amended on 2026-12-23 (#2187, Review 1 and Review 2): the write path below replaces the first round's bounds per hook.
   The bounds are per identity GitHub counts the asks against, decided against its secondary limits for content writes (80 a minute, 500 an hour per identity, shared with the identity's other writes).
   The App's JWT writes nothing else that counts, so its asks take half the hour: at most 4 a run of the job and 240 a rolling hour.
-  An installation (the owners' webhooks) carries the hub's merges, statuses and comments too, so its asks take an eighth: 2 and 60 (`redelivery.PER_PASS`, `PER_HOUR`).
   The hour is kept in `hub.gh_redelivery_budget`, this hour and the hour before; the rolling hour is this hour and the share of the hour before still inside it, rounded up, so a clock hour's boundary never doubles it.
   So section 5.2's 90 seconds hold for the first 4 missing deliveries of an App's webhook in a pass: asked in the pass that lists them and closed by the next, 30 seconds after the listing, which the test asserts.
   A burst of `n` takes `ceil(n / 4)` passes while the hour has room, 240 in the first half hour and 240 an hour after, so the 2 000 the walk still redelivers take about 8.3 hours, and a burst of 5 000 is an import (above `MAX_MISSING`), never 5 000 redeliveries.
@@ -757,11 +756,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
   Every answer is recorded in `hub.gh_redelivery`; the step runs after the comparison and the closing and is guarded, so its failure never stops the comparison.
   S1b's echo sees the request at the exits and takes it as no write of a repository: the redelivery's echo is the delivery itself, measured as `agent_hub_github_redelivery_seconds` (from the listing to the stored redelivery, the measurement of this section).
   Beside it come `agent_hub_github_redeliveries_total{outcome}` and the alarms `agent-hub-github-redelivery-refused` (GitHub refused) and `agent-hub-github-redelivery-failing` (no answer of GitHub).
-  O-3's path is built as section 10 recommends, behind a second switch of its own, `github_owner_hook_ledger`.
-  The provider of "DFX Agent" mints a token of exactly "Webhooks" of the organization at write, reads the organization's webhooks once an hour and lists, compares and redelivers those posting to this hub as hooks of kind `owner`, at most 2 per organization (the provider reads one organization, so 2 in all), reading at most 4 pages of 100 of its webhooks.
-  More posting here, or a list cut at the pages' cap, is logged and shown in the route (`owner_hooks`).
-  The token's mint and the hourly list are requests of the ledger: nothing below its budget floor, and a rate limit answer holds only the ledger.
-  Verified only against the double; on GitHub's real hooks after the release: the organization's webhook list and its pages, the answer to a redelivery of an organization webhook, and `GET /app/hook/config`.
+  S1c builds nothing of O-3's path for the owners' webhooks: their list and redelivery need the organization permission "Webhooks" at write, the credential of an exception from E-62 and KM-36 that is not granted.
+  Verified only against the double; on GitHub's real hook after the release: the answer to a redelivery of the App's webhook and `GET /app/hook/config`.
 
 ### S2: hook kinds and every event
 
@@ -911,7 +907,7 @@ What the packages add before anything is removed:
 
 - S1 adds 120 to 240 requests an hour per hook; for the App's hook they are sent with the App's JWT and are expected to count against the App's own identity, not against the installation whose `core` window runs low today.
   Amended on 2026-12-22 (Review 1 of #2090, the late margin of 600 seconds): 120 to 432 an hour per hook up to the measured peak, at most 1 560 while a walk catches up (13 pages a pass with a refused cursor), never below the App's budget floor (section 8, S1); S1a sends no redelivery.
-  Amended on 2026-12-23 (#2187): S1c adds at most 4 redeliveries a pass and 300 an hour per hook, only for deliveries found missing (section 8, S1).
+  Amended on 2026-12-23 (#2187): S1c adds at most 4 redeliveries a pass and 240 a rolling hour per App, only for deliveries found missing (section 8, S1).
   GitHub's pages do not state the cost of these endpoints (V9 of [webhook-facts.md](github-request-inventory/webhook-facts.md)), so S1 measures it on its first day.
 - The anchor adds nothing before S7: until then the comparisons use the answers of the reconciliation that runs today.
 - S3 adds the import, once per repository, paced in the background lane, which ADR-1051 holds back whenever the steps a person waits for need the budget.

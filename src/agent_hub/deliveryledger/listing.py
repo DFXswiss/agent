@@ -8,15 +8,15 @@ the event, the action and the installation and repository it names. For the webh
 attempt `POST /app/hook/deliveries/{id}/attempts` (`attempts_path`), which GitHub answers `202`, and the webhook's
 configuration `GET /app/hook/config` (`CONFIG_PATH`), whose `url` says where it posts.
 `cursor` pages through the list; GitHub names the next page's cursor in the `Link` header (`rel="next"`). An
-organization webhook has the same list under `/orgs/{org}/hooks/{hook_id}/deliveries` and the same redelivery under
-`.../deliveries/{id}/attempts`, which need the organization permission "Webhooks" of decision O-3: only the sources of
-`agent_hub.deliveryledger.sources.organization_hooks` read them, behind a switch of their own.
+organization webhook has the same list under `/orgs/{org}/hooks/{id}/deliveries`, which needs the organization
+permission "Webhooks", the credential of an exception from E-62 and KM-36 that is not granted: no source reads it
+(`agent_hub.deliveryledger.sources`).
 
 - `Source`: one webhook the hub may list - its key (`hook`), its `kind`, the `identity` GitHub counts its requests
-  against (`app:<App ID>` for the App's JWT, `installation:<ID>` for an installation's token), `page(cursor)`,
-  `redeliver(attempt_id)` (GitHub's `Answered` to the redelivery of one attempt), `address()` (the URL the webhook
-  posts to) and `budget(now)`, the points of the limit its requests spend that its own last answer left (0 while a rate
-  limit holds the source, None while unknown). A source sends through a counted client of the hub
+  against (`app:<App ID>`, the App's JWT), `page(cursor)`, `redeliver(attempt_id)` (GitHub's `Answered` to the
+  redelivery of one attempt), `address()` (the URL the webhook posts to) and `budget(now)`, the points of the App's own
+  limit its last answer left (0 while a rate limit holds the source, None while unknown). A source sends through a
+  counted client of the hub
   (`agent_hub.github_calls`, ADR-2032 S0), turns every failure to send into `Failed` with a code, never an exception of
   the client library, and keeps a rate limit answer of its own requests to itself: it never puts the hold of another
   user of the App in place.
@@ -30,7 +30,7 @@ organization webhook has the same list under `/orgs/{org}/hooks/{hook_id}/delive
 - `asked`: the outcome of such an answer (`ASKED`): `asked` for `200` to `202` (GitHub took it; the delivery itself is
   its echo, a new attempt of the same `guid`), `gone` for `404` and `422` (GitHub cannot send that attempt again:
   outside its three days, or the hook no longer exists), `rate_limited` for a rate limit, `unauthorized` for `401`,
-  `forbidden` for every other `403` (the App or the installation may not ask), `server_error` for `5XX` (GitHub's own
+  `forbidden` for every other `403` (the App may not ask), `server_error` for `5XX` (GitHub's own
   failure), `refused` for every other answer.
 """
 
@@ -64,9 +64,6 @@ CONFIG_PATH = "/app/hook/config"
 """The configuration of the App's own webhook, its `url` among it."""
 ASKED = ("asked", "gone", "refused", "forbidden", "rate_limited", "unauthorized", "server_error")
 """The outcomes of a redelivery GitHub answered (`asked`)."""
-BUDGET_FLOOR = 1000
-"""Points of a limit below which the ledger sends nothing (`agent_hub.deliveryledger.ledger.BUDGET_FLOOR`, five times
-the pause of the App's clients); here so the provider's mint of the owners' token keeps it too."""
 
 
 @dataclass(frozen=True)
@@ -178,8 +175,7 @@ class Source(Protocol):
         ...
 
     def budget(self, now: float) -> int | None:
-        """The points of the limit the source's requests spend that its last answer left at `now` (module
-        docstring)."""
+        """The points of the App's own limit the source's last answer left at `now` (module docstring)."""
         ...
 
 

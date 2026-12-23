@@ -1,8 +1,8 @@
--- 20261223075903_github_delivery_redelivery: the redelivery of the deliveries the ledger found missing (ADR-2032 S1c)
+-- 20261223170407_github_delivery_redelivery: the redelivery of the deliveries the ledger found missing (ADR-2032 S1c)
 -- requires: 20261222182000_github_delivery_ledger
 --
--- The job `deliveryledger.compare` (`agent_hub.deliveryledger.redelivery`) asks GitHub to send a missing delivery again
--- while the switch `github_delivery_redelivery` is on (the owners' webhooks of decision O-3 behind their own switch).
+-- The job `deliveryledger.compare` (`agent_hub.deliveryledger.redelivery`) asks GitHub to send a missing delivery of an
+-- App's webhook again while the switch `github_delivery_redelivery` is on.
 --
 -- `gh_delivery_gap` gains the redelivery's state of a gap: `attempt_id`, GitHub's ID of the newest listed attempt of
 -- the delivery when the gap opened (the ID a redelivery names; a gap of a version before this one has none and is never
@@ -20,12 +20,9 @@
 -- webhook posts to this hub (`address_state` `ours` or `foreign_address`, read at `address_at`), and the accepted
 -- delivery up to which its `signature` gaps were made due (`armed_through`: the arm runs again only after a newer one).
 --
--- `gh_redelivery_budget`: one row per identity GitHub counts the asks against (`app:<App ID>`, `installation:<ID>`): the
--- asks of the current hour of the hub's clock (`hour_start`, `this_hour`) and of the hour before (`last_hour`), from
--- which the rolling hour is estimated; a cursor replaced by each ask.
---
--- `gh_owner_hooks`: one row per organization whose webhooks the ledger read (decision O-3): when, how many it listed,
--- how many post to this hub, how many it follows (a cap), whether the list was cut and the read's last error; a cursor.
+-- `gh_redelivery_budget`: one row per identity GitHub counts the asks against (`app:<App ID>`, the App's JWT): the asks
+-- of the current hour of the hub's clock (`hour_start`, `this_hour`) and of the hour before (`last_hour`), from which
+-- the rolling hour is estimated; a cursor replaced by each ask.
 --
 -- `gh_redelivery`: one row per redelivery the hub sent to GitHub, appended once with GitHub's answer and never changed or
 -- deleted (E-66): the hook, the delivery and the attempt it named, when, GitHub's status (0: none) and its outcome
@@ -57,7 +54,7 @@ ALTER TABLE hub.gh_hook_health
   ADD CONSTRAINT gh_hook_health_address CHECK ((address_state IS NULL) = (address_at IS NULL));
 
 CREATE TABLE hub.gh_redelivery_budget (
-  identity   text        PRIMARY KEY CHECK (identity ~ '^(app|installation):[1-9][0-9]{0,19}$'),
+  identity   text        PRIMARY KEY CHECK (identity ~ '^app:[1-9][0-9]{0,19}$'),
   hour_start timestamptz NOT NULL,
   this_hour  integer     NOT NULL DEFAULT 0 CHECK (this_hour >= 0),
   last_hour  integer     NOT NULL DEFAULT 0 CHECK (last_hour >= 0),
@@ -66,20 +63,6 @@ CREATE TABLE hub.gh_redelivery_budget (
 
 REVOKE ALL ON hub.gh_redelivery_budget FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.gh_redelivery_budget TO {writer};
-
-CREATE TABLE hub.gh_owner_hooks (
-  org          text        PRIMARY KEY CHECK (org ~ '^[a-z0-9][a-z0-9-]{0,38}$'),
-  read_at      timestamptz NOT NULL,
-  listed       integer     NOT NULL CHECK (listed >= 0),
-  posting_here integer     NOT NULL CHECK (posting_here >= 0),
-  followed     integer     NOT NULL CHECK (followed >= 0),
-  cut          boolean     NOT NULL,
-  error        text        CHECK (error ~ '^[a-z][a-z_]{0,63}$'),
-  updated_at   timestamptz NOT NULL
-);
-
-REVOKE ALL ON hub.gh_owner_hooks FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON hub.gh_owner_hooks TO {writer};
 
 CREATE TABLE hub.gh_redelivery (
   id          bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

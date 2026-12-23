@@ -4,7 +4,7 @@
 |---|---|
 | `GET /v1/platform/github-mirror` | `platform:admin`, behind the switch `github_delivery_ledger` |
 
-The answer (`view`, three keyed statements of `store` and two bounded ones of `askstore`, nothing read at GitHub):
+The answer (`view`, three keyed statements of `store` and one bounded one of `askstore`, nothing read at GitHub):
 `as_of`, the hub's time; the newest stored delivery's arrival (`newest_delivery_at`); per hook (`store.health`, at most
 `store.MAX_HOOKS`) its kind, `healthy` and the `reasons` it is not, how far its list was compared (`compared_through`,
 `compared_at`), whether a walk is in progress, its last answered list request, its last failure, an import it asked for
@@ -12,9 +12,8 @@ and its open gaps by reason, and since S1c its redelivery state (`redelivery`: `
 GitHub last named the hook's address, and `held_until` while a rate limit, refusal or GitHub error holds its asks); the
 newest open gaps of every hook (`gaps`, at most `store.MAX_GAPS`, `truncated` when older ones were left out), each with
 GitHub's recorded answer of the route (`http_status`), the redeliveries asked for it (`asks`) and when the next one is
-due (`ask_at`, absent when none will be asked); the redelivery budget of each identity (`budgets`: its hour and the asks
-of this and the last hour) and each organization's read of its webhooks (`owner_hooks`: listed, posting here, followed,
-`cut` when more pages existed than the cap, `error`). A hook is healthy when its list was compared within
+due (`ask_at`, absent when none will be asked); and the redelivery budget of each identity (`budgets`: its hour and the
+asks of this and the last hour). A hook is healthy when its list was compared within
 `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open, no import
 was asked for within `ledger.IMPORT_SECONDS` and the last pass had a reading of the App's budget; the reasons are
 `not_compared`, `list_failed`, `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is
@@ -98,13 +97,6 @@ def gap_item(gap: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
-def owner_item(item: dict[str, Any]) -> dict[str, Any]:
-    """One organization's read of its webhooks (module docstring)."""
-    found = {name: value for name, value in item.items() if value is not None}
-    found["read_at"] = format_time(item["read_at"])
-    return found
-
-
 def view(connection: Any, now: datetime, *, mirror: bool = False) -> dict[str, Any]:
     """The answer of the route (module docstring); `mirror`: the switch `github_mirror` is on."""
     hooks = store.health(connection)
@@ -116,7 +108,6 @@ def view(connection: Any, now: datetime, *, mirror: bool = False) -> dict[str, A
         "gaps": [gap_item(gap) for gap in gaps],
         "truncated": truncated,
         "budgets": [{**item, "hour": format_time(item["hour"])} for item in askstore.budgets(connection)],
-        "owner_hooks": [owner_item(item) for item in askstore.owner_hook_reads(connection)],
     }
     if newest is not None:
         found["newest_delivery_at"] = format_time(newest[1])

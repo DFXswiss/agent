@@ -1314,13 +1314,13 @@ groups:
             GitHub's deliveries asked for (ADR-2032 S1c): refused (another
             4XX than 401, 403, 404, 422 or 429; the gap's ask, asked again
             after its wait), unauthorized (401: the App's key or token),
-            forbidden (a 403 that is no rate limit: the App or the
-            installation may not ask), rate_limited (a rate limit of the
-            identity) or server_error (GitHub's own 5XX). The last four hold
+            forbidden (a 403 that is no rate limit: the App may not ask),
+            rate_limited (a rate limit of the App) or server_error (GitHub's
+            own 5XX). The last four hold
             the webhook's asks (until GitHub's named time, else 5 minutes
             doubling up to an hour) and spend no ask of the gap; a gap is
-            asked at most 5 times, and an identity at most 240 (an App) or 60
-            (an installation) times a rolling hour. hub.gh_redelivery names
+            asked at most 5 times, and an App at most 240 times a rolling
+            hour. hub.gh_redelivery names
             GitHub's answers, the route GET /v1/platform/github-mirror the
             hold (runbook hub-operation.md section 2.5).
         data:

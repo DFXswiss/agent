@@ -22,9 +22,8 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
 - `answered`, after GitHub's answer: its row in `gh_redelivery`, the pending mark cleared, a gap GitHub cannot send
   again (`gone`) closed `expired`, an answer that is the hook's (or a request never sent) taking the gap's ask back,
   and the hook's hold set or cleared.
-- `note_address`, `note_owner_hooks`: where the App's webhook posts, and what the ledger read of an organization's
-  webhooks.
-- `budgets`, `owner_hook_reads`: what the operator's route shows of them.
+- `note_address`: where the App's webhook posts.
+- `budgets`: what the operator's route shows of the asks per identity.
 """
 
 from __future__ import annotations
@@ -235,71 +234,10 @@ def note_address(connection: Any, hook: str, state: str, now: datetime) -> None:
     )
 
 
-@dataclass(frozen=True)
-class OwnerHooks:
-    """What one read of an organization's webhooks found (`sources.refresh`): how many GitHub listed, how many post to
-    this hub, how many the ledger follows, whether the list was cut at its pages' cap, and the read's error."""
-
-    org: str
-    listed: int
-    posting_here: int
-    followed: int
-    cut: bool
-    error: str | None = None
-
-
-NOTE_OWNER_HOOKS = (
-    "INSERT INTO hub.gh_owner_hooks AS o (org, read_at, listed, posting_here, followed, cut, error, updated_at)"
-    " VALUES (%(org)s, %(now)s, %(listed)s, %(posting)s, %(followed)s, %(cut)s, %(error)s, %(now)s)"
-    " ON CONFLICT (org) DO UPDATE SET read_at = EXCLUDED.read_at, listed = EXCLUDED.listed,"
-    " posting_here = EXCLUDED.posting_here, followed = EXCLUDED.followed, cut = EXCLUDED.cut, error = EXCLUDED.error,"
-    " updated_at = EXCLUDED.updated_at"
-)
-
-
-def note_owner_hooks(connection: Any, found: OwnerHooks, now: datetime) -> None:
-    """Record a read of an organization's webhooks (one row per organization, replaced by each read)."""
-    connection.execute(
-        NOTE_OWNER_HOOKS,
-        {
-            "org": found.org,
-            "now": now,
-            "listed": found.listed,
-            "posting": found.posting_here,
-            "followed": found.followed,
-            "cut": found.cut,
-            "error": found.error,
-        },
-    )
-
-
 BUDGETS = "SELECT identity, hour_start, this_hour, last_hour FROM hub.gh_redelivery_budget ORDER BY identity LIMIT %s"
-OWNER_HOOK_READS = (
-    "SELECT org, read_at, listed, posting_here, followed, cut, error FROM hub.gh_owner_hooks ORDER BY org LIMIT %s"
-)
 
 
 def budgets(connection: Any) -> list[dict[str, Any]]:
     """The asks per identity (`gh_redelivery_budget`), at most `MAX_HOOKS` rows, by key."""
     rows = connection.execute(BUDGETS, (store.MAX_HOOKS,)).fetchall()
     return [{"identity": str(r[0]), "hour": r[1], "this_hour": int(r[2]), "last_hour": int(r[3])} for r in rows]
-
-
-def owner_hook_reads(connection: Any) -> list[dict[str, Any]]:
-    """The reads of the organizations' webhooks (`gh_owner_hooks`), at most `MAX_HOOKS` rows, by key."""
-    rows = connection.execute(
-        OWNER_HOOK_READS,
-        (store.MAX_HOOKS,),
-    ).fetchall()
-    return [
-        {
-            "org": str(r[0]),
-            "read_at": r[1],
-            "listed": int(r[2]),
-            "posting_here": int(r[3]),
-            "followed": int(r[4]),
-            "cut": bool(r[5]),
-            "error": r[6],
-        }
-        for r in rows
-    ]

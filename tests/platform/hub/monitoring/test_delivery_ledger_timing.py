@@ -101,9 +101,7 @@ INSERT INTO hub.gh_redelivery (hook, delivery_id, attempt_id, asked_at, http_sta
 SELECT 'app:' || (g %% %(hooks)s), 'closed-' || g, g, %(now)s - interval '9 days', 202, 'asked'
   FROM generate_series(1, %(asked)s) g;
 INSERT INTO hub.gh_redelivery_budget (identity, hour_start, this_hour, last_hour, updated_at)
-SELECT 'app:' || g, %(now)s, 0, 0, %(now)s FROM generate_series(1, %(hooks)s) g;
-INSERT INTO hub.gh_owner_hooks (org, read_at, listed, posting_here, followed, cut, updated_at)
-VALUES ('dfx-org', %(now)s, 400, 3, 2, true, %(now)s)
+SELECT 'app:' || g, %(now)s, 0, 0, %(now)s FROM generate_series(1, %(hooks)s) g
 """
 SEEDED = (
     "hub.github_delivery_raw",
@@ -111,7 +109,6 @@ SEEDED = (
     "hub.gh_delivery_gap",
     "hub.gh_redelivery",
     "hub.gh_redelivery_budget",
-    "hub.gh_owner_hooks",
 )
 ASKED = 500_000
 """Redeliveries recorded before (S1c): the record is appended to only, so its size bounds no statement."""
@@ -189,13 +186,11 @@ def _route_plans(connection: Any) -> None:
         "figures.POSITION": mirror_timing._plan(connection, mirror_figures.POSITION, ()),
         "figures.TOTALS": mirror_timing._plan(connection, mirror_figures.TOTALS, ()),
         "askstore.BUDGETS": mirror_timing._plan(connection, askstore.BUDGETS, (store.MAX_HOOKS,)),
-        "askstore.OWNER_HOOK_READS": mirror_timing._plan(connection, askstore.OWNER_HOOK_READS, (store.MAX_HOOKS,)),
     }
     for name, plan in plans.items():
         print("plan", name, plan)
-    for name, table in (("askstore.BUDGETS", "gh_redelivery_budget"), ("askstore.OWNER_HOOK_READS", "gh_owner_hooks")):
-        assert "Limit" in plans[name]  # one row per identity or organization, at most `store.MAX_HOOKS` (S1c)
-        assert re.findall(r" on (\w+)", plans[name]) == [table]
+    assert "Limit" in plans["askstore.BUDGETS"]  # one row per identity, at most `store.MAX_HOOKS` (S1c)
+    assert re.findall(r" on (\w+)", plans["askstore.BUDGETS"]) == ["gh_redelivery_budget"]
     assert set(mirror_figures.STATEMENTS) == {mirror_figures.POSITION, mirror_figures.TOTALS}
     assert "gh_hook_health" in plans["store.HEALTH"]
     assert "Limit" in plans["store.HEALTH"]
@@ -503,11 +498,6 @@ def test_every_statement_of_the_job_stays_below_100_ms(
             )
         ),
         "note_address": run(lambda c: askstore.note_address(c, HOOK, "ours", now)),
-        "note_owner_hooks": run(
-            lambda c: askstore.note_owner_hooks(c, askstore.OwnerHooks("dfx-org", 400, 3, 2, True), now)
-        ),
-        "budgets and owner_hook_reads (the route's)": run(
-            lambda c: (askstore.budgets(c), askstore.owner_hook_reads(c))
-        ),
+        "budgets (the route's)": run(askstore.budgets),
     }
     _report(_measure(statements))

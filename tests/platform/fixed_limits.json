@@ -2718,9 +2718,6 @@
   },
   "src/agent_hub/deliveryledger/redelivery.py": {
    "MAX_HOLD_SECONDS": "time"
-  },
-  "src/agent_hub/deliveryledger/sources.py": {
-   "MAX_OWNER_HOOKS_PER_ORG": "rate"
   }
  },
  "slices": {
@@ -4770,8 +4767,7 @@
    "/properties/mirror/properties/reasons/items/properties/count/maximum": "integer",
    "/properties/mirror/properties/reasons/maxItems": "answer",
    "/properties/mirror/properties/ties/items/properties/count/maximum": "integer",
-   "/properties/mirror/properties/ties/maxItems": "answer",
-   "/properties/owner_hooks/maxItems": "answer"
+   "/properties/mirror/properties/ties/maxItems": "answer"
   },
   "contracts/audit/github_hook.create.json": {
    "/properties/app_id/maximum": "integer",

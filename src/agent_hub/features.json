@@ -457,14 +457,6 @@
         "local": true
       }
     },
-    "github_owner_hook_ledger": {
-      "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
-      }
-    },
     "github_mirror": {
       "environments": {
         "dev": true,

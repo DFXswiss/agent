@@ -869,17 +869,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_redelivery": (
             "record",
             "one row per redelivery the hub asked GitHub for, never deleted (ADR-2032 S1c, E-66): at most 240 a rolling"
-            " hour per App and 60 per installation (agent_hub.deliveryledger.redelivery.PER_HOUR)",
+            " hour per App (agent_hub.deliveryledger.redelivery.PER_HOUR)",
         ),
         "gh_redelivery_budget": (
             "latest",
-            "one row per identity GitHub counts the hub's redeliveries against (ADR-2032 S1c): the Apps and the"
-            " installation whose webhooks the ledger compares",
-        ),
-        "gh_owner_hooks": (
-            "latest",
-            "one row per organization whose webhooks the ledger read (ADR-2032 S1c, decision O-3): the one the"
-            " provider's installation is on",
+            "one row per identity GitHub counts the hub's redeliveries against (ADR-2032 S1c): the Apps whose webhooks"
+            " the ledger compares",
         ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),

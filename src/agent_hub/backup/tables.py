@@ -762,10 +762,6 @@ EXCLUDED: Mapping[str, str] = {
         "the redeliveries of the current and the last hour per GitHub identity (ADR-2032 S1c): no org's data; a"
         " restored hub counts from zero, within GitHub's own limits, which its bounds stay far below"
     ),
-    "gh_owner_hooks": (
-        "the ledger's last read of an organization's webhooks (ADR-2032 S1c): no org's content; a restored hub reads"
-        " them again within the hour"
-    ),
     "hub_start": (
         "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
         " starts its own record anew; the hub's backup of its database holds them"

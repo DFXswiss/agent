@@ -55,15 +55,5 @@
       "this_hour": 1,
       "last_hour": 12
     }
-  ],
-  "owner_hooks": [
-    {
-      "org": "dfx-org",
-      "read_at": "2026-12-22T17:30:00.000Z",
-      "listed": 3,
-      "posting_here": 1,
-      "followed": 1,
-      "cut": false
-    }
   ]
 }

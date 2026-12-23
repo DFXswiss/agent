@@ -1,7 +1,7 @@
 """U-HUB-delivery-ledger-listing (ADR-2032 S1): GitHub's list of a webhook's deliveries as the hub reads it, the gap
-reason of each answer, the sources of the hooks it may list (the webhooks of the Apps it holds the key of, and
-those of decision O-3 behind their own switch), and the reader App's list on the networked GitHub double,
-counted by S0's counter as every request of its client (the redelivery: `test_redelivery_sources`)."""
+reason of each answer, the sources of the hooks it may list (only the webhooks of the Apps it holds the key of: the
+owners' webhooks need the permission "Webhooks", which is not set), and the reader App's list on the networked GitHub
+double, counted by S0's counter as every request of its client (the redelivery: `test_redelivery_sources`)."""
 
 from __future__ import annotations
 

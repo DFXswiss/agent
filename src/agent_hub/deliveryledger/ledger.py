@@ -3,10 +3,10 @@
 
 GitHub keeps for three days the list of every delivery it tried (ADR-1937 section 2). The job `deliveryledger.compare`
 (`agent_hub.deliveryledger.jobs`) runs every `PASS_SECONDS` while the switch `github_delivery_ledger` is on, and for
-every webhook of `sources.of` (the webhooks of the GitHub Apps whose key the hub holds, and the owners' webhooks of
-decision O-3 while their own switch is on) does one pass under the hook's lease (`store.claim` with the pass's own ID; a
-second hub process skips a hook another one holds, and every later transaction of the pass first checks with
-`store.hold` that it still holds it, else the pass ends with `LeaseLost` and writes nothing more). A pass sends no
+every webhook of `sources.of` (the webhooks of the GitHub Apps whose key the hub holds) does one pass under the hook's
+lease (`store.claim` with the pass's own ID; a second hub process skips a hook another one holds, and every later
+transaction of the pass first checks with `store.hold` that it still holds it, else the pass ends with `LeaseLost` and
+writes nothing more). A pass sends no
 request after `DEADLINE_SECONDS`; its lease lasts `LEASE_SECONDS`, the deadline, one request and the pass's last
 statements together. The passes of the hooks run one after another; a pass that fails otherwise is logged and the next
 hook's pass runs (`run_job`). The one write at GitHub is the redelivery of step 5, only while the switch
@@ -103,9 +103,9 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from agent_hub.db.pool import transaction
-from agent_hub.deliveryledger import askstore, listing, redelivery, sources, store
+from agent_hub.deliveryledger import listing, redelivery, sources, store
 from agent_hub.features import GITHUB_DELIVERY_LEDGER, GITHUB_DELIVERY_REDELIVERY
-from agent_hub.pulls.github_app import SLOW_RECONCILE_SECONDS, TIMEOUT_SECONDS
+from agent_hub.pulls.github_app import PAUSE_BELOW, SLOW_RECONCILE_SECONDS, TIMEOUT_SECONDS
 
 LOG = logging.getLogger("agent_hub.deliveryledger")
 PASS_SECONDS = 30.0
@@ -132,10 +132,9 @@ WINDOW_SECONDS = 3 * 86_400
 MAX_MISSING = 2000
 """Open gaps of one walk (`failed`, `unstored`) or of a wrong secret (`signature`) above which the owner's state is
 imported again instead (plan section 5.2)."""
-BUDGET_FLOOR = listing.BUDGET_FLOOR
-"""Points of the App's own limit below which the ledger sends nothing (1 000, five times `PAUSE_BELOW`, which a test
-pins; the value lives in `listing` so the provider's owners' token keeps it too). The other users of the App's JWT are
-the token mints and the verification of the providers: one mint per kept token key (App role, installation, tenant,
+BUDGET_FLOOR = 5 * PAUSE_BELOW
+"""Points of the App's own limit below which the ledger sends nothing (1 000). The other users of the App's JWT are the
+token mints and the verification of the providers: one mint per kept token key (App role, installation, tenant,
 repository, permissions) about once an hour, and the guard of the App's clients pauses every request below
 `PAUSE_BELOW` (200). The ledger stops 800 points above that pause, four times its reserve, which carries 800 mints in
 the hour of one reading; S0's counter measures the mints (`POST /app/installations/*/access_tokens`)."""
@@ -735,17 +734,12 @@ def lines(connection: Any, now: datetime, hooks: frozenset[str], expected: froze
 
 def run_job(context: Any) -> None:
     """The job `deliveryledger.compare`: one pass of every hook while the switch is on, one after another, with the
-    redelivery while `github_delivery_redelivery` is on; the owners' webhooks of O-3 are read first while their switch
-    is on (`sources.refresh`, its result recorded in `gh_owner_hooks`); a pass that fails is logged and the next hook's
-    pass runs (module docstring). The asks of every pass of one run share one count per identity
-    (`redelivery.Spent`)."""
+    redelivery while `github_delivery_redelivery` is on; a pass that fails is logged and the next hook's pass runs
+    (module docstring). The asks of every pass of one run share one count per identity (`redelivery.Spent`)."""
     config = context.config
     if not config.features.enabled(GITHUB_DELIVERY_LEDGER):
         return
     redeliver = config.features.enabled(GITHUB_DELIVERY_REDELIVERY)
-    for read in sources.refresh(config, context.clock().timestamp()):
-        with transaction(context.pool) as connection:
-            askstore.note_owner_hooks(connection, read, context.clock())
     address = sources.webhook_address(config) if redeliver else None
     spent = redelivery.Spent()
     for source in sources.of(config):
