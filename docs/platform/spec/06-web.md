@@ -395,7 +395,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: its full list: every subscription with search, order and filters (§8.2, ADR-796)
   - Right: user
 - Route: `/subscriptions/access`
-  - Screen: model access, credentials, model access of the organization (§8.2)
+  - Screen: model access, credentials, model access of the organization, and for an active admin the KAS login of each of its organizations (switches `org_kas` and `org_subscriptions`, §8.2)
   - Right: user
 - Route: `/o/:org/billing`
   - Screen: credit and usage of the organization (12-billing.md §9)
@@ -4362,7 +4362,8 @@ German addresses the person as "du" and says "Session".
   of the page "My subscriptions" with its windows on the third level; `/settings#quotas` leads there.
   OpenRouter/API-key
   spend is in monitoring (§9).
-- Credentials list with version and "Delete".
+- Credentials list with version, the time of the last change and "Delete".
+  Every row says "Version {version}, changed {time}" with the kit's time label (`TimeSentence`, ADR-796 C7: a relative time, the exact local time on demand).
   A `claude_subscription` record shows its origin ("long-lived token" for
   `setup_token`, "from the Claude Code login" for `login_token`, ADR-056) and, for a login token, its expiry
   (an expired one highlighted).
@@ -4374,6 +4375,49 @@ German addresses the person as "du" and says "Session".
   heading); a settings page opened with the anchor of a section scrolls that section into view once it is on the page,
   and again while the page's lazy sections render, until the user scrolls, touches, clicks or types
   (`settings/useHashScroll.ts`).
+- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has `org_kas` on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+  - The notice (catalog `credentials.list.kas.*`): `move-needed` while the user is an active admin of an organization ("This KAS login belongs to the organization now: move it there.", and that until then only the user reads and deletes it).
+  - `no-admin` without such an organization: only an admin of the organization moves it, after storing it for the organization; the user then deletes the own one.
+  - `unopened` for a record that does not open here: it cannot be moved, because the move opens it with the user's key; the row offers only "Delete", and an admin stores the organization's KAS login.
+  - "Move to the organization" moves it without the password being typed again (`moveKasToOrg`).
+    The browser opens it with the user's `CK` and seals the same body again under the organization's newest key epoch, with the same record ID and the version + 1 (`POST /v1/orgs/{org}/kas/move`).
+  - The targets are the organizations the user is an active admin of (`kasMoveTargets`).
+    The only team organization is preselected and no choice is shown.
+    Among several team organizations the select "Organization" starts at "Choose an organization", and "Move to the organization" waits for the choice.
+    A private organization is listed, marked as the user's private one, only as an explicit choice and never preselected.
+  - A refusal: `move-exists` for `409 conflict` `exists` ("This organization already has a KAS login, so nothing was moved.", the user's own record stays), `move-conflict` for `version_conflict` (nothing was moved; reload and try again), else "Moving failed: {reason}".
+    After a move the list and the organization's cards are read again.
+
+**The organization's KAS login ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) and [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md) as amended on 2026-12-23).**
+Below the credentials list there is one card "KAS login of the organization – {organization}" for every organization the user is an active admin of (`OrgKas.tsx`, core `core/credentials/orgkas.ts`).
+It shows only while the hub has `org_kas` and `org_subscriptions` on (`kasAdminOrgs`); nobody else sees anything of it.
+The organization is named from its verified log, a private organization marked as the user's private one.
+The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS login?"
+- Status (`GET /v1/orgs/{org}/kas`, opened with the organization's key by `openOrgKas` with the rule of a former author, `orgKasAuthorKey` of `orgkeys.ts`), never the password:
+  - "Loading the KAS login…";
+  - "No KAS login is stored.";
+  - "Login {login}, version {version}, changed {time}" with the kit's time label (ADR-796 C7);
+  - a record that does not open: "The stored KAS login cannot be opened here ({reason})." with "Replace or delete it.";
+  - a failed read: "The KAS login could not be loaded: {reason}".
+- Actions (ADR-796 C13, the menu "More actions for the KAS login"): without a login the primary action "Store KAS login"; with one "Show password" (or "Hide password" while it is shown), "Replace KAS login" in the menu and "Delete" apart in red.
+- "Store KAS login" and "Replace KAS login" open a form of "Login" and "Password", the password never prefilled.
+  A malformed entry is `credentials.orgkas.invalid` (the login's characters and length, the password's length).
+  It sends `PUT /v1/orgs/{org}/kas`: sealed under the organization's newest epoch, author the user, the stored record ID kept, one retry after a concurrent write.
+  A failure is "Storing failed: {reason}", a success "The KAS login is stored for the organization."
+- An organization without a credential key yet gets its first key epoch from the admin's store or move (`ensureOrgKey`, as the agent tool's `ensure_key`).
+- "Show password": the browser first reports the reveal (`POST /v1/orgs/{org}/kas/reveal` with the version it opened; the hub writes `credential.reveal` without the value).
+  Only after that answered does it show the password, on this page alone: "Password (hidden again after {seconds} seconds and when you leave the page):", the password (wrapping, ADR-796 C12) and "Copy password".
+  It is hidden again after 30 s, when the page is hidden, when the user leaves the page, and before "Replace KAS login" or "Delete"; an answer that arrives after that shows nothing.
+  A refused or failed reveal says "The password could not be shown: {reason}" and reads the card again.
+- "Delete" asks with "Cancel" and "Delete" (`credentials.orgkas.delete.body`: it is deleted for every admin, and the agent tool can no longer take mailboxes over with it), titled "Delete the organization's KAS login?"
+  It sends `DELETE /v1/orgs/{org}/kas` (`404` counts as done); a failure is "Deleting failed: {reason}".
+- The failure texts name their cases:
+  - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, `epoch_stale`): "another admin changed the KAS login meanwhile.";
+  - `credentials.orgkas.key-missing` for a key that exists but has not reached this admin yet (a device or another admin's browser passes it on);
+  - `credentials.orgkas.readers-unknown` when the members cannot be verified in this browser, so the first epoch was not made;
+  - every other code the text of the error catalog.
+- The password lives only in the card's state (never a store, the address, a log or an error).
+  The reveal is the shared hook `useReveal` (`ui/hooks/useReveal.ts`) with a time limit and the page's visibility; the vault's "Show a value" (§8.5) uses it without them.
 
 **Claude subscriptions (KOR-69, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md)).**
 Settings section
@@ -4635,6 +4679,7 @@ The core is
   browser opens the item and shows that value until "Hide", another field or closing the panel.
   The value lives only in
   the panel's state; it is never stored, logged, put into the address or sent.
+  The panel uses the shared reveal hook `useReveal` (`ui/hooks/useReveal.ts`, also the KAS login's of §8.2) without a time limit: choosing another field, "Hide" or closing the panel ends a reveal, so an answer still on its way shows nothing.
   No other view shows a value of an item.
 
 The user's agent does the same with `agent-platform vault list|add|rotate --merge|revoke|policy|vm|confirm`; "Show a
