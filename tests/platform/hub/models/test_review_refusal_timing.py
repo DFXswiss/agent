@@ -139,13 +139,14 @@ def scene(request: pytest.FixtureRequest, keys: Keys, owner: psycopg.Connection[
     the test is decided after the task's first prompt (rule 3b reads only those)."""
     request.getfixturevalue("estate")  # the volume of `test_review_child_timing` first
     desk = _desk(keys)
-    _pooled(keys)
-    _obeying(keys, CAPACITY_MOVE, RUNTIME, REVIEW2_REFUSAL)
-    task, session = desk.started()
-    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
-    keys.bill.scene.sessions[session] = (task, desk.wg)
-    _other_device(keys, MODEL_ACCESS_ORDER)
+    # the scene's own test data (a request of the hub inside stays measured, `statement_budget.fixture_setup`)
     with statement_budget.fixture_setup("scene"):
+        _pooled(keys)
+        _obeying(keys, CAPACITY_MOVE, RUNTIME, REVIEW2_REFUSAL)
+        task, session = desk.started()
+        desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+        keys.bill.scene.sessions[session] = (task, desk.wg)
+        _other_device(keys, MODEL_ACCESS_ORDER)
         with keys.hub.pool.connection() as connection, connection.transaction():
             now = keys.hub.clock()
             others = {"count": OPERATIONS, "now": now - timedelta(days=1), "device": keys.device.id}
