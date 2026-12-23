@@ -467,6 +467,17 @@ async def bound(context: Any, session_id: str, conn: Any = None) -> str | None:
     return pool.bindings.get(session_id)
 
 
+async def stored_binding(context: Any, session_id: str) -> str | None:
+    """The entry the store binds `session_id` to (`runner.operator_binding`), read without a pool: after a restart
+    no pool may exist yet whose bindings `bound` reads (`gateways._shared_held`)."""
+    async with store_session(context.pool) as conn:
+        cursor = await conn.execute(
+            "SELECT file_name FROM runner.operator_binding WHERE session_id = %s", (session_id,)
+        )
+        row = await cursor.fetchone()
+    return None if row is None else str(row[0])
+
+
 async def bind(context: Any, pool: Pool, session_id: str, name: str) -> None:
     await load(context, pool)
     pool.bindings[session_id] = name
@@ -561,13 +572,17 @@ def _desired(context: Any) -> Mapping[str, Any] | None:
     return None if service is None else service.env.desired
 
 
-def ensure(context: Any) -> Pool | None:
+def ensure(context: Any, *, held: bool = False) -> Pool | None:
     """The pool of the daemon; one without the directory is made once the desired state lists a shared
-    subscription (module docstring)."""
+    subscription (module docstring), or - `held`: a session of this device holds or is bound to a shared entry by
+    its persisted state (`gateways._shared_held`) - once the desired state has the complete list, also an empty one,
+    so a daemon restarted after the list dropped that entry evaluates the list against what the session holds
+    (Review 2 of #2371, finding 1)."""
     found = pool_for(context)
     if found is not None or context is None or getattr(context, "identity", None) is None:
         return found
-    if not listed_shared(_desired(context)):
+    listed = listed_shared(_desired(context))
+    if not listed and not (held and listed is not None):
         return None
 
     def log(text: str) -> None:
