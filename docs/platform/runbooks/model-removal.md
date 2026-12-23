@@ -93,7 +93,7 @@ ORDER BY seq;
    - `settings.put` records `subagent_model_id` only while one is set or the request named the field (`me/routes.py:455-463`).
    - The model a `subagent.request` named is in no audit row of these actions.
    The counts of step 2 are the authority for what is stored now; the audit only helps to date it.
-5. Answer each place found as its section says: a workgroup default first (section 6), because it refuses new tasks.
+5. Answer each place found as its section says: a workgroup default first (section 6), because it refuses new tasks while the feature `multi_agent` is on.
 
 The repository offers no operator command for this check; the queries are by hand.
 
@@ -118,17 +118,41 @@ What a person must check for this case:
 1. The operator's release record of the production host: whether a commit that holds `d5225b916` and not `b6c021b68` (for example `09d8d5c9f`) was released, and from when to when it ran.
 2. The release record of the production runner devices for the same interval (the release command of [platform-release.md](platform-release.md) section 1, which lives in the operator's infrastructure repository).
 3. Only if one of them ran such a commit, or for STG in its interval above: steps 2 to 4 of section 2 with `('claude-opus-5-6'), ('claude-sonnet-5-6')` and the start `2026-12-22 20:24:04+00`.
-4. Whether a session ran one of the two models: the session audit rows that carry a model ID can show it, `session.agent_starting` and `session.idle` with `model_id`, and `session.model_switched` with `from_model` and `to_model` (their schemas, `src/agent_hub/audit/detail_schemas.py:3708-3715`, `:3869-3876`, `:3903-3924`), read-only:
+4. Whether a session used one of the two models; the hub's records tell attempted starts, reported states and ordered changes apart from recorded requests:
+   - A session state row carries the session's `model_access` and `model_id` as stored after the transition (`src/agent_hub/sessions/transitions.py:326-338`).
+   - `session.agent_starting` is an attempted start: a start can still fail or time out after it (`src/agent_runner/sessions/start.py:364-374`, `src/agent_runner/startguard/reconcile.py:1-23`).
+   - `session.working` and `session.idle` are states the runner reported; the first `working` of a start follows the acceptance of its initial prompt (`reconcile.py:4-5`).
+   - `session.model_switched` is a change the hub ordered, not a use: `from_model` and `to_model` name its direction, and the cause `model_unavailable` records a wait for an access to the model, with the same model on both sides (`src/agent_hub/models/moves.py:1-19`, `:119-130`).
+   - Their schemas: `src/agent_hub/audit/detail_schemas.py:3708-3715`, `:4189-4195`, `:3869-3876` and `:3903-3924`.
 
 ```sql
 WITH removed(model) AS (VALUES ('claude-opus-5-6'), ('claude-sonnet-5-6'))
-SELECT seq, at, action, org_id, wg_id, task_id, session_id, device_id FROM hub.audit
+SELECT seq, at, action, org_id, wg_id, task_id, session_id, device_id,
+       detail ->> 'model_access' AS model_access, detail ->> 'model_id' AS model_id,
+       detail ->> 'from_access' AS from_access, detail ->> 'from_model' AS from_model,
+       detail ->> 'to_access' AS to_access, detail ->> 'to_model' AS to_model, detail ->> 'cause' AS cause
+FROM hub.audit
 WHERE at >= '2026-12-22 20:24:04+00'
-  AND ((action IN ('session.agent_starting', 'session.idle') AND detail ->> 'model_id' IN (SELECT model FROM removed))
+  AND ((action IN ('session.agent_starting', 'session.working', 'session.idle')
+        AND detail ->> 'model_id' IN (SELECT model FROM removed))
     OR (action = 'session.model_switched' AND (detail ->> 'from_model' IN (SELECT model FROM removed)
                                                OR detail ->> 'to_model' IN (SELECT model FROM removed))))
 ORDER BY seq;
 ```
+
+   Recorded requests are the rows of `hub.token_usage` with positive `requests` (`src/agent_hub/db/migrations/20261212095519_token_usage.sql:30-44`).
+   Their attribution is limited: a row's `model_id` is the model of the usage item, else the session's, else empty (`:18`), so a row whose item named no model shows the session's model, not necessarily the model of the request.
+   Read-only, from the five-minute slot of the start:
+
+```sql
+WITH removed(model) AS (VALUES ('claude-opus-5-6'), ('claude-sonnet-5-6'))
+SELECT slot, session_id, org_id, user_id, access, model_id, requests, input_tokens, output_tokens, cost_micro_usd
+FROM hub.token_usage
+WHERE slot >= '2026-12-22 20:20:00+00' AND requests > 0 AND model_id IN (SELECT model FROM removed)
+ORDER BY slot, session_id;
+```
+
+   No audit row alone shows that a request ran on the model; the usage rows count requests, with the attribution above.
 
 The overlap with #1979 (#2154 said that no `develop` commit after `d5225b916` touched the eight files; that is wrong for one file):
 
@@ -149,7 +173,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
   - a session bound to a model runs that model, whatever the task names;
   - a child's own requested model, and then the owner's subagent setting it took, come before the task's model;
   - a role preference is never required, and the decision falls back as for the owner's default.
-- For a session whose decision requires the removed model the hub's order names no access: `model_access_unavailable` without an effective pin, `combination_unavailable` with the detail `credential` with one (`_pinned_order`, `access.py:2429-2439`; `pinning.effective`, `pinning.py:176-185`).
+- For a session whose decision requires the removed model the hub's order names no access, apart from the kept orders of section 7; without a wait it is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with one (`_pinned_order`, `access.py:2429-2439`; `pinning.effective`, `pinning.py:176-185`), with the exception for production logs of section 7.
 - What that order does to a session that has started or runs is section 7.
 - Tests: `test_a_pinned_task_refuses_a_model_the_catalog_no_longer_offers_before_its_pin` and `test_the_combination_never_changes_and_the_model_stays_inside_it`, both in `tests/platform/hub/models/test_pinned.py`.
 
@@ -159,7 +183,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 - A new child takes `hub.user_settings.subagent_model_id` only when nothing else names its model (`setting_model`, `src/agent_hub/operations/children.py:95-110`, used at `:131` and `:164`).
 - It takes none when its `subagent.request` named a model, when the hub chose the organization's executor model for it (`requested_model`), and for every child of a task handled by `orchestrator`.
 - A child that took it keeps it (`hub.session.subagent_setting_model`) and decides for it as a required model while it is not bound (`SETTING_MODEL`, `REQUIRED_MODEL`, `access.py:1171-1196`).
-- With a removed ID the hub's order for such a child names no access: `model_access_unavailable` without an effective pin, `combination_unavailable` with the detail `credential` with one (`_pinned_order`); its start fails with that reason (`src/agent_runner/model/ordered.py:353-357`).
+- With a removed ID the hub's order for such a child names no access, with the reasons and exceptions of section 7; its start fails with the reason of that order (`src/agent_runner/model/ordered.py:353-357`).
 - The way around it: the request names its own `model_id` (one the checks of the request accept), or the person clears or changes the setting.
 - The setting cannot be written with a removed ID again (`me/routes.py:360-371`, `400 params_invalid` at `/subagent_model_id`).
 - Tests that pin it, in `tests/platform/hub/models/test_subagent_model.py`: `test_the_model_of_the_request_wins_over_the_subagent_setting`, `test_the_setting_is_read_for_the_owner_of_the_task`, `test_a_task_handled_by_an_orchestrator_takes_nothing_from_the_setting` and `test_a_subagent_setting_no_access_serves_gives_no_access_and_never_another_model`.
@@ -171,12 +195,14 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 
 - `hub.wg_agent_default.model_id` is checked only when an admin sets it (`checked` and `set_default`, `defaults.py:165-177`, `:180-230`).
 - `defaults.of` reads it back without a check (`defaults.py:73-81`), and `defaults.within` gives it to a new task (`defaults.py:128-140`).
-- The feature `multi_agent` is on in every environment (`src/agent_hub/features.json:52-58`).
-- So a new task that names no combination and no model takes the default, and `pinning.for_new_task` refuses it with `400 request_invalid` at `/model_id` (`pinning.py:143-147`); no task is created.
-- That holds for a new task of the web or the agent tool and for a captured task or an analysis while the default's program is the first or the second (`limited`).
-- A window of the agent tool and a task handled by an orchestrator session (`window`, `first_only`) inherit only a default of the first program; for another program's default they take the creator's current access without a model (`pinning.py:134`, `defaults.py:136-140`).
+- A new task reads the default only through `pinning.for_new_task`, which the hub calls only while the feature `multi_agent` is on (`src/agent_hub/tasks/service.py:719-731`); its configuration per environment is `src/agent_hub/features.json`.
+- While the feature is off, a new task gets no pin and no default, and only the model its request names is checked against the catalog (`service.py:718`, `:732-733`).
+- While it is on:
+  - a new task that names no combination and no model takes the default, and `pinning.for_new_task` refuses it with `400 request_invalid` at `/model_id` (`pinning.py:143-147`); no task is created;
+  - that holds for a new task of the web or the agent tool and for a captured task or an analysis while the default's program is the first or the second (`limited`);
+  - a window of the agent tool and a task handled by an orchestrator session (`window`, `first_only`) inherit only a default of the first program; for another program's default they take the creator's current access without a model (`pinning.py:134`, `defaults.py:136-140`);
+  - a request that names its own `model_id` replaces the default's model (`pinning.py:145`); it passes only when that model is one of the default's combination (`pinning.py:146-147`) and passes the general check of a task's model.
 - The hosted orchestrator is never pinned and not affected (`pinning.py:130-133`).
-- A request that names its own `model_id` replaces the default's model (`pinning.py:145`); it passes only when that model is one of the default's combination (`pinning.py:146-147`) and passes the general check of a task's model.
 - The reset: an admin of the workgroup's organization who also writes in the workgroup sets the default again without the model.
 - By the route: `PUT /v1/workgroups/{wg}/agent-default` with the same `agent_program`, `provider_family` and `access_kind` and `model_id` null.
 - By the agent tool: `agent-platform wg agent-default set --wg <wg> --program <program> --family <family> --access <kind>` without `--model`.
@@ -203,20 +229,27 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
   - The decisions that follow an observation or a refusal its runner reported are occasions too: they reach the hub as outbox items and are decided right after the answer (`occasions.py:4-7`), and the periodic job decides again for a session whose such decision may have failed (`occasions.py:45-49`).
   - The periodic job considers only some live sessions: those whose wait has ended, those on a subscription of the organization, those without an access, and those whose order names an access with an undecided limit (`occasions.py:39-52`, `:290-304`).
   - A session on its owner's own subscription, own API key or DFX access with no such occasion keeps its order.
-- At a decision no step serves the removed model, and the hub's order names no access: `model_access_unavailable` without an effective pin, `combination_unavailable` with the detail `credential` with one (`_pinned_order`).
-- Exception: a session on its owner's own subscription keeps its current order while the provider refuses that subscription and no other access is allowed (`_holds`, `access.py:2559-2588`); the decision after the refusal ended takes the access away.
+- At a decision no step serves the removed model.
+- An order without an access and without a wait is `model_access_unavailable` without an effective pin and `combination_unavailable` with the detail `credential` with one (`_pinned_order`, `access.py:2429-2439`); for a task that has read production logs it is `model_quota_exhausted` (`access.py:621-624`).
+- An order can also name a wait without an access when the walk skipped an access with a release: for a child always, for a main session when none of those it could start on has one (`order_of`, `access.py:621-632`).
+- Two exceptions keep the current order:
+  - a session on its owner's own subscription keeps it while the provider refuses that subscription and no other access is allowed (`_holds`, `access.py:2559-2588`); the decision after the refusal ended takes the access away;
+  - a session whose current order waits keeps that waiting order while the release it waits for has passed and its own offset has not, also when the new walk finds no access (`_spreading`, `access.py:590-599`, `:2319-2329`); only a decision past the offset can give the order without an access.
+- A kept order that names an access is no order without an access, and the following points do not apply to it.
 - The runner carries out an order without an access at its next refresh of the session (`refresh`, `src/agent_runner/model/gateways.py:676-686`; `_without_access`, `:326-339`):
   - a child whose order waits keeps its gateway, unless the shared release it is bound to has ended, which takes its access away at once;
-  - every other session gets the withdrawn credential (`_withdraw`, `gateways.py:589-602`);
-  - a main session whose order says what it runs on next is paused (`_paused`, `gateways.py:605-636`), but an order without an access names nothing to run on;
-  - so a running session fails with `model_access_unavailable`, also when the hub's order names `combination_unavailable` (`gateways.py:599`).
-- A later start or resume fails with the reason of the order (`ordered.py:353-357`): `combination_unavailable` for a pinned session.
+  - every other session gets the withdrawn credential (`_withdraw`, `gateways.py:589-602`).
+- After the withdrawal a main session is paused instead of failed when `ordered.outcome` gives a wait or an access for its order (`_paused`, `gateways.py:605-636`).
+  - `outcome` returns the wait of an order that waits before it checks whether the order names an access (`ordered.py:485-496`), so a main session whose order waits without an access gets a `wait` pause with the order's `until`.
+  - For an order without an access and without a wait `outcome` gives nothing (`ordered.py:495-496`), so the main session is not paused.
+- A session whose access was withdrawn and that is not paused - a child always (`gateways.py:613-614`), a main session as above or in a state that cannot be paused (`:620-623`) - fails with `model_access_unavailable`, also when the hub's order names `combination_unavailable` (`gateways.py:599`).
+- A start or resume that tries an order without an access fails with the reason of the order (`ordered.py:353-357`).
 - Until the access is taken away, the guest gateway admits each request only while the session holds a credential, its policy allows the model and the budget is not used up (`src/agent_guest/gateway.py:787-800`, else `503`, `400 model_not_allowed` or `429`).
 - The policy is the one the runner provisioned with the credential and changes only when the runner provisions the session again; a runner's catalog that still names the model is no promise that the requests pass.
 
 ## 8. Open points for the owner
 
-1. A workgroup default whose model the catalog no longer offers refuses every new task of the workgroup that inherits it, and nothing marks it: `GET /v1/workgroups/{wg}` shows the stored model as it is.
+1. While the feature `multi_agent` is on, a workgroup default whose model the catalog no longer offers refuses every new task of the workgroup that inherits it, and nothing marks it: `GET /v1/workgroups/{wg}` shows the stored model as it is.
    Whether the hub should then fall back to the program's default model, or mark the default, is a decision of the owner; this runbook changes no behaviour.
 2. A task-handling setting of an organization that names a removed model cannot be changed in any field until that model is replaced (section 6).
 3. The repository has no operator command that lists stored values naming a model the catalog does not offer; the queries of section 2 are by hand.
