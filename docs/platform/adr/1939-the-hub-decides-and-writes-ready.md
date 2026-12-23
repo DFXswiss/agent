@@ -6,10 +6,11 @@ Moves the Ready rule of [ADR-1298](1298-no-ready-before-review-1-and-review-2.md
 - [KONZEPT](../KONZEPT.md): [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no
 - Summary: When a pull request may leave draft is decided by the hub from its own facts, and the hub's own writer marks it ready; a runner only names the target in plaintext and writes no Ready.
-  The check is gated on the runner feature `ready.hub`, so the hub and the runners may be released in any order: an older runner, which still decides Ready with its own rule, registers as before and is never refused; the hub's minimum runner version does not change (`MINIMUM` 6).
+  The check is gated on the runner feature `ready.hub`, so the hub and the runners may be released in any order: an older runner of version 7 or later, which still decides Ready with its own rule and takes the hub's Review 2 model in it, registers as before and is never refused; the hub's minimum runner version does not change (`MINIMUM` 6).
+  Since #2104 (ADR-1932, amendment of 2026-12-22 point 3) a runner below `policy.GATE_WORK_MINIMUM` (7) or of an unknown version gets no gate work: its `github.update_pull_request` is refused `runner_outdated` and auto-merge hands it no `ready` order; its VM work goes on.
   The runner's own version rises by one (ADR-1932 section 1: it carries out something an older runner does not) with
   the raise file `runner_raises/ADR-1939.json` of the ADR-1299 amendment of 2026-12-22: one raise file after the frozen
-  raises 2 to 11, with no number of its own (section 5).
+  raises 2 to 11, with no number of its own (section 5); in develop's merge order it is the sixth raise file, version 17.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -257,8 +258,8 @@ meanwhile), `readying.failed` finds no failure.
 When auto-merge wants a finished draft ready (`conditions.ready_wanted`), the hub records the same `hub` intent for exactly the head (`automerge.store._readied`, `readying.ordered`) instead of ordering a device; the answer's `ready` stays null.
 `readying.ordered` applies the same rule as H3e (no person's hold as ADR-1905 reads it, fresh facts, the reviews); no session's account is named there, so bots and apps - the merge account's App among them - hold nothing and every person's event holds.
 Where a person's hold stands (`readying.HELD`), the head stays marked readied and the task is told once per head (`not_ready` with the reason `draft_hold`, audited) that only a person's Ready ends it, never a silent stall.
-Where the hub cannot write for the organization, a runner that did not announce `ready.hub` gets the `ready` order of
-before WP-29b, which it judges with its own rule.
+Where the hub cannot write for the organization, a runner of version 7 or later that did not announce `ready.hub` gets the `ready` order of before WP-29b, which it judges with its own rule and the hub's Review 2 model (`automerge.store.orders_ready`).
+Amended by ADR-1932 (#2104, amendment of 2026-12-22 "The gates are central", point 3): a runner below 7 or of an unknown version gets no `ready` order; as for a runner with `ready.hub`, the head stays marked readied and `not_ready` with `ready_writer_unavailable` is audited once per head.
 A runner that announced `ready.hub` writes no Ready: there the head stays marked readied and the task is told once per
 head (`not_ready` with the reason `ready_writer_unavailable`, audited) that a person marks it ready; once the hub can
 write for the organization, the head is wanted again (below, section 5).
@@ -272,12 +273,12 @@ A runner of this change ignores an older hub's `ready` order and hands its `read
 
 ### 5. Any release order (ADR-1932)
 
-The hub cannot see the parameters of an older runner's operation, so H3e is gated on the feature (`compat.FACTS`
-`GATED`, as `review_once` of ADR-1145): a registration without `ready_target` from a runner that did not announce
-`ready.hub` - every release without the raise file `ADR-1939.json` of this change - is decided exactly as before,
-never refused and never `runner_outdated`; such a runner still enforces its own old Ready rule on the device, the state before this change, which the runner release of
-this change removes.
-Only a runner that announced `ready.hub` gets H3e: its update without `ready_target` is refused fail closed with the check's own `params_invalid`.
+The hub cannot see the parameters of an older runner's operation, so H3e is gated on the feature (`compat.FACTS` `GATED`, as `review_once` of ADR-1145).
+As decided on 2026-12-21, a registration without `ready_target` from a runner that did not announce `ready.hub` - every release without the raise file `ADR-1939.json` of this change - was decided as before, never refused for the missing field; such a runner still enforces its own old Ready rule on the device, which the runner release of this change removes.
+Amended by ADR-1932 (#2104, amendment of 2026-12-22 "The gates are central", point 3): such a registration passes only from a runner of version 7 or later, whose own Ready rule takes the hub's Review 2 model (`review2_models`).
+From a runner below 7 or of an unknown version it is refused `runner_outdated` (`readying.refuses_below_gate_work`), because that runner's Ready rule would judge Review 2 with the base's `review2_model`.
+The version is read with the device's features in the registration's one read of the device (`features.features_and_version`); `MINIMUM` stays 6, so such a runner's VM work goes on.
+A runner that announced `ready.hub` gets H3e from the hub's facts, whatever version it reports: its update without `ready_target` is refused fail closed with the check's own `params_invalid`.
 A runner of this change towards a hub before it (`limits.api` below 9) names no target and writes no Ready: `draft` false is refused on the device with `ready_rule=hub_outdated` until the hub is updated, and an older hub's auto-merge `ready` order is left alone; every other update goes through as before.
 Where the hub can write for the organization, the auto-merge path does not depend on the runner: a hub of this change
 writes Ready itself and orders no device, whatever runner watches the link.
@@ -288,6 +289,7 @@ can write for the organization) and wants the Ready again in the same report, on
 applies.
 It does so only when the reporting device announced `ready.hub`: a runner before this change carried out the older
 hub's order itself and told its own failure, so its head stays as it was.
+Amended by ADR-1932 (#2104): it does so as well for a runner below 7 or of an unknown version, which gets no `ready` order (`automerge.store._ready_failed`).
 The same holds for a head the hub had no writer for (section 3) once the writer is there.
 `MINIMUM` of `agent_hub.device.runner_version` does not change (ADR-1932).
 `agent_hub.device.features.MAX_FEATURES` stays 52, the bound ADR-1776 set for `run.placed`: with `ready.hub` the
@@ -301,10 +303,13 @@ order it merges in with other raises, since each adds a file of its own and none
 number of its own (the two lines under `Depends on` of #2096, `CONTRIBUTING.md`).
 The merge order is free as well (the orchestrator's decision of 2026-12-22): `MINIMUM` never rises for a raise of the
 kind `rule`, and the hub decides nothing by the runner version (H3e is gated on the feature `ready.hub`).
+Amended by ADR-1932 (#2104): gate work is decided by the runner version as well - H3e and auto-merge's `ready` order refuse a runner below `policy.GATE_WORK_MINIMUM` (7) or of an unknown version -, while `MINIMUM` stays 6 and decides no gate work.
 
 ## Consequences
 
-- No release order: the hub and the runners may be released and merged in any order (section 5); until both carry this change, a session on an older runner keeps the device's old Ready rule, and one on a newer runner towards an older hub cannot take a draft out of draft (`hub_outdated`).
+- No release order: the hub and the runners may be released and merged in any order (section 5).
+  Until both carry this change, a session on an older runner of version 7 or later keeps the device's old Ready rule, and one on a newer runner towards an older hub cannot take a draft out of draft (`hub_outdated`).
+  Since ADR-1932 (#2104), a session on a runner below 7 or of an unknown version is refused `runner_outdated` for every `github.update_pull_request` and gets no `ready` order; the device must be updated, and its VM work goes on (`MINIMUM` 6).
 - The hub marks ready only pull requests of the repositories its reader keeps (`hub.core_repo` coordinated); elsewhere a person marks them ready (`not_coordinated`).
 - The session's result of `draft` false still shows the draft: the hub writes it moments later.
 - Until a writer of the coordinator role is registered for an organization (`prflow.live.WRITER`), the hub writes no

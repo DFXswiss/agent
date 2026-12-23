@@ -144,6 +144,7 @@ Where letting an older runner pass would be unsafe, the hub refuses it with the 
 Check H3b (`review_once`) is gated on the runner's feature `review.once`: the review comments of older runners pass.
 A device that announced a feature and still leaves its field out runs a broken runner of the release, not an outdated one, and keeps the check's own code (H3b: `params_invalid`).
 The checks H3a (`label_ci`) and H3c (`merge_release`) refuse every registration without their field, also from an older runner, with `runner_outdated`.
+Check H3e refuses a `github.update_pull_request` without `ready_target` with `runner_outdated` from a runner below version 7 or of an unknown version (ADR-1932, `policy.GATE_WORK_MINIMUM`): its own Ready rule would take the base's `review2_model`; a runner from 7 without `ready.hub` passes, and `MINIMUM` stays 6.
 A device whose runner does not know `runner_outdated` reads the code it read for the same refusal before, by the operation's type: `params_invalid`, whose sentence names the missing facts, or `rights_denied` for a `github.merge`.
 A runner that knows the code names the missing registration field.
 `src/agent_hub/compat.py` lists every optional field of a registration with what the hub does without it.

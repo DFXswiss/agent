@@ -14,6 +14,8 @@ from uuid import UUID
 import pytest
 
 from agent_hub.automerge import hubfacts
+from agent_hub.automerge.rules.policy import GATE_WORK_MINIMUM
+from agent_hub.device import runner_version
 from agent_hub.operations import readying
 from agent_hub.prflow import live
 from agent_hub.prflow import ready as ready_job
@@ -229,11 +231,12 @@ def announce(ops: Ops, *tokens: str) -> None:
 def test_an_older_runner_without_the_feature_and_the_target_registers_as_before(
     ops: Ops, facts: Any, draft: bool
 ) -> None:
-    """ADR-1932, ADR-1939: a hub release never needs a runner release. A runner without the raise file
-    `ADR-1939.json` of this change announces no `ready.hub` and names no `ready_target` - it still decides Ready
-    with its own rule on the device, the state before this change - so its `github.update_pull_request` is accepted
-    as before, never `runner_outdated`, whatever the pull request (a draft of the task's own link here, which the
-    runner may take out of draft itself), and the hub records no Ready of its own for it."""
+    """ADR-1932, ADR-1939: a hub release never needs a runner release. A runner of version `GATE_WORK_MINIMUM` or
+    later (the fixture's device) without the raise file `ADR-1939.json` announces no `ready.hub` and names no
+    `ready_target` - it still decides Ready with its own rule on the device, which takes the hub's Review 2 model - so
+    its `github.update_pull_request` is accepted as before, never `runner_outdated`, whatever the pull request (a draft
+    of the task's own link here, which the runner may take out of draft itself), and the hub records no Ready of its
+    own for it."""
     announce(ops, "code.runner_outdated")
     task, session = ops.session()
     link(ops, task, session)
@@ -245,6 +248,87 @@ def test_an_older_runner_without_the_feature_and_the_target_registers_as_before(
     assert ops.operation(str(body["operation_id"]))[:2] == ("accepted", None)
     assert ops.register(body).json() == {**answer, "replayed": True}
     assert intents(ops) == []
+
+
+def running(ops: Ops, version: int | None) -> None:
+    """The runner version the device reported on its last connection (`hub.device.runner_version`; None: unknown)."""
+    ops.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, ops.device.id)
+
+
+@pytest.mark.parametrize("version", [GATE_WORK_MINIMUM - 1, None])
+@pytest.mark.parametrize("knows", [True, False])
+def test_a_runner_below_gate_work_is_refused_runner_outdated(
+    ops: Ops, facts: Any, version: int | None, knows: bool
+) -> None:
+    """ADR-1932, amendment of 2026-12-22 point 3: a runner below `policy.GATE_WORK_MINIMUM` (version 6, whose own Ready
+    rule takes the base's `review2_model`) or of an unknown version gets no gate work. Every
+    `github.update_pull_request` of its sessions without `ready_target` is refused `runner_outdated` - also one that
+    changes only a title or a text, because `draft` is sealed and the hub cannot tell them apart - and the hub records
+    no Ready. A device that does not
+    know the code reads its fallback of the type (`compat.fallback_for`: `params_invalid`); a repetition answers the
+    same. Its VM work is untouched: `MINIMUM` stays 6."""
+    assert runner_version.MINIMUM == 6
+    announce(ops, *(["code.runner_outdated"] if knows else []))
+    running(ops, version)
+    task, session = ops.session()
+    link(ops, task, session)
+    seed(ops, task, session)
+    body = ops.request(session, TYPE, ready_target=None)
+    answer = ops.register(body).json()
+    assert answer == {"state": "rejected", "error_code": "runner_outdated" if knows else "params_invalid"}
+    assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", "runner_outdated")
+    assert ops.register(body).json() == {**answer, "replayed": True}
+    assert intents(ops) == []
+    assert not runner_version.below(GATE_WORK_MINIMUM - 1)  # version 6 still meets the minimum of VM work
+
+
+def test_a_local_rejection_is_not_decided_by_h3e(ops: Ops, facts: Any) -> None:
+    """A registration the runner rejected itself (`local_check` `rejected`) names no target, so H3e decides nothing
+    (`register._ready_decision`): also from a runner below `GATE_WORK_MINIMUM` it keeps the runner's own code, never
+    `runner_outdated`, and the hub records no Ready."""
+    announce(ops, "code.runner_outdated")
+    running(ops, GATE_WORK_MINIMUM - 1)
+    task, session = ops.session()
+    link(ops, task, session)
+    seed(ops, task, session)
+    body = ops.request(session, TYPE, local_check="rejected", error_code="rights_denied")
+    assert "ready_target" not in body
+    assert ops.register(body).json() == {"state": "rejected", "error_code": "rights_denied"}
+    assert ops.operation(str(body["operation_id"]))[:2] == ("rejected", "rights_denied")
+    assert intents(ops) == []
+
+
+@pytest.mark.parametrize("version", [GATE_WORK_MINIMUM, 11])
+def test_a_runner_from_gate_work_without_the_feature_registers_as_before(ops: Ops, facts: Any, version: int) -> None:
+    """A runner of version 7 to 16 announces no `ready.hub` and names no `ready_target`; its own Ready rule takes the
+    hub's Review 2 model (`review2_models`), so its update passes as before WP-29b and the hub records nothing."""
+    announce(ops, "code.runner_outdated")
+    running(ops, version)
+    task, session = ops.session()
+    link(ops, task, session)
+    seed(ops, task, session)
+    assert ops.register(ops.request(session, TYPE, ready_target=None)).json() == {"state": "accepted"}
+    assert intents(ops) == []
+
+
+@pytest.mark.parametrize("version", [GATE_WORK_MINIMUM - 1, None, GATE_WORK_MINIMUM])
+def test_a_device_with_the_feature_keeps_its_path_whatever_its_version(
+    ops: Ops, facts: Any, version: int | None
+) -> None:
+    """A device that announced `ready.hub` is decided by H3e from the hub's facts, never by its reported version: its
+    update without a target is `params_invalid`, one that wants nothing passes, and a Ready of its own draft is
+    accepted and written by the hub."""
+    announce(ops, "ready.hub", "code.runner_outdated")
+    running(ops, version)
+    task, session = ops.session()
+    link(ops, task, session)
+    seed(ops, task, session)
+    refused = ops.register(ops.request(session, TYPE, ready_target=None)).json()
+    assert refused == {"state": "rejected", "error_code": "params_invalid"}
+    assert ops.register(ops.request(session, TYPE)).json() == {"state": "accepted"}
+    accepted = ops.register(ops.request(session, TYPE, ready_target=target())).json()
+    assert accepted == {"state": "accepted", "ready_target": {"accepted": True}}
+    assert intents(ops) == [("ready", "hub", HEAD, "session")]
 
 
 def test_a_runner_with_the_feature_must_name_the_target(ops: Ops, facts: Any) -> None:
@@ -629,7 +713,10 @@ def test_auto_merges_ready_without_kept_facts_or_head_records_nothing(ops: Ops, 
             )
             decision.ready = "k" * 43
             facts_of = None if kept is None else hubfacts.Kept(UUID(int=1), 7, HEAD, {}, True, ())
-            automerge_store._readied(connection, decision, before, facts_of, ops.hub.clock(), device=UUID(int=2))
+            report = automerge_store.Prefetched({}, {})
+            automerge_store._readied(
+                connection, decision, before, facts_of, ops.hub.clock(), device=UUID(int=2), prefetched=report
+            )
             assert cast(str | None, decision.ready) is None
             assert decision.events == []
             assert decision.state is not None

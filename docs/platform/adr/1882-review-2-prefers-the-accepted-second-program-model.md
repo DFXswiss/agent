@@ -152,7 +152,8 @@ This amendment follows that rule for the organization's record of the second pro
 
 - The acceptance run of the pinned second program passes and records it in `images/atk-gate.json`, and the same change regenerates `src/agent_hub/agents/acceptance.json`.
 - The release with that record reaches the hub and the devices, whose goldens then announce the program.
-- Every device the hub gives gate work takes the hub's decision ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2 as amended on 2026-12-22, `policy.gates_take_decision` with `policy.GATE_WORK_MINIMUM` at 7, `agent_hub.automerge.rules.policy.in_effect`); until then the hub names the base's `review2_model`.
+- Every device the hub gives gate work takes the hub's decision ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2 as amended on 2026-12-22, `policy.gates_take_decision` with `policy.GATE_WORK_MINIMUM` at 7, `agent_hub.automerge.rules.policy.in_effect`).
+  This holds since #2104 (amendment of 2026-12-22 below); without it the hub names the base's `review2_model`.
 - The organization holds its subscription of the family that serves `gpt-6.3-astra` (an admin runs `agent-platform program login --org <org_id>` once), or the task owner an own record of it.
 
 ## Consequences
@@ -215,7 +216,7 @@ This builds on the amendments "the runner passes the reviewer request on to the 
 - The test `tests/platform/hub/models/test_review_2_second_program_path.py` runs one Review 2 from the session's request to the merge gates.
   It covers the runner's formal check, the hub's registration and the reviewer's own combination, the placement on another device that runs the program, and that device's state as the runner's parser reads it.
   It goes on with the hub's record of the model, the A38 record check and the decision of both merge gates; a second test denies the reviewer of a task that holds a dedicated Mac.
-- It runs under the simulated released state of [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: it forces `policy.gates_take_decision` True, which is False on develop while the minimum runner version is below the one that takes the decision, so the preferred model is not in effect today.
+- It runs under the simulated released state of [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2: it forces `policy.gates_take_decision` True, which was False on develop then and is the release's own value since #2104 (amendment of 2026-12-22 "the preferred model takes effect once the gates are central").
 - The test sets the registration fields `child_model` and `child_profile` itself (the runner's `register.build` does not run), and it builds the order of the runner's model choice from the hub's row; `ordered.model_of` returns the program's model without reading that order, so the step proves that the program and the model reach the runner's parser, not a check of the ordered access.
 - The device's start of the child (`agent_runner.subagents.remote`), the opening of the owner's record on the device (`agent_runner.model.ordered`) and the guest's start of the second program are not part of it.
 
@@ -223,12 +224,12 @@ This builds on the amendments "the runner passes the reviewer request on to the 
 
 This follows the owner's decision of 2026-12-21 that Review 2 of pull requests into `develop` names `gpt-6.3-astra` instead of `claude-fable-5-2`, and [ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), amendment of 2026-12-22.
 
-- The release accepts `codex-app-server`; once every device the hub gives gate work takes the hub's decision (`policy.gates_take_decision` with `policy.GATE_WORK_MINIMUM` at 7), the hub decides `gpt-6.3-astra` for `develop`.
+- The release accepts `codex-app-server`, and every device the hub gives gate work takes the hub's decision (`policy.gates_take_decision` with `policy.GATE_WORK_MINIMUM` at 7), so the hub decides `gpt-6.3-astra` for `develop`.
   The hub's merge gates, the device state's `review2_models`, the coordinator, the answer of `github.get_pull_request` and the reviewer of the accepted program (decision 4) take it.
-- `GATE_WORK_MINIMUM` is 6 until the change that adds the hub's refusals of gate work to a runner below 7 (check H3e and the `ready` order of auto-merge) raises it to 7 in the same change; until then the hub decides `claude-fable-5-2` as before.
-- The hub's minimum runner version stays 6: a runner of version 6 keeps the base's own model in its code, but from then on the hub gives it no Ready and no merge to judge.
+- `GATE_WORK_MINIMUM` was 6 in the first change of #2081; the second change (#2104), after #1939, added the hub's refusals of gate work to a runner below 7 (check H3e and the `ready` order of auto-merge) and raised it to 7 in the same change.
+- The hub's minimum runner version stays 6: a runner of version 6 keeps the base's own model in its code, but the hub gives it no Ready and no merge to judge; its `github.update_pull_request` is refused `runner_outdated` and its VM work goes on (ADR-1932, amendment of 2026-12-22 point 3).
+  A runner of version 7 to 16 still has its own Ready rule, which takes `review2_models`; a runner of version 17 or later decides no Ready at all (#1939).
 - Open pull requests whose counted Review 2 names `claude-fable-5-2` are brought to a new Review 2 of `gpt-6.3-astra` by the path of decision 8 (amendment "the platform brings such a head to a new Review 2"), once per pull request and head after the release.
-- It takes effect only after the Ready rule has left the runner (#1939) and the refusals are wired into their real paths.
-  `tests/platform/hub/automerge/rules/test_review2_gates_central.py`, a test of the light check `platform-pr-check`, pins the base's model while `GATE_WORK_MINIMUM` is below 7 and holds the strict half as soon as a change raises it to 7.
-  The strict half turns the light check `check` red on that change until #1939 and its refusals are in; the hub's own merges need the light checks, and a person who merges it by hand keeps the order that pull request states.
-- The test of the path tested end to end still forces `policy.gates_take_decision` True, the release's own value from then on, so the path does not depend on it.
+- It takes effect because the Ready rule has left the runner (#1939) and the refusals are wired into their real paths.
+  `tests/platform/hub/automerge/rules/test_review2_gates_central.py`, a test of the light check `platform-pr-check`, pins the base's model while `GATE_WORK_MINIMUM` is below 7 and holds the strict half with it at 7: it fails when a runner module decides Ready again or a refusal is no longer wired into its real path.
+- The test of the path tested end to end still forces `policy.gates_take_decision` True, the release's own value, so the path does not depend on it.

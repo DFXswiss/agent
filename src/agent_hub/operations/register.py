@@ -73,8 +73,10 @@ registration runs in one transaction:
      (`agent_hub.merging.requests.for_task`), and answers it as `merge_request` (step 5) - the hub's executor alone
      merges, after it revalidated everything at exactly the pinned head;
    - H3e Ready (WP-29b of ADR-1932, ADR-1939, `agent_hub.operations.readying`): a `github.update_pull_request` without
-     `ready_target` is `rejected` with `params_invalid` only from a device that announced `ready.hub`; from any other
-     device it is decided as before (an older runner still decides Ready itself, so hub and runners may be released in
+     `ready_target` is `rejected` with `params_invalid` from a device that announced `ready.hub`, and with
+     `runner_outdated` from any other device whose runner is below `policy.GATE_WORK_MINIMUM` (7) or of an unknown
+     version (its own Ready rule would take the base's `review2_model`, ADR-1932); from a runner of version 7 or later
+     it passes as before (it decides Ready itself with the hub's Review 2 model, so hub and runners may be released in
      any order); one whose target wants a draft out of draft is `rejected` with `rights_denied` and its reason
      (`ready_target: {refused}`) unless the pull request is a link of the session's own task and the hub's own facts of
      exactly its head allow Ready; an accepted one records the hub's `ready` intent, which the hub's writer carries out
@@ -197,6 +199,7 @@ from agent_hub.device.features import (
     REVIEW_ONCE,
     VM_CPUS,
     announced,
+    features_and_version,
     features_of,
 )
 from agent_hub.errors import HubError
@@ -1206,12 +1209,17 @@ def _answer_work(
 
 
 def _ready_decision(
-    connection: Connection, request: RegistrationRequest, task: TaskRow, features: frozenset[str]
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    features: frozenset[str],
+    running: int | None,
 ) -> readying.Decision | None:
     """H3e (WP-29b of ADR-1932, ADR-1191): Ready decided once from the hub's own facts, reused for the refusal and the
     answer; only for a registration that passed the local checks (a local rejection names no target). Whether the
-    device announced `ready.hub` comes from the one read of the device's features of the registration (`features`,
-    `features_of`, ADR-1191 section 6), no statement of its own."""
+    device announced `ready.hub` and its runner version (`running`, which refuses a runner below
+    `policy.GATE_WORK_MINIMUM`, `readying.refuses_below_gate_work`) come from the one read of the device of the
+    registration (`features`, `features_and_version`, ADR-1191 section 6), no statement of their own."""
     if request.local_check != "passed":
         return None
     return readying.decide(
@@ -1222,6 +1230,7 @@ def _ready_decision(
         wg_id=task.wg_id,
         task_id=task.id,
         announced=lambda: readying.FEATURE in features,
+        version=lambda: running,
     )
 
 
@@ -1344,8 +1353,9 @@ def register(
     dispatched = dispatch.decide(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
-    announced_now = features_of(connection, device)  # one statement for every feature flag (H3e and the answer)
-    readied = _ready_decision(connection, request, task, announced_now)
+    # one statement for every feature flag and the runner version (H3e and the answer)
+    announced_now, running = features_and_version(connection, device)
+    readied = _ready_decision(connection, request, task, announced_now, running)
     state, error_code, held = _decide(
         connection,
         request,
