@@ -49,7 +49,8 @@ def _open(ops: Ops, task: str) -> int:
 
 
 def _repo(ops: Ops) -> str:
-    """A listed core repository of the scene's organization with an open pull request `NUMBER` at `HEAD`."""
+    """A listed and coordinated core repository of the scene's organization with an open pull request `NUMBER` at
+    `HEAD`."""
     repo = new_id()
     now = ops.hub.clock()
     ops.desk.execute(

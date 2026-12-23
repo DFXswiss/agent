@@ -3406,7 +3406,7 @@
     },
     "params_task_todo_done": {
       "type": "object",
-      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed core repository of the organization at its head",
+      "description": "task.todo_done: an open to-do of the session's own task done by a pull request of a listed and coordinated core repository of the organization at its head",
       "properties": {
         "todo_id": {
           "$ref": "../common.json#/$defs/uuid"
