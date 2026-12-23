@@ -17,6 +17,12 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    hub-wide gates of the executor's assessor that refuse every request (`gates`: `assessment_unavailable` without
    `merge_executor`, `merge_criteria` without `merge_criteria_hub` or the hub's kept-constraints check) come first
    among the blockers and turn `merge` and `person` into `blocked`.
+   While the switch `finding_classes` is on, an open merge blocker of the pull request (`p.open_blockers`, which the
+   statement of that switch reads as well) is the blocker `merge_blockers`, as the executor's assessor asks it
+   (ADR-2294). Each state of the two switches has its one statement (`row_statement`); with both off it is exactly the
+   one from before both, and so is the decision. Every decision goes through `decide_switched`, the one function that
+   reads the switches for it: the source of the review facts is the switch `records_decide`'s, what blocks a merge the
+   switch `finding_classes`'s.
    What the decision does not cover: the conditions of one merge request - its origin (a person's request, a merge
    order, the hub's own paths), the workgroup's own kept constraints (ADR-1316 D-7, `engine.HubAssessor.criteria`) and
    the grant, freeze and pin checks of the executor. So `merge` means "the pull request's own rules pass and no hub-wide
@@ -47,7 +53,14 @@ from uuid import UUID
 
 from agent_hub.automerge import review_columns
 from agent_hub.db.pool import transaction
-from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
+from agent_hub.features import (
+    E93_AGENT_DB_AUTHORITY,
+    FINDING_CLASSES,
+    MERGE_CRITERIA_HUB,
+    MERGE_EXECUTOR,
+    RECORDS_DECIDE,
+    Switches,
+)
 from agent_hub.mergepolicy import contract, engine
 from agent_hub.mergepolicy.assess import assess
 from agent_hub.merging.policy import Pinned
@@ -81,29 +94,47 @@ _OPEN = (
     " ORDER BY p.repo_id, p.number LIMIT %s"
 )
 """Step 1: the next open pull requests after the position, on `core_pull_open_number`."""
-_ROW = (
+_COLUMNS = (
     "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
     " r.org_id, r.full_name, p.base, p.state, (r.unlisted_at IS NULL AND r.coordinated)"
+)
+_FROM = (
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
+_ROW = _COLUMNS + _FROM
 """Step 2: the pull request, its repository and the kept facts of its head, by the pull request's key; the first 15
-columns are those of `engine._ROW` after its origin. The statement while the switch `records_decide` is off."""
-_ROW_RECORDED = (
-    "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure, f.built_at,"
-    " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
-    " r.org_id, r.full_name, p.base, p.state, (r.unlisted_at IS NULL AND r.coordinated), "
-    + review_columns.COLUMNS
-    + " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
-    " WHERE p.repo_id = %s AND p.number = %s"
-)
+columns are those of `engine._ROW` after its origin. The statement while the switches `records_decide` and
+`finding_classes` are off, exactly the one from before both."""
+_ROW_RECORDED = _COLUMNS + ", " + review_columns.COLUMNS + _FROM
 """`_ROW` with the review columns of the pull request from position `REVIEWS` on (`review_columns.COLUMNS`), read only
-while the switch `records_decide` is on."""
+while the switch `records_decide` is on and `finding_classes` off."""
+_ROW_BLOCKERS = _COLUMNS + ", p.open_blockers" + _FROM
+"""`_ROW` with the pull request's `open_blockers` at `OPEN_BLOCKERS`, read only while the switch `finding_classes` is on
+and `records_decide` off (ADR-2294)."""
+_ROW_RECORDED_BLOCKERS = _COLUMNS + ", p.open_blockers, " + review_columns.COLUMNS + _FROM
+"""`_ROW` with `open_blockers` and then the review columns, read only while both switches are on."""
+OPEN_BLOCKERS = 20
+"""The index of `p.open_blockers` in the statements of the switch `finding_classes`."""
 REVIEWS = 20
-"""The position of the review columns in `_ROW_RECORDED`."""
+"""The position of the review columns while `finding_classes` is off; one further on while it is on (`reviews_at`)."""
+
+
+def row_statement(*, classes: bool, records: bool) -> str:
+    """Step 2's one statement for the two switches (`classes`: `finding_classes`, `records`: `records_decide`): both
+    off, exactly the one from before both."""
+    if records:
+        return _ROW_RECORDED_BLOCKERS if classes else _ROW_RECORDED
+    return _ROW_BLOCKERS if classes else _ROW
+
+
+def reviews_at(classes: bool) -> int:
+    """The position of the first review column in the statement of the switches (`row_statement`)."""
+    return REVIEWS + 1 if classes else REVIEWS
+
+
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
     " rule_version, assessed_at, facts_built_at, source_changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -160,19 +191,28 @@ def decision_of(
     now: datetime,
     hub_gates: Sequence[str] = (),
     *,
+    classes: bool = False,
     records: bool = False,
 ) -> Decision:
-    """The decision on `row` (the columns of `engine._ROW` after its origin; with `records` also the review columns
-    from `REVIEWS` on, as `_ROW_RECORDED` reads them) for the pull request's current head, fail closed: a failed
-    assessment is `unknown` with `assessment_failed`, a contradictory `merge` is `unknown`, and the closed `hub_gates`
-    (`gates`) come first among the blockers and turn `merge` and `person` into `blocked`. With `records` (the switch
-    `records_decide`) Review 1 and Review 2 are those of the review columns, which only review records set then, never
-    those the kept facts carry from the comments (`engine.inputs_of`)."""
+    """The decision on `row` (the row of `row_statement` for the same switches: the columns of `engine._ROW` after its
+    origin, then the pull request's own, `open_blockers` with `classes`, the review columns with `records`) for the
+    pull request's current head, fail closed: a failed assessment is `unknown` with `assessment_failed`, a
+    contradictory `merge` is `unknown`, and the closed `hub_gates` (`gates`) come first among the blockers and turn
+    `merge` and `person` into `blocked`. With `classes` (the switch `finding_classes`, ADR-2294) an open merge blocker
+    of the pull request (`OPEN_BLOCKERS`) is the blocker `merge_blockers`, as the executor's assessor asks it. With
+    `records` (the switch `records_decide`) Review 1 and Review 2 are those of the review columns, which only review
+    records set then, never those the kept facts carry from the comments (`engine.inputs_of`)."""
     head_sha = str(row[2])
     request = Pinned("", repo, int(row[14]), base, head_sha, engine.VERSION, 0, origin=ORIGIN, person=False)
-    reviews = tuple(row[REVIEWS : REVIEWS + review_columns.COUNT]) if records else ()
+    count = (row[OPEN_BLOCKERS],) if classes else ()
+    at = reviews_at(classes)
+    reviews = tuple(row[at : at + review_columns.COUNT]) if records else ()
     try:
-        inputs, _origin = engine.inputs_of((ORIGIN, *row[:15], *reviews), request, now, records=records)
+        # the executor's row of the same switches (`engine.row_statement`): its origin, the 15 columns, then
+        # `open_blockers` and the review columns as the switches add them
+        inputs, _origin = engine.inputs_of(
+            (ORIGIN, *row[:15], *count, *reviews), request, now, classes=classes, records=records
+        )
         found = assess(inputs)
     except Exception as error:  # an assessment that fails is no decision: it blocks (point 4)
         # one line, no traceback: the same kept facts fail again in every cycle until the reader builds them anew
@@ -190,22 +230,24 @@ def decision_of(
     return Decision(verdict, assessed, _blockers(blockers))
 
 
-def decide_one(
+def _decide(
     connection: Any,
     repo_id: UUID,
     number: int,
     now: datetime,
-    hub_gates: Sequence[str] = (),
+    hub_gates: Sequence[str],
     *,
-    records: bool = False,
+    classes: bool,
+    records: bool,
 ) -> str:
     """Assess one pull request and store its decision (steps 2 and 3); its verdict, or `not_open` for a pull request
-    that is gone, closed or whose repository is no longer listed or coordinated (step 4 ends its decision). `records`:
-    the switch `records_decide` (`decision_of`); the pull request is one of a listed coordinated repository here."""
-    row = connection.execute(_ROW_RECORDED if records else _ROW, (repo_id, number)).fetchone()
+    that is gone, closed or whose repository is no longer listed or coordinated (step 4 ends its decision). `classes`:
+    the switch `finding_classes`, `records`: the switch `records_decide` (`decision_of`); the pull request is one of a
+    listed coordinated repository here. Only `decide_switched` calls it, with what the hub's switches say."""
+    row = connection.execute(row_statement(classes=classes, records=records), (repo_id, number)).fetchone()
     if row is None or row[18] != "open" or not row[19]:
         return "not_open"
-    decision = decision_of(row, str(row[16]), str(row[17]), now, hub_gates, records=records)
+    decision = decision_of(row, str(row[16]), str(row[17]), now, hub_gates, classes=classes, records=records)
     connection.execute(
         _WRITE,
         (
@@ -225,13 +267,30 @@ def decide_one(
     return decision.verdict
 
 
+def decide_switched(connection: Any, repo_id: UUID, number: int, now: datetime, switches: Switches) -> str:
+    """The one way to decide a pull request (steps 2 and 3, `_decide`): it alone reads the hub's `switches` for the
+    decision - the hub-wide gates (`gates`), the rule `merge_blockers` of the switch `finding_classes` (ADR-2294) and
+    the review columns of the switch `records_decide` (the source of Review 1 and Review 2). The job's pass calls it for
+    each pull request, and so does every caller that decides one pull request outside the pass, so the decision of
+    every path is the one the next pass stores."""
+    return _decide(
+        connection,
+        repo_id,
+        number,
+        now,
+        gates(switches),
+        classes=switches.enabled(FINDING_CLASSES),
+        records=switches.enabled(RECORDS_DECIDE),
+    )
+
+
 def sweep(context: Any) -> dict[str, int]:
-    """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off."""
-    if not context.config.features.enabled(E93_AGENT_DB_AUTHORITY):
+    """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off. Every
+    pull request is decided through `decide_switched`."""
+    switches = context.config.features
+    if not switches.enabled(E93_AGENT_DB_AUTHORITY):
         return {}
     now = context.clock()
-    hub_gates = gates(context.config.features)
-    records = context.config.features.enabled(RECORDS_DECIDE)
     with transaction(context.pool) as connection:
         rows = connection.execute(_OPEN, (*_after[0], BATCH)).fetchall()
     found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
@@ -240,7 +299,7 @@ def sweep(context: Any) -> dict[str, int]:
     for repo_id, number in found:
         try:
             with transaction(context.pool) as connection:
-                outcome = decide_one(connection, repo_id, number, now, hub_gates, records=records)
+                outcome = decide_switched(connection, repo_id, number, now, switches)
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome = "failed"
