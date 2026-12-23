@@ -2,18 +2,22 @@
 
 `head_checks(connection, repository_id, head_sha, now, enabled=...)` answers one `HeadChecks` in five statements, each
 by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file of
-each run's check suite (`RUNS`), its statuses (`STATUSES`), whether the repository has an open reason of S4's kinds for
-an object the mirror holds no row of (`UNHELD`), and its workflow runs (`WORKFLOW_RUNS`); each list newest first. The
+each run's check suite (`RUNS`), its statuses (`STATUSES`), whether an open reason of S4's kinds names the commit
+(`UNHELD`), and its workflow runs (`WORKFLOW_RUNS`); each list newest first. The
 rows are what the hub's readers read of a head today: the check runs with their name, App, suite, status and
 conclusion, the statuses with their context, state and the account that posted them, the workflow runs with their file,
 check suite, status, conclusion and the pull requests they name.
 
 **The state** (`state`) is the pull reader's own rollup (`agent_hub.pulls.derive.counted_results` and `rollup`): every
-status context once at its newest status, and every check run but one a newer run of the same name in the same
-workflow supersedes, the workflow being the file of the run's check suite (`gh_workflow_run.check_suite_id`), empty
-when the mirror holds no workflow run of that suite. A run's result is its conclusion and none before it completed, a
-status's its state and none while `pending`. The state is `success`, `failure` or `pending` only while the facts are
-current, and `unknown` with its `reasons` otherwise, the lists then empty:
+status context once at its newest status, and every check run but one a newer run of the same name
+supersedes in the same workflow or where either run's workflow is unknown (empty), the workflow being the file
+of the run's check suite (`gh_workflow_run.check_suite_id`), empty when the mirror holds no workflow run of
+that suite. An empty workflow could let a newer run of one workflow hide a failing older run of another, so a
+GitHub Actions run (App `github-actions`, whose suite always belongs to a workflow run) whose workflow run the
+mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held; a run of
+another App has no workflow, as the pull reader keeps it too. A run's result is its conclusion and none
+before it completed, a status's its state and none while `pending`. The state is `success`, `failure` or
+`pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the lists then empty:
 
 - `switch_off`: the switches `github_mirror` and `github_mirror_checks_model` are not both on (`enabled`, `enabled_in`);
 - `not_projected`: S4's events were not projected over the whole stored range - the projector took a delivery with the
@@ -22,13 +26,19 @@ current, and `unknown` with its `reasons` otherwise, the lists then empty:
 - `rebuilding`: a rebuild of the mirror is requested, clears or replays (`agent_hub.ghmirror.rebuild`);
 - `projector_behind`: a stored delivery waits for the projector longer than `LAG_SECONDS`;
 - `not_held`: no check run and no status of that commit was delivered;
-- `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), or the
-  repository has an open reason of a check run, a status or a workflow run the mirror holds no row of (its first
-  delivery failed or was refused, so the commit it names is unknown);
+- `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
+  open reason of a check run, a status or a workflow run names the commit (also one whose first delivery
+  failed or was refused, so that the mirror holds no row of it), or a GitHub Actions run's workflow run is not
+  held (above);
 - `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs.
 
 Missing or outdated data never counts as green: a gate takes only `success`, and `unknown` blocks like `pending`
 (E-93). `as_of` is GitHub's newest time among the runs and the counted statuses, None without one.
+
+What is not covered: a delivery the projector could not apply whose payload names no readable commit (a body that is
+no JSON object, a check run or workflow run without `head_sha`, a status without `sha`) keeps its reason without a
+commit, recorded and counted as every failed delivery; it makes no head `unknown`, so the one object it carried is
+missing from the head it belongs to until a newer fact of it arrives or a read settles it (S6).
 """
 
 from __future__ import annotations
@@ -59,24 +69,25 @@ POSITION = (
 RUNS = (
     "SELECT r.id, r.app_id, r.app_slug, r.name, r.suite_id, r.status, r.conclusion, r.as_of, "
     + _OPEN.format(kind="check_run", alias="r")
-    + ", COALESCE((SELECT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = r.repository_id"
-    " AND w.head_sha = r.head_sha AND w.check_suite_id = r.suite_id ORDER BY w.id DESC LIMIT 1), '')"
+    + ", (SELECT COALESCE(w.workflow_file, '') FROM hub.gh_workflow_run w WHERE w.repository_id = r.repository_id"
+    " AND w.head_sha = r.head_sha AND w.check_suite_id = r.suite_id ORDER BY w.id DESC LIMIT 1)"
     " FROM hub.gh_check_run r WHERE r.repository_id = %s AND r.head_sha = %s ORDER BY r.id DESC LIMIT %s"
 )
+"""The commit's runs; the last column is the workflow file of the run's suite, `''` for a held workflow run without a
+file and NULL when the mirror holds no workflow run of the suite."""
 STATUSES = (
     "SELECT t.id, t.context, t.state, t.creator_login, t.as_of, "
     + _OPEN.format(kind="status", alias="t")
     + " FROM hub.gh_status t WHERE t.repository_id = %s AND t.sha = %s ORDER BY t.id DESC LIMIT %s"
 )
 UNHELD = (
-    "SELECT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind IN ('check_run', 'status', 'workflow_run')"
-    " AND s.closed_at IS NULL AND s.repository_id = %(repository)s"
-    " AND NOT EXISTS (SELECT 1 FROM hub.gh_check_run r WHERE s.kind = 'check_run' AND r.id = s.object_id)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.gh_status t WHERE s.kind = 'status' AND t.id = s.object_id)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.gh_workflow_run w WHERE s.kind = 'workflow_run' AND w.id = s.object_id))"
+    "SELECT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.repository_id = %s AND s.head_sha = %s"
+    " AND s.closed_at IS NULL AND s.kind IN ('check_run', 'status', 'workflow_run'))"
 )
-"""Whether the repository has an open reason of S4's kinds for an object the mirror holds no row of: the open reasons
-of the three kinds by the partial index `gh_sync_reason_open`, each row by its primary key."""
+"""Whether an open reason of S4's kinds names the commit (`gh_sync_reason.head_sha`), by the partial index
+`gh_sync_reason_open_head` of the open reasons by repository and commit."""
+ACTIONS_SLUG = "github-actions"
+"""The App of GitHub Actions, whose check suites always belong to a workflow run (module docstring)."""
 WORKFLOW_RUNS = (
     "SELECT w.id, w.attempt, w.workflow_file, w.check_suite_id, w.status, w.conclusion, w.pull_numbers, w.created_at"
     " FROM hub.gh_workflow_run w WHERE w.repository_id = %s AND w.head_sha = %s ORDER BY w.id DESC LIMIT %s"
@@ -146,22 +157,23 @@ def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetim
     rebuilding, since, waiting = connection.execute(POSITION).fetchone()  # the projector's row is seeded
     runs = connection.execute(RUNS, (repository_id, sha, limit)).fetchall()
     statuses = connection.execute(STATUSES, (repository_id, sha, limit)).fetchall()
-    unheld = connection.execute(UNHELD, {"repository": repository_id}).fetchone()[0]
+    unheld = connection.execute(UNHELD, (repository_id, sha)).fetchone()[0]
     flows = connection.execute(WORKFLOW_RUNS, (repository_id, sha, limit)).fetchall()
     newest_statuses: dict[str, Any] = {}
     for row in statuses:  # newest first: the first status of a context is its newest
         newest_statuses.setdefault(row[1], row)
     rows = [
-        derive.CheckRow("check_run", str(row[9]), str(row[3]), int(row[0]), row[6] if row[5] == "completed" else None)
+        derive.CheckRow("check_run", row[9] or "", str(row[3]), int(row[0]), row[6] if row[5] == "completed" else None)
         for row in runs
     ]
+    flow_missing = any(row[2] == ACTIONS_SLUG and row[9] is None for row in runs)
     rows += [
         derive.CheckRow("status", "", str(row[1]), int(row[0]), None if row[2] == "pending" else row[2])
         for row in newest_statuses.values()
     ]
     state, counts = derive.rollup(derive.counted_results(rows))
     times = [row[7] for row in runs] + [row[4] for row in newest_statuses.values()]
-    unsettled = unheld or any(row[8] for row in runs) or any(row[5] for row in newest_statuses.values())
+    unsettled = unheld or flow_missing or any(row[8] for row in runs) or any(row[5] for row in newest_statuses.values())
     reasons = [
         reason
         for reason, holds in (

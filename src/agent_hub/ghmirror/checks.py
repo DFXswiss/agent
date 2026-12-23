@@ -252,6 +252,14 @@ def named(event: str, payload: Mapping[str, Any]) -> tuple[str, int | None, int 
     return (event, found, repository_id) if found is not None else ("delivery", None, repository_id)
 
 
+def head_of(event: str, payload: Mapping[str, Any]) -> str | None:
+    """The commit a delivery of S4 names as far as its payload can be read (the reason of a delivery the projector could
+    not apply names it, `agent_hub.ghmirror.ci.UNHELD`); None for every other event and where none can be read."""
+    if event == "status":
+        return _sha(payload.get("sha"))
+    return _sha(_obj(payload.get(OBJECTS[event])).get("head_sha")) if event in OBJECTS else None
+
+
 def read_all(event: str, payload: Mapping[str, Any], *, enabled: bool) -> Facts:
     """The facts of one delivery (module docstring); `Missing` for a payload of S4 without a field the mirror needs."""
     if not enabled or event not in EVENTS:

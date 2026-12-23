@@ -23,7 +23,11 @@ NOW = FIXED_NOW
 REPO_ID = 7
 HEAD = "a" * 40
 FORK_HEAD = "f" * 40
-ACTIONS_APP = 15368
+ACTIONS = (15368, "github-actions")
+"""GitHub Actions, whose runs belong to a workflow run."""
+INVENTED = (777, "invented-ci")
+"""An invented App outside GitHub Actions, whose runs belong to no workflow."""
+OTHER_HEAD = "b" * 40
 REPOSITORY = {
     "repository": {
         "id": REPO_ID,
@@ -52,8 +56,10 @@ def run(
     action: str | None = None,
     pulls: tuple[int, ...] = (12,),
     suite: int = 500,
+    app: tuple[int, str] = INVENTED,
 ) -> dict[str, Any]:
-    """A `check_run` payload of GitHub Actions; its output holds a text the mirror must not keep."""
+    """A `check_run` payload, by default of an invented App outside GitHub Actions; its output holds a text the mirror
+    must not keep."""
     completed = status == "completed"
     return {
         "action": action or ("completed" if completed else "created"),
@@ -65,7 +71,7 @@ def run(
             "conclusion": conclusion if completed else None,
             "started_at": at(minute - 1 if completed else minute),
             "completed_at": at(minute) if completed else None,
-            "app": {"id": ACTIONS_APP, "slug": "github-actions"},
+            "app": {"id": app[0], "slug": app[1]},
             "check_suite": {"id": suite, "updated_at": at(minute)},
             "output": {"title": MARKER, "summary": MARKER, "text": MARKER, "annotations_count": 2},
             "pull_requests": [{"number": number, "id": 1200 + number} for number in pulls],
@@ -193,9 +199,9 @@ def head(writer: Connection, sha: str = HEAD, now: datetime = NOW, *, enabled: b
 def test_a_head_s_life_ends_in_its_rows(writer: Connection) -> None:
     rows = in_order(writer, life())
     assert [(row[0], row[3], row[4], row[5], row[6], row[7], row[8]) for row in rows["gh_check_run"]] == [
-        (1, "lint", 500, ACTIONS_APP, "github-actions", "completed", "success"),
-        (2, "test", 500, ACTIONS_APP, "github-actions", "completed", "failure"),
-        (3, "test", 500, ACTIONS_APP, "github-actions", "completed", "success"),
+        (1, "lint", 500, *INVENTED, "completed", "success"),
+        (2, "test", 500, *INVENTED, "completed", "failure"),
+        (3, "test", 500, *INVENTED, "completed", "success"),
     ]
     assert [(row[0], row[3], row[4], row[5]) for row in rows["gh_status"]] == [
         (70, "agent/hub", "pending", "hub[bot]"),
@@ -402,18 +408,39 @@ def test_runs_of_one_name_in_two_workflows_both_count(writer: Connection) -> Non
             writer,
             [
                 Sent("workflow_run", workflow_run(1, "completed", 2, conclusion="failure", run_id=901, suite=501)),
-                Sent("check_run", run(10, "completed", 2, conclusion="failure", name="build", suite=501)),
+                Sent("check_run", run(10, "completed", 2, conclusion="failure", name="build", suite=501, app=ACTIONS)),
                 Sent(
                     "workflow_run",
                     workflow_run(
                         1, "completed", 3, conclusion="success", run_id=902, suite=502, path=".github/workflows/rel.yml"
                     ),
                 ),
-                Sent("check_run", run(11, "completed", 3, conclusion="success", name="build", suite=502)),
+                Sent("check_run", run(11, "completed", 3, conclusion="success", name="build", suite=502, app=ACTIONS)),
             ],
         )
         found = head(writer)
         assert (found.state, found.counts) == ("failure", {"failure": 1, "success": 1})
+
+
+def test_an_actions_run_whose_workflow_run_is_not_held_leaves_the_head_unknown(writer: Connection) -> None:
+    """A GitHub Actions run's workflow would be empty without its workflow run, and an empty workflow lets it supersede
+    the failing run of its name in another workflow: the head stays `unknown` until the workflow run is held."""
+    older = run(10, "completed", 2, conclusion="failure", name="build", suite=501, app=ACTIONS)
+    newer = run(11, "completed", 3, conclusion="success", name="build", suite=777, app=ACTIONS)
+    with writer.transaction(force_rollback=True):
+        deliver(
+            writer,
+            [
+                Sent("workflow_run", workflow_run(1, "completed", 2, conclusion="failure", run_id=901, suite=501)),
+                Sent("check_run", older),
+                Sent("check_run", newer),
+            ],
+        )
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        held = workflow_run(1, "completed", 3, conclusion="success", run_id=903, suite=777, path="r.yml")
+        deliver(writer, [Sent("workflow_run", held)])
+        assert head(writer).state == "failure"
 
 
 def test_a_range_taken_with_the_switch_off_is_not_projected_until_a_rebuild_with_it_on(writer: Connection) -> None:
@@ -431,13 +458,37 @@ def test_a_range_taken_with_the_switch_off_is_not_projected_until_a_rebuild_with
         assert head(writer).state == "failure"
 
 
-def test_a_failed_first_delivery_of_a_run_leaves_the_repository_s_heads_unknown(writer: Connection) -> None:
+def test_a_failed_first_delivery_leaves_its_commit_unknown_and_no_other(writer: Connection) -> None:
     strange = run(1, "completed", 2, conclusion="failure")
     strange["check_run"] = {**strange["check_run"], "status": "parked"}
     with writer.transaction(force_rollback=True):
-        deliver(writer, [Sent("check_run", strange), Sent("check_run", run(2, "completed", 3, conclusion="success"))])
+        deliver(
+            writer,
+            [
+                Sent("check_run", strange),
+                Sent("check_run", run(2, "completed", 3, conclusion="success")),
+                Sent("check_run", run(3, "completed", 3, conclusion="success", sha=OTHER_HEAD)),
+            ],
+        )
+        assert one(writer, "SELECT head_sha FROM hub.gh_sync_reason WHERE closed_at IS NULL") == (HEAD,)
         found = head(writer)
         assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        assert head(writer, OTHER_HEAD).state == "success"
+
+
+def test_a_rebuild_whose_replay_runs_with_the_switch_off_leaves_the_range_not_projected(writer: Connection) -> None:
+    """The rebuild clears S4's tables with the switch on, the switch goes off for the replay, which skips S4's events,
+    and comes on again before a delivery is taken with it off: the range is not projected, so the head is `unknown`."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="failure"))])
+        cli.request_rebuild(writer, NOW)
+        while (step := projector.project_one(writer, NOW, checks_on=True)) is not None and step.name != "cleared":
+            pass  # the start and the clearing, with the switch on
+        while projector.project_one(writer, NOW) is not None:  # the replay, with the switch off
+            pass
+        deliver(writer, [Sent("check_run", run(2, "completed", 3, conclusion="success", name="test"))])
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("not_projected",))
 
 
 def test_a_rebuild_with_the_switch_off_leaves_s4_s_tables_as_they_are(

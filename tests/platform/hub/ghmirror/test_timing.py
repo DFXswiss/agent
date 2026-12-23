@@ -295,6 +295,7 @@ def _superseded(object_id: int, seq: int) -> dict[str, Any]:
         "repository": 1,
         "cause": "tie",
         "detail": None,
+        "head": None,
     }
 
 
@@ -317,7 +318,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         _uses(writer, statement, params, index)
     for statement in (store.CLOSE, store.REPAIR):  # the move of the reasons' totals in the same statement
         _uses(writer, statement, finds[statement][0], "gh_total_pkey")
-    opened = (UUID(int=2), "pull", MIDDLE, 25, "tie", None, 2, NOW)
+    opened = (UUID(int=2), "pull", MIDDLE, 25, "tie", None, 2, NOW, None)
     _uses(writer, store.OPEN, opened, "gh_total_pkey")
     _uses(writer, store.SUPERSEDE, _superseded(REASONS_EVERY * 7, 10**9), "gh_sync_reason_open", "gh_total_pkey")
     repo = (
@@ -389,7 +390,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
         counter = iter(range(3, 10_000))
         _each_call(
             "store.OPEN",
-            lambda: writer.execute(store.OPEN, (UUID(int=next(counter)), "pull", middle, 25, "tie", None, 2, NOW)),
+            lambda: writer.execute(store.OPEN, (UUID(int=next(counter)), "pull", middle, 25, "tie", None, 2, NOW, None)),
         )
         _each_call(
             "store.RECORD",

@@ -182,14 +182,15 @@ def _project(
             found = checks.read_all(event, payload, enabled=checks_on)
             applied = store.apply(connection, found, delivery, now, record=record)
     except facts.Missing as missing:
-        subject = store.Subject(missing.kind, missing.object_id, checks.named(event, payload)[2])
+        head = checks.head_of(event, payload) if checks_on else None  # S4: the commit the failed delivery names
+        subject = store.Subject(missing.kind, missing.object_id, checks.named(event, payload)[2], head)
         _failed(connection, subject, "field_missing", delivery, now=now, detail=missing.field, record=record)
         return "failed", event
     except DATABASE_ERRORS:
         raise
     except Exception as exc:  # the delivery's own: the savepoint is rolled back alone, the position moves on
         LOG.warning("ghmirror.project seq=%d event=%s failed (%s)", seq, event, type(exc).__name__)
-        subject = store.Subject(*checks.named(event, payload))
+        subject = store.Subject(*checks.named(event, payload), checks.head_of(event, payload) if checks_on else None)
         _failed(connection, subject, "failed", delivery, now=now, detail=type(exc).__name__, record=record)
         return "failed", event
     for table in applied.ties:

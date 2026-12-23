@@ -189,14 +189,17 @@ error (`_Step.repair`): of that delivery and of earlier ones. A reason names the
 object and cause (`SUPERSEDE`), so a later delivery that still fails keeps its reason open, and the replay opens one for
 a delivery that fails again (`note_reason`)."""
 OPEN = (
-    "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)" + _MOVE_REASONS.format(sign="", rows="o")
+    "WITH o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at,"
+    " head_sha) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING kind, cause)"
+    + _MOVE_REASONS.format(sign="", rows="o")
 )
+"""The opening of a reason; `head_sha` is the commit a reason of S4's kinds names (`Subject.head_sha`), else NULL."""
 SUPERSEDE = (
     "WITH c AS (UPDATE hub.gh_sync_reason SET closed_at = %(now)s, closed_seq = %(seq)s WHERE kind = %(kind)s"
     " AND object_id = %(object)s AND cause = %(cause)s AND closed_at IS NULL AND seq < %(seq)s RETURNING kind, cause),"
-    " o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at)"
-    " SELECT %(id)s, kind, %(object)s, %(repository)s, cause, %(detail)s, %(seq)s, %(now)s FROM c LIMIT 1"
+    " o AS (INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at,"
+    " head_sha) SELECT %(id)s, kind, %(object)s, %(repository)s, cause, %(detail)s, %(seq)s, %(now)s, %(head)s"
+    " FROM c LIMIT 1"
     " RETURNING kind, cause) INSERT INTO hub.gh_total (figure, label, name, count) SELECT 'reason', kind, cause,"
     " sum(n) FROM (SELECT kind, cause, -1 AS n FROM c UNION ALL SELECT kind, cause, 1 FROM o) m GROUP BY kind, cause"
     " ON CONFLICT (figure, label, name) DO UPDATE SET count = hub.gh_total.count + EXCLUDED.count"
@@ -235,11 +238,13 @@ STATEMENTS = (
 
 @dataclass(frozen=True)
 class Subject:
-    """The object a reason names: its kind, GitHub's identifier (None for a delivery) and its repository."""
+    """The object a reason names: its kind, GitHub's identifier (None for a delivery), its repository and, for a check
+    run, a status or a workflow run whose payload names one, its commit (ADR-2032 S4, `ghmirror.ci.UNHELD`)."""
 
     kind: str
     object_id: int | None = None
     repository_id: int | None = None
+    head_sha: str | None = None
 
 
 def open_reason(
@@ -247,7 +252,10 @@ def open_reason(
 ) -> None:
     """Record a reason of `hub.gh_sync_reason` (appended; closed once by a newer fact, `CLOSE`)."""
     reason = UUID(uuid7(int(now.timestamp() * 1000)))
-    connection.execute(OPEN, (reason, subject.kind, subject.object_id, subject.repository_id, cause, detail, seq, now))
+    connection.execute(
+        OPEN,
+        (reason, subject.kind, subject.object_id, subject.repository_id, cause, detail, seq, now, subject.head_sha),
+    )
 
 
 def record_reason(
@@ -284,6 +292,7 @@ def note_reason(
                 "repository": subject.repository_id,
                 "cause": cause,
                 "detail": detail,
+                "head": subject.head_sha,
             },
         )
 

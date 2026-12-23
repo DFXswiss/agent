@@ -17,7 +17,8 @@
 --
 -- The order rules (`agent_hub.ghmirror.checks`), the rank of a status being requested 0, pending and waiting 1, queued 2,
 -- in_progress 3, completed 4:
--- - `gh_check_run`: the rank, then `as_of` (`completed_at`, else `started_at`); a re-run is a new run with a new ID;
+-- - `gh_check_run`: the rank, then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`); a re-run
+--   is a new run with a new ID;
 -- - `gh_status`: one row per status; GitHub gives every new status a new ID and never changes one, so a row is written
 --   once and the newest status of a context is the one with the highest ID;
 -- - `gh_workflow_run`: one row per run, the attempt, then the rank, then `as_of` (`updated_at`), as GitHub's list of a
@@ -85,6 +86,11 @@ CREATE TABLE hub.gh_workflow_run (
 );
 CREATE INDEX gh_workflow_run_head ON hub.gh_workflow_run (repository_id, head_sha);
 
+-- the commit a reason of S4's kinds names where its payload names one (`agent_hub.ghmirror.store.Subject.head_sha`):
+-- the reason makes that commit `unknown` for a consumer (`agent_hub.ghmirror.ci.UNHELD`); NULL for every other reason,
+-- also every row of S3a
+ALTER TABLE hub.gh_sync_reason ADD COLUMN head_sha text CHECK (head_sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$');
+CREATE INDEX gh_sync_reason_open_head ON hub.gh_sync_reason (repository_id, head_sha) WHERE closed_at IS NULL;
 ALTER TABLE hub.gh_sync_reason DROP CONSTRAINT gh_sync_reason_kind_check;
 ALTER TABLE hub.gh_sync_reason ADD CONSTRAINT gh_sync_reason_kind_check CHECK (kind IN ('delivery', 'repository', 'pull',
   'label', 'comment', 'check_run', 'status', 'workflow_run'));

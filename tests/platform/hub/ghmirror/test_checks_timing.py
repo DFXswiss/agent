@@ -4,11 +4,12 @@ its consumer stays within 100 ms on each single call, on a real PostgreSQL, at p
 Seeded beside the volume of `test_timing._seed` (50 repositories, 50 000 pull requests, 160 000 stored deliveries): the
 peak hour had 2 654 `check_run` and 2 134 `workflow_run` deliveries (plan section 9), so `HEADS` commits with
 `RUNS_PER_HEAD` check runs each (75 peak hours of runs), `STATUSES_PER_HEAD` statuses per head and a workflow run per
-head, and `REASONS` reasons of S4's kinds of which every tenth is open; and the worst case the consumer reads, one
-commit (`WORST_SHA`) with `ci.MAX_ROWS + 1` check runs, statuses and workflow runs. Measured: every statement of
-`checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS`, the consumer's `ci.STATEMENTS` and `ci.head_checks` on an
-ordinary and on the worst commit, and S4's batches of `rebuild.CLEAR`, each call, never an average; the plan of each
-reads by its index or key and no table whole but `hub.gh_total`."""
+head, and `REASONS` reasons of S4's kinds in repository 1, every tenth open, each naming one of the commits; and the
+worst case the consumer reads, one commit (`WORST`) of repository 1, the repository whose open reasons the index of the
+open reasons by repository and commit holds, with `ci.MAX_ROWS + 1` check runs, statuses and workflow runs. Measured:
+every statement of `checkstore.STATEMENTS`, the projector's `ADVANCE_CHECKS`, the consumer's `ci.STATEMENTS` and
+`ci.head_checks` on an ordinary and on the worst commit, and S4's batches of `rebuild.CLEAR`, each call, never an
+average; the plan of each reads by its index or key and no table whole but `hub.gh_total`."""
 
 from __future__ import annotations
 
@@ -58,10 +59,11 @@ def _seed_checks(owner: psycopg.Connection[Any]) -> None:
     )
     owner.execute(
         "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, closed_at,"
-        " closed_seq) SELECT gen_random_uuid(), CASE WHEN n %% 2 = 0 THEN 'check_run' ELSE 'status' END, n * 7, 1,"
-        " 'tie', 1, %s, CASE WHEN n %% 10 = 0 THEN NULL ELSE %s END, CASE WHEN n %% 10 = 0 THEN NULL ELSE 2 END"
+        " closed_seq, head_sha) SELECT gen_random_uuid(), CASE WHEN n %% 2 = 0 THEN 'check_run' ELSE 'status' END,"
+        " n * 7, 1, 'tie', 1, %s, CASE WHEN n %% 10 = 0 THEN NULL ELSE %s END,"
+        " CASE WHEN n %% 10 = 0 THEN NULL ELSE 2 END, lpad(to_hex(n %% %s + 1), 40, '0')"
         " FROM generate_series(1, %s) n",
-        (NOW, NOW, REASONS),
+        (NOW, NOW, HEADS, REASONS),
     )
     worst = f"{WORST:040x}"
     owner.execute(
@@ -160,7 +162,7 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
         ci.POSITION: ((), ("gh_position_pkey", "github_delivery_raw_pkey")),
         ci.RUNS: (head, ("gh_check_run_head", "gh_sync_reason_open", "gh_workflow_run_head")),
         ci.STATUSES: (head, ("gh_status_sha", "gh_sync_reason_open")),
-        ci.UNHELD: ({"repository": repository_id}, ("gh_sync_reason_open",)),
+        ci.UNHELD: ((repository_id, sha), ("gh_sync_reason_open_head",)),
         ci.WORKFLOW_RUNS: (head, ("gh_workflow_run_head",)),
     }
     assert set(ci.STATEMENTS) == set(reads)

@@ -9,13 +9,15 @@
     ["seq", "bigint"],
     ["opened_at", "timestamp with time zone"],
     ["closed_at", "timestamp with time zone"],
-    ["closed_seq", "bigint"]
+    ["closed_seq", "bigint"],
+    ["head_sha", "text"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "why an object of the mirror is not as GitHub has it, opened and closed once (ADR-2032 S3a, migration",
-      "20261222201947_github_mirror)"
+      "20261222201947_github_mirror); the commit a reason of S4's kinds names (ADR-2032 S4, migration",
+      "20261223120050_github_mirror_checks)"
     ],
     "writer": [
       "a fact is replaced by its newer one, a reason closed once, a count added to, a position moved; nothing is",

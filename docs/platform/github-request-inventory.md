@@ -777,7 +777,8 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Amended on 2026-12-23 (#2256): only the fields the hub's readers read today are kept; `gh_check_suite`, `gh_workflow_job` and a table of the derived state are not built, since no reader of the hub reads them.
 - Amended on 2026-12-23 (#2256): a consumer reads a head's checks through `agent_hub.ghmirror.ci.head_checks`, which derives the pull reader's own rollup and answers `unknown` while the data is missing or not current; `unknown` never counts as green (E-93).
 - Amended on 2026-12-23 (#2256): a status is written once, keyed by its ID; a workflow run keeps one row at its newest attempt.
-- Amended on 2026-12-23 (#2256): "the latest check run of a name" is the pull reader's rule (`agent_hub.pulls.derive.counted_results`): a newer run supersedes an older one of the same name in the same workflow, the workflow being the file of the run's check suite in `gh_workflow_run`, empty when unknown.
+- Amended on 2026-12-23 (#2256): "the latest check run of a name" is the pull reader's rule (`agent_hub.pulls.derive.counted_results`): a newer run supersedes an older one of the same name in the same workflow or where either run's workflow is unknown (empty), the workflow being the file of the run's check suite in `gh_workflow_run`.
+- Amended on 2026-12-23 (#2256): a GitHub Actions run whose workflow run the mirror does not hold makes its commit `unknown`, and an open reason of S4's kinds makes only the commit its payload names `unknown`.
 - Amended on 2026-12-23 (#2256): deliveries stored while the switch was off are projected by a rebuild of the mirror with the switch on (`agent-hub ghmirror rebuild`); until then `head_checks` answers `unknown` with the reason `not_projected`, and a rebuild with the switch off leaves S4's tables as they are.
 
 ### S5: refs, commits, installations

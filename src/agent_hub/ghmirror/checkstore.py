@@ -12,7 +12,10 @@ statement by GitHub's identifier through a primary key (`STATEMENTS`):
 - a status: written once (`ADD_STATUS`, a second copy is nothing), since GitHub never changes a status.
 
 A fact whose time lies more than five minutes after its delivery's arrival writes nothing and gets the reason `future`
-(`store._guarded`). A check is joined to its pull requests by its commit (`gh_pull.head_sha`), never by the pull
+(`store._guarded`). Every reason of S4's kinds names the fact's commit (`store.Subject.head_sha`, column
+`gh_sync_reason.head_sha`), which it makes `unknown` (`agent_hub.ghmirror.ci.UNHELD`); the projector names it too for a
+delivery it could not apply, where the payload's commit can be read (`checks.head_of`). A check is joined to its pull
+requests by its commit (`gh_pull.head_sha`), never by the pull
 requests its payload names (cap 8: none for a fork's push). A consumer reads these rows only through
 `agent_hub.ghmirror.ci.head_checks`.
 """
@@ -75,7 +78,7 @@ def _write(step: _Step, kind: str, fact: CheckRunFact | WorkflowRunFact, found: 
     """Decide, write and settle one fact of a check run or a workflow run (module docstring)."""
     digest = fact_digest(fact)
     decision = decide(found, fact.order, digest)
-    subject = Subject(kind, fact.id, fact.repository_id)
+    subject = Subject(kind, fact.id, fact.repository_id, fact.head_sha)
     if not _guarded(step, subject, decision, fact.as_of):
         return  # a skip, or a time refused with its reason `future`
     if decision in WRITES:
@@ -107,7 +110,7 @@ def _workflow_run(step: _Step, fact: WorkflowRunFact) -> None:
 
 
 def _status(step: _Step, fact: StatusFact) -> None:
-    subject = Subject("status", fact.id, fact.repository_id)
+    subject = Subject("status", fact.id, fact.repository_id, fact.sha)
     if not _guarded(step, subject, INSERT, fact.as_of):
         return
     step.connection.execute(
