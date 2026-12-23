@@ -394,11 +394,20 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
 
 
 def candidates(
-    connection: Connection, wg_id: UUID | str, now: datetime, online_seconds: int, *, run: bool = False
+    connection: Connection,
+    wg_id: UUID | str,
+    now: datetime,
+    online_seconds: int,
+    *,
+    run: bool = False,
+    reserved_now: bool = True,
 ) -> list[Candidate]:
     """The active devices assigned to the workgroup with presence, capacity, VMs, pending sessions, their stored load
     and their start failures in the window of `agent_hub.scheduler.health` (module docstring). `run`: the targets of a
-    placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776)."""
+    placed test run, whose class need not offer the workgroup's session VM size (`class_allows`, ADR-1776).
+    `reserved_now` false: the disk reservations are not read here, every candidate carries none, for a caller that
+    reads them after the placement lock (`refreshed`, at the same hub clock) before anything judges them - `decide`:
+    the read here was its slowest statement and its result was always replaced (V7 of the hub call inventory)."""
     # ML-22: only while the switch `placement_free_figure` is on do the statements read the free figure and the placed
     # sessions (`free_placement`); off, both are the statements of before, byte for byte. A placed test run's targets
     # read the placed sessions' disk as every placement does (`refreshed`), but never the free figure: they are judged
@@ -410,8 +419,10 @@ def candidates(
     found = _rows(connection, wg_id, now, online_seconds, by_free=by_free, run=run)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
-    reserved = diskroom.reservations(  # #1855, one statement
-        connection, [str(row[0]) for row in found], now, sessions=free
+    reserved = (
+        diskroom.reservations(connection, [str(row[0]) for row in found], now, sessions=free)  # #1855, one statement
+        if reserved_now
+        else {}
     )
     # ADR-1452: the occupancy is not read here (every candidate counts 0): the decision reads it once, after the
     # placement lock (`refreshed`), and a plan made without a lock reads it unlocked (`refreshed(locked=False)`), so a
@@ -756,14 +767,19 @@ def inputs(
     runtime: str | None = None,
     switches: Switches | None = None,
     read: list[Candidate] | None = None,
+    reserved_now: bool = True,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
     devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet);
     `switches` the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
     `candidates` for the same `now` and `online_seconds` that the caller read already in this transaction and has
     written nothing since (the work start admission, `agent_hub.capacity.starts`), so they are not read a second time;
-    absent: read here."""
-    found = with_owner(connection, candidates(connection, wg_id, now, online_seconds) if read is None else read, owner)
+    absent: read here. `reserved_now` as `candidates` takes it."""
+    found = with_owner(
+        connection,
+        candidates(connection, wg_id, now, online_seconds, reserved_now=reserved_now) if read is None else read,
+        owner,
+    )
     needed = runtime if runtime is not None else runtime_of(connection, task)
     kept = with_runtime(connection, found, needed)
     if found and not kept:
@@ -901,10 +917,13 @@ def decide(
     model: bool = False,
 ) -> Decision:
     """The scheduler's decision for a new session of the workgroup (module docstring); `task` and `runtime` as for
-    `inputs`; `model`: the task's model is chosen (`task_model`, `with_model`)."""
+    `inputs`; `model`: the task's model is chosen (`task_model`, `with_model`). The disk reservations are read once,
+    after the placement lock (`refreshed`): nothing before it judges them (`reserved_now`)."""
     found = for_model(
         connection,
-        inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner, task=task, runtime=runtime),
+        inputs(
+            connection, wg_id, now, online_seconds, pin=pin, owner=owner, task=task, runtime=runtime, reserved_now=False
+        ),
         model,
     )
     if found.runtime is not None:

@@ -12,7 +12,12 @@ and columns the hub had before #1992 are written, so the file runs on the base u
 Measured at the hub as ADR-1191 section 2 says (`HubTime`), `TRIES` calls each: `POST /v1/tasks` (a new task and its
 main session, placed in the request), then for each of those tasks, its main session ended, a follow-up
 `POST /v1/tasks/{task}/prompts` (a new main session, placed in the request). Printed per call; the test fails on a
-call over 100 ms."""
+call over 100 ms, the first call of each route included (the slowest: it meets the caches the seed and `quiet` left
+cold, V7 of `docs/platform/hub-call-inventory/V7.md`).
+
+Counted as well, independent of the machine: each call reads the disk reservations of the candidates once
+(`diskroom.RESERVED_SQL`, after the placement lock in `load.refreshed`); the placement read them twice before V7's
+repair, the first time for nothing."""
 
 from __future__ import annotations
 
@@ -22,6 +27,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import timing
+from agent_hub.scheduler import diskroom
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -67,6 +73,19 @@ SELECT %(head)s + i,
 FROM d, generate_series(1, %(count)s) i
 """
 _ENDED = "UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE task_id = %s AND state <> 'stopped'"
+CREATE = "POST /v1/tasks"
+PROMPT = "POST /v1/tasks/{task}/prompts"
+"""The owners of the two routes' statements in the hub's own timing (`agent_hub.http.timing.Owner.name`)."""
+
+
+def _reservation_reads(owner: str) -> int:
+    """How many times the hub's statements of `owner` read the disk reservations so far (`diskroom.RESERVED_SQL`)."""
+    shape = timing.shape_of(diskroom.RESERVED_SQL)
+    return sum(
+        item.count
+        for item in timing.TIMINGS.snapshot().statements
+        if item.owner == owner and item.shape.digest == shape.digest
+    )
 
 
 def _seed(desk: Desk, owner: psycopg.Connection[Any]) -> None:
@@ -110,7 +129,9 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
         tasks.append(response.json()["task"]["task_id"])
 
     figures: dict[str, list[float]] = {}
+    reads = {CREATE: _reservation_reads(CREATE), PROMPT: _reservation_reads(PROMPT)}
     figures["POST /v1/tasks"], _client = _at_hub(hub_time, created)
+    reads[CREATE] = _reservation_reads(CREATE) - reads[CREATE]
     placed = desk.rows(
         "SELECT count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND device_id IS NOT NULL", tasks
     )
@@ -123,6 +144,7 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
         _ok(desk.prompt(writer, next(remaining)))
 
     figures["POST /v1/tasks/{task}/prompts (new main session)"], _client = _at_hub(hub_time, prompted)
+    reads[PROMPT] = _reservation_reads(PROMPT) - reads[PROMPT]
     created_again = desk.rows(
         "SELECT count(DISTINCT task_id) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state <> 'stopped'", tasks
     )
@@ -143,5 +165,8 @@ def test_the_calls_that_place_a_main_session_answer_within_100_ms_at_production_
             f"E-87 statement {item.owner}: {item.count} runs, {item.seconds * 1000:.1f} ms in all, slowest"
             f" {item.largest * 1000:.1f} ms: {item.shape.digest} {item.shape.text[:100]}"
         )
+    print(f"E-87 disk reservation reads per {TRIES} calls: {reads}")
     over = {name: max(values) for name, values in figures.items() if max(values) > BOUND}
     assert not over, over
+    # one read of the disk reservations per placement, after its lock (V7): the read before it was replaced unread
+    assert reads == {CREATE: TRIES, PROMPT: TRIES}, reads
