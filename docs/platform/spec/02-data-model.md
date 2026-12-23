@@ -322,6 +322,7 @@ Size limits from `04-crypto.md` E8.
 - Table: `work_start` (WORK-START, hub migration `20261217193407_work_start_queue`, `contracts/changes/WORK-START.md`)
   - Columns: `seq` bigint identity PK (the order of the central queue), `session_id` FK `session`, `caller` FK `device` (the device that polls the ticket), `ticket` text CHECK 16 lowercase hex digits (chosen by the runner), `cpus` int CHECK 1..64, `kind` CHECK in (`work`,`ci`,`run`), `created_at`, `closed_at` NULL.
     `run`: a `test.run` the hub places (hub migration `20261219103000_run_placement`, ADR-1776).
+    The kind `run` is taken only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`); while it is off the job `runplace.switched_off` closes every open ticket of that kind.
   - Column `operation_id` uuid NULL (hub migration `20261219103000_run_placement`): the test operation of a ticket of kind `run`, and only of such a ticket (CHECK `work_start_run_operation`, NOT VALID for the rows before it); partial index `work_start_operation` (`operation_id`) WHERE `operation_id` IS NOT NULL.
   - Column `memory_mib` int CHECK 1..1048576: derived by the hub from the device class and the cores.
   - Columns `expires_at` (the lease, 30 s after the last poll), `retry_at` (when the ticket is judged again: the time of its first poll, then 3 s after each decision) and `target` FK `device` NULL (set while granted).
@@ -347,6 +348,7 @@ Size limits from `04-crypto.md` E8.
   - Export: the rows go with the session's org (`agent_hub.backup.tables`, `SESSION_ROWS`).
   - Notes: written only by `POST /v1/device/work-start` (`agent_hub.capacity.starts.dispatch`, 03-api.md §6.1, 13-work-vm.md §2): a `poll` creates the ticket or renews its lease, a `refuse` gives a grant back, a `close` (or a session that ended, or a closed task) sets `closed_at`; a lease that lapsed without a close is taken up again by the next poll without its old grant.
 - Table: `run_placement` (rule E-92, ADR-1776, hub migration `20261219103000_run_placement`)
+  - Switch: an attempt is placed only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
   - Columns: `id` uuid PK, `work_start` bigint FK `work_start`, `operation_id` uuid, `session_id` FK `session`, `task_id` FK `task`, `source` FK `device` (the session's device), `target` FK `device` (the device the attempt runs on, also the source itself), `cpus` int CHECK 1..64, `memory_mib` int CHECK 1..1048576, `disk_mib` int CHECK 1..104857600.
   - Column `state` CHECK in (`placed`,`accepted`,`running`,`ended`,`refused`,`lost`,`cancelled`), `reason` NULL (a code, CHECK `^[a-z][a-z0-9_]{0,63}$`), `outcome` NULL CHECK in (`passed`,`failed`,`error`,`timed_out`,`cancelled`).
   - Column `start_nonce` NULL CHECK 32 lowercase hex digits: the target's fresh value of its one start report, so a repeated report with the same value gets the same `go` (`agent_hub.runplace.store`); no secret, it authorizes nothing by itself.
@@ -357,6 +359,7 @@ Size limits from `04-crypto.md` E8.
   - Writer gets `SELECT, INSERT, UPDATE`, no DELETE ([E-66](../KONZEPT.md#e-66)): an ended attempt stays as a row.
   - History trigger `run_placement_history`: a change of `state` or `target` keeps their old values in `row_history`, selected by the session; a renewed lease calls no trigger function.
   - Notes: written by `agent_hub.capacity.starts._admit_run` (`agent_hub.runplace.store.place`) and the routes `POST /v1/device/run-placements/report` and `/cancel` (03-api.md).
+    While the switch is off the job `runplace.switched_off` (`agent_hub.runplace.jobs`) ends every live attempt `cancelled` with the reason `switched_off` and closes its ticket: no device can report or cancel it then.
 - Table: `work_placement` (ML-18 of [runner-host-inventory.md](../runner-host-inventory.md), second part, hub migration `20261222222426_work_placement`, `contracts/changes/ML-18-WORK-PLACED.md`)
   - Columns: `id` uuid PK, `work_start` bigint FK `work_start`, `session_id` FK `session`, `task_id` FK `task`, `source` and `target` FK `device` (the caller and the device that holds the VM), `cpus` 1-64, `memory_mib` and `disk_mib` > 0 (the size in the target's class).
   - Columns `state` CHECK in (`placed`,`accepted`,`running`,`ended`,`refused`,`lost`,`cancelled`), `reason` text NULL (lower-case word of at most 64 characters), `created_at`, `expires_at` (the target's lease), `accepted_at`, `started_at` (set before `running`) and `ended_at` (set exactly when the state is not live).

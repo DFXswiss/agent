@@ -308,7 +308,9 @@ device that announced `run.placed` (`agent_hub.runplace.device_state`), `POST /v
 `run`, the routes `POST /v1/device/run-placements/report` and `/cancel` exist and the device socket admits the frames
 of a run's stream. Off, nothing of the placement runs and the behaviour is develop's before it: no section, so every
 runner keeps its own test runs on its own path; a work start of the kind `run` is `request_invalid` (only a close of a
-ticket from before the switch went off is answered); no route (`404`); no stream end admitted. The physical acceptance
+ticket from before the switch went off is answered); no route (`404`); no stream end admitted; the job
+`runplace.switched_off` ends every attempt that still lives and closes every open ticket of kind `run`, which no device
+can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
 V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
 WORK_VM_ANYWHERE = "work_vm_anywhere"
