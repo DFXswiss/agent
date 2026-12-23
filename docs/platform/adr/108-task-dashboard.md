@@ -85,12 +85,14 @@ A counter row written by both halves of a task's key would either count a key fr
 And one counter row per workgroup and key, written by every writer, is a hot row: concurrent writers of one workgroup would queue on it.
 Instead:
 
-1. **Mark.** A writer only stamps its own row: the triggers `task_count_mark` on `hub.task` (insert, and an update of `state`, `status` or `urgency` that changes one of them) and `task_attention_count_mark` on `hub.task_attention` (insert, and an update of `category`, `reason` or `since` that changes one of them) set the column `count_xid` of the written row to the writing transaction (`pg_current_xact_id()`), before the row is written.
+1. **Mark.** A writer only stamps its own row: the triggers `task_zcount_mark` on `hub.task` (insert, and an update of `state`, `status` or `urgency` that changes one of them) and `task_attention_count_mark` on `hub.task_attention` (insert, and an update of `category`, `reason` or `since` that changes one of them) set the column `count_xid` of the written row to the writing transaction (`pg_current_xact_id()`), before the row is written.
+   They compare the old and the new row, not the columns an update names, and the task's trigger is named to run after every other BEFORE trigger, which may change the status (`task_status`, `task_workflow_status`).
    No other row is read or locked, so the lock order of every writer stays as it is, also of the previous hub code during a rollout, of migrations, of the job `workitems.follow`, of the automation rules, of imports and of every writer this ADR does not know of: the mark is the database's, not the writer's.
    The only other writer, a delete of an attention record (only migrations delete one, rule E-66), marks the task row in `task_attention_count_unmark`.
+   A restore (`agent_hub.restoring`) writes the rows as exported, marks included; a mark of the source database may lie above every transaction of the restored one, so a mark counts only below the reading snapshot's `xmax`, and the backfill counts every restored workgroup anyway.
 2. **Fold.** The job `tasks.counts` (`agent_hub.tasks.kept`), one pass at a time under its advisory lock, is the only writer of the kept counts, so no counter row is hot.
    A round of the job starts with the snapshot's oldest running transaction (`pg_snapshot_xmin`, the round's `xmin`): every transaction below it has ended.
-   In steps of at most `FOLD_BATCH` tasks in the order of their IDs, it reads the tasks whose row or record carries a mark at or above the watermark, derives each one's key as it is now, compares it with the key it last counted for the task (`hub.task_counted`) and adds the difference to the counts; at the end of the round the watermark becomes the round's `xmin`.
+   In steps of at most `FOLD_BATCH` tasks in the order of their IDs, it reads the tasks whose row or record carries a mark at or above the watermark, derives each one's key as it is now, compares it with the key it last counted for the task (`hub.task_count_key`) and adds the difference to the counts; at the end of the round the watermark becomes the round's `xmin`.
    A task changed by a transaction the round's snapshot did not see carries a mark at or above that `xmin`, so the next round takes it; a task taken twice changes nothing the second time.
 3. **Read.** A request reads the kept counts of its workgroups, and the tasks marked at or above the watermark (at most `READ_PENDING_MAX`; within a second of their write, the job's interval, there are few), with the key each has now and the key last counted for it, and corrects the counts by their difference.
    So the answer is the count of the request's own snapshot, exactly as the present read counts it, not the count of the job's last round.
@@ -100,13 +102,14 @@ Instead:
 The migration enters every existing workgroup as `building`; the job enters a new workgroup itself.
 A step of the backfill counts at most `BUILD_BATCH` tasks of one building workgroup after the cursor; the last step also takes, at the same snapshot, the tasks of the workgroup marked since the backfill began (its `since_xmin`), and sets the workgroup `ready`.
 Until then every request of the workgroup takes the present read, so no request ever reads a half-built count.
-A step that fails is rolled back whole and taken again in the next pass; after `ATTEMPTS_MAX` failed steps in a row the job pauses for `PAUSE_AFTER_FAILURES` and says so in its status - a crash in the middle of a backfill resumes at the cursor.
+A step that fails is rolled back whole; the job counts the failed steps in a row and the error's class in its row, waits longer after each (`BACKOFF_SECONDS`, up to a minute) and says so in its status, and the next step that does not fail sets the count to zero - a crash in the middle of a backfill resumes at the cursor.
+The job's own row (`hub.task_count_job`) is entered at its first pass, with the watermark at that snapshot: before it no workgroup is `ready`.
 **Drift detection.** Once per `CHECK_INTERVAL` the job counts one ready workgroup fully and compares it, in one snapshot (`REPEATABLE READ`), with what a request reads at that snapshot.
 A difference is logged (`tasks.counts_drift`, the workgroup and how many keys differ), counted in the workgroup's row, and starts a new backfill under the next `generation`: the counts are set to zero and counted again, and requests take the present read until it is ready.
 No row is ever deleted (rule E-66): a count that falls to zero stays a row with zero.
 The state of the job and of each workgroup of the organization the reader reads is `GET /v1/orgs/{org}/tasks/counts/status` (03-api.md section 4.6).
 
-**Rollout.** The migration `20261223094500_task_counts_kept` adds the columns, the triggers and the tables in one transaction and enters the workgroups; `20261223094600_task_counts_kept_index` builds the indexes of the marks concurrently (`-- transaction: none`).
+**Rollout.** The migration `20261223094944_task_counts_kept` adds the columns, the triggers and the tables in one transaction and enters the workgroups; `20261223094946_task_counts_kept_index` builds the indexes of the marks concurrently (`-- transaction: none`).
 The previous hub code writes during the rollout: its writes are marked by the triggers like every other write, and it keeps answering the counters with the present read.
 The new code answers from the kept counts only for workgroups that are `ready`, so the order of migration, start and backfill never changes an answer.
 A rollback to the previous code leaves the tables unread and the marks unused; the triggers cost a comparison per write.

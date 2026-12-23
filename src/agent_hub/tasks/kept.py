@@ -661,11 +661,16 @@ def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
     ).fetchone()
     # before the job's first pass it has no row: nothing folded, nothing failed, nothing marked since
     rounds, step_at, attempts, failed_at, error, marked = job or (0, None, 0, None, None, 0)
-    rows = connection.execute(
-        "SELECT wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at"
-        " FROM hub.task_count_wg WHERE wg_id = ANY(%s) ORDER BY wg_id",
-        (wanted,),
-    ).fetchall()
+    found = {
+        row[0]: row
+        for row in connection.execute(
+            "SELECT wg_id, state, generation, built, started_at, ready_at, checked_at, drifts, drift_at"
+            " FROM hub.task_count_wg WHERE wg_id = ANY(%s)",
+            (wanted,),
+        ).fetchall()
+    }
+    # a workgroup the job has not entered yet (made since its last pass) is building: its counters read every task
+    rows = [found.get(wg, (wg, BUILDING, 1, 0, None, None, None, 0, None)) for wg in wanted]
     return {
         "job": {
             "rounds": int(rounds),

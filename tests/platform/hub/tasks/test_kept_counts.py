@@ -6,6 +6,7 @@ the present read of every task answers."""
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable
 from datetime import timedelta
@@ -269,7 +270,7 @@ def test_parallel_writers_and_the_job_never_wait_for_each_other_and_stay_exact(
         except BaseException as error:
             failures.append(error)
 
-    threads = [threading.Thread(target=_writer(scene, number, 15, failures)) for number in range(3)]
+    threads = [threading.Thread(target=_writer(scene, number, 40, failures)) for number in range(3)]
     folding = threading.Thread(target=fold)
     folding.start()
     for thread in threads:
@@ -293,10 +294,13 @@ def test_writes_during_a_backfill_are_counted(scene: Desk, monkeypatch: pytest.M
     context = _context(scene)
     with transaction(context.pool) as connection:
         kept.register(connection, context.clock())
-    for _ in range(3):
+    built = "SELECT state, built FROM hub.task_count_wg WHERE wg_id = %s"
+    for _ in range(10):  # the scene's other workgroups are counted first (in the order of their IDs) or after
         with transaction(context.pool) as connection:
             assert kept.build_step(connection, context.clock())
-    assert scene.rows("SELECT state, built FROM hub.task_count_wg WHERE wg_id = %s", scene.wg) == [("building", 150)]
+        if scene.rows(built, scene.wg) == [("building", 150)]:
+            break
+    assert scene.rows(built, scene.wg) == [("building", 150)]
     for statement in _writes(scene):
         scene.execute(statement)
     response = scene.create(scene.scene.writer)
@@ -374,6 +378,7 @@ def test_more_marked_tasks_than_the_bound_take_the_present_read(
     """With more marked tasks than `READ_PENDING_MAX` (the job stalls) a request reads every task and says so in the
     log; the answer stays exact."""
     _settle(scene)
+    caplog.set_level(logging.INFO, logger=kept.LOG.name)
     monkeypatch.setattr(kept, "READ_PENDING_MAX", 5)
     scene.execute("UPDATE hub.task SET urgency = 'urgent' WHERE number %% 9 = 1")
     used.clear()
@@ -407,10 +412,12 @@ def test_the_state_route(scene: Desk) -> None:
     response = scene.scene.reader.browser.get(path)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert [row["state"] for row in body["workgroups"]] == ["building"]
+    assert body["workgroups"]
+    assert {row["state"] for row in body["workgroups"]} == {"building"}  # not entered by the job yet
     _settle(scene)
     body = scene.scene.reader.browser.get(path).json()
-    (workgroup,) = body["workgroups"]
+    assert {row["state"] for row in body["workgroups"]} == {"ready"}
+    (workgroup,) = [row for row in body["workgroups"] if row["wg_id"] == scene.wg]
     assert workgroup["wg_id"] == scene.wg
     assert workgroup["state"] == "ready"
     assert workgroup["built"] == TASKS + 1
