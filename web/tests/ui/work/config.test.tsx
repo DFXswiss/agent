@@ -171,6 +171,10 @@ describe('the issue types', () => {
     expect(within(list).getAllByTestId('workconfig.type.facts')[0]).toHaveTextContent('Standard level · Colour: Blue');
     expect(screen.getByTestId('workconfig.types.new')).toBeInTheDocument();
     expect(screen.queryByTestId('workconfig.types.readonly')).toBeNull();
+    // the rows' menus opt in to opening above where below they would be covered (`flipUp`)
+    for (const menu of within(list).getAllByTestId('workconfig.type.menu')) {
+      expect(menu).toHaveAttribute('data-flips-up', 'true');
+    }
     expect(t.client.of(`GET /v1/scopes/${t.org}/events`)[0]!.target).toContain('kinds=type.profile');
     // the full list holds every own type, the archived one too, and searches their names
     cleanup();
@@ -474,6 +478,10 @@ describe('the resolutions', () => {
     expect(items[0]).toHaveTextContent('1Fixed');
     expect(items[1]).toHaveTextContent('2Won’t do');
     expect(items[2]).toHaveTextContent('3Resolution without a name');
+    // the rows' menus opt in to opening above where below they would be covered (`flipUp`)
+    for (const item of items) {
+      expect(within(item).getByTestId('workconfig.resolution.menu')).toHaveAttribute('data-flips-up', 'true');
+    }
     expect(screen.getByTestId('workconfig.resolutions.built-in')).toHaveTextContent('The built-in resolution "Done"');
     expect(screen.getByTestId('workconfig.resolutions.overview.show-all')).toHaveTextContent('Show all 11');
     expect(screen.getByTestId('workconfig.resolutions.overview.remainder')).toHaveTextContent('(1)');
