@@ -20,7 +20,9 @@
 -- plaintext (`review_once`) are kept once the hub verified them against the head and the model the isolated task's
 -- reviewer session ran with (KONZEPT E-80): `handed_at`, `defects`, `blocks_merge`. The parent's session is told to
 -- post the record under the pull request author's identity (`handed_told_at`), and the hub accepts that post only with
--- exactly these facts for that head and model.
+-- exactly these facts for that head and model. An ended row waits for its end notice only while the parent task had a
+-- live main session when it ended (`end_notice`), so the rows of parents that ended stay out of the partial index the
+-- notices read (ADR-1191).
 --
 -- The table is new and additive: the previous hub code starts on this schema and never reads it. It holds IDs, a head,
 -- names of a model and a program, states and times, no personal data; the hub deletes no row.
@@ -50,7 +52,8 @@ CREATE TABLE hub.review_isolated (
   prompt_at         timestamptz NULL,
   told_at           timestamptz NULL,
   end_told_at       timestamptz NULL,
-  handed_at         timestamptz NULL,
+  end_notice        boolean     NOT NULL DEFAULT true,
+  handed_at        timestamptz NULL,
   defects           integer     NULL CHECK (defects >= 0),
   blocks_merge      boolean     NULL,
   handed_told_at    timestamptz NULL,
@@ -66,9 +69,9 @@ CREATE UNIQUE INDEX review_isolated_head ON hub.review_isolated (repo_id, number
 CREATE INDEX review_isolated_open ON hub.review_isolated (ordered_at, id) WHERE state IN ('ordered', 'refused', 'started');
 -- the row of an isolated task (its sessions' scope, the notices)
 CREATE UNIQUE INDEX review_isolated_task ON hub.review_isolated (task_id) WHERE task_id IS NOT NULL;
--- the notices to the parent's session that are not told yet
-CREATE INDEX review_isolated_parent ON hub.review_isolated (parent_session_id)
-  WHERE (state IN ('started', 'refused') AND told_at IS NULL) OR (state = 'ended' AND end_told_at IS NULL)
+-- the notices to the parent task's newest main session that are not told yet
+CREATE INDEX review_isolated_parent ON hub.review_isolated (parent_task_id)
+  WHERE (state IN ('started', 'refused') AND told_at IS NULL) OR (state = 'ended' AND end_told_at IS NULL AND end_notice)
   OR (handed_at IS NOT NULL AND handed_told_at IS NULL AND state = 'started');
 -- the handed records of a parent task by head (the check of its `github.comment` and its device's E-80 check)
 CREATE INDEX review_isolated_handed ON hub.review_isolated (parent_task_id, head_sha) WHERE handed_at IS NOT NULL;

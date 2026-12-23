@@ -6,9 +6,9 @@ this amendment needs no runner change (as the restart prompt of ADR-1495 travels
 
 - the **prompt** of a started isolated task (`store.review_text`) to its newest main session once its start ended its
   turn (`idle`, `suspended`) on the requesting device, until it is delivered (`prompt_at`); its notice ID is the row's;
-- the **notice to the parent's session** (`store.parent_text`) once the row is decided - started or refused -, once the
-  isolated task handed its verified record over (the parent posts it), and once it ended, each until delivered
-  (`told_at`, `handed_told_at`, `end_told_at`), while that session has ended its turn on the
+- the **notice to the parent task's newest main session** (`store.parent_text`) once the row is decided - started or
+  refused -, once the isolated task handed its verified record over (the parent posts it), and once it ended, each
+  until delivered (`told_at`, `handed_told_at`, `end_told_at`), while that session has ended its turn on the
   requesting device. A notice ID of its own per stage and decision (`_key`), so a runner that keeps what it handed by
   notice and session hands the next one too.
 
@@ -31,20 +31,28 @@ from . import store
 
 LINE = "the platform runs Review 2 of a pull request in an isolated review task."
 TURN_ENDED = ("idle", "suspended")
+_RESTING = (
+    "s.device_id = %s AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
+    " AND (n.created_at, n.id) > (s.created_at, s.id))"
+)
+"""A main session `s` of the device that ended its turn and is its task's newest: read from the device's live main
+sessions (the partial index `session_device_live`, whose predicate the literal states and depth imply), never from all
+rows of the table, so the listing does not grow with the isolated reviews of ended sessions (KONZEPT E-66 keeps
+them)."""
 _PROMPTS = (
     "SELECT "
     + store.COLUMNS
-    + ", s.id"
-    + store.FROM
-    + " JOIN LATERAL (SELECT s.id, s.device_id, s.state FROM hub.session s WHERE s.task_id = i.task_id AND s.depth = 0"
-    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
-    " WHERE i.state = 'started' AND i.prompt_at IS NULL AND s.device_id = %s AND s.state = ANY(%s)"
-    " ORDER BY i.started_at, i.id LIMIT %s"
+    + ", s.id FROM hub.session s JOIN hub.review_isolated i ON i.task_id = s.task_id"
+    " JOIN hub.core_repo r ON r.id = i.repo_id WHERE "
+    + _RESTING
+    + " AND i.state = 'started' AND i.prompt_at IS NULL ORDER BY i.started_at, i.id LIMIT %s"
 )
-"""The undelivered prompts of started isolated tasks whose newest main session ended its turn on the device (the
-index `review_isolated_prompt`)."""
+"""The undelivered prompts of started isolated tasks whose newest main session ended its turn on the device (then the
+partial index `review_isolated_prompt` by task)."""
 _UNTOLD = (
-    "((i.state IN ('started', 'refused') AND i.told_at IS NULL) OR (i.state = 'ended' AND i.end_told_at IS NULL)"
+    "((i.state IN ('started', 'refused') AND i.told_at IS NULL)"
+    " OR (i.state = 'ended' AND i.end_told_at IS NULL AND i.end_notice)"
     " OR (i.handed_at IS NOT NULL AND i.handed_told_at IS NULL AND i.state = 'started'))"
 )
 """A row with a notice to its parent not delivered yet (the condition of the index `review_isolated_parent`)."""
@@ -54,12 +62,17 @@ _TOLD = (
     + store.COLUMNS
     + ", i.outcome"
     + _STAGE_COLUMNS
-    + store.FROM
-    + " JOIN hub.session s ON s.id = i.parent_session_id WHERE "
+    + ", s.id FROM hub.session s JOIN hub.review_isolated i ON i.parent_task_id = s.task_id"
+    " JOIN hub.core_repo r ON r.id = i.repo_id WHERE "
+    + _RESTING
+    + " AND "
     + _UNTOLD
-    + " AND s.device_id = %s AND s.state = ANY(%s) ORDER BY i.ordered_at, i.id LIMIT %s"
+    + " LIMIT %s"
 )
-"""The untold notices to parent sessions that ended their turn on the device (the index `review_isolated_parent`)."""
+"""The untold notices to the parent tasks whose newest main session ended its turn on the device (then the partial
+index `review_isolated_parent` by parent task): the parent's newest main session is told, also when the session that
+asked for the reviewer has ended since (a subagent or a session the hub replaced). Without an order, so the statement
+stops at the limit: a notice not listed now is listed with a later fetch, once these are delivered."""
 TOLD, HANDED, ENDED = "told_at", "handed_told_at", "end_told_at"
 """The stages of the notice to the parent, by the column its delivery sets: the decision (started or refused), the
 hand-over of the record, the end."""
@@ -107,21 +120,21 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
         return []
     found: list[dict[str, Any]] = []
     width = store.WIDTH
-    for item in connection.execute(_PROMPTS, (device, list(TURN_ENDED), limit)).fetchall():
+    for item in connection.execute(_PROMPTS, (device, limit)).fetchall():
         row = store.row_of(item)
         found.append(_item(row.id, UUID(str(item[width])), store.review_text(row)))
     room = limit - len(found)
     if room < 1:
         return found
-    for item in connection.execute(_TOLD, (device, list(TURN_ENDED), room)).fetchall():
+    for item in connection.execute(_TOLD, (device, room)).fetchall():
         row = store.row_of(item)
-        staged = _stage(row.id, tuple(item[width + 1 :]))
+        staged = _stage(row.id, tuple(item[width + 1 : width + 7]))
         if staged is None:
             continue
         stage, key = staged
         outcome = item[width] if stage == ENDED else None
         text = store.parent_text(row, outcome, handed=stage == HANDED)
-        found.append(_item(key, row.parent_session_id, text))
+        found.append(_item(key, UUID(str(item[width + 7])), text))
     return found
 
 
@@ -141,7 +154,8 @@ def _find(connection: Any, key: UUID, session: UUID) -> tuple[str, UUID] | None:
     if prompt is not None:
         return "prompt_at", key
     for item in connection.execute(
-        "SELECT i.id" + _STAGE_COLUMNS + " FROM hub.review_isolated i WHERE i.parent_session_id = %s AND " + _UNTOLD,
+        "SELECT i.id" + _STAGE_COLUMNS + " FROM hub.session s JOIN hub.review_isolated i ON i.parent_task_id = s.task_id"
+        " WHERE s.id = %s AND s.depth = 0 AND " + _UNTOLD,
         (session,),
     ).fetchall():
         staged = _stage(item[0], tuple(item[1:]))

@@ -2,9 +2,9 @@
 `SWEEP_INTERVAL_SECONDS` while the switch `review_isolated` is on, decides at most `SWEEP_LIMIT` open rows of
 `hub.review_isolated` per pass, the oldest first (`store.open_rows`), each in a transaction of its own (`store.step`),
 so it holds no row a request needs longer than one decision (ADR-1191 section 3). A started session is placed by the
-scheduler, whose hint the start sends; the notices are listed to the devices with the kind `pull`, and the devices of
-the parent sessions get the hint `notice_now` after a decision. A row whose decision fails is logged and its
-transaction rolled back; the pass goes on with the next one.
+scheduler, whose hint the start sends; the notices are listed to the devices with the kind `pull`, and the device
+of the parent task's newest main session gets the hint `notice_now` after a decision. A row whose decision fails is
+logged and its transaction rolled back; the pass goes on with the next one.
 """
 
 from __future__ import annotations
@@ -42,8 +42,8 @@ def sweep(context: Any) -> dict[str, int]:
                     connection, review, now, online_seconds=context.config.device_online_seconds, effects=effects
                 )
                 device = connection.execute(
-                    "SELECT s.device_id FROM hub.review_isolated i JOIN hub.session s ON s.id = i.parent_session_id"
-                    " WHERE i.id = %s",
+                    "SELECT s.device_id FROM hub.review_isolated i JOIN hub.session s ON s.task_id = i.parent_task_id"
+                    " AND s.depth = 0 WHERE i.id = %s ORDER BY s.created_at DESC, s.id DESC LIMIT 1",
                     (review,),
                 ).fetchone()
         except Exception:  # one row's failure is logged and never stops the others' decisions

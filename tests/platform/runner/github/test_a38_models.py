@@ -256,10 +256,20 @@ def test_the_hub_names_the_handed_models_of_one_head(monkeypatch: pytest.MonkeyP
     a hub before the change, and an answer of another task is invalid."""
     answer = {
         **hub_answer((MAIN, 0, OPUS)),
-        "handed_reviews": [{"head_sha": HEAD, "model_id": ASTRA}, {"head_sha": OTHER_HEAD, "model_id": FABLE}, "x"],
+        "handed_reviews": [
+            {"head_sha": HEAD, "model_id": ASTRA},
+            {"head_sha": OTHER_HEAD, "model_id": FABLE},
+            {"head_sha": HEAD, "model_id": None},
+            {"head_sha": HEAD},
+            "x",
+        ],
     }
     answering(monkeypatch, answer)
+    # only well-formed items of exactly the head count; a malformed one is skipped, never taken as a model
     assert asyncio.run(device_api.handed_models(None, TASK, HEAD)) == [ASTRA]
+    answering(monkeypatch, {**hub_answer((MAIN, 0, OPUS)), "handed_reviews": {"head_sha": HEAD}})
+    assert asyncio.run(device_api.handed_models(None, TASK, HEAD)) == []
+    answering(monkeypatch, answer)
     assert asyncio.run(device_api.handed_models(None, TASK, "e" * 40)) == []
     answering(monkeypatch, hub_answer((MAIN, 0, OPUS)))
     assert asyncio.run(device_api.handed_models(None, TASK, HEAD)) == []

@@ -405,9 +405,14 @@ def open_rows(connection: Connection, limit: int) -> list[UUID]:
 
 
 def _end(connection: Connection, row: Row, outcome: str, now: datetime) -> str:
+    """End the row with `outcome`; its end notice waits only while the parent task's newest main session lives
+    (`end_notice`): a parent that ended learns the outcome from the pull request, and its row leaves the partial index
+    the notices read (ADR-1191)."""
     connection.execute(
-        "UPDATE hub.review_isolated SET state = %s, outcome = %s, ended_at = %s WHERE id = %s",
-        (ENDED, outcome, now, row.id),
+        "UPDATE hub.review_isolated SET state = %s, outcome = %s, ended_at = %s, end_notice = COALESCE((SELECT"
+        " s.state NOT IN ('stopped', 'failed') FROM hub.session s WHERE s.task_id = %s AND s.depth = 0"
+        " ORDER BY s.created_at DESC, s.id DESC LIMIT 1), false) WHERE id = %s",
+        (ENDED, outcome, now, row.parent_task_id, row.id),
     )
     audit(
         connection,
