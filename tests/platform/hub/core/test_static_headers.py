@@ -301,11 +301,13 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # with their full list and one open topic (ADR-906 section 10, WM-18), routes of work management as well; and the
     # organization's issue types and resolutions with their full lists (WM-19a), routes of work management too; and the
     # timeline of a topic, a view of the topic shell, and its full list (WM-22, #2179: a direct load of either was
-    # answered 404), routes of work management as well
-    assert len(SPA_ROUTES) == 115
+    # answered 404), routes of work management as well; and the settings of a topic, a view of the topic shell, and the
+    # full list of the types it offers (WM-19b), routes of work management too
+    assert len(SPA_ROUTES) == 117
     assert {"/o/{org}/t/{task}/watchers", "/o/{org}/t/{task}/worklogs"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics", "/o/{org}/topics/all", "/o/{org}/topics/{topic}"} <= set(SPA_ROUTES)
     assert {"/o/{org}/topics/{topic}/timeline", "/o/{org}/topics/{topic}/timeline/all"} <= set(SPA_ROUTES)
+    assert {"/o/{org}/topics/{topic}/settings", "/o/{org}/topics/{topic}/settings/types"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/settings/issue-types",
         "/o/{org}/settings/issue-types/all",

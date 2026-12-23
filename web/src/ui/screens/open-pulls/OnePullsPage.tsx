@@ -31,7 +31,8 @@
 // (the query `person`, contracts/changes/PULLS-ONE-PAGE.md), each a list of its own in the store; the client counts
 // nothing (CONTRIBUTING "The frontend shows what the database holds"). The page is the page that shows everything
 // (`Page` with `fullList`, the owner's order in place of the calm overview of ADR-1516 section 4); its long lists stay
-// windowed with "Load more". An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`,
+// windowed with "Load more", each rendering at most `ONE_PAGE_MAX_ROWS` rows at once, so the stacked lists keep the
+// page's element budget together (KOR-35). An address with a section in its fragment (`#list`, `#people`, `#obligations`, `#repos`,
 // `#open`; the former pages lead to the first four, `onePage.ts`) shows that section once the page stands, and so does
 // every new address the person opens; a filter written into the address scrolls nothing.
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -66,7 +67,6 @@ import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
 import { sameValue } from '../members/lists';
 import { Levels, type PullsScope, useLocked, usePullsScope } from '../pulls/parts';
-import { PULLS_MAX_ROWS } from '../pulls/PullsAllScreen';
 import { FIGURE_RING, LinkControl } from '../pulls/PullsScreen';
 import { OpenPullHistory, PERSON_KEY } from './OpenPullHistory';
 import {
@@ -80,7 +80,7 @@ import {
   useOpenCounts,
   usePersonChoice,
 } from './OpenPullsScreen';
-import { onePageAddress, sectionOf, WG_KEY } from './onePage';
+import { ONE_PAGE_MAX_ROWS, onePageAddress, sectionOf, WG_KEY } from './onePage';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { pullsAgeFilterActive } from '../../../core/work/features';
 import { AgeFilter, useAgeChoice } from './age';
@@ -598,7 +598,8 @@ function PullList({ scope, links }: { readonly scope: PullsScope; readonly links
       matches={matches}
       ready={list.status === 'ready' || items.length > 0}
       empty={<LinkState links={links} empty={t('pulls.empty')} />}
-      maxRows={PULLS_MAX_ROWS}
+      // the window of a heavy list on the one page, below the `PULLS_MAX_ROWS` of the list on a page of its own
+      maxRows={ONE_PAGE_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
       onLoadMore={more}
@@ -642,6 +643,8 @@ function Obligations({ scope, links }: { readonly scope: PullsScope; readonly li
       text={searchText}
       ready={list.status === 'ready' || items.length > 0}
       empty={<LinkState links={links} empty={t('pulls.obligations.empty')} />}
+      // the window of a heavy list on the one page, below the 200 of a table
+      maxRows={ONE_PAGE_MAX_ROWS}
       hasMore={list.nextCursor !== null}
       loading={list.status === 'loading'}
       onLoadMore={links.more}
