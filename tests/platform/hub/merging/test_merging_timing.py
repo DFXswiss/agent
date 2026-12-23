@@ -312,9 +312,8 @@ JOB_CALLS = 50
 def _decided_reads(pool: Any, owner: psycopg.Connection[Any], org: UUID, admin: Any) -> dict[str, list[float]]:
     """ADR-2363: while the switches `records_decide` and `e93_agent_db_authority` are on, the assessor takes the stored
     decision of the measured request's pull request (`decide.decided`): the decision's read by the pull request's key,
-    which joins the organization's freeze by its key, measured frozen and thawed, `JOB_CALLS` calls each, and the
-    organization's freeze lock it takes shared before that read (`decide._FREEZE_SHARED`, by the repository's key); the
-    read without a freeze row and the write by the key, `decide._WRITE_GUARDED`, are measured in
+    which joins the organization's freeze and its revision by its key, measured frozen and thawed, `JOB_CALLS` calls
+    each; the read without a freeze row and the write by the key, `decide._WRITE_GUARDED`, are measured in
     `test_decide_timing.py` of the evaluation."""
     with pool.connection() as connection:
         found = connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone()
@@ -333,7 +332,7 @@ def _decided_reads(pool: Any, owner: psycopg.Connection[Any], org: UUID, admin: 
             with pool.connection() as connection:
                 pulled = connection.execute(statement, key).fetchone()
                 assert pulled is not None
-                assert pulled[-1] is frozen
+                assert pulled[-2] is frozen  # the freeze, then its revision
                 for _ in range(JOB_CALLS):
                     started = time.perf_counter()
                     connection.execute(statement, key).fetchone()
@@ -341,15 +340,6 @@ def _decided_reads(pool: Any, owner: psycopg.Connection[Any], org: UUID, admin: 
             label = f"evaluation.decide.{name} (decided, frozen {frozen})"
             measured[label] = durations
             print("ms max/p99/median", label, [round(value, 1) for value in figures(durations)])
-    locked: list[float] = []
-    with pool.connection() as connection:
-        for _ in range(JOB_CALLS):
-            with connection.transaction():  # the shared lock is held to the commit, as in `decide.decided`
-                started = time.perf_counter()
-                connection.execute(decide._FREEZE_SHARED, (found[14],)).fetchone()
-                locked.append(time.perf_counter() - started)
-    measured["evaluation.decide._FREEZE_SHARED (decided)"] = locked
-    print("ms max/p99/median", "_FREEZE_SHARED", [round(value, 1) for value in figures(locked)])
     return measured
 
 

@@ -414,10 +414,20 @@ def decided_pool(
 ) -> DecidedPool:
     """The executor's row of the switch `records_decide` (the review columns of a clean record of the head) and the
     decision's row of the same pull request (`decide.row_statement`: the 15 columns after the origin, its own five,
-    the review columns and the freeze `frozen`, None for no freeze row)."""
+    the review columns, the freeze `frozen`, None for no freeze row, and the freeze revision)."""
     found = (*row(facts, origin=origin, head_ref=head_ref, built_head=built_head), *RECORDED)
     # the repository's name as the executor's statement joins it (`r.full_name = m.repo`)
-    pulled = (*found[1:16], ORG_ID, request(base).repo, base, state, True, *RECORDED, frozen)
+    pulled = (
+        *found[1:16],
+        ORG_ID,
+        request(base).repo,
+        base,
+        state,
+        True,
+        *RECORDED,
+        frozen,
+        0 if frozen is None else 1,
+    )
     return DecidedPool(found, pulled, written)
 
 
@@ -456,10 +466,9 @@ def test_the_stored_decision_answers_as_the_executors_own_assessment(
         found = decided_assessor(pool, decided=decided).assess(request(base))
         answers.append((found.passes, found.head_sha, found.method, found.reasons, found.blockers))
         assert bool(pool.written()) is decided
-        # the executor's decision runs with `records_decide` on: the freeze lock shared, the read, the guarded write
-        stored_decision = {decide._FREEZE_SHARED, decide._ROW_RECORDED, decide._WRITE_GUARDED}
+        # the executor's decision runs with `records_decide` on: the read and the guarded write
         assert {sql for sql, _params in pool.asked} == (
-            {engine._ROW_RECORDED, *stored_decision} if decided else {engine._ROW_RECORDED}
+            {engine._ROW_RECORDED, decide._ROW_RECORDED, decide._WRITE_GUARDED} if decided else {engine._ROW_RECORDED}
         )
     assert answers[1] == answers[0]
 

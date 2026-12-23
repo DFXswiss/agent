@@ -28,13 +28,6 @@ _COLUMNS = "frozen, set_by, set_at"
 _ONE = f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s"
 """The organization's freeze row; `put` reads it, then locks it `FOR UPDATE` (a module constant, so the row-lock scan of
 `tests/platform/hub/contexts/test_row_locks.py` sees the table it locks)."""
-LOCK = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended('freeze:' || %s::uuid::text, 1660))"
-"""The organization's freeze lock, exclusive, taken by a change of the freeze after its write and held to its commit
-(ADR-2363). The stored decision of a pull request takes the same key shared before it reads the freeze
-(`agent_hub.evaluation.decide._FREEZE_SHARED`), so the commit of a change waits for every decision computed on the
-state before it, and every decision after it reads the new state: no decision of an older freeze state is written
-after one of a newer state. The key follows the merging area's advisory locks (`hashtextextended(<text>, 1660)`) with
-a text of its own (`freeze:<org>`)."""
 
 
 def _view(row: tuple[Any, ...] | None) -> dict[str, Any]:
@@ -76,12 +69,7 @@ def put(
     An organization without a row has nothing to lock: its first freeze inserts the row only if no other request
     inserted it meanwhile (`ON CONFLICT DO NOTHING`, which waits for that request's commit as the lock would). If one
     did, the row is locked and read again like any other, so two first freezes at the same time write once and audit
-    once, and the later one is answered unchanged with the row the first one wrote (Review 2 of #1729).
-
-    A change takes the organization's freeze lock (`LOCK`) after its write and before its commit, so its commit waits
-    for every stored decision that holds the lock and was computed on the state before it, and a decision that takes
-    the lock later waits for the commit and reads the new state (ADR-2363); a request that waits for another's row
-    keeps waiting on that row, not on the lock."""
+    once, and the later one is answered unchanged with the row the first one wrote (Review 2 of #1729)."""
     managers.require(connection, user, org, session=session)
     row = connection.execute(_ONE, (org,)).fetchone()
     if _same(row, frozen_):
@@ -105,7 +93,6 @@ def put(
             f"UPDATE hub.merge_freeze SET frozen = %s, set_by = %s, set_at = %s WHERE org_id = %s RETURNING {_COLUMNS}",
             (frozen_, user, now, org),
         ).fetchone()
-    connection.execute(LOCK, (org,))  # held to the commit of the change
     append_audit(
         connection,
         AuditRow(

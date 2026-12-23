@@ -38,12 +38,11 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    the executor pins (`engine.VERSION`) and the times it read. A verdict `merge` that does not name exactly the head
    or names a blocker is contradictory: it is stored as `unknown` with `decision_contradictory` first (fail closed).
    While the switch `records_decide` is off, the write is the one from before (`_WRITE`) and the decision is always
-   stored. While it is on - the only state in which the merge executor writes decisions too - the decision first takes
-   the organization's freeze lock shared (`_FREEZE_SHARED`, the key `agent_hub.merging.freeze.LOCK` takes exclusive
-   to change the freeze), so no decision of an older freeze state is written after one of a newer state, and the write,
-   also the first one, stores the decision only while the head, `p.changed_at` and `f.built_at` it read are still
-   current and not older than the times of the stored decision (`_WRITE_GUARDED`), so under concurrent writes a
-   computation of older inputs never replaces a newer one's and is answered `superseded`;
+   stored. While it is on - the only state in which the merge executor writes decisions too - the write, also the first
+   one, stores the decision only while the head, `p.changed_at`, `f.built_at` and the freeze's revision it read
+   (`z.revision`, which every change of the freeze moves forward) are still current and not older than those of the
+   stored decision (`_WRITE_GUARDED`), so under concurrent writes a computation of older inputs, also of an older
+   freeze state, never replaces a newer one's and is answered `superseded`, and the freeze route never waits for it;
 4. ends, in one statement, at most `ENDED_BATCH` decisions whose pull request is no longer open or whose repository is
    no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`).
 
@@ -133,19 +132,20 @@ _ROW = _COLUMNS + _FROM
 """Step 2: the pull request, its repository and the kept facts of its head, by the pull request's key; the first 15
 columns are those of `engine._ROW` after its origin. The statement while the switches `records_decide` and
 `finding_classes` are off, exactly the one from before both."""
-_FREEZE = ", z.frozen"
+_FREEZE = ", z.frozen, COALESCE(z.revision, 0)"
+"""The organization's freeze (`frozen_at`) and its revision (`revision_at`, 0 without a freeze row; ADR-2363)."""
 _FROM_FROZEN = _FROM.replace(" WHERE ", " LEFT JOIN hub.merge_freeze z ON z.org_id = r.org_id WHERE ", 1)
 """`_FROM` with the organization's merge freeze, a read by its key (`hub.merge_freeze`, primary key `org_id`)."""
 _ROW_RECORDED = _COLUMNS + ", " + review_columns.COLUMNS + _FREEZE + _FROM_FROZEN
 """`_ROW` with the review columns of the pull request from position `REVIEWS` on (`review_columns.COLUMNS`) and the
-organization's freeze as its last column (`frozen_at`), read only while the switch `records_decide` is on and
-`finding_classes` off."""
+organization's freeze and its revision as its last two columns (`frozen_at`, `revision_at`), read only while the switch
+`records_decide` is on and `finding_classes` off."""
 _ROW_BLOCKERS = _COLUMNS + ", p.open_blockers" + _FROM
 """`_ROW` with the pull request's `open_blockers` at `OPEN_BLOCKERS`, read only while the switch `finding_classes` is on
 and `records_decide` off (ADR-2294)."""
 _ROW_RECORDED_BLOCKERS = _COLUMNS + ", p.open_blockers, " + review_columns.COLUMNS + _FREEZE + _FROM_FROZEN
-"""`_ROW` with `open_blockers`, then the review columns and the organization's freeze, read only while both switches
-are on."""
+"""`_ROW` with `open_blockers`, then the review columns and the organization's freeze and its revision, read only while
+both switches are on."""
 OPEN_BLOCKERS = 20
 """The index of `p.open_blockers` in the statements of the switch `finding_classes`."""
 REVIEWS = 20
@@ -166,9 +166,15 @@ def reviews_at(classes: bool) -> int:
 
 
 def frozen_at(classes: bool) -> int:
-    """The position of `z.frozen`, the last column of the statements of the switch `records_decide`, after the review
-    columns (`row_statement`)."""
+    """The position of `z.frozen` in the statements of the switch `records_decide`, after the review columns
+    (`row_statement`)."""
     return reviews_at(classes) + review_columns.COUNT
+
+
+def revision_at(classes: bool) -> int:
+    """The position of the freeze's revision, the last column of the statements of the switch `records_decide`, right
+    after `z.frozen` (`row_statement`)."""
+    return frozen_at(classes) + 1
 
 
 _WRITE = (
@@ -181,53 +187,52 @@ _WRITE = (
 )
 """Step 3: the decision, by the pull request's key, while the switch `records_decide` is off: the write from before,
 unchanged, which always stores the decision (`decided`)."""
-_FREEZE_SHARED = (
-    "SELECT pg_catalog.pg_advisory_xact_lock_shared(hashtextextended('freeze:' || r.org_id::text, 1660))"
-    " FROM hub.core_repo r WHERE r.id = %s"
-)
-"""While the switch `records_decide` is on, the decision takes the organization's freeze lock shared before it reads
-the freeze, read by the repository's key, held to its commit (ADR-2363): the key `agent_hub.merging.freeze.LOCK` takes
-exclusive to change the freeze, so a change of the freeze waits for every decision computed on the state before it,
-and every decision after the change reads the new state. Decisions do not wait for each other."""
 _WRITE_GUARDED = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-    " rule_version, assessed_at, facts_built_at, source_changed_at)"
+    " rule_version, assessed_at, facts_built_at, source_changed_at, freeze_revision)"
     " SELECT v.repo_id, v.number, v.org_id, v.head_sha, v.assessed_sha, v.verdict, v.blockers, v.rule_version,"
-    " v.assessed_at, v.facts_built_at, v.source_changed_at"
+    " v.assessed_at, v.facts_built_at, v.source_changed_at, v.freeze_revision"
     " FROM (VALUES (%s::uuid, %s::integer, %s::uuid, %s::text, %s::text, %s::text, %s::text[], %s::text,"
-    " %s::timestamptz, %s::timestamptz, %s::timestamptz)) AS v (repo_id, number, org_id, head_sha, assessed_sha,"
-    " verdict, blockers, rule_version, assessed_at, facts_built_at, source_changed_at)"
+    " %s::timestamptz, %s::timestamptz, %s::timestamptz, %s::bigint)) AS v (repo_id, number, org_id, head_sha,"
+    " assessed_sha, verdict, blockers, rule_version, assessed_at, facts_built_at, source_changed_at, freeze_revision)"
     " JOIN hub.core_pull p ON p.repo_id = v.repo_id AND p.number = v.number AND p.head_sha = v.head_sha"
     " AND p.changed_at IS NOT DISTINCT FROM v.source_changed_at"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
-    " WHERE f.built_at IS NOT DISTINCT FROM v.facts_built_at"
+    " LEFT JOIN hub.merge_freeze z ON z.org_id = v.org_id"
+    " WHERE f.built_at IS NOT DISTINCT FROM v.facts_built_at AND COALESCE(z.revision, 0) = v.freeze_revision"
     " ON CONFLICT (repo_id, number) DO UPDATE SET org_id = EXCLUDED.org_id, head_sha = EXCLUDED.head_sha,"
     " assessed_sha = EXCLUDED.assessed_sha, verdict = EXCLUDED.verdict, blockers = EXCLUDED.blockers,"
     " rule_version = EXCLUDED.rule_version, assessed_at = EXCLUDED.assessed_at,"
-    " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at"
+    " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at,"
+    " freeze_revision = EXCLUDED.freeze_revision"
     " WHERE (hub.core_pull_decision.source_changed_at IS NULL"
     " OR EXCLUDED.source_changed_at >= hub.core_pull_decision.source_changed_at)"
     " AND (hub.core_pull_decision.facts_built_at IS NULL"
     " OR EXCLUDED.facts_built_at >= hub.core_pull_decision.facts_built_at)"
+    " AND (hub.core_pull_decision.freeze_revision IS NULL"
+    " OR EXCLUDED.freeze_revision >= hub.core_pull_decision.freeze_revision)"
 )
 """Step 3: the decision, by the pull request's key, while the switch `records_decide` is on (the merge executor writes
-decisions too then), in one statement with two guards (ADR-2363); the freeze the decision read is held by
-`_FREEZE_SHARED`.
+decisions too then), in one statement with two guards (ADR-2363).
 
-- The inputs: the row to write comes from a join of its values with the pull request and its kept facts by the same
-  key, so it exists only while the inputs the decision was computed from are still the pull request's current ones -
-  its head (`p.head_sha`), the reader's time of its newest change (`p.changed_at`, which every write of the reader, a
-  check, a review comment and a review record moves forward, never back) and the time its kept facts were built
-  (`f.built_at`). This guards the first decision of a pull request as well: a stale one inserts nothing.
-- The stored decision's own times: an existing row is replaced only while the times the new decision read are not
-  older than the times the stored one read (`source_changed_at`, `facts_built_at`; a stored time of NULL is no bound,
-  a NULL against a stored time is older). The conflicting row is read at its newest version, also after waiting on
-  the lock of a concurrent writer under READ COMMITTED, whose snapshot the join of the inputs cannot see; a
-  repetition of the same inputs still writes (`>=`).
+- The inputs: the row to write comes from a join of its values with the pull request, its kept facts and the
+  organization's freeze by their keys, so it exists only while the inputs the decision was computed from are still
+  the current ones - the pull request's head (`p.head_sha`), the reader's time of its newest change (`p.changed_at`,
+  which every write of the reader, a check, a review comment and a review record moves forward, never back), the time
+  its kept facts were built (`f.built_at`) and the freeze's revision (`z.revision`, 0 without a row, which every change
+  of the freeze moves forward, migration `20261223215905_merge_freeze_revision`). This guards the first decision of a
+  pull request as well: a stale one inserts nothing.
+- The stored decision's own inputs: an existing row is replaced only while the times and the freeze revision the new
+  decision read are not older than those the stored one read (`source_changed_at`, `facts_built_at`,
+  `freeze_revision`; a stored NULL is no bound, a NULL against a stored time is older). The conflicting row is read at
+  its newest version, also after waiting on the lock of a concurrent writer under READ COMMITTED, whose snapshot the
+  join of the inputs cannot see; a repetition of the same inputs still writes (`>=`).
 
-So a computation of older inputs never replaces the decision of a newer one, in whichever order and however
-concurrently they write: the older one writes nothing (`rowcount` 0) and the newer one stays. The parameters are the
-eleven values of `_WRITE`, in the order of the columns, each selected by its name."""
+So a computation of older inputs, also of an older freeze state, never replaces the decision of a newer one, in
+whichever order and however concurrently they write: the older one writes nothing (`rowcount` 0) and the newer one
+stays. Nothing waits for a decision but another decision of the same pull request: the freeze route only moves the
+revision of its own row. The parameters are the eleven values of `_WRITE` and the freeze revision the decision read
+(`revision_at`), in the order of the columns, each selected by its name."""
 _END = (
     "UPDATE hub.core_pull_decision SET verdict = 'ended', assessed_sha = NULL, blockers = '{}', assessed_at = %s"
     " WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
@@ -343,11 +348,9 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     (`engine.HubAssessor`), so the decision it acts on is the one stored.
 
     While the switch `records_decide` is off, it reads and writes as before (`_WRITE`) and the decision is always
-    stored. While it is on, it first takes the organization's freeze lock shared (`_FREEZE_SHARED`) and writes with
-    both guards (`_WRITE_GUARDED`): a write that stored nothing returns the decision with `stored` false (ADR-2363)."""
+    stored. While it is on, it writes with both guards and the freeze revision it read (`_WRITE_GUARDED`,
+    `revision_at`): a write that stored nothing returns the decision with `stored` false (ADR-2363)."""
     classes, records = switches.enabled(FINDING_CLASSES), switches.enabled(RECORDS_DECIDE)
-    if records:  # before the read of the freeze, held to the commit
-        connection.execute(_FREEZE_SHARED, (repo_id,))
     row = connection.execute(row_statement(classes=classes, records=records), (repo_id, number)).fetchone()
     if row is None or row[18] != "open" or not row[19]:
         return None
@@ -368,7 +371,7 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     if not records:
         connection.execute(_WRITE, params)
         return decision
-    written = connection.execute(_WRITE_GUARDED, params).rowcount
+    written = connection.execute(_WRITE_GUARDED, (*params, row[revision_at(classes)])).rowcount
     return decision if written == 1 else replace(decision, stored=False)
 
 

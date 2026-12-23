@@ -27,7 +27,6 @@ from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, RECORDS_DECIDE, Switches
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy.inputs import KEY, config_subset
-from agent_hub.merging import freeze
 from tests.platform.hub.conftest import FixedClock
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW, REPOS, feature_facts
 
@@ -128,12 +127,13 @@ def _changed_at(owner: psycopg.Connection[Any], repo: UUID) -> Any:
     return row[0]
 
 
-def _write(connection: psycopg.Connection[Any], repo: UUID, computed: tuple[Any, ...]) -> int:
+def _write(connection: psycopg.Connection[Any], repo: UUID, computed: tuple[Any, ...], revision: int = 0) -> int:
     """`decide._WRITE_GUARDED` (the switch `records_decide` on) of one computation (`computed`: head, assessed head,
-    verdict, blockers, the facts' build time and the pull request's `changed_at` it read); the rows it wrote."""
+    verdict, blockers, the facts' build time and the pull request's `changed_at` it read, and the freeze revision
+    `revision`, 0 for an organization without a freeze row); the rows it wrote."""
     head, assessed, verdict, blockers, built, changed = computed
     params = (repo, OPEN_WITH_FACTS, ORG, head, assessed, verdict, blockers, engine.VERSION, NOW, built, changed)
-    return int(connection.execute(decide._WRITE_GUARDED, params).rowcount)
+    return int(connection.execute(decide._WRITE_GUARDED, (*params, revision)).rowcount)
 
 
 def _waiting(watch: psycopg.Connection[Any], backend: list[int]) -> None:
@@ -192,6 +192,8 @@ def test_an_older_write_that_waited_on_the_lock_of_a_newer_one_writes_nothing(
 
 
 def _set_freeze(connection: psycopg.Connection[Any], frozen: bool) -> None:
+    """A change of the organization's freeze as the freeze route writes it: the trigger `merge_freeze_revision` moves
+    its revision, the route's own statements name none."""
     connection.execute(
         "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, %s)"
         " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen",
@@ -199,62 +201,147 @@ def _set_freeze(connection: psycopg.Connection[Any], frozen: bool) -> None:
     )
 
 
-@pytest.mark.parametrize("freezing", [True, False])
-def test_a_change_of_the_freeze_waits_for_the_decision_computed_on_the_state_before_it(
-    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], freezing: bool
+def _freeze_revision(owner: psycopg.Connection[Any]) -> int:
+    """The organization's freeze revision, 0 without a freeze row (as `decide.row_statement` reads it)."""
+    row = owner.execute("SELECT revision FROM hub.merge_freeze WHERE org_id = %s", (ORG,)).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+def _stored_revision(owner: psycopg.Connection[Any], repo: UUID) -> Any:
+    row = owner.execute(
+        "SELECT freeze_revision FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s", (repo, OPEN_WITH_FACTS)
+    ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+FREEZE_CHANGES = [(True, True), (False, True), (True, False)]
+"""(`freezing`, `existing`): a freeze and a thaw of an organization with a freeze row, and the first freeze of one
+without a row (no row is no freeze, so it has no thaw)."""
+
+
+def _before(owner: psycopg.Connection[Any], freezing: bool, existing: bool) -> int:
+    """The state before the change - thawed for a freeze, frozen for a thaw, no row when not `existing` - and its
+    revision."""
+    if existing:
+        _set_freeze(owner, not freezing)
+    return _freeze_revision(owner)
+
+
+class _Freezing:
+    """A connection on which the freeze changes (`freezing`) and commits right before the decision's write, after the
+    decision read the freeze and its revision."""
+
+    def __init__(self, connection: Any, owner: psycopg.Connection[Any], freezing: bool) -> None:
+        self.connection = connection
+        self.owner = owner
+        self.freezing = freezing
+
+    def execute(self, sql: str, params: Any = None) -> Any:
+        if sql == decide._WRITE_GUARDED:
+            _set_freeze(self.owner, self.freezing)
+        return self.connection.execute(sql, params)
+
+
+@pytest.mark.parametrize(("freezing", "existing"), FREEZE_CHANGES)
+def test_a_decision_of_the_freeze_before_a_change_is_not_stored_after_it(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], freezing: bool, existing: bool
 ) -> None:
-    """ADR-2363 (Review 2): the same head and unchanged facts, so only the freeze differs between two computations. The
-    older one reads the state before the change and holds the freeze lock shared until its commit; the change (a
-    freeze, or a thaw) writes its row and then waits on the lock (`freeze.LOCK`, as `freeze.put` takes it) for that
-    commit. A newer computation after the change reads the new state, and its decision is the one stored: the older
-    decision can never be written after it."""
+    """ADR-2363 point 5, the join of the inputs (Review 2 at 33fd5ff5): the same head and unchanged facts, so only the
+    freeze differs between two computations. The older one reads the freeze and its revision `r`; the change (a freeze,
+    or a thaw) commits before its write, whose snapshot sees revision `r + 1`, so it stores nothing (`superseded`). A
+    newer computation reads `r + 1` and the new state, and its decision is the one stored. Nobody waited."""
     repo = _seed(owner)
-    _set_freeze(owner, not freezing)  # the state before: thawed for a freeze, frozen for a thaw
+    revision = _before(owner, freezing, existing)
     switches = Switches("dev", frozenset((*ALL_ON, RECORDS_DECIDE)))
-    backend: list[int] = []
-    changed: list[bool] = []
-
-    def change() -> None:  # the freeze route's change: its write, then the lock, held to its commit
-        with hub_pool.connection() as connection, connection.transaction():
-            backend.append(int(connection.info.backend_pid))
-            connection.execute("UPDATE hub.merge_freeze SET frozen = %s WHERE org_id = %s", (freezing, ORG))
-            connection.execute(freeze.LOCK, (ORG,))
-        changed.append(True)
-
-    with hub_pool.connection() as older, hub_pool.connection() as watch:
-        with older.transaction():
-            before = decide.decided(older, repo, OPEN_WITH_FACTS, NOW, switches)
-            thread = threading.Thread(target=change)
-            thread.start()
-            _waiting(watch, backend)  # the change waits for the older decision's commit
-            assert changed == []
-        thread.join(timeout=10.0)
-    assert not thread.is_alive()
-    assert changed == [True]
-    assert before is not None
-    assert before.stored is True
-    assert (before.blockers[:1] == (decide.FROZEN,)) is not freezing  # computed on the state before the change
-    with hub_pool.connection() as newer, newer.transaction():
-        after = decide.decided(newer, repo, OPEN_WITH_FACTS, NOW + timedelta(seconds=30), switches)
-    assert after is not None
-    assert after.stored is True
-    assert (after.blockers[:1] == (decide.FROZEN,)) is freezing
+    with hub_pool.connection() as connection, connection.transaction():
+        older = decide.decided(_Freezing(connection, owner, freezing), repo, OPEN_WITH_FACTS, NOW, switches)
+    assert older is not None
+    assert older.stored is False
+    assert (older.blockers[:1] == (decide.FROZEN,)) is not freezing  # computed on the state before the change
+    assert _rows(owner, repo).get(OPEN_WITH_FACTS) is None  # not even the first decision is inserted
+    assert _freeze_revision(owner) == revision + 1
+    later = NOW + timedelta(seconds=30)
+    with hub_pool.connection() as connection, connection.transaction():
+        newer = decide.decided(connection, repo, OPEN_WITH_FACTS, later, switches)
+    assert newer is not None
+    assert newer.stored is True
+    assert (newer.blockers[:1] == (decide.FROZEN,)) is freezing
     kept = _rows(owner, repo)[OPEN_WITH_FACTS]
     assert (kept[3][:1] == [decide.FROZEN]) is freezing  # the newer state's decision is the stored one
-    assert kept[5] == NOW + timedelta(seconds=30)
+    assert kept[5] == later
+    assert _stored_revision(owner, repo) == revision + 1
 
 
-@pytest.mark.parametrize("column", ["source_changed_at", "facts_built_at"])
-def test_a_write_never_replaces_a_stored_decision_of_newer_times(owner: psycopg.Connection[Any], column: str) -> None:
-    """ADR-2363: the guard on the stored decision's own times alone, while the join of the inputs matches. A stored
-    decision whose time `column` is newer than the one the write read is kept (`rowcount` 0); a stored time of NULL is
-    no bound, and the same inputs again still write."""
+@pytest.mark.parametrize(("freezing", "existing"), FREEZE_CHANGES)
+def test_an_older_freeze_state_that_waited_on_the_newer_decision_writes_nothing(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]], freezing: bool, existing: bool
+) -> None:
+    """ADR-2363 point 5, the guard on the stored decision (Review 2 at 33fd5ff5): the older computation read revision
+    `r` and its statement starts before the change of the freeze, so its snapshot still finds `r` current, and it waits
+    on the decision row that a newer computation holds. The change commits without waiting for anybody, the newer
+    computation stores its decision of revision `r + 1` and commits; the older statement then reads the conflicting row
+    at its newest version, whose freeze revision is newer than its own, and writes nothing."""
+    repo = _seed(owner)
+    revision = _before(owner, freezing, existing)
+    built = NOW - timedelta(minutes=1)
+    frozen_first: tuple[str, list[str]] = ("blocked", [decide.FROZEN])
+    free: tuple[str, list[str]] = ("merge", [])
+    verdict, blockers = free if freezing else frozen_first
+    older: tuple[Any, ...] = (HEAD, HEAD, verdict, blockers, built, _changed_at(owner, repo))
+    assert _write(owner, repo, older, revision) == 1  # the decision of the state before the change is stored
+    backend: list[int] = []
+    wrote: list[int] = []
+
+    def write_older() -> None:
+        with hub_pool.connection() as connection:
+            backend.append(int(connection.info.backend_pid))
+            wrote.append(_write(connection, repo, older, revision))
+
+    with hub_pool.connection() as newer, hub_pool.connection() as watch:
+        with newer.transaction():
+            newer.execute(  # the newer computation holds the decision row from here to its commit
+                "SELECT 1 FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s FOR UPDATE",
+                (repo, OPEN_WITH_FACTS),
+            )
+            thread = threading.Thread(target=write_older)
+            thread.start()
+            _waiting(watch, backend)  # its snapshot is taken: it saw revision `r`
+            _set_freeze(owner, freezing)  # the change commits at once: it waits for no decision
+            assert _freeze_revision(owner) == revision + 1
+            verdict, blockers = frozen_first if freezing else free
+            current = (HEAD, HEAD, verdict, blockers, built, _changed_at(owner, repo))
+            assert _write(newer, repo, current, revision + 1) == 1
+        thread.join(timeout=10.0)
+    assert not thread.is_alive()
+    assert wrote == [0]
+    assert _rows(owner, repo)[OPEN_WITH_FACTS][:4] == (HEAD, HEAD, verdict, blockers)
+    assert _stored_revision(owner, repo) == revision + 1
+
+
+LATER = sql.SQL("{column} + interval '1 second'")
+"""A stored time one second newer."""
+
+
+@pytest.mark.parametrize(
+    ("column", "moved"),
+    [
+        ("source_changed_at", LATER),
+        ("facts_built_at", LATER),
+        ("freeze_revision", sql.SQL("COALESCE({column}, 0) + 1")),
+    ],
+)
+def test_a_write_never_replaces_a_stored_decision_of_newer_inputs(
+    owner: psycopg.Connection[Any], column: str, moved: sql.SQL
+) -> None:
+    """ADR-2363: the guard on the stored decision's own inputs alone, while the join of the inputs matches. A stored
+    decision whose time or freeze revision `column` is newer than the one the write read is kept (`rowcount` 0); a
+    stored NULL is no bound, and the same inputs again still write."""
     repo = _seed(owner)
     current: tuple[Any, ...] = (HEAD, HEAD, "merge", [], NOW - timedelta(minutes=1), _changed_at(owner, repo))
     assert _write(owner, repo, current) == 1
-    newer = sql.SQL("UPDATE hub.core_pull_decision SET {column} = {column} + interval '1 second'").format(
-        column=sql.Identifier(column)
-    )
+    name = sql.Identifier(column)
+    newer = sql.SQL("UPDATE hub.core_pull_decision SET {column} = ").format(column=name) + moved.format(column=name)
     owner.execute(newer + sql.SQL(" WHERE repo_id = %s AND number = %s"), (repo, OPEN_WITH_FACTS))
     assert _write(owner, repo, current) == 0
     unbound = sql.SQL("UPDATE hub.core_pull_decision SET {column} = NULL").format(column=sql.Identifier(column))

@@ -247,8 +247,7 @@ def _in_each_state(scene: Scene, repo: UUID, request: str) -> dict[tuple[bool, b
     for classes, records in STATES:
         asked: list[str] = []
         verdict, _kept, blockers = _decided(scene, repo, _switches(classes, records), asked)
-        # the reads alone: not the write, and not the freeze lock the switch `records_decide` takes first (ADR-2363)
-        read = [sql for sql in asked if sql not in (decide._WRITE, decide._WRITE_GUARDED, decide._FREEZE_SHARED)]
+        read = [sql for sql in asked if sql not in (decide._WRITE, decide._WRITE_GUARDED)]
         assessed: list[str] = []
         assessment = _assessed(scene, request, classes=classes, records=records, asked=assessed)
         found[classes, records] = (verdict, blockers, read, assessment.passes, assessment.reasons, assessed)
