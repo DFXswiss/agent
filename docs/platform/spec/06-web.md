@@ -3373,6 +3373,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   (E-58); the agent tool's `pr auto-merge` and `pr show` set and show the same.
   The working mode itself is chosen in
   the task form's field "Working modes" like every mode of the catalogue (never preselected).
+  The field's one preselection is `coordinator`, while the hub has `coordinator_default` on ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The chosen default"): ticked, the person may untick it.
 - **Conflict auto-fix** (ADR-1088 §§7, 8, 10 and 13, `ui/pulls/AutoFix.tsx`, `core/pulls/autoFix.ts`): shown only while
   the hub publishes the feature `auto_fix_conflicts` (`GET /v1/config`).
   The link rows carry nothing of it: after the list opens its links, every load of the list (and a pull request a

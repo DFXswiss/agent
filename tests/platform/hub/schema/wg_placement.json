@@ -1,0 +1,10 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["device_id", "uuid"],
+    ["vm_id", "text"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+}

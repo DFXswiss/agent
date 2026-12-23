@@ -1,0 +1,9 @@
+{
+  "columns": [
+    ["pull_id", "uuid"],
+    ["org_id", "uuid"],
+    ["version", "bigint"],
+    ["decided_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

@@ -29,7 +29,8 @@ The pin of the Review 2 decision holds while `policy.gates_take_decision` is fal
 WP-29b (#1939) have removed the last gate from the runner and the hub gives no runner below `policy.GATE_WORK_MINIMUM`
 gate work (`tests/platform/hub/automerge/rules/test_review2_gates_central.py`). The pre-check of `github.merge` on a
 runner of this release judges no reviews any more (WP-29c) and the device makes no auto-merge attempt (WP-29a, #1938,
-so `automerge` and `checks_rule` left `PENDING` and `ALLOWED`); only the Ready rule still does, until #1939 (WP-29b).
+so `automerge` and `checks_rule` left `PENDING` and `ALLOWED`), and since WP-29b (#1939) the Ready rule judges none
+either, so `PENDING` is empty.
 """
 
 from __future__ import annotations
@@ -69,9 +70,7 @@ ALLOWED = {
     "agent_runner.sessions.reconcile": "RG-02 remainder: hands the device state to `review2_decision.take`",
 }
 """The modules that may still read them, with why (module docstring)."""
-PENDING = {
-    "agent_runner.github.ready_rule": "#1939 (WP-29b, RG-01) removes the runner's Ready rule",
-}
+PENDING: dict[str, str] = {}
 """Modules an open package of WP-29 removes the reads from: allowed until then; the package that removes the last read
 removes the entry, since a stale entry fails like one of `ALLOWED`."""
 

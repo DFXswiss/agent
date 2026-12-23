@@ -1,0 +1,13 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["scope", "text"],
+    ["seq", "bigint"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "2.3"
+    ]
+  }
+}

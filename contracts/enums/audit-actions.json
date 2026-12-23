@@ -362,6 +362,10 @@
       "group": "device"
     },
     {
+      "action": "device.launcher_order",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },
@@ -380,6 +384,18 @@
     {
       "action": "read.platform.github_budgets",
       "group": "read"
+    },
+    {
+      "action": "read.platform.github_capacity",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.github_capacity_breakdown",
+      "group": "read"
+    },
+    {
+      "action": "github.quota_wait",
+      "group": "platform"
     },
     {
       "action": "whiteboard.notify",
@@ -1098,6 +1114,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.launcher_orders",
+      "group": "read"
+    },
+    {
       "action": "read.device.notices",
       "group": "read"
     },
@@ -1808,6 +1828,14 @@
     {
       "action": "vnc.close",
       "group": "device_request"
+    },
+    {
+      "action": "run_stream.connect",
+      "group": "device"
+    },
+    {
+      "action": "run_stream.close",
+      "group": "device"
     },
     {
       "action": "terminal.connect",

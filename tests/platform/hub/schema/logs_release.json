@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["org_id", "uuid"],
+    ["enabled", "boolean"],
+    ["set_by", "uuid"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(org_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "production logs (ADR-775, migration 0106_production_logs): the released workgroups and the record of every query",
+      "the hub ran for a session (the LogQL text and metadata, never a log line)"
+    ],
+    "indexes": [
+      "production logs, migration 0106_production_logs (ADR-775)"
+    ]
+  }
+}

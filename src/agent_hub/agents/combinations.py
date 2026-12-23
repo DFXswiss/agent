@@ -15,10 +15,11 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
 - `RELAYED_FAMILIES`: the families whose keys and logins never reach a runner device (KONZEPT E-62, the owner's
   decision of 2026-12-12 on ADR-538): their sessions reach the model only through the central model relay of ADR-538
   section 3 (`agent_hub.agents.relay`). Since the owner decision of 2026-12-14 (recorded in ADR-1027 and ADR-538) only
-  `google`: the second program (family `openai`) runs exactly like the first - its records are the owner's records
-  under `CK` (`agent_hub.credentials.records`), its access order walks `own` over them like the first program's
-  (`agent_hub.models.access`), and the relay serves its sessions only while a central executor serves it online, like
-  the first program's.
+  `google`: the second program (family `openai`) runs exactly like the first - its records are the organization's
+  subscription under its credential key (ADR-1882 as amended on 2026-12-21) and the owner's records under `CK`
+  (`agent_hub.credentials.records`), its access order takes the organization's first and walks `own` over the
+  owner's after it (`agent_hub.models.access`), and the relay serves its sessions only while a central executor
+  serves it online, like the first program's.
 - `model_allowed`: the model of a combination. A family of the first program takes a model the catalog allows for the
   combination's access kind (`ModelCatalog.allowed`); a family of `PROGRAM_FAMILIES` a model of its table
   (`agent_hub.agents.programs.FAMILY_MODELS`); none always - the family's named default model

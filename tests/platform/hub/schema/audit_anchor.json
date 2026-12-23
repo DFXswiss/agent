@@ -1,0 +1,51 @@
+{
+  "columns": [
+    ["seq", "bigint"],
+    ["hash", "text"],
+    ["kept", "bigint"],
+    ["kept_digest", "text"],
+    ["removed", "bigint"],
+    ["removed_first", "bigint"],
+    ["removed_last", "bigint"],
+    ["session_reads_before", "timestamp with time zone"],
+    ["device_reads_before", "timestamp with time zone"],
+    ["hub_key_id", "text"],
+    ["published_at", "timestamp with time zone"],
+    ["signature", "bytea"]
+  ],
+  "primary_key": ["seq"],
+  "writer": ["SELECT"],
+  "append_only": true,
+  "owner_written": true,
+  "append_only_sample": {
+    "seq": 3,
+    "hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "kept": 2,
+    "kept_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "removed": 1,
+    "removed_first": 1,
+    "removed_last": 1,
+    "session_reads_before": {"time": "now"},
+    "device_reads_before": {"time": "now"},
+    "hub_key_id": "hub-test",
+    "published_at": {"time": "now"},
+    "signature": {"bytes": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"}
+  },
+  "notes": {
+    "columns": [
+      "the signed anchor after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15, migration",
+      "20261215135608_audit_anchor)"
+    ],
+    "append_only": [
+      "ADR-063 addendum of 2026-12-15, migration 20261215135608_audit_anchor"
+    ],
+    "owner_written": [
+      "[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15; the",
+      "placeholders of removed event contents only through the owner's function `hub.prune_event_contents`, migration",
+      "20261215135002_event_contents_cleanup): the writer may read them, nothing else."
+    ],
+    "append_only_sample": [
+      "the signed anchor of the audit (ADR-063 addendum of 2026-12-15)"
+    ]
+  }
+}

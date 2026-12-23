@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-launcher-result.response.json",
+  "title": "POST /v1/device/launcher/orders/{id}/result response",
+  "description": "the order's state after the result: the first result of a queued order ends it done or failed; a result of an order that ended already (a repeat, a late one, one after the expiry) changes nothing and answers the recorded state",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "done",
+        "failed",
+        "expired"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

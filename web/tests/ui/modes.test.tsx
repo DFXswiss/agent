@@ -1,14 +1,18 @@
 // Working modes in the web client (ADR-098 sections 2 and 3, KOR-75): the field "Working modes" of a new task (empty,
 // needed modes in one step, `modes` only when chosen), the chips of a task with "Switch off", switching on with the
 // needed modes, the refusals, the notice line, and the chips of the task lists and the situation view.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import BASIC from '../../../contracts/fixtures/api/config.response/valid/basic.json';
 import SHARED from '../../../contracts/fixtures/api/modes-list.response/valid/needs-all.json';
+import type { PlatformConfig } from '../../src/core/config/check';
 import { HubError } from '../../src/core/net/signedFetch';
+import { setConfig } from '../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import type { Store } from '../../src/core/store/store';
 import { EMPTY_DIRECTORY, type Directory } from '../../src/core/tasks/directory';
-import { Composer } from '../../src/ui/composer/Composer';
+import { COORDINATOR_DEFAULT } from '../../src/core/work/features';
+import { Composer, defaultModes, fieldModes } from '../../src/ui/composer/Composer';
 import { useStore } from '../../src/ui/hooks/useStore';
 import { ModeChips } from '../../src/ui/modes/ModeChips';
 import { TaskModes } from '../../src/ui/screens/task/TaskModes';
@@ -155,6 +159,180 @@ describe('the working modes of a new task', () => {
     fireEvent.click(screen.getByTestId('composer.send'));
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
     expect(t.client.of('POST /v1/tasks')[0]!.body).not.toHaveProperty('modes');
+  });
+});
+
+describe('the coordinator as the chosen default of a new task (ADR-1417, coordinator_default)', () => {
+  const WITH_COORDINATOR = { modes: [entry('coordinator', 'Coordinator', 'Koordinator'), ...CATALOGUE.modes] };
+
+  async function composer(on: boolean, catalogue: unknown) {
+    const t = await taskWorld();
+    setConfig(t.store, { ...BASIC, features: { [COORDINATOR_DEFAULT]: on } } as PlatformConfig);
+    t.client.on('GET /v1/modes', () => catalogue);
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    t.client.on('POST /v1/tasks', (body) => ({
+      task: taskRow(t, { task_id: (body as { task_id: string }).task_id }),
+      session: { session_id: 's1', state: 'requested', device_id: 'd', estimate_ms: 3000 },
+      events: [],
+    }));
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/', 'de');
+    return t;
+  }
+
+  const ticked = () =>
+    screen
+      .getAllByTestId('composer.mode')
+      .filter((row) => (within(row).getByTestId('composer.mode.check') as HTMLInputElement).checked);
+
+  async function send(t: TaskWorld) {
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Baue das Feature' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(1));
+    return t.client.of('POST /v1/tasks')[0]!.body as Record<string, unknown>;
+  }
+
+  /** The paths of the composer (`Composer.fieldModes`): what is ticked at each send is what that send sends. */
+  async function world(failures: readonly ('unavailable' | 'forbidden')[], catalogueLate = false) {
+    const t = await taskWorld();
+    setConfig(t.store, { ...BASIC, features: { [COORDINATOR_DEFAULT]: true } } as PlatformConfig);
+    let release: (value: unknown) => void = () => undefined;
+    const read = new Promise((resolve) => {
+      release = resolve;
+    });
+    if (!catalogueLate) release(undefined);
+    t.client.on('GET /v1/modes', async () => {
+      await read;
+      return WITH_COORDINATOR;
+    });
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    let posts = 0;
+    t.client.on('POST /v1/tasks', (body) => {
+      const failure = failures[posts];
+      posts += 1;
+      if (failure !== undefined) throw new HubError(failure, failure === 'forbidden' ? 403 : 503);
+      return {
+        task: taskRow(t, { task_id: (body as { task_id: string }).task_id }),
+        session: { session_id: 's1', state: 'requested', device_id: 'd', estimate_ms: 3000 },
+        events: [],
+      };
+    });
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/', 'de');
+    fireEvent.change(await screen.findByTestId('composer.prompt'), { target: { value: 'Baue das Feature' } });
+    const shown = () =>
+      screen.queryByTestId('composer.modes') === null ? [] : ticked().map((row) => row.dataset.mode);
+    const sends: { shown: (string | undefined)[]; body: Record<string, unknown> }[] = [];
+    /** Send once, keeping what the field showed then and what the request carried. */
+    const sendOnce = async () => {
+      const before = shown();
+      const count = t.client.of('POST /v1/tasks').length;
+      fireEvent.click(screen.getByTestId('composer.send'));
+      await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(count + 1));
+      sends.push({ shown: before, body: t.client.of('POST /v1/tasks')[count]!.body as Record<string, unknown> });
+      if (count < failures.length) await screen.findByTestId('composer.error');
+    };
+    return { t, release: () => release(undefined), shown, sends, sendOnce };
+  }
+
+  /** Every send sent exactly the ticked modes (none ticked: no `modes`). */
+  const tickedIsSent = (sends: { shown: (string | undefined)[]; body: Record<string, unknown> }[]) => {
+    for (const { shown, body } of sends) expect(body.modes ?? []).toEqual(shown);
+  };
+
+  it('path 1, first send: coordinator ticked, which the person sees, is sent as the chosen mode', async () => {
+    const t = await composer(true, WITH_COORDINATOR);
+    await screen.findByTestId('composer.modes');
+    expect(screen.getByTestId('composer.modes')).toHaveTextContent('was angehakt ist, geht mit der Aufgabe');
+    await waitFor(() => expect(ticked().map((row) => row.dataset.mode)).toEqual(['coordinator']));
+    expect((await send(t)).modes).toEqual(['coordinator']);
+  });
+
+  it('path 2, first send before the catalogue was read: no field, no mode', async () => {
+    const w = await world([], true);
+    await w.sendOnce();
+    expect(w.sends[0]!.shown).toEqual([]);
+    expect(w.sends[0]!.body).not.toHaveProperty('modes');
+  });
+
+  it('path 3, retry after a lost answer: the same request with the ticked coordinator', async () => {
+    const w = await world(['unavailable']);
+    await waitFor(() => expect(w.shown()).toEqual(['coordinator']));
+    await w.sendOnce();
+    expect(w.shown()).toEqual(['coordinator']);
+    await w.sendOnce();
+    tickedIsSent(w.sends);
+    expect(w.sends.map((s) => s.body.task_id)).toEqual([w.sends[0]!.body.task_id, w.sends[0]!.body.task_id]);
+    expect(w.sends[1]!.body.modes).toEqual(['coordinator']);
+  });
+
+  it('path 4, retry after a lost answer sent before the catalogue was read: the field shows the kept request', async () => {
+    const w = await world(['unavailable'], true);
+    await w.sendOnce();
+    // the catalogue arrives: the untouched field shows the kept request's modes (none), not the default
+    w.release();
+    await screen.findByTestId('composer.modes');
+    await waitFor(() => expect(screen.getAllByTestId('composer.mode')).toHaveLength(4));
+    expect(w.shown()).toEqual([]);
+    await w.sendOnce();
+    tickedIsSent(w.sends);
+    expect(w.sends[1]!.body.task_id).toBe(w.sends[0]!.body.task_id); // never a second task
+  });
+
+  it('path 5, retry after a change of the person: a new request with what is ticked', async () => {
+    const w = await world(['unavailable']);
+    await waitFor(() => expect(w.shown()).toEqual(['coordinator']));
+    await w.sendOnce();
+    fireEvent.click(within(ticked()[0]!).getByTestId('composer.mode.check'));
+    expect(w.shown()).toEqual([]);
+    await w.sendOnce();
+    tickedIsSent(w.sends);
+    expect(w.sends[1]!.body.task_id).not.toBe(w.sends[0]!.body.task_id);
+    expect(w.sends[1]!.body).not.toHaveProperty('modes');
+  });
+
+  it('path 6, after a failure that cannot pass: the request is dropped and the field shows the default again', async () => {
+    const w = await world(['forbidden'], true);
+    await w.sendOnce();
+    w.release();
+    await screen.findByTestId('composer.modes');
+    await waitFor(() => expect(w.shown()).toEqual(['coordinator']));
+    await w.sendOnce();
+    tickedIsSent(w.sends);
+    expect(w.sends[1]!.body.task_id).not.toBe(w.sends[0]!.body.task_id);
+    expect(w.sends[1]!.body.modes).toEqual(['coordinator']);
+  });
+
+  it('shows the pick, else the kept request, else the default', () => {
+    expect(fieldModes(['a38'], ['coordinator'], ['coordinator'])).toEqual(['a38']);
+    expect(fieldModes(undefined, [], ['coordinator'])).toEqual([]);
+    expect(fieldModes(undefined, undefined, ['coordinator'])).toEqual(['coordinator']);
+  });
+
+  it('path 7, mode unticked: sends no mode, and keeps the person own pick', async () => {
+    const t = await composer(true, WITH_COORDINATOR);
+    await screen.findByTestId('composer.modes');
+    await waitFor(() => expect(ticked()).toHaveLength(1));
+    fireEvent.click(within(ticked()[0]!).getByTestId('composer.mode.check'));
+    expect(ticked()).toHaveLength(0);
+    expect(await send(t)).not.toHaveProperty('modes');
+  });
+
+  it('path 8, switch off or no coordinator offered: ticks nothing and sends no mode', async () => {
+    for (const [on, catalogue] of [
+      [true, CATALOGUE],
+      [false, WITH_COORDINATOR],
+    ] as const) {
+      const t = await composer(on, catalogue);
+      await screen.findByTestId('composer.modes');
+      expect(ticked()).toHaveLength(0);
+      expect(await send(t)).not.toHaveProperty('modes');
+      cleanup();
+    }
+  });
+
+  it('is the default only for coordinator and only while on', () => {
+    expect(defaultModes(true, [{ name: 'a38' }, { name: 'coordinator' }])).toEqual(['coordinator']);
+    expect(defaultModes(true, [{ name: 'a38' }])).toEqual([]);
+    expect(defaultModes(false, [{ name: 'coordinator' }])).toEqual([]);
   });
 });
 

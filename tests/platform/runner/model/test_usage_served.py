@@ -164,5 +164,12 @@ def test_a_pool_session_whose_binding_was_dropped_still_names_its_subscription(s
                 (bound.id, f"sub-{RECORD}"),
             )
             assert await served.subscription(conn, bound) == RECORD
+            # a session of the second program (its own record or its organization's subscription, ADR-1882 as
+            # amended): no Claude record serves it, whatever label it keeps; the first program's names its record
+            for program, expected in (("codex-app-server", None), ("claude-code", RECORD)):
+                further = _session()
+                await _stored(conn, further, "subscription", None)
+                await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, further.id))
+                assert await served.subscription(conn, further) == expected, program
 
     run(store_dsn, body)

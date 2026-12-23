@@ -68,6 +68,9 @@ they differ (CON-04).
 - Path: `audit/<action>.json`
   - Content: `detail` of the audit rows of each action of `enums/audit-actions.json` (flat metadata)
   - Owner: CTR-02
+- Path: `launcher/objects.json`
+  - Content: the contract of the minimal VM launcher of a runner device (ADR-2020 section 4): the order the hub signs (`launcher-order/v1`), the result of one order (`launcher-result/v1`) and the periodic report (`launcher-report/v1`), each versioned by its field `schema`; the routes are the rows of `api/INDEX.json` owned by ML-03
+  - Owner: ML-03
 - Path: `skills/manifest.json`
   - Content: the manifest of an organization skill source and the delivered skill (ADR-433)
   - Owner: ORG-SKILLS

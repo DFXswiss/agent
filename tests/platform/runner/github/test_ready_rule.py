@@ -1,20 +1,19 @@
-"""ADR-1298 (owner order of 2026-12-15, after DFXswiss/agent#1290 was marked ready without any review of its head): no
-path of the platform takes a pull request out of draft unless a valid Review 1 and a clean Review 2 comment of exactly
-its current head exist - for every requester, an authorized agent's session included, also where the trusted
-`.github/pr-guard.json` sets `lifecycle.auto_ready` (ADR-1905 withdrew `guard_owns_ready`).
+"""ADR-1298 (owner order of 2026-12-15, after DFXswiss/agent#1290 was marked ready without any review of its head) as
+WP-29b of ADR-1932 moves it: no runner decides or writes Ready - the hub decides it from its own facts and marks the
+pull request ready itself (`agent_hub.operations.readying`, `agent_hub.prflow.ready`).
 
-One regression test per layer: the pre-check of `github.update_pull_request` and `github.create_pull_request` through
-the operation pipeline against the GitHub double (`text_gate.ready_checked`, `text_gate.new_pull_draft`, the A38 guard's
-real selection of the review comments: nothing of the guard replaced), the executor's check right before the mutation
-(`pull_update.ready`), the GitHub client's refusal of every Ready request without a permit (`ready_shapes`,
-`client.ReadyRefused`), the formal check of `web.request` and the hub's reader. The worked comments of
-`examples/a38-review-comments.md` are the review comments."""
+One regression test per layer of the device: the pre-check of `github.update_pull_request` names the target and refuses
+nothing (`text_gate.ready_checked`, `ready_target`), `github.create_pull_request` opens only drafts
+(`text_gate.new_pull_draft`), the executor writes no Ready (`pull_update.ready`), the GitHub client refuses every Ready
+request (`ready_shapes`, `client.ReadyRefused`), the formal check of `web.request` and the hub's reader. The hub's own
+decision is tested in `tests/platform/hub/operations/test_readying.py`."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
@@ -23,12 +22,12 @@ import pytest
 
 from agent_hub.pulls import github_app
 from agent_runner.github import (
-    approval_policy,
     graphql_fields,
     ops,
     pull_update,
     ready_rule,
     ready_shapes,
+    ready_target,
     text_gate,
 )
 from agent_runner.github.client import (
@@ -42,20 +41,22 @@ from agent_runner.github.client import (
 )
 from agent_runner.github.label_names import DECODE_ROUNDS, MAX_DEPTH
 from agent_runner.github.op_prechecks import PRECHECKS
-from agent_runner.operations.extensions import CheckFailed
+from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.vaultuse import web
 
 from ..credentials.kit import Env
-from .comment_texts import FIRST_RUN, SECOND_RUN, example
 from .conftest import PUBLIC, REPO, TOKEN, GitHub
 from .run10_kit import R10, refused, run10
 from .run10_kit import world as run10_world
 from .test_app_pipeline import mock_client
 from .test_executors import fails, precheck_request, with_env
-from .test_merge_reviews import FABLE, LIGHT, merge_base_into_head, policy
 
 UPDATE = "github.update_pull_request"
 READY = {"repo": REPO, "number": 1, "draft": False}
+TO_READY = (
+    "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { isDraft } } }"
+)
+"""The Ready mutation as the runner sent it before WP-29b of ADR-1932; no runner sends it any more."""
 
 
 def repo(github: Any) -> Any:
@@ -68,24 +69,8 @@ def drafted(github: Any) -> str:
     return str(repo(github).refs["refs/heads/feature"])
 
 
-def post(github: Any, title: str, head: str, *, model: str | None = None) -> None:
-    """A worked review comment of the opener `octo-user` for `head`, its Review 2 model replaced by `model`."""
-    body = example(title, head)
-    if model is not None:
-        body = body.replace(FABLE, model).replace("Claude Fable 5.2", "Claude Opus 5.5")
-    github.double.world.add_comment(repo(github), 1, body, "octo-user")
-
-
 def push(github: Any, files: dict[str, str]) -> str:
     return str(github.double.world.add_commit({"repo": REPO, "branch": "feature", "commit": {"files": files}}))
-
-
-def guarded(github: Any) -> None:
-    """The trusted `.github/pr-guard.json` on the default branch gives Ready to the A38 guard
-    (`lifecycle.auto_ready`)."""
-    github.double.world.add_commit(
-        {"repo": REPO, "branch": "main", "commit": {"files": {".github/pr-guard.json": json.dumps(LIGHT)}}}
-    )
 
 
 def message(op: Any) -> str:
@@ -112,317 +97,132 @@ async def settled(r: R10) -> str:
     return await r.session()
 
 
-# --- (a)-(e), (j): the pre-check through the pipeline --------------------------------------------------------------
+# --- (a)-(e): the device names the target and decides nothing (WP-29b of ADR-1932) ---------------------------------
 
 
-def test_a_draft_without_reviews_or_with_review_1_only_stays_a_draft(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """(a) The incident (#1290): `draft: false` on a draft without any review comment of its head. (b) Review 1 only.
-    The repository is one the approval policy does not serve: for Ready that means both reviews, never "allowed"."""
-    github = start_github()
+def test_the_pre_check_names_the_target_and_refuses_nothing(store_dsn: str, github: GitHub) -> None:
+    """(a) `draft` false on a draft without any review comment: the pre-check refuses nothing and reads no review; it
+    names the target with the head GitHub answers (`ready_target`), which the hub decides on. A pull request that is
+    no draft, `draft` true, a title alone and a pull request GitHub does not know name `wanted` false."""
     head = drafted(github)
-
-    async def body(r: R10) -> None:
-        sid = await settled(r)
-        op = await r.run(sid, UPDATE, READY)
-        assert ready_code(op) == "review1_missing"
-        assert repo(github).pulls[1].draft is True
-        post(github, FIRST_RUN, head)
-        op = await r.run(sid, UPDATE, READY, key="first")
-        assert ready_code(op) == "review2_missing"
-        assert "does not waive it here" in message(op)
-        assert repo(github).pulls[1].draft is True
-        no_mutation(github)
-        # registered at the hub as a local rejection with its code (`operation.rejected` in the task and the audit)
-        assert [(q["local_check"], q["error_code"]) for q in r.ok.hub.requests[-2:]] == [
-            ("rejected", "rights_denied"),
-            ("rejected", "rights_denied"),
-        ]
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-def test_reviews_of_an_older_head_do_not_let_a_draft_leave(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    """(c) Review 1 and Review 2 name the head before a code change; also a head that only merged the base needs both
-    reviews of exactly it (the carried-over Review 2 of ADR-1193 does not count here)."""
-    github = start_github()
-    old = drafted(github)
-    post(github, FIRST_RUN, old)
-    post(github, SECOND_RUN, old)
-    push(github, {"src/app.py": "x = 3\n"})
-
-    async def body(r: R10) -> None:
-        sid = await settled(r)
-        assert ready_code(await r.run(sid, UPDATE, READY)) == "review_head_mismatch"
-        head = merge_base_into_head(github)
-        post(github, FIRST_RUN, head)
-        assert ready_code(await r.run(sid, UPDATE, READY, key="merged")) == "review_head_mismatch"
-        assert repo(github).pulls[1].draft is True
-        no_mutation(github)
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-def test_both_reviews_of_the_head_let_the_draft_leave(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    """(d) Review 1 and a clean Review 2 of exactly the head: the pre-check passes, the executor checks once more and
-    sends the mutation under the rule's permit; the pull request is ready."""
-    github = start_github()
-    head = drafted(github)
-    post(github, FIRST_RUN, head)
-    post(github, SECOND_RUN, head)
-
-    async def body(r: R10) -> None:
-        sid = await settled(r)
-        op = await r.run(sid, UPDATE, READY)
-        assert op.state == "succeeded", op.answer
-        assert op.result is not None
-        assert op.result["draft"] is False
-        assert repo(github).pulls[1].draft is False
-        assert github.paths().count("POST /graphql") == 1
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-def test_review_2_with_defects_or_of_another_model_keeps_the_draft(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 2 with any defect is no clean Review 2; where the approval policy's base names a model, a Review 2 of
-    another model does not count (the merge's rule, ADR-1153)."""
-    policy(tmp_path, monkeypatch)
-    github = start_github()
-    head = drafted(github)
-    post(github, FIRST_RUN, head)
-    post(github, SECOND_RUN, head, model="claude-opus-5-5")
-
-    async def body(r: R10) -> None:
-        sid = await settled(r)
-        op = await r.run(sid, UPDATE, READY)
-        assert ready_code(op) == "review2_model"
-        assert FABLE in message(op)
-        post(github, "Second review, defects that do not block the merge", head)
-        assert ready_code(await r.run(sid, UPDATE, READY, key="defects")) == "review2_defects"
-        assert repo(github).pulls[1].draft is True
-        no_mutation(github)
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-def test_a_finished_draft_of_a_repository_with_auto_ready_leaves_draft_through_the_session(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """(e) ADR-1905, the incident of #1893: the trusted `.github/pr-guard.json` sets `lifecycle.auto_ready` (as
-    DFXswiss/agent's does), whose guard no longer runs. Red on the old state (`guard_owns_ready` even with both
-    reviews): the session's `draft: false` is refused while a review of the head is missing, and passes - the mutation
-    goes out once, under the rule's permit - once Review 1 and a clean Review 2 name exactly the head. Who asks is no
-    condition; the reviews of the head are."""
-    github = start_github()
-    head = drafted(github)
-    guarded(github)
-    post(github, FIRST_RUN, head)
-
-    async def body(r: R10) -> None:
-        sid = await settled(r)
-        assert ready_code(await r.run(sid, UPDATE, READY)) == "review2_missing"
-        no_mutation(github)
-        post(github, SECOND_RUN, head)
-        op = await r.run(sid, UPDATE, READY, key="finished")
-        assert op.state == "succeeded", op.answer
-        assert repo(github).pulls[1].draft is False
-        assert github.paths().count("POST /graphql") == 1
-        assert "guard_owns_ready" not in ready_rule.CODES
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-def timeline_event(kind: str, login: str, user_type: str, at: str) -> dict[str, Any]:
-    return {"event": kind, "id": len(at), "created_at": at, "actor": {"login": login, "id": 7, "type": user_type}}
-
-
-def test_a_person_s_draft_hold_keeps_a_finished_draft_before_the_mutation(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """Review of f3570ce (ADR-1905): Ready respects a person's draft hold before it sends anything - with both reviews
-    of the head, a person's `convert_to_draft` refuses `draft_hold` and nothing is mutated; the platform's own draft
-    event (a bot) holds nothing, and a person's later Ready ends the hold."""
-    github = start_github()
-    head = drafted(github)
-    post(github, FIRST_RUN, head)
-    post(github, SECOND_RUN, head)
-    events = repo(github).timeline.setdefault(1, [])
-    events.append(timeline_event("convert_to_draft", "dfx-agent[bot]", "Bot", "2026-12-21T10:00:00Z"))
-    events.append(timeline_event("convert_to_draft", "a-person", "User", "2026-12-21T11:00:00Z"))
-
-    async def body(r: R10) -> None:
-        sid = await settled(r)
-        op = await r.run(sid, UPDATE, READY)
-        assert ready_code(op) == "draft_hold"
-        assert "a-person at 2026-12-21T11:00:00Z" in message(op)
-        assert repo(github).pulls[1].draft is True
-        no_mutation(github)
-        events.append(timeline_event("ready_for_review", "a-person", "User", "2026-12-21T12:00:00Z"))
-        events.append(timeline_event("convert_to_draft", "dfx-agent[bot]", "Bot", "2026-12-21T12:30:00Z"))
-        done = await r.run(sid, UPDATE, READY, key="released")
-        assert done.state == "succeeded", done.answer
-        assert repo(github).pulls[1].draft is False
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-def test_the_hold_of_a_timeline() -> None:
-    person = timeline_event("convert_to_draft", "p", "User", "t1")
-    assert ready_rule.hold_of([]) == ("none", None)
-    assert ready_rule.hold_of([person]) == ("held", "p at t1")
-    assert ready_rule.hold_of([person, timeline_event("ready_for_review", "p", "User", "t2")]) == ("none", None)
-    assert ready_rule.hold_of([{"event": "labeled"}, person]) == ("held", "p at t1")
-    assert ready_rule.hold_of(["x"]) == ("unavailable", None)
-    assert ready_rule.hold_of([{"event": "convert_to_draft", "actor": None}]) == ("unavailable", None)
-    assert ready_rule.hold_of([{"event": "convert_to_draft", "actor": {"type": "User"}}]) == ("unavailable", None)
-    assert ready_rule.refusal_text("draft_hold", note="p at t1").startswith("ready_rule=draft_hold: A person")
-
-
-def test_the_platform_s_own_user_account_holds_nothing() -> None:
-    """Review 1 of c14d006: a session that sets its own pull request back to draft through a user account (the task
-    owner's connected account, type `User`) does not hold it - only another person's `convert_to_draft` does."""
-    own = timeline_event("convert_to_draft", "machine-user", "User", "t3")  # account ID 7
-    person = {
-        **timeline_event("convert_to_draft", "a-person", "User", "t1"),
-        "actor": {"login": "a-person", "id": 8, "type": "User"},
-    }
-    assert ready_rule.hold_of([own]) == ("held", "machine-user at t3")
-    assert ready_rule.hold_of([own], frozenset({7})) == ("none", None)
-    assert ready_rule.hold_of([person, own], frozenset({7})) == ("held", "a-person at t1")
-    assert ready_rule.hold_of([own, person], frozenset({7})) == ("held", "a-person at t1")
-
-    class Acting:
-        account, bot_id = 7, None
-
-    class App:
-        account, bot_id = None, 77
-
-    assert ready_rule.own_accounts(Acting()) == frozenset({7})  # type: ignore[arg-type]
-    assert ready_rule.own_accounts(App()) == frozenset({77})  # type: ignore[arg-type]
-    assert ready_rule.own_accounts(object()) == frozenset()  # type: ignore[arg-type]
-
-
-def test_the_check_skips_the_draft_event_of_the_account_it_acts_as(monkeypatch: pytest.MonkeyPatch) -> None:
-    """`check` passes the acting account to `hold_of`: the session's own `convert_to_draft` lets the rule go on to the
-    reviews, and another person's still refuses `draft_hold` before them."""
-    from agent_runner.github import automerge  # noqa: PLC0415 - the rule imports it the same way
-
-    class Reached(Exception):
-        pass
-
-    class Client:
-        account, bot_id = 7, None
-
-        def __init__(self, events: list[Any]) -> None:
-            self.events = events
-
-        async def items(self, path: str) -> list[Any]:
-            return self.events
-
-    async def branches(*_args: Any) -> tuple[str, str]:
-        return "develop", "main"
-
-    async def need(*_args: Any) -> Any:
-        raise Reached
-
-    monkeypatch.setattr(automerge, "_branches", branches)
-    monkeypatch.setattr(ready_rule, "need_of", need)
-    pull = {"head": {"sha": "a" * 40, "ref": "f"}, "node_id": "PR_x", "base": {"ref": "develop", "repo": {}}}
-    own = timeline_event("convert_to_draft", "machine-user", "User", "t3")
-    with pytest.raises(Reached):
-        asyncio.run(ready_rule.check(Client([own]), REPO, 1, pull))  # type: ignore[arg-type]
-    other = {**own, "actor": {"login": "a-person", "id": 8, "type": "User"}}
-    with pytest.raises(ready_rule.Denied) as caught:
-        asyncio.run(ready_rule.check(Client([other]), REPO, 1, pull))  # type: ignore[arg-type]
-    assert caught.value.code == "draft_hold"
-
-
-def test_a_timeline_that_does_not_read_keeps_the_draft(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A timeline GitHub refuses (403/404) is `draft_hold_unavailable`; another failure is raised as itself."""
-
-    class Client:
-        def __init__(self, error: GitHubError) -> None:
-            self.error = error
-
-        async def items(self, path: str) -> list[Any]:
-            raise self.error
-
-        async def request(self, method: str, path: str, **_: Any) -> Any:
-            raise AssertionError(path)
-
-    pull = {"head": {"sha": "a" * 40, "ref": "f"}, "node_id": "PR_x", "base": {"ref": "develop", "repo": {}}}
-
-    async def branches(*_args: Any) -> tuple[str, str]:
-        return "develop", "main"
-
-    from agent_runner.github import automerge  # noqa: PLC0415 - the rule imports it the same way
-
-    monkeypatch.setattr(automerge, "_branches", branches)
-    for status, kind in ((403, "forbidden"), (404, "not_found")):
-        with pytest.raises(ready_rule.Denied) as caught:
-            asyncio.run(ready_rule.check(Client(GitHubError(kind, status=status)), REPO, 1, pull))  # type: ignore[arg-type]
-        assert caught.value.code == "draft_hold_unavailable"
-    with pytest.raises(GitHubError):
-        asyncio.run(ready_rule.check(Client(GitHubError("server_error", status=502)), REPO, 1, pull))  # type: ignore[arg-type]
-
-
-def test_a_policy_that_does_not_load_refuses(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """(j) A fact that does not read refuses: an approval policy that does not load is `review_unreadable`."""
-    broken = tmp_path / "broken.json"
-    broken.write_text("{", "utf-8")
-    monkeypatch.setattr(approval_policy, "PATH", broken)
-    github = start_github()
-    head = drafted(github)
-    post(github, FIRST_RUN, head)
-    post(github, SECOND_RUN, head)
-
-    async def body(r: R10) -> None:
-        sid = await settled(r)
-        assert ready_code(await r.run(sid, UPDATE, READY)) == "review_unreadable"
-        no_mutation(github)
-
-    run10(store_dsn, github, tmp_path, body)
-
-
-def test_comments_that_do_not_read_refuse(store_dsn: str, github: GitHub) -> None:
-    """(j) The comments of the pull request do not read (GitHub answers 500): the pre-check refuses
-    (`upstream_error`) and the executor refuses too; nothing is marked ready."""
-    head = drafted(github)
-    post(github, FIRST_RUN, head)
-    post(github, SECOND_RUN, head)
-
-    async def body(env: Env) -> None:
-        comments = "GET /repos/{owner}/{repo}/issues/{number}/comments"
-        github.faults({"route": comments, "kind": "error", "status": 500, "times": 100})
-        with pytest.raises(CheckFailed) as failed:
-            await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))
-        assert (failed.value.code, failed.value.message) == ("upstream_error", text_gate.READY_UNREADABLE)
-        executed = await fails(env, UPDATE, READY)
-        assert executed.code in ("upstream_error", "rights_denied")
-        assert repo(github).pulls[1].draft is True
-        no_mutation(github)
-
-    with_env(store_dsn, github, body)
-
-
-def test_an_update_that_leaves_the_draft_as_it_is_is_not_judged(store_dsn: str, github: GitHub) -> None:
-    """`draft: false` on a pull request that is no draft sends no mutation and reads no review; `draft: true` and a
-    title alone are not judged either."""
 
     async def body(env: Env) -> None:
         found = await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))
-        assert found.dedupe == {}
-        await PRECHECKS[UPDATE](precheck_request(env, UPDATE, {"repo": REPO, "number": 1, "draft": True}))
+        # with the account the operation acts as, from the connected token (ADR-1905 section 1, Review 2 of #1939)
+        actor = {"id": 101, "login": "octo-user"}
+        expected = {"wanted": True, "repo": REPO, "number": 1, "head_sha": head, "actor": actor}
+        assert found.data[ready_target.DATA] == expected
         assert not any("/comments" in line for line in github.paths())
+        for params in ({"repo": REPO, "number": 1, "draft": True}, {"repo": REPO, "number": 1, "title": "T - x"}):
+            other = await PRECHECKS[UPDATE](precheck_request(env, UPDATE, params))
+            assert other.data.get(ready_target.DATA, {"wanted": False}) == {"wanted": False}
         missing = await PRECHECKS[UPDATE](precheck_request(env, UPDATE, {**READY, "number": 99}))
-        assert missing.dedupe == {}  # GitHub knows no such pull request: the update fails there
+        assert missing.data[ready_target.DATA] == {"wanted": False}
+        repo(github).pulls[1].draft = False
+        ready = await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))
+        assert ready.data[ready_target.DATA] == {"wanted": False}
+        no_mutation(github)
 
     with_env(store_dsn, github, body)
+
+
+def test_the_executor_writes_no_ready(store_dsn: str, github: GitHub) -> None:
+    """(b) The executor of `draft` false on a draft writes nothing: with the hub's acceptance kept with the checks it
+    succeeds and the hub's writer marks the draft ready later; without it (an older hub that decided nothing) it is
+    `rights_denied` with `ready_rule=hub_outdated` and the log line `ready_refused`. Neither sends a mutation."""
+    drafted(github)
+
+    async def body(env: Env) -> None:
+        failed = await fails(env, UPDATE, READY)
+        assert failed.code == "rights_denied"
+        assert str(failed.message).startswith("ready_rule=hub_outdated: ")
+        logged = [line for line in env.context.log.getvalue().splitlines() if "ready_refused" in line]
+        assert len(logged) == 1
+        assert logged[0].endswith(" code=hub_outdated")
+        assert repo(github).pulls[1].draft is True
+        no_mutation(github)
+
+    with_env(store_dsn, github, body)
+
+
+def test_the_hubs_acceptance_is_carried_out_by_writing_nothing() -> None:
+    """(c) `ready_target.carried_out`: the hub's acceptance lets the executor go on without a write; anything else is
+    `ready_rule=hub_outdated`."""
+    ready_target.carried_out({ready_target.DATA: True})
+    for checked in (None, {}, {ready_target.DATA: "yes"}, {ready_target.DATA: {"accepted": True}}):
+        with pytest.raises(OperationFailed) as failed:
+            ready_target.carried_out(checked)
+        assert failed.value.code == "rights_denied"
+
+
+def test_the_target_and_the_hubs_answer() -> None:
+    """(d) The registration's `ready_target` carries the link tag of the pull request; the hub's answer reads as the
+    contract gives it, and every reason of a refusal has a sentence."""
+    key = bytes(range(32))
+    found = ready_target.registration(
+        {"wanted": True, "repo": REPO, "number": 1, "head_sha": "a" * 40}, workgroup_key=key, epoch=3
+    )
+    assert found is not None
+    assert found["pull"]["epoch"] == 3
+    assert isinstance(found["pull"]["tag"], str)
+    assert ready_target.registration({"wanted": False}, workgroup_key=key, epoch=3) == {"wanted": False}
+    assert ready_target.registration(None, workgroup_key=key, epoch=3) is None
+    assert ready_target.parse({"accepted": True}) is True
+    assert ready_target.parse(None) is False
+    for bad in ({"accepted": False}, {"accepted": True, "x": 1}, "yes"):
+        with pytest.raises(ValueError, match="decision"):
+            ready_target.parse(bad)
+    assert ready_target.parse_refused({"refused": "review2_missing"}) == "review2_missing"
+    assert ready_target.parse_refused(None) is None  # an answer without a refusal
+    # Review 2 of #1939: a reason of a later hub this runner does not know is taken and worded generically - a hub
+    # release never needs a runner release (ADR-1932); only an answer out of form is no decision
+    assert ready_target.parse_refused({"refused": "a_later_reason"}) == "a_later_reason"
+    assert ready_target.message("a_later_reason") == f"ready_rule=a_later_reason: {ready_target.UNKNOWN_SENTENCE}"
+    refused: tuple[object, ...] = (
+        {"refused": "Not-A-Reason"},
+        {"refused": ""},
+        {"refused": 5},
+        {"refused": "x", "y": 1},
+        "x",
+    )
+    for out_of_form in refused:
+        with pytest.raises(ValueError, match="decision"):
+            ready_target.parse_refused(out_of_form)
+    for reason in ready_target.REFUSED_SENTENCES:
+        assert ready_target.message(reason).startswith(f"ready_rule={reason}: ")
+    assert ready_target.message(None).startswith("ready_rule=replayed: ")
+    # the account the operation acts as goes with the target as a fact (ADR-1905 section 1)
+    actor = {"id": 4242, "login": "agent-account"}
+    named = ready_target.registration(
+        {"wanted": True, "repo": REPO, "number": 1, "head_sha": "a" * 40, "actor": actor}, workgroup_key=key, epoch=3
+    )
+    assert named is not None
+    assert named["actor"] == actor
+    client = SimpleNamespace(account=4242, login="agent-account")
+    assert ready_target.actor_of(client) == actor
+    assert ready_target.actor_of(SimpleNamespace(account=None, login="x")) is None  # an App's installation token
+    assert ready_target.actor_of(SimpleNamespace(account=4242, login="not a login")) is None
+    pull = {"draft": True, "head": {"sha": "a" * 40}}
+    params = {"repo": REPO, "number": 1, "draft": False}
+    assert ready_target.facts_of(params, pull, client)["actor"] == actor
+    assert "actor" not in ready_target.facts_of(params, pull)
+    assert ready_target.facts_of({**params, "draft": True}, pull, client) == {"wanted": False}
+    # the repository as GitHub names it, not as the session typed it (Review 1 of #1939: the hub compares exactly)
+    typed = {**params, "repo": REPO.upper()}
+    named = {**pull, "base": {"repo": {"full_name": REPO}}}
+    assert ready_target.facts_of(typed, named)["repo"] == REPO
+    assert ready_target.facts_of(typed, pull)["repo"] == REPO.upper()  # GitHub's answer names none: as typed
+    # a head out of GitHub's form names no target
+    assert ready_target.facts_of(params, {**pull, "head": {"sha": "not-a-sha"}}) == {"wanted": False}
+    assert ready_target.hub_takes({"limits": {"api": 9}})
+    assert not ready_target.hub_takes({"limits": {"api": 8}})
+    assert not ready_target.hub_takes(None)
+
+
+def test_no_ready_rule_is_left_on_the_device() -> None:
+    """(e) The Ready rule of the device is gone (RG-01 of ADR-1932): no `check`, `need_of`, `guard_owns` or permit."""
+    for name in ("check", "need_of", "guard_owns", "refusal", "permit", "Permit", "Denied"):
+        assert not hasattr(ready_rule, name), name
 
 
 # --- (f): a new pull request is a draft ----------------------------------------------------------------------------
@@ -483,29 +283,6 @@ def test_the_create_executor_surfaces_the_clients_refusal(store_dsn: str, github
     with_env(store_dsn, github, body)
 
 
-def test_the_executor_refuses_when_the_head_moved_after_the_pre_check(store_dsn: str, github: GitHub) -> None:
-    """(g) The pre-check passed at the reviewed head; a new commit arrives before the executor runs: the executor reads
-    the reviews of the new head right before the mutation and refuses, with the log line `ready_refused`."""
-    head = drafted(github)
-    post(github, FIRST_RUN, head)
-    post(github, SECOND_RUN, head)
-
-    async def body(env: Env) -> None:
-        await PRECHECKS[UPDATE](precheck_request(env, UPDATE, READY))  # passes at the reviewed head
-        push(github, {"src/app.py": "x = 4\n"})
-        failed = await fails(env, UPDATE, READY)
-        assert failed.code == "rights_denied"
-        assert str(failed.message).startswith("ready_rule=review_head_mismatch: ")
-        written = env.context.log.getvalue().splitlines()
-        logged = [line for line in written if line.startswith("runner.github ready_refused ")]
-        assert len(logged) == 1
-        assert logged[0].endswith(" pr=1 code=review_head_mismatch")
-        assert repo(github).pulls[1].draft is True
-        no_mutation(github)
-
-    with_env(store_dsn, github, body)
-
-
 # --- (h): the GitHub client refuses every Ready request without a permit -------------------------------------------
 
 
@@ -523,23 +300,23 @@ SPACED = "mutation($id: ID!) {\n  MarkPullRequestReadyForReview  (input: {pullRe
 
 def test_the_client_sends_no_ready_request_without_a_permit(store_dsn: str, github: GitHub) -> None:
     """(h) A direct call of the mutation - also aliased, in another case, with whitespace, beside another mutation -
-    never reaches GitHub without a permit of the Ready rule; nor does a permit of another pull request, a REST update
-    with `draft` false or a REST create that is no draft. With the rule's permit the mutation goes out."""
-    head = drafted(github)
+    never reaches GitHub; nor does a REST update with `draft` false or a REST create that is no draft. Since WP-29b of
+    ADR-1932 not even a permit set by hand lets the mutation through: no runner writes Ready."""
+    drafted(github)
 
     async def main() -> None:
         async with client_for(github) as client:
             pull = (await client.request("GET", f"/repos/{REPO}/pulls/1")).data
             node = pull["node_id"]
-            for query in (pull_update.TO_READY, ALIASED, SPACED, pull_update.TO_DRAFT + ALIASED):
+            for query in (TO_READY, ALIASED, SPACED, pull_update.TO_DRAFT + ALIASED):
                 with pytest.raises(ReadyRefused) as caught:
                     await client.graphql(query, {"id": node})
                 assert caught.value.refusal == ready_shapes.MESSAGE
                 assert not caught.value.retryable
             with pytest.raises(ReadyRefused):  # an inline node id instead of a variable
-                await client.graphql(pull_update.TO_READY.replace("$id", f'"{node}"'), {})
+                await client.graphql(TO_READY.replace("$id", f'"{node}"'), {})
             with pytest.raises(ReadyRefused):  # a query that only reads, sent as one
-                await client.graphql_read(pull_update.TO_READY, {"id": node})
+                await client.graphql_read(TO_READY, {"id": node})
             with pytest.raises(ReadyRefused):  # GraphQL's create of a pull request that is no draft
                 await client.graphql(CREATE, {"i": INPUT})
             for method, path, body in (
@@ -575,21 +352,15 @@ def test_the_client_sends_no_ready_request_without_a_permit(store_dsn: str, gith
                 await client.request("POST", "", body={}, url=f"{graphql_url(github.url)}?query={twice}")
             no_mutation(github)
             assert not any(line.startswith(("PATCH", "POST")) for line in github.paths())
-            # a permit of another pull request lets nothing through
-            other = ready_rule.Permit("PR_other", REPO, 2, ready_rule._SEAL)
-            with ready_rule.permit(other), pytest.raises(ReadyRefused):
-                await client.graphql(pull_update.TO_READY, {"id": node})
-            with pytest.raises(ValueError, match=r"only from ready_rule\.check"):
-                ready_rule.permit(ready_rule.Permit(node, REPO, 1)).__enter__()
-            # the rule's own permit, after the rule passed (both reviews of the head)
-            post(github, FIRST_RUN, head)
-            post(github, SECOND_RUN, head)
-            found = await ready_rule.check(client, REPO, 1, pull)
-            assert (found.node_id, found.repo, found.number) == (node, REPO, 1)
-            with ready_rule.permit(found):
-                await client.graphql(pull_update.TO_READY, {"id": node})
-            assert ready_shapes.PERMIT.get() == frozenset()  # only for the block
-            assert repo(github).pulls[1].draft is False
+            # no permit lets the mutation through any more: it is off the allowlist (WP-29b of ADR-1932)
+            token = ready_shapes.PERMIT.set(frozenset({node, ready_shapes.pull_key(REPO, 1)}))
+            try:
+                with pytest.raises(ReadyRefused):
+                    await client.graphql(TO_READY, {"id": node})
+            finally:
+                ready_shapes.PERMIT.reset(token)
+            assert repo(github).pulls[1].draft is True
+            no_mutation(github)
             # a REST create asked as a draft goes out
             created = await client.request(
                 "POST", f"/repos/{REPO}/pulls", body={"title": "t", "head": "topic", "base": "main", "draft": True}
@@ -617,7 +388,7 @@ INPUT = {"repositoryId": "R", "baseRefName": "main", "headRefName": "h", "title"
 DRAFTED = {"i": {**INPUT, "draft": True}}
 TWO = CREATE + CREATE_INLINE % ""
 """Two creates in one query, only one of them a draft (with `DRAFTED`)."""
-BOTH = CREATE_INLINE % "" + pull_update.TO_READY
+BOTH = CREATE_INLINE % "" + TO_READY
 """A create that is no draft beside the Ready mutation: never permitted, whatever permit names the pull request."""
 HIDDEN = "mutation($i:CreatePullRequestInput!){ # open\n createPullRequest(input:$i){pullRequest{id}} }"
 """Review 1's finding: a comment before the create (it hid the call from the earlier field reading)."""
@@ -649,7 +420,7 @@ def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
 @pytest.mark.parametrize(
     ("method", "path", "body", "kind"),
     [
-        ("POST", "/graphql", {"query": pull_update.TO_READY, "variables": {"id": "PR_1"}}, "graphql"),
+        ("POST", "/graphql", {"query": TO_READY, "variables": {"id": "PR_1"}}, "graphql"),
         ("POST", "/api/graphql", {"query": INLINE}, "graphql"),
         ("POST", "/api/v3/repos/o/r/pulls", {"title": "t"}, "create"),
         ("POST", "/repos/o/r/pulls", None, "create"),
@@ -662,7 +433,7 @@ def test_a_ready_refusal_of_the_client_is_rights_denied() -> None:
         ("POST", "/repos/o/r/%2570ulls", {"title": "t"}, "create"),  # escaped twice
         ("PATCH", "/repositories/123/pulls/7", {"draft": False}, "update"),
         ("PATCH", "/repos/o/r/pulls/7/./", {"draft": None}, "update"),
-        ("POST", "/graphql", [{"query": "query { viewer { login } }"}, {"query": pull_update.TO_READY}], "graphql"),
+        ("POST", "/graphql", [{"query": "query { viewer { login } }"}, {"query": TO_READY}], "graphql"),
         ("POST", "/graphql", {"query": READY_HIDDEN}, "graphql"),
         # every GraphQL write that names createPullRequest: the platform opens pull requests over REST only
         ("POST", "/graphql", {"query": CREATE, "variables": {"i": INPUT}}, "create"),
@@ -729,7 +500,7 @@ def test_the_query_string_of_a_write_is_judged() -> None:
 
 
 def test_a_permit_lets_exactly_its_pull_request_through() -> None:
-    mutation = {"query": pull_update.TO_READY, "variables": {"id": "PR_1"}}
+    mutation = {"query": TO_READY, "variables": {"id": "PR_1"}}
     permit = frozenset({"PR_1", ready_shapes.pull_key("O/R", 7)})
     assert ready_shapes.permitted(ready_shapes.Shape("graphql", frozenset({"PR_1"})), permit)
     assert not ready_shapes.permitted(ready_shapes.Shape("graphql", frozenset({"PR_1", "PR_2"})), permit)
@@ -743,7 +514,7 @@ def test_a_permit_lets_exactly_its_pull_request_through() -> None:
         # the same pull request by the repository's ID is a path no permit names
         assert ready_shapes.refusal("PATCH", "/repositories/9/pulls/7", {"draft": False}) == ready_shapes.MESSAGE
         # ids in a list of the variables, at any depth: every one must be permitted
-        listed = {"query": pull_update.TO_READY, "variables": {"input": {"ids": ["PR_1", "PR_2"]}}}
+        listed = {"query": TO_READY, "variables": {"input": {"ids": ["PR_1", "PR_2"]}}}
         assert ready_shapes.refusal("POST", "/graphql", listed) == ready_shapes.MESSAGE
         assert ready_shapes.refusal("POST", "/graphql", {**listed, "variables": {"ids": ("PR_1",)}}) is None
         assert ready_shapes.refusal("POST", "/graphql", {**listed, "variables": {"ids": [["PR_1"], "PR_2"]}})
@@ -797,7 +568,7 @@ def web_params(method: str, url: str, body: str | None = None) -> dict[str, Any]
 @pytest.mark.parametrize(
     "params",
     [
-        web_params("POST", f"{GH}/graphql", json.dumps({"query": pull_update.TO_READY, "variables": {"id": "PR_1"}})),
+        web_params("POST", f"{GH}/graphql", json.dumps({"query": TO_READY, "variables": {"id": "PR_1"}})),
         web_params("POST", f"{GH}/graphql?query=mutation%7BmarkPullRequestReadyForReview%7D", "{}"),
         web_params("POST", f"{GH}/graphql", json.dumps({"query": "mutation { MARKPULLREQUESTREADYFORREVIEW }"})),
         web_params("PATCH", f"{GH}/repos/o/r/pulls/7", json.dumps({"draft": False})),
@@ -1091,7 +862,7 @@ def test_the_mutation_fields_are_read_as_graphql_reads_them() -> None:
     fragments add none; anything out of form is None."""
     fields = graphql_fields.mutation_fields
     assert fields(pull_update.TO_DRAFT) == ["convertPullRequestToDraft"]
-    assert fields(pull_update.TO_READY) == ["markPullRequestReadyForReview"]
+    assert fields(TO_READY) == ["markPullRequestReadyForReview"]
     hidden = 'mutation M { a: convertPullRequestToDraft(input: {pullRequestId: "addStar"}) @skip(if: false) { b } }'
     assert fields(hidden + " # addStar\n") == ["convertPullRequestToDraft"]
     block = 'mutation { convertPullRequestToDraft(input: {pullRequestId: """a \\""" } addStar"""}) { a } }'
@@ -1154,7 +925,8 @@ def test_what_the_allowlist_lets_through() -> None:
     text names a mutation - go out; a body whose queries do not read is refused on a GraphQL path only."""
     allowed = ready_shapes.mutation_refusal
     assert allowed("POST", "/graphql", {"query": pull_update.TO_DRAFT, "variables": {"id": "PR_1"}}) is None
-    assert allowed("POST", "/graphql", {"query": pull_update.TO_READY, "variables": {"id": "PR_1"}}) is None
+    # off the allowlist since WP-29b of ADR-1932: no runner sends the Ready mutation
+    assert allowed("POST", "/graphql", {"query": TO_READY, "variables": {"id": "PR_1"}}) == ready_shapes.MESSAGE
     batch = [{"query": "query { viewer { login } }"}, {"query": pull_update.TO_DRAFT}]
     assert allowed("POST", "/graphql", batch) is None
     assert allowed("POST", "/graphql", {"query": 'query { search(query: "permutation") { a } }'}, reads=True) is None
@@ -1174,7 +946,7 @@ def test_what_the_allowlist_lets_through() -> None:
 def test_the_client_sends_only_the_mutations_of_the_allowlist() -> None:
     """The client refuses a mutation off the allowlist before anything is sent - through `graphql`, `graphql_read` and
     `request` to GraphQL's endpoint -, and sends the runner's own mutations with their real query constants
-    (`TO_READY` only under the permit), its queries and a REST body that merely names a mutation."""
+    (never `TO_READY`, also not under a permit), its queries and a REST body that merely names a mutation."""
     sent: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -1197,14 +969,15 @@ def test_the_client_sends_only_the_mutations_of_the_allowlist() -> None:
             await client.graphql(pull_update.TO_DRAFT, {"id": "PR_1"})
             token = ready_shapes.PERMIT.set(frozenset({"PR_1"}))
             try:
-                await client.graphql(pull_update.TO_READY, {"id": "PR_1"})
+                with pytest.raises(ReadyRefused):  # off the allowlist since WP-29b of ADR-1932, also under a permit
+                    await client.graphql(TO_READY, {"id": "PR_1"})
             finally:
                 ready_shapes.PERMIT.reset(token)
             await client.graphql_read("query { viewer { login } }", {})
             await client.request("POST", "/repos/o/r/issues", body={"title": "mutation testing", "query": UNKNOWN[0]})
 
     asyncio.run(main())
-    assert sent == [pull_update.TO_DRAFT, pull_update.TO_READY, "query { viewer { login } }", UNKNOWN[0]]
+    assert sent == [pull_update.TO_DRAFT, "query { viewer { login } }", UNKNOWN[0]]
 
 
 def test_the_allowlist_names_every_mutation_the_runner_sends() -> None:
@@ -1234,7 +1007,7 @@ def test_a_web_request_to_github_graphql_names_no_mutation_off_the_allowlist() -
     star = 'mutation { addStar(input: {starrableId: "R"}) { clientMutationId } }'
     linear = 'mutation { commentCreate(input: {issueId: "I", body: "Looks good"}) { success } }'
     create = 'mutation { createPullRequest(input: {repositoryId: "R"}) { clientMutationId } }'
-    draft, ready, endpoint = pull_update.TO_DRAFT, pull_update.TO_READY, f"{GH}/graphql"
+    draft, ready, endpoint = pull_update.TO_DRAFT, TO_READY, f"{GH}/graphql"
     for params in (
         web_params("POST", endpoint, json.dumps({"query": draft, "variables": {"m": "mutation"}})),
         web_params("POST", endpoint, "query=" + quote(star, safe="")),
@@ -1368,3 +1141,38 @@ def test_a_web_body_that_does_not_parse_or_hides_a_name_in_escapes_is_refused() 
     assert ready_shapes.web_body("/graphql", nested, []) == (True, None)
     assert ready_shapes.web_body("/v1/items", "name=x", ["name=x"]) == (False, None)
     assert sorted(ready_shapes.body_strings({"a": ["b", {"c": 1}]})) == ["a", "b", "c"]
+
+
+def test_a_registration_towards_a_hub_of_limits_api_9_through_the_pipeline(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 1 of #1939 (real path): towards a hub of `limits.api` 9 the pipeline names `ready_target` with the pull
+    request's link tag and the acting account (`register.ready_field`); the hub's acceptance is kept with the checks
+    and the executor writes nothing (`pipeline._answered`); the hub's refusal is the session's
+    `ready_rule=<reason>` (`register.parse_decision`, `pipeline._refusal`)."""
+    github = start_github()
+    head = drafted(github)
+
+    async def body(r: R10) -> None:
+        sid = await settled(r)
+        r.ok.pipeline.env.desired = {"limits": {"api": 9}}
+        r.ok.hub.decisions.append({"state": "accepted", "ready_target": {"accepted": True}})
+        accepted = await r.run(sid, UPDATE, READY)
+        assert accepted.state == "succeeded", accepted.answer
+        sent = r.ok.hub.requests[-1][ready_target.DATA]
+        assert (sent["wanted"], sent["repo"], sent["number"], sent["head_sha"]) == (True, REPO, 1, head)
+        assert set(sent["pull"]) == {"epoch", "tag"}
+        assert repo(github).pulls[1].draft is True  # the hub's writer marks it ready, never the device
+        no_mutation(github)
+        refusal = {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": "review2_missing"}}
+        r.ok.hub.decisions.append(refusal)
+        refused_op = await r.run(sid, UPDATE, READY, key="again")
+        assert refused(refused_op) == "rights_denied"
+        assert message(refused_op) == ready_target.message("review2_missing")
+        later = {"state": "rejected", "error_code": "rights_denied", "ready_target": {"refused": "a_later_reason"}}
+        r.ok.hub.raw.append(later)  # a later hub's reason, beyond this release's contract (`raw`)
+        unknown = await r.run(sid, UPDATE, READY, key="later")
+        assert message(unknown) == f"ready_rule=a_later_reason: {ready_target.UNKNOWN_SENTENCE}"
+        no_mutation(github)
+
+    run10(store_dsn, github, tmp_path, body)

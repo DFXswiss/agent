@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["after_org", "uuid"],
+    ["done", "boolean"],
+    ["pending", "ARRAY"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "columns": [
+      "the cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span)"
+    ]
+  }
+}
