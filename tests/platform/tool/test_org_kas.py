@@ -38,7 +38,7 @@ SUB = "claude_subscription"
 OTHER_ORG = "01930001-0000-7000-8000-00000000beef"
 
 
-def _log() -> VerifiedLog:
+def _builder() -> v.LogBuilder:
     """An org of `alice` (admin, founder), `carol` (a second admin), `bob` (member) and an assigned `device`."""
     builder = v.LogBuilder()
     builder.genesis()
@@ -48,7 +48,7 @@ def _log() -> VerifiedLog:
     builder.accept("bob")
     builder.invite_device("alice", "device", [v.W0])
     builder.accept("device", "device")
-    return verify_log(builder.entries, v.sig_pk("alice"))
+    return builder
 
 
 def refused(code: str, **detail: object) -> PlatformError:
@@ -61,13 +61,13 @@ def refused(code: str, **detail: object) -> PlatformError:
 class Hub:
     """The routes the commands call, with the records as the hub keeps them (module docstring)."""
 
-    def __init__(self, log: VerifiedLog) -> None:
-        self.log = log
-        self.org = log.state.org
+    def __init__(self, builder: v.LogBuilder) -> None:
+        self.builder = builder
+        self.log = verify_log(builder.entries, v.sig_pk("alice"))
+        self.org = self.log.state.org
         self.features: Json = {"org_kas": True}
-        self.admins: set[str] = {v.pid("alice"), v.pid("carol")}
         self.keys: dict[int, tuple[bytes, set[str]]] = {}
-        """Epoch -> the organization's key and the people a wrap of it reaches (the admins of that epoch)."""
+        """Epoch -> the organization's key and the recipients of the wraps the tool sent for it (`_rotate`)."""
         self.drawn = b""
         self.org_record: Json | None = None
         self.own: dict[str, Json] = {}
@@ -84,6 +84,17 @@ class Hub:
     @property
     def epoch(self) -> int:
         return max(self.keys, default=0)
+
+    @property
+    def admins(self) -> set[str]:
+        """The active admins by the verified log: the hub's right `org:admin`."""
+        state = self.log.state
+        return {principal for principal in state.principals if state.is_admin(principal)}
+
+    def demote(self, label: str) -> None:
+        """A log entry of `alice` that makes `label` a member: no admin and no reader of the key any more."""
+        self.builder.add("role", "alice", subject=v.pid(label), role="member")
+        self.log = verify_log(self.builder.entries, v.sig_pk("alice"))
 
     def call(self, caller: Person, method: str, path: str, body: Any = None) -> Json:  # noqa: PLR0911, PLR0912
         self.calls.append((caller.label, method, path))
@@ -180,7 +191,14 @@ class Hub:
                 self.org_record = record
             else:
                 self.subs[header["id"]] = record
-        self.keys[body["epoch"]] = (self.drawn, set(self.admins))
+        # each person holds the epoch exactly when the tool sent a wrap of it for that person (as `GET /v1/wraps` would
+        # hand it out); the hub's rule: the wraps reach every reader of the verified log
+        recipients = set()
+        for wrap in body["wraps"]:
+            assert (wrap["scope"], wrap["scope_id"], wrap["epoch"]) == ("cred", self.org, body["epoch"])
+            recipients.add(wrap["recipient_id"])
+        assert self.admins <= recipients
+        self.keys[body["epoch"]] = (self.drawn, recipients)
         return {"epoch": body["epoch"], "records": len(body["records"])}
 
     @staticmethod
@@ -254,7 +272,7 @@ def _team(org: str, role: str) -> Json:
 
 @pytest.fixture
 def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
-    found = Hub(_log())
+    found = Hub(_builder())
     real = secrets.token_bytes
 
     def drawn(size: int) -> bytes:
@@ -362,7 +380,7 @@ def test_a_member_a_former_admin_and_an_admin_of_another_organization_get_nothin
     bob = person(hub, "bob", role="member")
     stranger = Person(hub, "dave", [_team(OTHER_ORG, "admin")])
     carol = person(hub, "carol")
-    hub.admins.discard(carol.user_id)  # carol is no admin any more
+    hub.demote("carol")  # carol is no admin any more, by an entry of the verified log
     for who, args in ((bob, _args()), (carol, _args()), (stranger, _args(org=hub.org))):
         for command in (orgkas.show, orgkas.reveal, orgkas.delete):
             with pytest.raises(PlatformError) as refused_once:
@@ -399,9 +417,11 @@ def test_the_organization_is_the_only_team_organization_or_named(hub: Hub) -> No
 def test_the_rotation_keeps_it_for_the_remaining_admins(hub: Hub) -> None:
     alice, carol = person(hub, "alice"), person(hub, "carol")
     store(alice)
-    hub.admins.discard(carol.user_id)  # carol left: alice rotates the organization's key
+    assert carol.user_id in hub.keys[1][1]  # epoch 1 was wrapped for both admins
+    hub.demote("carol")  # carol left by a log entry: alice rotates the organization's key
     rotated = orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
     assert rotated == {"org_id": hub.org, "epoch": 2, "records": 1, "kinds": {"kas": 1}}
+    assert carol.user_id not in hub.keys[2][1]  # the tool sent no wrap of the new epoch to the former admin
     assert hub.org_record is not None
     assert (hub.org_record["header"]["epoch"], hub.org_record["header"]["version"]) == (2, 2)
     assert orgkas.reveal(cast(Any, alice), _args())["password"] == SECRET
@@ -413,6 +433,47 @@ def test_the_rotation_keeps_it_for_the_remaining_admins(hub: Hub) -> None:
         "version": 2,
         "show": "agent-platform credentials show-kas",
     }
+
+
+def test_a_kas_login_whose_author_left_is_read_and_rotated_by_the_remaining_admin(hub: Hub) -> None:
+    """The admin who stored the KAS login is demoted by a log entry: it was a reader of the organization's key in an
+    earlier state of the verified log, so the remaining admin still shows and reveals the record and rotates the key
+    (`orgsubs.opened_org_record` with `former=True`); after the rotation the record is the remaining admin's under the
+    new epoch, which the former admin cannot open."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    orgsubs.ensure_key(cast(Any, alice), hub.org)
+    store(carol)  # carol stores it under epoch 1
+    hub.demote("carol")
+    assert orgkas.show(cast(Any, alice), _args())["kas"]["author"] == carol.user_id
+    assert orgkas.reveal(cast(Any, alice), _args())["password"] == SECRET
+    rotated = orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert rotated["kinds"] == {"kas": 1}
+    assert hub.org_record is not None
+    assert (hub.org_record["header"]["author"], hub.org_record["header"]["epoch"]) == (alice.user_id, 2)
+    assert orgkas.reveal(cast(Any, alice), _args())["password"] == SECRET
+    # the former admin holds no key of the new epoch and the hub answers it nothing
+    assert 2 not in carol.org_cred_keys(hub.org)
+    with pytest.raises(PlatformError) as former:
+        orgkas.show(cast(Any, carol), _args())
+    assert former.value.fields["reason"] == "org_kas_missing"
+
+
+def test_a_kas_login_of_an_author_who_never_read_the_key_stays_refused(hub: Hub) -> None:
+    """The acceptance of a former reader weakens nothing else: a record signed by a member who never was a reader of
+    the organization's key does not open, also not for the rotation, and nothing is sent."""
+    alice = person(hub, "alice")
+    orgsubs.ensure_key(cast(Any, alice), hub.org)
+    bob = v.pid("bob")
+    fields = new_header(id=uuid7(), owner=hub.org, kind="kas", version=1, epoch=1, author=bob, ts=TS)
+    body = body_json({"login": KAS_LOGIN, "password": SECRET})
+    hub.org_record = seal_credential(hub.keys[1][0], fields, body, v.identity("bob").sig)
+    with pytest.raises(PlatformError) as refused_read:
+        orgkas.show(cast(Any, alice), _args())
+    assert refused_read.value.fields["reason"] == "author_not_writer"
+    with pytest.raises(PlatformError) as refused_rotation:
+        orgsubs.org_rotate(cast(Any, alice), SimpleNamespace(org=hub.org), cast(Any, None))
+    assert refused_rotation.value.fields["reason"] == "author_not_writer"
+    assert hub.epoch == 1
 
 
 # --- the move ---

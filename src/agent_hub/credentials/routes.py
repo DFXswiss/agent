@@ -124,6 +124,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import occasions, pending
 from agent_hub.notifications.rules import Notification, publish_rows_async
+from agent_hub.orgs import rights
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
@@ -564,14 +565,18 @@ async def delete_org_kas(context: Context, principal: CurrentPrincipal, org: str
 async def reveal_org_kas(context: Context, principal: CurrentPrincipal, org: str, body: RevealBody) -> dict[str, Any]:
     """The audit row of a password an admin's client shows to the person (`orgkas.reveal`); only the person's own
     identity (module docstring)."""
-    if actor(principal).kind != "user" or session_paired(principal):
-        raise HubError("forbidden", detail={"reason": "human_only"})
     user, found, now = user_id(principal), _org_kas(context, org), context.clock()
     shown_to = records.Author(id=user, kind="user", sig_public=b"")
-    await _in_transaction(
-        context,
-        lambda c: orgkas.reveal(c, org=found, user=user, actor=shown_to, version=body.version, now=now),
-    )
+    person = actor(principal).kind == "user" and not session_paired(principal)
+
+    def work(connection: Any) -> None:
+        # the 404 rule first (ADR-1892): only an active admin learns that the agent is refused
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=found)
+        if not person:
+            raise HubError("forbidden", detail={"reason": "human_only"})
+        orgkas.reveal(connection, org=found, user=user, actor=shown_to, version=body.version, now=now)
+
+    await _in_transaction(context, work)
     return {}
 
 

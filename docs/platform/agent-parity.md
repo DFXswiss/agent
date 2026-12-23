@@ -200,7 +200,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `credentials show-kas --org`
   - State: done
 - Action: org-kas-reveal
-  - Screen: settings/credentials, "Show password" of the organization's KAS login (the person's own identity, audited)
+  - Screen: settings/credentials, "Reveal password" of the organization's KAS login (the person's own identity, audited)
   - Command: `credentials reveal-kas --org`
   - State: done
 - Action: org-kas-move

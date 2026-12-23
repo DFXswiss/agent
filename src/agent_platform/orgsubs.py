@@ -46,7 +46,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
+from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers, revoked_agents
 
 KIND = subscriptions.KIND
 KAS = "kas"
@@ -281,14 +281,17 @@ def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tup
         version, body = _open(account, record_id, org)
         found.append((KIND, version, {**body, "__id": record_id}))
     log = account.org_log(org)
-    readers = cred_readers([log.state], org, excluded(account, log))
+    skip = excluded(account, log)
+    readers = cred_readers([log.state], org, skip)
     # absent in the answer of a hub before ADR-1882 as amended: such a hub holds no record of the kind
     for item in rows_of(answer, "program_records") if "program_records" in answer else []:
         record = item.get("record")
         header = record.get("header") if isinstance(record, dict) else None
         if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, item.get("kind")):
             raise subscriptions.Unverifiable("header_invalid")
-        version, opened = opened_org_record(log, readers, keys, record)
+        # the KAS login of an author that left is rotated by the remaining admins (`former_reader_key`)
+        former = (org, skip) if item.get("kind") == KAS else None
+        version, opened = opened_org_record(log, readers, keys, record, former=former)
         found.append((str(item["kind"]), version, {**opened, "__id": str(header.get("id"))}))
     identities, _defaults = list_identities(account)
     for meta in identities:
@@ -301,22 +304,52 @@ def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tup
     return found
 
 
+def former_reader_key(log: Any, org: str, author: object, skip: frozenset[str] = frozenset()) -> str | None:
+    """The signing key (b64u) `author` had in the newest state of the organization's verified log in which it was a
+    reader of the organization's credential key (`cred_readers` of that one state: an active device assigned to a
+    workgroup, an active admin, or an agent of such an admin); None when it never was one in any state, or when it is an
+    agent revoked by the log's current state (ADR-418 as amended on 2026-12-23, the rule of a former reader).
+
+    The organization's credential key epochs are no entries of the membership log, so the log cannot say whether the
+    author was a reader when the record's epoch was made; the epoch is bound otherwise: a reader that left gets no
+    wrap of an epoch made after it left, so a record it sealed can open only under an epoch it held - the record's
+    epoch must be one the caller holds as well (`opened_org_record`), and the hub stores no write of anybody who is
+    no active admin at the time of the write."""
+    if not isinstance(author, str) or author in revoked_agents([log.state]):
+        return None
+    for state in reversed(log.states):
+        if author in cred_readers([state], org, skip):
+            return str(state.principals[author].sig)
+    return None
+
+
 def opened_org_record(
-    log: Any, readers: frozenset[str], keys: dict[int, bytes], record: Any
+    log: Any,
+    readers: frozenset[str],
+    keys: dict[int, bytes],
+    record: Any,
+    *,
+    former: tuple[str, frozenset[str]] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """The version and body of a record of the organization, after the check of its author: a reader of the
-    organization's credential key in the verified log (`author_not_writer` otherwise)."""
+    organization's credential key in the verified log's current state (`author_not_writer` otherwise). With `former`
+    (`(org, excluded devices)`, only for the organization's `kas` record, ADR-418 as amended on 2026-12-23) also a
+    former reader by `former_reader_key`, checked with the key it had then: so the remaining admins read and rotate
+    the KAS login when its author left."""
     header = record.get("header") if isinstance(record, dict) else None
     author = header.get("author") if isinstance(header, dict) else None
     member = log.state.principals.get(author) if isinstance(author, str) else None
-    if member is None or author not in readers:
+    sig = None if member is None or author not in readers else str(member.sig)
+    if sig is None and former is not None:
+        sig = former_reader_key(log, former[0], author, former[1])
+    if sig is None:
         raise subscriptions.Unverifiable("author_not_writer")
     try:
-        checked = verify_credential(record, b64u_decode(member.sig, 32))
+        checked = verify_credential(record, b64u_decode(sig, 32))
         key = keys.get(int(str(checked["epoch"])))
         if key is None:
             raise subscriptions.Unverifiable("epoch_stale")
-        opened = parse_json(open_credential(key, record, b64u_decode(member.sig, 32)))
+        opened = parse_json(open_credential(key, record, b64u_decode(sig, 32)))
     except CryptoError as error:
         raise subscriptions.Unverifiable(error.code) from None
     if not isinstance(opened, dict):

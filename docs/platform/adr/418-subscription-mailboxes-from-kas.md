@@ -150,12 +150,29 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - **The move** (`POST /v1/orgs/{org}/kas/move`, `agent-platform credentials move-kas`): the owner's client opens its own record with `CK` and seals the same body under `OCK` with the same ID and the next version; the hub changes the owner of the same row in one statement, so the user's record disappears exactly when the organization's is stored.
   While the organization holds a record already nothing changes (`409 conflict`, reason `exists`).
 
+### The author of the organization's record: a former reader
+
+- A client opens a record of the organization only when its author is a reader of `OCK` (ADR-1892 section 2).
+  For the `kas` record alone the client accepts, besides a reader of the verified log's current state, a **former reader**: a principal that was a reader of `OCK` in some earlier state of the organization's verified membership log, unless it is an agent revoked by the current state.
+  A reader of one state is what `cred_readers` of that one state names: an active admin, an agent of such an admin, or an active device assigned to a workgroup.
+  Its signature is checked with the signing key it had in the newest state in which it was a reader (`agent_platform.orgsubs.former_reader_key`).
+  `opened_org_record` applies it with `former` for the kind `kas` only: in `credentials show-kas`, `reveal-kas`, `--from-kas` and the rotation's own read in `subscriptions org-rotate`.
+- Why: when the admin who stored the KAS login is removed or demoted, its record would otherwise not open any more, and `org-rotate`, which is all or nothing, would be blocked for the whole organization exactly when the rotation must run.
+  The rotation then seals the record again, signed by the rotating admin under the new epoch.
+- Why it weakens nothing:
+  - The epochs of `OCK` are no entries of the membership log, so the log cannot say that the author was a reader when the record's epoch was made; the epoch is bound by the keys instead.
+  - A former reader gets no wrap of an epoch made after it left (the rotation wraps only the current readers), so it cannot seal anything that opens under such an epoch; the record must open under an epoch the reading admin holds.
+  - Until the rotation the former reader still holds the current epoch anyway (`rotation_due` marks it), and the hub stores no write of anybody who is no active admin at the time of the write.
+  - A principal that never was a reader in any state of the log (a member, a stranger, a device outside the workgroups) and a revoked agent stay refused (`author_not_writer`), as does every other record of the organization.
+- The hub judges no `kas` record (its verdict judges the subscription kinds only), so no route of the hub is blocked by such a record.
+
 ### The password and the reveal
 
 - An admin must be able to sign in to the provider's web panel, so reading includes the password.
-- It is shown only on an explicit command or click of the person's own identity: `agent-platform credentials reveal-kas` (the tool refuses an agent with its own identity, `owner_only`, and a session refuses the command) or the web's "Show password".
+- It is shown only on an explicit command or click of the person's own identity: `agent-platform credentials reveal-kas` (the tool refuses an agent with its own identity, `owner_only`, and a session refuses the command) or the web's "Reveal password".
 - The client opens the record itself and first reports the reveal to the hub (`POST /v1/orgs/{org}/kas/reveal` with the version it opened).
-  The hub admits only the person's own identity (`403 forbidden`, reason `human_only`, for an agent with its own identity or one paired to a session) and writes the audit row `credential.reveal` without the value; the client shows the password only after that answered.
+  The hub answers the `404` rule first (an unknown or malformed organization, anybody who is no active admin of it, also an agent of such a person).
+  Then it admits only the person's own identity (`403 forbidden`, reason `human_only`, for an agent of an active admin with its own identity or one paired to a session) and writes the audit row `credential.reveal` without the value; the client shows the password only after that answered.
   The password never appears in a list, a log, an audit detail, an error or a test output.
 - An admin's agent is technically a reader of `OCK` (ADR-1892 section 2) and can open the record; the rule is enforced where it can be: the hub's reveal route, the tool's refusal of an agent, the session's refusal of the command, and `subscriptions mailbox --from-kas`, which runs only as the person's own identity.
 

@@ -111,8 +111,9 @@ def fetch(account: Account, org: str) -> dict[str, Any] | None:
 
 def opened(account: Account, org: str, record: object) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """`(version, header, body)` of the organization's record: its header names the organization and the kind, its
-    author is a reader of the organization's key in the verified log (`orgsubs.opened_org_record`), a key epoch the
-    caller holds opens it and the body is a KAS login; `unverifiable` with the code otherwise."""
+    author is a reader of the organization's key in the verified log's current state or was one in an earlier state
+    (`orgsubs.opened_org_record` with `former`, `orgsubs.former_reader_key`: an admin who stored it and left), a key
+    epoch the caller holds opens it and the body is a KAS login; `unverifiable` with the code otherwise."""
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, KIND):
         raise unverified("header_invalid")
@@ -120,9 +121,11 @@ def opened(account: Account, org: str, record: object) -> tuple[int, dict[str, A
     if not keys:
         raise unverified("org_key_missing")
     log = account.org_log(org)
-    readers = cred_readers([log.state], org, excluded(account, log))
+    skip = excluded(account, log)
+    readers = cred_readers([log.state], org, skip)
     try:
-        version, body = orgsubs.opened_org_record(log, readers, keys, record)
+        # an author that left the organization is accepted as a former reader (`orgsubs.former_reader_key`)
+        version, body = orgsubs.opened_org_record(log, readers, keys, record, former=(org, skip))
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
     if not valid_kas(body):

@@ -18,6 +18,8 @@ import pytest
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.ids import uuid7
 from tests.platform.feature_switches import without
+from tests.platform.hub.agents.own import add_batch, paired, submitted, user_uuid
+from tests.platform.hub.agents.support import gesture_client, handover
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.credentials.support import database_dump
 from tests.platform.hub.github.support import Studio
@@ -151,6 +153,24 @@ def test_an_organization_without_a_key_takes_no_record_before_an_admin_creates_o
     assert _put(admin, studio, _org_record(studio, uuid7(), 1, admin), 0).status_code == 200
 
 
+def _member_agent(desk: Any, member: Actor) -> Actor:
+    """An own-identity agent of `member` (no admin), with the member's `CK` of epoch 1 wrapped to it, as
+    `test_own_identity_areas.admin_agent` makes one for the admin."""
+    hub, draft = desk.hub, desk.scene.draft
+    agent = paired(hub)
+    recipient = Actor(str(agent.agent_id), "agent", agent.identity)
+    batch = add_batch(draft, member, agent)
+    confirm = handover(
+        agent, member.id, member.identity, batches=[batch], cred_wraps=[desk.wrap(member, member, 1, recipient)]
+    )
+    response = gesture_client(hub, user_uuid(member), agent.agent_id).post("/v1/me/agents", json=confirm.body)
+    assert response.status_code == 200, response.text
+    submitted(draft)
+    agent.user_id = user_uuid(member)
+    assert agent.client(hub).post("/v1/agent/claim", json=confirm.claim_body).status_code == 200
+    return Actor(recipient.id, "agent", agent.identity, agent.client(hub))
+
+
 def test_nobody_but_an_active_admin_gets_anything(desk: Any) -> None:
     """A member that is no admin, a former admin and the admin of another organization get `404 not_found` on every
     route, as for an unknown or malformed organization; nothing changes."""
@@ -176,6 +196,15 @@ def test_nobody_but_an_active_admin_gets_anything(desk: Any) -> None:
     admin = scene.admin
     for path in ("/v1/orgs/not-an-org/kas", f"/v1/orgs/{uuid7()}/kas"):
         assert admin.browser.get(path).status_code == 404
+    # an agent is refused the reveal as `human_only` only by an active admin's organization: the agent of a member
+    # that is no admin, and any agent on an unknown or malformed organization, get the 404 of the rule
+    member_agent = _member_agent(desk, scene.reader)
+    refused = member_agent.browser.post(_url(studio, "/reveal"), json={"version": 1})
+    assert (refused.status_code, refused.json()) == (404, {"error": "not_found"})
+    agent = admin_agent(desk).actor
+    for org in ("not-an-org", uuid7()):
+        unknown = agent.browser.post(f"/v1/orgs/{org}/kas/reveal", json={"version": 1})
+        assert (unknown.status_code, unknown.json()) == (404, {"error": "not_found"}), org
     assert _owners(studio) == before
     assert studio.audit("credential.reveal") == []
 
