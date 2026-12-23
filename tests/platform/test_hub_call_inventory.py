@@ -345,7 +345,7 @@ def test_a_new_entry_is_named_after_its_pull_request(tmp_path: Path) -> None:
     assert set(found.of_kind("M")) == {"M-PR2142", "M-PR2142-b"}
     assert inventory.entry_problems("M-PR2142", found.entries["M-PR2142"]) == []
     assert found.routes == {("GET", "/x/{task}", "anon", "plain"): "holds [M-PR2142](../M-PR2142.md)"}
-    for index, ident in enumerate(("M74", "M71", "M8", "V13", "V68", "P3", "A13", "C5", "F5")):
+    for index, ident in enumerate(("M74", "M56", "M8", "V13", "V68", "P3", "A13", "C5", "F5")):
         directory = _write(tmp_path / f"new{index}", {**files, f"{ident}.md": f"# {ident}\n\n- Call: x.\n"})
         reason = f"{ident}.md: a new entry is named after its pull request ({ident[0]}-PR<number>.md)"
         with pytest.raises(inventory.InventoryError, match=re.escape(reason)):

@@ -905,6 +905,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per CI check a short device handed to a device with room before the ADR-631 addendum of"
             " 2026-12-12; no row is written any more, those written stay (KONZEPT E-66)",
         ),
+        "ci_placement": (
+            "record",
+            "one per CI check the hub placed on a device with room (ML-20, 20261222190103_ci_placement): metadata and"
+            " two sealed parts of at most 16 and 32 KiB, never code; ended, never deleted (KONZEPT E-66)",
+        ),
         "usage_daily": ("record", "usage per org and day"),
         "price_list": ("record", "the price lists (append-only)"),
         "market_price": ("record", "the market prices of the USD equivalent (append-only, ADR-477 section 7)"),

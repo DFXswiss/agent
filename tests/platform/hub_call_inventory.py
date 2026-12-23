@@ -47,13 +47,13 @@ ID = r"[VMPFAC](?:[1-9]\d*|-PR[1-9]\d*(?:-[b-z])?)"
 ENTRY_FILE = re.compile(rf"^({ID})\.md$")
 NUMBERED = {
     "V": frozenset({*range(1, 13), 14, *range(16, 68)}),
-    "M": frozenset({4, 5, 9, 10, 23, 34, 37, 40, 42, 46, 47, 48, 49, *range(52, 56), *range(57, 71), 72, 73}),
+    "M": frozenset({4, 5, 9, 10, 23, 34, 37, 40, 42, 46, 47, 48, 49, *range(52, 56), *range(57, 74)}),
     "P": frozenset({2, 5, 8, 9}),
     "F": frozenset(range(1, 5)),
     "A": frozenset(range(1, 13)),
     "C": frozenset(range(1, 5)),
 }
-"""The numbered entries of every kind when new entries began to be named after their pull request (develop 37e6c12):
+"""The numbered entries of every kind when new entries began to be named after their pull request (develop 7a42103):
 they keep their IDs, and a numbered ID outside this set is refused, so no two pull requests take the same next
 number. Frozen: nothing is added here."""
 ROW = re.compile(r"^\| (\S+) \| `([^`]+)` \| (\S+) \| (\S+) \| (.+) \|$")

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-placements-poll-post.request.json",
+  "title": "POST /v1/device/ci-placements/poll request",
+  "description": "ML-20: the controller's device reads the states of its placements; an ID that is not the caller's is left out of the answer.",
+  "type": "object",
+  "properties": {
+    "ids": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 1,
+      "maxItems": 50
+    }
+  },
+  "required": [
+    "ids"
+  ],
+  "additionalProperties": false
+}
