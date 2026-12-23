@@ -82,10 +82,11 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   rejection the reason of its refusal, with an accepted verdict `not_core` or `not_kept`.
 - `local_ci_record` (pull request records): for a `github.comment` that passed the local checks and posts a local CI
   report of schema `dfx-local-ci/v2`, the clear facts of its run (`local_ci_record.field`), only towards a hub with
-  `limits.api` 13 or more (`ci_records`, `local_ci_record.hub_takes`). The hub checks and stores the record itself
-  (check H3g); an accepted answer names `{accepted: true}` (`Decision.ci_record`), `{accepted: true, post: false}`
-  while the record alone counts (`Decision.ci_alone`: no comment is posted) or the reason it stored none
-  (`Decision.ci_refused`), which a rejection names as well while the record alone counts.
+  `limits.api` 13 or more that publishes `limits.local_ci_record` true, which it does exactly while its switches
+  `pull_records` and `pull_records_local_ci` are on (`ci_records`, `local_ci_record.hub_takes`). The hub checks and
+  stores the record itself (check H3g); an accepted answer names `{accepted: true}` (`Decision.ci_record`),
+  `{accepted: true, post: false}` while the record alone counts (`Decision.ci_alone`: no comment is posted) or the
+  reason it stored none (`Decision.ci_refused`), which a rejection names as well while the record alone counts.
 - `pull_page` (PR-2279): for a `github.create_pull_request`, and a `github.update_pull_request` that changes `body`,
   that passed the local checks, the repository as the session named it (`github.pull_page.facts_of`), only towards a
   hub with `limits.api` 11 or more that publishes its switch `pull_page_link` on (`limits.pull_page_link` true;
@@ -360,8 +361,8 @@ async def build(
     the hub takes `ready_target` (`github.ready_target.hub_takes`); `review_records`: the hub takes `review_record`
     (`operations.review_record.hub_takes`); `todo_facts`: the hub takes `task_todo` in a `task.complete`
     (`hub_takes_todos`); `page_facts`: the hub takes `pull_page` and publishes its switch `pull_page_link` on
-    (`github.pull_page.hub_takes`, PR-2279); `ci_records`: the hub takes `local_ci_record`
-    (`operations.local_ci_record.hub_takes`)."""
+    (`github.pull_page.hub_takes`, PR-2279); `ci_records`: the hub takes `local_ci_record` and publishes
+    `limits.local_ci_record` true (`operations.local_ci_record.hub_takes`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)

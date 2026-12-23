@@ -5684,7 +5684,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: `head` (the head the device judges) → `{records:false,reason}` or `{records:true,head_sha,pull:{number,head_sha}|null,local_ci:[{ran_at,base_sha,private,omitted,jobs:[{id,result,exit_code,duration_ms,timeout_ms}]}]}`.
     `reason` `switch` while `pull_records`, `pull_records_local_ci` or `records_decide` is off (nothing is read), `not_core` for a device of no workgroup of the core organization or a repository that is no listed coordinated core repository; the comments decide then.
     Otherwise the local CI records of the head, newest run first, at most 20, by the partial index `pull_record_local_ci` (`agent_hub.records.device_local_ci`); `pull` null when the hub keeps no such pull request.
-    The approval gate reads it while the records decide (`agent_runner.github.a38_local_ci`) and judges the records instead of the author's report comment (docs/platform/pull-request-records.md, "The local CI record").
+    The approval gate reads it only while the device state names `limits.local_ci_decides` true (`agent_runner.github.a38_local_ci`) and judges the records instead of the author's report comment (docs/platform/pull-request-records.md, "The local CI record").
     A malformed owner, name or number is `404 not_found`, a missing or malformed `head` `400 request_invalid`.
     Read audit `read.device.core_local_ci`
 - Endpoint: `GET /v1/device/core-pulls/{owner}/{name}/{number}?session=<id>` **(ADR-1417 addendum of 2026-12-21)**
@@ -6407,7 +6407,8 @@ decided nothing, also when an earlier check refused with the same code), and a r
 with the audit row the repetition reads anyway.
 The verdict's result names it for the session (`review_record:{accepted:true}` or `{refused,message}`).
 H3g, the local CI record of a `github.comment` that posts a local CI report (docs/platform/pull-request-records.md, "The local CI record"; `agent_hub.operations.local_ci_records`), is decided only while the switches `pull_records` and `pull_records_local_ci` are on, else the field is ignored and the registration is decided and answered as before.
-A runner names `local_ci_record:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs:[{id,result,exit_code,duration_ms,timeout_ms}]}` for a report of schema `dfx-local-ci/v2`, sent only to a hub with `limits.api` 13 (the device state's `limits.api` is 13 since this change); on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
+A runner names `local_ci_record:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs:[{id,result,exit_code,duration_ms,timeout_ms}]}` for a report of schema `dfx-local-ci/v2`; on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
+It is sent only to a hub with `limits.api` 13 (the device state's `limits.api` is 13 since this change) whose device state publishes `limits.local_ci_record` true.
 For a report it cannot carry the runner names `local_ci_record:{repo,number,unreadable:true}`, so the hub knows that the comment is a report.
 The hub checks, before anything is written, in indexed statements of one pull request: a listed, coordinated core repository (else `not_core`), a readable report within the closed lists and limits of `agent_hub.records.lists` (else `ci_facts`) and a row of the pull request (else `not_kept`).
 It then checks exactly its kept head (else `stale_head`), a link of the session's task to it in `hub.core_pull_task` (else `not_linked`) and no local CI record of the same session and `ran_at` at the head (else `local_ci_recorded`).
@@ -6421,6 +6422,8 @@ With the switch off, absent or of any other value the registration is the one it
 An accepted one is answered `pull_page:{prefix}` - the hub's public address, `/github/`, the repository as the hub keeps it and `/pull/` - while the switch `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization (one probe of `hub.core_repo`), also on a repetition; otherwise, and to a registration without the fact, the answer names nothing of it.
 The runner puts that address with the number first in the text it writes; no registration is refused for the fact.
 The switch of the finding classes (ADR-2294): the device state names it as `limits.finding_classes`, true while the switch `finding_classes` is on, read from the hub's switches without a statement; the device's copy of the guard reads the review comments with it, and absent (an older hub) it is off.
+The flags of a kind of record (docs/platform/pull-request-records.md, `agent_hub.records.kinds`): the device state names `limits.local_ci_record`, true exactly while `pull_records` and `pull_records_local_ci` are on, and `limits.local_ci_decides`, true exactly while `records_decide` is on as well, read from the hub's switches without a statement.
+The runner names `local_ci_record` only while the first is true, and its approval gate reads `GET /v1/device/core-local-ci` only while the second is true (`agent_runner.operations.record_kinds`); absent (an older hub) both are off and the runner works as before.
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
 identity).

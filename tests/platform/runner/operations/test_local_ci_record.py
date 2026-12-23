@@ -1,6 +1,7 @@
 """U-RUN-operations (docs/platform/pull-request-records.md, "The local CI record"): the runner's side of check H3g in
 its three states - the hub's answer `local_ci_record` of an accepted and a rejected registration, what the pipeline
-keeps of it, the field the comment's result names and the sentence of a refusal while the record alone counts. The hub's
+keeps of it, the field the comment's result names, the sentence of a refusal while the record alone counts and the
+flags of the kind (`limits.local_ci_record`, `limits.local_ci_decides`) the runner follows. The hub's
 side and the round trip through the hub are tested in `tests/platform/hub/operations/test_local_ci_records.py`."""
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner.operations import local_ci_record as record
-from agent_runner.operations import pipeline, register
+from agent_runner.operations import pipeline, record_kinds, register
 
 TYPE = "github.comment"
 
@@ -58,3 +59,49 @@ def test_what_the_pipeline_keeps_and_the_result_names() -> None:
     assert pipeline._answered(comment, register.Decision("accepted")) == {}
     assert not record.alone(None)
     assert record.result({"local_ci_record": "out of form"}) == {}
+
+
+def test_the_facts_go_only_to_a_hub_that_publishes_the_flag_of_the_kind() -> None:
+    """`limits.local_ci_record` true (the hub's `pull_records` and `pull_records_local_ci` on) and API 13: the runner
+    names the facts; the flag absent, false or not exactly true, or an older API: it names nothing, as before."""
+    assert record.hub_takes({"limits": {"api": 13, "local_ci_record": True}})
+    assert record.hub_takes({"limits": {"api": 14, "local_ci_record": True, "local_ci_decides": False}})
+    refused: list[dict[str, Any] | None] = [
+        None,
+        {},
+        {"limits": {"api": 13}},  # an older hub of API 13: the flag absent
+        {"limits": {"api": 13, "local_ci_record": False, "local_ci_decides": False}},  # a switch off
+        {"limits": {"api": 13, "local_ci_record": 1}},  # not exactly true
+        {"limits": {"api": 12, "local_ci_record": True}},
+        {"limits": {"api": True, "local_ci_record": True}},
+    ]
+    for desired in refused:
+        assert not record.hub_takes(desired), desired
+
+
+def test_the_flags_of_the_kinds_of_record() -> None:
+    """`record_kinds`: each flag counts only when exactly true; `take` keeps `<kind>_decides` of the newest state."""
+    on = {"limits": {"local_ci_record": True, "local_ci_decides": True}}
+    assert (record_kinds.stored(on, "local_ci"), record_kinds.decides(on, "local_ci")) == (True, True)
+    stored_only = {"limits": {"local_ci_record": True, "local_ci_decides": False}}
+    assert record_kinds.stored(stored_only, "local_ci")
+    assert not record_kinds.decides(stored_only, "local_ci")
+    off_states: list[dict[str, Any] | None] = [
+        None,
+        {},
+        {"limits": None},
+        {"limits": {"local_ci_record": "true", "local_ci_decides": 1}},
+    ]
+    for off in off_states:
+        assert not record_kinds.stored(off, "local_ci"), off
+        assert not record_kinds.decides(off, "local_ci"), off
+    try:
+        record_kinds.take(on)
+        assert record_kinds.held("local_ci")
+        record_kinds.take(None)
+        assert record_kinds.held("local_ci")
+        record_kinds.take(stored_only)
+        assert not record_kinds.held("local_ci")
+        assert not record_kinds.held("review")
+    finally:
+        record_kinds.take({})

@@ -11,7 +11,7 @@ With `pull_records` and `pull_records_local_ci` on the record is stored beside t
 - Contract: `api/device-operations.request.json`
   - Added: `local_ci_record` of the registration of a `github.comment` that carries a local CI report of schema `dfx-local-ci/v2`: `{repo, number, head_sha, base_sha, ran_at, private, omitted?, jobs:[{id, result, exit_code, duration_ms, timeout_ms}]}`, at most 32 jobs.
   - Added: `{repo, number, unreadable: true}` for a report the runner cannot carry (another schema or repository, a machine block the parser refuses, facts out of the bounds).
-  - It is sent only towards a hub with `limits.api` 13 or more; it names no command, no job name and no file.
+  - It is sent only towards a hub with `limits.api` 13 or more whose device state names `limits.local_ci_record` true; it names no command, no job name and no file.
 - Contract: `api/device-operations.response.json`
   - Added: `local_ci_record` of an accepted registration: `{accepted: true}` when the hub stored the record, `{accepted: true, post: false}` when it stored it while the record alone counts (the device posts no comment), `{refused: <reason>}` when it stored none.
   - The reasons: `not_core`, `ci_facts`, `not_kept`, `stale_head`, `not_linked`, `local_ci_recorded`; while `records_decide` is off none of them refuses the comment.
@@ -29,6 +29,9 @@ With `pull_records` and `pull_records_local_ci` on the record is stored beside t
 - Contract: `audit/read.device.core_local_ci.json` and the audit action `read.device.core_local_ci` (`enums/audit-actions.json`).
 - Contract: `api/config.response.json`
   - Added: the feature `pull_records_local_ci`, the switch of the kind `local_ci`.
+- Contract: `api/device-state.response.json`
+  - Added: the optional booleans `limits.local_ci_record` (the hub stores local CI records: `pull_records` and `pull_records_local_ci` on) and `limits.local_ci_decides` (the record alone counts: `records_decide` on as well), read from the hub's switches without a statement (`agent_hub.records.kinds`).
+  - Absent (an older hub) both are off for the runner.
 
 ## Hub
 
@@ -40,8 +43,10 @@ With `pull_records` and `pull_records_local_ci` on the record is stored beside t
 
 ## Runner
 
+- The runner follows the flags of the device state and decides nothing about the switches (`agent_runner.operations.record_kinds`).
 - A stored record that alone counts is not posted (`agent_runner.github.comments`).
-- The approval gate reads the records of the head from the hub while they decide (`agent_runner.github.a38_local_ci`) and the guard judges them instead of the author's report comment (`agent_cli.local_ci_gate`).
+- The approval gate reads the records of the head from the hub only while `limits.local_ci_decides` is true (`agent_runner.github.a38_local_ci`) and the guard judges them instead of the author's report comment (`agent_cli.local_ci_gate`).
+- The raise `PR-2347.json` (`src/agent_runner/runner_raises/`, the same bytes in `src/agent_hub/runner_raises/`) names what an older runner does not carry out.
 
 ## Fixtures
 

@@ -22,7 +22,7 @@ from agent_hub import features
 from agent_hub.features import Switches
 from agent_hub.operations import local_ci_records, review_records
 from agent_hub.operations.device_state import API
-from agent_hub.records import lists, store
+from agent_hub.records import kinds, lists, store
 from agent_runner.operations import local_ci_record as runner_ci
 from agent_runner.operations.register import parse_decision
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
@@ -508,6 +508,10 @@ def test_the_switch_of_the_kind_takes_and_decides_with_the_records_switches() ->
     found = [(local_ci_records.taken(state), local_ci_records.deciding(state)) for state in (*AS_BEFORE, IN_ADDITION)]
     assert found == [(False, False)] * 3 + [(True, False)]
     assert (local_ci_records.taken(DECIDING), local_ci_records.deciding(DECIDING)) == (True, True)
+    # the flags the device state publishes are exactly these two (`kinds.limits`), so a runner follows the same states
+    published = [kinds.limits(state) for state in (*AS_BEFORE, IN_ADDITION, DECIDING)]
+    assert [(flags["local_ci_record"], flags["local_ci_decides"]) for flags in published] == [*found, (True, True)]
+    assert all(set(flags) == {"local_ci_record", "local_ci_decides"} for flags in published)
 
 
 def test_the_reasons_and_bounds_are_those_of_the_contracts_and_the_store() -> None:

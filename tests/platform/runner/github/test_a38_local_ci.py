@@ -1,11 +1,12 @@
 """U-RUN-github (docs/platform/pull-request-records.md, "The local CI record"): the approval gate's read of the local CI
-records of a head from the hub (`agent_runner.github.a38_local_ci`) while the switch `records_decide` is on - None while
-the comments decide, the records while they decide, and a failed read that fails closed only once the hub said that the
-records decide for the repository."""
+records of a head from the hub (`agent_runner.github.a38_local_ci`) while the hub publishes `limits.local_ci_decides` -
+no hub call while that flag is off, None while the comments decide, the records while they decide, and a failed read
+that fails closed only once the hub said that the records decide for the repository."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -14,6 +15,7 @@ import pytest
 
 from agent_cli import local_ci_gate
 from agent_runner.github import a38_local_ci
+from agent_runner.operations import record_kinds
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 REPO = "example-org/example-repo"
@@ -21,6 +23,7 @@ HEAD = "a" * 40
 JOB = {"id": "ruff", "result": "pass", "exit_code": 0, "duration_ms": 4200, "timeout_ms": 600_000}
 RUN = {"ran_at": "2026-12-23T19:58:00.000Z", "base_sha": "e" * 40, "private": True, "omitted": None, "jobs": [JOB]}
 DECIDING = {"records": True, "head_sha": HEAD, "pull": {"number": 7, "head_sha": HEAD}, "local_ci": [RUN]}
+ON = {"limits": {"api": 13, "local_ci_record": True, "local_ci_decides": True}}
 
 
 class Hub:
@@ -40,8 +43,34 @@ class Hub:
 
 
 @pytest.fixture(autouse=True)
-def fresh() -> None:
+def fresh() -> Iterator[None]:
+    """The hub's flag `limits.local_ci_decides` true, as the device state of a hub with the three switches on."""
     a38_local_ci.DECIDING.clear()
+    record_kinds.take(ON)
+    yield
+    record_kinds.take({})
+
+
+def test_nothing_is_asked_while_the_flag_of_the_kind_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The flag off (a switch off, an older hub without it, no device state yet): the comments decide without a hub
+    call, and a repository whose records decided before is forgotten."""
+    assert read(monkeypatch, Hub(DECIDING)) is not None
+    assert a38_local_ci.DECIDING == {REPO}
+    states: list[dict[str, Any]] = [
+        {},
+        {"limits": {"api": 13}},
+        {"limits": {"local_ci_record": True, "local_ci_decides": False}},
+    ]
+    for state in states:
+        record_kinds.take(state)
+        hub = Hub()
+        assert read(monkeypatch, hub) is None
+        assert hub.asked == []
+        assert not a38_local_ci.DECIDING
+    record_kinds.take(None)  # no state: the newest flag stays
+    assert record_kinds.held("local_ci") is False
+    record_kinds.take(ON)
+    assert record_kinds.held("local_ci") is True
 
 
 def read(monkeypatch: pytest.MonkeyPatch, hub: Hub | None, *, repo: str = REPO, head: str = HEAD) -> Any:

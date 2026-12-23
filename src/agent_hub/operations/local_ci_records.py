@@ -65,9 +65,9 @@ from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import Strict
 from agent_hub.errors import HubError
-from agent_hub.features import PULL_RECORDS, PULL_RECORDS_LOCAL_CI, RECORDS_DECIDE, Switches
+from agent_hub.features import Switches
 from agent_hub.operations import review_records
-from agent_hub.records import lists, store
+from agent_hub.records import kinds, lists, store
 
 Connection = psycopg.Connection[Any]
 TYPE = "github.comment"
@@ -146,13 +146,15 @@ class CiDecision(review_records.Decision):
 
 
 def taken(switches: Switches) -> bool:
-    """The hub decides local CI records: `pull_records` and the switch of the kind, `pull_records_local_ci`, are on."""
-    return switches.enabled(PULL_RECORDS) and switches.enabled(PULL_RECORDS_LOCAL_CI)
+    """The hub decides local CI records: `pull_records` and the switch of the kind, `pull_records_local_ci`, are on
+    (`kinds.stored`, published as `limits.local_ci_record`)."""
+    return kinds.stored(switches, KIND)
 
 
 def deciding(switches: Switches) -> bool:
-    """The local CI record alone counts: `records_decide` is on as well as the switches of `taken`."""
-    return taken(switches) and switches.enabled(RECORDS_DECIDE)
+    """The local CI record alone counts: `records_decide` is on as well as the switches of `taken` (`kinds.decides`,
+    published as `limits.local_ci_decides`)."""
+    return kinds.decides(switches, KIND)
 
 
 def decide(

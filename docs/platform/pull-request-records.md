@@ -190,7 +190,9 @@ How it decides the details the order left open:
 
 - No operation is added: the registration of the `github.comment` that posts the report carries the clear facts, as `review.verdict` carries those of a review.
   So a local agent, the hosted orchestrator and every other device give it by the path that posts the report today.
-- The runner reads the report's machine block with the guard's own parser (`agent_cli.local_ci.parse_comment`) and names the facts as `local_ci_record` beside the sealed parameters, only toward a hub of `limits.api` 13 or later.
+- The runner reads the report's machine block with the guard's own parser (`agent_cli.local_ci.parse_comment`) and names the facts as `local_ci_record` beside the sealed parameters, only toward a hub of `limits.api` 13 or later whose device state publishes `limits.local_ci_record` true.
+- The hub publishes the flags of every kind of record built behind a switch of its own in the device state (`agent_hub.records.kinds`): `limits.<kind>_record`, true exactly while `pull_records` and the kind's switch are on, and `limits.<kind>_decides`, true exactly while `records_decide` is on as well.
+  The runner follows them and decides nothing about the switches (`agent_runner.operations.record_kinds`); a later kind adds its switch there and shares the path.
 - Only a report of schema `dfx-local-ci/v2` names them, because only that schema names the base.
   A report of schema `dfx-local-ci/v1`, of another repository, with more than 32 jobs, a time out of the bounds of the columns or a machine block the parser refuses names only `{repo, number, unreadable: true}`, so the hub knows that the comment is a report; it is decided as a report whose facts break the bounds (`ci_facts`).
 - The clear facts are the repository, the number, the head, the base, the time the run recorded (`ran_at`), whether the report says the repository is private, why it omitted its jobs (`markdown`, `readme`, `guard_docs`) and per job its ID, result, exit code, duration and time limit in milliseconds.
@@ -214,6 +216,7 @@ How it decides the details the order left open:
 - While `records_decide` is on as well, every reader of the report reads the records of the head from the hub instead of the comments: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` (`agent_hub.records.device_local_ci`, only to a device of a workgroup of the core organization).
   It answers `records: false` with `switch` or `not_core` where the comments decide, and otherwise the head's records, newest run first, at most 20, each with its time, base, private flag, omission and jobs.
 - The approval gate, which carries the guard's judgment ([ADR-871](adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7), is that reader (`agent_runner.github.a38_local_ci`): its assessment takes the newest record of the head that meets the guard's report gate instead of the author's report comment (`agent_cli.local_ci_gate`), and a report comment counts for nothing then.
+  It asks the hub only while the device state names `limits.local_ci_decides` true; with the flag off it reads the comments as before and makes no hub call.
   The gate checks a record as `a38.verify_report` checks a report: the private flag, a time not ahead, exactly the policy's job IDs, each job's time limit, result, exit code and duration, the base (the pull request's base or another base the gate allows) and an omission against the change set GitHub lists.
   A record names no job name and no command: the job's ID binds them in the trusted policy, which the device that ran the jobs read.
   A record stored by a session whose task has a link of the pull request takes the place of the author's report.

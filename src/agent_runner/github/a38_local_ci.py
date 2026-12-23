@@ -8,8 +8,12 @@ coordinated core repository: the report's comment is not posted. The approval ga
 them instead of a comment (`agent_cli.local_ci_gate`). The hub decides which records exist and whether they decide; the
 device judges them against the trusted job set (KONZEPT E-76).
 
-`read(context, repo, number, head)`: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` (one hub call).
+`read(context, repo, number, head)`: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` (one hub call),
+only while the newest device state names `limits.local_ci_decides` true (`record_kinds.held`), which the hub publishes
+exactly while `pull_records`, `pull_records_local_ci` and `records_decide` are on.
 
+- The flag off (also an older hub, or before the first device state): None without a hub call - the comments decide,
+  as before, and the repositories of `DECIDING` are forgotten.
 - `records` false (`switch`, `not_core`): None - the comments decide for that repository, as before.
 - `records` true: `local_ci_gate.Records` with the records of the head, newest run first; none when the hub keeps no
   such pull request.
@@ -30,9 +34,12 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_cli import local_ci_gate
+from agent_runner.operations import record_kinds
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
+KIND = "local_ci"
+"""The kind of record whose flag `limits.local_ci_decides` opens the read (`record_kinds.held`)."""
 TARGET = "/v1/device/core-local-ci/{owner}/{name}/{number}?head={head}"
 REASONS = frozenset({"switch", "not_core"})
 """The reasons of `records` false (`contracts/api/device-core-local-ci.response.json`)."""
@@ -110,6 +117,9 @@ def _unread(repo: str, why: str) -> local_ci_gate.Records | None:
 async def read(context: Any, repo: str, number: int, head: str) -> local_ci_gate.Records | None:
     """The hub's local CI records of `head` of the pull request `number` of `repo` (module docstring); None when the
     comments decide; never raises."""
+    if not record_kinds.held(KIND):
+        DECIDING.clear()
+        return None
     sync = runtime(context) if getattr(context, "identity", None) is not None else None
     owner, _, name = repo.partition("/")
     if sync is None:

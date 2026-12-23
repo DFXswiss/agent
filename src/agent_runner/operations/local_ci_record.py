@@ -9,12 +9,13 @@ H3g).
 
 - `field(op_type, params, enabled=...)`: `local_ci_record` of the registration of a `github.comment` whose body is a
   local CI report of schema `dfx-local-ci/v2` (the schema that names the base) of the same repository, only towards a
-  hub that takes it (`hub_takes`, `limits.api` `HUB_API`); empty otherwise. The facts: the repository and number of the
-  comment, the report's head and base, the time it recorded (`ran_at`), whether it says the repository is private, why
-  it omitted its jobs (`OMITTED`) and per job its ID, result, exit code, duration and time limit in milliseconds - never
-  a command, a job's name or a file. A report the parser refuses, of schema `dfx-local-ci/v1`, of another repository,
-  with more than `MAX_JOBS` jobs or a time out of the bounds of the hub's columns names only `{repo, number,
-  unreadable: true}` (`UNREADABLE`), so the hub knows that the comment is a report.
+  hub that takes it (`hub_takes`, `limits.api` `HUB_API` and `limits.local_ci_record` true); empty otherwise. The
+  facts: the repository and number of the comment, the report's head and base, the time it recorded (`ran_at`), whether
+  it says the repository is private, why it omitted its jobs (`OMITTED`) and per job its ID, result, exit code,
+  duration and time limit in milliseconds - never a command, a job's name or a file. A report the parser refuses, of
+  schema `dfx-local-ci/v1`, of another repository, with more than `MAX_JOBS` jobs or a time out of the bounds of the
+  hub's columns names only `{repo, number, unreadable: true}` (`UNREADABLE`), so the hub knows that the comment is a
+  report.
 - `parse(value)`: the hub's answer `local_ci_record` to an accepted registration - `{accepted: true}` (the record is
   stored, the comment is posted), `{accepted: true, post: false}` (`alone`: the hub's switch `records_decide` is on and
   the record alone counts, so the comment is not posted) or `{refused: <reason>}` (the comment stands, the hub stored no
@@ -34,9 +35,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_runner.operations import review_record
+from agent_runner.operations import record_kinds, review_record
 
 TYPE = "github.comment"
+KIND = "local_ci"
+"""The kind of record (`record_kinds.KINDS`)."""
 DATA = "local_ci_record"
 """The key of the facts in the registration and of the hub's answer."""
 HUB_API = 13
@@ -74,10 +77,13 @@ ALONE = {"accepted": True, "post": False}
 
 
 def hub_takes(desired: Mapping[str, Any] | None) -> bool:
-    """The hub takes `local_ci_record` in a registration (`limits.api` `HUB_API` or more)."""
+    """The hub takes `local_ci_record` in a registration: `limits.api` `HUB_API` or more and `limits.local_ci_record`
+    exactly true, which the hub publishes while it stores local CI records (`record_kinds.stored`)."""
     found = None if desired is None else desired.get("limits")
     value = found.get("api") if isinstance(found, Mapping) else None
-    return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_API
+    if not isinstance(value, int) or isinstance(value, bool) or value < HUB_API:
+        return False
+    return record_kinds.stored(desired, KIND)
 
 
 def _ms(seconds: float) -> int | None:
