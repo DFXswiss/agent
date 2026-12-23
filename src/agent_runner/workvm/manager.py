@@ -37,18 +37,14 @@
   device gives
   `params_invalid` (`limit_exceeded` of the operations) naming its largest work VM. A guest before
   `guest_features.RESOURCES` gets no `resources`.
-- **public repositories** (ADR-552, `public_ci`): a `workvm_exec` of the A38 local CI report (`agent a38 run`) for a
-  public repository is the tool error `params_invalid` with `public_ci.MESSAGE` before any VM is used or started: its
-  checks run on GitHub Actions. Every other command stays allowed.
 - **full suite before Review 1** (ADR-655, `full_suite`): a `workvm_exec` of `agent a38 run` or `agent a38 job` is the
   tool error `params_invalid` with `full_suite.HELD` (or `NO_HEAD`) before any VM is used or started, while no
   defect-free Review 1 comment of the head the task fetched with `github.bundle` was posted through the platform.
 - **tests in a test VM** (ADR-1594, `test_rule`): a `workvm_exec` of a command the hub's rule names a test
   (`test_rule` of the device state, `Deps.test_rule`) is the tool error `params_invalid` with `test_rule.MESSAGE`
   before any VM is used or started, so the development VM is neither started nor enlarged for it: the test runs in a
-  fresh test VM of `test.run`. A command of a public repository stays allowed (`public_ci`, ADR-552), and without the
-  hub's rule (null or absent) nothing is checked; a rule in another form is the tool error `unavailable`
-  (`decision_missing test_rule`).
+  fresh test VM of `test.run`, for a public repository as for a private one. Without the hub's rule (null or absent)
+  nothing is checked; a rule in another form is the tool error `unavailable` (`decision_missing test_rule`).
 - **vault items** (ADR-904 decision 3, stage S1c, `agent_runner.vaultuse.vm`): a `workvm_exec` with `vault` is checked
   formally before any VM is used (`vm.check`); right before its job starts, the VM's helper must place items
   (`jobs.VAULT_HELPER`, else `unavailable` with `OLD_HELPER`), and each item is asked from the hub and opened
@@ -204,7 +200,6 @@ from agent_runner.workvm import (
     jobmemory,
     jobs,
     lifetime,
-    public_ci,
     records,
     resources,
     sshagent,
@@ -4734,8 +4729,8 @@ class WorkVms:
         """The declaration and the cores of a call of `workvm_exec` or `workvm_browse` (the tools that may start a VM):
         the call's `cpus` and the declaration of the script its command runs (ADR-390), the larger of both; a size name
         or invalid cores are the tool error `vm_size_invalid`, more cores than the device gives `params_invalid`. The
-        checks of `workvm_exec` before any VM is used come first (`_public_a38`, `_vault_checks`). `(None, None)` for
-        the other tools."""
+        checks of `workvm_exec` before any VM is used come first (`_full_suite_hold`, `_vault_checks`). `(None, None)`
+        for the other tools."""
         if tool not in IMPLICIT_TOOLS:
             return None, None
         try:
@@ -4745,8 +4740,8 @@ class WorkVms:
         need: Need | None = None
         if tool == "workvm_exec":
             command, cwd = str(arguments["command"]), str(arguments.get("cwd", WORKSPACE))
-            await self._public_a38(session, command, cwd)
-            await self._test_vm_only(session, command, cwd)
+            await self._full_suite_hold(session, command, cwd)
+            self._test_vm_only(session, command)
             _vault_checks(arguments)
             try:
                 need = await self._declared(env, session, command, cwd)
@@ -4764,29 +4759,20 @@ class WorkVms:
                 code = "unavailable"
             raise CallFailed(code, str(failed.message)) from None
 
-    async def _public_a38(self, session: LocalSession, command: str, cwd: str) -> None:
-        """An A38 local CI report of a public repository is refused before any VM is used (`public_ci`, ADR-552), and
-        a full suite before the defect-free Review 1 comment of its head as well (`full_suite`, ADR-655)."""
+    async def _full_suite_hold(self, session: LocalSession, command: str, cwd: str) -> None:
+        """A full suite before the defect-free Review 1 comment of its head is refused before any VM is used
+        (`full_suite`, ADR-655)."""
         if not full_suite.is_full_suite(command):
             return
         async with self.deps.db.connection() as conn:
-            refused = (
-                await public_ci.refusal(conn, session.task_id, command, cwd, a38=True)
-                if public_ci.is_a38_run(command)
-                else None
-            )
-            if refused is not None:
-                self.deps.log(f"runner.workvm public_ci_refused session_id={session.id} tool=workvm_exec")
-                raise CallFailed("params_invalid", refused)
             held = await full_suite.refusal(conn, session.task_id, command, cwd)
         if held is not None:
             self.deps.log(f"runner.workvm full_suite_held session_id={session.id} tool=workvm_exec")
             raise CallFailed("params_invalid", held)
 
-    async def _test_vm_only(self, session: LocalSession, command: str, cwd: str) -> None:
+    def _test_vm_only(self, session: LocalSession, command: str) -> None:
         """A test the hub's rule names runs in a test VM of `test.run`, never in the development VM (`test_rule`,
-        ADR-1594): refused before any VM is used or started - except a command of a public repository, which `test.run`
-        refuses (`public_ci`, ADR-552, the existing decision WV-38) and whose targeted test stays in the development VM.
+        ADR-1594): refused before any VM is used or started, for a public repository as for a private one.
         A rule the hub names in a form the runner cannot apply is the tool error `unavailable` with
         `test_rule.MISSING` (`decision_missing test_rule`, ADR-820 §4 and §5): nothing runs, never without the check."""
         try:
@@ -4797,10 +4783,6 @@ class WorkVms:
         refused = tests_rule.refusal(command, rule)
         if refused is None:
             return
-        async with self.deps.db.connection() as conn:
-            # WV-38 (runner-logic-inventory.md): the visibility the pre-check of `test.run` refuses by
-            if await public_ci.refusal(conn, session.task_id, command, cwd) is not None:
-                return
         self.deps.log(f"runner.workvm test_vm_only session_id={session.id} tool=workvm_exec")
         raise CallFailed("params_invalid", refused)
 

@@ -2,6 +2,7 @@
 
 Status: Proposed (2026-12-22); the decision of step 2 of rule [E-94](../KONZEPT.md#e-94) and the inventory that rule [E-93](../KONZEPT.md#e-93) asks for.
 It changes no code, no runtime behaviour, no permission and no secret by itself; the implementation follows in the work packages of section 9.
+Amended on 2026-12-23: the open decisions O-2 and O-3 of section 10 are decided, both yes as recommended; the other open decisions stay open.
 
 - [KONZEPT](../KONZEPT.md): [E-94](../KONZEPT.md#e-94), [E-93](../KONZEPT.md#e-93), [E-88](../KONZEPT.md#e-88), [E-87](../KONZEPT.md#e-87), [E-83](../KONZEPT.md#e-83), [E-67](../KONZEPT.md#e-67), [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -125,7 +126,8 @@ Completeness is shown by the exit functions: every request leaves through one of
 - What a session under a person's account reads is open decision O-6, because no delivery says what an account may see and only the owner decides an exception to E-93.
 - No route serves a stored delivery as such (ADR-1937 section 4.9 stays).
 - A text is served only as part of its object, through that object's route, to the readers of that object.
-- That the facts of every repository of a hooked owner lie in the clear in the model, readable by every member of the mapped organization, also where GitHub itself would show a member less, is open decision O-2 of section 10.
+- That the facts of every repository of a hooked owner lie in the clear in the model, readable by every member of the mapped organization, also where GitHub itself would show a member less, is decision O-2 of section 10.
+  Amended on 2026-12-23: decision O-2 is yes.
 
 ### 3.10 The limits stay
 
@@ -234,13 +236,22 @@ An `app` hook speaks only for an installation a public organization of the platf
 With S2 alone the deliveries of owners without a hook of their own are stored for S3's projector and import and feed no reader; S2's measurable effect is that the refusal reason `owner` disappears for bound installations.
 Amended on 2026-12-23 (#2177): S1b measures the echo of the hub's own writes in comparison only, behind the switch `github_write_echo`, in the hub process and without a statement ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 The missing echoes of section 3's health are measured so for the hub's writes only: a session's write runs on a device with its parameters sealed, so the hub cannot know its object.
+Amended on 2026-12-23 (decision O-3, section 10): the permissions of the App are decided, but the list and the redelivery of the organization webhooks need the exception from E-62 and KM-36, which stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; S1c builds nothing that needs it before then.
 
 ## 10. Open decisions of the owner
 
+Amended on 2026-12-23: O-2 and O-3 are decided, both as recommended.
+The other decisions of this list stay open, and each keeps the state the plan's section 10 names until it is decided.
+
 - O-1: stretch the anchor reconciliation from 60 to 900 seconds for a healthy owner after seven clean days (recommended), or keep 60 seconds.
 - O-2: keep the facts of every repository of a hooked owner in the clear in the mirror (recommended), or only those of the core and overview repositories.
+  Decided: yes, for every repository whose deliveries the hub stores, readable by every member of the platform organization the GitHub owner is mapped to.
+  A precondition of the build stays: nothing is served from the mirror before S3b binds each row to the owner whose hook may speak for it (the plan's section 8, S3).
 - O-3: give the App the organization permissions the events and the list of an organization webhook need, among them "Webhooks" at write, and let the hub's own executor send the redelivery (recommended), or rely on the App's own webhook alone.
   It is a new exception to [E-62](../KONZEPT.md#e-62) and KM-36, as ADR-1937 section 4.7 says, and it changes the sentence of ADR-1759 that no operation asks for an organization permission.
+  Decided: yes; the App "DFX Agent" gets the permissions of the plan's section 7, among them the organization permissions Members and Administration at read and Webhooks at write, and the hub's own executor sends the redelivery.
+  O-3 is decided for the permissions of the App; the exception from E-62 and KM-36 which the permission "Webhooks" at write is (ADR-1937 section 7) is not granted by that and stays open until [KONZEPT E-62](../KONZEPT.md#e-62) names it; the App gets that permission only once [KONZEPT E-62](../KONZEPT.md#e-62) names it.
+  Until then nothing that needs that exception is built; every capability stays behind its switch, and a replaced read is switched only after seven clean days of comparison (section 3.7).
 - O-4: end the direct read of a session as the fallback once the comparison of S9 passed, as E-93 point 3 asks (recommended), or keep it as the fallback for good; for a repository outside the anchor's scope the direct read stays until the anchor is widened to it.
 - O-5: retire the webhook of the reader App of ADR-1137 once the App "DFX Agent" delivers every event (recommended).
 - O-6: a session under a person's account keeps its direct reads as an exception to E-93 (recommended until the mirror knows what an account may see), or such a session reads no fact at all.

@@ -330,6 +330,30 @@ def _held() -> bool:
     return not _NO_WAIT.get()
 
 
+class _NoteKept:
+    """The context of `note_kept`: it never swallows an exception."""
+
+    def __init__(self) -> None:
+        self.note: Any = None
+        self.kept: tuple[Any, Any] | None = None
+
+    def __enter__(self) -> None:
+        self.note = quota.NOTE.get()
+        self.kept = None if self.note is None else (self.note.seconds, self.note.transient)
+
+    def __exit__(self, kind: type[BaseException] | None, _error: BaseException | None, _trace: object) -> None:
+        if kind is not None and issubclass(kind, GitHubError) and self.note is not None and self.kept is not None:
+            self.note.seconds, self.note.transient = self.kept
+
+
+def note_kept() -> _NoteKept:
+    """A request whose failure another request replaces (`GitHubClient.graphql_try`, `pull_text._named`): its
+    `GitHubError` leaves the running step's note (`quota.Note`) as it was - the wait for a reset or the transient
+    failure belongs to a request the replacement makes unnecessary, so it never makes the step wait or count as
+    transient; the replacement's own failure notes its own."""
+    return _NoteKept()
+
+
 @dataclass
 class RateGate:
     """The budgets of one account per resource (`quota.Budget`; `blocked_until`: the wall-clock time until which its
@@ -818,8 +842,11 @@ class GitHubClient:
                 if write:  # again at its end: a read begun while the write was on its way is stale as well
                     self.cache.written(repo, relative)
             return response
-        # a read after a write or an event never joins one from before it
-        flight = (key[0], f"{key[1]}#{generation}#{touched[0]}.{touched[1]}")
+        # a read after a write or an event never joins one from before it: the flight counts every write and every event
+        # of the repository, also for the repository's own answer, which a write of content leaves fresh (#2272) - a
+        # joined read bypasses `quota.keeps`, and an empty repository's answer changes with its first branch
+        writes, events = self.cache.generation(repo), self.cache.touched(repo, None)[0]
+        flight = (key[0], f"{key[1]}#{generation}.{writes}#{touched[0]}.{touched[1]}.{events}")
         joined = self.flights.joined(flight)
         if joined is not None:
             shared = await asyncio.shield(joined)
@@ -949,15 +976,10 @@ class GitHubClient:
         as it was: the wait for the `graphql` reset, or GitHub's failure of the query, belongs to a request the REST
         fallback replaces, so it never makes the step wait for that reset or count as transient - the fallback's own
         failure notes its own."""
-        note = quota.NOTE.get()
-        kept = None if note is None else (note.seconds, note.transient)
         token = _NO_WAIT.set(True)
         try:
-            return await self.graphql_read(query, variables)
-        except GitHubError:
-            if note is not None and kept is not None:
-                note.seconds, note.transient = kept
-            raise
+            with note_kept():
+                return await self.graphql_read(query, variables)
         finally:
             _NO_WAIT.reset(token)
 

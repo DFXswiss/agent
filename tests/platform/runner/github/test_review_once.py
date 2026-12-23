@@ -839,6 +839,7 @@ class Hub:
         role: str = "push",
     ) -> None:
         self.draft, self.labels, self.state, self.head = draft, list(labels), state, head
+        self.title = "T"
         self.role = role
         """The author's role in the repository (`GET /repos/{r}` `permissions`): `push`, or `pull` (the role read)."""
         self.writes: list[tuple[str, str, Any]] = []
@@ -852,7 +853,7 @@ class Hub:
             "number": 1105,
             "state": self.state,
             "draft": self.draft,
-            "title": "T",
+            "title": self.title,
             "html_url": f"https://github.com/{REPO}/pull/1105",
             "node_id": "PR_1",
             "labels": [{"name": name} for name in self.labels],
@@ -886,6 +887,9 @@ class Hub:
         if path == f"/repos/{REPO}/issues/1105":
             self.labels = list(body.get("labels", self.labels))
             return httpx.Response(200, json={})
+        if path == f"/repos/{REPO}/pulls/1105":  # GitHub answers the whole pull request after the change
+            self.title = str(body.get("title", self.title))
+            return httpx.Response(200, json=self.pull())
         if path.endswith("/dispatches"):
             return httpx.Response(204)
         url = f"https://github.com/{REPO}/pull/1105#issuecomment-1"
@@ -1471,7 +1475,9 @@ def update(hub: Hub, params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]
         data={labeller.MAY_LABEL: hub.role != "pull"},  # the pre-check's fact (`precheck.repo_access`)
         operation=SimpleNamespace(id="op"),
         session=SESSION,
-        context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
+        attempt=1,  # the executor's first attempt (`pull_update.hub_may_answer`)
+        # a device before its first sync (`sync.runtime`: no identity): the hub is never asked, GitHub answers step 1
+        context=SimpleNamespace(log=SimpleNamespace(write=log.append), identity=None),
     )
 
     async def main() -> dict[str, Any]:
