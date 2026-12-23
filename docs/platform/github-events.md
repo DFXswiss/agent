@@ -69,7 +69,7 @@ Three parts of the platform take the deliveries.
 | `pull_request_review` | queues a read of the pull request | nothing | nothing |
 | `pull_request_review_comment` | queues a read of the pull request | nothing | nothing |
 | `issue_comment` | queues a read of the pull request | nothing | nothing |
-| `push` | writes the head of a listed branch, queues reads of the pull requests it touches | ends every kept answer of the repository but its own | early round |
+| `push` | writes the head of a listed branch, queues reads of the pull requests it touches | ends every kept answer of the repository | early round |
 | `status` | writes the check row, queues a read when the CI state changed | ends the checks of the commit, wakes their waits | nothing |
 | `check_run` `created`, `rerequested` | writes the check row, queues a read when the CI state changed | ends the checks of the commit, wakes their waits | nothing |
 | `check_run` `completed` | writes the check row, queues a read when the CI state changed | ends and wakes only for a conclusion that is no success | nothing |
@@ -77,6 +77,8 @@ Three parts of the platform take the deliveries.
 | `workflow_run` | nothing | ends the checks of the commit, wakes their waits | nothing |
 | `issues` | queues a read of the repository's open issues | nothing | nothing |
 | `ping` | nothing | nothing | nothing |
+
+Since 2026-12-23 (#2272) the central executor's `push` no longer ends the repository's own kept answer (`GET /repos/{r}`).
 
 The hub's alarm `github_app_events` names the events of `EVENTS` a GitHub App's webhook does not send (`agent_hub.github_budgets.view.WANTED_EVENTS`, ADR-1051 section 5).
 The fold of [ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) takes `pull_request`, `issue_comment`, `check_run`, `check_suite`, `workflow_run`, `status` and `push` into its view of a pull request (`agent_hub.prflow.events.KINDS`).

@@ -1,9 +1,10 @@
 """`github.workflow_dispatch`: start an allowed GitHub Actions workflow on the head branch of a pull request of the task
 (ADR-1259; 03-api.md section 9; 05-runner.md section 12.1).
 
-Since ADR-552 a public repository's tests run only on GitHub's runners, and some artefacts only a workflow produces
-(the visual baselines of `DFXswiss/app`, the Flutter goldens of `RealUnitCH/app`). This type starts such a workflow
-with the token the platform already uses for the task's GitHub operations, built like `github.rerun` (`actions`).
+The checks of a public repository's pull request run on GitHub's runners (ADR-552), and some artefacts only a workflow
+produces (the visual baselines of `DFXswiss/app`, the Flutter goldens of `RealUnitCH/app`). This type starts such a
+workflow with the token the platform already uses for the task's GitHub operations, built like `github.rerun`
+(`actions`).
 
 The formal checks have refused every workflow that is not on the allowlist, every name of the hard deny and every
 release branch, `refs/` name or SHA before the pre-check runs (`params_invalid`): these rules are part of the

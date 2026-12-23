@@ -497,10 +497,7 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
                 await bulkio.run(snapshot.remove, request.context, request.operation.id)
                 raise
     modes = await checkout.keeps_modes(request)
-    # `public`: the repository's tests run on GitHub Actions, never in a work VM (ADR-552)
-    public = info.get("private") is False
     data = {**pull, "base_sha": tip, "merge_base_sha": merge_base, "up_to_date": up_to_date, "modes": modes}
-    data["public"] = public
     return PrecheckResult(data=data)
 
 
