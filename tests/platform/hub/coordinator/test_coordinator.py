@@ -9,6 +9,7 @@ import json
 import re
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
@@ -339,6 +340,37 @@ def test_a_task_in_start_names_why_the_hub_has_no_pull_request(ops: Ops) -> None
     assert not any("message" in str(key) for row in audited for key in row)
 
 
+@pytest.mark.parametrize("records", [False, True], ids=["records-off", "records-on"])
+def test_the_job_follows_the_switch_records_decide(ops: Ops, records: bool) -> None:
+    """pull-request-records.md: the device's notices give the review job as the hub's switch `records_decide` stands -
+    on, the review subagent gives its record and nobody posts a review comment; off, the job of today - read from the
+    hub's switches, with no statement more (`notices.routes._listed`)."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "working")
+    assert _sweep(ops, now) == 0  # the turn runs: the head is observed, nothing ordered
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.kind == "review_1"
+    app_state = ops.hub.app.state
+    original = app_state.hub
+    every = original.config.features
+    on = every.on if records else every.on - {features.RECORDS_DECIDE}
+    switched = features.Switches(every.environment, on)
+    app_state.hub = replace(original, config=replace(original.config, features=switched))
+    try:
+        [job] = _jobs(ops)
+    finally:
+        app_state.hub = original
+    classes = every.enabled(features.FINDING_CLASSES)
+    assert job["text"] == texts.text(order, REPO, NUMBER, classes=classes, records=records)
+    assert (texts.RECORD_LOOP[-1] in job["text"]) is records
+    assert ('"a38_review": true' in job["text"]) is not records
+
+
 def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: MemoryPublisher) -> None:
     now = _now(ops)
     task, session = _on(ops)
@@ -355,12 +387,15 @@ def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: M
     order = state.order
     assert (state.step, order.kind, order.head) == ("review_1", "review_1", HEAD)
     [job] = _jobs(ops)
+    # the job follows the hub's switches `finding_classes` (ADR-2294) and `records_decide` (pull-request-records.md)
+    switches = ops.hub.app.state.hub.config.features
+    classes, records = switches.enabled(features.FINDING_CLASSES), switches.enabled(features.RECORDS_DECIDE)
     assert job == {
         "id": str(order.id),
         "kind": "coordinator",
         "session_id": session,
         "prompt_id": str(prompt_id(order.id, UUID(session))),
-        "text": texts.text(order, REPO, NUMBER),
+        "text": texts.text(order, REPO, NUMBER, classes=classes, records=records),
         "line": "the coordinator of the task's pull request has a job for this session.",
         "covers": [str(order.id)],
     }

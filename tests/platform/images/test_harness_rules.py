@@ -5,6 +5,7 @@ request GitHub operations even without a connection; KOR-46: only the platform's
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -948,44 +949,68 @@ SWITCHED = {
         "An open to-do of your task's list is open as well: `task.complete` is refused while one is open",
     ],
     "records_decide": [
-        "A review is never a comment: it is the record of `review.verdict` (section \"Review records\"), and no review"
-        " comment is asked for, posted or needed.",
-        "unless the Review 1 record and a Review 2 record without an open merge blocker exist at exactly the current"
-        " head",
-        "The full test suite of a pull request runs only after the Review 1 record of the same head is stored without a"
-        " merge blocker",
-        "The label `ci` starts nothing: never set it to start a check.",
-        "A record counts only for exactly its head",
-        "keep your pull request a draft, without a review record, Ready or `github.merge`",
-        "The review subagents give `review.verdict` with their records, and no review comment is posted",
+        "## Where records decide",
+        "Records decide the reviews of a pull request of a listed, coordinated core repository; every other pull"
+        " request keeps its review comments.",
+        "A merge blocker is a finding of the class `merge_blocker`",
+        "a review is no comment but the record of `review.verdict`, and no review comment is asked for, posted or"
+        " needed; every other pull request keeps its A38 review comments.",
+        "the Review 1 record and a Review 2 record without an open merge blocker at exactly the current head take the"
+        " place of the two comments in the next sentence.",
+        "Review 1 and Review 2 name the current head by their records",
+        "the Review 1 record of a head stored without a merge blocker takes the place of its Review 1 comment in this"
+        " section",
+        "the label `ci` starts nothing: never set it to start a check.",
+        "There a later head gets its own Review 1 and Review 2 records in place of a reduced review.",
+        "give no review record either, in no job;",
+        "the review subagents give `review.verdict` with their records, and no review comment is posted.",
+        "the reviews are records in place of the review comments.",
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
+CASES = {
+    "a": "Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no"
+    " review comment is asked for, posted or needed.",
+    "b": "Case (b), a pull request of every other repository: it keeps its review comments, and every rule of these"
+    ' rules on them holds as written - `github.comment` with `"a38_review": true`, the titles and lane lines that may'
+    " name the model, the comment that starts the light checks and the order of the label `ci` and the comment on a"
+    " draft.",
+    "c": "Case (c), a review whose verdict the platform answers with `review_record` `not_core` or `not_kept`: the"
+    " platform stored no record, and that review stays a comment as in case (b), also in a core repository.",
+}
+"""The three cases of `records_decide` (Review 1 of #2364, D1): the switch acts only on listed, coordinated core
+repositories (`agent_hub.features.RECORDS_DECIDE`); every other repository keeps its comments until the switch
+`pull_records_all_repositories` of DFXswiss/agent#2360, whose sentence a later pull request adds."""
+COMMENT_RULES = [
+    'For an A38 review comment add `"a38_review": true`',
+    "clean Review 2 comment of exactly the current head",
+    "Review 1 and a clean Review 2 name the current head",
+    "the repository re-runs it itself once the Review 1 comment of its head exists",
+    "posting that comment starts its light checks",
+    "The one exception is an A38 review comment",
+    "The titles read `First review with <model>` / `Erster Review mit <model>`",
+    "every pass lane records `Provider: <provider>`, `Model: <model>` and `Model number: <model ID>`",
+    "you post that text unchanged with `github.comment`",
+    "runs only after the Review 1 comment of the same head is posted",
+    "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.",
+    "So an agent sets `ci` on a draft only after that comment",
+    "and post its defect-free result as the Review 1 comment of the head",
+    "without a review comment, Ready or `github.merge`",
+    "post the review comments and get the checks green",
+    "`Auto-merge class confirmed: <class>` in their comment",
+    "Post review comments and give `review.verdict`",
+]
+"""Sentences of the rules of today on the review comments: they hold for cases (b) and (c) of `records_decide`, so a
+session reads them in every state of the switches (Review 1 of #2364, D1); the sentence on the auto-merge class stays
+today's in every state until a record field carries the class."""
 REPLACED = {
     "records_decide": [
-        'For an A38 review comment add `"a38_review": true`',
-        "clean Review 2 comment of exactly the current head",
-        "Review 1 and a clean Review 2 name the current head",
-        "the repository re-runs it itself once the Review 1 comment of its head exists",
-        "posting that comment starts its light checks",
-        "The one exception is an A38 review comment",
-        "you post that text unchanged with `github.comment`",
-        "runs only after the Review 1 comment of the same head is posted",
-        "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.",
-        "So an agent sets `ci` on a draft only after that comment",
-        "and post its defect-free result as the Review 1 comment of the head",
-        "without a review comment, Ready or `github.merge`",
-        "post the review comments and get the checks green",
-        "`Auto-merge class confirmed: <class>` in their comment",
-        "Post review comments and give `review.verdict`",
         "Until records decide, the review comment stays the review that counts",
-        "In a review comment `defects` counts the merge blockers only",
     ],
 }
 """Sentences of the rules of today that a switch replaces: none of them is read while it is on."""
 BOTH = {
     "Until records decide, the review comment stays the review that counts": ("pull_records", "records_decide"),
-    "In a review comment `defects` counts the merge blockers only": ("finding_classes", "records_decide"),
 }
 """Sentences that hold only while their first switch is on and their second is off."""
 
@@ -1059,16 +1084,79 @@ def test_each_switch_on_its_own_states_its_rules(text: str, switch: str) -> None
         assert sentence not in flat, sentence
 
 
-def test_every_switch_on_states_the_records_alone() -> None:
-    """The one activation turns all four on: a session reads every new rule and no rule of the review comments."""
+def test_every_switch_on_states_every_new_rule() -> None:
+    """The one activation turns all four on: a session reads every new rule and none that a switch replaces."""
     flat = flat_of(harness.RULE_SWITCHES)
     for switch, sentences in SWITCHED.items():
         for sentence in sentences:
             assert (sentence in flat) == (sentence not in BOTH), (switch, sentence)
     for sentence in REPLACED["records_decide"]:
         assert sentence not in flat, sentence
-    assert "a38_review" not in flat
-    assert "Review 1 comment" not in flat
+
+
+STATES = [frozenset(), *(frozenset({name}) for name in sorted(harness.RULE_SWITCHES)), harness.RULE_SWITCHES]
+STATE_IDS = ["off", *sorted(harness.RULE_SWITCHES), "all"]
+
+
+@pytest.mark.parametrize(
+    "switches", [frozenset({"records_decide"}), harness.RULE_SWITCHES], ids=["records_decide", "all"]
+)
+def test_the_comment_rules_stay_readable_while_records_decide(text: str, switches: frozenset[str]) -> None:
+    """Review 1 of #2364, D1: `records_decide` acts only on listed, coordinated core repositories, so the rules of the
+    review comments stay for every other repository and for a review the platform keeps no record of - the
+    `a38_review` call, the titles and lane lines that may name the model, the comment that starts the light checks and
+    the order of the label `ci` and the comment; each is read exactly as today."""
+    flat = flat_of(switches)
+    today = " ".join(text.split())
+    for sentence in COMMENT_RULES:
+        assert sentence in today, sentence
+        assert sentence in flat, sentence
+
+
+@pytest.mark.parametrize("switches", STATES, ids=STATE_IDS)
+def test_the_three_cases_of_records_decide_are_stated_while_it_is_on(switches: frozenset[str]) -> None:
+    """Review 1 of #2364, D1: with `records_decide` on, the rules state (a) records only for a pull request of a listed,
+    coordinated core repository, (b) the comments of every other repository and (c) the comment of a review the
+    platform answers `not_core` or `not_kept`; off, none of the three."""
+    flat = flat_of(switches)
+    for case, sentence in CASES.items():
+        assert (sentence in flat) is ("records_decide" in switches), case
+    if "records_decide" in switches:  # every sentence of the switch outside its section points to case (a)
+        blocks = [body for condition, body in blocks_of(raw()) if condition == "records_decide"]
+        assert len(blocks) >= 9
+        outside = [body for body in blocks if "## Where records decide" not in body]
+        for body in outside:
+            assert 'section "Where records decide", case (a)' in " ".join(body.split()), body
+
+
+def test_records_decide_alone_defines_the_terms_it_uses() -> None:
+    """Review 1 of #2364, D3: with only `records_decide` on, the rules name no section and no term of another switch -
+    the record and its parameter `record`, and the merge blocker, are defined in its own section."""
+    flat = flat_of(frozenset({"records_decide"}))
+    assert "## Review records" not in flat
+    assert "## Three classes of finding" not in flat
+    assert "A review record is the verdict a review subagent gives itself with `review.verdict`" in flat
+    assert "and its parameter `record` at exactly the head it reviewed" in flat
+    assert "A merge blocker is a finding of the class `merge_blocker`" in flat
+
+
+def _headings(rules: str) -> set[str]:
+    return {line.lstrip("#").strip() for line in rules.split("\n") if line.startswith("#")}
+
+
+@pytest.mark.parametrize(
+    "switches",
+    [frozenset(on) for count in range(5) for on in itertools.combinations(sorted(harness.RULE_SWITCHES), count)],
+    ids=lambda on: "+".join(sorted(on)) or "off",
+)
+def test_every_section_a_state_names_is_a_heading_of_that_state(switches: frozenset[str]) -> None:
+    """Review 1 of #2364, D3: every `section "..."` the rules name is a heading of the rules a session reads in the same
+    state of the switches (all sixteen); only the placeholder of the working modes names none."""
+    rules = harness.switched(raw(), switches)
+    headings = _headings(rules)
+    named = set(re.findall(r'section "([^"]+)"', " ".join(rules.split())))
+    assert named
+    assert {name for name in named if "<" not in name} - headings == set()
 
 
 @pytest.mark.parametrize(
