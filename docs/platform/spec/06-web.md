@@ -5402,7 +5402,7 @@ there.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
   on.
 
-### 12.1b The issue types and the resolutions of an organization (WM-19a; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
+### 12.1c The issue types and the resolutions of an organization (WM-19a; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
 
 Two pages of the category "Organization", after "Task handling", routes of the feature `work_management`: the issue
 types `/o/:org/settings/issue-types` with the full list of the own types `/o/:org/settings/issue-types/all`, and the

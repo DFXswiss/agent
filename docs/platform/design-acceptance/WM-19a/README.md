@@ -2,7 +2,7 @@
 
 The pictures of rule 8 of [work-management-work-packages.md](../../work-management-work-packages.md) for work package
 WM-19a ([ADR-906](../../adr/906-work-management.md) section 10, "Navigation and visual design"; sections 1 and 2; the
-specification is [06-web.md section 12.1b](../../spec/06-web.md)).
+specification is [06-web.md section 12.1c](../../spec/06-web.md)).
 A record of its time: the pictures show the web client as pull request #2180 built it and are not kept up to date
 afterwards.
 

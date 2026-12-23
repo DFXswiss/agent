@@ -3017,7 +3017,7 @@ of work management").
 - *Exceptions to the invariants:* none.
 
 **Built by WM-19a: the issue types and the resolutions of an organization** (pull request #2180; the specification is
-06-web.md §12.1b).
+06-web.md §12.1c).
 
 - *What it is.*
   The first part of WM-19 ("Configuration pages"): the organization's configuration that sections 1 and 2 name for
