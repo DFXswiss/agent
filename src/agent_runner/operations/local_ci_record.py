@@ -1,0 +1,176 @@
+"""The clear facts of a local CI record the runner names for the hub, and the hub's answer it passes on
+(docs/platform/pull-request-records.md, "The local CI record").
+
+The session that ran the tests posts its local CI report with `github.comment` (`agent a38 run`, marker
+`DFX-LOCAL-CI:v1`); the parameters are sealed for the hub. This device decides nothing about a record (rule E-76): it
+reads the report's machine block with the guard's own parser (`agent_cli.local_ci.parse_comment`) and names its facts in
+clear beside the sealed parameters, and the hub checks and stores them (`agent_hub.operations.local_ci_records`, check
+H3g).
+
+- `field(op_type, params, enabled=...)`: `local_ci_record` of the registration of a `github.comment` whose body is a
+  local CI report of schema `dfx-local-ci/v2` (the schema that names the base) of the same repository, only towards a
+  hub that takes it (`hub_takes`, `limits.api` `HUB_API`); empty otherwise. The facts: the repository and number of the
+  comment, the report's head and base, the time it recorded (`ran_at`), whether it says the repository is private, why
+  it omitted its jobs (`OMITTED`) and per job its ID, result, exit code, duration and time limit in milliseconds - never
+  a command, a job's name or a file. A report the parser refuses, of schema `dfx-local-ci/v1`, of another repository,
+  with more than `MAX_JOBS` jobs or a time out of the bounds of the hub's columns names nothing: the comment is
+  registered and posted as before, and the report stays a comment alone.
+- `parse(value)`: the hub's answer `local_ci_record` to an accepted registration - `{accepted: true}` (the record is
+  stored) or `{refused: <reason>}` (the comment stands, the hub stored no record); any reason of the form
+  `review_record.REASON_RE`. Every reason of H3g refuses nothing, so a rejected answer never names the field.
+- `kept(stored, reason)` / `result(checked)`: what of an accepted answer the pipeline keeps with the checks, and the
+  field `local_ci_record` the comment's result names from it (`agent_runner.github.comments`), so the session reads
+  whether its record was stored.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from agent_runner.operations import review_record
+
+TYPE = "github.comment"
+DATA = "local_ci_record"
+"""The key of the facts in the registration and of the hub's answer."""
+HUB_API = 13
+"""`limits.api` of a hub that takes `local_ci_record`."""
+MARKER = "<!-- DFX-LOCAL-CI:v1 -->"
+"""The report's begin marker (`agent_cli.local_ci.BEGIN_MARK`), looked for before the parser is loaded."""
+SCHEMA = "dfx-local-ci/v2"
+MAX_JOBS = 32
+"""The most jobs of a record (`agent_hub.records.lists.MAX_JOBS`)."""
+MILLIS_MAX = 2**31 - 1
+"""The longest duration or time limit in milliseconds the hub keeps (`agent_hub.records.lists.MAX_JOB_MS`)."""
+EXIT_BOUND = 2**31
+"""Exit codes lie in `[-EXIT_BOUND, EXIT_BOUND)`: an `integer` of the hub."""
+OMITTED = {
+    "markdown-only change set": "markdown",
+    "README-only change set": "readme",
+    "guard-docs change set": "guard_docs",
+}
+"""The report's reasons of an omission (`agent_cli.local_ci.OMITTED_REASONS`) as the codes the hub keeps."""
+
+SENTENCES: Mapping[str, str] = {
+    "not_core": "The hub keeps no row of the pull requests of this repository, so it stored no local CI record.",
+    "ci_facts": "The report's facts are outside the bounds of a local CI record, so the hub stored none.",
+    "not_kept": "The hub keeps no row of this pull request yet, so it stored no local CI record.",
+    "stale_head": "The report names another head than the one the hub keeps, so it stored no local CI record.",
+    "not_linked": "This session's task has no link of this pull request, so the hub stored no local CI record.",
+    "local_ci_recorded": "A local CI record of this run exists for this head already.",
+}
+"""The hub's reasons of H3g with their sentences; the comment is posted in every case."""
+UNKNOWN_SENTENCE = "The hub stored no local CI record of this report."
+
+
+def hub_takes(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `local_ci_record` in a registration (`limits.api` `HUB_API` or more)."""
+    found = None if desired is None else desired.get("limits")
+    value = found.get("api") if isinstance(found, Mapping) else None
+    return isinstance(value, int) and not isinstance(value, bool) and value >= HUB_API
+
+
+def _ms(seconds: float) -> int | None:
+    """Seconds as whole milliseconds, None beyond the hub's bound."""
+    value = round(seconds * 1000)
+    return value if 0 <= value <= MILLIS_MAX else None
+
+
+def _jobs(report: Any) -> list[dict[str, Any]] | None:
+    """The report's jobs as the registration names them; None when one is out of the hub's bounds."""
+    jobs: list[dict[str, Any]] = []
+    for run in report.runs:
+        duration, timeout = _ms(run.duration_s), _ms(run.timeout_s)
+        if duration is None or timeout is None or timeout < 1 or not -EXIT_BOUND <= run.exit_code < EXIT_BOUND:
+            return None
+        jobs.append(
+            {
+                "id": run.id,
+                "result": run.result,
+                "exit_code": run.exit_code,
+                "duration_ms": duration,
+                "timeout_ms": timeout,
+            }
+        )
+    return jobs
+
+
+def facts_of(repo: str, number: int, body: str) -> dict[str, Any] | None:
+    """The clear facts of the local CI report `body` posted on pull request `number` of `repo` (module docstring), None
+    when it names none."""
+    if MARKER not in body:
+        return None
+    from agent_cli import local_ci  # noqa: PLC0415 - only a report loads the guard's parser
+
+    try:
+        report = local_ci.parse_comment(body)
+    except local_ci.LocalCiError:
+        return None
+    if report.schema != SCHEMA or report.base is None or report.repo.lower() != repo.lower():
+        return None
+    if len(report.runs) > MAX_JOBS:
+        return None
+    jobs = _jobs(report)
+    if jobs is None:
+        return None
+    found: dict[str, Any] = {
+        "repo": repo,
+        "number": number,
+        "head_sha": report.head,
+        "base_sha": report.base,
+        "ran_at": report.recorded_at,
+        "private": report.private,
+        "jobs": jobs,
+    }
+    if report.omitted is not None:
+        found["omitted"] = OMITTED[report.omitted]
+    return found
+
+
+def field(op_type: str, params: Mapping[str, Any], *, enabled: bool) -> dict[str, Any]:
+    """`local_ci_record` of a checked `github.comment` of a local CI report towards a hub that takes it (`enabled`;
+    module docstring); empty otherwise and for every other type."""
+    body = params.get("body")
+    if not enabled or op_type != TYPE or not isinstance(body, str):
+        return {}
+    found = facts_of(str(params["repo"]), int(params["number"]), body)
+    return {} if found is None else {DATA: found}
+
+
+def message(reason: str) -> str:
+    """`local_ci_record=<reason>: <sentence>`; the generic `UNKNOWN_SENTENCE` for a reason this runner does not
+    know."""
+    return f"{DATA}={reason}: {SENTENCES.get(reason, UNKNOWN_SENTENCE)}"
+
+
+def parse(value: object) -> tuple[bool, str | None]:
+    """The field of an accepted answer: `(True, None)` for a stored record, `(False, reason)` for a comment accepted
+    without one, `(False, None)` when the answer names none; `ValueError` otherwise (`review_record.parse`, the same
+    form)."""
+    return review_record.parse(value)
+
+
+def kept(stored: bool, reason: str | None) -> dict[str, Any]:
+    """What of an accepted answer of a `github.comment` the pipeline keeps with the checks (`DATA`): the stored record
+    or the reason the hub stored none; empty when the answer named neither."""
+    if stored:
+        return {DATA: {"accepted": True}}
+    if reason is not None:
+        return {DATA: {"refused": reason}}
+    return {}
+
+
+def result(checked: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The field `local_ci_record` of the comment's result (`contracts/ops/objects.json` `result_github_comment`) from
+    what the pipeline kept (`kept`): `{accepted: true}`, or `{refused, message}` with the session's sentence; empty
+    when nothing was kept or the kept value is out of form."""
+    found = (checked or {}).get(DATA)
+    try:
+        stored, reason = parse(found)
+    except ValueError:
+        return {}
+    if stored:
+        return {DATA: {"accepted": True}}
+    if reason is not None:
+        return {DATA: {"refused": reason, "message": message(reason)}}
+    return {}

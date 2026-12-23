@@ -173,10 +173,18 @@ class RecordFacts(Strict):
 
 @dataclass(frozen=True)
 class Decision:
-    """The hub's decision on one review record: the reason of a refusal, or the record an accepted one stores."""
+    """The hub's decision on one record: the reason of a refusal, or the record an accepted one stores. `kind` is the
+    record's kind: `review` (H3f) or `local_ci` (H3g, `agent_hub.operations.local_ci_records`, whose reasons refuse
+    nothing)."""
 
     reason: str | None = None
     record: store.NewRecord | None = None
+    kind: str = "review"
+
+
+FIELDS = {TYPE: FIELD, "github.comment": "local_ci_record"}
+"""The field of the registration, of its answer and of the detail of its audit row per operation type that carries a
+record: the review record of `review.verdict` (H3f) and the local CI record of `github.comment` (H3g)."""
 
 
 def taken(switches: Switches) -> bool:
@@ -237,8 +245,9 @@ def _decide(  # noqa: PLR0911 - one check, its answers in their order
 
 
 def refusal(decision: Decision | None) -> tuple[str, str] | None:
-    """The refusal of H3f as `(state, code)`, None when it passes or its reason refuses nothing (`ACCEPTING`)."""
-    if decision is None or decision.reason is None or decision.reason in ACCEPTING:
+    """The refusal of H3f as `(state, code)`, None when it passes or its reason refuses nothing (`ACCEPTING`, and every
+    reason of a local CI record)."""
+    if decision is None or decision.reason is None or decision.reason in ACCEPTING or decision.kind != "review":
         return None
     return "rejected", CODE
 
@@ -256,20 +265,26 @@ def outcome(decision: Decision | None, *, state: str, refused: bool) -> str | No
     return ACCEPTED if decision.record is not None else decision.reason
 
 
-def field(found: str | None) -> dict[str, Any]:
+def field(found: str | None, operation_type: str = TYPE) -> dict[str, Any]:
     """The answer's field of an `outcome`, of the registration and of its repetition alike: `{"review_record":
-    {"accepted": true}}`, `{"review_record": {"refused": <reason>}}`, empty for None."""
+    {"accepted": true}}`, `{"review_record": {"refused": <reason>}}`, empty for None; `local_ci_record` for a
+    `github.comment` (`FIELDS`)."""
     if found is None:
         return {}
+    name = FIELDS.get(operation_type, FIELD)
     if found == ACCEPTED:
-        return {FIELD: {"accepted": True}}
-    return {FIELD: {"refused": found}}
+        return {name: {"accepted": True}}
+    return {name: {"refused": found}}
 
 
 def record(connection: Connection, decision: Decision | None) -> None:
     """Store the record of an accepted decision (module docstring); nothing for a decision without one. It writes the
-    record, its findings, the counts and the agreement counter only, whatever `records_decide` says."""
+    record, its findings, the counts and the agreement counter only, whatever `records_decide` says; a local CI record
+    writes its row alone."""
     if decision is None or decision.record is None:
+        return
+    if decision.record.kind != "review":
+        store.insert_record(connection, decision.record)
         return
     # to-dos from findings (`task_todos`, a part of its own): it passes the task whose list a `task_todo` finding
     # opens (`todo_task`) and the findings with their `reopens` here; until then the findings are stored as rows only

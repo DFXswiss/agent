@@ -1118,6 +1118,43 @@
             "timings_ms"
           ],
           "additionalProperties": false
+        },
+        "local_ci_record": {
+          "description": "only for a local CI report of schema dfx-local-ci/v2 whose registration named its clear facts, toward a hub whose switch pull_records is on (docs/platform/pull-request-records.md, \"The local CI record\", check H3g): accepted - the hub stored the local CI record; refused - it stored none, the report stays a comment alone, with the sentence local_ci_record=<reason>: ...",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "accepted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                },
+                "message": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "refused",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [

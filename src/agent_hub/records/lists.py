@@ -32,6 +32,19 @@ TODO_STATES: Final = ("open", "done", "dropped")
 """`hub.task_todo_item.state`: `done` names the pull request and head that did it, `dropped` the person who dropped
 it."""
 
+CiOutcome = Literal["pass", "fail", "error", "timeout", "not_applicable"]
+CI_OUTCOMES: Final = ("pass", "fail", "error", "timeout", "not_applicable")
+"""`hub.pull_record.ci_outcomes`: the result of one job of a local CI record, the results of the report's machine block
+(`agent_cli.local_ci.RESULTS`; migration `20261223200500_pull_record_local_ci`)."""
+CiOmitted = Literal["markdown", "readme", "guard_docs"]
+CI_OMITTED: Final = ("markdown", "readme", "guard_docs")
+"""`hub.pull_record.ci_omitted`: why a local CI report omitted its jobs, the reasons of the report's machine block
+(`agent_cli.local_ci.OMITTED_REASONS`, in this order: a markdown-only, a README-only and a guard-docs change set)."""
+MAX_JOBS: Final = 32
+"""Jobs of one local CI record at most (`hub.pull_record.ci_jobs`)."""
+MAX_JOB_MS: Final = 2**31 - 1
+"""The longest duration or time limit of one job in milliseconds (an `integer` of the database)."""
+
 REVIEW_RUNS: Final = (1, 2)
 """`hub.pull_record.run` of a review record."""
 MAX_PASSES: Final = 5

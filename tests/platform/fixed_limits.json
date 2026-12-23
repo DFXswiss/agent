@@ -2736,9 +2736,18 @@
   },
   "src/agent_hub/records/lists.py": {
    "MAX_FINDINGS": "answer",
+   "MAX_JOB_MS": "integer",
+   "MAX_JOBS": "answer",
    "MAX_LANES": "answer",
    "MAX_OPEN_TODOS": "open",
    "MAX_PASSES": "integer"
+  },
+  "src/agent_hub/records/store.py": {
+   "EXIT_MAX": "integer"
+  },
+  "src/agent_runner/operations/local_ci_record.py": {
+   "MAX_JOBS": "answer",
+   "MILLIS_MAX": "integer"
   },
   "src/agent_hub/records/routes.py": {
    "NUMBER_MAX": "integer",
@@ -3140,7 +3149,12 @@
    "/oneOf/0/properties/review_record/properties/models/maxItems": "answer",
    "/oneOf/0/properties/review_record/properties/number/maximum": "integer",
    "/oneOf/0/properties/review_record/properties/passes/maximum": "integer",
-   "/oneOf/0/properties/task_todo/properties/after/maximum": "integer"
+   "/oneOf/0/properties/task_todo/properties/after/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/properties/number/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/properties/jobs/maxItems": "answer",
+   "/oneOf/0/properties/local_ci_record/properties/jobs/items/properties/exit_code/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/properties/jobs/items/properties/duration_ms/maximum": "integer",
+   "/oneOf/0/properties/local_ci_record/properties/jobs/items/properties/timeout_ms/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
    "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
@@ -3543,6 +3557,11 @@
    "/$defs/pull_record/properties/number/maximum": "integer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/models/maxItems": "answer",
    "/$defs/pull_record/properties/review/anyOf/0/properties/passes/maximum": "integer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/runner_version/anyOf/0/maximum": "integer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/maxItems": "answer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/items/properties/exit_code/maximum": "integer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/items/properties/duration_ms/maximum": "integer",
+   "/$defs/pull_record/properties/local_ci/anyOf/0/properties/jobs/items/properties/timeout_ms/maximum": "integer",
    "/$defs/attestation_credential/properties/transports/maxItems": "answer",
    "/$defs/audit_agent/properties/number/maximum": "integer",
    "/$defs/auto_fix_open/properties/fixing/maxItems": "answer",

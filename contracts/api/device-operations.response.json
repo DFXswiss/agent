@@ -296,6 +296,44 @@
             }
           ]
         },
+        "local_ci_record": {
+          "description": "github.comment of a local CI report (docs/platform/pull-request-records.md, \"The local CI record\"), only to a registration that named local_ci_record while the hub's switch pull_records is on, also on a repetition: accepted - the hub stored the local CI record in the transaction that accepted the registration; refused - the comment is accepted as without the field, but the hub stored no record: the repository is no listed core repository of the organization (not_core), the facts break the bounds of the record (ci_facts), the hub keeps no row of the pull request (not_kept), the head is not the one it keeps (stale_head), the session's task has no link of the pull request (not_linked) or a record of the same session and run exists for the head (local_ci_recorded); the report stays a comment",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "accepted": {
+                  "type": "boolean",
+                  "const": true
+                }
+              },
+              "required": [
+                "accepted"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "refused": {
+                  "type": "string",
+                  "enum": [
+                    "not_core",
+                    "ci_facts",
+                    "not_kept",
+                    "stale_head",
+                    "not_linked",
+                    "local_ci_recorded"
+                  ]
+                }
+              },
+              "required": [
+                "refused"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
         "pull_page": {
           "type": "object",
           "description": "github.create_pull_request and github.update_pull_request (PR-2279), only to a registration that named pull_page, while the hub's switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization: the address of the pull request page without its number (the hub's public address, /github/, the repository as the hub keeps it, /pull/). The device appends the pull request's number and puts that line first in the text it writes; absent: the device writes the text as before",

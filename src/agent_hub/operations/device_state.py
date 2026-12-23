@@ -1,7 +1,7 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 12, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
+- `limits`: `{"api": 13, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
   "subagent_max_runtime_seconds", "release_bases", "release_heads"}` - the release branches the runner measures a
   `github.merge` and an auto-merge candidate against (`agent_hub.operations.releases`) and the subagent limits of
   this hub (`AGENT_HUB_SUBAGENT_*`, 0 = no limit). The limits are the one source of the runner: its pre-check of
@@ -30,7 +30,7 @@ from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.features import PULL_PAGE_LINK
 from agent_hub.operations import releases, remote
 
-API = 12
+API = 13
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -54,7 +54,9 @@ registration of `github.create_pull_request` and `github.update_pull_request` an
 request's page without its number while its switch `pull_page_link` is on (PR-2279, `agent_hub.operations.pullpage`);
 12: the hub takes `review_record` in a registration of `review.verdict` and, while its switch `pull_records` is on,
 stores the review record or refuses it with its reason (docs/platform/pull-request-records.md,
-`agent_hub.operations.review_records`)."""
+`agent_hub.operations.review_records`); 13: the hub takes `local_ci_record` in a registration of `github.comment` of a
+local CI report and, while its switch `pull_records` is on, stores the local CI record or names why it stored none
+without refusing the comment (check H3g, `agent_hub.operations.local_ci_records`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

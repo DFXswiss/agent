@@ -15,15 +15,27 @@
     ["models", "ARRAY"],
     ["blockers", "smallint"],
     ["todos", "smallint"],
-    ["hints", "smallint"]
+    ["hints", "smallint"],
+    ["base_sha", "text"],
+    ["ran_at", "timestamp with time zone"],
+    ["runner_version", "integer"],
+    ["ci_private", "boolean"],
+    ["ci_omitted", "text"],
+    ["ci_jobs", "ARRAY"],
+    ["ci_outcomes", "ARRAY"],
+    ["ci_exits", "ARRAY"],
+    ["ci_durations_ms", "ARRAY"],
+    ["ci_timeouts_ms", "ARRAY"]
   ],
   "unique": [
-    "repo_id, number, head_sha, run"
+    "repo_id, number, head_sha, run",
+    "repo_id, number, head_sha, session_id, ran_at"
   ],
   "indexes": [
     "(repo_id, number, head_sha, run) WHERE (kind = 'review'::text)",
     "(repo_id, number, head_sha, kind, at, id)",
-    "(repo_id, number, at, id)"
+    "(repo_id, number, at, id)",
+    "(repo_id, number, head_sha, session_id, ran_at) WHERE (kind = 'local_ci'::text)"
   ],
   "closed": [
     ["kind", ["review", "local_ci", "visual_review", "release", "closing", "notice"]]
@@ -49,14 +61,27 @@
     "models": null,
     "blockers": null,
     "todos": null,
-    "hints": null
+    "hints": null,
+    "base_sha": null,
+    "ran_at": null,
+    "runner_version": null,
+    "ci_private": null,
+    "ci_omitted": null,
+    "ci_jobs": null,
+    "ci_outcomes": null,
+    "ci_exits": null,
+    "ci_durations_ms": null,
+    "ci_timeouts_ms": null
   },
   "notes": {
     "columns": [
       "one record of the platform about a core pull request at one head, its clear half: the facts of a review (run,",
       "complete passes, the model number of each lane, the counts per class) only on a review record; the sealed half is",
       "an event of the workgroup whose reference is the row's ID (docs/platform/pull-request-records.md, migration",
-      "20261223134000_pull_records)"
+      "20261223134000_pull_records)",
+      "the facts of a local CI record (base, time of the run, the device's runner version, private, the reason of an",
+      "omission and per job its ID, result, exit code, duration and limit) only on a `local_ci` record (migration",
+      "20261223200500_pull_record_local_ci)"
     ],
     "plaintext_allowed": [
       "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"

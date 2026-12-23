@@ -67,6 +67,8 @@
   "record.col.at": "Wann",
   "record.by.hub": "Vom Hub",
   "record.by.session": "Von einer Session",
+  "local_ci.passed": "Bestanden · {jobs} Jobs: {pass} bestanden, {failed} fehlgeschlagen, {skipped} nicht anwendbar",
+  "local_ci.failed": "Nicht bestanden · {jobs} Jobs: {pass} bestanden, {failed} fehlgeschlagen, {skipped} nicht anwendbar",
   "others.title": "Andere Einträge des Heads",
   "others.none": "An diesem Head ist kein anderer Eintrag geführt.",
   "earlier.title": "Frühere Heads",

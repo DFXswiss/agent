@@ -28,7 +28,10 @@ Writes
   request's row is held before the record is written, a second record of the pull request waits and then reads the
   first. Lock order as every writer of `hub.task` and `hub.core_pull`: the task's
   row, then the pull request's row. The row of `hub.core_review` with the record as its source and the review columns
-  of `hub.core_pull` are written by `decide_review` while the switch `records_decide` is on.
+  of `hub.core_pull` are written by `decide_review` while the switch `records_decide` is on. A local CI record carries
+  the facts of its run (`CiFacts`, migration `20261223200500_pull_record_local_ci`) in the columns of its row and has
+  no findings; a second one of the same session and run at the head (`ran_at`) is `conflict` with the reason
+  `local_ci_recorded` (`INSERT_LOCAL_CI`, `pull_record_local_ci`), and it changes no count of the pull request.
 - `decide_review` (switch `records_decide`, docs/platform/pull-request-records.md, "What follows a record instead of a
   comment"): the review record `insert_record` just stored decides, in the caller's transaction right after that call,
   which holds the pull request's row already - only in a repository whose Ready, CI and merge the hub decides, a
@@ -97,9 +100,15 @@ MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model number of a lane, as `hub.core_review.model`."""
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
+JOB_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+"""The ID of a job of a local CI record, as the report's machine block names it (`agent_cli.local_ci.ID_RE`)."""
+EXIT_MIN, EXIT_MAX = -(2**31), 2**31 - 1
+"""The exit code of a job: an `integer` of the database."""
+
 RECORD_COLUMNS: LiteralString = (
     "id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes, models, blockers, todos,"
-    " hints"
+    " hints, base_sha, ran_at, runner_version, ci_private, ci_omitted, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms,"
+    " ci_timeouts_ms"
 )
 FINDING_COLUMNS: LiteralString = "record_id, position, class, harm, todo_id"
 TODO_COLUMNS: LiteralString = (
@@ -107,12 +116,21 @@ TODO_COLUMNS: LiteralString = (
     " state, state_at, done_repo_id, done_number, done_head_sha, done_session_id, done_by, dropped_by"
 )
 
-INSERT_RECORD: LiteralString = (
+_INSERT_RECORD: LiteralString = (
     "INSERT INTO hub.pull_record (" + RECORD_COLUMNS + ") VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s,"
     " %(kind)s, %(head)s, %(session)s, %(task)s, %(at)s, %(run)s, %(passes)s, %(models)s, %(blockers)s, %(todos)s,"
-    " %(hints)s) ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
+    " %(hints)s, %(base)s, %(ran_at)s, %(runner_version)s, %(private)s, %(omitted)s, %(jobs)s, %(outcomes)s,"
+    " %(exits)s, %(durations)s, %(timeouts)s)"
+)
+INSERT_RECORD: LiteralString = (
+    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
 )
 """The record; nothing for a second review record of the run and head (`pull_record_review`)."""
+INSERT_LOCAL_CI: LiteralString = (
+    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, session_id, ran_at) WHERE kind = 'local_ci' DO NOTHING"
+    " RETURNING id"
+)
+"""A local CI record; nothing for a second record of the same session and run at the head (`pull_record_local_ci`)."""
 COUNT_OPEN: LiteralString = (
     "UPDATE hub.task SET open_todos = open_todos + %(n)s WHERE id = %(task)s AND open_todos + %(n)s <= %(max)s"
     " RETURNING wg_id"
@@ -299,10 +317,76 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class CiJob:
+    """One job of a local CI record: its ID from the repository's job set, its result, its exit code, its duration and
+    its time limit in milliseconds."""
+
+    job: str
+    outcome: str
+    exit: int
+    duration_ms: int
+    timeout_ms: int
+
+    def passed(self, *, omitted: bool) -> bool:
+        """The job passed as the report's check counts it (`agent_cli.local_ci.evaluate`): a pass with exit code 0
+        within its limit, or a job the report omitted for its change set (`not_applicable` with exit code 0)."""
+        if self.outcome == "not_applicable":
+            return omitted and self.exit == 0
+        return self.outcome == "pass" and self.exit == 0 and self.duration_ms <= self.timeout_ms
+
+
+@dataclass(frozen=True)
+class CiFacts:
+    """The clear facts of a local CI record (docs/platform/pull-request-records.md, "The local CI record"; migration
+    `20261223200500_pull_record_local_ci`): the base and the time of the run the report names, the runner version of
+    the registering device as the hub keeps it (None while unknown), whether the report says the repository is private,
+    why it omitted its jobs (`lists.CI_OMITTED`, None for none) and its jobs in the report's order."""
+
+    base: str
+    ran_at: datetime
+    runner_version: int | None
+    private: bool
+    omitted: str | None
+    jobs: tuple[CiJob, ...]
+
+    def passed(self) -> bool:
+        """Every job passed (`CiJob.passed`); a report of a repository that is not private passes as not applicable,
+        and one without jobs passes only when it omitted them."""
+        if not self.private:
+            return True
+        if not self.jobs:
+            return self.omitted is not None
+        return all(job.passed(omitted=self.omitted is not None) for job in self.jobs)
+
+    def api(self) -> dict[str, Any]:
+        """The facts in an answer of the Agent API (`local_ci` of a record, `contracts/api/objects.json`)."""
+        counts = {name: sum(1 for job in self.jobs if job.outcome == name) for name in lists.CI_OUTCOMES}
+        return {
+            "base_sha": self.base,
+            "ran_at": format_time(self.ran_at),
+            "runner_version": self.runner_version,
+            "private": self.private,
+            "omitted": self.omitted,
+            "passed": self.passed(),
+            "counts": counts,
+            "jobs": [
+                {
+                    "id": job.job,
+                    "result": job.outcome,
+                    "exit_code": job.exit,
+                    "duration_ms": job.duration_ms,
+                    "timeout_ms": job.timeout_ms,
+                }
+                for job in self.jobs
+            ],
+        }
+
+
+@dataclass(frozen=True)
 class NewRecord:
     """The clear half of a record (docs/platform/pull-request-records.md, "What a record is"); the facts of a review
-    (`run`, `passes`, `models`, `findings`) only for `review`. Its sealed half is the giver's event of the workgroup
-    with the record's ID as its reference."""
+    (`run`, `passes`, `models`, `findings`) only for `review`, the facts of a local CI run (`ci`) only for `local_ci`.
+    Its sealed half is the giver's event of the workgroup with the record's ID as its reference."""
 
     org: UUID
     wg: UUID
@@ -317,6 +401,7 @@ class NewRecord:
     passes: int | None = None
     models: tuple[str, ...] = ()
     findings: tuple[Finding, ...] = ()
+    ci: CiFacts | None = None
 
 
 @dataclass(frozen=True)
@@ -337,6 +422,7 @@ class Record:
     passes: int | None
     models: tuple[str, ...] | None
     counts: dict[str, int] | None
+    ci: CiFacts | None = None
 
     def api(self) -> dict[str, Any]:
         """The record in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes")."""
@@ -352,6 +438,7 @@ class Record:
             "task_id": None if self.task is None else str(self.task),
             "at": format_time(self.at),
             "review": review,
+            "local_ci": None if self.ci is None else self.ci.api(),
         }
 
 
@@ -470,6 +557,25 @@ def _record(row: Sequence[Any]) -> Record:
         passes=None if row[11] is None else int(row[11]),
         models=None if row[12] is None else tuple(row[12]),
         counts=counts,
+        ci=_ci(row[16:26]) if row[5] == "local_ci" else None,
+    )
+
+
+def _ci(row: Sequence[Any]) -> CiFacts:
+    """The facts of a local CI record from its columns (`base_sha` to `ci_timeouts_ms` of `RECORD_COLUMNS`)."""
+    base, ran_at, version, private, omitted, jobs, outcomes, exits, durations, timeouts = row
+    return CiFacts(
+        base=base,
+        ran_at=ran_at,
+        runner_version=None if version is None else int(version),
+        private=bool(private),
+        omitted=omitted,
+        jobs=tuple(
+            CiJob(str(job), str(outcome), int(exit_code), int(duration), int(timeout))
+            for job, outcome, exit_code, duration, timeout in zip(
+                jobs, outcomes, exits, durations, timeouts, strict=True
+            )
+        ),
     )
 
 
@@ -507,6 +613,10 @@ def _check(new: NewRecord) -> None:
         raise _refuse("params_invalid", "pull")
     if (new.kind in lists.HUB_KINDS) != (new.session is None) or (new.session is not None and new.task is None):
         raise _refuse("params_invalid", "giver")
+    if (new.kind == "local_ci") != (new.ci is not None):
+        raise _refuse("params_invalid", "ci_facts")
+    if new.ci is not None:
+        _check_ci(new.ci)
     if new.kind != "review":
         if new.run is not None or new.passes is not None or new.models or new.findings:
             raise _refuse("params_invalid", "review_facts")
@@ -516,6 +626,31 @@ def _check(new: NewRecord) -> None:
     if not 1 <= len(new.models) <= lists.MAX_LANES or not all(MODEL_RE.fullmatch(model) for model in new.models):
         raise _refuse("params_invalid", "review_facts")
     _check_findings(new.findings)
+
+
+def _check_ci(ci: CiFacts) -> None:
+    """The facts of a local CI record against the closed lists and limits of its columns (`params_invalid`, reason
+    `ci_facts`): the base a SHA, a time with its zone, at most `MAX_JOBS` jobs of distinct IDs, each of a result of the
+    closed list, an exit code, a duration from 0 and a limit from 1 millisecond of an `integer`."""
+    valid = (
+        SHA_RE.fullmatch(ci.base) is not None
+        and ci.ran_at.tzinfo is not None
+        and (ci.runner_version is None or ci.runner_version >= 0)
+        and (ci.omitted is None or ci.omitted in lists.CI_OMITTED)
+        and len(ci.jobs) <= lists.MAX_JOBS
+        and len({job.job for job in ci.jobs}) == len(ci.jobs)
+    )
+    for job in ci.jobs:
+        valid = (
+            valid
+            and JOB_RE.fullmatch(job.job) is not None
+            and job.outcome in lists.CI_OUTCOMES
+            and EXIT_MIN <= job.exit <= EXIT_MAX
+            and 0 <= job.duration_ms <= lists.MAX_JOB_MS
+            and 1 <= job.timeout_ms <= lists.MAX_JOB_MS
+        )
+    if not valid:
+        raise _refuse("params_invalid", "ci_facts")
 
 
 def _check_findings(found: Sequence[Finding]) -> None:
@@ -601,29 +736,12 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
             raise HubError("not_found")
         if reopened:  # only with a `todo_task` (checked above)
             _owned(connection, new.org, todo_task, reopened)
+        local_ci = new.kind == "local_ci"
         inserted = connection.execute(
-            INSERT_RECORD,
-            {
-                "id": record_id,
-                "org": new.org,
-                "wg": new.wg,
-                "repo": new.repo,
-                "number": new.number,
-                "kind": new.kind,
-                "head": new.head,
-                "session": new.session,
-                "task": new.task,
-                "at": new.at,
-                "run": new.run,
-                "passes": new.passes,
-                "models": list(new.models) if review else None,
-                "blockers": counts["merge_blocker"] if review else None,
-                "todos": counts["task_todo"] if review else None,
-                "hints": counts["hint"] if review else None,
-            },
+            INSERT_LOCAL_CI if local_ci else INSERT_RECORD, _record_params(new, record_id, counts)
         ).fetchone()
         if inserted is None:
-            raise _refuse("conflict", "review_recorded")
+            raise _refuse("conflict", "local_ci_recorded" if local_ci else "review_recorded")
         if todo_task is not None and todo_findings:
             if reopened:
                 _reopen_done(connection, new.org, todo_task, reopened, new.at)
@@ -683,8 +801,45 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
         passes=new.passes,
         models=tuple(new.models) if review else None,
         counts=counts if review else None,
+        ci=new.ci,
     )
     return Stored(record, findings, [todo_of[i] for i in opening], reopened)
+
+
+def _record_params(new: NewRecord, record_id: UUID, counts: dict[str, int]) -> dict[str, Any]:
+    """The parameters of `INSERT_RECORD` and `INSERT_LOCAL_CI`: the facts of a review only on a review record, the
+    facts of a local CI run only on a local CI record (`_check`)."""
+    review = new.kind == "review"
+    ci = new.ci
+    jobs = () if ci is None else ci.jobs
+    return {
+        "id": record_id,
+        "org": new.org,
+        "wg": new.wg,
+        "repo": new.repo,
+        "number": new.number,
+        "kind": new.kind,
+        "head": new.head,
+        "session": new.session,
+        "task": new.task,
+        "at": new.at,
+        "run": new.run,
+        "passes": new.passes,
+        "models": list(new.models) if review else None,
+        "blockers": counts["merge_blocker"] if review else None,
+        "todos": counts["task_todo"] if review else None,
+        "hints": counts["hint"] if review else None,
+        "base": None if ci is None else ci.base,
+        "ran_at": None if ci is None else ci.ran_at,
+        "runner_version": None if ci is None else ci.runner_version,
+        "private": None if ci is None else ci.private,
+        "omitted": None if ci is None else ci.omitted,
+        "jobs": None if ci is None else [job.job for job in jobs],
+        "outcomes": None if ci is None else [job.outcome for job in jobs],
+        "exits": None if ci is None else [job.exit for job in jobs],
+        "durations": None if ci is None else [job.duration_ms for job in jobs],
+        "timeouts": None if ci is None else [job.timeout_ms for job in jobs],
+    }
 
 
 def add_todo(

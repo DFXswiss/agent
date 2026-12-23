@@ -91,6 +91,13 @@ registration runs in one transaction:
      answers `review_record: {accepted: true}`. The audit row of the decision keeps what H3f decided (`review_record`),
      which a repetition answers. Off, the field is ignored and the registration is decided as before. Decided once
      with H3e, refused after the dedupe slot (H5/H6), so a repeated verdict of the same tag is a `duplicate`;
+   - H3g a local CI record (docs/platform/pull-request-records.md, "The local CI record",
+     `agent_hub.operations.local_ci_records`), only while the switch `pull_records` is on: a `github.comment` whose
+     registration names `local_ci_record` is never refused for it (records in addition: the report's comment counts);
+     an accepted one stores the record when its facts hold, the head is the one the hub keeps, the session's task has a
+     link of the pull request and no record of the same session and run exists for the head (step 5), and answers
+     `local_ci_record: {accepted: true}`, else the reason it stored none (`local_ci_record: {refused}`). The audit row
+     of the decision keeps what H3g decided (`local_ci_record`), which a repetition answers. Decided once with H3f;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -234,6 +241,7 @@ from agent_hub.operations import (
     dispatch,
     labels,
     limits,
+    local_ci_records,
     placement,
     pullpage,
     readying,
@@ -275,12 +283,14 @@ GITHUB_PREFIX = "github."
 IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities"})
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
 REPLAY_AUDIT = (
-    "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused'"
-    " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
+    "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
+    " detail->>'local_ci_record' FROM hub.audit"
+    " WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
 """The first audit row of an operation, which keeps the `local_check` of its registration, its `review_record` and,
-of a to-do operation, the digest of its clear field and whether its work was refused (`_replay`, #2328).
+of a to-do operation, the digest of its clear field and whether its work was refused (`_replay`, #2328), and its
+`local_ci_record` (H3g).
 
 The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index
 `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`, migration `20261218203702_audit_target_action`), and
@@ -357,6 +367,9 @@ class RegistrationRequest(Strict):
     review_record: review_records.RecordFacts | None = None
     """For a `review.verdict` that passed the local checks, only from a runner toward a hub of `limits.api` 12: the
     clear facts of the review the session recorded (`agent_hub.operations.review_records`, H3f)."""
+    local_ci_record: local_ci_records.CiFacts | None = None
+    """For a `github.comment` of a local CI report that passed the local checks, only from a runner toward a hub of
+    `limits.api` 13: the clear facts of the run the report states (`agent_hub.operations.local_ci_records`, H3g)."""
     pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
@@ -396,6 +409,8 @@ class RegistrationRequest(Strict):
             raise HubError("request_invalid", detail={"pointers": ["/ready_target"]})
         if self.review_record is not None and (self.local_check != "passed" or self.type != review_records.TYPE):
             raise HubError("request_invalid", detail={"pointers": ["/review_record"]})
+        if self.local_ci_record is not None and (self.local_check != "passed" or self.type != local_ci_records.TYPE):
+            raise HubError("request_invalid", detail={"pointers": ["/local_ci_record"]})
         if self.pull_page is not None and (self.local_check != "passed" or self.type not in pullpage.TYPES):
             raise HubError("request_invalid", detail={"pointers": ["/pull_page"]})
         handed = (self.handover, self.boot_key, self.boot_sig)
@@ -722,8 +737,9 @@ def _replay(
         wg_id=session.wg_id,
         task_id=session.task_id,
     )
-    # H3f: exactly what the registration decided, kept with its audit row (`review_records.outcome`)
-    body.update(readying.refused_field(readied) | review_records.field(audited[1]))
+    # H3f and H3g: exactly what the registration decided, kept with its audit row (`review_records.outcome`)
+    kept_record = audited[4] if request.type == local_ci_records.TYPE else audited[1]
+    body.update(readying.refused_field(readied) | review_records.field(kept_record, request.type))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -1225,8 +1241,9 @@ def _device_facts(
 ) -> tuple[frozenset[str], RegistrationRequest, readying.Decision | None, review_records.Decision | None]:
     """The features the parent's device announced (one statement with its runner version), the request as the hub
     decides it (`_review_fallback`, ADR-1882 amendment of 2026-12-23), the decision of H3e (`_ready_decision`) and the
-    one of H3f (`review_records.decide`, a review record, only with `pull_records`), each decided once and reused for
-    the refusal and the answer (ADR-1191)."""
+    one of H3f (`review_records.decide`, a review record, only with `pull_records`) or of H3g
+    (`local_ci_records.decide`, a local CI record with the runner version read here, only with `pull_records`), each
+    decided once and reused for the refusal and the answer (ADR-1191)."""
     announced, running = features_and_version(connection, parent.device_id)
     decided = _review_fallback(connection, request, task, parent, now=now, announced=announced)
     readied = _ready_decision(connection, decided, task, announced, running)
@@ -1240,6 +1257,17 @@ def _device_facts(
         task=task.id,
         session=parent.id,
         now=now,
+    ) or local_ci_records.decide(
+        connection,
+        decided.type,
+        decided.local_ci_record,
+        switches=switches,
+        org=task.org_id,
+        wg=task.wg_id,
+        task=task.id,
+        session=parent.id,
+        running=running,
+        now=now,
     )
     return announced, decided, readied, recorded
 
@@ -1249,10 +1277,11 @@ def _refused_fields(
     dispatched: dispatch.Decision | None,
     readied: readying.Decision | None,
     recorded: str | None,
+    operation_type: str = review_records.TYPE,
 ) -> dict[str, Any]:
-    """The reasons the answer names: of a refusal of H4c and H3e with their code (`rights_denied`), and what H3f
-    decided (`recorded`, `review_records.outcome`: its field, also with an accepted verdict)."""
-    found = review_records.field(recorded)
+    """The reasons the answer names: of a refusal of H4c and H3e with their code (`rights_denied`), and what H3f or
+    H3g decided (`recorded`, `review_records.outcome`: its field, also with an accepted verdict or comment)."""
+    found = review_records.field(recorded, operation_type)
     if decision == ("rejected", dispatch.CODE):
         found.update(dispatch.refused_field(dispatched) | readying.refused_field(readied))
     return found
@@ -1670,7 +1699,8 @@ def _audit_decision(
     (`_todo_work`), before its audit row, which keeps whether it was refused; the audit row `operation.<state>` of the
     decision `decided` (state, error code, duplicate), with the digest of an accepted to-do registration's clear field,
     which a repetition must carry unchanged, and what check H3f decided (`review_record`,
-    `review_records.outcome`), so a repetition answers the same. The person and the to-do work's answer (None without
+    `review_records.outcome`), or for a `github.comment` what H3g decided (`local_ci_record`), so a repetition answers
+    the same. The person and the to-do work's answer (None without
     one)."""
     state, error_code, duplicate_of = decided
     ref = OperationRef(
@@ -1699,7 +1729,8 @@ def _audit_decision(
         duplicate_of=duplicate_of,
         local_check=request.local_check,
         on_behalf_of=person,
-        review_record=review_record,
+        review_record=None if request.type == local_ci_records.TYPE else review_record,
+        local_ci_record=review_record if request.type == local_ci_records.TYPE else None,
         task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
         task_todo_refused=todo_ops.refused(worked),
     )
@@ -1884,7 +1915,7 @@ def register(
         outcome.body,
     )
     _announce_executor(outcome, executor)
-    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome))
+    outcome.body.update(_refused_fields((state, error_code), dispatched, readied, record_outcome, request.type))
     _answer_work(
         connection,
         outcome,

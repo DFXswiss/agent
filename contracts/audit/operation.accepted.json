@@ -73,6 +73,19 @@
       ],
       "description": "review.verdict with a review record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3f): accepted when the hub stored the record, else the reason it stored none (the verdict is accepted as without it); a repetition of the registration answers it; missing for every other registration"
     },
+    "local_ci_record": {
+      "type": "string",
+      "enum": [
+        "accepted",
+        "not_core",
+        "ci_facts",
+        "not_kept",
+        "stale_head",
+        "not_linked",
+        "local_ci_recorded"
+      ],
+      "description": "github.comment with a local CI record while the hub's switch pull_records is on (docs/platform/pull-request-records.md, check H3g): accepted when the hub stored the record, else the reason it stored none (the comment is accepted as without it); a repetition of the registration answers it; missing for every other registration"
+    },
     "task_todo": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",

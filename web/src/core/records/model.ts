@@ -49,6 +49,36 @@ export interface ReviewFacts {
   readonly counts: Readonly<Record<FindingClass, number>>;
 }
 
+/** `hub.pull_record.ci_outcomes`: the result of one job of a local CI record. */
+export const CI_OUTCOMES = ['pass', 'fail', 'error', 'timeout', 'not_applicable'] as const;
+export type CiOutcome = (typeof CI_OUTCOMES)[number];
+/** `hub.pull_record.ci_omitted`. */
+export const CI_OMITTED = ['markdown', 'readme', 'guard_docs'] as const;
+/** Jobs of one local CI record (`agent_hub.records.lists.MAX_JOBS`). */
+export const MAX_JOBS = 32;
+
+export interface CiJob {
+  readonly id: string;
+  readonly result: CiOutcome;
+  readonly exit_code: number;
+  readonly duration_ms: number;
+  readonly timeout_ms: number;
+}
+
+/** The facts of a local CI record (`local_ci` of a record, docs/platform/pull-request-records.md, "The local CI
+ *  record"). */
+export interface LocalCiFacts {
+  readonly base_sha: string;
+  readonly ran_at: string;
+  readonly runner_version: number | null;
+  readonly private: boolean;
+  readonly omitted: (typeof CI_OMITTED)[number] | null;
+  /** Whether every job passed as the report's check counts it. */
+  readonly passed: boolean;
+  readonly counts: Readonly<Record<CiOutcome, number>>;
+  readonly jobs: readonly CiJob[];
+}
+
 /** A record in an answer ("Shapes"). */
 export interface PullRecord {
   readonly id: string;
@@ -61,6 +91,8 @@ export interface PullRecord {
   readonly at: string;
   /** Null for every kind but `review`. */
   readonly review: ReviewFacts | null;
+  /** The facts of a local CI record; null or absent for every other kind. */
+  readonly local_ci?: LocalCiFacts | null;
 }
 
 /** A finding in an answer ("Shapes"). */
@@ -151,10 +183,38 @@ function isReview(value: unknown): value is ReviewFacts {
   return isRecord(counts) && FINDING_CLASSES.every((name) => isCount(counts[name]));
 }
 
+const JOB = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+function isCiJob(value: unknown): value is CiJob {
+  return (
+    isRecord(value) &&
+    typeof value.id === 'string' &&
+    JOB.test(value.id) &&
+    among(CI_OUTCOMES, value.result) &&
+    Number.isSafeInteger(value.exit_code) &&
+    isCount(value.duration_ms) &&
+    isNumber(value.timeout_ms)
+  );
+}
+
+function isLocalCi(value: unknown): value is LocalCiFacts {
+  if (!isRecord(value) || !isSha(value.base_sha) || !isTime(value.ran_at)) return false;
+  if (!(value.runner_version === null || isCount(value.runner_version))) return false;
+  if (typeof value.private !== 'boolean' || typeof value.passed !== 'boolean') return false;
+  if (!(value.omitted === null || among(CI_OMITTED, value.omitted))) return false;
+  const counts = value.counts;
+  if (!isRecord(counts) || !CI_OUTCOMES.every((name) => isCount(counts[name]))) return false;
+  const jobs = value.jobs;
+  return Array.isArray(jobs) && jobs.length <= MAX_JOBS && jobs.every(isCiJob);
+}
+
 export function isPullRecord(value: unknown): value is PullRecord {
   if (!isRecord(value) || !isUuid(value.id) || !isNumber(value.number) || !among(RECORD_KINDS, value.kind))
     return false;
   if (!isSha(value.head_sha) || !isId(value.session_id) || !isId(value.task_id) || !isTime(value.at)) return false;
+  // the facts of a local CI record exactly on one (absent from a hub before them, which stores no such record)
+  const local = value.local_ci;
+  if (value.kind === 'local_ci' ? !isLocalCi(local) : !(local === null || local === undefined)) return false;
   return value.kind === 'review' ? isReview(value.review) : value.review === null;
 }
 

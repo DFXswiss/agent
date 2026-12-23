@@ -12788,6 +12788,149 @@
               "type": "null"
             }
           ]
+        },
+        "local_ci": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "base_sha": {
+                  "type": "string",
+                  "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                "ran_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "runner_version": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 2147483647
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "private": {
+                  "type": "boolean"
+                },
+                "omitted": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "markdown",
+                        "readme",
+                        "guard_docs"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "passed": {
+                  "type": "boolean"
+                },
+                "counts": {
+                  "type": "object",
+                  "properties": {
+                    "pass": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "fail": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "error": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "timeout": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "not_applicable": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "pass",
+                    "fail",
+                    "error",
+                    "timeout",
+                    "not_applicable"
+                  ],
+                  "additionalProperties": false
+                },
+                "jobs": {
+                  "type": "array",
+                  "maxItems": 32,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                      },
+                      "result": {
+                        "type": "string",
+                        "enum": [
+                          "pass",
+                          "fail",
+                          "error",
+                          "timeout",
+                          "not_applicable"
+                        ]
+                      },
+                      "exit_code": {
+                        "type": "integer",
+                        "minimum": -2147483648,
+                        "maximum": 2147483647
+                      },
+                      "duration_ms": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 2147483647
+                      },
+                      "timeout_ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 2147483647
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "result",
+                      "exit_code",
+                      "duration_ms",
+                      "timeout_ms"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "base_sha",
+                "ran_at",
+                "runner_version",
+                "private",
+                "omitted",
+                "passed",
+                "counts",
+                "jobs"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the facts of a local CI record (docs/platform/pull-request-records.md, \"The local CI record\"), null for every other kind: the base and the time of the run its report names, the runner version of the device that registered it (null while unknown), whether the report says the repository is private, why it omitted its jobs, whether every job passed as the report's check counts it (passed: a pass with exit code 0 within its limit, or an omitted job with exit code 0; true for a repository that is not private), the count of jobs per result and the jobs in the report's order; it says nothing of the job set the guard requires or of the order to Review 1"
         }
       },
       "required": [
@@ -12801,7 +12944,7 @@
         "review"
       ],
       "additionalProperties": false,
-      "description": "a record of a pull request in an answer (docs/platform/pull-request-records.md, Shapes): its clear half; session_id is null for a record of the hub, review null for every kind but review"
+      "description": "a record of a pull request in an answer (docs/platform/pull-request-records.md, Shapes): its clear half; session_id is null for a record of the hub, review null for every kind but review, local_ci (sent by a hub of the local CI record, absent before) null for every kind but local_ci"
     },
     "pull_finding": {
       "type": "object",

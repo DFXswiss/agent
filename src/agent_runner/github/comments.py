@@ -5,7 +5,9 @@ as the guard reads it (`text_rules.kind`, ADR-382, KONZEPT E-80), the comment is
 count it
 (`a38.check`); the result then carries `a38 {run, head, signal?, timings_ms}`. A body that carries the local CI report
 marker is posted only when the guard's report gate would accept it (`a38_report.check`). Both hold in every
-repository, whether or not it adopted A38. The comment gate (`text_gate`) judged the text before.
+repository, whether or not it adopted A38. The comment gate (`text_gate`) judged the text before. A report whose
+registration named its local CI record (pull request records, check H3g) names in the result whether the hub stored it
+(`local_ci_record`, `operations.local_ci_record.result`).
 
 A defect-free Review 1 comment the guard would count, whose machine block names the pull request's current head, on a
 draft pull request that does not carry the label `ci` gets the label first (`label_wanted`, `add_label`, ADR-1145):
@@ -31,6 +33,7 @@ from typing import Any
 from agent_runner.github import a38, a38_models, a38_report, labeller, ops, review_once, text_rules, vendor_names
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.label_names import has_ci
+from agent_runner.operations import local_ci_record
 from agent_runner.operations.extensions import OperationContext
 
 CI = "ci"
@@ -115,6 +118,9 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
     }
     if checked is not None:
         result["a38"] = a38.finish(ctx, checked, post_began)
+    if found == text_rules.REPORT:
+        # pull request records: whether the hub stored the local CI record of the report (check H3g)
+        result.update(local_ci_record.result(getattr(ctx.operation, "checked", None)))
     return result
 
 

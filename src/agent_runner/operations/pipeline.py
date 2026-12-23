@@ -161,6 +161,7 @@ from agent_runner.operations import (
     contentfree,
     drain,
     failures,
+    local_ci_record,
     records,
     register,
     results,
@@ -253,6 +254,9 @@ def _answered(op: Operation, decision: register.Decision) -> dict[str, Any]:
     if op.type == review_record.TYPE:
         # H3f: whether the hub stored the review record; the verdict's result names it (`review_record.result`)
         kept.update(review_record.kept(decision.review_record, decision.record_refused))
+    if op.type == local_ci_record.TYPE:
+        # H3g: whether the hub stored the local CI record; the comment's result names it (`local_ci_record.result`)
+        kept.update(local_ci_record.kept(decision.ci_record, decision.ci_refused))
     return kept
 
 
@@ -1004,6 +1008,7 @@ class Pipeline:
                         merge_targets=merge_release.hub_takes_target(self.env.desired),
                         ready_targets=ready_target.hub_takes(self.env.desired),
                         review_records=review_record.hub_takes(self.env.desired),
+                        ci_records=local_ci_record.hub_takes(self.env.desired),
                         todo_facts=register.hub_takes_todos(self.env.desired),
                         page_facts=pull_page.hub_takes(self.env.desired),
                     )

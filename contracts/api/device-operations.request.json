@@ -622,6 +622,101 @@
           ],
           "additionalProperties": false
         },
+        "local_ci_record": {
+          "type": "object",
+          "description": "for a github.comment of a local CI report (marker DFX-LOCAL-CI:v1, machine block schema dfx-local-ci/v2) that passed the local checks, only to a hub with limits.api >= 13 (docs/platform/pull-request-records.md, \"The local CI record\", check H3g): the clear facts of the run the report states beside the sealed parameters - repo (owner/name) and number of the comment, head_sha and base_sha of the report, ran_at (its recorded_at, whole seconds UTC), private, omitted (why it omitted its jobs: markdown, readme or guard_docs; absent for none) and its jobs in their order, each with its id, result, exit code, duration and time limit in milliseconds; never a command, a job's name or a file. A report with more than 32 jobs or out of these forms is registered without the field. While the hub's switch pull_records is off it ignores the field",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "base_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+            },
+            "ran_at": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+            },
+            "private": {
+              "type": "boolean"
+            },
+            "omitted": {
+              "type": "string",
+              "enum": [
+                "markdown",
+                "readme",
+                "guard_docs"
+              ]
+            },
+            "jobs": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "result": {
+                    "type": "string",
+                    "enum": [
+                      "pass",
+                      "fail",
+                      "error",
+                      "timeout",
+                      "not_applicable"
+                    ]
+                  },
+                  "exit_code": {
+                    "type": "integer",
+                    "minimum": -2147483648,
+                    "maximum": 2147483647
+                  },
+                  "duration_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  },
+                  "timeout_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 2147483647
+                  }
+                },
+                "required": [
+                  "id",
+                  "result",
+                  "exit_code",
+                  "duration_ms",
+                  "timeout_ms"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "base_sha",
+            "ran_at",
+            "private",
+            "jobs"
+          ],
+          "additionalProperties": false
+        },
         "pull_page": {
           "type": "object",
           "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",

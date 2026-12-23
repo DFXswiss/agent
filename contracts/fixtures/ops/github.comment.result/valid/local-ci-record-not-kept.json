@@ -1,0 +1,8 @@
+{
+  "comment_id": 991,
+  "url": "https://github.example/c/991",
+  "local_ci_record": {
+    "refused": "not_kept",
+    "message": "local_ci_record=not_kept: The hub keeps no row of this pull request yet, so it stored no local CI record."
+  }
+}

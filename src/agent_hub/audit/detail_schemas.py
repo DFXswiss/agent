@@ -1938,6 +1938,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "review_record": [{"type": "string", "enum": ["accepted", "not_core", "not_kept"]}],
             "task_todo": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
             "task_todo_refused": [{"type": "boolean"}],
+            "local_ci_record": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "accepted",
+                        "not_core",
+                        "ci_facts",
+                        "not_kept",
+                        "stale_head",
+                        "not_linked",
+                        "local_ci_recorded",
+                    ],
+                }
+            ],
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },

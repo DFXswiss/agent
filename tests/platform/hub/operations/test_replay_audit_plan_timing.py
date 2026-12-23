@@ -81,11 +81,12 @@ def test_the_replay_audit_lookup_reads_its_index_within_the_bound_in_its_generic
     for mode in ("auto", "force_generic_plan"):
         with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
             connection.execute(f"SET plan_cache_mode = {mode}")
-            cases = (("operation", operation, [("rejected", None, None, None)]), ("missing", missing, []))
+            cases = (("operation", operation, [("rejected", None, None, None, None)]), ("missing", missing, []))
             for name, target, expected in cases:
                 took, rows = _timed(connection, register.REPLAY_AUDIT, (org, target, task))
                 assert rows == expected, (name, rows)
-                assert connection.execute(BEFORE, (task, target)).fetchall() == expected, name
+                # the lookup before #2328 names no `local_ci_record` (H3g): its four columns are the same
+                assert connection.execute(BEFORE, (task, target)).fetchall() == [row[:4] for row in expected], name
                 over += [(mode, name, round(value, 1)) for value in took if value >= BOUND_MS]
                 _publish(f"ADR-1191 replay audit {mode} {name}: every execution ms {[round(v, 1) for v in took]}")
             if mode == "force_generic_plan":
