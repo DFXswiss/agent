@@ -47,6 +47,7 @@ owner's own record of it, opened like that of any session of the program (`agent
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -178,14 +179,17 @@ def _access(
     subscription of the family (`access.org_record`), else the owner's own subscription, both by the access decision's
     rule of a used-up subscription (`review2_fallback.quota_used_up`, only with `now`) - and else the owner's API key of
     the family, which is never used up. `credential` when neither the organization nor the owner holds a record of the
-    family, `quota` when every subscription of it is used up and the owner holds no API key. A record the session
-    cannot open now (the organization's without a relay that serves it, `access.org_relayed`) is the access decision's
-    to judge when the reviewer starts: a reviewer that gets no access before it works fails (`model_quota_exhausted`,
-    ADR-1882 amendment of 2026-12-21 point 7), and the parent's next request falls back with `start_failed`. For an
-    admin's private organization that holds no record of the family, the records of the organizations it is served for
-    count as the organization's (ADR-1907: `shared.admin_orgs` without a device, the reading of the views, one
-    `access.ORG_RECORDS`), each by the same rule of a used-up subscription, while `admin_on` - the switch
-    `admin_private_accesses` of the request's configuration - is on; nothing more is read while it is off."""
+    family, `quota` when every subscription of it is used up and the owner holds no API key. A record the session's
+    device cannot open now (the device holds no current key of the record's organization, the one rule
+    `access.released_owners` of ADR-1882 as amended on 2026-12-23) is the access decision's to judge when the reviewer
+    starts: a reviewer that gets no access before it works fails (`model_quota_exhausted`, ADR-1882 amendment of
+    2026-12-21 point 7), and the parent's next request falls back with `start_failed`. For an admin's private
+    organization the records of the organizations it is served for follow the organization's own in the walk's order -
+    after it, by organization ID, before the owner's own record, an API key or the base model (ADR-1907:
+    `shared.admin_orgs` without a device, the reading of the views, one `access.ORG_RECORDS`) - each by the same rule of
+    a used-up subscription; they are read only when the organization's own record is missing or used up, and only while
+    `admin_on` - the switch `admin_private_accesses` of the request's configuration - is on; nothing more is read while
+    it is off."""
     from agent_hub.models import access, limits  # noqa: PLC0415 - the access module imports this package
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
@@ -199,29 +203,31 @@ def _access(
     )
     own = subscription is not None and access.has_record(connection, owner, subscription.credential_kind)
     key = api_key is not None and access.has_record(connection, owner, api_key.credential_kind)
-    usable: list[tuple[UUID, list[str]]] = []
-    if record is not None and org is not None:
-        usable.append((org, [str(record), limits.own_key(org, family)]))
-    elif subscription is not None and org is not None:
-        # the records of the organizations an admin's private organization is served for (ADR-1907)
-        admin = shared.admin_orgs(connection, org, owner, on=admin_on)
-        if admin:
-            rows = connection.execute(access.ORG_RECORDS, (admin, subscription.credential_kind)).fetchall()
-            for holder, held_record in rows:
-                served = UUID(str(holder))
-                usable.append((served, [str(held_record), limits.own_key(served, family)]))
-    if own:
-        usable.append((owner, [limits.own_key(owner, family)]))
-    if usable and (
-        now is None
-        or any(
-            not review2_fallback.quota_used_up(
-                connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
-            )
-            for holder, keys in usable
-        )
-    ):
-        return subscription, None
+
+    def candidates() -> Iterator[tuple[UUID, list[str]]]:
+        """The subscriptions of the family in the walk's order, lazily: the organization's record, then - for an admin's
+        private organization, while `admin_on` - the record of each organization it is served for by ID, read only
+        when the organization's own is missing or used up, then the owner's own."""
+        if record is not None and org is not None:
+            yield org, [str(record), limits.own_key(org, family)]
+        if subscription is not None and org is not None:
+            admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
+            if admin:
+                rows = connection.execute(access.ORG_RECORDS, (admin, subscription.credential_kind)).fetchall()
+                held = {str(holder): held_record for holder, held_record in rows}
+                for served in admin:  # in the walk's order (`admin_program_steps`)
+                    if served in held:
+                        yield UUID(served), [str(held[served]), limits.own_key(UUID(served), family)]
+        if own:
+            yield owner, [limits.own_key(owner, family)]
+
+    usable = False
+    for holder, keys in candidates():
+        usable = True
+        if now is None or not review2_fallback.quota_used_up(
+            connection, owner_ref=holder, keys=keys, family=family, model=model, now=now
+        ):
+            return subscription, None
     if key:
         return api_key, None
     return None, review2_fallback.QUOTA if usable else review2_fallback.CREDENTIAL

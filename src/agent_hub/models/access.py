@@ -1465,8 +1465,10 @@ def _admin_released(
     connection: Connection, facts: Facts, orgs: Sequence[UUID], kept: dict[Any, Any] | None = None
 ) -> dict[UUID, bool]:
     """`org_released` of the organizations `orgs` an admin's private organization is served for (ADR-1907), read
-    together by the same one rule (`released_owners`: the session's device holds that organization's credential key),
-    one statement for all of them. `kept` as for `org_released`, by the same keys."""
+    together by the same one rule (`released_owners`: the session's device holds that organization's credential key):
+    one batched `released_owners` call for all of them that are not kept yet, which is two statements
+    (`eligibility.eligible_owners`: `_ELIGIBLE_OWNERS` and `_ORG_OWNERS`), none when all are kept. `kept` as for
+    `org_released`, by the same keys."""
     found: dict[UUID, bool] = {}
     missing = []
     for org in orgs:
@@ -1527,7 +1529,8 @@ def admin_program_steps(connection: Connection, facts: Facts, admin: Sequence[UU
     organization's credential key), with the limits the hub keeps of the record and its newest reading, as for a
     session of that organization. Nothing is read without `admin` (every other session, and every session while the
     switch `admin_private_accesses` is off) or for an API key; one statement finds the records of all of them
-    (`_admin_records`), one their release (`_admin_released`), both once per pass of `decide_again`. The steps are
+    (`_admin_records`, `ORG_RECORDS`), one batched `released_owners` call - two statements - their release
+    (`_admin_released`), both once per pass of `decide_again`. The steps are
     lazy: each record's two reads (its limits, its newest reading) are made only when the caller asks for its step, so
     a caller that stops at the first free record (`_program_order`) reads no record after it."""
     pinned = facts.pinned

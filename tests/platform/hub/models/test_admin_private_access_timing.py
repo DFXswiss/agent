@@ -63,6 +63,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
 from tests.platform.hub.models.test_admin_private_access import _holds_key, _pin, _program_record
+from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.quiet import quiet
@@ -562,8 +563,9 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     """The decision of a session of the private organization pinned to the second program's subscription (ADR-1907
     with ADR-1882 as amended): each of the `ADMIN_ORGS` organizations holds its own record of it, and the session's
     device holds each one's credential key (`_key_holder`, no stub). So the decision reads the rule with the device
-    (`admin_served`), the records of the organizations served for (`access.ORG_RECORDS`), their release once
-    (`_admin_released`: the one rule `released_owners`, one statement) and the step of the first free record - the extra
+    (`admin_served`), the records of the organizations served for (`access.ORG_RECORDS`, one statement), their release
+    once (`_admin_released`: one batched call of the one rule `released_owners`, two statements) and the step of the
+    first free record - the extra
     reading of this change - next to a session of one of
     them pinned the same way (before), each call of `access.decide` timed on its own around the hub's function (no
     request carries it here) and held to `BOUND` each; and the model picker of the private organization, which probes
@@ -624,11 +626,12 @@ the first (the lazy walk reads one record's step) or only the last (it reads eve
 reads)."""
 
 
-def _program_task_scene(keys: Keys, count: int) -> list[str]:
+def _program_task_scene(keys: Keys, count: int, *, default: bool = True) -> list[str]:
     """The scene's organization as the writer's private organization (as `_private_scene`), whose workgroup's default
-    combination is the second program's subscription; `count` organizations the writer is an active admin of, each
-    holding its own record of that subscription; the scene's device holding all their keys (`_key_holder`); the scene's
-    device announcing the program's runtime and admitting such orders; the noise organizations. The organizations."""
+    combination is the second program's subscription (not without `default`); `count` organizations the writer is an
+    active admin of, each holding its own record of that subscription; the scene's device holding all their keys
+    (`_key_holder`); the scene's device announcing the program's runtime and admitting such orders; the noise
+    organizations. The organizations."""
     writer = keys.bill.scene.writer.id
     keys.execute("UPDATE hub.org SET private = true WHERE id = %s", keys.org)
     keys.execute(
@@ -645,14 +648,15 @@ def _program_task_scene(keys: Keys, count: int) -> list[str]:
         [ADMIN_PRIVATE, MODEL_ACCESS_ORDER, "agent.codex-app-server"],
         keys.device.id,
     )
-    keys.execute(
-        "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, set_by, set_at)"
-        " VALUES (%s, %s, 'codex-app-server', 'openai', 'subscription', %s, %s)",
-        keys.bill.meter.desk.wg,
-        keys.org,
-        writer,
-        T0,
-    )
+    if default:
+        keys.execute(
+            "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, set_by,"
+            " set_at) VALUES (%s, %s, 'codex-app-server', 'openai', 'subscription', %s, %s)",
+            keys.bill.meter.desk.wg,
+            keys.org,
+            writer,
+            T0,
+        )
     _key_holder(keys, orgs)
     with keys.hub.pool.connection() as connection, connection.transaction():
         connection.execute(_NOISE, {"t0": T0, "count": 2 * NOISE})
@@ -678,14 +682,7 @@ def program_task_scene(
             for org in orgs
         ]
         if free == "last":
-            session, now = _session(keys, keys.device, org_id=orgs[0]), keys.hub.clock()
-            for used in records[:-1]:
-                keys.execute(
-                    "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id,"
-                    " created_at) VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
-                    new_id(), used, now - timedelta(minutes=1), now + timedelta(days=365), orgs[0], session,
-                    keys.device.id, now,
-                )  # fmt: skip
+            _exhausted(keys, orgs, records[:-1])
         quiet(migrated_db, *SEEDED)
     return f"{count} admin organizations with a record, the {free} free", records[0 if free == "first" else -1]
 
@@ -742,3 +739,125 @@ def test_a_second_program_task_of_the_private_organization_is_measured(
     )
     assert set(combinations) == {("openai", "subscription")}
     assert figure < BOUND, f"POST /v1/tasks, second program, {scene}: slowest {figure * 1000:.1f} ms (hub)"
+
+
+REVIEW_ORGS = ((3, "first"), (3, "last"), (20, "last"))
+"""The scenes of `test_a_preferred_reviewer_of_the_private_organization_is_measured`: how many organizations the writer
+is an active admin of, each holding its own subscription of the second program, and which of their records is free -
+the first, or only the last (every earlier one used up, so the reviewer's walk checks each record's quota)."""
+
+
+def _exhausted(keys: Keys, orgs: list[str], records: list[str]) -> None:
+    """Every record of `records` used up: a limit the hub keeps under its ID, until long after the test."""
+    session, now = _session(keys, keys.device, org_id=orgs[0]), keys.hub.clock()
+    for used in records:
+        keys.execute(
+            "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id,"
+            " created_at) VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
+            new_id(), used, now - timedelta(minutes=1), now + timedelta(days=365), orgs[0], session,
+            keys.device.id, now,
+        )  # fmt: skip
+
+
+def _also_acts_in(keys: Keys, device: Any, orgs: list[str]) -> None:
+    """`device` - where a review child of the second program runs, never its parent's device - acts in each of `orgs`
+    as the scene's device does (`_admin_org`: a device member, assigned to its workgroup), holds each one's credential
+    key and admits the orders of an admin's private organization (`model.admin_private`)."""
+    member = (
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'device', 'device', 0)"
+    )
+    for org in orgs:
+        keys.execute(member, org, device.id)
+        keys.execute(
+            "INSERT INTO hub.wg_device (wg_id, device_id, assigned_seq) SELECT default_wg, %s, 0 FROM hub.org"
+            " WHERE id = %s",
+            device.id,
+            org,
+        )
+        _holds_key(keys, org, device)
+    keys.execute("UPDATE hub.device SET features = features || %s::text[] WHERE id = %s", [ADMIN_PRIVATE], device.id)
+
+
+@pytest.fixture(params=REVIEW_ORGS, ids=lambda param: f"{param[0]}-orgs-{param[1]}-free")
+def review_scene(
+    keys: Keys, migrated_db: HubDatabase, bound: None, request: pytest.FixtureRequest
+) -> tuple[str, str, str]:
+    """The private organization of `_program_task_scene` with `REVIEW_ORGS` organizations, without the second program
+    as its workgroup's default (its task is a first-program task, whose Review 2 the preferred model of the second
+    program takes), and a working main session of such a task (`test_review_child._main`: the other device has room
+    for review children and runs the program); that device acts in every admin organization (`_also_acts_in`). With
+    `last` every record but the last organization's is used up. Loaded as the fixture's setup. `(the scene's name, the
+    parent session, the record every reviewer takes)`."""
+    count, free = request.param
+    with statement_budget.fixture_setup("review_scene"):
+        orgs = sorted(_program_task_scene(keys, count, default=False))
+        records = [
+            keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'", org)[
+                0
+            ][0]
+            for org in orgs
+        ]
+        if free == "last":
+            _exhausted(keys, orgs, records[:-1])
+        _task, parent, _ops = _main(keys)
+        _also_acts_in(keys, keys.issuer, orgs)
+        quiet(migrated_db, *SEEDED)
+    return f"{count} admin organizations with a record, the {free} free", parent, records[0 if free == "first" else -1]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_a_preferred_reviewer_of_the_private_organization_is_measured(
+    keys: Keys, review_scene: tuple[str, str, str], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`POST /v1/device/operations` with a Review 2 `subagent.request` for the preferred model of the second program
+    (ADR-1882 decision 4) of a task of the private organization, which holds no record of its own (V33): the
+    registration's reviewer decision (`review_child._access`) walks the admin organizations' records in the access
+    walk's order, checking each one's quota (`review2_fallback.quota_used_up`: its limits, its newest family reading) up
+    to the first free one - one with the first free, all of them with only the last free (`REVIEW_ORGS`) - and the
+    child's own access decision runs the walk again on its device. Every one of `TRIES` requests by the hub's own
+    measure (`_hub_each`), held to `BOUND` each; each accepted, with no fallback: the child runs the preferred model on
+    the second program's subscription, ordered the free organization's record."""
+    scene, parent, record = review_scene
+    _accepted(monkeypatch, accepted=True)
+    desk, ops = keys.bill.meter.desk, keys.bill.meter.ops
+    room = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB)}
+    desk.set_capacity(keys.issuer, room)
+    # the test's own work - the operation bodies, the device's heartbeat - before the timed calls
+    bodies = [
+        {**ops.request(parent, "subagent.request"), "child_model": ASTRA, "child_profile": "review"}
+        for _ in range(TRIES)
+    ]
+    operations = [str(body["operation_id"]) for body in bodies]
+    pending = iter(bodies)
+    children: list[str] = []
+    desk.online(keys.issuer, room)
+
+    def requested() -> None:
+        response = ops.register(next(pending))
+        _ok(response)
+        children.append(str(response.json()["child_session_id"]))
+
+    found = _hub_each(requested, caplog)
+    figure = max(hub for hub, _client in found)
+    print(
+        f"\nE-87 POST /v1/device/operations (subagent.request, preferred reviewer, private organization, {scene}):"
+        f" hub {figure * 1000:.1f} ms (slowest); every request hub ms {_ms(found, 0)}, client ms {_ms(found, 1)}"
+    )
+    assert [ops.state(operation) for operation in operations] == ["accepted"] * TRIES
+    assert keys.rows("SELECT count(*) FROM hub.review2_fallback WHERE operation_id = ANY(%s::uuid[])", operations) == [
+        (0,)
+    ]
+    combined = keys.rows(
+        "SELECT agent_program, provider_family, access_kind, model_id, count(*) FROM hub.session_combination"
+        " WHERE session_id = ANY(%s::uuid[]) GROUP BY 1, 2, 3, 4",
+        children,
+    )
+    assert combined == [("codex-app-server", "openai", "subscription", ASTRA, TRIES)], combined
+    ordered = keys.rows(
+        "SELECT source, key, count(*) FROM hub.session_access WHERE session_id = ANY(%s::uuid[]) GROUP BY 1, 2",
+        children,
+    )
+    assert ordered == [(access.SHARED, record, TRIES)], ordered
+    assert figure < BOUND, f"subagent.request, preferred reviewer, {scene}: slowest {figure * 1000:.1f} ms (hub)"

@@ -17,7 +17,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -57,6 +57,7 @@ from tests.platform.hub.models.test_access import (
 )
 from tests.platform.hub.models.test_access_urgency import NEXT, _again, _holds, _later, _low, _now, _placed, _used
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
+from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.urgency.support import kept_as_computed
 
@@ -1301,19 +1302,99 @@ def test_the_review_2_reviewer_of_the_private_organization_takes_the_admins_orga
     assert reviewer(admin_on=True) == (None, review2_fallback.CREDENTIAL)
 
 
+def _reviewer_decision(keys: Keys, private: str, session: str, switches: Switches) -> Any:
+    """`review_child.decide` of a Review 2 `subagent.request` for the preferred model (`ASTRA`) of the private
+    organization's task of `session`, with the switches `switches`, at `T0`: the reviewer's combination, or the
+    fallback to the base model with its reason."""
+    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    with keys.hub.pool.connection() as connection:
+        return review_child.decide(
+            connection,
+            task_id=UUID(task),
+            owner=UUID(keys.bill.scene.writer.id),
+            held=None,
+            profile=review_child.PROFILE,
+            model=ASTRA,
+            features=switches,
+            org=UUID(private),
+            now=T0,
+        )
+
+
+ON = Switches("local", frozenset(FEATURES))
+"""The test hub's switches with `admin_private_accesses` on."""
+
+
+def test_the_reviewer_takes_an_admins_organizations_record_after_the_private_organizations_used_up_one(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's walk follows the access walk (`access.org_program_steps`): with the private organization's own
+    record of the second program used up, the record of an organization it is served for serves the reviewer - the
+    first free one by organization ID, an earlier used-up one skipped - and the preferred model is kept; no personal
+    record or API key is involved. Only when every record is used up does it fall back to the base model (`quota`)."""
+    _accepted(monkeypatch, accepted=True)
+    private, _claude, session = _scene(keys)
+    own = _program_record(keys, private)
+    record = _program_record(keys, keys.org)
+    _early, early_record = _second_admin_org(keys, first=True)  # sorts before the scene's organization
+    held = combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION)
+    assert _reviewer_decision(keys, private, session, ON) == held  # the private organization's own record is free
+    _limit(keys, own, "exhausted", session, until=LATER)
+    _limit(keys, early_record, "exhausted", session, until=LATER)
+    assert _reviewer_decision(keys, private, session, ON) == held  # the scene's organization's record serves
+    _limit(keys, record, "exhausted", session, until=LATER)
+    found = _reviewer_decision(keys, private, session, ON)
+    assert isinstance(found, review2_fallback.Fallback), found
+    assert (found.reason, found.preferred) == (review2_fallback.QUOTA, ASTRA)
+
+
+def test_with_the_switch_off_the_reviewer_falls_back_as_before(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The switch off: with the private organization's own record used up, the reviewer reads no record of an
+    organization it is served for (`ORG_RECORDS` would fail) and falls back to the base model (`quota`), as develop's
+    reviewer does - although the scene's organization's record is free."""
+    _accepted(monkeypatch, accepted=True)
+    private, _claude, session = _scene(keys)
+    own = _program_record(keys, private)
+    _program_record(keys, keys.org)
+    _limit(keys, own, "exhausted", session, until=LATER)
+    monkeypatch.setattr(access, "ORG_RECORDS", "SELECT 1 / 0")
+    found = _reviewer_decision(keys, private, session, WITHOUT)
+    assert isinstance(found, review2_fallback.Fallback), found
+    assert found.reason == review2_fallback.QUOTA
+
+
 # --- the second program's reads in a pass of `decide_again`, and the lazy steps (ADR-1191 section 4) ---
+
+
+class _Counting:
+    """A connection that counts the SQL statements run through it (`execute`) into `sink`, everything else passed on."""
+
+    def __init__(self, connection: Any, sink: list[int]) -> None:
+        self._connection = connection
+        self._sink = sink
+
+    def execute(self, *args: Any, **names: Any) -> Any:
+        self._sink[-1] += 1
+        return self._connection.execute(*args, **names)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._connection, name)
 
 
 class _Reads:
     """What the decisions of a test read of the second program's admin records: `records` one entry per call of
     `access._admin_records`, True when it ran the statement (`_read_admin_records`), False when the pass's kept reads
-    answered; `holders` the organizations each `released_owners` asked for (the one rule of the release, one
-    statement); `released` the calls of `access._admin_released`; `steps` the organizations whose record step was
-    read (`access._record_step`)."""
+    answered, and `record_statements` the SQL statements each such read ran (`ORG_RECORDS`: one); `holders` the
+    organizations each batched `released_owners` call asked for (the one rule of the release) and `release_statements`
+    the SQL statements each call ran (`eligibility.eligible_owners`: two, `_ELIGIBLE_OWNERS` and `_ORG_OWNERS`);
+    `released` the calls of `access._admin_released`; `steps` the organizations whose record step was read
+    (`access._record_step`)."""
 
     def __init__(self, keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
         self.records: list[bool] = []
+        self.record_statements: list[int] = []
         self.holders: list[list[str]] = []
+        self.release_statements: list[int] = []
         self.released = 0
         self.steps: list[str] = []
         records, read, holders, released, steps = (
@@ -1330,11 +1411,13 @@ class _Reads:
 
         def counted_read(connection: Any, admin: Any, kind: str) -> Any:
             self.records[-1] = True  # the statement itself, not the pass's kept reads
-            return read(connection, admin, kind)
+            self.record_statements.append(0)
+            return read(cast(Any, _Counting(connection, self.record_statements)), admin, kind)
 
         def counted_holders(connection: Any, device: Any, owners: Any) -> Any:
             self.holders.append(sorted(str(owner) for owner in owners))
-            return holders(connection, device, owners)
+            self.release_statements.append(0)
+            return holders(cast(Any, _Counting(connection, self.release_statements)), device, owners)
 
         def counted_released(*args: Any) -> Any:
             self.released += 1
@@ -1382,9 +1465,11 @@ def test_a_pass_reads_the_admin_records_and_their_release_once_for_every_private
     expected = record if keys.org < other else other_record
     for session in (first, second):
         assert _current(keys, session)[1:4] == ("subscription", SHARED, expected)
-    assert reads.records == [True, False]  # one statement for the pass
+    assert reads.records == [True, False]  # one read of the records for the pass
+    assert reads.record_statements == [1]  # `ORG_RECORDS`: one SQL statement
     assert reads.released == 2
-    assert reads.holders == [sorted([keys.org, other])]  # one `released_owners` for both organizations
+    assert reads.holders == [sorted([keys.org, other])]  # one batched `released_owners` call for both organizations
+    assert reads.release_statements == [2]  # that call: two SQL statements (`_ELIGIBLE_OWNERS`, `_ORG_OWNERS`)
 
 
 def test_a_pass_reads_only_the_releases_it_has_not_read(
@@ -1402,6 +1487,7 @@ def test_a_pass_reads_only_the_releases_it_has_not_read(
     expected = record if keys.org < other else other_record
     assert _current(keys, mine)[1:4] == ("subscription", SHARED, expected)
     assert reads.holders == [[keys.org], [other]]  # X's session, then only the organization missing
+    assert reads.release_statements == [2, 2]  # each call two SQL statements
 
 
 def test_a_pass_without_admin_records_reads_their_statement_once_and_no_release(
@@ -1415,7 +1501,8 @@ def test_a_pass_without_admin_records_reads_their_statement_once_and_no_release(
     reads = _Reads(keys, monkeypatch)
     _pass(keys, [first, second])
     assert reads.records == [True, False]
-    assert (reads.released, reads.holders) == (0, [])
+    assert reads.record_statements == [1]
+    assert (reads.released, reads.holders, reads.release_statements) == (0, [], [])
     for session in (first, second):
         assert _current(keys, session)[2] is None
 
