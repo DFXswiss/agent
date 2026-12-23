@@ -211,6 +211,14 @@ def decide_one(
     return decision.verdict
 
 
+def decide_switched(connection: Any, repo_id: UUID, number: int, now: datetime, switches: Switches) -> str:
+    """`decide_one` with everything the hub's `switches` decide about it - the hub-wide gates (`gates`) and the rule
+    `merge_blockers` of the switch `finding_classes` (ADR-2294) - for a caller that decides one pull request outside
+    the job's pass, such as the transaction that stores a review record, so its decision is the one the next pass
+    stores."""
+    return decide_one(connection, repo_id, number, now, gates(switches), classes=switches.enabled(FINDING_CLASSES))
+
+
 def sweep(context: Any) -> dict[str, int]:
     """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off."""
     if not context.config.features.enabled(E93_AGENT_DB_AUTHORITY):
