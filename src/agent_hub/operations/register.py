@@ -181,7 +181,7 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub import compat
-from agent_hub.agents import combinations, pinning, review_child
+from agent_hub.agents import combinations, pinning, review2_fallback, review_child
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -905,8 +905,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     # ADR-1882: a review subagent of the accepted second program for a first-program task has its own combination
     reviewed = _review_decision(connection, request, task, held, known.features)
-    if reviewed is not None:
+    if isinstance(reviewed, review_child.Refused | combinations.Combination):
         return ("rejected", combinations.UNAVAILABLE) if isinstance(reviewed, review_child.Refused) else None
+    # a fallback (ADR-1882 amendment of 2026-12-23) carries the base's `review2_model` in the request already
+    # (`_review_fallback`): the ordinary checks below judge that model under the task's own pin
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
         # ADR-1027 section 13 (detail `subagents`): the third program runs no subagent yet - refused before any device
         # is asked, never a child that would fail at its guest; the first and the second program run them (the
@@ -929,10 +931,13 @@ def _review_decision(
     task: TaskRow,
     held: combinations.Combination | None,
     features: Switches,
-) -> combinations.Combination | review_child.Refused | None:
+    *,
+    now: datetime | None = None,
+) -> Reviewed:
     """H4b, ADR-1882 (`agent_hub.agents.review_child.decide`): the own combination of a review subagent of the second
     program for a first-program task while its preferred model is in effect (`policy.in_effect`, ADR-1932 section 2),
-    its refusal, or None for every other request."""
+    its fallback to the base's `review2_model` (amendment of 2026-12-23), its refusal, or None for every other
+    request."""
     if request.type != SUBAGENT_REQUEST:
         return None
     # decided once per registration (`_REVIEWED`): the check H4b, the child's placement and its creation reuse it
@@ -948,18 +953,92 @@ def _review_decision(
         model=None if request.child_model is None else str(request.child_model),
         features=features,
         org=task.org_id,
+        now=now,
     )
     if kept is not None:
         kept[request.operation_id] = found
     return found
 
 
-_REVIEWED: ContextVar[dict[str, combinations.Combination | review_child.Refused | None] | None] = ContextVar(
-    "reviewed", default=None
-)
+Reviewed = combinations.Combination | review_child.Refused | review2_fallback.Fallback | None
+"""The review-child decision of a registration (`_review_decision`)."""
+_REVIEWED: ContextVar[dict[str, Reviewed] | None] = ContextVar("reviewed", default=None)
 """The review-child decision of the registration under way, by operation (`_review_decision`, ADR-1882): `register`
 starts each registration with an empty one, so the decision and its reads (the task's production logs, the owner's
 records) run once per registration, never across two."""
+
+
+def _review_fallback(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    now: datetime,
+    announced: frozenset[str],
+) -> RegistrationRequest:
+    """The request as the hub decides it (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`): a
+    review subagent whose preferred model cannot be used for the task asks for the base's `review2_model` instead, so
+    every later check, the placement and the child take that model under the task's own pin; every other request
+    unchanged. A parent's device that has not announced `model.access_order` would start a child it keeps on the
+    request's own model rather than on the hub's (`_answer`, `child_model`), so such a fallback is refused
+    `combination_unavailable` instead, as before the amendment."""
+    known = settings.access()
+    if request.type != SUBAGENT_REQUEST or known is None:
+        return request
+    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    found = _review_decision(connection, request, task, held, known.features, now=now)
+    if not isinstance(found, review2_fallback.Fallback):
+        return request
+    return _fall_back(request, found, announced)
+
+
+def _fall_back(
+    request: RegistrationRequest, fallback: review2_fallback.Fallback, announced: frozenset[str]
+) -> RegistrationRequest:
+    """The request on the fallback's model (`_review_fallback`), kept as this registration's decision; a refusal where
+    the parent's device would not start the child on it."""
+    kept = _REVIEWED.get()
+    if MODEL_ACCESS_ORDER not in announced:
+        if kept is not None:
+            kept[request.operation_id] = review_child.Refused(fallback.reason)
+        return request
+    if kept is not None:
+        kept[request.operation_id] = fallback
+    return request.model_copy(update={"child_model": fallback.model})
+
+
+def _device_facts(
+    connection: Connection, device: UUID, request: RegistrationRequest, task: TaskRow, *, now: datetime
+) -> tuple[frozenset[str], RegistrationRequest, readying.Decision | None]:
+    """The features the device announced (one statement with its runner version), the request as the hub decides it
+    (`_review_fallback`, ADR-1882 amendment of 2026-12-23) and the decision of H3e (`_ready_decision`)."""
+    announced, running = features_and_version(connection, device)
+    decided = _review_fallback(connection, request, task, now=now, announced=announced)
+    return announced, decided, _ready_decision(connection, decided, task, announced, running)
+
+
+def _keep_fallback(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    child: UUID | None,
+    *,
+    now: datetime,
+    operation: UUID,
+) -> None:
+    """Keep the fallback this registration decided (`fallback_of`) once its child exists: the reviewer runs the base's
+    model, and the task keeps why (ADR-1882 amendment of 2026-12-23, `review2_fallback.record`)."""
+    fallen = fallback_of(request)
+    if fallen is not None and child is not None:
+        review2_fallback.record(connection, task.id, fallen, now, operation)
+
+
+def fallback_of(request: RegistrationRequest) -> review2_fallback.Fallback | None:
+    """The fallback this registration decided for `request` (`_review_fallback`, `_child_placement`), None without
+    one."""
+    kept = _REVIEWED.get()
+    found = None if kept is None else kept.get(request.operation_id)
+    return found if isinstance(found, review2_fallback.Fallback) else None
 
 
 def _review_child(
@@ -1046,16 +1125,47 @@ def _child_placement(
     decision: tuple[str, str | None],
     *,
     now: datetime,
-) -> tuple[str, str | None, UUID | None]:
+    announced: frozenset[str] = frozenset(),
+) -> tuple[str, str | None, UUID | None, RegistrationRequest]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
     written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
     would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
-    other decision unchanged, without a device."""
+    other decision unchanged, without a device. A reviewer of the preferred Review 2 model that no device takes now
+    falls back to the base's `review2_model` (ADR-1882 amendment of 2026-12-23, reason `no_device`) and is placed as an
+    ordinary child of the task; the request is answered as the hub decided it."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
-        return state, error_code, None
+        return state, error_code, None, request
     reviewer = _review_child(connection, request, task)
-    device = children.child_device(
+    device = _place(connection, task, parent, request, now=now, reviewer=reviewer)
+    if device is None and reviewer is not None and request.child_model is not None:
+        found = review_child.preferred_of(str(request.child_model))
+        if found is not None:
+            program, base_model = found
+            fallback = review2_fallback.Fallback(
+                model=base_model, preferred=str(request.child_model), program=program, reason=review2_fallback.NO_DEVICE
+            )
+            request = _fall_back(request, fallback, announced)
+            if fallback_of(request) is not None:
+                device = _place(connection, task, parent, request, now=now, reviewer=None)
+    if device is None:
+        # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
+        old = placement.below_minimum(connection, parent.device_id)
+        return "denied", CHILD_VERSION_REFUSAL if old else CHILD_MODEL_REFUSAL, None, request
+    return state, error_code, device, request
+
+
+def _place(
+    connection: Connection,
+    task: TaskRow,
+    parent: Parent,
+    request: RegistrationRequest,
+    *,
+    now: datetime,
+    reviewer: combinations.Combination | None,
+) -> UUID | None:
+    """The child's device (`children.child_device`) for the request's model, with the reviewer's own program."""
+    return children.child_device(
         connection,
         task,
         parent,
@@ -1063,11 +1173,6 @@ def _child_placement(
         requested_model=_requested(connection, task, parent, request)["requested_model"],
         runtime=None if reviewer is None else reviewer.runtime_feature,
     )
-    if device is None:
-        # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
-        old = placement.below_minimum(connection, parent.device_id)
-        return "denied", CHILD_VERSION_REFUSAL if old else CHILD_MODEL_REFUSAL, None
-    return state, error_code, device
 
 
 @dataclass(frozen=True)
@@ -1354,8 +1459,9 @@ def register(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
     # one statement for every feature flag and the runner version (H3e and the answer)
-    announced_now, running = features_and_version(connection, device)
-    readied = _ready_decision(connection, request, task, announced_now, running)
+    # ADR-1882 amendment of 2026-12-23: a reviewer whose preferred model cannot be used for the task runs the base's
+    # `review2_model`; every check below judges the request on that model
+    announced_now, request, readied = _device_facts(connection, device, request, task, now=now)
     state, error_code, held = _decide(
         connection,
         request,
@@ -1372,8 +1478,8 @@ def register(
     state, error_code, booking = _mac_decision(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
     )
-    state, error_code, device_of_child = _child_placement(
-        connection, request, task, parent, (state, error_code), now=now
+    state, error_code, device_of_child, request = _child_placement(
+        connection, request, task, parent, (state, error_code), now=now, announced=announced_now
     )
     state, error_code, executor = _write_decision(
         connection,
@@ -1444,6 +1550,7 @@ def register(
         if device_of_child is not None and state == "accepted"
         else None
     )
+    _keep_fallback(connection, request, task, child, now=now, operation=operation)
     knows = compat.KNOWS_CODE in announced_now
     outcome.body = _answer(
         connection,

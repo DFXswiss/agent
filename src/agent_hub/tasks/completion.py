@@ -125,6 +125,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import review2_fallback
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
@@ -753,8 +754,18 @@ def _report(
         _answer(connection, device, item, scope, verdicts=verdicts, kept=kept, sessions=sessions)
         for item, scope in zip(items, scopes, strict=True)
     ]
-    for index in _facts_asked(kept, items, scopes):
+    asked = _facts_asked(kept, items, scopes)
+    # ADR-1882 amendment of 2026-12-23: the base's model a Review 2 may name for a task that fell back, one statement
+    fell_back = (
+        review2_fallback.of_tasks(connection, [cast(tuple[UUID, UUID, UUID], scopes[index])[2] for index in asked])
+        if asked
+        else {}
+    )
+    for index in asked:
         answers[index]["read_reviews"] = True
+        fell = fell_back.get(str(cast(tuple[UUID, UUID, UUID], scopes[index])[2]))
+        if fell is not None:
+            answers[index]["review2_fallback"] = fell["model"]
     return {"items": answers, **({"core_repos": core} if core else {})}
 
 

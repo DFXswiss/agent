@@ -246,7 +246,25 @@ _REVIEWS = (
 """Every A38 review comment of the head, the newest of each run first (`reviews_of`, `review2_unread`)."""
 
 
-def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, machine.Review]:
+def review2_fallback_of(connection: Connection, repo: str, base: str, repo_id: UUID, number: int) -> str | None:
+    """The base's `review2_model` where a Review 2 of it counts for the pull request beside the decided model: the
+    preferred model is decided and one of the pull request's tasks fell back (ADR-1882 amendment of 2026-12-23,
+    `agent_hub.agents.review2_fallback.for_pull`); None otherwise."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(repo, base)
+    except ValueError:
+        return None
+    if fallback is None or not review2_fallback.for_pull(connection, repo_id, number):
+        return None
+    return fallback
+
+
+def reviews_of(
+    rows: list[tuple[Any, ...]], model: str | None, fallback: str | None = None
+) -> dict[int, machine.Review]:
     """The review of each run the head counts (`_REVIEWS` rows, the newest of each run first): the newest comment of the
     run; for Review 2, where the approval policy names its model for the base (`model`, `texts.review2_model`,
     ADR-1882), only while that newest one is invalid or names the model - a newest valid Review 2 of another model (or
@@ -260,7 +278,9 @@ def reviews_of(rows: list[tuple[Any, ...]], model: str | None) -> dict[int, mach
         if run in seen:
             continue
         seen.add(run)
-        if run == 2 and model is not None and result != machine.INVALID and named != model:
+        # `fallback`: the base's model, which counts as well for a pull request whose task fell back (ADR-1882
+        # amendment of 2026-12-23, `review2_fallback_of`)
+        if run == 2 and model is not None and result != machine.INVALID and named not in (model, fallback):
             continue  # the newest Review 2 names another model: none counts
         found[run] = machine.Review(result=result, comment_id=comment_id, at=at)
     return found
@@ -395,7 +415,14 @@ def _facts_of(
     rows = connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
     # the policy is read only for a head with a Review 2 comment: most decisions have none yet
     model = texts.review2_model(repo, str(pull[23])) if any(row[0] == 2 for row in rows) else None
-    reviews = reviews_of(rows, model)
+    # ADR-1882 amendment of 2026-12-23: the base's model counts as well for a pull request whose task fell back, read
+    # only while a Review 2 row names another model than the decided one
+    fallback = (
+        review2_fallback_of(connection, repo, str(pull[23]), repo_id, number)
+        if model is not None and any(row[0] == 2 and row[4] != model for row in rows)
+        else None
+    )
+    reviews = reviews_of(rows, model, fallback)
     unread = review2_unread(rows, model)
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)

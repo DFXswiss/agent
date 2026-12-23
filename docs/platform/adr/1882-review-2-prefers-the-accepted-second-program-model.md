@@ -6,6 +6,7 @@ Amended again by ADR-1932 (2026-12-21, WP-29c): the merge pre-check no longer re
 Amended on 2026-12-21 by the owner's decision on the subscription of the second program (section "Amendment of 2026-12-21: the organization's subscription"): decision 4 takes the organization's subscription of the family first, the task owner's own record after it.
 Amended on 2026-12-22 (section "Amendment of 2026-12-22"): the runner judges no subagent's model; the hub's check H4b alone does.
 Amended by the [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addendum "The hand-back": the guard's order of a Review 2 of another model reaches a task in the working mode `coordinator` for a pull request it handed back.
+Amended on 2026-12-23 by the owner's decision on the fallback (section "Amendment of 2026-12-23: Review 2 falls back to the base's model"): it replaces decision 1 as far as it forbids the base's model once the preferred one is decided, and decision 9.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3.
@@ -71,8 +72,59 @@ What stood in the way:
    A Review 2 counts only for the model the judging release decided.
    A head whose Review 2 ran with `claude-fable-5-2` before a release accepted the program needs a Review 2 of the preferred model before its merge; the refusal names it, the one-review-per-head rule lets a Review 2 of another model through (ADR-1145), and no record is relabelled.
 9. **No downgrade for anything else.**
+   Replaced by the amendment of 2026-12-23 below.
    Only a program that is not accepted keeps the base's model.
    Once it is accepted, a review defect, a failed session, a missing record, a task that read production logs or no device with the program's runtime never selects the other model: the request is refused or waits with its reason, and the merge waits for a Review 2 of the preferred model.
+
+## Amendment of 2026-12-23: Review 2 falls back to the base's model
+
+### Owner decision (verbatim)
+
+"wenn astra nicht verfügbar, egal welcher grund, dann auf fable zurückfallen, zum beispiel wenn zu wenig freies abo kontingent, dann fable"
+
+### Defect
+
+- Since the release that made the preferred model take effect, the hub decided `gpt-6.3-astra` for every pull request into `develop`, whether or not a reviewer of it could start for the pull request's task.
+- The reviewer request was refused with `combination_unavailable` for a task that had read production logs or whose organization and owner held no record of the family, and a reviewer that no device could take was denied.
+- A Review 2 of `claude-fable-5-2` was refused by every gate (`review_rule=review2_model`), so such a pull request could get no Review 2 that counts, and nothing merged (decision 9).
+
+### Decision
+
+1. **Whenever the preferred model cannot be used for a task, Review 2 runs with the base's `review2_model`, and that Review 2 counts.**
+   This replaces decision 1 as far as it forbids the base's model once the preferred one is decided, and decision 9, including its sentence that after acceptance nothing "selects the other model".
+   The preferred model stays preferred: every reviewer request is decided again, and the reviewer runs the preferred model whenever none of the reasons below holds.
+2. **The reasons.**
+   The hub checks them at every `subagent.request` of a review subagent for the preferred model, in this order (`agent_hub.agents.review2_fallback.REASONS`):
+   - `logs_read`: the task has read production logs ([ADR-775](775-production-logs-through-the-hub.md) section 3 holds: its sessions stay with Anthropic);
+   - `credential`: neither the task's organization nor the task owner holds a record of the program's family;
+   - `quota`: the subscription the reviewer would run on is used up by the access decision's own rule: a limit the hub keeps of it (used up, refused by its provider, or refusing the preferred model) or its newest reading;
+   - `start_failed`: a reviewer of the program for the task failed before it worked, within the last hour (`START_WINDOW`);
+   - `no_device`: no device takes the reviewer now (`agent_hub.operations.placement.device_for` finds none that announces the program's runtime and `capacity.move` with room).
+3. **The hub decides, the device carries it out** ([ADR-820](820-a-device-decides-nothing.md)).
+   On a fallback the registration starts the reviewer on the base's `review2_model` under the task's own pin, as an ordinary child of the task (`agent_hub.operations.register`, `_review_fallback` and `_child_placement`); its answer names that model (`child_model`), which the parent's runner starts the child with.
+   A parent device that has not announced `model.access_order` would start the child on the requested model, so there the request is refused `combination_unavailable` as before.
+   The session asks for the preferred model as before; it does not choose the fallback itself.
+4. **The record.**
+   Each fallback is a row of `hub.review2_fallback` (migration `20261223105019_review2_fallback`): the task, the program and the preferred model, the model the reviewer ran on, the reason and the `subagent.request`; a row is never changed or removed (E-66).
+   The device state names the newest fallback of each task of its sessions (`review2_fallbacks`, `GET /v1/device/state`, contract `device-state.response.json`).
+   The review record names the model the reviewer ran with, as every record does ([KONZEPT E-80](../KONZEPT.md#e-80)); the reason is the row of the task.
+5. **Every gate counts it.**
+   For a pull request one of whose tasks has a fallback (`review2_fallback.for_pulls` over `hub.core_pull_task`), a Review 2 whose pass lanes all name the base's `review2_model` counts beside one of the preferred model; lanes of the two mixed never count.
+   That holds for the merge executor's, auto-merge's and the Ready rule's facts (`agent_hub.automerge.hubfacts.build` with `fell_back`, `rules.guard.guarded`), the hub's pull request rows (`agent_hub.pulls.store.counted_review`), the coordinator (`coordinator.store.reviews_of`, `carry`, `writes.record_review`), the guard of open pull requests (`openpulls.store.review2_due`) and the merge obligations: the hub names the model in its answer to `POST /v1/device/pr-outcomes` (`review2_fallback`), and the runner's facts of a merged link count it (`agent_runner.contexts.obligations`, `review_rule.Requirement.fallback`).
+6. **Runner version.**
+   An older runner reads past `review2_fallback` and would report such a Review 2 as one of another model, so this amendment raises `RUNNER_VERSION` by the raise file `runner_raises/PR-2218.json` of the kind `rule`; the hub's `MINIMUM` stays.
+   Release the hub first or together with the runners: a runner of this change beside an older hub gets no `review2_fallback` and reads as before.
+
+### What stays
+
+- ADR-775 section 3: a task that read production logs gets no session of the second program; it now gets its Review 2 from the base's model.
+- The base's `review2_model` decision of a base whose program is not accepted, and every base without a preferred model, are unchanged.
+- A pull request none of whose tasks has a fallback still needs a Review 2 of the preferred model once it is decided, and decision 8 still brings such a head to a new Review 2.
+
+### Not covered
+
+- A reviewer that started on the preferred model and fails during its review is no `start_failed` (it worked); its parent asks again, and the next request is decided anew.
+- The fallback of a pull request is read from its task links: a task that reviews another task's pull request and fell back lets a Review 2 of the base's model count for that pull request.
 
 ## Amendment of 2026-12-21: the organization's subscription
 

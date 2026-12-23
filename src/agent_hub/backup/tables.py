@@ -386,6 +386,9 @@ RULES: tuple[TableRule, ...] = (
     # the own combination of a review subagent of the second program (ADR-1882): written once, never changed, so
     # append-only - its migration grants the writer only SELECT and INSERT, and the rebuild does not lock it
     TableRule("session_combination", SESSION_ROWS, append_only=True),
+    # the tasks whose Review 2 fell back to the base's model, with the reason (ADR-1882 amendment of 2026-12-23):
+    # written once, never changed - its migration grants the writer only SELECT and INSERT
+    TableRule("review2_fallback", TASK_ROWS, append_only=True),
     # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
     # 3a): appended, never changed (E-66)
     TableRule("relay_key", SESSION_ROWS, append_only=True),
