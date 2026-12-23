@@ -151,6 +151,7 @@ OPERATION_ERROR_CODES = (
     "merge_release_base",
     "runner_outdated",
     "params_lost",
+    "question_needs_reason",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -243,6 +244,7 @@ OperationErrorCode = Literal[
     "merge_release_base",
     "runner_outdated",
     "params_lost",
+    "question_needs_reason",
 ]
 
 

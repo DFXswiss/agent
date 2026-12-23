@@ -17,7 +17,7 @@ from agent_hub.device.access import device_view
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.movedtarget import rule as moved_rule
 from agent_hub.registry import DEVICE_STATE_SECTIONS, RegistryError, discover
-from agent_hub.sessions import review2, run_lifetime, test_rule, work_cap
+from agent_hub.sessions import question_rule, review2, run_lifetime, test_rule, work_cap
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import PlatformLog, World, insert_platform_entries
 
@@ -199,6 +199,8 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "session_vm_order": {},  # ADR-1872: no session, no order of its VMs
         # ADR-1594: the hub's rule of the tests that run in a test VM, whatever the device's class
         "test_rule": test_rule.rule(fleet.hub.config.features),
+        # ADR-2194: what only a person can do, the reasons of a question, whatever the device's class
+        "question_rule": question_rule.rule(fleet.hub.config.features),
         # ADR-1824: the warm reserve VMs follow the hub's switch `warm_vm_pool`
         "warm_pool": fleet.hub.config.features.enabled(features.WARM_VM_POOL),
         # ADR-1836: the cores of an ordinary work VM, and that this hub takes a work VM's purpose

@@ -1,0 +1,33 @@
+# QUESTION-RULE – a question to a person names what only a person can do
+
+ADR-027 section 3.
+Additive.
+Decision: [ADR-2194](../../docs/platform/adr/2194-sessions-work-their-task-through-to-the-end.md), the owner's order of 2026-12-23; the switch `work_through` of `src/agent_hub/features.json`.
+The hub names the rule and the device applies it ([KONZEPT E-76](../../docs/platform/KONZEPT.md#e-76), ADR-820), as for `test_rule` (ADR-1594).
+
+## Hub: `GET /v1/device/state`
+- `question_rule` (`api/device-state.response.json`, `guest/objects.json#/$defs/question_rule`): `{reasons}`, the closed list of what only a person can do - `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` (`agent_hub.sessions.question_rule`); null while the switch is off.
+- A constant of the configuration, sent to every device: no statement, no route (ADR-1191 holds unchanged for the device state).
+- An older runner reads past the field and checks nothing.
+
+## Operations
+- `ops/objects.json`: `human.question`, `human.approval` and `person.request` take the optional `reason` (`#/$defs/question_reason`, a reason name `^[a-z][a-z_]{0,31}$`); which names count is the hub's rule, so a change of the list is no contract change.
+- `enums/operation-error-codes.json` (and `common.json#/$defs/operation_error_code`): `question_needs_reason` - a `human.question`, `human.approval` or `person.request` of a main session whose `reason` the rule does not name (missing, or a name outside the list).
+  The runner refuses it in the pre-check of the rules area (`agent_runner.rules.questions`) and registers it `rejected` with its code, so the hub counts the refusals per type, state and error code (`list_workgroup_operations` with `group_by` `type`, the audit `operation.rejected`).
+  Its message tells the session to evaluate how the repository and the platform already solve it, decide by the principle "consistent with what exists, and professional", record the decision with its reason and go on (`agent_guest.questions.REFUSED`).
+- A rule the runner cannot read refuses the question visibly with `upstream_error` (`decision_missing question_rule`), never passes it without the check.
+- A subagent is not checked: the hub denies its `human.question`, `human.approval` and `person.request` with `rights_denied` (check H4), whatever the switch.
+
+## Guest: change `QUESTION-RULE`
+- `POST /v1/sessions` takes `question_rule` (`guest/sessions-create.request.json`); the runner sends it only to a guest with the change, for a main session while the hub names a rule, also when it resumes one; the guest keeps the rule of the session's newest start.
+- While the start held the rule, the guest denies `AskUserQuestion` of the main session by rule 2 with the sentence `question_needs_reason` of `mcp/hook-deny-reasons.json` (`mcp/objects.json#/$defs/deny_reason`) and requests no `human.question`: the tool carries no reason. The denial is audited as `hook.denied` and counted in `agent_runner_session_hook_denies_total`.
+- Only the sessions of a guest with the change are checked by the runner: an older guest's session asks as before.
+  A guest without the change reads `question_needs_reason` of another session (`get_operation`, `list_operations`, `list_workgroup_operations`) as `params_invalid` with the same message (`agent_runner.subagents.guest_features.QUESTION_CODES`).
+- A session that started before the switch went on is not checked until its next start: its guest passes `AskUserQuestion` on as before, and the question reaches the person as the guest told the session.
+
+## Compatibility
+- A new hub with an older runner or guest: the runner reads past `question_rule`, hands nothing and checks nothing; no refusal, no crash.
+- A new runner or guest with an older hub: the device state has no `question_rule`, so nothing is handed or checked; a `reason` a session sends is accepted and ignored, and the older hub never sees it (the parameters travel sealed).
+- The switch off: as with an older hub.
+- The hub is updated before the runners, as for every contract change (`runbooks/hub-operation.md`); the hub knows the new error code before any runner sends it.
+- No runner version is raised: the hub decides nothing by the runner's version for this change.

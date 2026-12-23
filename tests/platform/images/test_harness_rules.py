@@ -53,9 +53,9 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "browser.close": (set(), set()),
     # ADR-2194: the reason of a question, one of the closed list (required where the switch `work_through` is on)
     "human.question": ({"question"}, {"reason"}),
-    "human.approval": ({"question"}, set()),
+    "human.approval": ({"question"}, {"reason"}),
     # ADR-351: another person of the organization, through a task captured for that person
-    "person.request": ({"person", "title", "text"}, {"urgency"}),
+    "person.request": ({"person", "title", "text"}, {"urgency", "reason"}),
     # ADR-078 (KOR-47)
     "github.list_identities": (set(), set()),
     # ADR-084 (KOR-48)

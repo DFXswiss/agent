@@ -22,6 +22,9 @@
    "SENTENCE_MAX": "size",
    "TEXT_MAX": "size"
   },
+  "src/agent_guest/questions.py": {
+   "REASONS_MAX": "answer"
+  },
   "src/agent_hub/launcher/models.py": {
    "BOOT_MAX": "size",
    "EVIDENCE_GROUPS_MAX": "answer",
@@ -4208,7 +4211,8 @@
    "/$defs/vm_metrics/properties/cpu_psi_some_avg10/maximum": "integer",
    "/$defs/psi_percent/maximum": "integer",
    "/$defs/moved_target_rule/properties/patterns/properties/causes/maxItems": "answer",
-   "/$defs/moved_target_rule/properties/version/maximum": "integer"
+   "/$defs/moved_target_rule/properties/version/maximum": "integer",
+   "/$defs/question_rule/properties/reasons/maxItems": "answer"
   },
   "contracts/guest/orchestrator-export.response.json": {
    "/properties/files/maxProperties": "answer"

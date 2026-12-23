@@ -4184,7 +4184,7 @@ covers that.
   - Verdict: stays
   - Kind: policy-check
   - Where: `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (206-215), `_ask` (152); `src/agent_guest/policy.py` `question_text` (201)
-  - Decides: that a main session's `AskUserQuestion` is denied and turned into an operation request; a subagent's call is only denied.
+  - Decides: that a main session's `AskUserQuestion` is denied and turned into an operation request; a subagent's call is only denied, and so is the call of a main session whose start held the hub's question rule (ADR-2194: the rule is the hub's, `agent_guest.questions`).
   - Package: -
 - ID: GU-08
   - Risk: low
@@ -5022,6 +5022,8 @@ covers that.
   - Items: GU-03, GU-06
 - Module: `src/agent_guest/prompts.py`
   - Items: GU-18
+- Module: `src/agent_guest/questions.py`
+  - Items: none - applies the hub's question rule of a session's start to `AskUserQuestion` (refused while the start held one) and holds the refusal sentences; which reasons count the hub names (ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_guest/registry.py`
   - Items: none - module discovery only
 - Module: `src/agent_guest/relay.py`
@@ -6258,6 +6260,10 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/rules/moved_target.py`
   - Items: none - carries the hub's moved-target rule of the version the device state names to the guests (ADR-1316 P9b)
+- Module: `src/agent_runner/rules/op_prechecks.py`
+  - Items: none - registers the pre-check of the hub's question rule (ADR-2194)
+- Module: `src/agent_runner/rules/questions.py`
+  - Items: none - carries the hub's question rule of the device state to the guests and refuses a question whose reason the rule does not name; the list is the hub's, the device holds none (ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_runner/rules/session_request.py`
   - Items: MI-30, MI-34
 - Module: `src/agent_runner/runplace/__init__.py`

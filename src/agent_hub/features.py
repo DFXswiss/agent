@@ -355,11 +355,11 @@ and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with th
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
 WORK_THROUGH = "work_through"
-"""Sessions work their task through to the end (the owner's order of 2026-12-23, pull request #2194): on, the device
-state names the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a
-`human.question` or `human.approval` whose `reason` is not one of the rule's reasons with `question_needs_reason`, and
-the guest refuses `AskUserQuestion` of a main session with the same text instead of passing it on; the hub's own work of
-the order (the continuation of an early stop of a main session) reads the switch with
+"""Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
+the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
+`human.approval` or `person.request` of a main session whose `reason` is not one of the rule's reasons with
+`question_needs_reason`, and the guest refuses `AskUserQuestion` of a main session with the same text instead of passing
+it on; the hub's own work of the order (the continuation of an early stop of a main session) reads the switch with
 `context.config.features.enabled(WORK_THROUGH)`. Off, the device state names `question_rule` null and every question is
 passed as before. No route is behind it."""
 FEATURES = (

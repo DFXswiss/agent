@@ -69,9 +69,10 @@ SPEC_GUEST = {
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
         # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
         # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md; tools: the hub's tool lists of a further
-        # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76)
+        # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76); question_rule:
+        # src/agent_guest/contract_changes/QUESTION-RULE.json
         "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
-        " initial_prompt limits profile fs_key tools moved_target_rule",
+        " initial_prompt limits profile fs_key tools moved_target_rule question_rule",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
@@ -863,10 +864,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "browser.close": ("", "closed browser_id actions reason", "", None),
     # KOR-39 (ADR-076 section 3)
-    "human.question": ("question", "", "", None),
-    "human.approval": ("question", "", "", None),
+    # ADR-2194: `reason`, what only a person can do (contracts/changes/QUESTION-RULE.md)
+    "human.question": ("question reason", "", "", None),
+    "human.approval": ("question reason", "", "", None),
     # ADR-351: another person, through a task the hub captures for that person
-    "person.request": ("person title text urgency", "task_id", "", None),
+    "person.request": ("person title text urgency reason", "task_id", "", None),
     # ADR-078 (contracts/changes/KOR-47.md)
     "github.list_identities": ("", "acting_user current identities co_authors", "", None),
     "github.merge_base": (

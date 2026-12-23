@@ -2109,6 +2109,9 @@ Evaluated in order; first match decides:
    to the person through agent.dfx.swiss.
    End your turn now; the answer arrives as your next prompt." (a subagent:
    rule 2).
+   While the session's start held the hub's question rule (`question_rule`, ADR-2194, the switch `work_through`), the
+   tool carries no reason a person alone can answer: rule 2 denies it with the sentence `question_needs_reason` of
+   `contracts/mcp/hook-deny-reasons.json`, and no operation is requested.
 2. Tool not in {`Read`,`Glob`,`Grep`,`Edit`,`Write`} → deny "Tool <name> is forbidden in agent.dfx.swiss sessions.
    Request actions through the platform tools (mcp__platform__request_operation)."
 3. `Glob.pattern` / `Grep.glob`: deny if it starts with `/` or `~`, contains a `..` segment, or contains a NUL.
