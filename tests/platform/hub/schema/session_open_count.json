@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["vm_id", "text"],
+    ["sessions", "integer"]
+  ],
+  "primary_key": ["wg_id", "vm_id"],
+  "writer": ["SELECT"],
+  "owner_written": true,
+  "notes": {
+    "columns": [
+      "the number of open sessions per workgroup and VM: the folded totals and the delta rows the triggers insert (V57,",
+      "migration 20261222182519_session_active_order)"
+    ],
+    "primary_key": [
+      "V57, migration 20261222182519_session_active_order"
+    ],
+    "owner_written": [
+      "[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15; the",
+      "placeholders of removed event contents only through the owner's function `hub.prune_event_contents`, migration",
+      "20261215135002_event_contents_cleanup; the numbers of open sessions only through the owner's trigger function",
+      "`hub.session_open_delta` and fold `hub.session_open_fold`, migration 20261222182519_session_active_order): the writer",
+      "may read them, nothing else."
+    ]
+  }
+}

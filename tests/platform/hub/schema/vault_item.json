@@ -1,0 +1,44 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["scope", "text"],
+    ["scope_id", "uuid"],
+    ["org_id", "uuid"],
+    ["kind", "text"],
+    ["version", "integer"],
+    ["epoch", "integer"],
+    ["header_text", "text"],
+    ["ct", "bytea"],
+    ["sig", "bytea"],
+    ["expires_at", "timestamp with time zone"],
+    ["policy_wgs", "jsonb"],
+    ["policy_tasks", "jsonb"],
+    ["policy_tools", "jsonb"],
+    ["policy_set_at", "timestamp with time zone"],
+    ["policy_set_by", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["created_by", "uuid"],
+    ["updated_at", "timestamp with time zone"],
+    ["updated_by", "uuid"],
+    ["revoked_at", "timestamp with time zone"],
+    ["revoked_by", "uuid"],
+    ["vm_task_id", "uuid"],
+    ["vm_until", "timestamp with time zone"],
+    ["vm_set_at", "timestamp with time zone"],
+    ["vm_set_by", "uuid"],
+    ["vm_confirm", "boolean"],
+    ["vm_sessions", "ARRAY"],
+    ["send_confirm_by", "uuid"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the items of the agent vault with their routing metadata (migration 20261210225037_vault_items, ADR-904 S1a)",
+      "the owner's release into the VMs of a task (ADR-904 decision 3, migration 20261211035859_vault_vm_release)",
+      "the owner's optional confirmation per session of SSH forwarding (ADR-904 decision 9, migration",
+      "20261211055448_vault_ssh_confirm)",
+      "the owner's confirmation per message of telegram.send (ADR-904 decision 8, migration",
+      "20261211193612_vault_telegram)"
+    ]
+  }
+}

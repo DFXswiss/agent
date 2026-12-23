@@ -371,6 +371,21 @@ smallest ID, so mostly on the device it had just failed on.
 - A stalled resume of a resting session never leaves its task `failed` by itself, except after a credit, budget, model-quota or model-switch pause after its turn; the attempts stay bounded by `MAX_ATTEMPTS`.
 - Still open: a resume failure the runner reports itself after an ended turn (`vm_start_failed`, `agent_start_failed`, `guest_unreachable`) is neither avoided nor rests, and the runner's resume has no deadline of its own.
 
+## Addendum (2026-12-22, later): an agent that exits while its session rests with work below it
+
+### Finding
+- Task 01a29fc0: four main sessions failed `agent_exited` on 2026-12-22 (19:38:44, 20:37:54, 21:52:35, 22:15:27Z), each `idle` after its turn while its subagents worked.
+- The runner stopped the subagents with their parent and deleted the task's work VM; the hub took nothing, because the turn had ended and no prompt was undelivered, and the task stood `failed` until a person wrote.
+- The addendum of 2026-12-14 to ADR-076 (#1198) kept such a task `failed` on purpose, because nothing would wake it; the addendum above repeats the instruction only for a resume the watchdog ended.
+
+### Decision
+- A main session that fails `agent_exited` from `idle`, or from a `suspended` after its turn, while a subagent or an operation below it was at work when its rest began (`recovery.open_below`), is started again like a stalled resume: the attempt takes its last instruction again, once per failure (`recovery._repeats_open`), unless a prompt reached the hub after the rest began, which replaces it.
+- A pause for a credit, budget, model quota or model switch after the turn keeps the task `failed`, as above; without work below it the session only rests, as before.
+
+### Consequences
+- The task shows `scheduling` with the reason `recovering`, the attempt names `recovery_cause` `agent_exited`, and the audit has `session.recovered`; the attempts stay bounded by `MAX_ATTEMPTS`.
+- Still open: the attempt starts with the newest checkpoint, not in the work VM of the failed session, which the runner deleted with the failure when no other session of the task was active.
+
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and
   the runner never starts a session ID twice; a new attempt keeps every guarantee of the existing attempts.

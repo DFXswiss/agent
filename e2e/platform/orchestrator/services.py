@@ -13,7 +13,9 @@
   public hub URL and a platform OpenRouter key file (a run secret; the model double gets it too and answers its key
   document `GET /v1/key` only for that key); ready when
   the daemon reports `enrolled=` (`no`: it waits for enrollment). One-shot runner commands (`enroll`, `image adopt`,
-  `pool …`) run with the same environment.
+  `pool …`) run with the same environment. What the runner used to read from its environment (pool size, idle times,
+  VM size) is the hub's decision now (ADR-820): the run sets it at the hub (`orchestrator.decisions`), never in the
+  runner's environment.
 - Operator key: the test platform root key is public (seed SHA-256 of `TEST_ROOT_SEED_TEXT`, WEB-01 decision 12); the
   operator CLI gets it as a key file (`write_operator_key`).
 """
@@ -310,6 +312,8 @@ class Runner:
     python: str
     env: dict[str, str]
     stopped_on_request: bool = False
+    decisions: dict[str, Any] = field(default_factory=dict)
+    """The device overrides at the hub the run's routes asked for (`orchestrator.decisions`, ADR-820)."""
 
     def start(self) -> None:
         self.stopped_on_request = False
@@ -351,19 +355,6 @@ def write_platform_key(node: Node, path: str, key: str) -> None:
         raise ServiceError(f"platform key file not written: {done['stderr'].strip()[-300:]}")
 
 
-POOL_HOLD_EMPTY = "AGENT_RUNNER_TEST_POOL_EMPTY"
-"""The runner's warm pool is fixed at 1 (ADR-009 addendum); in test mode this variable holds it empty."""
-
-
-def pool_env(env: dict[str, str], size: int) -> dict[str, str]:
-    """Size 0 holds the runner's pool empty (test mode only); 1 is the runner's own fixed pool. Changes `env`."""
-    if size == 0:
-        env[POOL_HOLD_EMPTY] = "1"
-    else:
-        env.pop(POOL_HOLD_EMPTY, None)
-    return env
-
-
 def runner_env(
     environ: Mapping[str, str],
     config: RunConfig,
@@ -383,8 +374,6 @@ def runner_env(
             "AGENT_RUNNER_PLATFORM_ROOT_KEY": root_key,
             "AGENT_RUNNER_TEST_MODE": "1",
             "AGENT_RUNNER_VM_PREFIX": config.runner_prefix(index),
-            **pool_env({}, config.pool_size),
-            "AGENT_RUNNER_VM_MEMORY_MIB": str(config.vm_memory_mib),
             "AGENT_RUNNER_MODEL_UPSTREAM_ANTHROPIC": model_url,
             "AGENT_RUNNER_MODEL_UPSTREAM_OPENROUTER": model_url,
             "AGENT_RUNNER_GITHUB_API_URL": github_url,

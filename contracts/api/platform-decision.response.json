@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-decision.response.json",
+  "title": "PUT /v1/platform/decisions response",
+  "description": "The decision as stored in its scope and whether this request changed it (03-api.md section 4.11).",
+  "type": "object",
+  "properties": {
+    "field": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}([.][a-z][a-z0-9_]{0,31})?$"
+    },
+    "scope": {
+      "type": "string",
+      "enum": [
+        "platform",
+        "kind",
+        "device"
+      ]
+    },
+    "kind": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "platform",
+            "org"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "device_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "value": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999999
+        },
+        {
+          "type": "string",
+          "maxLength": 2048
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the value in the form of its leaf (agent_hub.device.decisions.LEAVES); null withdraws a kind default or a device override (never the platform default, nor a kind default of a field without one)"
+    },
+    "changed": {
+      "type": "boolean",
+      "description": "false: the scope held this value already, nothing was written"
+    }
+  },
+  "required": [
+    "field",
+    "scope",
+    "kind",
+    "device_id",
+    "value",
+    "changed"
+  ],
+  "additionalProperties": false
+}

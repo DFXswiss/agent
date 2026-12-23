@@ -1,0 +1,35 @@
+{
+  "columns": [
+    ["operation_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["head", "text"],
+    ["run", "text"],
+    ["defects", "integer"],
+    ["blocks_merge", "boolean"],
+    ["created_at", "timestamp with time zone"],
+    ["released_at", "timestamp with time zone"],
+    ["model", "text"],
+    ["model_read", "boolean"]
+  ],
+  "unique": [
+    "wg_id, tag, head, run, defects, blocks_merge, model) NULLS NOT DISTINCT WHERE (released_at IS NULL"
+  ],
+  "indexes": [
+    "(wg_id, tag, head, run, defects, blocks_merge, model) NULLS NOT DISTINCT WHERE (released_at IS NULL)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "ADR-1145, migration 20261214181503_review_claims: one live review comment of a kind per pull request, head and",
+      "result; the model of a Review 2 and whether the registration named it (migration",
+      "20261219191839_review_claim_model, #1839, #1842)"
+    ],
+    "unique": [
+      "one live review comment of a kind per pull request, head and result - defects and, for Review 2, blocks_merge,",
+      "a null equal to another (ADR-1145, migration 20261214181503_review_claims) - and model of a Review 2",
+      "(migration 20261219191839_review_claim_model)"
+    ]
+  }
+}

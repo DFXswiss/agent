@@ -137,6 +137,11 @@ elif grep -qx "$golden" <<<"$(limactl list --quiet)"; then
   log "reusing golden $golden"
 else
   log "building golden $golden (TEST_MODE, model port $port)"
+  # the build home has no hub: keep the hub's seeded vm_size of a platform device of class M6 (ADR-820,
+  # migration 20261221211500_device_decision) as a daemon keeps it after its first device state; image build refuses
+  # without it (decision_missing)
+  [ -f "$runner_home/decisions.json" ] || (umask 077 && printf '%s\n' \
+    '{"vm_size.cpus": 4, "vm_size.disk_gib": 60, "vm_size.memory_mib": 8192}' >"$runner_home/decisions.json")
   AGENT_RUNNER_HOME="$runner_home" AGENT_RUNNER_TEST_MODE=1 AGENT_RUNNER_VM_PREFIX="$prefix" \
     agent-runner image build --tag "atk${port}-${hash}" --test-model-port "$port" >&2
 fi

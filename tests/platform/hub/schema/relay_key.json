@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["id", "bigint"],
+    ["session_id", "uuid"],
+    ["device_id", "uuid"],
+    ["boot_key", "bytea"],
+    ["reported_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538",
+      "section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section",
+      "5, migration 20261212130514_central_secrets)"
+    ]
+  }
+}

@@ -2,9 +2,9 @@
 module docstring "The verdict"; ADR-1191 section 7): a listed call decides no verdict of that test, so every row of its
 `KNOWN_OVER` must stand for a known violation, not merely name one.
 
-- Its entry is the call's row of `CALLS` and a `### Vn` of the inventory's section "Violations"
-  (`docs/platform/hub-call-inventory.md`), and the inventory's section "Routes" marks exactly that method and route
-  `violation Vn`: an `M` or `P` entry, or a `V` entry of another route, is refused.
+- Its entry is the call's row of `CALLS` and a violation entry `Vn.md` of the inventory
+  (`docs/platform/hub-call-inventory/`, read by `tests/platform/hub_call_inventory.py`), and the route file of that
+  method and route marks it `violation Vn`: an `M` or `P` entry, or a `V` entry of another route, is refused.
 - Its evidence is a run that showed the call over the bound (`<date>, <head>, <k> of <n>`, k at least 1), and that
   entry's text names the head, so the evidence is the inventory's, not free text. It asks for evidence, not for the
   newest run: a field that had to name the last run would force a new head after every run.
@@ -22,18 +22,15 @@ from __future__ import annotations
 
 import ast
 import re
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
+from tests.platform import hub_call_inventory as inventory
+
+ROOT = inventory.ROOT
 VOLUME_TEST = ROOT / "tests" / "platform" / "hub" / "volume" / "test_hub_calls_at_volume.py"
-INVENTORY = ROOT / "docs" / "platform" / "hub-call-inventory.md"
 EVIDENCE = re.compile(r"^(\d{4}-\d{2}-\d{2}), ([0-9a-f]{7,40}), (\d+) of (\d+) ")
 """`<date>, <head>, <k> of <n> <cell ...>`: a run that showed the call over the bound."""
-ENTRY_HEADING = re.compile(r"^### ([A-Z]\d+)$", re.MULTILINE)
-ROUTE_ROW = re.compile(r"^\| (\S+) \| `([^`]+)` \| \S+ \| \S+ \| (.+) \|$")
-"""A row of the inventory's section "Routes": method, path, auth, kind, state (as `test_hub_call_inventory.ROW`)."""
 
 
 def _string(node: ast.expr) -> str:
@@ -130,47 +127,23 @@ def calls(tree: ast.Module) -> dict[str, str]:
     return found
 
 
-def _section(text: str, title: str) -> str:
-    """The text of the section `## <title>` up to the next `## `."""
-    parts = re.split(r"^## (.+)$", text, flags=re.MULTILINE)
-    for heading, body in zip(parts[1::2], parts[2::2], strict=True):
-        if heading.strip() == title:
-            return body
-    raise AssertionError(f"the inventory has no section {title!r}")
+def names(state: str, entry: str) -> bool:
+    """Whether a route's `state` names `entry` by its link to the entry's file."""
+    return f"[{entry}](../{entry}.md)" in state
 
 
-def entries(text: str, title: str) -> dict[str, str]:
-    """The entries (`### X1`) of the section `title` with their text."""
-    parts = ENTRY_HEADING.split(_section(text, title))
-    return dict(zip(parts[1::2], parts[2::2], strict=True))
-
-
-def route_states(text: str) -> dict[str, str]:
-    """The section "Routes" as `METHOD path` -> state."""
-    states: dict[str, str] = {}
-    for line in _section(text, "Routes").splitlines():
-        found = ROUTE_ROW.match(line)
-        if found and found.group(1) != "Method":
-            states[f"{found.group(1)} {found.group(2)}"] = found.group(3)
-    return states
-
-
-def _names(state: str, entry: str) -> bool:
-    return f"[{entry}](#{entry.lower()})" in state
-
-
-def row_problems(name: str, entry: str, evidence: str, table: dict[str, str], text: str) -> list[str]:
+def row_problems(name: str, entry: str, evidence: str, table: dict[str, str], listed: inventory.Inventory) -> list[str]:
     """Why a row `name: Known(entry, evidence)` of `KNOWN_OVER` stands for no known violation of the inventory
-    `text`, with `CALLS` as `table` (module docstring); empty when it does."""
+    `listed`, with `CALLS` as `table` (module docstring); empty when it does."""
     problems: list[str] = []
     if table.get(name) != entry:
         problems.append(f"{name}: entry {entry} is not its row of CALLS ({table.get(name)})")
-    violations = entries(text, "Violations")
+    violations = listed.violations()
     if not entry.startswith("V") or entry not in violations:
-        problems.append(f"{name}: {entry} is no ### Vn of the section Violations")
-    state = route_states(text).get(name, "")
-    if not _names(state, entry) or f"violation [{entry}]" not in state:
-        problems.append(f"{name}: the section Routes does not mark this route 'violation {entry}' ({state!r})")
+        problems.append(f"{name}: {entry} is no violation entry Vn.md of the inventory")
+    state = listed.route_states().get(name, "")
+    if not names(state, entry) or f"violation [{entry}]" not in state:
+        problems.append(f"{name}: the route files do not mark this route 'violation {entry}' ({state!r})")
     found = EVIDENCE.match(evidence)
     if not found:
         problems.append(f"{name}: evidence must start '<date>, <head>, <k> of <n> ' ({evidence!r})")
@@ -187,49 +160,36 @@ def test_every_known_violation_is_a_violation_of_the_inventory_with_its_evidence
     rows, table = known_over(tree), calls(tree)
     assert table, "CALLS is read"
     assert rows, "KNOWN_OVER is read"
-    text = INVENTORY.read_text(encoding="utf-8")
-    problems = [p for name, (entry, evidence) in rows.items() for p in row_problems(name, entry, evidence, table, text)]
+    listed = inventory.load()
+    problems = [
+        p for name, (entry, evidence) in rows.items() for p in row_problems(name, entry, evidence, table, listed)
+    ]
     assert problems == []
 
 
 def test_every_call_names_the_entry_its_route_has() -> None:
     """The rows of `CALLS` name the entry the inventory gives their route, so a listed row copies a real entry."""
-    text = INVENTORY.read_text(encoding="utf-8")
-    states = route_states(text)
+    states = inventory.load().route_states()
     named = sorted(
         (name, entry)
         for name, entry in calls(ast.parse(VOLUME_TEST.read_text(encoding="utf-8"))).items()
-        if not _names(states.get(name, ""), entry)
+        if not names(states.get(name, ""), entry)
     )
     assert named == [], "calls whose route's state in the inventory does not name their entry"
 
 
-INVENTORY_SAMPLE = """## Violations
-
-### V1
-
-- Call: `GET /x`.
-- Measured: 2026-12-16 by #1 (head abc1234).
-
-### V2
-
-- Call: `GET /y`.
-- Measured: 2026-12-16 by #1 (head abc1234).
-
-## Held in every measured cell
-
-### M1
-
-- Call: `GET /z` (head abc1234).
-
-## Routes
-
-| Method | Path | Auth | Kind | State |
-|---|---|---|---|---|
-| GET | `/x` | browser | plain | violation [V1](#v1) |
-| GET | `/y` | browser | plain | open, section 5; violation [V2](#v2) |
-| GET | `/z` | browser | plain | holds [M1](#m1) |
-"""
+INVENTORY_SAMPLE = inventory.Inventory(
+    {
+        "V1": "- Call: `GET /x`.\n- Measured: 2026-12-16 by #1 (head abc1234).",
+        "V2": "- Call: `GET /y`.\n- Measured: 2026-12-16 by #1 (head abc1234).",
+        "M1": "- Call: `GET /z` (head abc1234).",
+    },
+    {
+        ("GET", "/x", "browser", "plain"): "violation [V1](../V1.md)",
+        ("GET", "/y", "browser", "plain"): "open, section 5; violation [V2](../V2.md)",
+        ("GET", "/z", "browser", "plain"): "holds [M1](../M1.md)",
+    },
+)
 SAMPLE_CALLS = {"GET /x": "V1", "GET /y": "V2", "GET /z": "M1"}
 
 
@@ -242,8 +202,8 @@ def test_a_row_for_a_call_that_holds_is_refused() -> None:
     """The repro of review 1: a row for a call whose entry is `M`, with a head no entry names."""
     problems = row_problems("GET /z", "M1", "2026-12-16, 0000000, 1 of 20 warm", SAMPLE_CALLS, INVENTORY_SAMPLE)
     assert problems == [
-        "GET /z: M1 is no ### Vn of the section Violations",
-        "GET /z: the section Routes does not mark this route 'violation M1' ('holds [M1](#m1)')",
+        "GET /z: M1 is no violation entry Vn.md of the inventory",
+        "GET /z: the route files do not mark this route 'violation M1' ('holds [M1](../M1.md)')",
         "GET /z: the entry M1 does not name the head 0000000 of the evidence",
     ]
 
@@ -251,7 +211,7 @@ def test_a_row_for_a_call_that_holds_is_refused() -> None:
 def test_a_row_naming_the_violation_of_another_route_is_refused() -> None:
     table = {**SAMPLE_CALLS, "GET /z": "V1"}
     problems = row_problems("GET /z", "V1", "2026-12-16, abc1234, 1 of 20 warm", table, INVENTORY_SAMPLE)
-    assert problems == ["GET /z: the section Routes does not mark this route 'violation V1' ('holds [M1](#m1)')"]
+    assert problems == ["GET /z: the route files do not mark this route 'violation V1' ('holds [M1](../M1.md)')"]
 
 
 def test_a_row_whose_evidence_head_the_entry_does_not_name_is_refused() -> None:

@@ -191,7 +191,8 @@ RECORD_WAIT_S = 0.25
 QUERY_KIND = "platform.query"
 """The journal kind of a forwarded read (`subagents.journal.KIND`)."""
 IDLE_S = 1800.0
-"""The default of `AGENT_RUNNER_SESSION_IDLE_SECONDS` (`config.py`); the daemon passes its setting."""
+"""The idle time of a controller built without one (tests); the daemon passes the hub's `idle.session_s` (ADR-820,
+`Config.session_idle_seconds`). The constant itself moves with WP-07 (SE-27)."""
 INTERRUPTED = frozenset({"requested", "vm_assigning", "vm_ready", "sandbox_ready"})
 ORPHAN_REASON = "agent_start_failed"
 NO_LOCAL = frozenset({"requested", "stopped", "failed"})
@@ -316,7 +317,7 @@ class Subagents:
         self.env = env
         self.service = service
         self.idle_seconds = idle_seconds
-        """An idle full child is suspended after this time (`AGENT_RUNNER_SESSION_IDLE_SECONDS`, as a main session)."""
+        """An idle full child is suspended after this time (the hub's `idle.session_s`, as a main session)."""
         self.notify = notify
         self.tools = dict(tools or {})
         self.sleep = sleep

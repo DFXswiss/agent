@@ -1,0 +1,7 @@
+{
+  "field": "idle.vm_s",
+  "scope": "workgroup",
+  "kind": null,
+  "value": 600,
+  "value_sha256": null
+}

@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["entity_kind", "text"],
+    ["entity_id", "text"],
+    ["ts", "timestamp with time zone"],
+    ["device_id", "uuid"],
+    ["samples", "bigint"],
+    ["cpu_samples", "bigint"],
+    ["cpu_sum", "numeric"],
+    ["mem_used_samples", "bigint"],
+    ["mem_used_sum", "numeric"],
+    ["mem_limit_samples", "bigint"],
+    ["mem_limit_sum", "numeric"],
+    ["cpu_seconds", "bigint"],
+    ["cpu_core_seconds", "numeric"]
+  ],
+  "primary_key": ["entity_kind", "entity_id", "ts"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h)"
+    ],
+    "primary_key": [
+      "migration 20261214200254_metric_rollup_2h"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)"
+    ]
+  }
+}

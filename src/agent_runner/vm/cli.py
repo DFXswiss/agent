@@ -143,14 +143,18 @@ def cmd_build(args: argparse.Namespace, ctx: Any) -> int:
     if args.test_model_port is not None and not config.test_mode:
         raise RunnerError("test_mode_required", "test-model-port")
     source = golden.load_source(config.golden_template)
+    # the golden has the session-VM pool's size, the hub's `decisions.vm_size` (ADR-820): read before anything starts,
+    # so a device without the hub's first device state is refused at once (`decision_missing decisions`) - the
+    # daemon keeps the decisions in the home once the hub named them (runner-installation.md section 3)
+    cpus, memory_mib = config.vm_pool_cpus, config.vm_pool_memory_mib
     _prepare(config)
     with store(config, ctx) as dsn, tempfile.TemporaryDirectory(dir=config.tmp_dir, prefix="image-") as scratch:
         builder = _builder(config, ctx, dsn, Path(scratch))
         result = builder.build(
             source,
             golden.BuildOptions(
-                cpus=config.vm_pool_cpus,  # the golden has the session-VM pool's size (`VM_POOL_CPUS`)
-                memory_mib=config.vm_pool_memory_mib,
+                cpus=cpus,
+                memory_mib=memory_mib,
                 # the disk of one package: a clone grows it to 15 GiB per core of its VM, never shrinks it
                 disk_gib=vm_size.disk_gib(vm_size.MIN_CPUS),
                 claude_version=args.claude_version,

@@ -19,6 +19,7 @@ from typing import Any
 
 from agent_hub.automerge.rules.guard_copy import _utc
 from agent_hub.automerge.rules.guard_reviews import RateLimited
+from agent_hub.automerge.rules.visual_copy import APP_LOGINS
 
 
 class TimelineUnavailable(Exception):
@@ -112,6 +113,101 @@ def hold_state(
     named, held = _utc(first_created_at) if first_created_at else None, _utc(hold.created_at)
     released = bool(first_head) and first_head == head and named is not None and held is not None and named > held
     return "none" if released else "held"
+
+
+READY_KINDS = frozenset({"ready_for_review", "convert_to_draft"})
+
+
+HOLD_STATES = frozenset({"none", "held", "unavailable"})
+UNREAD: dict[str, Any] = {"state": "unavailable", "holder": None, "else": "unavailable", "ready": None}
+HUB_WRITERS = APP_LOGINS
+"""The logins of the coordinator role's writer of every organization: the one App of DFX Agent (ADR-1759), whose
+`ready_for_review` is the hub's own Ready (`prflow.live.GitHubWriter`, ADR-1939)."""
+
+
+def _newest_ready(events: list[Any]) -> dict[str, Any] | None:
+    """Who took the pull request out of draft last (Review 1 of f98a351): the newest `ready_for_review` of the timeline
+    (newest first) with its time and its actor - `hub` for the coordinator role's App (`HUB_WRITERS`), `person` for a
+    user, `other` for any other bot or app - or None when the timeline names none or the entry does not read."""
+    for event in events:
+        if not isinstance(event, Mapping) or event.get("event") != "ready_for_review":
+            continue
+        actor, at = event.get("actor"), event.get("created_at")
+        if not isinstance(actor, Mapping) or not isinstance(at, str):
+            return None
+        login, kind = actor.get("login"), actor.get("type")
+        by = (
+            "hub"
+            if isinstance(login, str) and login.lower() in HUB_WRITERS
+            else "person"
+            if kind == "User"
+            else "other"
+        )
+        return {"by": by, "at": at}
+    return None
+
+
+def _walk(events: list[Any], skip: int | None) -> tuple[str, int | None]:
+    """The hold of `events` (newest first) as ADR-1905 reads it, the events of the account `skip` left out (they hold
+    nothing and end nothing), with the account of the event that decided it (None when none did)."""
+    for event in events:
+        if not isinstance(event, Mapping) or not isinstance(event.get("event"), str):
+            return "unavailable", None
+        if event["event"] not in READY_KINDS:
+            continue
+        actor = event.get("actor")
+        if not isinstance(actor, Mapping) or not isinstance(actor.get("type"), str):
+            return "unavailable", None
+        if actor["type"] != "User":
+            continue  # a bot's or an app's event - the platform's App among them - holds nothing
+        found = actor.get("id")
+        account = found if isinstance(found, int) and not isinstance(found, bool) else None
+        if skip is not None and account == skip:
+            continue
+        if event["event"] == "ready_for_review":
+            return "none", account
+        if account is None or not isinstance(actor.get("login"), str) or not isinstance(event.get("created_at"), str):
+            return "unavailable", None
+        return "held", account
+    return "none", None
+
+
+def ready_hold(events: Iterable[Any] | None) -> dict[str, Any]:
+    """A person's draft hold as the Ready rule of ADR-1905 reads it (the device's `ready_rule.hold_of` before WP-29b,
+    which the hub's Ready rule keeps, ADR-1939), the kept fact `hubfacts.READY_HOLD`: `events` the issue timeline newest
+    first (None: it does not read). A person's `ready_for_review` ends every older hold (`none`), a person's
+    `convert_to_draft` newer than it holds (`held`); a bot's or an app's draft or ready event holds nothing; unlike
+    `draft_hold`, a review comment never ends a person's hold - only a person's Ready does. An entry that does not read
+    where it could hide a hold, or a timeline that does not read, is `unavailable`.
+
+    ADR-1905 section 1: the account a session acts as is the platform's own, so its draft events hold nothing either -
+    a session that set its own pull request back to draft takes it out again. The hub learns that account only with
+    the session's request (`readying.ReadyFacts.actor`), so the fact keeps both readings: `state` with every person's
+    event, `holder` the account of the event that decided it, and `else` the reading without that account's events
+    (`hold_for`). `ready` names who took the pull request out of draft last (`_newest_ready`), the evidence the hub's
+    compensation of an unclear Ready needs (`prflow.ready._reviewed`, Review 1 of f98a351); the walk reads the same
+    timeline, no read of its own."""
+    if events is None:
+        return dict(UNREAD)
+    try:
+        found = list(events)
+    except TimelineUnavailable:
+        return dict(UNREAD)
+    state, holder = _walk(found, None)
+    other = _walk(found, holder)[0] if holder is not None else state
+    return {"state": state, "holder": holder, "else": other, "ready": _newest_ready(found)}
+
+
+def hold_for(fact: object, own: int | None = None) -> str | None:
+    """A person's hold of the kept fact `ready_hold` for a request that acts as the GitHub account `own` (its events
+    hold nothing; None: no session's account, auto-merge's own Ready): `none`, `held` or `unavailable`; None for a fact
+    that does not read (built before it). A bare state is taken as it is (no account decided it)."""
+    if isinstance(fact, str):
+        return fact if fact in HOLD_STATES else None
+    if not isinstance(fact, Mapping):
+        return None
+    state = fact.get("else") if own is not None and fact.get("holder") == own else fact.get("state")
+    return state if isinstance(state, str) and state in HOLD_STATES else None
 
 
 def draft_hold(

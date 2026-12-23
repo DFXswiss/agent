@@ -19,17 +19,24 @@ only the metadata of 04-crypto.md section 7 (owner, kind, version, epoch). Every
 **GitHub identities (ADR-078) and subscriptions (ADR-090).** An owner may hold up to `MAX_RECORDS[kind]` records of a
 kind in `MULTI_KINDS` (`github`; users: `claude_subscription`, `mailbox`, `personal_rules`); other kinds are one
 record per owner. The
-owner is a user (`owner_kind = user`, sealed under the user's `CK`) or an organization (`org`, a company record; never
-primary). A company record is sealed under the **org credential key** (the `cred` scope of the org, KM-35), whose only
-readers are the org's devices assigned to a workgroup: the admin who writes it creates the next epoch with every write
+owner is a user (`owner_kind = user`, sealed under the user's `CK`) or an organization (`org`). An organization's
+records are its company `github` records and its further `claude_subscription` records (ADR-1892), never primary, and
+one primary record of each kind of `ORG_PRIMARY_KINDS` (`openai_subscription`, its subscription of the second agent
+program, ADR-1882 as amended on 2026-12-21). They are sealed under the **org credential key** (the `cred` scope of the
+org, KM-35), whose readers are the org's devices assigned to a workgroup and, since ADR-1892, its active admins and
+their agents: the admin who writes a company record creates the next epoch with every write
 (`key {epoch, wraps}`: epoch = current + 1, else `409 version_conflict`; one wrap of that epoch for every reader device,
 else `request_invalid` with pointer `/key/wraps`; the wraps pass W3 of `agent_hub.wraps.rules` with the admin as
 wrapper), and the record carries that epoch. A user has at most one **primary** record of each kind (every record of a
 kind outside `MULTI_KINDS` is primary). `put_record`, `get_record`, `delete_record` and `list_records` (the endpoints
-from before) address only user-owned primary records: a create (`expected_version` 0) without a primary record stores a
+from before) address user-owned primary records: a create (`expected_version` 0) without a primary record stores a
 new primary record, and after the primary record is deleted they answer as if there were no record (no other record is
-promoted). `put_identity` / `delete_identity` address one record of a kind in `MULTI_KINDS` by its ID (`make_primary` a
-`github` record) (`agent_hub.github`, `agent_hub.subscriptions`): a new user `github` record becomes primary only when
+promoted). `put_record`, `get_record` and `stored_epoch` with `owner_kind` `org` address the organization's primary
+record of a kind of `ORG_PRIMARY_KINDS` the same way, for a central executor that holds the organization's key (the
+device routes check `writes_for`, `holds` and the central certificate, KONZEPT E-95; any other kind of an organization
+is `403 forbidden` for the write).
+`put_identity` / `delete_identity` address one record of a kind in `MULTI_KINDS` by its ID (`make_primary` a `github`
+record) (`agent_hub.github`, `agent_hub.subscriptions`): a new user `github` record becomes primary only when
 the user has no primary record, a new `claude_subscription` record never (ADR-090 section 1: measure only until its
 owner switches it on, and no endpoint moves its mark); more than `MAX_RECORDS[kind]` records of one owner are
 `size_exceeded`. A user's first `mailbox` record becomes primary too (ADR-099 section 2). A `personal_rules` record of
@@ -121,6 +128,21 @@ MAX_RECORDS = {
 }
 _LEGACY = "owner_kind = 'user' AND is_primary"
 """The records the endpoints from before address: user-owned primary ones (every record of a single kind is)."""
+ORG_PRIMARY_KINDS = frozenset({"openai_subscription"})
+"""The kinds an organization holds one primary record of (ADR-1882 as amended on 2026-12-21: the second agent program's
+subscription login held by the organization like its Claude subscriptions, ADR-1892), sealed under the organization's
+credential key: the device routes address it with the organization as owner (`put_record`, `get_record`,
+`stored_epoch` with `owner_kind` `org`); every other kind of an organization stays behind the routes of its own area."""
+_PRIMARY = "owner_kind = %s AND is_primary"
+"""`_LEGACY` for either kind of owner: the owner's primary record (an organization's only of `ORG_PRIMARY_KINDS`)."""
+
+
+def primary_kind(owner_kind: str, kind: str) -> bool:
+    """An owner of `owner_kind` may hold a primary record of `kind` the device routes address: a user every kind, an
+    organization only the kinds of `ORG_PRIMARY_KINDS`."""
+    return owner_kind == USER or kind in ORG_PRIMARY_KINDS
+
+
 MAX_CT_CHARS = 87382
 """The `ct` limit of `contracts/common.json` `credential_record` (64 KiB)."""
 
@@ -260,12 +282,14 @@ def lock_owner(connection: Connection, owner: UUID, owner_kind: str = USER) -> N
     connection.execute(f"SELECT 1 FROM {table} WHERE id = %s FOR UPDATE", (owner,))
 
 
-def _stored(connection: Connection, owner: UUID, kind: str, *, lock: bool = False) -> Stored | None:
+def _stored(
+    connection: Connection, owner: UUID, kind: str, *, lock: bool = False, owner_kind: str = USER
+) -> Stored | None:
     suffix = " FOR UPDATE" if lock else ""
     row = connection.execute(
         "SELECT id, version, header_text, ct, sig FROM hub.credential WHERE owner_id = %s AND kind = %s"
-        f" AND {_LEGACY}{suffix}",
-        (owner, kind),
+        f" AND {_PRIMARY}{suffix}",
+        (owner, kind, owner_kind),
     ).fetchone()
     return None if row is None else Stored(row[0], row[1], row[2], bytes(row[3]), bytes(row[4]))
 
@@ -461,15 +485,20 @@ def put_record(
     now: datetime,
     root_key: bytes,
     bot_id: int | None = None,
+    owner_kind: str = USER,
 ) -> Change:
     """Store a new version of the user's primary record of `kind` (module docstring); `bot_id` the plaintext bot ID of
-    a `telegram_bot` record (required for it, refused for every other kind), mirrored in the same transaction."""
+    a `telegram_bot` record (required for it, refused for every other kind), mirrored in the same transaction. With
+    `owner_kind` `org` the organization's primary record of a kind of `ORG_PRIMARY_KINDS`, sealed under the current
+    epoch of its credential key (`403 forbidden` for any other kind); the caller checked the writer (`writes_for`)."""
     if (bot_id is not None) != (kind == TELEGRAM_BOT):
         raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
-    lock_owner(connection, owner)
+    if not primary_kind(owner_kind, kind):
+        raise HubError("forbidden")
+    lock_owner(connection, owner, owner_kind)
     header = verify_record(record, owner=owner, kind=kind, author=author, epoch=cred_epoch(connection, str(owner)))
     content = _checked_content(record, header, expected_version)
-    stored = _stored(connection, owner, kind, lock=True)
+    stored = _stored(connection, owner, kind, lock=True, owner_kind=owner_kind)
     if stored is not None and (stored.header_text, stored.ct, stored.sig) == content:
         if bot_id is not None and telegram.stored_bot(connection, stored.id) != bot_id:
             raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
@@ -478,7 +507,7 @@ def put_record(
     current = 0 if stored is None else stored.version
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})
-    user = Owner(owner, USER)
+    user = Owner(owner, owner_kind)
     if stored is None:
         record_id = _insert(connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True)
     elif str(stored.id) != header["id"]:
@@ -491,7 +520,16 @@ def put_record(
         _audit(connection, "telegram.status", author, now, target_kind="user", target_id=str(owner), detail=detail)
     version = cast(int, header["version"])
     _put_audit(connection, author, user, record_id=record_id, version=version, now=now, kind=kind)
-    devices = notices.note_change(connection, owner, [kind], now, root_key=root_key, except_device=author.device_id)
+    # an organization's record is noticed only to the central executors that read it (`notices`, ADR-1882 decision 4)
+    devices = notices.note_change(
+        connection,
+        owner,
+        [kind],
+        now,
+        root_key=root_key,
+        except_device=author.device_id,
+        central_kinds=ORG_PRIMARY_KINDS if owner_kind == ORG else (),
+    )
     return Change(version=version, devices=tuple(devices))
 
 
@@ -885,17 +923,31 @@ def list_records(connection: Connection, owner: UUID) -> list[dict[str, Any]]:
     ]
 
 
-def stored_epoch(connection: Connection, owner: UUID, kind: str) -> tuple[int, str] | None:
-    """The epoch and the canonical header of the user's stored primary record of `kind`, None without one (the facts a
-    write without a request is judged by, `agent_hub.credentials.renewal`)."""
+def stored_epoch(connection: Connection, owner: UUID, kind: str, owner_kind: str = USER) -> tuple[int, str] | None:
+    """The epoch and the canonical header of the owner's stored primary record of `kind` (a user's, or with
+    `owner_kind` `org` an organization's of `ORG_PRIMARY_KINDS`), None without one (the facts a write without a
+    request is judged by, `agent_hub.credentials.renewal`)."""
     row = connection.execute(
-        f"SELECT epoch, header_text FROM hub.credential WHERE owner_id = %s AND kind = %s AND {_LEGACY}",
-        (owner, kind),
+        f"SELECT epoch, header_text FROM hub.credential WHERE owner_id = %s AND kind = %s AND {_PRIMARY}",
+        (owner, kind, owner_kind),
     ).fetchone()
     return None if row is None else (int(row[0]), str(row[1]))
 
 
-def get_record(connection: Connection, owner: UUID, kind: str) -> dict[str, Any] | None:
-    """The user's stored primary record of the kind, None if there is none."""
-    stored = _stored(connection, owner, kind)
+def org_program_records(connection: Connection, org: UUID) -> list[dict[str, Any]]:
+    """The organization's primary records of `ORG_PRIMARY_KINDS` (at most one per kind, one statement), each as
+    `{kind, record}`, ordered by kind: what every admin's list shows and the rotation of the organization's key seals
+    again with its other records (`agent_hub.subscriptions.orgowned.rotate_org`)."""
+    rows = connection.execute(
+        "SELECT kind, header_text, ct, sig FROM hub.credential WHERE owner_id = %s AND owner_kind = 'org'"
+        " AND is_primary AND kind = ANY(%s::text[]) ORDER BY kind",
+        (org, sorted(ORG_PRIMARY_KINDS)),
+    ).fetchall()
+    return [{"kind": kind, "record": record_json(text, bytes(ct), bytes(sig))} for kind, text, ct, sig in rows]
+
+
+def get_record(connection: Connection, owner: UUID, kind: str, owner_kind: str = USER) -> dict[str, Any] | None:
+    """The owner's stored primary record of the kind (a user's, or with `owner_kind` `org` an organization's of
+    `ORG_PRIMARY_KINDS`), None if there is none."""
+    stored = _stored(connection, owner, kind, owner_kind=owner_kind)
     return None if stored is None else record_json(stored.header_text, stored.ct, stored.sig)

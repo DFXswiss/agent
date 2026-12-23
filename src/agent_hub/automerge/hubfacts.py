@@ -7,14 +7,17 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
 
 - **Read** (`AppRead`, `rules.read.GitHubRead`): REST `GET`s of the reader's App client (`GitHubApp.rest`), each a
   conditional request with the ETag of its last answer - a `304` costs no budget -, a paged list read page by page
-  (`per_page` 100), a file of a branch decoded from base64. The one exception is a git blob (`BLOBS`, the baselines
-  of the visual carry, ADR-1525): read without its ETag, so no content stays in the cache (E-67), and so each read
-  costs budget; the carry therefore keeps the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, no content) and
-  reads a blob once, not on every build. One `AppRead` serves the builds of one pass and gives an answer it read in
-  the last `MEMO_S` again without a request: the rules of a build read the pull request, its files and the checks of
-  its head several times, and the builds of a repository its branch rules and the files of its base (incident of
-  2026-12-22); only the last read of the pull request, which finds a head that moved, always asks (`AppRead.fresh`),
-  and a git blob is never kept there either.
+  (`per_page` 100), a file of a branch decoded from base64. Every answer that carries code - a comparison, a pull
+  request's files with patches, a commit with its files, a git blob - is read without its ETag and kept in no
+  client's cache (`github_app.carries_code`, E-67; task 01a29f27, where such answers filled the production reader's
+  cache), so each such read costs budget; the configuration files of a branch stay kept, one counted read per tip.
+  A git blob (`BLOBS`, the baselines of the visual carry, ADR-1525) is not kept even for the pass; the carry therefore
+  keeps the PNG verdict of each blob SHA (`guard_reviews.VERDICTS`, no content) and reads a blob once, not on every
+  build. The other code-bearing answers stay only for the pass that read them (below), which ends with its builds. One
+  `AppRead` serves the builds of one pass and gives an answer it read in the last `MEMO_S` again without a request:
+  the rules of a build read the pull request, its files and the checks of its head several times, and the builds of a
+  repository its branch rules and the files of its base (incident of 2026-12-22); only the last read of the pull
+  request, which finds a head that moved, always asks (`AppRead.fresh`), and a git blob is never kept there either.
 - **Build** (`build`): the facts of the pull request's current head in the words of the facts contract, step by step
   as `read_facts` read them, with the same failing value of each fact that does not read; a failure of the codes of
   `rules.read.HOLDING` is raised, never a failing value. Not built: `criteria`, which the hub's merge executor checks
@@ -221,7 +224,8 @@ class AppRead:
 
     async def get(self, path: str, params: Params | None = None) -> Any:
         """One answer; a git blob (`/git/blobs/`, the baselines the visual carry of ADR-1525 reads) is read with
-        `keep` false, so no file content stays in the reader's ETag cache beyond its caller (E-67)."""
+        `keep` false, so no file content stays beyond its caller (E-67); every other answer that carries code is kept
+        by no client's ETag cache either (`github_app.carries_code`), only for this pass."""
         return (await self._rest(path, params, keep=BLOBS not in path)).data
 
     async def fresh(self, path: str, params: Params | None = None) -> Any:
@@ -661,6 +665,19 @@ async def _gate_holds(
             facts["triage"]["checks"] = "failure"
 
 
+REVIEW2_MODEL_READ = "review2_model_read"
+"""The kept fact of the Ready rule (WP-29b of ADR-1939): the approval policy loaded in the build, so the model Review 2
+must name on the base was decided (`rules.guard._model`); False when it did not load and the guard's reader counted a
+Review 2 of any model. Kept facts built before it lack the key, read as not decided. No part of auto-merge's facts key
+or decision (`facts_of`)."""
+READY_HOLD = "ready_hold"
+"""The kept fact of the Ready rule (ADR-1905, ADR-1939): a person's draft hold as the Ready rule reads it
+(`rules.draft_hold.ready_hold`: `{state, holder, else}`, read for a request with `rules.draft_hold.hold_for`) - only a
+person's Ready ends a person's hold, a review comment never does, unlike auto-merge's `draft_hold`, and the account a
+session acts as holds nothing. Kept facts built before it lack the key, read as not read yet.
+No part of auto-merge's facts key or decision (`facts_of`)."""
+
+
 FORK_APPROVAL = "fork_approval"
 """The fact a fork's head gets (module docstring, "Fork approval"); a head of the repository itself has none."""
 CI_PREFIXES = (".github/workflows/", ".github/actions/")
@@ -732,8 +749,9 @@ async def build(
     try:
         policy = rules["policy"].load()
         rule_bases: frozenset[str] | None = policy.release_rule_bases()
+        model_read = True
     except ValueError:
-        rule_bases = None
+        rule_bases, model_read = None, False
     head_repo = _obj(pull.get("head")).get("repo")
     head_name = _obj(head_repo).get("full_name") if head_repo is not None else None
     facts: dict[str, Any] = {
@@ -749,6 +767,9 @@ async def build(
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
+    # the guard's reader counts a Review 2 of any model while the policy does not load (`rules.guard._model`): the
+    # Ready rule then refuses `review_unreadable`, as develop's device rule did (WP-29b, Review 2 of #1939)
+    facts[REVIEW2_MODEL_READ] = model_read
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(
@@ -760,6 +781,8 @@ async def build(
     await _gate_holds(rules, read, repo, number, head, facts=facts)
     guarded = await rules["guard"].guarded(read, repo, number, pull, head)
     facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
+    # a person's hold as the Ready rule of ADR-1905 reads it, from the same timeline (WP-29b, ADR-1939)
+    facts[READY_HOLD] = dict(getattr(guarded, "ready_hold", None) or {"state": "unavailable"})
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
     wording = await rules["text"].keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
@@ -1195,6 +1218,8 @@ def facts_of(found: Kept, conditions: Conditions) -> Facts:
     (`agent_hub.mergepolicy.constraints.KeptCriteria`, ADR-1316 D-7; no device checks it since WP-29a) -, the hub's
     head key and facts key."""
     facts = dict(found.facts)
+    for name in (REVIEW2_MODEL_READ, READY_HOLD):
+        facts.pop(name, None)  # the Ready rule's alone: never part of auto-merge's key or decision
     named = named_checks(conditions.checks, found)
     methods_found = facts.pop("merge_methods", None)
     head = head_key(found.repo_id, found.number, found.head_sha)

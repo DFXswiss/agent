@@ -1,0 +1,11 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["board_id", "uuid"],
+    ["org_id", "uuid"],
+    ["position", "integer"],
+    ["wip_max", "integer"],
+    ["archived_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"]
+}

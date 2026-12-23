@@ -976,6 +976,8 @@ branch as its reason while GitHub reports no conflict is counted, shown to the p
 with this rule.
 In the working mode `coordinator` such a turn is counted and shown but not answered: the hub's next job continues your
 work (section "Working mode: coordinator").
+After a job `hand_back`, while the hub drives no other pull request of your task, such a turn is answered as without the
+mode (section "Working mode: coordinator", point 4).
 
 ## Migrations and references in parallel branches
 
@@ -1249,9 +1251,18 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of
    `subagent.stop`, `workvm.release`, `browser.close` or `mac.release` nor the end of a subagent you stopped wakes you;
    you see them with your next prompt.
+   After a job `hand_back` (point 4), while the hub drives no other pull request of this task, the platform answers
+   your turn ends and wakes you on those ends again, as for a task without this mode.
 3. Never close or replace the pull request, never open a second one for the same change, and request no
    `github.merge` unless a job names it: in this mode the hub decides the merge.
-4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
+4. A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why (for example
+   `not_core`: the hub does not coordinate its repository).
+   Run that pull request's process yourself as without this mode - the repository's rules, Review 1, the light checks,
+   Review 2 and Ready - and wait for what you start inside your turn; points 1 to 3 no longer hold for it, and the hub
+   counts this task as a normal one for it.
+   While the hub drives no other pull request of this task, the turn rules of point 2 no longer hold either: the
+   platform answers an early end of your turn as for a task without this mode.
+5. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
    apply again.
 
 ## Process analysis

@@ -7,7 +7,9 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 (`agent_platform.subscriptions.owner_keys`).
 
 - `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions`, each row with its label and address opened
-  with the organization's key, and `rotation_due`.
+  with the organization's key, the organization's subscription of the second agent program (`program_subscriptions`,
+  ADR-1882 as amended on 2026-12-21: kind, ID and version; its login is `agent-platform program login --org <org>`),
+  and `rotation_due`.
 - `subscriptions transfer --org <org> --domain <domain> [--dry-run]`: the caller's own further subscriptions whose
   address ends in `@<domain>` (ignoring case) move to the organization without a new login. The tool opens each with
   the caller's `CK`, records the job (`POST /v1/orgs/{org}/subscription-transfers`) and seals each record again under
@@ -18,7 +20,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
-  again under it; run it when `subscriptions org` says `rotation_due` (an admin was removed or demoted).
+  again under it - its subscriptions, its subscription of the second program and its company GitHub records; run it
+  when `subscriptions org` says `rotation_due` (an admin was removed or demoted).
 """
 
 from __future__ import annotations
@@ -101,7 +104,21 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         except subscriptions.Unverifiable as error:
             entry["unverifiable"] = error.code
         shown.append(entry)
-    return {"org_id": org, "subscriptions": shown, "rotation_due": answer.get("rotation_due") is True}
+    # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret
+    program = []
+    for item in rows_of(answer, "program_records") if "program_records" in answer else []:
+        record = item.get("record")
+        header = record.get("header") if isinstance(record, dict) else {}
+        header = header if isinstance(header, dict) else {}
+        program.append(
+            {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version"), "status": "logged_in"}
+        )
+    return {
+        "org_id": org,
+        "subscriptions": shown,
+        "program_subscriptions": program,
+        "rotation_due": answer.get("rotation_due") is True,
+    }
 
 
 def _domain(value: str) -> str:
@@ -236,7 +253,8 @@ def _back(account: Account, org: str, job: str) -> dict[str, Any]:
 
 
 def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:
-    """Every record of the organization opened with its key: its subscriptions and its company GitHub records, as
+    """Every record of the organization opened with its key: its subscriptions, its subscription of the second agent
+    program (`program_records`, ADR-1882 as amended on 2026-12-21) and its company GitHub records, as
     `(kind, version, body)` with the record ID in `body["__id"]`."""
     found: list[tuple[str, int, dict[str, Any]]] = []
     answer = account.call("GET", f"{_base(org)}/subscriptions")
@@ -246,29 +264,46 @@ def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tup
         found.append((KIND, version, {**body, "__id": record_id}))
     log = account.org_log(org)
     readers = cred_readers([log.state], org, excluded(account, log))
+    # absent in the answer of a hub before ADR-1882 as amended: such a hub holds no record of the kind
+    for item in rows_of(answer, "program_records") if "program_records" in answer else []:
+        record = item.get("record")
+        header = record.get("header") if isinstance(record, dict) else None
+        if not isinstance(header, dict) or (header.get("owner"), header.get("kind")) != (org, item.get("kind")):
+            raise subscriptions.Unverifiable("header_invalid")
+        version, opened = _opened_org_record(log, readers, keys, record)
+        found.append((str(item["kind"]), version, {**opened, "__id": str(header.get("id"))}))
     identities, _defaults = list_identities(account)
     for meta in identities:
         if meta.owner_kind != ORG or meta.owner_id != org:
             continue
-        item = fetch_identity(account, meta.id)
-        record = None if item is None else item.get("record")
-        header = record.get("header") if isinstance(record, dict) else None
-        author = header.get("author") if isinstance(header, dict) else None
-        member = log.state.principals.get(author) if isinstance(author, str) else None
-        if member is None or author not in readers:
-            raise subscriptions.Unverifiable("author_not_writer")
-        try:
-            checked = verify_credential(record, b64u_decode(member.sig, 32))
-            key = keys.get(int(str(checked["epoch"])))
-            if key is None:
-                raise subscriptions.Unverifiable("epoch_stale")
-            opened = parse_json(open_credential(key, record, b64u_decode(member.sig, 32)))
-        except CryptoError as error:
-            raise subscriptions.Unverifiable(error.code) from None
-        if not isinstance(opened, dict):
-            raise subscriptions.Unverifiable("params_invalid")
-        found.append(("github", int(str(checked["version"])), {**opened, "__id": meta.id}))
+        identity = fetch_identity(account, meta.id)
+        stored = None if identity is None else identity.get("record")
+        version, opened = _opened_org_record(log, readers, keys, stored)
+        found.append(("github", version, {**opened, "__id": meta.id}))
     return found
+
+
+def _opened_org_record(
+    log: Any, readers: frozenset[str], keys: dict[int, bytes], record: Any
+) -> tuple[int, dict[str, Any]]:
+    """The version and body of a record of the organization, after the check of its author: a reader of the
+    organization's credential key in the verified log (`author_not_writer` otherwise)."""
+    header = record.get("header") if isinstance(record, dict) else None
+    author = header.get("author") if isinstance(header, dict) else None
+    member = log.state.principals.get(author) if isinstance(author, str) else None
+    if member is None or author not in readers:
+        raise subscriptions.Unverifiable("author_not_writer")
+    try:
+        checked = verify_credential(record, b64u_decode(member.sig, 32))
+        key = keys.get(int(str(checked["epoch"])))
+        if key is None:
+            raise subscriptions.Unverifiable("epoch_stale")
+        opened = parse_json(open_credential(key, record, b64u_decode(member.sig, 32)))
+    except CryptoError as error:
+        raise subscriptions.Unverifiable(error.code) from None
+    if not isinstance(opened, dict):
+        raise subscriptions.Unverifiable("params_invalid")
+    return int(str(checked["version"])), opened
 
 
 def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int, dict[str, Any]]]) -> tuple[int, bytes]:

@@ -1,0 +1,23 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["day", "date"],
+    ["owner_id", "uuid"],
+    ["entity_kind", "text"],
+    ["entities", "integer"]
+  ],
+  "primary_key": ["wg_id", "day", "owner_id", "entity_kind"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "per workgroup, UTC day, owner and kind the entities whose last measured bucket lies on it",
+      "(20261215032233_runner_usage)"
+    ],
+    "primary_key": [
+      "migration 20261215032233_runner_usage"
+    ],
+    "writer": [
+      "derived, never deleted (E-66, migration 20261215032233_runner_usage)"
+    ]
+  }
+}

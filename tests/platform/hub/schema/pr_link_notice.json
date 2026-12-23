@@ -1,0 +1,24 @@
+{
+  "columns": [
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"],
+    ["task_id", "uuid"],
+    ["conflict_key", "text"],
+    ["sealed", "text"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["wg_id", "epoch", "tag"],
+  "indexes": [
+    "(task_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "notes": {
+    "primary_key": [
+      "ADR-608"
+    ],
+    "indexes": [
+      "ADR-608, migration 0093_pr_watch"
+    ]
+  }
+}

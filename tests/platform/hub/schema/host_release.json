@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["user_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["org_id", "uuid"],
+    ["enabled", "boolean"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["user_id", "wg_id"],
+  "indexes": [
+    "(wg_id)"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "primary_key": [
+      "ADR-904 stage S4a"
+    ],
+    "indexes": [
+      "the laptop bridge, migration 20261212012623_host_bridge (ADR-904 stage S4a)"
+    ]
+  }
+}

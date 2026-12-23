@@ -251,6 +251,9 @@ RULES: tuple[TableRule, ...] = (
     # the placeholders of the events the class event-contents-2026-12 removed (owner's decision of 2026-12-15)
     TableRule("event_removed", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)", append_only=True),
     TableRule("device_stream", DEVICE_ROWS),
+    # the decisions of the org's devices and the defaults of the platform and the kinds (ADR-820, 20261221211500): the
+    # migration seeds the platform and kind defaults, which the exported rows replace
+    TableRule("device_decision", "device_id IS NULL OR device_id = ANY(%(devices)s)", seeded=True),
     # the last contact of the org's devices (0095_device_presence_kept), ended at the export at the latest, and the
     # newest VM start queue of the devices it owns with the entries of its own tasks (rule E-66: no longer runtime
     # state that only the hub had)
@@ -342,6 +345,12 @@ RULES: tuple[TableRule, ...] = (
     # the due days the job reached for the org's tasks (ADR-906 section 9): the record of "once" and the event of the
     # rules, never changed
     TableRule("task_due_day", ORG_ROWS, append_only=True),
+    # the automation rules of the org, their runs and the offers to start an agent (ADR-906 section 8)
+    TableRule("automation_rule", ORG_ROWS),
+    TableRule("automation_run", ORG_ROWS, append_only=True),
+    TableRule("automation_offer", ORG_ROWS),
+    # the place of the job automation.rules in the audit chain: one row of the hub, seeded by its migration
+    TableRule("automation_cursor", ALL_ROWS, seeded=True),
     # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
     # key); a restored running follow is finished by the job of the restored hub
     TableRule("task_follow", ORG_ROWS),
@@ -404,6 +413,15 @@ RULES: tuple[TableRule, ...] = (
     # the work VM starts of the org's sessions, waiting, granted and closed (WORK-START, migration
     # 20261217193407_work_start_queue): their own record, never deleted; after session and device (foreign keys)
     TableRule("work_start", SESSION_ROWS),
+    # the attempts of the org's placed test runs (ADR-1776, migration 20261219103000_run_placement): metadata only (IDs,
+    # devices, size, states, times), never deleted; after work_start, session, task and device (foreign keys)
+    TableRule("run_placement", SESSION_ROWS),
+    # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
+    # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
+    TableRule("ci_placement", SESSION_ROWS),
+    # the placements of those starts on a device (ML-18, migration 20261222222426_work_placement): their own record,
+    # never deleted; after work_start, session and device (foreign keys)
+    TableRule("work_placement", SESSION_ROWS),
     # instructions of a child on another device than its parent (ADR-631 section 7): they go with their child
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
@@ -466,6 +484,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
+    # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
+    # 20261222201830_launcher_orders): never deleted; the boot data of a queued start carry a single-use enrollment code
+    # (D-2020-9) and never leave the hub
+    TableRule("launcher_order", DEVICE_ROWS, columns={"boot": "NULL::bytea"}),
+    TableRule("launcher_report", DEVICE_ROWS),
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
@@ -689,6 +712,10 @@ EXCLUDED: Mapping[str, str] = {
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"
     ),
+    "github_hook_delivered": (
+        "the deliveries and the newest delivery of each platform GitHub hook, kept by the feed's write: no org's data;"
+        " a restored hub gets new hooks, whose figures start with their first delivery"
+    ),
     "github_delivery_raw": (
         "every GitHub delivery of every hooked owner in the clear (ADR-1937 section 4.4): no org's export carries"
         " another owner's texts and code, and who may read which body per organization is step 2 of E-94 (ADR-1937"
@@ -697,6 +724,10 @@ EXCLUDED: Mapping[str, str] = {
     "github_delivery_relay": (
         "the relay's position in github_delivery_raw (ADR-1937 section 4.5), which no export carries: a restored hub"
         " starts at 0 against an empty table"
+    ),
+    "hub_start": (
+        "the starts and orderly stops of the hub process (agent_hub.health.restarts), no org's data: a restored hub"
+        " starts its own record anew; the hub's backup of its database holds them"
     ),
     "github_budget_word": (
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
@@ -737,6 +768,11 @@ EXCLUDED: Mapping[str, str] = {
         " audit chain, a restored hub's next changes write such rows again, and the periodic review"
         " (models.access_review) decides again for the live sessions it covers"
     ),
+    "device_decision_carry": (
+        "runtime state: the carries of a former operator root the devices asked for in their outbox pushes (migration"
+        " 20261221211500_device_decision); the decision itself is in device_decision and the audit chain, and a"
+        " restored hub's devices ask again at their next start"
+    ),
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
@@ -753,7 +789,9 @@ EXCLUDED: Mapping[str, str] = {
     ),
 }
 
-EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery", "github_delivery_raw", "prompt_route_start"})
+EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
+    {"github_delivery", "github_delivery_raw", "prompt_route_start", "hub_start"}
+)
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 

@@ -1,0 +1,73 @@
+{
+  "columns": [
+    ["scope_id", "uuid"],
+    ["scope_seq", "bigint"],
+    ["id", "uuid"],
+    ["scope", "text"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["author_id", "uuid"],
+    ["author_kind", "text"],
+    ["kind", "text"],
+    ["ref", "text"],
+    ["epoch", "integer"],
+    ["ts", "timestamp with time zone"],
+    ["lh", "integer"],
+    ["header_text", "text"],
+    ["ct", "bytea"],
+    ["sig", "bytea"],
+    ["size", "integer"],
+    ["origin_device_id", "uuid"],
+    ["origin_seq", "bigint"],
+    ["received_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["scope_id", "scope_seq"],
+  "unique": [
+    "id"
+  ],
+  "indexes": [
+    "(task_id, scope_seq)",
+    "(session_id, kind, scope_seq)",
+    "(kind, ref)",
+    "(received_at)",
+    "(session_id, scope_seq) WHERE (session_id IS NOT NULL)",
+    "(task_id, received_at DESC) WHERE (kind = 'prompt'::text)",
+    "(task_id, scope_id, scope_seq) WHERE (kind = 'task.meta'::text)",
+    "(task_id, scope_seq DESC) WHERE (kind = 'task.agent_name'::text)",
+    "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)",
+    "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "scope_id": {"uuid": "new"},
+    "scope_seq": 1,
+    "id": {"uuid": "new"},
+    "scope": "wg",
+    "org_id": {"uuid": "new"},
+    "wg_id": null,
+    "task_id": null,
+    "session_id": null,
+    "author_id": {"uuid": "new"},
+    "author_kind": "user",
+    "kind": "prompt",
+    "ref": "",
+    "epoch": 1,
+    "ts": {"time": "now"},
+    "lh": 0,
+    "header_text": "{}",
+    "ct": {"bytes": "6374"},
+    "sig": {"bytes": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"},
+    "size": 2,
+    "origin_device_id": null,
+    "origin_seq": null,
+    "received_at": {"time": "now"}
+  },
+  "notes": {
+    "indexes": [
+      "the responsible person's first task.meta (ADR-1164, migration 20261214162345_event_task_meta_scope)"
+    ]
+  }
+}
