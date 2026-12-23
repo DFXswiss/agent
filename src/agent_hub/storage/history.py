@@ -833,7 +833,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "metric_latest": (
             "3c",
-            "the key, device, session and state of the newest sample of each entity, replaced only by a newer sample;"
+            "the key, device, session, state and six figures of the newest sample of each entity, replaced only by a"
+            " newer sample;"
             " every sample is in metric_sample and metric_sample_removed (outbox.handlers_metrics.LATEST)",
         ),
         "metric_rollup_2h": (
