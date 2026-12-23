@@ -995,6 +995,13 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
             ),
             (
+                # a refused start of heavy checks, every column filled (migration 20261223180000_ci_start)
+                "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
+                " created_at, ended_at, device_id) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, %s, ARRAY['e2e'], %s,"
+                " 'refused', 'unknown_check', %s, %s, %s)",
+                (new_id(), org, wg, "a" * 40, writer.id, now, now, new_id()),
+            ),
+            (
                 # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
                 "INSERT INTO hub.merge_operation (operation_id, wg_id, task_id, actor_id, repo, number, head_sha,"
                 " epoch, tag, answer, at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 7, %s, 1, %s, %s::jsonb, %s)",

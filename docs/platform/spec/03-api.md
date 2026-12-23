@@ -683,6 +683,16 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     The same key with the same fields answers the first request unchanged; the requesting person or an admin cancels (a queued request ends at once; a running one, and a queued one that waits in its base's merge queue, is marked `cancel_requested`); audit `pr.merge_request {event, origin, state, reason, attempts}`; read audit `read.workgroup.merge_requests`.
     A refused request names every blocker in `blockers`, `[{code, text}]` in the order of the assessment, null otherwise ([ADR-1822](../adr/1822-an-authorized-agent-tells-the-hub-to-merge-now.md); the agent tool's `pr merge` asks and follows in one step)
     Since ADR-1821 a request into `main` of `dfxswiss/agent` is refused `403 forbidden` reason `release_approval_required`, whoever asks and whatever grant they hold: only two release approvals order it (next endpoint).
+- Endpoint: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=&before=` / `POST /v1/workgroups/{wg}/ci-starts` **(docs/platform/pull-request-records.md "The comments end"; only while the switch `ci_start_action` is on)**
+  - Right: wg:read / wg:write
+  - Request → Response: → `{starts:[ci_start], cut}` (a page of 20 of the pull request, newest first; `before` a start of the page before, the next page ends before it, another value `400 request_invalid`) / `{repo, number, head_sha, checks}` → `ci_start`.
+    `ci_start` is `{id, repo, number, head_sha, checks, actor_id, state, reason, created_at, ended_at, device_id}`: a start of the checks `checks` of exactly `head_sha`, 0-20 names of `.agent/ci.json`, light or heavy, none for every heavy check.
+    It starts them as the comment `/agent-ci run <head sha> [<check> ...]` does (ADR-889 section 2 point 5); the hub stores it `open` and answers at once (`hub.ci_start`).
+    Refusals: `403 forbidden` without write rights; a session `403 mode_needs_instruction`; `404 not_found` for a pull request of a repository the organization does not keep and coordinate, or one no task of the workgroup is linked to.
+    Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head) or `duplicate` (a start of the head is open), each audited `pr.ci_start` with result `denied`.
+    `state` is `open`, `taken` or `refused` (with the controller's one `reason` `unknown_check`).
+    While the row stays open, a read derives from the kept pull request `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour).
+    Audit `pr.ci_start {event, state, reason, checks}`; read audit `read.workgroup.ci_starts`; while the switch is off the routes do not exist (`404`)
 - Endpoint: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` / `POST …/release-approvals` **(ADR-1821, only while the switch `merge_requests` is on)**
   - Right: wg:read / wg:write, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
   - Request → Response: → `{requests:[release_approval_request]}` / `{target, seq, text, proposal_sig, credential_id, signature}` → `release_approval_request`: one approval of the release text `dfx-agent-release-v1` the device of deploy target `target` proposed as mailbox entry `seq` (`hub.release_request`, `hub.release_approval`).
@@ -5523,6 +5533,16 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     An order of another device's session, or one that is unknown, is `404 not_found`; an outcome of an order that is not open, or a repeated `handed`, changes nothing and answers its state.
     While another request holds the order's pull request longer than 50 ms (ADR-1088 §14) it answers `503 unavailable` with `Retry-After: 1` and takes nothing; the device reports the outcome again with its next fetch.
     Audited `pr.auto_fix {pull_id, event, order_id, reason, code}` (actor the device); counted as `agent_auto_fix_total{event}`; while the switch is off the route does not exist (`404`).
+- Endpoint: `GET /v1/device/ci-starts` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
+  - Right: device:wg
+  - Request → Response: → `{starts:[{id,repo,number,head_sha,checks,created_at}], cut}`: the open starts of checks of the workgroups the device is assigned to whose head is still the head of the open pull request.
+    They come oldest first, at most 20 (one line of the runner's socket), none older than one hour, for its CI controller (`agent_runner.ci.starts`); read-logged `read.device.ci_starts`; while the switch is off the route does not exist (`404`).
+- Endpoint: `POST /v1/device/ci-starts/{start}` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
+  - Right: device:wg
+  - Request → Response: `{outcome, reason}` (`taken` with reason null, or `refused` with `unknown_check`; another body `400`) → `{state}`: the one end of an open start of the device's workgroups whose head is still the head of the open pull request.
+    It is one conditional update, so a start is taken at most once, also across restarts of the controller and between two controllers; the controller runs a start only after the hub confirmed its `taken`.
+    The same end again by the same device answers its state and changes nothing (a lost answer recovers); another end of an ended start is `409 conflict` reason `ended`, of an open start whose pull request closed `not_open`, whose head was pushed over `not_the_head`, older than one hour `expired`; an unknown start or one of another workgroup `404 not_found`.
+    Audited `pr.ci_start {event, state, reason, checks}` (actor the device); while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/device/notices` **(ADR-1316 P4)**
   - Right: device:any
   - Request → Response: → `{notices:[{id,kind,session_id,prompt_id,text,line,covers}]}`: the open notices the calling device is to hand to sessions it runs, with the hub's text: the device writes no text (rule E-88).

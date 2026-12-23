@@ -458,6 +458,8 @@ RULES: tuple[TableRule, ...] = (
     # merge grants, merge requests and the merge freeze (ADR-1660)
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    # the starts of heavy checks as a platform action (20261223180000_ci_start)
+    TableRule("ci_start", "wg_id = ANY(%(wgs)s)"),
     # the pinned answer of a session's github.merge (ADR-1905, 20261221135740_merge_operation)
     TableRule("merge_operation", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the cases of the moved-target check, every step append-only (ADR-1316 P9b, 20261221212136_moved_target_event)

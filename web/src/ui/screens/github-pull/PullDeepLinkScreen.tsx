@@ -49,7 +49,8 @@ import { CARD, CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
-import { mergeRequestsOn } from '../../../core/work/features';
+import { ciStartOn, mergeRequestsOn } from '../../../core/work/features';
+import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
@@ -225,6 +226,26 @@ export function MergeSections({ pull, hits }: { readonly pull: PullRef; readonly
   );
 }
 
+/** "Heavy checks" once per organization and workgroup that links the pull request, only while the hub has the switch
+ *  `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"). */
+export function CiStartSections({ pull, hits }: { readonly pull: PullRef; readonly hits: readonly DeepLinkHit[] }) {
+  const { app } = useAppEnv();
+  const on = useStore(ciStartOn, app.store);
+  const places = useMemo(() => {
+    const seen = new Map<string, { readonly org: string; readonly wg: string }>();
+    for (const hit of hits) seen.set(`${hit.org} ${hit.link.wg}`, { org: hit.org, wg: hit.link.wg });
+    return [...seen.values()];
+  }, [hits]);
+  if (!on) return null;
+  return (
+    <>
+      {places.map(({ org, wg }) => (
+        <CiStartSection key={`${org} ${wg}`} org={org} wg={wg} repo={pull.repo} number={pull.number} />
+      ))}
+    </>
+  );
+}
+
 function Found({
   pull,
   found,
@@ -268,6 +289,7 @@ function Found({
       {/* the records of the pull request and the to-dos of its tasks, behind `pull_records` and `task_todos` */}
       <PullRecords pull={pull} hits={hits} />
       <MergeSections pull={pull} hits={hits} />
+      <CiStartSections pull={pull} hits={hits} />
       <ReleaseSections pull={pull} hits={hits} />
       {tasks.map(({ org, responsible }) => (
         <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
