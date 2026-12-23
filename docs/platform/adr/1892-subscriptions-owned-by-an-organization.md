@@ -161,7 +161,7 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
   The address of such a subscription stands only in its sealed record, which only an admin opens (section 2); a member who may only use it saw nothing of it.
 - Decision: the client that opens a record writes its address once more as the org-scope event `subscription.address` (`ref` the record ID, body `{email}`, `contracts/changes/SUBSCRIPTION-ADDRESS.md`), sealed with the organization's scope key like every sealed name of the organization (`member.name` of ADR-073, the names of ADR-906).
   Every member opens it in the browser; the hub stores ciphertext and never sees the address (KM-36 holds); a member of another organization holds no key of that scope and receives none of its events.
-  No new cryptography, no new endpoint, no migration: `POST /v1/events` and the event reads take one more kind.
+  No new cryptography, no new endpoint, no migration: `POST /v1/events` and the event reads take one more kind, and the hub checks its writer (below).
 - Writers, an admin: once per sign-in, an active admin's browser reads the organization's subscriptions with every record sealed as stored in one request (`GET /v1/orgs/{org}/subscriptions?records=sealed`, new optional query value).
   It opens the records without an address with the organization's credential key, also the organization's record of the second program, and sends the addresses in one request (`web/src/core/subscriptions/orgs.ts` `syncOrgAddresses`).
   So the sync is a fixed number of requests whatever the number of records, never one request per record.
@@ -170,16 +170,25 @@ The owner's order of 2026-12-23 (verbatim): "bei all diesen abos muss die email 
 - The second program's login (decision of 2026-12-23): its record (`openai_subscription`) holds the program's access token, a JWT whose claims name the account (`https://api.openai.com/profile`.`email`, else `email`).
   The client that opened the record takes the address from these claims (`tokenAddress`) and writes it like every other; no contract and no runner change.
   A token without such a claim (one pasted by hand) has no address: its row says so with the step that repairs it (a new login under "Model access").
-- Readers trust an author, not the hub: the hub takes the kind from every member (right `org_member`, so a person who shares a record needs no admin).
-  A reader takes the newest verified event of a `ref` only from an author who may open the record:
-  an active admin of the scope's organization by its verified log for a subscription the organization owns (`owner_id` the organization);
+- The hub checks the writer when it receives the event (Review 1 of the pull request, decision of 2026-12-23; `agent_hub.events.addresses`, check 6b of `agent_hub.events.store`, for every way into `hub.event`).
+  The kind matrix says `org_member`, so a person who shares a record needs no admin; the hub narrows that to an author who may open the record its `ref` names in `hub.credential`:
+  an active admin of the event's organization for a record that organization owns;
+  the owner or an agent of the owner for a person's record, which includes the operator for a record of its pool;
+  anything else - no subscription record under that ID, another organization's record, another author - is `403 forbidden`.
+- The hub bounds a flood: one record holds at most 10 such events per organization scope (`ADDRESSES_PER_REF`, `403 forbidden` beyond; checked under the lock of the scope's head).
+  A client writes only a missing or changed address, so a record needs a handful in its life, and the newest 5 pages of 1000 events a reader reads hold every trusted address of an organization with up to 500 subscriptions.
+- Readers check the author once more as a second line: the newest verified event of a `ref` only from an active admin of the scope's organization by its verified log for a subscription the organization owns;
   the owner or an agent of the owner for a person's share;
-  a holder of the platform role `operator` by the verified platform log for one of the pool whose owner the hub does not name.
-  Every other author is ignored, so no member can rename another's subscription.
+  a holder of the platform role `operator` by the verified platform log for one of the pool.
+  Whether a row is an organization's, a person's or the pool's the reader takes from the hub's `owner_id` (an organization the reader knows by ID, a person, none for the pool), as the grouping of ADR-754 does: for that fact the reader relies on the hub.
+- Limit: the operator's pool also reaches organizations the operator is no member of.
+  An organization's scope has no public key a non-member could seal to: its scope key is wrapped only for its members' identity keys (04-crypto.md section 6), and the hub takes an event only from a principal of the organization's verified log.
+  So nobody can store the address of such a pool row there; the row says so with the step that works - an admin invites the operator, who then opens "My subscriptions" (`address.missing.outside`).
+- A read of the addresses that fails stays failed: its rows say that the address is not loaded, with the reload (`address.missing.unloaded`), never that it is not stored.
 - Display, one rule for the web and the agent tool: every place that names a subscription uses one function - in the web `subscriptionNames` of `web/src/ui/subscriptions/texts.ts`, in the agent tool `agent_platform/subaddresses.py` (`subscriptions list`, `summary`, `usage`, `session show`, `task usage`).
   The address is the title; an own name, "own sessions" or the second program is its second line; never an owner's member name and never a placeholder.
   Where no address can be shown the title says exactly that with the subscription's ID and the step that repairs it (which admin, owner or operator opens "My subscriptions", a new login of a record that names none or of the second program, a reload).
-- A subscription of the operator's pool in an organization the operator is no member of keeps the sentence that the operator stores its address (decision of 2026-12-23).
+- A subscription of the operator's pool in an organization the operator is no member of keeps an explicit sentence (decision of 2026-12-23): after Review 1 it names the step that works there (the limit above), not a step of the operator that cannot store it.
 
 ### 7. Performance
 

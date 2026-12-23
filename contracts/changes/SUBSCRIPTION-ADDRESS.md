@@ -7,7 +7,8 @@ subscription is titled with its e-mail address; "Name noch nicht bekannt" is not
 ## Events (`events/`)
 
 - New: `subscription.address` (`body_subscription_address`: `{email}`, the pattern and length of the address of
-  `credentials/claude_subscription.json`), organization scope, authored by any member (right `org_member`), header
+  `credentials/claude_subscription.json`), organization scope, right `org_member` in the matrix (narrowed by the
+  hub's check of the writer below), header
   `wg` and `task` empty, `ref` the subscription's record ID (a UUID).
   Entered in `enums/event-kinds.json`, `events/kinds.json`, `common.json` (`event_kind` and the header's `kind`), the
   vectors `vectors/log-events.json` (`matrix`, regenerated) and `vectors/features/kinds.json` (`resync.on` and
@@ -15,10 +16,19 @@ subscription is titled with its e-mail address; "Name noch nicht bekannt" is not
   `OTHER_KINDS` of `web/src/core/store/focus.ts`.
   Not pulled by a device (`device_pull` false; `agent_hub.device.pull.ORG_KINDS` does not name it).
   Fixtures `valid/{basic,subdomain}.json`, `invalid/{missing-email,no-at,extra-field,two-lines}.json`.
-- The hub accepts it from every member; whom a reader trusts is the client's rule: the newest verified event of a
-  `ref` whose author may open the record - an active admin of the scope's organization for a subscription the
-  organization owns, the owner (or an agent of the owner) for a person's, a holder of the platform role `operator` by
-  the verified platform log for one of the operator's pool whose owner the hub does not name.
+- The hub checks the writer on receipt (`agent_hub.events.addresses`, for every way into `hub.event`): only an author
+  who may open the record its `ref` names in `hub.credential` - an active admin of the event's organization for a
+  record that organization owns, the owner or an agent of the owner for a person's record (the operator for one of
+  its pool) -, and at most 10 such events per record and organization scope; anything else is `403 forbidden` (an
+  existing code; no new error code, no new detail).
+- A reader checks the author once more: the newest verified event of a `ref` only from an active admin of the scope's
+  organization for a subscription the organization owns, the owner (or an agent of the owner) for a person's, a holder
+  of the platform role `operator` by the verified platform log for one of the operator's pool.
+  Whether a row is an organization's, a person's or the pool's it takes from the hub's `owner_id`, as the grouping of
+  ADR-754 does: for that fact the reader relies on the hub.
+- A pool row in an organization the operator is no member of cannot get an address: an organization's scope has no
+  public key a non-member could seal to, and the hub takes events only from members.
+  The row names the step that works (an admin invites the operator).
 
 ## Endpoint (`api/org-subscriptions.*`)
 
