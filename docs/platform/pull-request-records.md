@@ -217,8 +217,9 @@ The reviewer cannot forget it, and the finding and the to-do cannot differ.
   The hub's booking of a finished task (`task.complete`) gets this second condition.
 - Self-contained pull requests: the quality rule of [`docs/a38.md`](../a38.md) that a finding is fixed in the pull request holds for merge blockers.
   A to-do is fixed in a later pull request of the same task.
-- Complete tests: a missing test stays a finding.
-  It holds the merge where the repository's checks measure it and fail; otherwise it is a to-do.
+- Complete tests: a missing test stays a finding and is a to-do, never a merge blocker of its own (decided by the owner on 2026-12-23).
+  Where a check of the repository measures the coverage and fails, the failed check holds the merge like every other failed check.
+  This replaces the sentence of the quality rules of [`docs/a38.md`](../a38.md) that complete tests are never deferred.
 - Defects from before: reported as today, and filed as a task of their own instead of counted against the pull request.
 - Review 1 runs until it finds no merge blocker, then records; its to-dos go with the record.
   The limit of five complete passes stays.
@@ -309,7 +310,6 @@ Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `findin
 
 ## Decisions the owner still has
 
-- Whether a missing test is a to-do when the checks are green, as written above, or always a merge blocker, as the quality rules say today.
 - Whether a release into production is held by open to-dos of the tasks it contains.
   Recommended: no; the release page shows their count.
 - The repository is public, and reviews become visible to members only.
