@@ -97,6 +97,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `central_builds` | `central/reconcile.py` (the central executor's steps of the image builds the hub orders, ADR-538 section 4c) | credential |
 | `central_channel` | `central/reconcile.py` (a central executor reports its archive channel's address, ADR-538 step P4) | credential |
 | `central_device_builds` | `central/reconcile.py` (a runner device's builds the hub placed on it, ADR-538 section 4c) | execution:CI |
+| `ci_placed_checks` | `ci/reconcile.py` (a runner device's CI checks the hub placed on it from another device's controller, ML-20) | execution:CI |
 | `central_minted` | `central/reconcile.py` (the minted GitHub tokens handed to the central executor, ADR-538 step P4) | credential |
 | `central_operations` | `central/reconcile.py` (a central executor's operation protocol and execution, ADR-538 step P4 part 6) | credential |
 | `credentials` | `credentials/reconcile.py` | credential |
@@ -118,7 +119,7 @@ The steps of the runner's registry (`<area>/reconcile.py:STEPS`), run on every r
 | `mac` | `mac/reconcile.py` | execution:VM |
 | `vm_switch` | `vm/reconcile.py` | execution:VM |
 | `workvm` | `workvm/reconcile.py` | execution:VM |
-| `run_placements` | `runplace/reconcile.py` (the test runs the hub placed on this device, rule E-92, ADR-1776) | execution:VM |
+| `run_placements` | `runplace/reconcile.py` (the hub's placed test runs, E-92, ADR-1776; only while its switch `placed_test_runs` is on) | execution:VM |
 | `revoked` | `assignments/reconcile.py` | execution:support |
 | `assignments` | `assignments/reconcile.py` | execution:support |
 | `billing` | `billing/reconcile.py` | execution:support |
