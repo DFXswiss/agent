@@ -474,6 +474,16 @@ the contract changes `contracts/changes/WM-03.md`).
   sub-tasks starts the count again), then the follow ends `failed` (`attempts_exhausted`); key numbers another task took meanwhile end it `failed` (`keys_exhausted`); the sub-tasks
   left stay in their topic, and the next move of the parent starts a new follow (`done` in that request when every
   sub-task has the new topic already).
+  A failed follow can also be taken up again without a move (owner decision: "A retry command of its own for a failed
+  follow job: yes, as a small separate pull request"): `POST /v1/tasks/{task}/follow/retry`, with the right of a move
+  of the task, gives it a new generation, its failed steps 0, no reason and no end, due at once, and the person who
+  retried as its requester (a rule's follow loses its rule and run), all in one statement on its row under
+  `TREE_LOCK`; with no sub-task left off the parent's topic and no frames owed it ends `done` in that request.
+  A follow that runs or is done is refused (`409 conflict`, `follow_not_failed`); the request moves no sub-task, and
+  its audit row `task.follow_retry` names who retried and the reason the follow had failed with; the failed follow
+  stays in the row history (E-66).
+  A follow failed `keys_exhausted` may be retried as well, and fails again after its next step until the topic has
+  numbers for its sub-tasks; the agent tool's `task subtasks-follow-retry` and "Try again" on the task page send it.
   Each follow has a `generation`, one above the follow it replaces; the job ends a follow and counts its failures
   only while the row still has the generation it read, so a move that commits while the job ends the frames of the
   previous follow is never marked `done` with its sub-tasks off the new topic; the task page and the agent tool never
@@ -487,7 +497,8 @@ the contract changes `contracts/changes/WM-03.md`).
   its parent's topic is the next move of the parent, or a write of that sub-task's topic, which takes `TREE_LOCK`
   before its row.
   The follow is the repair of a call of ADR-1191 and runs whatever the feature switch says (ADR-1191 section 6); only
-  its read route, the agent tool's `task subtasks-follow` and the line of the task page belong to the feature.
+  its read and retry routes, the agent tool's `task subtasks-follow` and `task subtasks-follow-retry` and the line of
+  the task page belong to the feature.
   A writer that does not name the task in the setting `hub.subtask_follow` - the previous hub code, a session of the
   owner - still moves the sub-tasks in its update through the trigger `task_subtask_topic`.
   A move under another epic changes the epic every sub-task derives when its row is read: the request records that

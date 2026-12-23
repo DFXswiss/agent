@@ -2388,8 +2388,17 @@ followed a move of it, else `{state, topic_id, requested_at, finished_at, attemp
 `attempts_exhausted` (the job's step failed five times in a row), the topic the task was moved to, when, when it
 ended, the failed steps in a row, and the task's sub-tasks now and those without its topic; a tree lives in one
 workgroup, so every sub-task counted is one the reader reads (invariant 2).
-A failed follow is final; the next move of the task starts a new one (`done` in the move's own request when every
-sub-task has the new topic already), and a new move while one runs replaces it.
+A failed follow stays failed until the next move of the task starts a new one (`done` in the move's own request when
+every sub-task has the new topic already) or a person takes it up again, and a new move while one runs replaces it.
+`POST /v1/tasks/{task}/follow/retry` (`task:write`, the right of a move of the task; body `{}`) takes a `failed`
+follow up again for the job: a new `generation`, `attempts` 0, no `reason` and no `finished_at`, due at once, the
+person who retried as its requester; it answers as `GET /v1/tasks/{task}/follow` does, `running`, or `done` at once
+when no sub-task is left without the task's topic and no frames are owed.
+A follow that runs or is done is `409 conflict` with `detail.reason` `follow_not_failed`; a task whose sub-tasks never
+followed it answers `404 not_found` like an unknown task or one the caller does not read.
+A follow failed `keys_exhausted` may be retried and ends `failed` again after its next step until the topic has key
+numbers for its sub-tasks.
+Audit `task.follow_retry` (`reason`, the reason it had failed with; `state`, `running` or `done`).
 The job ends a follow only while it is still the follow it worked on (its `generation`), so a new move never inherits
 an end meant for the follow it replaced; should a follow still say `done` while `pending` is above 0, a reader sees
 those sub-tasks all the same - the task page names how many lack the task's topic and `task subtasks-follow` answers
@@ -2449,7 +2458,7 @@ topic: `topic_id` for it is refused with that same `409` (integrity stays on, in
 or audited as a change the database did not store, invariant 5); every other request is taken as before the feature,
 and a parent's move takes its sub-tasks along after the request, each audited with `cause` `parent_moved` (the job
 `workitems.follow` runs in both switch states: it is the repair of a call of ADR-1191, section 6; its route
-`GET /v1/tasks/{task}/follow` is the feature's, `404` while it is off).
+`GET /v1/tasks/{task}/follow` and `POST /v1/tasks/{task}/follow/retry` are the feature's, `404` while it is off).
 
 **Keys for every writer.**
 A task that enters a topic with started keys gets its next number from the trigger

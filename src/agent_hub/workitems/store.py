@@ -112,7 +112,8 @@ the task's row), the create of a task with a topic (`lock_create`, before `appen
 (`lock_keys`, before its reads and its audit row), a move of many tasks (`agent_hub.boards.ranks.move_many`, before
 the rows it moves) and a step of the job `workitems.follow` (`agent_hub.workitems.follow.step`: 1 and 2, then the
 parent's row of `hub.task_follow` and the sub-tasks' rows in the order of their IDs, then the audit lock; the fields
-route that moved the parent wrote that row after the parent's row, under 1, so the two never wait in a circle). The
+route that moved the parent wrote that row after the parent's row, under 1, so the two never wait in a circle), and a
+retry of a failed follow (`agent_hub.workitems.follow.retry`: 1, then the follow's row, then the audit lock). The
 triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a path
 of this release they hold already (advisory locks are re-entrant), so the trigger takes nothing new after 3 or 4. The
 trigger `task_rank_assign` takes no lock. A write that names none of these fields, and an insert without a topic (a
