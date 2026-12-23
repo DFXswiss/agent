@@ -76,8 +76,10 @@ def test_a_write_names_the_version_it_replaces(desk: Desk) -> None:
     assert _read(desk, subject)["version"] == 4
 
 
-@pytest.mark.parametrize("version", [-1, 2**31, "1", 1.5, True])
+@pytest.mark.parametrize("version", [-1, 2**31, "1", 1.5, True, None])
 def test_a_version_out_of_form_is_refused(desk: Desk, version: Any) -> None:
+    """Out of the contract's form, also an explicit `null`: the field is left out for a write without the check, and
+    `null` is no version (`org-topic-types-put.request.json` takes an integer when the field is there)."""
     response = desk.scene.admin.browser.put(
         f"/v1/orgs/{desk.org}/topics/{topic(desk)}/types",
         json={"types": [BUG], "expected_version": version},
