@@ -3494,11 +3494,18 @@ Otherwise the runner provisions the direct form:
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
-  The organization's subscription of the family (ADR-1882 as amended on 2026-12-21, an order `shared` with the
-  record's ID) has no direct form: only a central executor's relay opens it (above; [KONZEPT E-95](../KONZEPT.md#e-95), ADR-1892 §6 as
-  amended), so on the direct path a start, resume or renewal under such an order is `order_invalid`
-  (`model.ordered._program_own`, `model.gateways._ordered_entry`), the gateway keeps no token of it and never takes the
-  owner's own record in its place, and the session takes the hub's next order.
+  The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
+  with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
+  organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with
+  the organization's key, else `unreadable`; never another record and never the owner's own in its place.
+  A renewal under that order renews it in place (`model.gateways._ordered_entry`; the stamp names the organization).
+  A switch away from another owner's record - an order of the owner's own record while the gateway holds the
+  organization's - is a change of the installed owner and goes through the ordered provisioning
+  (`model.gateways._ordered_entry`, `model.ordered.provide`): an own record that does not open is refused
+  (`access_refused`, `unreadable`) and the organization's credential withdrawn, never kept.
+  Without an order the renewal of the owner's own record never changes the installed owner
+  (`model.gateways.owner_target`): the gateway keeps what it holds (ADR-818 §7), and a purge of the organization's
+  record withdraws it.
   An order of `platform`, of a shared API key or of a token file is `order_invalid` as well.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
   program's (`provision.LOG_PROVIDERS`, ADR-775 §3 as amended on 2026-12-23); a family outside the list would make it
