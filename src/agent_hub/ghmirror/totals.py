@@ -35,8 +35,8 @@ day's rows of `hub.gh_count` keep the true names. With the closed labels and cau
 again in pages of `PAGE` by their keys - `hub.gh_count` by its primary key, `hub.gh_compare` by its primary key, the
 open reasons by their ID through the partial index `gh_sync_reason_id_open` - and compared with `hub.gh_total`: a
 counted name the total does not name belongs to `OTHER`. Every statement reads at most one page; the check prints each
-drift and exits 1 when there is one. A drift is a defect of a statement that moves a total: it is reported, not repaired, and the fix of that
-defect brings the repair of the totals it left.
+drift and exits 1 when there is one. A drift is a defect of a statement that moves a total: it is reported, not
+repaired, and the fix of that defect brings the repair of the totals it left.
 """
 
 from __future__ import annotations
