@@ -1,0 +1,6 @@
+{
+  "summary": "The guest takes the hub's switches of the review records with a session's start and renders the rules file with their blocks (harness.rule_switches).",
+  "parts": [
+    "contracts/guest/sessions-create.request.json"
+  ]
+}

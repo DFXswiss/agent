@@ -44,8 +44,10 @@ organization is `404 not_found` like an unknown one.
   time with microseconds (`CURSOR_RE`). Three
   rows by key (`records.store.pull_of`, the same pull requests `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
   answers, and the repository's organization) and one range of `pull_record_by_pull`.
-- `findings`: the record (`{record, findings}`) and its findings by position, at most `MAX_FINDINGS`: two rows by key
-  (the record, its organization) and one range of the key of `hub.pull_finding`.
+- `findings`: the record (`{record, findings}`) and its findings by position, at most `MAX_FINDINGS`, only for a record
+  of a listed and coordinated repository of the organization, as `records` (`records.store.coordinated`; another one is
+  `404 not_found`): three rows by key (the record, its repository, its organization) and one range of the key of
+  `hub.pull_finding`.
 
 The extension of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (`counts`, `head_records`) is
 `agent_hub.records.store.pull_extension`, which `agent_hub.pulls.routes.get_pull` calls in its transaction while the
@@ -325,7 +327,9 @@ async def get_findings(context: Context, principal: CurrentPrincipal, *, org: st
 
     def work(connection: Any, org_id: UUID, _user: UUID) -> dict[str, Any]:
         found = store.record(connection, org_id, record_id)
-        if found is None:
+        # the same repositories as the records of a pull request (`store.pull_of`): one the hub no longer lists or
+        # coordinates answers no record, also by its ID
+        if found is None or not store.coordinated(connection, org_id, found.repo):
             raise HubError("not_found")
         rows = store.findings(connection, org_id, record_id)
         return {"record": found.api(), "findings": [row.api() for row in rows]}

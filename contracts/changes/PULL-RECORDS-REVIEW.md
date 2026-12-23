@@ -43,7 +43,7 @@ No field of an existing answer changes while the switch is off.
 - The counts and records at the head in `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` are those of the `head_sha` of the same answer.
 - `reviews` of that answer, and the reviewed head and the findings of the coordinator's Review 1 scope, name review comments only (rows of `hub.core_review` with a comment ID): a row whose source is a review record is never one of them.
 - H3f refuses after the dedupe slot: the same verdict repeated under a new operation ID is a `duplicate`.
-- A repository that is no listed core repository and a pull request without a kept row refuse nothing: the verdict is accepted and the review stays a comment.
+- A repository that is no listed core repository and a pull request without a kept row refuse nothing: the verdict is accepted; in the first case the review stays a comment, in the second the session rules say what follows (DFXswiss/agent#2364).
 - Both routes are members only, also for a public repository; a record of another organization is `404 not_found`.
 - Migration `20261223190000_pull_record_agreement` adds the counts of the comparison of record and comment to `hub.core_pull`.
 
