@@ -67,9 +67,9 @@ export function datesProblem(start: string, due: string): 'invalid' | 'order' | 
   return null;
 }
 
-/** A month in words for `locale` ("Jan 2027"). */
-export function formatMonth(day: string, locale: Locale): string {
-  return new Intl.DateTimeFormat(locale, { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(
-    new Date(dayNumber(day) * MS_PER_DAY),
-  );
+/** A month in words for `locale` ("Jan 2027"; the short form "Jan" without the year). */
+export function formatMonth(day: string, locale: Locale, style: 'long' | 'short' = 'long'): string {
+  const options: Intl.DateTimeFormatOptions =
+    style === 'long' ? { month: 'short', year: 'numeric', timeZone: 'UTC' } : { month: 'short', timeZone: 'UTC' };
+  return new Intl.DateTimeFormat(locale, options).format(new Date(dayNumber(day) * MS_PER_DAY));
 }

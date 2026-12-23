@@ -1175,6 +1175,10 @@ specification is 06-web.md §12.1b).
      sentence that starts or ends with it reads right.
   5. The arrows are drawn between the bars the chart shows, measured where they stand; each row also names its
      dependencies in words (the link's description), a late one as late, so no arrow is the only way to know one.
+     On a phone, where the bars stand below the names and an arrow would cross them, the words are shown instead of
+     the arrows.
+     The axis names every second Monday in the month view, the months in the quarter view (the period names the
+     years), and every second mark on a phone; each mark is a short line below the names.
   6. The dates of the task page change in a small form of two native date fields (1900 to 2999), opened by "Change
      dates"; "Save" sends only what changed, an emptied field clears its date; the form says a start after the due date
      before it sends anything, and the focus goes back to "Change dates" at once and stays there while the write waits.
@@ -3503,6 +3507,28 @@ reused element of the web client a file of the package imports it and uses it be
 - New beside an existing element: the header search
   - Existing element: the title search of the task overview (`web/src/ui/screens/tasks/OverviewScreen.tsx`, 06-web.md §5.1a)
   - Its different job: the header search jumps to one task from anywhere (a key, a number) and leads a title to the overview's search; the overview's search filters that page's list
+
+**Reused and added by WM-22** (pull request #2179; places as on its branch).
+
+- Reused: the hub's timeline of WM-09 (`GET /v1/orgs/{org}/topics/{topic}/timeline`), read with the reader's zone `readerZone`, `servedZone`, `markRefused` and `zoneRefused` (`web/src/core/work/zone.ts:36`, `:59`, `:51`, `:41`), its rows and readers stored with `putTasks`, `isTaskRow` and `putListReaders` (`web/src/core/store/slices/tasks.ts:371`, `:249`, `web/src/core/work/reader.ts:67`)
+  - For: the timeline's read, the same zone rule as every read of the per-reader object
+- Reused: the one write of the hub fields `putFields` and `WorkFields` (`web/src/core/tasks/tickets.ts:279`, `:170`), on the task page through `useFieldWrite` (`web/src/ui/screens/task/work/useFieldWrite.ts:20`) with `DetailItem`, `refusedText` and `useTaskWords` (`web/src/ui/screens/task/work/parts.tsx:60`, `:39`, `:17`)
+  - For: the dates of a moved bar, of the section "Dates" and of "Create"; `WorkFields` gains `start_date` and `due_date`
+- Reused: the one drag and drop of WM-06 `useDragDrop`, `DragHandle`, `dropZone`, `PendingMark`, `Refusal`, `RefusalBox`, `Announcer` and `refusalText` (`web/src/ui/work/DragDrop.tsx:145`, `:418`, `:403`, `:737`, `:773`, `:795`, `:732`, `:392`) with `placeOf` and `refusalOf` (`web/src/core/work/dnd.ts:76`, `:84`)
+  - For: moving a bar or its due date, the days of the period as its places; no second behaviour
+- Reused: the shared parts `Progress` (`web/src/ui/work/Progress.tsx:48`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`), `taskWords` (`web/src/core/work/label.ts:32`), `RowTypeIcon` (`web/src/ui/work/TicketParts.tsx:21`), `useReader` (`web/src/ui/work/hooks.ts:127`), `selectRowsOf` (`web/src/core/work/children.ts:78`), `useOrgView`, `useTitle` and `useTitles` (`web/src/ui/screens/tasks/hooks.ts:28`, `:44`, `:127`)
+  - For: a row of the timeline and of its full list: the key before the title, the type, the overdue state and the progress of the children, the writer's right
+- Reused: the calm building blocks `Page` and `PageHead` (`web/src/ui/calm/Page.tsx:72`, `:27`), `ReadState` and `StaleFailure` (`web/src/ui/calm/ReadState.tsx:37`, `:83`), `FullListPage` (`web/src/ui/calm/FullListPage.tsx:184`), `ToggleGroup` (`web/src/ui/responsive/ToggleGroup.tsx:22`), `FailedRead` (`web/src/ui/screens/task/work/TaskOfPage.tsx:24`)
+  - For: the timeline, its zoom, its failed reads and its full list
+- Reused: the extension point of a topic's views `topicViews` (`web/src/ui/work/topicViews.tsx:51`) with `useTopicView` (`web/src/ui/screens/topics/context.ts:19`), the detail column's `DETAIL_SECTIONS` (`web/src/ui/screens/task/work/DetailColumn.tsx:125`), the capture form `CaptureForm` and `CaptureWork` (`web/src/ui/screens/tasks/CaptureForm.tsx:134`, `web/src/ui/screens/tasks/CaptureWork.tsx:78`) with `captureFields` (`web/src/core/work/capture.ts:75`), the closed list ids `LIST_IDS` (`web/src/core/lists/ids.ts:3`)
+  - For: the view `timeline`, the section `dates`, the dates of "Create" (`captureFields` takes them, `captureDatesProblem` at `web/src/ui/screens/tasks/CaptureWork.tsx:288` holds the capture while they are out of order) and the list id `topic.timeline`
+- Changed: the look of a button and a field of the time section `BUTTON` and `FIELD` (`web/src/ui/screens/task/work/TimeField.tsx:73`, `:75`) are exported, unchanged
+  - For: the section "Dates" in the same look as the section beside it, no copy
+- Added: the calendar days `isDay`, `dayNumber`, `addDays`, `daysBetween`, `weekday`, `formatDay`, `formatMonth`, `fieldDay` and `datesProblem` (`web/src/core/work/days.ts:16`, `:22`, `:33`, `:36`, `:39`, `:42`, `:71`, `:55`, `:62`)
+- Added: the timeline's read and writes `timelineOf`, `timelinePath`, `loadTimeline`, `windowOf`, `movedDates`, `ownDates` and `writeDates` (`web/src/core/work/timeline.ts:109`, `:149`, `:163`, `:193`, `:199`, `:208`, `:214`)
+- Added: the timeline `TimelineScreen`, `useTimelinePage`, `TimelineChart`, `Arrows` and `measureArrows` (`web/src/ui/screens/timeline/TimelineScreen.tsx:236`, `:190`, `:439`, `:972`, `:941`), its parts `shownSpan`, `placeSpan`, `ticksOf` and `spanWords` (`web/src/ui/screens/timeline/TimelineScreen.tsx:111`, `:137`, `:153`, `:168`), its full list `TimelineAllScreen` (`web/src/ui/screens/timeline/TimelineAllScreen.tsx:103`), the discovery files `routes` and `topicViews` (`web/src/ui/screens/timeline/routes.tsx:13`, `web/src/ui/screens/timeline/topic-views.ts:7`), the lazy text area `timeline` (`web/src/core/i18n/lazy/timeline.ts`)
+- Added: the section `DatesSection` (`web/src/ui/screens/task/work/DatesField.tsx:25`)
+- Added: the data of the tests `seedTimeline` (`web/e2e/helpers/work.ts:208`) and of the volume gate `timeline` (`scripts/hub_test_volume.py:1471`)
 
 ## 14. Open decisions of the owner
 

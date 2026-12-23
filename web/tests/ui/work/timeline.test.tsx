@@ -247,7 +247,18 @@ describe('the timeline of a topic', () => {
     await opened(w, '?zoom=quarter');
     await waitFor(() => expect(address()).toBe(`${timelinePath(w.t)}?zoom=quarter&from=${TODAY}`));
     await waitFor(() => expect(asked(w).at(-1)).toMatchObject({ from: TODAY, to: '2027-12-21' }));
-    await waitFor(() => expect(screen.getAllByTestId('timeline.axis.tick')[0]).toHaveTextContent('Jan 2027'));
+    // a quarter view names the months (the period names the years), a month view every second Monday
+    await waitFor(() => expect(screen.getAllByTestId('timeline.axis.tick')[0]).toHaveTextContent(/^Jan$/));
+    expect(screen.getAllByTestId('timeline.axis.name')).toHaveLength(
+      screen.getAllByTestId('timeline.axis.tick').length,
+    );
+    cleanup();
+    await opened(w);
+    // the axis stands twice, for the desktop and for the phone: each names its marks 1, 3, 5, …
+    const axis = within(screen.getAllByTestId('timeline.axis')[0]!);
+    const ticks = axis.getAllByTestId('timeline.axis.tick');
+    expect(ticks[1]).toHaveTextContent(/^$/);
+    expect(axis.getAllByTestId('timeline.axis.name')).toHaveLength(Math.ceil(ticks.length / 2));
   });
 
   it('ignores a zoom and a period the address names in another form', async () => {

@@ -402,13 +402,24 @@ function Axis({
     <div className={TRACK_INSET} aria-hidden="true" data-testid="timeline.axis">
       <div className="relative h-6 border-b border-theme-border text-xs text-theme-text-muted">
         {ticks.map((tick, at) => (
+          // every mark is drawn; its name stands where there is room for it: every second Monday of a month view, every
+          // second mark of the other views on a phone (the period above names the years of a quarter view's months)
           <span
             key={tick.day}
-            className={`absolute top-0 whitespace-nowrap border-l border-theme-border pl-1 ${at % 2 === 1 ? 'hidden md:inline' : ''}`}
+            className="absolute top-0 h-full whitespace-nowrap"
             style={{ left: `${tick.share * 100}%` }}
             data-testid="timeline.axis.tick"
           >
-            {zoom === 'quarter' ? formatMonth(tick.day, locale) : formatDay(tick.day, locale, 'short')}
+            {/* the mark: a short line below the names, so no line crosses the name of the mark beside it */}
+            <span className="absolute bottom-0 left-0 h-2 border-l border-theme-border" />
+            {(zoom !== 'month' || at % 2 === 0) && (
+              <span
+                className={`absolute left-0 top-0 pl-1 ${at % 2 === 1 ? 'hidden md:inline' : ''}`}
+                data-testid="timeline.axis.name"
+              >
+                {zoom === 'quarter' ? formatMonth(tick.day, locale, 'short') : formatDay(tick.day, locale, 'short')}
+              </span>
+            )}
           </span>
         ))}
         {todayShare !== null && (
@@ -699,7 +710,12 @@ function RowView({
           {/* the hub's progress of the children (the shared part of WM-06; nothing for a task without children) */}
           <Progress task={row.task_id} testId="timeline.row.progress" />
           {description !== '' && (
-            <span id={descriptionId} className="sr-only" data-testid="timeline.row.links">
+            // on a phone, where the bars stand below the names and an arrow would cross them, the words are shown
+            <span
+              id={descriptionId}
+              className="text-xs text-theme-text-muted md:sr-only"
+              data-testid="timeline.row.links"
+            >
               {description}
             </span>
           )}
@@ -984,7 +1000,8 @@ function Arrows({
   if (drawn.arrows.length === 0) return null;
   return (
     <svg
-      className="pointer-events-none absolute left-0 top-0 overflow-visible"
+      // from md, where the bars stand beside the names; on a phone each row says its dependencies in words
+      className="pointer-events-none absolute left-0 top-0 hidden overflow-visible md:block"
       width={drawn.width}
       height={drawn.height}
       aria-hidden="true"

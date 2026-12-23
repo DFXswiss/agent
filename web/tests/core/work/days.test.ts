@@ -81,5 +81,7 @@ describe('days in words', () => {
     expect(formatDay('2026-03-01', 'de', 'short')).toBe('1. März');
     expect(formatMonth('2027-01-15', 'en')).toBe('Jan 2027');
     expect(formatMonth('2027-03-15', 'de')).toBe('März 2027');
+    expect(formatMonth('2027-01-15', 'en', 'short')).toBe('Jan');
+    expect(formatMonth('2027-03-15', 'de', 'short')).toBe('Mär');
   });
 });

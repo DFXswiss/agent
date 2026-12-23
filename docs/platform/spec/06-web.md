@@ -5402,7 +5402,8 @@ of the dates, the capture form has no date fields, and nothing of it is read.
   all {n} children".
   With more than ten epics "Show all {n}" leads to `/o/:org/topics/:topic/timeline/all`.
   Each `blocks` link between two bars shown is an arrow from the end of the blocking bar to the start of the blocked
-  one, a late one in the colour of a danger, and each row names its dependencies in words as its link's description.
+  one, a late one in the colour of a danger, and each row names its dependencies in words as its link's description;
+  on a phone, where the bars stand below the names, the words are shown instead of the arrows.
   A failed read is said by the shared read state (§9.3), a failed read again above the rows that stay.
 - **Editing on the timeline** (a writer of the task's workgroup, a bar of the task's own dates).
   The handle at the start of a bar moves the bar (both dates by the same days, in one `PUT /v1/tasks/{task}/fields`),
