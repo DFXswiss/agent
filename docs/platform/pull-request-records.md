@@ -107,11 +107,14 @@ A record has two halves.
 - The platform already has the operation `review.verdict`: a session gives a verdict for a repository, a number and a head, with sealed text.
   Its parameters and its result are sealed for the hub today, so the hub knows that a verdict was given and by which session, and nothing of what it says (`agent_hub.mergepolicy.constraints`).
   It is extended by the clear half; no second operation appears.
-- The registration of the operation carries the clear facts beside the sealed parameters, as the registration of a review comment carries its facts (review, run, head, defects, `blocks_merge`, posted) today ([one review comment per head](adr/1145-one-review-comment-per-head.md)).
-  Unlike that registration, which names the pull request only as a sealed link tag, it names repository and number in clear, as the hub already keeps them for every linked pull request of a core repository (`hub.core_pull_task`).
-  For a pull request outside the core repositories the registration stays as today: the pull request only as the sealed link tag, no record row, and the review is still a comment.
-  The hub checks them: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
-- In the transaction that accepts the registration the hub writes the record row, one row per finding, the row of `hub.core_review` and the review columns of `hub.core_pull`.
+- The registration of the operation carries the clear facts beside the sealed parameters, as the registration of a review comment carries its facts (review, run, head, defects, `blocks_merge`, posted and, for Review 2, `model`) today ([one review comment per head](adr/1145-one-review-comment-per-head.md)).
+  Unlike that registration, which names the pull request only as a sealed link tag, it names repository and number in clear.
+- The core repositories come first, because the hub already keeps repository and number in clear for every linked pull request of a core repository (`hub.core_pull_task`).
+  For a pull request outside them the hub does not keep repository and number in clear today: they stay on the device (`agent_hub.tasks.completion`), and the registration of a review comment names the pull request only as a sealed link tag ([one review comment per head](adr/1145-one-review-comment-per-head.md)).
+  Recording such a pull request therefore needs the hub to keep repository and number in clear for every pull request it records a review of; this concept names that change of the rule, and it is the last step of the work.
+  Until that step the review of a pull request outside the core repositories stays a comment.
+- The hub checks the clear facts: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
+- In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`.
   The rows are those the reader writes today from a parsed comment, with the record as their source instead of a comment ID.
   Everything that reads them today, the merge assessment, the plan of the pull request flow, the coordinator and the Pull Requests page, reads the same columns and does not change.
 - The rights profile `review` may give this operation.
@@ -131,12 +134,13 @@ A record has two halves.
 - The code, the title and the text with the link, and the checks of GitHub Actions.
 - What people write there by hand; the hub keeps reading it, and no rule depends on a comment.
 - Records posted before the change stay where they are; the hub has parsed them already and keeps their rows.
-- The review comments of pull requests outside the core repositories, whose repository and number the hub does not keep in clear.
+- Until the last step of the work, the review comments of pull requests outside the core repositories (section "How a review is recorded").
 
 ### Who sees a record
 
 - Records are visible to members only (decided by the owner on 2026-12-23).
 - This holds for public repositories too: a visitor without an account sees on GitHub the code, the title and the text with the link, and the page behind the link asks for a sign-in.
+- Until the last step of the work, the review of a pull request outside the core repositories is still a comment on GitHub, in a public repository visible to everyone; `KONZEPT.md` keeps this as an open deviation.
 
 ### Who can merge on GitHub
 
@@ -285,6 +289,8 @@ Clear columns only; every text is a sealed event.
   It has an index on repository, number, head, kind and time, and an index on repository, number and time.
 - `hub.task_todo` has an index on the record of origin and an index on repository and number of the pull request of origin, which reads the to-dos a pull request left.
 - `hub.core_pull` gets the count of open merge blockers, the count of to-dos left, and for a release pull request the count of open to-dos of the tasks it contains.
+- `hub.core_review`, `hub.core_pull` and `hub.core_pull_decision` exist for the core repositories only.
+  From the last step of the work on, `hub.pull_record` also holds rows of pull requests outside them, with repository and number in clear.
 
 - The tables are append-only in the sense of the rule that the hub does not delete: a state changes, a row stays, and each table is registered for history, bounds and backup like every other.
 - A record has at most 50 findings and a task at most 200 open to-dos.
@@ -303,7 +309,8 @@ Clear columns only; every text is a sealed event.
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, 50 per page | one index range |
 
 - The stored decision is the row of `hub.core_pull_decision` with its blockers (`blockers`), written by the job `evaluation.decide` behind the switch `e93_agent_db_authority`.
-  No route serves it today; serving it is the change of its own that [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) names, with its contract, rights and read log.
+  No route serves it today; serving it is the change of its own on top of package S12 that [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) names, with its contract, rights and read log.
+  Until the decision carries the conditions of a single merge request (ADR-1869 section 3: origin, the workgroup's kept constraints, grant, freeze, scope and pin), the page words a stored `merge` as "the pull request's own rules pass", never as "can merge".
 - The texts come through the events of the workgroup, which the browser already reads and opens.
 
 ### Why every call stays within 100 ms
@@ -320,9 +327,9 @@ The limit and its measurement are those of [every hub API call answers within 10
 
 ## The page
 
-`/github/:owner/:repo/pull/:number` becomes the one place that answers whether a pull request can merge.
+`/github/:owner/:repo/pull/:number` becomes the one place that shows what the platform knows about whether a pull request can merge.
 
-- First the decision the hub stores: can merge or cannot, with every blocker by name.
+- First the decision the hub stores, with every blocker by name; a stored `merge` reads "the pull request's own rules pass", never "can merge", until the decision carries the conditions of a single merge request (section "The Agent API").
 - Then the reviews of the current head: run, model, passes, counts per class, and the findings, merge blockers first.
 - Then the task and its to-do list, with the to-dos this pull request left marked.
 - Then the checks, and the other records of the head.
@@ -340,8 +347,9 @@ Each step is complete in itself and behind its own switch.
 - The record decides: the hub takes reviews from records only, and the light checks start on the record.
 - The comments end, repository by repository, and the link line is written.
 - The other kinds of record follow the review, one kind at a time.
+- All other repositories, after the core repositories: the hub keeps repository and number in clear for every pull request it records a review of, records them like those of the core repositories, and their comments end.
 
-Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, and per repository the end of the comments.
+Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `finding_classes`, `records_decide`, per repository the end of the comments, and `pull_records_all_repositories`.
 
 ## What must be shown when it is built
 
