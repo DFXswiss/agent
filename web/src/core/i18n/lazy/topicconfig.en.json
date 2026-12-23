@@ -13,7 +13,7 @@
   "workflow.own-locked": "This topic uses a workflow whose name is not readable here (statuses: {statuses}, transitions: {transitions}).",
   "workflow.own-unnamed": "This topic uses a workflow without a name (statuses: {statuses}, transitions: {transitions}).",
   "key.title": "Key",
-  "key.set": "The tasks of this topic are named {prefix}-1, {prefix}-2 and so on.",
+  "key.set": "The key prefix of this topic is {prefix}: with the numbers of its keys started, its tasks are named {prefix}-1, {prefix}-2 and so on.",
   "key.none": "This topic has no key prefix yet: its tasks are named by their number.",
   "key.locked": "The key prefix of this topic cannot be read in this browser.",
   "key.former": "Earlier prefixes, which still lead to its tasks: {prefixes}",

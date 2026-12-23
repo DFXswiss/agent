@@ -13,7 +13,7 @@
   "workflow.own-locked": "Dieses Thema nutzt einen Workflow, dessen Name hier nicht lesbar ist (Status: {statuses}, Übergänge: {transitions}).",
   "workflow.own-unnamed": "Dieses Thema nutzt einen Workflow ohne Namen (Status: {statuses}, Übergänge: {transitions}).",
   "key.title": "Schlüssel",
-  "key.set": "Die Tasks dieses Themas heissen {prefix}-1, {prefix}-2 und so weiter.",
+  "key.set": "Das Schlüsselpräfix dieses Themas ist {prefix}: Mit gestarteten Nummern der Schlüssel heissen seine Tasks {prefix}-1, {prefix}-2 und so weiter.",
   "key.none": "Dieses Thema hat noch kein Schlüsselpräfix: Seine Tasks heissen nach ihrer Nummer.",
   "key.locked": "Das Schlüsselpräfix dieses Themas lässt sich in diesem Browser nicht lesen.",
   "key.former": "Frühere Präfixe, die weiter zu seinen Tasks führen: {prefixes}",

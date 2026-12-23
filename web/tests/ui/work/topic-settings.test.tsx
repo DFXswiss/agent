@@ -577,6 +577,31 @@ describe('the settings of a topic', () => {
     expect(state.items.at(-1)).toEqual({ issue_type: 'custom', type_id: id(1), hidden: false });
   });
 
+  it('gives the focus to the notice when the last type there was to add went with "Add a type"', async () => {
+    const t = await world();
+    hub(t, {
+      listed: true,
+      items: ['epic', 'story', 'task', 'bug', 'subtask'].map((code) => ({
+        issue_type: code,
+        type_id: null,
+        hidden: false,
+      })),
+      types: [ownType(id(1))],
+    });
+    name(t, TYPE_KIND, [[id(1), { name: 'Spike' }]]);
+    mount(t, settings(t));
+    await read();
+    const add = screen.getByTestId('topicconfig.types.add');
+    add.focus();
+    fireEvent.click(add);
+    const dialog = await screen.findByTestId('topicconfig.add.dialog');
+    fireEvent.submit(within(dialog).getByTestId('topicconfig.add.form'));
+    await waitFor(() => expect(screen.getByTestId('topicconfig.notice')).toHaveTextContent('Spike is offered now.'));
+    await read();
+    expect(screen.queryByTestId('topicconfig.types.add')).toBeNull();
+    await waitFor(() => expect(screen.getByTestId('topicconfig.notice')).toHaveFocus());
+  });
+
   it('lists every type on its full list with the same menus', async () => {
     const t = await world();
     const items = [
