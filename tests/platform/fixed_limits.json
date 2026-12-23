@@ -16,6 +16,7 @@
  },
  "constants": {
   "src/agent_hub/tasks/hub_outcomes.py": {
+   "BOOK_MAX": "page",
    "MAX_PAGES": "page"
   },
   "src/agent_guest/moved_target.py": {

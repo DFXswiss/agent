@@ -119,7 +119,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -308,17 +308,54 @@ _STORE_ALL = (
 
 KeptOutcomes = dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]]
 """The kept outcome of each link `(wg, epoch, tag)`: `(outcome, outcome_at, outcome_seen_at)` (`_OUTCOMES`)."""
+_HELD = (
+    "SELECT l.wg_id, l.epoch, l.tag, l.outcome, l.outcome_at, l.outcome_seen_at, b.tag IS NOT NULL FROM hub.pr_link l"
+    " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
+    " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
+    " LEFT JOIN hub.pr_link_outcome_booking b ON b.wg_id = l.wg_id AND b.epoch = l.epoch AND b.tag = l.tag"
+)
+"""`_OUTCOMES` with whether the hub has booked the link from its own state (`agent_hub.tasks.hub_booking`), in the same
+statement, so the switch adds no wait: the booking's primary key per link."""
+_REPORT_DAY = (
+    "INSERT INTO hub.pr_link_outcome_report_day (day, kind, items)"
+    " SELECT %s::date, k.kind, k.items FROM unnest(%b::text[], %b::bigint[]) AS k(kind, items)"
+    " ON CONFLICT (day, kind) DO UPDATE SET items = hub.pr_link_outcome_report_day.items + EXCLUDED.items"
+)
+"""The day's counts of the device's items for links the hub has booked (`agent_hub.tasks.hub_booking`); only adds."""
+AGREES, DIFFERS = "agrees", "differs"
+"""The kinds of `hub.pr_link_outcome_report_day`: the device's item has the hub's outcome at the same second, or not."""
 
 
 def _outcomes_sent(
-    connection: Connection, found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]]
-) -> Callable[[], KeptOutcomes]:
-    """The kept outcomes of the links of `found` (`_OUTCOMES`), its statement sent now and read by the returned
-    function: in the pipeline of a report it goes out with the lock of the tasks and the other reads under it, one wait
-    for all of them (`_report`, ADR-1191)."""
+    connection: Connection, found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]], *, booking: bool = False
+) -> Callable[[], tuple[KeptOutcomes, set[tuple[UUID, int, str]]]]:
+    """The kept outcomes of the links of `found` (`_OUTCOMES`) and, while the hub books outcomes (`booking`, the switch
+    `pr_outcomes_book`), the links it has booked (`_HELD`, the same read with one more column; none without it), its
+    statement sent now and read by the returned function: in the pipeline of a report it goes out with the lock of the
+    tasks and the other reads under it, one wait for all of them (`_report`, ADR-1191)."""
     keys = [(scope[1], item.epoch, item.tag) for item, scope in found]
-    sent = connection.execute(_OUTCOMES, ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys]))
-    return lambda: {(row[0], int(row[1]), str(row[2])): (row[3], row[4], row[5]) for row in sent.fetchall()}
+    arrays = ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
+    sent = connection.execute(_HELD if booking else _OUTCOMES, arrays)
+
+    def read() -> tuple[KeptOutcomes, set[tuple[UUID, int, str]]]:
+        kept: KeptOutcomes = {}
+        booked: set[tuple[UUID, int, str]] = set()
+        for row in sent.fetchall():
+            key = (row[0], int(row[1]), str(row[2]))
+            kept[key] = (row[3], row[4], row[5])
+            if booking and row[6]:
+                booked.add(key)
+        return kept, booked
+
+    return read
+
+
+def _agrees(item: Item, kept: tuple[str | None, datetime | None, datetime | None]) -> bool:
+    """The device's item has the outcome the hub booked (`kept`), a final one at the same second of GitHub's time."""
+    outcome = item.outcome if item.outcome in FINAL_OUTCOMES else None
+    if outcome != kept[0]:
+        return False
+    return outcome is None or (kept[1] is not None and int(item.at.timestamp()) == int(kept[1].timestamp()))
 
 
 def _record(
@@ -327,6 +364,8 @@ def _record(
     found: Sequence[tuple[Item, tuple[UUID, UUID, UUID]]],
     now: datetime,
     current: KeptOutcomes,
+    *,
+    booked: set[tuple[UUID, int, str]] | None = None,
 ) -> list[AuditRow]:
     """Store the outcome of each item on its link, in the order given, as `_store` stores one after the other (their
     tasks are locked): the audit row of each change (module docstring). Two statements for the whole page (ADR-1191):
@@ -334,14 +373,21 @@ def _record(
     item changes its link when its outcome differs from the one before it, and the last change of each link is written.
     The same final outcome at another time - the hub booked it from the watch at its own time of the read
     (`settle_watched`) - takes GitHub's time of the item, unaudited (the outcome did not change) and keeping the time
-    the hub first saw it (`outcome_seen_at`)."""
+    the hub first saw it (`outcome_seen_at`).
+    A link the hub has booked from its own state (`booked`, `agent_hub.tasks.hub_booking`) keeps the hub's outcome:
+    the item is not written but counted for the day as `agrees` or `differs` (`_REPORT_DAY`, one statement), so a
+    device that disagrees is counted, never silently taken."""
     keys = [(scope[1], item.epoch, item.tag) for item, scope in found]
     current = dict(current)
     written: KeptOutcomes = {}
     audited = []
+    counts = {AGREES: 0, DIFFERS: 0}
     for (item, scope), key in zip(found, keys, strict=True):
         final = item.outcome in FINAL_OUTCOMES
         outcome = item.outcome if final else None
+        if booked and key in booked:
+            counts[AGREES if _agrees(item, current[key]) else DIFFERS] += 1
+            continue
         kept, at, seen = current[key]  # every found item's link exists (`_links`)
         if kept == outcome:
             if final and at != item.at:  # GitHub's time replaces the hub's time of the watch's read
@@ -352,6 +398,10 @@ def _record(
     if written:
         rows = [(*key, *values) for key, values in written.items()]
         connection.execute(_STORE_ALL, tuple([row[index] for row in rows] for index in range(6)))
+    counted = [(kind, items) for kind, items in counts.items() if items]
+    if counted:
+        day = now.astimezone(UTC).date()
+        connection.execute(_REPORT_DAY, (day, [kind for kind, _ in counted], [items for _, items in counted]))
     return audited
 
 
@@ -691,13 +741,16 @@ def report(
     now: datetime,
     effects: Effects,
     root_key: bytes | None = None,
+    booking: bool = False,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-outcomes` in one transaction (module docstring); `root_key` lets a central executor report
-    for sessions on platform devices (none: only the device's own sessions). The statements go out in pipeline mode:
-    a statement whose answer the request does not read (a kept row, an audit row, a notice) costs no wait of its own
-    (ADR-1191: a page of `MAX_ITEMS` items within 100 ms)."""
+    for sessions on platform devices (none: only the device's own sessions); `booking` (the switch `pr_outcomes_book`)
+    leaves the links the hub has booked from its own state alone and counts their items (`_record`,
+    `agent_hub.tasks.hub_booking`). The statements go out in pipeline mode: a statement whose answer the request does
+    not read (a kept row, an audit row, a notice) costs no wait of its own (ADR-1191: a page of `MAX_ITEMS` items
+    within 100 ms)."""
     with connection.pipeline():
-        return _report(connection, view, device, items, now=now, effects=effects, root_key=root_key)
+        return _report(connection, view, device, items, now=now, effects=effects, root_key=root_key, booking=booking)
 
 
 def _report(
@@ -709,6 +762,7 @@ def _report(
     now: datetime,
     effects: Effects,
     root_key: bytes | None,
+    booking: bool = False,
 ) -> dict[str, Any]:
     executor = root_key is not None and central.is_executor(connection, device, root_key)
     scopes = _links(connection, view, device, items, executor=executor)
@@ -722,10 +776,11 @@ def _report(
     # the lock is held, so they cost one wait
     locking = lock_tasks_sent(connection, tasks)
     knowing = obligations.known_sent(connection, [(scope[1], item.epoch, item.tag) for item, scope in found])
-    outcomes = _outcomes_sent(connection, ordered)
+    outcomes = _outcomes_sent(connection, ordered, booking=booking)
     locked = locking()
     kept = knowing()
-    changed = _record(connection, device, ordered, now, outcomes())
+    current, booked = outcomes()
+    changed = _record(connection, device, ordered, now, current, booked=booked)
     moved = {cast(UUID, row.task_id) for row in changed}
     for item, scope in ordered:
         if _oblige(connection, item, scope, now, kept=kept, repos=repos):
