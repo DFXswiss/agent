@@ -177,10 +177,10 @@ export type TopicKey =
   | { readonly kind: 'locked' }
   | { readonly kind: 'none' };
 
-/** The one reader of the topics' keys of this page, as the agent tool reads them (`agent_platform.taskkeys.topic_keys`)
- *  and the sidebar names them (`selectWorkNames`): the events of the kind in their order, where a body in form
- *  (`topicKeyBody`) sets a topic's key, one this browser cannot open locks it, and a body out of form is passed over, so
- *  the newest one in form wins. */
+/** The one reader of the topics' keys of this page, as the agent tool reads them (`agent_platform.taskkeys.topic_keys`):
+ *  the events of the kind in their order, where a body in form (`topicKeyBody`) sets a topic's key, one this browser
+ *  cannot open locks it, and a body out of form is passed over, so the newest one in form wins - as in the sidebar
+ *  (`selectWorkNames`), which only passes over the events it could not check instead of locking the key. */
 const keysOf = memoize((scope: ScopeEvents): ReadonlyMap<string, TopicKey> => {
   const found = new Map<string, TopicKey>();
   // an event this browser cannot open has no checked header: its kind and `ref` are read from the raw one, as

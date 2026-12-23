@@ -3198,6 +3198,8 @@ of work management").
      The key is read as the agent tool (`taskkeys.topic_keys`) and the sidebar read it: the newest body in its contract
      wins (the two fields, former prefixes each once, `taskkeys.fits`), a newer one out of form is passed over, so the
      view, the prefixes taken and the next key written never drop a prefix that still names tasks.
+     An event this browser cannot open after the last body in form makes the prefix unreadable on the page, as in the
+     agent tool; the sidebar, unchanged here, takes only events it could check and shows the older prefix.
   5. **A view, not a page of the organization's tree**: a topic's settings live in the topic's page bar next to its
      other views, where its tasks are, and only an admin of the organization's scope changes them; a member reads them.
 - *The switch* (invariants 10 and 11).

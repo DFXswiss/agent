@@ -5519,8 +5519,9 @@ The parts are `web/src/ui/screens/topic-settings/` and their reads and writes `w
   prefixes that still lead to them, "no prefix yet", or that the prefix cannot be read in this browser; and whether the
   numbers of the keys are started, with the time.
   The key is the newest `topic.key` body in its contract, as the agent tool (`taskkeys.topic_keys`, `taskkeys.fits`)
-  and the sidebar read it: a newer body out of form is passed over, an event this browser cannot open after the last
-  one in form makes the prefix unreadable.
+  and the sidebar read it: a newer body out of form is passed over.
+  An event this browser cannot open after the last one in form makes the prefix unreadable here and in the agent tool;
+  the sidebar takes only events it could check and so still shows the older prefix (its rule, older than WM-19b).
   The workflow without a readable name is said in a sentence of its own (a name that cannot be opened here, or none).
   The types the topic offers: its own list in its order, a hidden entry marked "Hidden" and an archived own type
   "Archived", or, for a topic without a list of its own, the five built-in types and every live own type, said in a
