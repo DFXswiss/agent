@@ -16,8 +16,10 @@ the job runner's, not the counters', and not part of this test.
 
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, asserted: the counters without a
 filter, with `work_state=done`, with `state=closed&urgency=high`, with `tz=Europe/Zurich`, `GET /v1/me/tasks/counts`,
-and the status route. Printed, not asserted (they are the violation V67 and the second part of ADR-108 section 1b):
-the same counters with `people=1`, and the present read of every task (the workgroup set `building`).
+and the status route. Then the known limit of a long transaction (`_pinned`): the status route and the drift check
+while `PINNED` tasks stay marked, asserted the same way. No cell reads every task: `people=1`, the present read and a
+counter request past `READ_PENDING_MAX` marked tasks are the violation V67, which the statement budget of the suite
+counts in every test (`tests/platform/hub/statement_budget.py`); their figures are in inventory M-PR2196.
 
 Marked `volume`: it runs alone, by hand (`-m volume`, CONTRIBUTING "Heavy test suites"); `AGENT_HUB_COUNTS_TASKS` and
 `AGENT_HUB_COUNTS_WARM` change the scene and the cells for a shorter local run.
@@ -50,7 +52,7 @@ pytestmark = [pytest.mark.volume, pytest.mark.timeout(LIMIT_SECONDS)]
 TASKS = int(os.environ.get("AGENT_HUB_COUNTS_TASKS", "100000"))
 WARM = int(os.environ.get("AGENT_HUB_COUNTS_WARM", "1000"))
 WARM_FIGURES = max(1, WARM // 5)
-"""The warm requests of the cells that are only printed."""
+"""The warm requests of the cell of a long transaction."""
 COUNTS = "/v1/orgs/{org}/tasks/counts"
 STATUS = "/v1/orgs/{org}/tasks/counts/status"
 ME = "/v1/me/tasks/counts"
@@ -138,6 +140,43 @@ def _measure(client: httpx.Client, path: str, route: str, *, warm: int, monkeypa
     return cell
 
 
+PINNED = int(os.environ.get("AGENT_HUB_COUNTS_PINNED", "20000"))
+"""The tasks written while a long transaction holds the watermark back (`_pinned`)."""
+
+
+def _pinned(desk: Desk, database: HubDatabase, client: httpx.Client, monkeypatch: Any) -> Cell:
+    """The known limit of a long transaction (ADR-108 section 1b): while one runs anywhere in the cluster the job's
+    round cannot end past it, so the tasks written meanwhile stay marked. With more than `READ_PENDING_MAX` of them a
+    counter request takes the present read, after reading the marks (the violation V67, not measured here); the status
+    route counts them up to its bound; the drift check of a due workgroup gives up and is tried again on the next pass.
+    The status route's cell, asserted with the others."""
+    context = desk.hub.app.state.hub
+    with psycopg.connect(database.writer_url) as holder:
+        holder.execute("SELECT pg_current_xact_id()")  # a transaction with a number, left open
+        with psycopg.connect(database.writer_url, autocommit=True) as writer:
+            writer.execute(
+                "UPDATE hub.task SET urgency = CASE urgency WHEN 'urgent' THEN 'low' ELSE 'urgent' END"
+                " WHERE id IN (SELECT id FROM hub.task WHERE number > %s ORDER BY number LIMIT %s)",
+                (large.FIRST_NUMBER, PINNED),
+            )
+        for _ in range(3):
+            kept.run(context)
+        desk.execute("UPDATE hub.task_count_wg SET checked_at = NULL WHERE wg_id = %s", desk.wg)
+        began = time.perf_counter()
+        kept.check(context)
+        print(f"pinned: {PINNED} marked, a drift check that gives up {(time.perf_counter() - began) * 1000:.1f} ms")
+        cell = _measure(
+            client,
+            STATUS.replace("{org}", desk.org),
+            STATUS,
+            warm=WARM_FIGURES,
+            monkeypatch=monkeypatch,
+            name=f"pinned {PINNED} status",
+        )
+        holder.rollback()
+    return cell
+
+
 def test_the_kept_counters_answer_within_100_ms(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -166,23 +205,13 @@ def test_the_kept_counters_answer_within_100_ms(
     )
     auth = desk.scene.reader.browser.auth
     found: list[Cell] = []
-    printed: list[Cell] = []
     with served(desk.hub, migrated_db) as origin, httpx.Client(base_url=origin, auth=auth, timeout=60) as client:
         for name, path, route in asserted:
             cell = _measure(client, path, route, warm=WARM, monkeypatch=monkeypatch, name=name)
             print(cell.line(), flush=True)
             found.append(cell)
-        printed.append(
-            _measure(
-                client, f"{org}?people=1", COUNTS, warm=WARM_FIGURES, monkeypatch=monkeypatch, name="people=1 (V67)"
-            )
-        )
-        desk.execute("UPDATE hub.task_count_wg SET state = 'building' WHERE wg_id = %s", desk.wg)
-        printed.append(
-            _measure(client, org, COUNTS, warm=WARM_FIGURES, monkeypatch=monkeypatch, name="present read (V67)")
-        )
-        desk.execute("UPDATE hub.task_count_wg SET state = 'ready' WHERE wg_id = %s", desk.wg)
-    for cell in printed:
-        print(cell.line(), flush=True)
+        pinned = _pinned(desk, migrated_db, client, monkeypatch)
+        print(pinned.line(), flush=True)
+        found.append(pinned)
     broken = [cell.line() for cell in found if cell.broken]
     assert not broken, "requests or statements over 100 ms:\n" + "\n".join(broken)
