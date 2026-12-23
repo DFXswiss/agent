@@ -852,6 +852,51 @@ def test_a_failure_of_an_earlier_generation_leaves_the_new_move_alone(desk: Desk
     assert _row(desk, subject)[:4] == ("running", 0, None, 2)
 
 
+def _next_at(desk: Desk, subject: str) -> Any:
+    ((found,),) = desk.rows("SELECT next_at FROM hub.topic_move WHERE topic_id = %s", subject)
+    return found
+
+
+def test_a_failed_step_counts_against_the_generation_it_carried_out(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass reads its due moves (`due_moves`) before it steps them; a change that replaced the move meanwhile is the
+    move the step carries out, read under the row's lock. So a failure of that step counts against the generation the
+    step took - towards its pause and the five failures in a row -, and a step that finds a row held gives that
+    generation back for `BUSY_SECONDS`; the entry read before the change touches nothing else."""
+    changed = _changed(desk)
+    subject, own = changed[0], changed[3]
+    with desk.hub.pool.connection() as connection:
+        (earlier,) = moves.due_moves(connection, desk.hub.clock(), moves.PASS_STEPS)
+    assert earlier.generation == 1
+    third, (c1, _c2) = _flow(desk)
+    assert assign(desk, subject, third.id, {own[0]: c1}).status_code == 200
+    assert _row(desk, subject)[:4] == ("running", 0, None, 2)
+
+    def deadlock(*args: Any, **kwargs: Any) -> Any:
+        raise psycopg.errors.DeadlockDetected("deadlock detected")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(moves, "append_audits", deadlock)
+        assert moves._one_step(_context(desk), earlier) == 0
+    assert _row(desk, subject)[:4] == ("running", 1, None, 2)
+    assert _next_at(desk, subject) == desk.hub.clock() + moves.backoff(1)
+
+    desk.hub.clock.advance(moves.backoff(1).total_seconds())
+
+    def held(*args: Any, **kwargs: Any) -> Any:
+        raise psycopg.errors.LockNotAvailable("lock not available")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(moves, "append_audits", held)
+        assert moves._one_step(_context(desk), earlier) == 0
+    assert _row(desk, subject)[:4] == ("running", 1, None, 2)
+    assert _next_at(desk, subject) == desk.hub.clock() + moves.timedelta(seconds=moves.BUSY_SECONDS)
+    desk.hub.clock.advance(moves.BUSY_SECONDS)
+    _drain(desk)
+    assert _held(desk, changed[1]) == [c1] * 3
+
+
 # ----------------------------------------------------------------------------------------------------- concurrency
 
 
