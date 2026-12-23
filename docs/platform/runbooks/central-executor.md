@@ -543,7 +543,8 @@ On Linux it reads the systemd unit `/etc/systemd/system/agent-runner.service` of
 - No image and no work VM: `release.images … state=unchanged`, `workvm=not_installed`.
 - The `login` extra stays, without a Chromium on the host.
 - Claude Code follows the pin of `images/versions.json` and is installed as root when it is missing.
-- The second agent program's login is `program=not_pinned` while `scripts/macos-package/lock.json` pins no Linux build of it.
+- The second agent program's login program follows the `linux-arm64` build of `scripts/macos-package/lock.json` (the golden's musl tarball of `images/versions.json`; a test keeps both equal): downloaded as root, checked against its SHA-256 and installed at `/Library/Application Support/DFXAgentRunner/host/bin/codex`, the runner's fixed login command (`release.host … program=installed_<version>`, then `current`).
+  With it there the runner announces `login.program`, so `agent-platform program login --org` reaches this executor; a release without that build reports `program=not_pinned`.
 - A switch first checks the login container image the release will run with: its label `agent.login.playwright` must be the Playwright version of the release's `login` extra, else `release.red … reason=login_image_stale exit=1` and nothing changed (the line before it names both versions); without an image there is nothing to check.
 - A release that changes that Playwright version names the image built for it with the setting `LOGIN_CONTAINER_IMAGE=sha256:<64 hex>` of the release command (`--set`).
   The switch writes it into the unit's `AGENT_RUNNER_LOGIN_CONTAINER_IMAGE` only after the old daemon stopped and before the new one starts (`release.switch login_image_set=<new> former=<old|none>`).

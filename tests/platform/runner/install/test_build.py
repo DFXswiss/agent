@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 
 from agent_runner.crypto.encoding import b64u_encode
-from agent_runner.install import build, release
+from agent_runner.install import build, hosttools, release
 
 from .conftest import (
     COMMIT,
@@ -671,21 +671,43 @@ def test_the_program_pin_must_match_the_golden(tmp_path: Path) -> None:
         build.read_lock(tmp_path)
 
 
-def test_the_repository_lock_pins_the_goldens_program_for_both_mac_architectures() -> None:
+def test_the_repository_lock_pins_the_goldens_program_for_both_macs_and_the_central_executor() -> None:
+    """Both Mac architectures of the package and the Linux arm64 build of the central executor (the release script's
+    `program_login` on the hub host reads the same lock, `scripts/release/runner_update.py` `program_pin`)."""
     root = Path(__file__).resolve().parents[4]
     lock = json.loads((root / build.LOCK).read_text(encoding="utf-8"))
     versions = json.loads((root / build.VERSIONS).read_text(encoding="utf-8"))
     builds = build.program_builds(lock, versions)
-    assert sorted(builds) == ["darwin-arm64", "darwin-x86-64"]
+    assert sorted(builds) == ["darwin-arm64", "darwin-x86-64", "linux-arm64"]
     tag = f"rust-v{versions['codex']}"
-    for name, member in (("darwin-arm64", "aarch64-apple-darwin"), ("darwin-x86-64", "x86_64-apple-darwin")):
+    members = (
+        ("darwin-arm64", "aarch64-apple-darwin"),
+        ("darwin-x86-64", "x86_64-apple-darwin"),
+        ("linux-arm64", "aarch64-unknown-linux-musl"),
+    )
+    for name, member in members:
         assert builds[name]["url"] == f"https://github.com/openai/codex/releases/download/{tag}/codex-{member}.tar.gz"
-    # every pinned build becomes a `fetch` entry the signed manifest accepts (`release.manifest_from`)
+    # every pinned build becomes a `fetch` entry the signed manifest accepts (`release.manifest_from`); a Mac asks only
+    # for the entry of its own build (`hosttools.ensure_program`), so the Linux entry is never downloaded there
     entries = [{"name": f"codex-{name}", **item} for name, item in builds.items()]
     assert [item.name for item in release.manifest_from({**manifest_doc({}), "fetch": entries}).fetch] == [
         "codex-darwin-arm64",
         "codex-darwin-x86-64",
+        "codex-linux-arm64",
     ]
+
+
+def test_the_linux_arm64_pin_of_the_lock_is_the_goldens_build() -> None:
+    """The Linux arm64 build of the second program is pinned twice: in the golden (`images/versions.json`
+    `codex_tarball_*`) and in the lock the central executor's login program follows. Raising one without the other
+    fails here: same version, same URL, same SHA-256, and the tarball's member is the golden's."""
+    root = Path(__file__).resolve().parents[4]
+    lock = json.loads((root / build.LOCK).read_text(encoding="utf-8"))[build.PROGRAM_LOCK]
+    versions = json.loads((root / build.VERSIONS).read_text(encoding="utf-8"))
+    assert lock["version"] == versions["codex"]
+    assert lock["linux-arm64"] == {"url": versions["codex_tarball_url"], "sha256": versions["codex_tarball_sha256"]}
+    assert hosttools.program_member(lock["linux-arm64"]["url"]) == versions["codex_tarball_member"]
+    assert hosttools.device_build("Linux", "aarch64") == "linux-arm64"
 
 
 def test_inputs_are_downloaded_once_and_checked(tmp_path: Path) -> None:
