@@ -4984,15 +4984,18 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`); see 13-work-vm.md §2 and §7.
     **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
     Its answer is `{state: placed, placement_id, device_id, placement_state, reason}` or `waiting` (a wait without any device names the reason `ineligible` in the ticket); a closed ticket whose VM booted answers its placement, and a `close` ends its placement that has not started.
-    Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub reads nothing more for it.
+    Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub reads nothing more for it and places nothing new.
+    The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
+    A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
+    A `close` ends that placement too, and a closed ticket whose VM started on a placement answers that placement.
     The switch stays off until the session's calls reach a placed VM between two devices (the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint).
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
-  - Right: device, `device` (the placement's target, else `404 not_found`); only while the feature `work_vm_anywhere` is on, else no route (`404`)
+  - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
   - Request → Response: body `{placement_id, event, reason?}` (`event` `accepted`: it obtained the VM, `refused` with a reason, `alive`, `started`: the VM booted, `ended`: it deleted the VM) → `{state}`: the placement's state after the report.
     A live placement whose source no longer holds it (its session ends, its task closed, or before the start its ticket's time lapsed) ends `cancelled` on this report; a report of a placement that ended answers its state, and the target deletes the VM.
     Stored in `hub.work_placement` (no audit row of its own: the generic `request.write`; its history in `hub.row_history`).
 - Endpoint: `POST /v1/device/work-placements/cancel` **(ML-18)**
-  - Right: device, `device` (the placement's source, else `404 not_found`); only while the feature `work_vm_anywhere` is on, else no route (`404`)
+  - Right: device, `device` (the placement's source, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, like the report
   - Request → Response: body `{placement_id, reason}` (`released`, `stopped`, `session_ended`, `task_closed`, `restart`) → `{state}`: a live placement ends `cancelled` and its ticket closes; an ended one keeps its state.
 - Endpoint: `GET /v1/device/launcher/orders` **(ML-03)**
   - Right: device, `device` (platform devices only, else `403 forbidden`); only while the feature `vm_launcher` is on, else no route (`404`)

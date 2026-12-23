@@ -6,15 +6,21 @@
 | `POST /v1/device/work-placements/report` | `device`: the target of the placement (`404 not_found` for any other) |
 | `POST /v1/device/work-placements/cancel` | `device`: the source of the placement (`404 not_found` for any other) |
 
-Both routes exist only while the switch `work_vm_anywhere` is on (`feature=`; off, no route: `404`). The work start
-itself is `POST /v1/device/work-start` (`agent_hub.capacity.starts`), and the target reads its orders from
+The switch `work_vm_anywhere` gates only new placements (`agent_hub.capacity.starts.dispatch`), not these routes: a
+placement made while it was on is reported and ended after it went off as before, so the switch never strands a live
+placement; a placement that does not exist is `404 not_found`, and while the switch is off no new one is made. The
+work start itself is `POST /v1/device/work-start` (`agent_hub.capacity.starts`), and the target reads its orders from
 `work_placements` of its desired state (`agent_hub.workplace.device_state`).
 
 No route carries a call or a file: the session's calls and the workspace pass between the two devices as sealed
 records (`agent_runner.workvm.remote`), never through a route of this module.
 
 **Timing (ADR-1191).** `report` and `cancel` are short writes: the placement's row under its primary key and the
-ticket's row, a handful of statements, and neither takes the global placement lock (M74 of the hub call inventory).
+ticket's row, a handful of statements, and neither takes the global placement lock. Neither waits for the global audit
+lock either: the write log's first row of a key of either route (`request.write`, `request.refused`) is appended at
+once while the lock is free, else stored to wait for its place (`agent_hub.audit.readwait.WORK_PLACEMENT_ROUTES`), and
+its repeats are counted. M74 of the hub call inventory names the figures, measured with the lock held for both: the
+first row of a window and a repeat in it.
 
 **Audit.** Both are traced by the placement's row and its history (`hub.row_history`, the trigger
 `work_placement_history` of migration `20261222222426_work_placement`); their audit is the generic `request.write`
@@ -33,7 +39,6 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
-from agent_hub.features import WORK_VM_ANYWHERE
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.stream.publish import hint
@@ -72,7 +77,7 @@ async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
     return await asyncio.to_thread(run)
 
 
-@router.post("/v1/device/work-placements/report", auth="device", right="device", feature=WORK_VM_ANYWHERE)
+@router.post("/v1/device/work-placements/report", auth="device", right="device")
 async def post_report(context: Context, principal: ActiveDevice, body: ReportRequest) -> dict[str, Any]:
     """The target's report of a placement (`store.report`). A refusal, a lost or ended VM and a VM that booted hint
     `reconcile` to the source, so its next poll of the work start places the VM again or records where it runs."""
@@ -90,7 +95,7 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
     return answer
 
 
-@router.post("/v1/device/work-placements/cancel", auth="device", right="device", feature=WORK_VM_ANYWHERE)
+@router.post("/v1/device/work-placements/cancel", auth="device", right="device")
 async def post_cancel(context: Context, principal: ActiveDevice, body: CancelRequest) -> dict[str, Any]:
     """The source ends its placement (`store.cancel`); the target gets the hint `reconcile` and deletes the VM once its
     orders no longer name the placement."""

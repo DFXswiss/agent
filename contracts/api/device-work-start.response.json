@@ -70,7 +70,7 @@
     },
     {
       "type": "object",
-      "description": "ML-18 (contracts/changes/ML-18-WORK-PLACED.md): only while the switch work_vm_anywhere is on and only to a caller that announced work.placed, a start of the kind work placed on an eligible device with room, the caller's own device one candidate among the others: the placement, its target and its state; a closed ticket whose VM booted answers its placement as well.",
+      "description": "ML-18 (contracts/changes/ML-18-WORK-PLACED.md): only while the switch work_vm_anywhere is on and only to a caller that announced work.placed, a start of the kind work placed on an eligible device with room, the caller's own device one candidate among the others: the placement, its target and its state; a closed ticket whose VM booted answers its placement as well, also after the switch went off (the switch gates only new placements).",
       "properties": {
         "state": {
           "const": "placed"

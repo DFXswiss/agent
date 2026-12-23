@@ -5,7 +5,8 @@ The scene: the session's device `A` (the scene's `short`) and a second device `B
 certified platform devices of the class sold that announced `work.placed`; the test hub runs with the switch
 `work_vm_anywhere` on. A work start of kind `work` - a main session's or a subagent's - goes to the first
 eligible device with room by the occupancy order, `A` one candidate among the others, by the same path; no session or
-task moves for it. A caller without the feature, and every caller while the switch is off, keeps today's answers.
+task moves for it. A caller without the feature, and every caller while the switch is off, keeps today's answers; the
+switch gates only new placements, so the placements made while it was on are settled after it went off.
 
 The owner's acceptance figure (`FIGURE_SQL` of `test_work_start_room_elsewhere.py`): after the release the tickets of
 kind `work` that waited more than 60 s or got no grant while another device had room are zero.
@@ -13,7 +14,9 @@ kind `work` that waited more than 60 s or got no grant while another device had 
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -21,9 +24,8 @@ from uuid import UUID
 import pytest
 
 from agent_hub.capacity import disk, rebalance, starts
-from agent_hub.device.state import OMIT, StateRequest
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
-from agent_hub.workplace import device_state
+from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store as work
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
@@ -185,26 +187,96 @@ def test_with_the_switch_off_nothing_is_placed(scene: Moves) -> None:
     assert poll(scene, sub) == {"state": "waiting"}
     assert placements(scene, sub) == []
     assert figure(scene, started) == 1
-    # inert while off: no section in the desired state of a device that announced `work.placed`, and neither route
-    assert "work_placements" not in scene.fleet.client(scene.room).get(STATE).json()
+    # nothing placed while off: the desired state of a device that announced `work.placed` lists none, and both routes
+    # know no placement that was never made
+    assert scene.fleet.client(scene.room).get(STATE).json()["work_placements"] == []
     absent = "0193002d-0000-7000-8000-0000000000d1"
     assert report(scene, scene.room, absent, "alive").status_code == 404
     cancelled = scene.fleet.client(scene.short).post(CANCEL, json={"placement_id": absent, "reason": "released"})
     assert cancelled.status_code == 404
 
 
-def test_the_section_costs_no_statement_while_the_switch_is_off() -> None:
-    """The section `work_placements` of `GET /v1/device/state` reads the switch in memory and issues no statement while
-    it is off (ADR-1191: the desired state, violation V1, must not grow slower by an inert section)."""
+def test_the_admission_costs_no_statement_while_the_switch_is_off() -> None:
+    """Whether a work start is placed is read from the switch in memory and issues no statement while it is off
+    (ADR-1191: the admission of every work start reads nothing more for an inert switch)."""
 
     class Refusing:
         def execute(self, *_args: Any, **_kwargs: Any) -> Any:
             raise AssertionError("a statement while the switch is off")
 
-    off = SimpleNamespace(features=feature_switches.without(WORK_VM_ANYWHERE))
-    request = StateRequest(cast(Any, Refusing()), UUID(int=1), cast(Any, None), datetime.now(UTC), cast(Any, off))
-    assert device_state.provide(request) == {"work_placements": OMIT}
     assert not work.anywhere(cast(Any, Refusing()), feature_switches.without(WORK_VM_ANYWHERE), UUID(int=1))
+
+
+@contextmanager
+def switched_off(scene: Moves) -> Iterator[None]:
+    """The hub of the scene with `work_vm_anywhere` switched off from here on (as an environment's file going off)."""
+    state = scene.desk.hub.app.state
+    original = state.hub
+    off = feature_switches.without(WORK_VM_ONE_CORE_ALL, WORK_VM_ANYWHERE)
+    state.hub = replace(original, config=replace(original.config, features=off))
+    try:
+        yield
+    finally:
+        state.hub = original
+
+
+def test_switching_off_settles_the_live_placements(scene: Moves) -> None:
+    """The switch goes off while two placements on `B` live: a running VM of the main session and an unstarted one of
+    a subagent, whose ticket's grant still names `B` with `B`'s size. The switch gates only new placements:
+
+    - the subagent's next poll is never answered as `A`'s own grant: its placement ends `cancelled` (`withdrawn`), the
+      ticket is judged anew in `A`'s class (no target, `A`'s RAM) and waits as today, and `B`'s report of it answers
+      `cancelled`;
+    - the running VM is served on: `B` keeps it in `work_placements` and reports it alive, the source's poll of the
+      closed ticket answers the placement, and the source's release cancels it;
+    - nothing new is placed while it is off."""
+    task, session = scene.task(state="working")
+    sub = child(scene, task, session)
+    scene.desk.online(scene.short, FULL)
+    running = poll(scene, session)["placement_id"]
+    assert report(scene, scene.room, running, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, running, "started").json() == {"state": "running"}
+    unstarted = poll(scene, sub, 2)
+    assert (unstarted["state"], unstarted["device_id"]) == ("placed", scene.room.id)
+    ticket = "SELECT target::text, memory_mib FROM hub.work_start WHERE session_id = %s"
+    assert scene.desk.rows(ticket, sub) == [(scene.room.id, memory_mib(1, "M6"))]
+    with switched_off(scene):
+        target = scene.fleet.client(scene.room)
+        assert [item["placement_id"] for item in target.get(STATE).json()["work_placements"]] == [
+            running,
+            unstarted["placement_id"],
+        ]
+        assert poll(scene, sub, 2) == {"state": "waiting"}
+        assert placements(scene, sub) == [(scene.room.id, "cancelled", work.WITHDRAWN)]
+        assert scene.desk.rows(ticket, sub) == [(None, memory_mib(1, "M6"))]
+        assert report(scene, scene.room, unstarted["placement_id"], "accepted").json() == {"state": "cancelled"}
+        assert poll(scene, sub, 2) == {"state": "waiting"}  # judged anew, nothing placed while off
+        assert placements(scene, sub) == [(scene.room.id, "cancelled", work.WITHDRAWN)]
+        # the running VM: listed, reported, answered and released as while the switch was on
+        assert [item["placement_id"] for item in target.get(STATE).json()["work_placements"]] == [running]
+        assert report(scene, scene.room, running, "alive").json() == {"state": "running"}
+        answer = poll(scene, session)
+        assert (answer["state"], answer["placement_id"], answer["placement_state"]) == ("placed", running, "running")
+        release = {"placement_id": running, "reason": "released"}
+        assert scene.fleet.client(scene.short).post(CANCEL, json=release).json() == {"state": "cancelled"}
+        assert target.get(STATE).json()["work_placements"] == []
+
+
+def test_a_foreign_grant_is_never_the_callers_own() -> None:
+    """`_foreign`: a grant on another device, a live placement or another class's size of a work ticket makes it judged
+    anew; the caller's own grant of its own size does not, and a kind other than `work` is never placed."""
+    device, other = UUID(int=1), UUID(int=2)
+
+    def foreign(kind: str, target: UUID | None, memory: int, live_placement: bool = False) -> bool:
+        req = cast(Any, SimpleNamespace(kind=kind))
+        return starts._foreign(req, device, target=target, memory=memory, need=4096, live_placement=live_placement)
+
+    assert not foreign("work", device, 4096)
+    assert not foreign("work", None, 4096)
+    assert foreign("work", other, 4096)
+    assert foreign("work", None, 4096, live_placement=True)
+    assert foreign("work", device, 8192)
+    assert not foreign("ci", device, 8192)
 
 
 def test_no_target_without_the_feature(scene: Moves) -> None:

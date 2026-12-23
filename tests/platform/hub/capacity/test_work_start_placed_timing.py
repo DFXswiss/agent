@@ -18,19 +18,25 @@ Measured, `TRIES` calls each, at the hub (`HubTime`), every figure asserted belo
   device of the estate whose requests the harness can sign), so the following paths are its own;
 - the paths that take no placement lock, each without a held lock and again under `, audit lock held` while another
   connection holds the global audit lock (`agent_hub.scheduler.occupancy.lock`) for the whole sequence: `report
-  accepted`, `poll of a placed ticket`, `report started`, `report alive`, `poll of a closed ticket` (the source's polls
-  without the placement lock), `cancel` (the source's end of a running VM) and `close` (the source's close of a ticket
-  that waits behind the placement's grant);
+  accepted`, `poll of a placed ticket`, `report started`, `report alive`, `report alive, repeat in its window`, `poll of
+  a closed ticket` (the source's polls without the placement lock), `cancel` (the source's end of a running VM),
+  `cancel, repeat in its window` (the same cancel again, which answers the ended state) and `close` (the source's close
+  of a ticket that waits behind the placement's grant);
 - `orders` (`store.orders`, the section `work_placements` of `GET /v1/device/state`), the statement alone over every
   live placement of the target; the whole device state is printed beside it (violation V1 of the hub call inventory).
 
 The admission that places a work VM takes the placement lock and waits for it while another writer holds it: it is
 measured only without a held lock, and the wait stays open in V23 of the hub call inventory.
 
-The write log's first row of a route in its window (`agent_hub.http.readlog`, 300 s) is appended to the audit chain and
-waits for the audit lock, as for every write route outside `agent_hub.audit.readwait.ROUTES`; the test keeps the windows
-open for its whole run, so each call under the held lock is a repeat of a row the unlocked sequence stored, as a target
-that reports every 30 s is in production. That first row is no path of this change and is not held here.
+The write log (`agent_hub.http.readlog`, a window of 300 s per key) writes one row for the first request of a key and
+counts the repeats in its window. The test keeps the windows open for its whole run, except under the held lock: there,
+before each of `report accepted`, `report started`, `report alive` and `cancel`, it ends the open windows of the two
+routes of `agent_hub.audit.readwait.WORK_PLACEMENT_ROUTES` (`_first_rows`), so each of these four calls writes the first
+row of its key while the lock is held - which takes the way of `readwait` (stored to wait for its place, committed
+before the answer leaves) instead of waiting for the lock -, and the two `repeat in its window` calls are counted in the
+window the call before opened. Each held sequence asserts exactly four such rows stored in `hub.audit_read_wait`. The
+polls and the close of `POST /v1/device/work-start` stay repeats of the unlocked sequence's rows (its first row is not
+of this change and is the open violation V23).
 """
 
 from __future__ import annotations
@@ -43,6 +49,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.audit import readwait
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import occupancy
 from agent_hub.workplace import store
@@ -89,11 +96,37 @@ LOCK_FREE = (
     "poll of a placed ticket",
     "report started",
     "report alive",
+    "report alive, repeat in its window",
     "poll of a closed ticket",
     "cancel",
+    "cancel, repeat in its window",
     "close",
 )
 """The paths that take no placement lock, measured with and without a held audit lock."""
+FIRST_ROWS = frozenset({"report accepted", "report started", "report alive", "cancel"})
+"""The paths that write the write log's first row of their key under the held lock (module docstring)."""
+_WAITING = (
+    "SELECT count(*) FROM hub.audit_read_wait WHERE action = 'request.write' AND detail->>'method' = 'POST'"
+    " AND detail->>'route' = ANY(%s)"
+)
+
+
+def _first_rows(read_log: Any) -> None:
+    """End the read log's open windows of the routes of placed work VMs, so the next call of each writes the first row
+    of its key (module docstring); the window's repeats are written by the read log as at any end."""
+    routes = set(readwait.WORK_PLACEMENT_ROUTES)
+    with read_log._lock:
+        for key, window in list(read_log._open.items()):
+            if (window.first.detail.get("method"), window.first.detail.get("route")) in routes:
+                read_log._end(key, window)
+
+
+def _waiting(hub: Any) -> int:
+    """The write log rows of the routes of placed work VMs ever stored to wait for their place (never deleted)."""
+    with hub.pool.connection() as connection:
+        found = connection.execute(_WAITING, ([route for _method, route in readwait.WORK_PLACEMENT_ROUTES],)).fetchone()
+    assert found is not None
+    return int(found[0])
 
 
 @pytest.fixture
@@ -173,13 +206,16 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
             return post(target, REPORT, {"placement_id": placement, "event": event, "reason": None})
 
         release = {"placement_id": placement, "reason": "released"}
+        cancel = functools.partial(post, source, CANCEL, release)
         steps: list[tuple[str, Callable[[], tuple[int, dict[str, Any]]], frozenset[str]]] = [
             ("report accepted", functools.partial(report, "accepted"), frozenset({"accepted"})),
             ("poll of a placed ticket", poll, placed),
             ("report started", functools.partial(report, "started"), frozenset({"running"})),
             ("report alive", functools.partial(report, "alive"), frozenset({"running"})),
+            ("report alive, repeat in its window", functools.partial(report, "alive"), frozenset({"running"})),
             ("poll of a closed ticket", poll, placed),
-            ("cancel", functools.partial(post, source, CANCEL, release), frozenset({"cancelled"})),
+            ("cancel", cancel, frozenset({"cancelled"})),
+            ("cancel, repeat in its window", cancel, frozenset({"cancelled"})),
             ("close", functools.partial(post, source, PATH, body(waiting, ticket + 1000, "close")), closed),
         ]
         assert tuple(name for name, _call, _expected in steps) == LOCK_FREE
@@ -187,10 +223,15 @@ def test_the_paths_of_a_placed_work_vm_answer_within_100_ms_at_production_volume
             for name, call, expected in steps:
                 measured(name, call, expected)
             return
+        before = _waiting(hub)
         with hub.pool.connection() as holder, holder.transaction():
             occupancy.lock(holder)  # another writer holds the global audit lock for the whole sequence
             for name, call, expected in steps:
+                if name in FIRST_ROWS:
+                    _first_rows(hub.app.state.hub.read_log)
                 measured(name + suffix, call, expected)
+        # each of the four wrote its first row while the lock was held: stored to wait, none appended, none waited
+        assert _waiting(hub) - before == len(FIRST_ROWS)
 
     for index in range(TRIES):
         sequence(index, 0, "")

@@ -71,6 +71,13 @@ task (`rebalance.consider` is not called), and a judgement without a placement r
 other device had room, or it would have been placed there). Otherwise the caller's own device is still the only device
 a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main session reaches another device only
 by the move of its task (`_move`). The kind `ci` stays on its controller until ML-20.
+The switch gates only new placements. A ticket the hub placed while it was on and that comes back on this path (the
+switch went off, or its caller no longer announces `work.placed`) is never answered as the caller's own grant: a grant
+on another device than its caller, a live placement or a size of another class (`_foreign`) makes it judged anew under
+the placement lock in the caller's class, its unstarted placement withdrawn (`work.withdraw`: the target deletes the
+VM); a close ends that placement too (`_close`), and a closed ticket whose VM started on a placement answers it. The
+placement's reports and its cancel stay served (`agent_hub.workplace.routes`), so a VM that runs keeps running until
+its source releases it.
 """
 
 from __future__ import annotations
@@ -404,7 +411,11 @@ LIVE = ("working", "idle", "prompt_delivering", "resuming")
 
 
 def _close(db: room.Connection, key: tuple[Any, ...], now: datetime) -> dict[str, Any]:
-    """End the caller's own open ticket `key` (session, ticket, caller, kind) and its grant."""
+    """End the caller's own open ticket `key` (session, ticket, caller, kind) and its grant; a ticket of the kind `work`
+    also ends its placement that has not started (`work.close`), whether the switch `work_vm_anywhere` is on or off, so
+    a placement made while it was on is never left live behind a closed ticket."""
+    if key[3] == "work":
+        return work.close(db, key, now)
     db.execute(
         "UPDATE hub.work_start SET closed_at=%s,target=NULL"
         " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
@@ -453,12 +464,52 @@ def _lock_owner(db: room.Connection, device: UUID, req: Request, task_id: UUID) 
     return task, session
 
 
+_LIVE_PLACEMENT = "IN ('placed', 'accepted', 'running')"
+PEEK_SQL = (
+    f"SELECT w.closed_at, w.target IS NOT NULL AND w.target = w.caller AND w.expires_at > %s, w.retry_at <= %s,"
+    f" {marks.OPEN_SQL}, w.seq, w.memory_mib, (w.target IS NOT NULL AND w.target <> w.caller)"
+    f" OR EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq AND p.state {_LIVE_PLACEMENT}),"
+    " w.closed_at IS NOT NULL AND EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq"
+    " AND p.started_at IS NOT NULL)"
+    " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id"
+    " WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
+)
+"""The unlocked read of `_unjudged`: one statement by the ticket's unique key. Besides its state it tells whether the
+ticket carries a placement of ML-18 (`placed`: a grant on another device than the caller, or a live placement by
+`work_placement_live`) and whether its VM started on one (`work_placement_ticket`); both are false for every ticket the
+hub never placed, and a kind other than `work` is never placed."""
+TICKET_SQL = (
+    "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at,yield_pool,"
+    f" EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = seq AND p.state {_LIVE_PLACEMENT})"
+    " FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE"
+)
+"""The ticket under its row lock, with whether it has a live placement (`work_placement_live`, one probe)."""
+
+
+def _need(req: Request, vm_class: str | None) -> int | None:
+    """The RAM of the start in the caller's class; None for a size the class does not offer (`request_invalid`)."""
+    if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
+        return None
+    return memory_mib(req.cpus, vm_class)
+
+
+def _foreign(
+    req: Request, device: UUID, *, target: UUID | None, memory: int, need: int | None, live_placement: bool
+) -> bool:
+    """Whether a ticket on the path of today's answers carries what the hub placed while `work_vm_anywhere` was on
+    (module docstring, "Room elsewhere"): a grant on another device than its caller, a live placement, or the size of
+    another class. Such a grant is never the caller's own and its size is no request of the caller's: the ticket is
+    judged anew in the caller's class, its live placement withdrawn (`work.withdraw`). Only the kind `work` is ever
+    placed; for any other kind a size that differs stays `request_invalid`."""
+    return req.kind == "work" and ((target is not None and target != device) or live_placement or memory != need)
+
+
 class _Judge(Exception):
     """The ticket must be judged after all (its retry time passed and its task is not held): `_unjudged` rolls its
     savepoint back, so the request holds no row again before it takes the placement lock."""
 
 
-def _unjudged(
+def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket answer apart
     db: room.Connection, device: UUID, req: Request, now: datetime, *, task_id: UUID, vm_class: str | None
 ) -> dict[str, Any] | None:
     """The answer to a poll that grants nothing and judges nothing, without the placement lock (module docstring,
@@ -470,17 +521,17 @@ def _unjudged(
     key = (req.session_id, req.ticket, device, req.kind)
     if req.action != "poll":
         return None
-    peek = db.execute(
-        f"SELECT w.closed_at, w.target IS NOT NULL AND w.expires_at > %s, w.retry_at <= %s, {marks.OPEN_SQL}"
-        " FROM hub.work_start w JOIN hub.session s ON s.id = w.session_id"
-        " WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s",
-        (now, now, *key),
-    ).fetchone()
+    peek = db.execute(PEEK_SQL, (now, now, *key)).fetchone()
     if peek is None:
         return None  # a new ticket is judged at once
-    closed, live, due, held = peek
+    closed, live, due, held, seq, memory, placed, started = peek
     if closed is not None:
-        return {"state": "closed"}  # a closed ticket never opens again
+        # a closed ticket never opens again; one whose VM started on a placement answers it (`work.closed_answer`)
+        return (work.closed_answer(db, seq) if started else None) or {"state": "closed"}
+    if placed or (memory != _need(req, vm_class) and req.kind == "work"):
+        # a ticket the hub placed while `work_vm_anywhere` was on, now on this path (module docstring, "Room
+        # elsewhere"): its grant and its size are not the caller's own, so it is judged anew under the placement lock
+        return None
     if due and not live and not held:
         # due by the unlocked read: judged at once, without taking its rows first; the judged path reads them all
         # again under the placement lock, so a change since this read is decided there
@@ -514,17 +565,15 @@ def _unjudged_locked(
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)
     disk_need = disk.need_mib(req.cpus, vm_class)
-    row = db.execute(
-        "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at,yield_pool FROM hub.work_start"
-        " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",
-        key,
-    ).fetchone()
+    row = db.execute(TICKET_SQL, key).fetchone()
     assert row is not None  # the unlocked read found it, and `hub.work_start` keeps its rows
-    seq, cpus, memory, kind, target, closed, expires, retry, created, yielding = row
-    if (cpus, memory, kind) != (req.cpus, need, req.kind):
+    seq, cpus, memory, kind, target, closed, expires, retry, created, yielding, live_placement = row
+    if (cpus, kind) != (req.cpus, req.kind) or (memory != need and req.kind != "work"):
         raise HubError("request_invalid")
     if closed is not None:
         return {"state": "closed"}
+    if _foreign(req, device, target=target, memory=memory, need=need, live_placement=live_placement):
+        raise _Judge  # placed by the hub meanwhile: judged anew under the lock, as the unlocked read would have
     if target is not None and not held and expires > now:
         db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
         return {"state": GRANT_YIELD if yielding else "grant"}
@@ -558,19 +607,18 @@ def dispatch(  # noqa: PLR0911, PLR0912, PLR0915 - terminal, leased, waiting, en
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
     # ML-18 (module docstring, "Room elsewhere"): behind `work_vm_anywhere` a work start of a caller that announced
-    # `work.placed` is placed on any eligible device (`agent_hub.workplace.store`); one statement, only while it is on
+    # `work.placed` is placed on any eligible device (`agent_hub.workplace.store`); one statement, only while it is on.
+    # The switch gates only new placements: a ticket placed while it was on is settled on the path of today's answers
+    # once it is off (`_unjudged`, `_foreign`, `_close`), and its placement's reports and cancel are served as before
     placed = req.kind == "work" and work.anywhere(db, switches, device)
     if req.action == "close":
         # only ends the caller's own ticket (and its placement that has not started): no placement lock
-        return work.close(db, key, now) if placed else _close(db, key, now)
+        return _close(db, key, now)
     cap = work_cap.start_cap(switches, req.kind)
     if cap is not None and req.cpus > cap:
         # ADR-2054 (module docstring, "The one-core rule"): a constant comparison before any row of the task or
         # session is taken; the caller's own open ticket of the size, one from before the switch, ends as a close
-        if placed:
-            work.close(db, key, now)
-        else:
-            _close(db, key, now)
+        _close(db, key, now)
         return work_cap.start_refused(req.cpus, cap)
     if placed:
         unjudged = work.unjudged(db, device, req, now, task_id=task_id)
@@ -582,7 +630,7 @@ def dispatch(  # noqa: PLR0911, PLR0912, PLR0915 - terminal, leased, waiting, en
     task, session = _lock_owner(db, device, req, task_id)
     _task_id, state, task_state, depth, moved, held = session
     if (req.kind == "work" and state not in LIVE) or task_state == "closed":
-        return work.close(db, key, now) if placed else _close(db, key, now)
+        return _close(db, key, now)
     if placed:
         # the session's device is one candidate among the others: no `stay()`, no move of the task, a subagent's start
         # included (`pinned` holds only the kind `ci` on this path, until ML-20)
@@ -591,11 +639,7 @@ def dispatch(  # noqa: PLR0911, PLR0912, PLR0915 - terminal, leased, waiting, en
         raise HubError("request_invalid")
     need = memory_mib(req.cpus, vm_class)
     disk_need = disk.need_mib(req.cpus, vm_class)
-    row = db.execute(
-        "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at,created_at,yield_pool FROM hub.work_start"
-        " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",
-        key,
-    ).fetchone()
+    row = db.execute(TICKET_SQL, key).fetchone()
     if row is None:
         if req.action != "poll":
             return {"state": "closed"}
@@ -607,12 +651,17 @@ def dispatch(  # noqa: PLR0911, PLR0912, PLR0915 - terminal, leased, waiting, en
         assert inserted is not None
         seq, retry, created = inserted[0], now, now  # a new ticket has no grant, so no order to renew
     else:
-        seq, cpus, memory, kind, target, closed, expires, retry, created, yielding = row
-        if (cpus, memory, kind) != (req.cpus, need, req.kind):
+        seq, cpus, memory, kind, target, closed, expires, retry, created, yielding, live_placement = row
+        if (cpus, kind) != (req.cpus, req.kind) or (memory != need and req.kind != "work"):
             raise HubError("request_invalid")
         if closed is not None:
-            return {"state": "closed"}
-        if target is not None and req.action == "poll" and not held and expires > now:
+            return (work.closed_answer(db, seq) if req.kind == "work" else None) or {"state": "closed"}
+        foreign = _foreign(req, device, target=target, memory=memory, need=need, live_placement=live_placement)
+        if live_placement:
+            # placed while `work_vm_anywhere` was on (module docstring, "Room elsewhere"): its unstarted placement is
+            # withdrawn - its target deletes the VM - and the ticket is judged anew below in the caller's class
+            work.withdraw(db, seq, now)
+        if target is not None and req.action == "poll" and not held and expires > now and not foreign:
             # a live grant: the poll renews its lease, so a long physical check does not lose it; it answers the
             # grant's own kind, so a lost `grant_yield` is not repeated as a grant without the order
             db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
@@ -620,10 +669,11 @@ def dispatch(  # noqa: PLR0911, PLR0912, PLR0915 - terminal, leased, waiting, en
         # A lapsed lease that nobody closed (a slow check, a hub that did not answer) is taken up again: its grant is
         # void (another start may hold the device now), and the ticket keeps its place in the order.
     # a ticket of before migration 20261218034512_work_start_reason learns its disk at its next poll
-    # judged again: a grant it held is void, and so is its time (`disk.reservations` never counts it against itself)
+    # judged again: a grant it held is void, and so is its time (`disk.reservations` never counts it against itself);
+    # its RAM is the caller's class's again (a placed ticket's was its target's)
     db.execute(
-        "UPDATE hub.work_start SET target=NULL,granted_at=NULL,expires_at=%s,disk_mib=%s WHERE seq=%s",
-        (now + LEASE, disk_need, seq),
+        "UPDATE hub.work_start SET target=NULL,granted_at=NULL,expires_at=%s,disk_mib=%s,memory_mib=%s WHERE seq=%s",
+        (now + LEASE, disk_need, need, seq),
     )
     if held:
         if now - created >= BACKSTOP:

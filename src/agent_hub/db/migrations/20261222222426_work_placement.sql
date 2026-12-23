@@ -1,6 +1,8 @@
 -- 20261222222426_work_placement: A work VM placed on any eligible device: the record of its placements (ML-18, ADR-1774 V1)
 -- requires: 20261210092540_row_history
 -- requires: 20261217193407_work_start_queue
+-- requires: 20261218034512_work_start_reason
+-- requires: 20261222201830_launcher_orders
 --
 -- ML-18 of docs/platform/runner-host-inventory.md, second part (ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13): behind
 -- the switch `work_vm_anywhere` a work start of kind `work` - the work VM and the browser VM of a session - is placed on
@@ -17,8 +19,14 @@
 -- whose RAM and disk the grant books there like every grant. The constraint admits every kind but `ci` there, so a
 -- later kind that is placed the same way keeps it.
 --
+-- No report and no cancel of a placement waits for the global audit lock (ADR-1191): the write log's first rows of
+-- `POST /v1/device/work-placements/report` and `POST /v1/device/work-placements/cancel` are appended at once while the
+-- lock is free, else stored in `hub.audit_read_wait` to wait for their place (`readwait.WORK_PLACEMENT_ROUTES`). The
+-- check of that table admits them here: exactly the check of 20261222201830_launcher_orders plus these two routes,
+-- added NOT VALID like the earlier widenings (it only widens).
+--
 -- The previous hub code runs on this schema unchanged: it never names the table and writes only grants with
--- `target = caller`, which the relaxed check still admits. Only metadata; the session's calls and its workspace pass
+-- `target = caller`, which the relaxed check still admits, and no waiting row of these routes. Only metadata; the session's calls and its workspace pass
 -- between the devices as sealed records on their sockets and are kept nowhere (rule E-67).
 
 CREATE TABLE hub.work_placement (
@@ -62,3 +70,20 @@ ALTER TABLE hub.work_start ADD CONSTRAINT work_start_check CHECK (
 ALTER TABLE hub.work_start DROP CONSTRAINT work_start_reason_check;
 ALTER TABLE hub.work_start ADD CONSTRAINT work_start_reason_check
   CHECK (reason IN ('turn','busy','disk','moving','refused','ineligible'));
+
+ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
+ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
+  CHECK (
+    action LIKE 'read.%'
+    OR action IN ('audit.repeat', 'org.pull_overview', 'github.head_read_installation', 'device.launcher_order')
+    OR (
+      action IN ('request.write', 'request.refused')
+      AND (
+        (detail->>'method' = 'PUT'
+          AND detail->>'route' IN ('/v1/orgs/{org}/pull-overview', '/v1/github-identities/{id}/head-read-installation'))
+        OR (detail->>'method' = 'POST'
+          AND detail->>'route' IN ('/v1/device/launcher/orders/{id}/result', '/v1/device/launcher/report',
+            '/v1/device/work-placements/report', '/v1/device/work-placements/cancel'))
+      )
+    ) IS TRUE
+  ) NOT VALID;

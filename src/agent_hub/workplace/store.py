@@ -31,7 +31,12 @@ keys the source reads from its own verified logs) and have a known class. Every 
   host went silent on its own device.
 - `ended`: the target deleted the VM (`ended`); or `cancelled` by the source (`cancel`: the VM's release or stop, the
   end of its session), or by the hub on the target's next report once the source is gone (`source_gone`: its session
-  ended or its task closed; before the start also its ticket's time lapsed).
+  ended or its task closed; before the start also its ticket's time lapsed), or `withdrawn` before its start when its
+  ticket comes back on the path of today's answers (the switch went off, or the source no longer announces
+  `work.placed`; `withdraw`, called by `agent_hub.capacity.starts.dispatch`).
+
+The switch gates only new placements (`admit` runs only while it is on): `report`, `cancel` and `orders` serve every
+placement that exists, so a placement made while it was on is settled after it went off.
 
 Only metadata is written: IDs, devices, the size, states, reasons and times. The session's calls, their input and output
 and the workspace pass between the two devices as sealed records (`agent_runner.workvm.remote`) and are kept nowhere
@@ -637,6 +642,23 @@ def close(db: Connection, key: tuple[Any, ...], now: datetime) -> dict[str, Any]
         (now, *key),
     )
     return {"state": "closed"}
+
+
+WITHDRAWN = "withdrawn"
+"""The reason of a placement ended before its start because the hub no longer places its start: the switch
+`work_vm_anywhere` went off, or its source no longer announces `work.placed` (`withdraw`)."""
+
+
+def withdraw(db: Connection, work_start: int, now: datetime) -> None:
+    """The ticket's live placement that has not started ends `cancelled` with `WITHDRAWN` (the caller of
+    `agent_hub.capacity.starts.dispatch` judges the ticket anew on the path of today's answers, holding its row): the
+    target's orders no longer list it, its next report answers `cancelled`, and it deletes the VM. A running placement
+    has a closed ticket and never comes here. One statement over `work_placement_live`."""
+    db.execute(
+        "UPDATE hub.work_placement SET state = 'cancelled', reason = %s, ended_at = %s WHERE work_start = %s"
+        " AND state IN ('placed', 'accepted')",
+        (WITHDRAWN, now, work_start),
+    )
 
 
 def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tickets answer apart
