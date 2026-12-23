@@ -19,7 +19,14 @@ granted organizations that list the file now. Both change without any new sample
 owner; a device drops or adds the file, a device is added or removed, an organization is granted or no longer granted).
 Each series keeps its scope (`courses.record_scope`, `courses.file_scope`, column `scope`); a pass that finds another
 one computes the series again over its whole window, as a first fill, and a request reads no series of another scope
-(`agent_hub.subscriptions.courses`).
+(`agent_hub.subscriptions.courses`). Every scope names the version of the rule the parts are computed by
+(`courses.RULE`), so a change of the rule computes every series again the same way.
+
+**Bounded reads.** Every statement of a piece probes at most `STEP_ROWS` rows of the samples' tables, one per record
+and step (two per token file, device and step), a page of the discovery `DISCOVERY_PAGE` rows and a page of the
+samples stored since `DIRTY_PAGE`: whether autovacuum has
+marked the pages all-visible decides nothing (a table never vacuumed, the tail after the last vacuum, a table loaded
+by a restore, which has the job compute every series again; V11).
 
 **First fill.** A series without a preparation (a record whose first sample came, every record with samples at the
 first pass after the release, `SAMPLED`) is computed over the whole span of its step in pieces of at most
@@ -61,8 +68,9 @@ FILL_BATCH = 4
 FILE_BATCH = 4
 """The most token files one statement reads (of every device of an organization that lists them)."""
 STEP_ROWS = 600
-"""The most rows of `hub.subscription_sample` one statement of a piece reads from the table: one per step and record
-(`batch_size`); the keys come from the index alone (`history.PIECE_SAMPLES`)."""
+"""The most probes one statement of a piece makes (`batch_size`, `file_sizes`): one row of `hub.subscription_sample`
+per record and step (`history.PIECE_SAMPLES`), and at most two rows of `hub.operator_sample` per token file, device and
+step (`history.LABEL_SAMPLES`), whatever autovacuum has marked all-visible."""
 RECORD_SECONDS = FILL_BATCH * PIECE_SECONDS
 """What one statement reads at most, in records times seconds of their span (`batch_size`): 4 records of a week, the
 same for an advance after a backlog of days as for a first fill. A token file counts once per device that lists it
@@ -78,8 +86,8 @@ def file_sizes(seconds: float, devices: int, step: int) -> tuple[int, int]:
     devices = max(devices, 1)
     span = min(max(seconds, 1.0), float(PIECE_SECONDS))
     size = max(1, min(FILE_BATCH, int(RECORD_SECONDS // (span * devices))))
-    # and at most `STEP_ROWS` keys per statement that may be read from the table: per file, step and device one
-    # (`history.LABEL_SAMPLES` reads the rows of the newest bucket of a step, one per device that measured then)
+    # and at most `STEP_ROWS` probes per statement: per file, step and device one pair (`history.LABEL_SAMPLES` probes
+    # the newest read sample and the newest sample of the step, a row of the table each)
     longest = max(step, min(PIECE_SECONDS, RECORD_SECONDS // (devices * size), STEP_ROWS * step // devices))
     steps = -(-int(min(span, longest)) // step)
     return max(1, min(size, STEP_ROWS // (devices * steps))), longest
@@ -126,9 +134,12 @@ DIRTY_FILES = (
     " ORDER BY stored_at, device_id, label, bucket LIMIT %(page)s"
 )
 """The same of the token files' samples, along the index `operator_sample_stored`."""
-DIRTY_PAGE = 2000
+DIRTY_PAGE = 500
 """The rows of one page of `DIRTY_RECORDS` and `DIRTY_FILES`: what one statement reads, however long ago the last
-pass began (passes that failed for days)."""
+pass began (passes that failed for days). Each is an index-only scan that reads a row from the table while its page is
+not all-visible, and rows stored at once (one transaction, `stored_at` alike) follow in the index by record and bucket,
+not in the order of the table: on a table never vacuumed a page of 2,000 such rows took 130.5 and 136.4 ms cold, one
+of 500 38.3 and 41.4 ms (V11)."""
 NEVER = datetime(1, 1, 1, tzinfo=UTC)
 """A bucket before every bucket: the start of the first page's key."""
 SAMPLED = (
@@ -143,7 +154,10 @@ SAMPLED = (
 """One page of the records with a sample after `after`, by a loose scan of the samples' primary key: one probe per
 record with samples, never a read of the credentials without any (`_discovered`)."""
 PAGE = 2000
-"""The rows of one page of `KNOWN` and `SAMPLED`."""
+"""The rows of one page of `KNOWN` and of the owners of records (`OWNERS`)."""
+DISCOVERY_PAGE = 500
+"""The records of one page of `SAMPLED`: each probe reads its key from the table while the page of its sample is not
+all-visible (a table never vacuumed or restored, V11), so a page reads at most this many rows of the table."""
 SERIES = courses.READ
 OWNERS = (
     "SELECT c.id, c.owner_id, c.kind = 'claude_subscription' AND NOT c.is_primary AND EXISTS (SELECT 1 FROM"
@@ -224,8 +238,8 @@ def _parts() -> _Parts:
 def batch_size(seconds: float, step: int | None = None) -> int:
     """How many records one statement reads over a span of `seconds` (each piece at most `PIECE_SECONDS`): at most
     `RECORD_SECONDS` records times seconds, at least one record, at most `BATCH`; with the `step` of the span also at
-    most `STEP_ROWS` rows of the table, one per step and record (`history.PIECE_SAMPLES` reads the keys from the index
-    and then one row of the table per step, which on a disk where a record's samples lie apart is a page each)."""
+    most `STEP_ROWS` rows of the table, one per step and record (`history.PIECE_SAMPLES` probes one row of the table per
+    step, which on a disk where a record's samples lie apart is a page each)."""
     piece = min(max(seconds, 1.0), float(PIECE_SECONDS))
     size = max(1, min(BATCH, int(RECORD_SECONDS // piece)))
     if step is not None:
@@ -240,7 +254,7 @@ def _series_of(record: str, every: bool) -> str:
 
 def _scope_of(record: str, every: bool, owners: dict[str, str]) -> str:
     """The scope of `_series_of`: every sample, or the samples of the record's owner now."""
-    return courses.EVERY_SAMPLE if every else courses.record_scope(owners[record])
+    return courses.every_scope() if every else courses.record_scope(owners[record])
 
 
 def _record_steps(
@@ -349,9 +363,9 @@ def _discovered(context: Any) -> list[str]:
     after = ZERO
     while True:
         with transaction(context.pool) as connection:
-            page = [row[0] for row in connection.execute(SAMPLED, {"after": after, "page": PAGE}).fetchall()]
+            page = [row[0] for row in connection.execute(SAMPLED, {"after": after, "page": DISCOVERY_PAGE}).fetchall()]
         found.extend(str(record) for record in page)
-        if len(page) < PAGE:
+        if len(page) < DISCOVERY_PAGE:
             return found
         after = page[-1]
 

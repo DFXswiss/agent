@@ -1,7 +1,8 @@
 """U-HUB-storage (visibility map of the samples of the course of net free): the migrated schema vacuums
 `hub.subscription_sample` and `hub.operator_sample` after a fixed number of inserted rows instead of a fifth of the
 table (migration `20261223042341_sample_insert_vacuum`, as `20261214231626_insert_vacuum_routing_tables`), so the
-index-only scans of the job `subscriptions.prepare_courses` read few pages of the table for visibility; the change of
+index-only scans of the job `subscriptions.prepare_courses` (its discovery and the samples stored since its last pass)
+read few pages of the table for visibility; the change of
 the settings takes only a SHARE UPDATE EXCLUSIVE lock, which blocks neither the readers nor the writers."""
 
 from __future__ import annotations

@@ -19,6 +19,7 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
   A token file's part follows the devices that list the file now: when a device drops or adds the file, or an organization is granted or no longer granted, the next pass computes the file's part again over its whole window.
   When a record changes its owner, the next pass computes its owner's part again the same way, and when a record becomes shared, the next pass computes its part of every sample first.
   Until then the request takes no part of the earlier scope: the row has no figure in the course.
+  A change of the rule the parts are computed by does the same for every series: each part names the version of the rule (`agent_hub.subscriptions.courses.RULE`), a change raises it, and the next passes compute every series again from the samples; until then no row has a part of the old rule.
 - The course is the one the request computed before, also for a record named like a token file (`names`): the request folds the file's part into the record's where the record has no sample of its own.
 - A span whose `step` is none of 300, 1800, 7200 and 21600 seconds is `400 request_invalid` with the pointer `/step`, one whose `since` is not on the step's grid (a multiple of the step since the epoch) is `400 request_invalid` with the pointer `/since`: the hub prepares no course for them.
 - A span whose `since` lies before the prepared window of its step is `400 request_invalid` with the pointer `/since` as well.
@@ -33,7 +34,8 @@ The hub's job `subscriptions.prepare_courses` now keeps each record's and token 
 
 - Hub migration `20261222130258_subscription_course`: `hub.subscription_course_series` (one row per record or token file and step, replaced by the next pass; derived from the samples, in no export), `hub.subscription_course_pass` (the job's position), and `stored_at` of `hub.subscription_sample` and `hub.operator_sample` (when a sample was stored; the existing rows read `-infinity`).
   A record has a row per step for its owner (`r:`, the owner's samples) and, while it is shared (`hub.subscription_use`), one for callers of other owners (`a:`, every sample).
-  Each row keeps its scope (`scope`): the record's owner, `*` for every sample, or a token file's fingerprint of the organizations and devices that list the file.
+  Each row keeps its scope (`scope`): the version of the rule and the record's owner, `*` for every sample, or a token file's fingerprint of the organizations and devices that list the file.
 - Hub migration `20261223001407_subscription_course_indexes` builds the indexes of `stored_at` and the index (`credential_id`, `owner_id`, `bucket`) of `hub.subscription_sample` (`subscription_sample_owner_bucket`, the owner's newest sample of a record before a piece of the job) concurrently, outside a transaction, so writers of samples are not blocked while they are built.
-  It also builds the index (`device_id`, `label`, `bucket`) of the token-file samples a device read (`operator_sample_read`).
+  It also builds the index (`label`, `device_id`, `bucket`) of the token-file samples a device read (`operator_sample_read`).
 - Hub migration `20261223042341_sample_insert_vacuum` lets autovacuum vacuum `hub.subscription_sample` after 10,000 and `hub.operator_sample` after 1,000 inserted rows instead of a fifth of the table (storage parameters only, no rewrite).
+  The job's pieces do not depend on it: each probes one row of the samples per record and step (two per token file, device and step), also on tables never vacuumed.

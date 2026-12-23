@@ -11,7 +11,7 @@
   "indexes": [
     "(bucket)",
     "(stored_at, device_id, label, bucket)",
-    "(device_id, label, bucket) WHERE ((entry ->> 'fetched_at'::text) IS NOT NULL)"
+    "(label, device_id, bucket) WHERE ((entry ->> 'fetched_at'::text) IS NOT NULL)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -20,8 +20,9 @@
     ],
     "indexes": [
       "(stored_at, device_id, label, bucket): what a pass of the job subscriptions.prepare_courses has not seen",
-      "(20261223001407_subscription_course_indexes, built concurrently); (device_id, label, bucket) of the samples read:",
-      "a token file's newest read sample of a step of that job (history.LABEL_SAMPLES, the same migration)"
+      "(20261223001407_subscription_course_indexes, built concurrently); (label, device_id, bucket) of the samples read:",
+      "a token file's newest read sample of a step of that job (history.LABEL_SAMPLES, the same migration), in an order",
+      "the primary key does not have, so only this index answers that probe"
     ]
   }
 }

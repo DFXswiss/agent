@@ -1750,14 +1750,15 @@ def read(
     countable = [row for row in rows if not unverifiable(row)]
     keys = [series_key(row, user) for row in countable]
     # the scope each series must have (`agent_hub.subscriptions.courses`): the caller's own record's samples of the
-    # caller, every sample of a subscription of another owner, a token file's devices that list it now
+    # caller, every sample of a subscription of another owner, a token file's devices that list it now, each of the
+    # rule of now (`courses.RULE`)
     devices = {str(org): history.file_devices(connection, org) for org in found.orgs} if found.labels else {}
     scopes: dict[str, str] = {}
     for row, key in zip(countable, keys, strict=True):
         if row.source == "operator":
             scopes[key] = courses.file_scope(found.orgs, devices, row.key.removeprefix("operator:"))
         elif row.source == "shared":
-            scopes[key] = courses.EVERY_SAMPLE
+            scopes[key] = courses.every_scope()
         else:
             scopes[key] = courses.record_scope(user)
     # the token files of the fold: those the granted organizations list now, the first of a name (`sources`)

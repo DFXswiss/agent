@@ -26,7 +26,8 @@ samples of the devices of the operator's granted organizations that list the fil
 a file's devices change without a sample, so the job computes a series whose scope changed again over its whole window
 (and a shared series first when a record becomes shared), and a request reads its row's series only of the scope it
 expects - its own record's series of the caller, a shared record's every sample, the file's scope now for a token file
--, else the row has no part until the series is computed.
+-, else the row has no part until the series is computed. Every scope also names the version of the rule the parts are
+computed by (`RULE`): a change of the rule computes every series again the same way.
 
 **What a request computes** (`read`, then `summary.course_values` in `summary.compute`): the caller's rows as before,
 each row's parts from its series - a record named like a token file its granted organizations list now (`names` of the
@@ -100,13 +101,27 @@ def shared_series(record: UUID | str) -> str:
     return f"a:{record}"
 
 
-EVERY_SAMPLE = "*"
-"""The scope of a `shared_series`: every sample of the record, whatever its owner."""
+RULE = 1
+"""The version of the rule a prepared part is computed by (`agent_hub.subscriptions.summary.series_steps` over the
+reads of `history.record_rows` and `history.operator_label_rows`), part of every scope (`ruled`). A change of that rule
+raises it: every stored series then has another scope, so the next passes compute each again over its whole window from
+the samples (as a first fill, under the pass's budget), and until then a request reads none of it - its row has no
+figure in those steps, never one of the old rule (module docstring)."""
+
+
+def ruled(scope: str) -> str:
+    """A scope with the version of the rule (`RULE`)."""
+    return f"{RULE}|{scope}"
+
+
+def every_scope() -> str:
+    """The scope of a `shared_series`: every sample of the record, whatever its owner."""
+    return ruled("*")
 
 
 def record_scope(owner: UUID | str) -> str:
     """The scope of a record's series (module docstring): the owner whose samples it holds."""
-    return str(owner)
+    return ruled(str(owner))
 
 
 def file_scope(orgs: Sequence[UUID | str], devices: Mapping[str, Mapping[str, Sequence[str]]], label: str) -> str:
@@ -118,7 +133,7 @@ def file_scope(orgs: Sequence[UUID | str], devices: Mapping[str, Mapping[str, Se
     pairs = sorted(
         f"{org}/{device}" for org in {str(org) for org in orgs} for device in devices.get(org, {}).get(label, ())
     )
-    return hashlib.sha256("\n".join(pairs).encode()).hexdigest()
+    return ruled(hashlib.sha256("\n".join(pairs).encode()).hexdigest())
 
 
 def window(step: int, now: datetime) -> history.Query:

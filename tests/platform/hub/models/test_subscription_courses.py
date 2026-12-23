@@ -7,6 +7,7 @@ record named like a token file, at the time of the preparation."""
 from __future__ import annotations
 
 import itertools
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -231,10 +232,10 @@ def test_a_piece_of_the_records_gives_the_rows_of_the_owners_read(keys: Keys) ->
         )
 
 
-def _foreign_samples(keys: Keys, record: str, minutes: tuple[int, ...]) -> UUID:
+def _foreign_samples(keys: Keys, record: str, minutes: tuple[int, ...], used: int = 90) -> UUID:
     """Samples of `record` stored under another owner (as a transfer of the record leaves them,
     `agent_hub.subscriptions.orgowned` moves the record, not its samples), `minutes` before now, each the newest of its
-    step, at 90 % used; that owner."""
+    step, at `used` % used; that owner."""
     meter = keys.bill.meter
     other = UUID(new_id())
     sample = keys.rows(
@@ -251,7 +252,7 @@ def _foreign_samples(keys: Keys, record: str, minutes: tuple[int, ...]) -> UUID:
             other,
             bucket,
             bucket + timedelta(seconds=30),
-            Jsonb({**sample[0], "windows": [window("five_hour", 90, meter.time(3600))]}),
+            Jsonb({**sample[0], "windows": [window("five_hour", used, meter.time(3600))]}),
             Jsonb(sample[1]),
             Jsonb(sample[2]),
         )
@@ -298,6 +299,123 @@ def test_a_record_series_of_another_owner_is_not_read_until_it_is_computed_again
     keys.hub.clock.advance(300)
     again = run_pass(keys.hub)
     assert (again.filled, again.left) == (len(courses.STEPS), 0)
+    assert _without_time(_course(keys, query)["general"]["history"]) == _computed(keys, user, query)[False]
+
+
+def test_a_former_owners_sample_counts_before_the_window_and_not_inside_it(keys: Keys) -> None:
+    """Review 2 of #2028 at c8cbc3e3: the first record was transferred (`_foreign_samples`), and its only samples before
+    its owner's first (two hours ago) are former owners': one before the prepared window of the 5-minute step (25 hours
+    ago, 90 % used) and one inside it (5 hours ago, 40 % used). The newest sample before the window counts whoever
+    stored it (the second probe of `history.PIECE_BEFORE`), so the steps from the start of the day to the owner's first
+    sample hold its figure; inside the window only the owner's samples count, so the one of 5 hours ago counts in no
+    step. The course equals the one computed from the owner's samples with the newest before the span
+    (`history.own_rows`)."""
+    user, records, query = _records(keys)
+    _foreign_samples(keys, records[0], (25 * 60,))
+    _foreign_samples(keys, records[0], (5 * 60,), used=40)
+    run_pass(keys.hub)
+    answer = _course(keys, query)
+    expected = _computed(keys, user, query)
+    for fable, key in ((False, "general"), (True, "fable")):
+        assert _without_time(answer[key]["history"]) == expected[fable]
+    columns, _prepared = _columns(keys, user, query, {})
+    first = columns[records[0]]
+    early, later = slice(0, 12), slice(20 * 12, 21 * 12)  # the day's first hour, and 4 to 3 hours ago
+    # the sample of 25 hours ago counts from the day's start on, also after the former owner's sample of 5 hours ago
+    assert summary.NO_SAMPLE not in first.codes[early] + first.codes[later]
+    assert {*first.general[early], *first.general[later]} == {first.general[0]}
+    assert set(columns[records[1]].codes[: 21 * 12]) == {summary.NO_SAMPLE}  # no sample before its first
+
+
+def _probes(connection: Any, statement: str, params: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Every node of the executed plan of `statement` that reads a table of samples, with the node above it
+    (`EXPLAIN (ANALYZE, FORMAT JSON)`)."""
+    [(found,)] = connection.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}", params).fetchall()
+    document = json.loads(found) if isinstance(found, str) else found
+    pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    def walk(node: dict[str, Any], parent: dict[str, Any]) -> None:
+        if node.get("Relation Name") in ("subscription_sample", "operator_sample"):
+            pairs.append((parent, node))
+        for child in node.get("Plans", []):
+            walk(child, node)
+
+    walk(document[0]["Plan"], {})
+    return pairs
+
+
+def _one_row_per_probe(pairs: list[tuple[dict[str, Any], dict[str, Any]]], indexes: set[str], loops: int) -> None:
+    """Each read of the samples is a probe of one row (a `LIMIT 1` over an index scan in the index's order), made at
+    most `loops` times: the rows the statement reads from the table do not grow with the samples of the piece, whatever
+    the visibility map holds (an index-only scan of the keys read each key from the table while its page was not
+    all-visible, V11). The probe of every sample of a token file may run less often: the planner skips it for a step
+    with a read sample."""
+    assert {node["Index Name"] for _parent, node in pairs} == indexes
+    for parent, node in pairs:
+        assert (parent.get("Node Type"), node["Node Type"]) == ("Limit", "Index Scan"), node
+        assert 0 < node["Actual Loops"] <= loops, node
+        assert node["Actual Rows"] <= 1, node
+
+
+def test_a_piece_reads_one_row_of_the_samples_per_record_and_step(keys: Keys) -> None:
+    """Review 2 of #2028 at c8cbc3e3: the pieces of the records' series (`history.PIECE_SAMPLES`, its owner's samples,
+    and `PIECE_EVERY_SAMPLE`, every sample) probe one row per record and step, so a statement reads at most
+    `prepared.STEP_ROWS` rows of the table (`prepared.batch_size`) also on a table autovacuum never vacuumed."""
+    user, records, query = _records(keys)
+    span = history.checked(query["since"], query["until"], query["step"], keys.hub.clock())
+    steps = history.steps_of(span)
+    ids = [UUID(record) for record in records]
+    params = history._params(span, ids=ids, owners=[UUID(user)] * len(ids), origin=span.since, steps=steps)
+    with keys.hub.pool.connection() as connection:
+        own = _probes(connection, history.PIECE_SAMPLES, params)
+        every = _probes(connection, history.PIECE_EVERY_SAMPLE, params)
+    _one_row_per_probe(own, {"subscription_sample_owner_bucket"}, len(ids) * steps)
+    _one_row_per_probe(every, {"subscription_sample_pkey"}, len(ids) * steps)
+
+
+def test_a_piece_reads_two_rows_of_a_token_file_per_device_and_step(keys: Keys) -> None:
+    """The same of the token files' pieces (`history.LABEL_SAMPLES`): per device that lists a file and step one probe
+    of its newest read sample (`operator_sample_read`) and one of its newest sample (the primary key), so a statement
+    reads at most two rows of the table per device, file and step (`prepared.file_sizes`)."""
+    writer = keys.bill.meter.scene.writer
+    fixed_scene(keys)
+    _operator(keys, writer.id)
+    now = keys.hub.clock()
+    span = courses.window(300, now)
+    with keys.hub.pool.connection() as connection:
+        platform = platform_state(connection, keys.hub.config.platform_root_key)
+        found = summary.operator_file_rows(connection, UUID(writer.id), platform, now)
+        assert found.labels
+        for org in found.orgs:
+            files = connection.execute(
+                f"SELECT count(*) FROM ({history.CURRENT_FILES}) c WHERE c.label = ANY(%(labels)s)",
+                {"org": org, "labels": found.labels},
+            ).fetchone()
+            assert files is not None
+            assert files[0] > 0
+            steps = history.steps_of(span)
+            params = history._params(span, org=org, labels=found.labels, steps=steps)
+            pairs = _probes(connection, history.LABEL_SAMPLES, params)
+            _one_row_per_probe(pairs, {"operator_sample_read", "operator_sample_pkey"}, files[0] * steps)
+
+
+def test_a_change_of_the_rule_computes_every_series_again(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #2028 at c8cbc3e3: a prepared part is a figure of the rule of its pass. A change of the rule raises
+    `courses.RULE`, which every scope names: the request then reads no part of the old rule (its rows have no figure,
+    never one of the old rule), and the next pass computes every series again over its whole window, as a first fill;
+    the course then equals the one computed from every sample."""
+    user, records, query = _records(keys)
+    run_pass(keys.hub)
+    before = {row[0] for row in keys.rows("SELECT DISTINCT scope FROM hub.subscription_course_series")}
+    assert all(scope.startswith(f"{courses.RULE}|") for scope in before)
+    monkeypatch.setattr(courses, "RULE", courses.RULE + 1)
+    columns, _prepared = _columns(keys, user, query, {})
+    assert all(set(columns[record].codes) == {summary.NO_SAMPLE} for record in records)
+    keys.hub.clock.advance(300)
+    again = run_pass(keys.hub)
+    assert (again.filled, again.advanced, again.left) == (len(records) * len(courses.STEPS), 0, 0)
+    after = {row[0] for row in keys.rows("SELECT DISTINCT scope FROM hub.subscription_course_series")}
+    assert all(scope.startswith(f"{courses.RULE}|") for scope in after)
     assert _without_time(_course(keys, query)["general"]["history"]) == _computed(keys, user, query)[False]
 
 
@@ -797,6 +915,7 @@ def test_discovery_and_the_prepared_series_are_read_page_by_page(keys: Keys, mon
     next pass reads the prepared series over several pages of `KNOWN`; the course equals the computed one."""
     user, records, query = _records(keys)
     monkeypatch.setattr(prepared, "PAGE", 1)
+    monkeypatch.setattr(prepared, "DISCOVERY_PAGE", 1)
     first = run_pass(keys.hub)
     assert first.filled == len(records) * len(courses.STEPS)
     keys.hub.clock.advance(300)
