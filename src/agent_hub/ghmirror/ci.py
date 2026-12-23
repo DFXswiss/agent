@@ -258,5 +258,21 @@ def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetim
         (),
         tuple(Run(*row[:7]) for row in runs),
         tuple(Status(*row[:4]) for row in statuses),
-        tuple(WorkflowRun(*row[:6], tuple(row[6]), row[7]) for row in flows),
+        tuple(_workflow_run(row) for row in flows),
+    )
+
+
+def _workflow_run(row: Sequence[Any]) -> WorkflowRun:
+    """A row of `WORKFLOW_RUNS` as a `WorkflowRun`, each field named, so a column added to or moved in the statement
+    cannot shift a value into another field unnoticed."""
+    run_id, attempt, workflow_file, check_suite_id, status, conclusion, linked_numbers, created_at = row
+    return WorkflowRun(
+        id=run_id,
+        attempt=attempt,
+        workflow_file=workflow_file,
+        check_suite_id=check_suite_id,
+        status=status,
+        conclusion=conclusion,
+        linked_numbers=tuple(linked_numbers),
+        created_at=created_at,
     )
