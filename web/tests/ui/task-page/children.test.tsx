@@ -645,6 +645,60 @@ describe('the sub-tasks that follow a moved task (inventory V39)', () => {
     expect(t.client.of(RETRY)).toHaveLength(1);
   });
 
+  it('keeps the focus off the body when the line it went to leaves with the follow done (06-web.md)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, row } = await world(1);
+    const reads = [failed({ pending: 2 }), follow({ pending: 2 }), follow({ state: 'done', pending: 0 })];
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => reads.shift()!);
+    t.client.on(RETRY, () => follow({ pending: 2 }));
+    mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+    const button = await screen.findByRole('button', { name: NAME });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('task.children.follow')));
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS));
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    // the line left with the focus: the children's section, which stays, takes it - never the body
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('task.children')));
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('keeps the focus off the body when the retry ends the follow at once', async () => {
+    const { t, row } = await world(1);
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => failed({ pending: 2 }));
+    t.client.on(RETRY, () => follow({ state: 'done', pending: 0 }));
+    mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+    const button = await screen.findByRole('button', { name: NAME });
+    button.focus();
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('task.children')));
+  });
+
+  it('never takes a focus the person moved elsewhere meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, row } = await world(1);
+    const reads = [failed({ pending: 2 }), follow({ pending: 2 }), follow({ state: 'done', pending: 0 })];
+    t.client.on(`GET /v1/tasks/${TASK}/follow`, () => reads.shift()!);
+    const sent = held<unknown>();
+    t.client.on(RETRY, () => sent.promise);
+    mountWork(t, <TaskChildren row={row} writer={true} directory={EMPTY_DIRECTORY} />);
+    const button = await screen.findByRole('button', { name: NAME });
+    button.focus();
+    fireEvent.click(button);
+    // while the retry is sent the person goes on to a child
+    const link = (await screen.findAllByTestId('task.children.link'))[0]!;
+    link.focus();
+    sent.resolve(follow({ pending: 2 }));
+    await waitFor(() => expect(screen.getByTestId('task.children.follow')).toHaveAttribute('data-state', 'running'));
+    expect(document.activeElement).toBe(link);
+    // the line leaves without the focus: it stays with the child
+    await act(() => vi.advanceTimersByTimeAsync(FOLLOW_POLL_MS));
+    await waitFor(() => expect(screen.queryByTestId('task.children.follow')).toBeNull());
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(document.activeElement).toBe(link);
+  });
+
   it('offers no "Try again" to a reader, nor while the follow runs, is done or left nobody behind', async () => {
     for (const [writer, answer] of [
       [false, failed({ pending: 2 })],

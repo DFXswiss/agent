@@ -18,7 +18,17 @@
 // A finished follow, a task whose sub-tasks never followed it and a failed read show nothing (the children's own read
 // says its failures). On a failed follow that left sub-tasks behind, a writer gets "Try again" beside the line
 // (`POST /v1/tasks/{task}/follow/retry`): the hub's job takes the follow up again.
-import { type Ref, useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type Ref,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../../core/i18n';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
@@ -130,6 +140,45 @@ export function ChildRow({
   );
 }
 
+/**
+ * A line of the follow that a retry may give the focus. When it leaves while it holds the focus - the follow ended with
+ * nothing left to show -, the focus goes to `keep`, an element that stays (the children's section), once the line is
+ * gone and only while the focus fell to the body: never to the body, and never away from where the person put it
+ * (06-web.md, "Focus and announcements"; as `ReadState` hands it to the page's heading).
+ */
+function HeldLine({
+  line,
+  keep,
+  state,
+  className,
+  children,
+}: {
+  readonly line: RefObject<HTMLParagraphElement>;
+  readonly keep: RefObject<HTMLElement>;
+  readonly state: 'left' | 'running';
+  readonly className: string;
+  readonly children: ReactNode;
+}) {
+  useLayoutEffect(() => {
+    const node = line.current!;
+    return () => {
+      if (node.contains(document.activeElement)) setTimeout(() => focusBack(keep.current));
+    };
+  }, [line, keep]);
+  return (
+    <p
+      ref={line}
+      tabIndex={-1}
+      className={className}
+      role="status"
+      data-testid="task.children.follow"
+      data-state={state}
+    >
+      {children}
+    </p>
+  );
+}
+
 /** What "Try again" on a failed follow is doing: nothing, sending, or refused with its words. */
 type Retry = { readonly phase: 'idle' | 'sending' } | { readonly phase: 'refused'; readonly text: string };
 
@@ -137,16 +186,20 @@ type Retry = { readonly phase: 'idle' | 'sending' } | { readonly phase: 'refused
  * The follow of the sub-tasks of `task` after its move to `topic` (module comment): one calm line, or nothing. On a
  * failed follow with sub-tasks left behind a `writer` (the right of a move of the task) gets "Try again", which asks
  * the hub to take the follow up again (`retryFollow`); the button waits while it is sent, the refusal stays beside it
- * in words, and the hub's answer becomes the line, read again while the follow runs.
+ * in words, and the hub's answer becomes the line, read again while the follow runs. The focus the button had goes to
+ * that line, or to `keep` where there is none (`HeldLine`).
  */
 export function FollowLine({
   task,
   topic,
   writer = false,
+  keep,
 }: {
   readonly task: string;
   readonly topic: string | null;
   readonly writer?: boolean;
+  /** An element that stays while the line comes and goes: it takes the focus a leaving line or button had. */
+  readonly keep: RefObject<HTMLElement>;
 }) {
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
@@ -154,7 +207,8 @@ export function FollowLine({
   const [round, setRound] = useState(0);
   const [retry, setRetry] = useState<Retry>({ phase: 'idle' });
   const live = useRef(true);
-  // after a retry the focus goes from the button, which leaves with the failed state, to the line that replaced it
+  // after a retry the focus goes from the button, which leaves with the failed state, to the line that replaced it, or
+  // to `keep` when the follow ended at once and no line is shown
   const line = useRef<HTMLParagraphElement>(null);
   const retried = useRef(false);
   useEffect(() => {
@@ -166,8 +220,9 @@ export function FollowLine({
   useEffect(() => {
     if (!retried.current) return;
     retried.current = false;
-    line.current?.focus();
-  }, [found]);
+    // only a focus that fell to the body with the button moves: one the person moved meanwhile stays
+    focusBack(line.current ?? keep.current);
+  }, [found, keep]);
   useEffect(() => {
     let current = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -229,16 +284,9 @@ export function FollowLine({
   if (found.state === 'done') {
     return (
       <>
-        <p
-          ref={line}
-          tabIndex={-1}
-          className="text-sm text-theme-danger-text"
-          role="status"
-          data-testid="task.children.follow"
-          data-state="left"
-        >
+        <HeldLine line={line} keep={keep} state="left" className="text-sm text-theme-danger-text">
           {t('work.page.children.follow-left', { count, total: formatNumber(found.subtasks, locale) })}
-        </p>
+        </HeldLine>
         {refused}
       </>
     );
@@ -246,16 +294,9 @@ export function FollowLine({
   if (found.state === 'running') {
     return (
       <>
-        <p
-          ref={line}
-          tabIndex={-1}
-          className="text-sm text-theme-text-muted"
-          role="status"
-          data-testid="task.children.follow"
-          data-state="running"
-        >
+        <HeldLine line={line} keep={keep} state="running" className="text-sm text-theme-text-muted">
           {t('work.page.children.follow-running', { count, total: formatNumber(found.subtasks, locale) })}
-        </p>
+        </HeldLine>
         {refused}
       </>
     );
@@ -422,7 +463,7 @@ export function TaskChildren({
         </h3>
         {counts !== null && counts.total > 0 && <ProgressBar counts={counts} testId="task.children.progress-all" />}
       </div>
-      <FollowLine task={taskId} topic={row.topic_id ?? null} writer={writer} />
+      <FollowLine task={taskId} topic={row.topic_id ?? null} writer={writer} keep={section} />
       {read.status === 'loading' && (
         <p className={expected > 0 ? 'sr-only' : 'text-sm text-theme-text-muted'} data-testid="task.children.loading">
           {t('work.page.children.loading')}
