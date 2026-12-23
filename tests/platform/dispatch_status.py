@@ -115,7 +115,7 @@ CLEANUP_RUN = "\n".join(
         'url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"',
         'case "$RESULT" in',
         "  cancelled) description=cancelled ;;",
-        '  *) description="ended without a result" ;;',
+        '  *) description="unknown result" ;;',
         "esac",
         'found=""',
         "for try in 1 2 3; do",
@@ -157,7 +157,7 @@ CLEANUP_RUN = "\n".join(
 the aggregator (`if: !cancelled()`), and no job of the suite runs any more to post its `cancel` step: the `pending`
 its first jobs posted would stay on the head until a new run. The report job runs after the suite ended, also in a
 cancelled run (`always()`), and turns every status of the suite that still stands `pending` with this run's link into
-`error` (`cancelled`, or `ended without a result`), a final state that never counts as passed. A status of another run
+`error` (`cancelled`, or `unknown result`), a final state that never counts as passed. A status of another run
 or a final one stays as it is. Every value comes through env; a failed read or post fails the step."""
 
 REPORT_PERMISSIONS = {"actions": "write", "contents": "read", "statuses": "write"}

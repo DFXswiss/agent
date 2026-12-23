@@ -98,7 +98,7 @@ Decision:
 1. Each job `report <suite>` of `platform-release-suites.yml` gets a second step, after its dispatch of the gate, that runs when the suite did not succeed (`needs.<suite>.result != 'success'`).
    The job already runs after the suite ended, also in a cancelled run (`always()`), so no job is added and a green run spends no more.
 2. The step reads the newest status of every context on the head and posts `error` for each context of that suite (a called suite's included) whose newest status is `pending` and links this run.
-   The description is `cancelled`, or `ended without a result` for any other result of the suite, and the link is the run, so a person sees which run to start again.
+   The description is `cancelled`, or `unknown result` for any other result of the suite, the same fixed words decision 2 above gives a `cancelled` and any other result, and the link is the run, so a person sees which run to start again.
    `error` is a final state that never counts as passed; `cancelled` stays no test failure, which is why the state is not `failure`.
 3. A final status and a status of another run are left as they are: a newer run of the suite on the same head keeps its own `pending`.
 4. Every value reaches the script through `env`.

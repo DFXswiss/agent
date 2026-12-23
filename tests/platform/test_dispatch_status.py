@@ -507,7 +507,7 @@ def test_every_pending_context_of_the_suite_is_turned(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("result", ["failure", "skipped", ""])
-def test_a_suite_that_ended_otherwise_is_error_without_a_result(tmp_path: Path, result: str) -> None:
+def test_a_suite_that_ended_otherwise_is_error_unknown_result(tmp_path: Path, result: str) -> None:
     code, calls, _output = run_cleanup(
         tmp_path,
         [("test (workflow_dispatch)", "pending", RUN_URL)],
@@ -515,7 +515,7 @@ def test_a_suite_that_ended_otherwise_is_error_without_a_result(tmp_path: Path, 
         result=result,
     )
     assert code == 0
-    assert calls == [READ, _error("test (workflow_dispatch)", "ended without a result")]
+    assert calls == [READ, _error("test (workflow_dispatch)", "unknown result")]
 
 
 def test_a_failed_read_fails_the_step_after_three_tries(tmp_path: Path) -> None:
@@ -537,6 +537,6 @@ def test_a_failed_post_fails_the_step_and_the_other_contexts_are_still_posted(tm
 
 def test_the_cleanup_takes_every_value_from_env_and_posts_fixed_words() -> None:
     assert "${{" not in ds.CLEANUP_RUN
-    assert re.findall(r"description=(\w+|\"[^\"$]*\")", ds.CLEANUP_RUN) == ["cancelled", '"ended without a result"']
+    assert re.findall(r"description=(\w+|\"[^\"$]*\")", ds.CLEANUP_RUN) == ["cancelled", '"unknown result"']
     # the only state it posts is `error`: a final state that never counts as passed
     assert re.findall(r"state=(\w+)", ds.CLEANUP_RUN) == ["error"]

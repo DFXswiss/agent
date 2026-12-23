@@ -19,9 +19,10 @@
 # as it ended, not only when the whole run ended: a dispatch with the workflow token starts a run, no other event of
 # this run would. It dispatches only when the release gate file of main names this workflow: an older gate of main
 # would dispatch each suite's own workflow, which would cancel the called suite in its group and run it again (the
-# release that brings this workflow). It reads only that file, checks out nothing and runs no code of the commit; a
-# failed read or dispatch is a notice or a warning, never a red check, since the run's own `workflow_run` events and
-# the gate's schedule (both from the default branch's file) judge it as well.
+# release that brings this workflow). For the dispatch, its first step reads only that file, checks out nothing and runs
+# no code of the commit; a failed read or dispatch there is a notice or a warning, never a red check, since the run's
+# own `workflow_run` events and the gate's schedule (both from the default branch's file) judge it as well. Its second
+# step (below) reads and posts the head's commit statuses, and a failed read or post there fails the job.
 # These follow-ups belong to the manual start, not to a push.
 # No event starts it automatically: the release pull request's `pull_request` run of the gate runs the file of its
 # merge ref (the tree of staging), which starts nothing; a dispatch of the gate on main runs main's file, which since
@@ -122,7 +123,7 @@ jobs:
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           case "$RESULT" in
             cancelled) description=cancelled ;;
-            *) description="ended without a result" ;;
+            *) description="unknown result" ;;
           esac
           found=""
           for try in 1 2 3; do
@@ -194,7 +195,7 @@ jobs:
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           case "$RESULT" in
             cancelled) description=cancelled ;;
-            *) description="ended without a result" ;;
+            *) description="unknown result" ;;
           esac
           found=""
           for try in 1 2 3; do
@@ -267,7 +268,7 @@ jobs:
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           case "$RESULT" in
             cancelled) description=cancelled ;;
-            *) description="ended without a result" ;;
+            *) description="unknown result" ;;
           esac
           found=""
           for try in 1 2 3; do
@@ -338,7 +339,7 @@ jobs:
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           case "$RESULT" in
             cancelled) description=cancelled ;;
-            *) description="ended without a result" ;;
+            *) description="unknown result" ;;
           esac
           found=""
           for try in 1 2 3; do

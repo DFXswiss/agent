@@ -180,7 +180,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "350b660811041598a42e736ae4170cbb49f10a5c61944d7aeade58e232f68672",
     f"{WF}{RELEASE_GATE_FILE}": "9ad8a52ac4b8b7e77fca630a18b02a48a6b89c46a89226d579ded04468bd3df8",
-    f"{WF}{RELEASE_SUITES_FILE}": "e959a3032ff02c9eaab2ad213fe68e0755542998f657d187551539c59d197f59",
+    f"{WF}{RELEASE_SUITES_FILE}": "ddb96154ab705944df8ff16c1bf20b4c6295a922b69a69af2b0553aeaf44e57d",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -1375,8 +1375,9 @@ def _required_name_breaches(name: str, data: dict[Any, Any]) -> list[str]:
 
 def _release_suites_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     """The release suites (`RELEASE_SUITES_FILE`): only `contents: read` for the run, and exactly the jobs of
-    `release_suites_jobs` - a call of each heavy suite on staging only and a report job that only dispatches the release
-    gate on main. No other job, step, `with`, `secrets`, runner or permission."""
+    `release_suites_jobs` - a call of each heavy suite on staging only and a report job that dispatches the release gate
+    on main and turns a pending status of its suite that did not succeed into its final state
+    (`dispatch_status.cleanup_step`). No other job, step, `with`, `secrets`, runner or permission."""
     found: list[str] = []
     if data.get("permissions") != {"contents": "read"}:
         found.append(f"{name}: permissions {data.get('permissions')!r} are not contents: read")
