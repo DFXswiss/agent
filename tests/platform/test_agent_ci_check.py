@@ -667,6 +667,30 @@ def test_the_platform_check_keeps_its_database_in_a_tmpfs(root: Path) -> None:
     assert (ci.PG_TMPFS_SIZE, ci.PG_TMPFS_MIN_GIB) == ("10G", 15)
 
 
+def test_the_tmpfs_is_shown_after_failed_platform_tests_too(root: Path) -> None:
+    """#2117: a full tmpfs makes PostgreSQL PANIC and stop, so the tests fail; the step that shows the tmpfs and the
+    server's log still runs after them, and the check ends with the tests' code, not with the step's."""
+    recorder = Recorder(plan="targets=tests/platform\nguest_linux=true\n")
+    recorder.fail["platform tests (1 targets)"] = 1
+    recorder.fail[ci.PG_DF_WHAT] = 3
+    assert ci.main(["platform"], ENV, recorder.steps) == 1
+    done = recorder.done
+    assert done[-2:] == ["platform tests (1 targets)", ci.PG_DF_WHAT]
+    assert recorder.ran[-1][0] == ["bash", "-c", ci.PG_DF_SCRIPT, "pg-df", "16"]
+    assert recorder.lines[-2:] == [
+        f"agent-ci: {ci.PG_DF_WHAT} ended with 3 (observability only)",
+        "agent-ci: platform tests (1 targets) ended with 1",
+    ]
+
+
+def test_a_failed_tmpfs_step_after_passed_tests_ends_nothing(root: Path) -> None:
+    recorder = Recorder(plan="targets=tests/platform\nguest_linux=true\n")
+    recorder.fail[ci.PG_DF_WHAT] = 1
+    assert ci.main(["platform"], ENV, recorder.steps) == 0
+    assert f"agent-ci: {ci.PG_DF_WHAT} ended with 1 (observability only)" in recorder.lines
+    assert recorder.done.index(ci.PG_DF_WHAT) < recorder.done.index("Linux guest tests (root)")
+
+
 def test_the_legacy_check_keeps_its_clusters_as_before(root: Path) -> None:
     recorder = Recorder(files=["src/agent_cli/main.py"])
     assert ci.main(["legacy"], ENV, recorder.steps) == 0
@@ -783,6 +807,33 @@ def test_the_df_script_prints_the_clusters_file_system(tmp_path: Path) -> None:
     )
     assert done.returncode == 0, done.stderr
     assert _calls(calls) == [f"df -h {data}"]
+    assert "agent-ci:" not in done.stdout
+
+
+def test_the_df_script_prints_the_log_of_a_stopped_server(tmp_path: Path) -> None:
+    """A server that stopped (a full tmpfs makes PostgreSQL PANIC and stop): `df` of the data directory and the end of
+    the cluster's log, which names the cause."""
+    data, log = tmp_path / "16" / "main", tmp_path / "postgresql-16-main.log"
+    log.write_text(
+        "".join(f"line {n}\n" for n in range(60))
+        + 'PANIC:  could not write to file "pg_wal/xlogtemp.1": No space left on device\n',
+        encoding="utf-8",
+    )
+    bin_dir, calls = _pg_stubs(tmp_path, f"16 main 5432 down postgres {data} {log}\n", False)
+    done = subprocess.run(
+        ["bash", "-c", ci.PG_DF_SCRIPT, "pg-df", "16"],
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert _calls(calls) == [f"df -h {data}"]
+    lines = done.stdout.splitlines()
+    assert lines[0] == f"agent-ci: the cluster main of PostgreSQL 16 is down; the end of its log ({log}):"
+    assert len(lines) == 51
+    assert lines[1] == "line 11"
+    assert lines[-1].endswith("No space left on device")
 
 
 @pytest.mark.parametrize(("offline", "calls"), [(0, 1), (1, 2)])

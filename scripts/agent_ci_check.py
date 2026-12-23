@@ -36,10 +36,10 @@ and start only on a person's manual command.
 4. **The suite** (`suite`), with the steps, options and coverage gates of its workflow: `platform` (the shards, the
    guest tests and `combine` in one VM with every CPU as an xdist worker; its PostgreSQL keeps the data directory and
    WAL in a tmpfs of `PG_TMPFS_SIZE`, as the workflows' service containers since #2117, and prints how full it is after
-   the tests; a CI VM with less than `PG_TMPFS_MIN_GIB` GiB keeps them on disk and says so, so its COMMITs then wait for
-   the VM disk's flush), `legacy` (the shards with `fail_under`, then
-   the `timing` tests without coverage), `static` (`make platform-lint platform-types`), `web` (`build:check`, `lint`,
-   `typecheck`, `test:coverage`, `build`).
+   the tests, also after failed ones, with the end of the server's log when it no longer runs; a CI VM with less than
+   `PG_TMPFS_MIN_GIB` GiB keeps them on disk and says so, so its COMMITs then wait for the VM disk's flush), `legacy`
+   (the shards with `fail_under`, then the `timing` tests without coverage), `static` (`make platform-lint
+   platform-types`), `web` (`build:check`, `lint`, `typecheck`, `test:coverage`, `build`).
 
 Every step is printed before it runs; the first that fails ends the check with its exit code. The output goes with the
 check's VM (agent.dfx.swiss stores only its size, ADR-080 addendum of 2026-12-12); GitHub gets only the state
@@ -339,8 +339,10 @@ PG_CLUSTER_SCRIPT = (
 PG_TMPFS_SIZE = "10G"
 """The size of the tmpfs that holds the data directory and WAL of the check `platform` (`PG_TMPFS_SCRIPT`), as the job
 `timing` of `platform-runner.yml`: a volume test of the timing suite grew its data directory past 4.45 GB on a work VM
-(#2117); a tmpfs takes memory only for what is written, and one that fills ends the statement with "No space left on
-device", never with a hidden pass."""
+(#2117); a tmpfs takes memory only for what is written. One that fills fails a statement that extends a table or a
+temporary file ("No space left on device"), and the first WAL write that finds no room makes PostgreSQL PANIC and the
+server stop, so the tests after it fail on the lost server, never a hidden pass; the step after the tests
+(`PG_DF_SCRIPT`) then prints the end of the server's log."""
 PG_TMPFS_MIN_GIB = 15
 """The least memory (GiB, `MemTotal` rounded down) of the CI VM for the tmpfs: the check's 8 cores get 16 GiB in every
 class (`contracts/vm/packages.json`), which `MemTotal` shows a little below 16; a smaller VM keeps the cluster on disk
@@ -362,8 +364,17 @@ PG_TMPFS_SCRIPT = (
 the workflows' service containers keep theirs since #2117: a COMMIT flushes to memory, not to the CI VM's disk, so the
 check's hub statements are not timed with the disk's flush. A VM with less memory than `$3` GiB (`PG_TMPFS_MIN_GIB`)
 keeps the cluster on disk and prints why. Every durability setting stays as it is."""
-PG_DF_SCRIPT = 'dir=$(pg_lsclusters -h | awk -v v="$1" \'$1 == v && $2 == "main" {print $6}\'); df -h "$dir"'
-"""How full the file system of the cluster's data directory is after the tests (the tmpfs, or a small VM's disk)."""
+PG_DF_SCRIPT = (
+    "v=$1; "
+    'read -r _ _ _ status _ dir log < <(pg_lsclusters -h | awk -v v="$v" \'$1 == v && $2 == "main"\'); '
+    'df -h "$dir"; '
+    'case "$status" in online*) ;; *) echo "agent-ci: the cluster main of PostgreSQL $v is ${status:-gone}; the end of '
+    'its log ($log):"; tail -n 50 "$log";; esac'
+)
+"""How full the file system of the cluster's data directory is after the tests (the tmpfs, or a small VM's disk), and,
+when the server no longer runs (a full tmpfs makes PostgreSQL PANIC and stop), the end of its log, which names the
+cause."""
+PG_DF_WHAT = "the test database's tmpfs"
 
 
 def image_owned(path: Path) -> bool:
@@ -557,24 +568,12 @@ def suite(steps: Steps, name: str, head: Head) -> str:
         "--import-mode=importlib",
     ]
     targets = plan.get("targets", "tests/platform").split()
-    steps(
-        as_user(
-            [
-                "coverage",
-                "run",
-                "--rcfile=.coveragerc-platform",
-                *pytest,
-                "-n",
-                workers,
-                "-m",
-                "not linux and not live",
-                *targets,
-            ],
-            env,
-        ),
-        what=f"platform tests ({len(targets)} targets)",
-    )
-    steps(["bash", "-c", PG_DF_SCRIPT, "pg-df", pg_version()], what="the test database's tmpfs")
+    try:
+        _platform_tests(steps, pytest, workers, targets, env)
+    except CheckFailed:
+        database_state(steps)
+        raise
+    database_state(steps)
     if plan.get("guest_linux") != "false" and any((ROOT / "tests/platform/guest_linux").glob("test_*.py")):
         steps(
             [
@@ -600,6 +599,38 @@ def suite(steps: Steps, name: str, head: Head) -> str:
     include = [f"--include={cover}"] if cover else []
     steps(as_user(["coverage", "report", "--rcfile=.coveragerc-platform", *include], {}), what="coverage gate")
     return "platform suite passed"
+
+
+def database_state(steps: Steps) -> None:
+    """Observability only, after the platform tests, also after failed ones: how full the test database's tmpfs is and,
+    when the server stopped, the end of its log (`PG_DF_SCRIPT`). Its own failure ends nothing: the tests' result
+    decides the check."""
+    try:
+        steps(["bash", "-c", PG_DF_SCRIPT, "pg-df", pg_version()], what=PG_DF_WHAT)
+    except CheckFailed as failed:
+        steps.log(f"agent-ci: {failed} (observability only)")
+
+
+def _platform_tests(
+    steps: Steps, pytest: Sequence[str], workers: str, targets: Sequence[str], env: Mapping[str, str]
+) -> None:
+    steps(
+        as_user(
+            [
+                "coverage",
+                "run",
+                "--rcfile=.coveragerc-platform",
+                *pytest,
+                "-n",
+                workers,
+                "-m",
+                "not linux and not live",
+                *targets,
+            ],
+            env,
+        ),
+        what=f"platform tests ({len(targets)} targets)",
+    )
 
 
 def needed(name: str, files: Sequence[str]) -> str | None:

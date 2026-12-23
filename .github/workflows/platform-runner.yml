@@ -169,8 +169,10 @@ jobs:
         # Size: 6 GB of the runner's 16 GB. A tmpfs takes memory only for what is written; the shard's tests drop each
         # database after the test, and 154 tests of three shard files on one worker held 113 MB of databases and 64 MB of
         # WAL (work VM, PostgreSQL 16), with at most max_wal_size (1 GB) of WAL beside them: four workers stay far below
-        # 6 GB. A tmpfs that fills ends the statement with the server's "No space left on device", never with a hidden
-        # pass, and the step "The test database's tmpfs" prints its use after the tests.
+        # 6 GB. A tmpfs that fills fails a statement that extends a table or a temporary file ("No space left on
+        # device"), and the first WAL write that finds no room makes PostgreSQL PANIC and the server stop, so the tests
+        # after it fail on the lost server, never a hidden pass; the step "The test database's tmpfs" prints its use
+        # after the tests, or, when the container no longer runs, its state and the end of its log.
         options: >-
           --tmpfs /var/lib/postgresql/data:rw,mode=0700,size=6g
           --health-cmd "pg_isready -U postgres"
@@ -249,10 +251,18 @@ jobs:
           coverage run --rcfile=.coveragerc-platform -m pytest -c tests/platform/pytest.ini
           --confcutdir=tests/platform --import-mode=importlib -p pytest_shard -n 4
           -m "not linux and not live and not timing" $TARGETS
-      # observability only: how full the test database's tmpfs is after the tests, also after failed ones
+      # observability only: how full the test database's tmpfs is after the tests, also after failed ones; when the
+      # container no longer runs (a full tmpfs makes PostgreSQL PANIC and stop), its state and the end of its log
       - name: The test database's tmpfs
         if: always()
-        run: docker exec "${{ job.services.postgres.id }}" df -h /var/lib/postgresql/data
+        run: |
+          id="${{ job.services.postgres.id }}"
+          docker exec "$id" df -h /var/lib/postgresql/data || {
+            echo "The test database's container does not run; its state and the end of its log:"
+            docker ps -a --filter "id=$id" --format '{{ .Status }}'
+            docker logs --tail 50 "$id" 2>&1
+            exit 1
+          }
       # the measured seconds per test file, also of a shard that ran out of time, on the public run page
       - name: Seconds per test file
         if: always()
@@ -348,9 +358,11 @@ jobs:
         # production volume one at a time: test_subscription_summary_program_timing.py grew its data directory past
         # 4.45 GB (1.03 GB of it WAL) on a work VM before that VM's disk of 4.4 GB free ran out, so its peak is above
         # that; 10 GB leaves room for it and about 6 GB for the test process and the server. A tmpfs takes memory only
-        # for what is written; one that fills ends the statement with "No space left on device", never with a hidden
-        # pass, and the step "Swap during the tests" prints its use after the tests (beside the swap, which the
-        # tmpfs's pages would use under memory pressure).
+        # for what is written; one that fills fails a statement that extends a table or a temporary file ("No space left
+        # on device"), and the first WAL write that finds no room makes PostgreSQL PANIC and the server stop, so the
+        # tests after it fail on the lost server, never a hidden pass. The step "Swap during
+        # the tests" prints its use after the tests (beside the swap, which the tmpfs's pages would use under memory
+        # pressure), or, when the container no longer runs, its state and the end of its log.
         options: >-
           --tmpfs /var/lib/postgresql/data:rw,mode=0700,size=10g
           --health-cmd "pg_isready -U postgres"
@@ -428,13 +440,20 @@ jobs:
           exit "$code"
       # whether the runner swapped during the tests (the counters against those of the step "The disks of the test
       # database") and, through `df`, how full the test database's tmpfs is: the tmpfs's pages can go to the swap under
-      # memory pressure
+      # memory pressure; when the container no longer runs (a full tmpfs makes PostgreSQL PANIC and stop), its state and
+      # the end of its log
       - name: Swap during the tests
         if: always()
         run: |
           swapon --show
           grep -E '^(pswpin|pswpout) ' /proc/vmstat
-          docker exec "${{ job.services.postgres.id }}" df -h /var/lib/postgresql/data
+          id="${{ job.services.postgres.id }}"
+          docker exec "$id" df -h /var/lib/postgresql/data || {
+            echo "The test database's container does not run; its state and the end of its log:"
+            docker ps -a --filter "id=$id" --format '{{ .Status }}'
+            docker logs --tail 50 "$id" 2>&1
+            exit 1
+          }
       # the measured seconds per test file, also of a part that ran out of time: tests/platform/timing_seconds.json
       - name: Seconds per test file
         if: always()

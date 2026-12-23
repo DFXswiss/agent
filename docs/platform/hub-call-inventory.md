@@ -39,6 +39,7 @@ This file is the index: the entries and the routes are files of the directory [h
 ## Violations
 
 A violation is a call with at least one request or statement over 100 ms measured on CI or a work VM, in any cell, or a call behind a test's bounded figure that went over 100 ms when no call can be excluded from it; it stays a violation until a run of CI measures it within the bound (owner order of 2026-12-19).
+Since #2117 the PostgreSQL of every CI lane of the platform tests keeps its write-ahead log in a tmpfs, so a run of CI no longer includes the flush of a durable `COMMIT` to a disk: such a run no longer clears a violation, finding or statement whose cause is a durable `COMMIT` or a flush of the write-ahead log; only the hub's measurement in operation (ADR-1191) closes it.
 Cells (as the pull requests name them): warm, a request to a running hub; audit cold, PostgreSQL and the hub restarted and the page cache emptied, then every table and index of schema hub except hub.audit loaded; fully cold, the same without that load.
 Figures are median, p95 and the slowest request, with the number of requests over 100 ms; "Repair" is the pull request that repairs it, or none yet.
 
@@ -70,6 +71,7 @@ The violations are the files `V<n>.md` of [hub-call-inventory/](hub-call-invento
 ## Held
 
 A call held is a call measured per request with no request and no statement over 100 ms in any measurement recorded for it, on CI or a work VM, of its current code or an earlier one, on this scene or another (owner order of 2026-12-19); a recorded request or statement over 100 ms makes it a violation until a run of CI measures the call within the bound.
+Where its cause is a durable `COMMIT` or a flush of the write-ahead log, only the hub's measurement in operation ends that violation ([Violations](#violations), since #2117).
 A call without such a request or statement holds only where it was measured at a volume like production's; a figure of the same call on another scene is named in its entry.
 The volume test's scene leaves some tables empty; an entry that rests on it names the tables its call reads on no rows and the kind of read, and holds only where those reads are probes by a key, not ranges or whole-table reads.
 
