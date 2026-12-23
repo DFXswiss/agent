@@ -3654,16 +3654,19 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
   The full list (`/o/:org/messages/all`) reads every page from the hub with "Load more" and has a
   search by name and an order.
 - **One conversation** (`/o/:org/messages/:member`): the hub's unread count and the time of the newest message, the
-  newest ten messages in the order of a chat, "Show all {n}", and the composer (the shared text composer: Enter sends,
-  Shift+Enter breaks the line, a counter near the limit, "Reply" on a message answers it).
+  newest five messages in the order of a chat (`MESSAGES_SHOWN`: ten message cards made the page 1 493 px high on the
+  desktop and 2 711 px on the phone in the volume gate, over C2 of §12.3c), "Show all {n}", and the composer (the
+  shared text composer: Enter sends, Shift+Enter breaks the line, a counter near the limit, "Reply" on a message
+  answers it).
   A message shows who wrote it
   ("You" or the other person's name, marked when an agent of the person signed it), "New" while the signed-in person has
   not read it, its time, the message it answers and its text; a long text shows its beginning in the line of its
-  sender and opens whole on request.
+  sender and opens whole on request; the beginning breaks into lines inside the message on a narrow phone, never wider
+  than it (C12).
   Every message is verified before it is opened (§5 of ADR-1050); one that fails
   shows "Message could not be verified", never its content.
   While the page is visible, the read position moves to the
-  newest unread message of the other person among the ten shown; the hub marks it and every older one as read.
+  newest unread message of the other person among those shown; the hub marks it and every older one as read.
   A
   refused send keeps the text; a repeat after an unknown outcome sends the same sealed message again.
   The full list
@@ -4801,8 +4804,12 @@ the client shows nothing of this section and sends no `handling`.
   An answer with an unknown `proof`, a `from_anchor` without a well-formed anchor or an anchor next to `full` is unavailable.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
-  "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the
+  "show older" or loaded page, at most 100 rendered; "Load more" (hub cursor) appears when the window reaches the
   loaded end.
+  An audit row is a heavy row (about 30 elements: the result's ring, the time with its exact-time control, the actor,
+  the target with its short ID and copy control, the task, the device, the workgroup and "Details"), so the window is
+  two pages of 50 (`MAX_ROWS` of `AuditView.tsx`, ADR-086 §1 "Weight, not only rows"): with 200 rendered the volume gate
+  measured 6 718 to 7 133 elements on `/o/:org/audit` and the task's tab "Audit", over the page budget of 6 000 (KOR-35).
   Task titles are pulled once per distinct task of
   the loaded rows and read, like agent names, with one selector per list; rows are memoized and never subscribe to
   the store themselves.
@@ -4863,7 +4870,10 @@ task by its number and, where the caller reads it, its title.
   the headline figures, the top people and the top tasks (1, 4, 5 below) are open; "By cost type" (2) and "Course" (3)
   stand below them, each in a `Disclosure` closed by default (C6; `?types=1`, `?course=1` open them for a link).
   From
-  top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3:
+  top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3.
+  Where the course and the models stand as cards of their own (`CostsScreen.tsx`), they stand side by side from `lg`
+  as well, above 4 and 5, and the models card shows the first three rows like 4 and 5 (`OVERVIEW_ROWS`): stacked in the
+  full width the volume gate measured 2 160 px on the desktop, over C2:
   1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
      prices)", each with an (i) that opens the shared `Explain` sheet (`web/src/ui/responsive/Explain`, not
      `ChartInfo`: one explanation pattern on every screen) naming its formula and rates (below), and the hub's
@@ -4890,17 +4900,21 @@ task by its number and, where the caller reads it, its title.
      conventions of the subscription charts (`Chart` with legend, tooltip, data table toggle and sparkline on a phone,
      `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of `web/src/ui/subscriptions/` is the
      model, ADR-103, ADR-896); the period is the page's switch above.
-  4. "By person": the first five of the hub's `by_person` (the hub sends at most 10; five keep the overview within the
-     calm page height, criterion C2 of §12.3c), each with name, the number of tasks, real and computed amount and the
+  4. "By person": the first three of the hub's `by_person` (`OVERVIEW_ROWS`; the hub sends at most 10; three keep the
+     overview within the calm page height, criterion C2 of §12.3c - with five the volume gate measured 2 882 px on the
+     phone, over its 2 532), each with name, the number of tasks, real and computed amount and the
      hub's share of the computed costs (`computed_share`) as a `UsageBar`; the name opens the person's page.
      "Show all
      {n}" (n = the hub's `totals.people`) leads to `/o/:org/costs/people` (`FullListPage`).
-  5. "Most expensive tasks": the first five of the hub's `top_tasks` (C2 as above), each with number, title where
+  5. "Most expensive tasks": the first three of the hub's `top_tasks` (C2 as above), each with number, title where
      readable, the responsible person, real and computed amount, linking to the task's tab Consumption
      (`/o/:org/t/:task?tab=consumption`) when `readable`; a task with `readable: false` is shown as "Task #N · not
      readable for you", without a title and without a link.
      "Show all {n}" (n = the hub's `totals.tasks`) leads to
      `/o/:org/costs/tasks`.
+  The cards of 4 and 5 stand side by side from `lg` and leave out their columns of kind `extra` at every width - the
+  person's share and the task's responsible person, which the tables leave out up to 1 180 px anyway - so the names
+  keep their room at half the width; both stand on the full lists one link away.
 - **Search and order of the full lists** (C4 of §12.3c).
   The order is the hub's: the `FullListPage` order control
   (`?sort=` in the address) offers the hub's orders (03-api.md §4.11b: `people_sort` - computed or real costs, number of

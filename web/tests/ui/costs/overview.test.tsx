@@ -11,6 +11,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { localTimeZone } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { OVERVIEW_ROWS } from '../../../src/ui/screens/costs/CostsScreen';
 import { REFRESH_MS as CREDIT_REFRESH_MS } from '../../../src/ui/shell/header/billing';
 import { ADA, BOB, FROM, ORG, overview, person, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
 import { open, paramsOf, reconnect, showPage } from './world';
@@ -371,7 +372,8 @@ describe('the overview of the costs', () => {
     expect(within(rows[0]!).getByTestId('costs.person.copy-id')).toHaveTextContent('Copy ID');
     expect(within(rows[0]!).getByTestId('costs.person.tasks')).toHaveTextContent('3 tasks');
     expect(within(rows[1]!).getByTestId('costs.person.tasks')).toHaveTextContent('1 task');
-    expect(within(rows[0]!).getByTestId('costs.person.computed-share')).toHaveAccessibleName(/: 50 %$/);
+    // the share is the full list's (an `extra` column): the overview's card stands at half the width from `lg`
+    expect(within(rows[0]!).queryByTestId('costs.person.computed-share')).toBeNull();
     expect(within(rows[0]!).getByTestId('costs.person.link')).toHaveAttribute(
       'href',
       `${COSTS}/people/${ADA}?period=30d`,
@@ -392,7 +394,8 @@ describe('the overview of the costs', () => {
     const link = within(rows[0]!).getByTestId('costs.task.link');
     expect(link).toHaveTextContent('Task #41: Build the cost page');
     expect(link).toHaveAttribute('href', `/o/${ORG}/t/${TASK_A}?tab=consumption`);
-    expect(within(rows[0]!).getByTestId('costs.person.link')).toHaveTextContent('Ada Lovelace');
+    // the task's person is the full list's (an `extra` column): the overview's card stands at half the width from `lg`
+    expect(within(rows[0]!).queryByTestId('costs.person.link')).toBeNull();
     expect(within(rows[1]!).queryByTestId('costs.task.link')).toBeNull();
     expect(within(rows[1]!).getByTestId('costs.task.hidden')).toHaveTextContent('Task #42not readable for you');
     expect(screen.getByTestId('costs.tasks.overview.show-all')).toHaveAttribute('href', `${COSTS}/tasks`);
@@ -613,13 +616,16 @@ describe('the overview of the costs', () => {
     expect(screen.queryByTestId('costs.empty')).toBeNull();
   });
 
-  it('shows the first five people, and points to the quotas of the subscriptions', async () => {
+  it('shows the first three people, and points to the quotas of the subscriptions', async () => {
     const many = Array.from({ length: 10 }, (_, index) =>
       person(`0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, 1, 2, 1),
     );
     open(COSTS, () => overview({ people: many }));
     await waitFor(() => expect(screen.getByTestId('costs.people.list')).toBeInTheDocument());
-    expect(within(screen.getByTestId('costs.people.list')).getAllByTestId('costs.person.row')).toHaveLength(5);
+    expect(OVERVIEW_ROWS).toBe(3);
+    expect(within(screen.getByTestId('costs.people.list')).getAllByTestId('costs.person.row')).toHaveLength(
+      OVERVIEW_ROWS,
+    );
     // a person the member list does not name
     expect(within(screen.getByTestId('costs.people.list')).getAllByTestId('costs.person.link')[0]).toHaveTextContent(
       'Name not known yet',

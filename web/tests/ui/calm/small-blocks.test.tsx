@@ -361,7 +361,10 @@ describe('Disclosure', () => {
     expect(block.className).toBe('contents');
     // a button of the row with a full touch target, not a line of its own
     expect(toggle.className).toContain('inline-flex min-h-11 min-w-11');
-    expect(toggle.className).not.toContain('w-full');
+    expect(toggle.classList).not.toContain('w-full');
+    // never wider than the row: a long summary breaks inside it instead of widening the page (ADR-796 C12)
+    expect(toggle.classList).toContain('max-w-full');
+    expect(toggle.querySelector('span.underline')).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
     expect(toggle).toHaveAttribute('aria-controls', panel.id);
     expect(panel.className).toContain('order-last');
     expect(panel.className).toContain('basis-full');

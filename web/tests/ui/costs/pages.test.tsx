@@ -39,6 +39,10 @@ describe('every person', () => {
       ['Ada Lovelace', `${COSTS}/people/${ADA}?period=7d`],
       ['Bob Builder', `${COSTS}/people/${BOB}?period=7d`],
     ]);
+    // the hub's share of the computed costs, which the overview leaves out
+    expect(
+      within(screen.getAllByTestId('costs.person.row')[0]!).getByTestId('costs.person.computed-share'),
+    ).toHaveAccessibleName(/: 50 %$/);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search by name' }), { target: { value: 'bob' } });
     await waitFor(() => expect(screen.getAllByTestId('costs.person.row')).toHaveLength(1));
     expect(screen.getByTestId('costs.person.link')).toHaveTextContent('Bob Builder');
