@@ -2,7 +2,7 @@
 // - every epic in the hub's order in pages of 100 with "Load more", with `?parent=` every child of one epic, each with
 // its span in words and the hub's overdue state, the search over key and title, the order by start once every page is
 // read, the way back to the timeline, and a failed read with "Try again".
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { TOPIC } from '../../core/work/fixtures';
@@ -125,6 +125,28 @@ describe('the full list of the timeline', () => {
     await waitFor(() => expect(items()).toHaveLength(2));
     await waitFor(() => expect(w.t.client.of(`GET /v1/tasks/${E1}`)).toHaveLength(1));
     expect(screen.getByTestId('timeline.page.title')).toHaveTextContent('Children of Loading title … on the timeline');
+  });
+
+  it('lists only the children of the epic the address names now, never those of the epic before', async () => {
+    const w = await timelineWorld();
+    w.pages[E2] = [];
+    const { router } = mountTimeline(w.t, `${timelinePath(w.t, '/all')}?parent=${E1}`);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    await act(async () => {
+      await router.navigate(`${timelinePath(w.t, '/all')}?parent=${E2}`);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('timeline.page.empty')).toHaveTextContent('This epic has no children.'),
+    );
+    expect(items()).toHaveLength(0);
+    const cursors = w.t.client
+      .of(READ(w.t.org))
+      .map((call) => new URLSearchParams(call.target.split('?')[1]))
+      .map((params) => [params.get('parent'), params.get('cursor')]);
+    expect(cursors).toEqual([
+      [E1, null],
+      [E2, null],
+    ]);
   });
 
   it('says an epic without children, and a topic without epics', async () => {
