@@ -33,7 +33,10 @@ No body, field or form of any contract changes; who may call changes:
 - `GET` and `PUT /v1/device/credentials/{org}/openai_subscription` take every device that holds the organization's key; the renewal without a request stays the elected device's.
 - The change notice and the hint `credentials {org}` of the record go to every holder of the organization's key.
 - The hub orders the record (`access_order` `shared` with its `subscription_id`) to a session whose device holds the organization's key, as the organization's first-program subscriptions, without a relay.
-- `POST /v1/orgs/{org}/subscription-transfers` and its items also move a person's one primary `openai_subscription` record to the organization's one record of the kind and back; a job towards an owner that holds one already is `409 conflict` with the reason `exists`, an item written over a renewal is `409 version_conflict`.
+- `POST /v1/orgs/{org}/subscription-transfers` and its items also move a person's one primary `openai_subscription` record to the organization's one record of the kind and back; a job towards an owner that holds one already is `409 conflict` with the reason `exists`.
+  A second job of a login whose item is pending is `409 conflict` with the reason `duplicate` and that job's `transfer_id` (a new optional field of the error `detail` in `common.json`), and an item written over a renewal is `409 version_conflict`.
+  A start releases a pending item of the login that can no longer finish (an hour old, its starter no admin, or a job towards another organization): it ends `failed` with the reason `released`, a client's reason as before.
+- `common.json`: the error `detail` reason `transfer_item_moved`, which the hub answered for an item whose record changed owner since `#1892` without the contract naming it, is now listed.
 - `GET /v1/me/subscriptions/summary` names the organization's record to every member as a row of source `shared` with the provider `openai`, no longer the person's own row of source `program`.
 
 Roll-out: update the hub and the runners together, then the agent tool.
@@ -44,3 +47,5 @@ Roll-out: update the hub and the runners together, then the agent tool.
   A holder below the raise that is no central executor never reads the record (its `identities.refresh` reads it only as a central executor).
   So it keeps the notice, lists the organization in `credentials_changed` and refreshes it at every reconcile until it is updated; this ends with the roll-out of the runners and changes nothing it serves.
 - An older agent tool has no `subscriptions transfer --program`; nothing else of it changes.
+- A runner below the raise `runner_raises/PR-2266.json` keeps the token of the organization's record under an order of the owner's own record of the same version, and withdraws on a purge by the session's owner outside the session's lock, so the move withdraws the sessions already on the organization's record: the move waits until every runner of the organization's devices carries that raise.
+- An older tool reads no `transfer_id` of the `duplicate` refusal and answers it as a hub refusal; the job is still resumed with `--job`.

@@ -16,8 +16,6 @@
   "loading": "Loading the subscriptions…",
   "load-failed": "The subscriptions could not be loaded: {reason}",
   "empty": "No subscription yet.",
-  "primary": "Own sessions",
-  "unnamed": "Subscription",
   "state.logged_in": "Logged in",
   "state.not_logged_in": "Not logged in",
   "state.login_needed": "Login needed",

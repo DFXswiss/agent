@@ -2678,6 +2678,12 @@
   "src/agent_hub/tasks/kept.py": {
    "READ_PENDING_MAX": "answer",
    "WORKGROUPS_MAX": "answer"
+  },
+  "src/agent_hub/records/lists.py": {
+   "MAX_FINDINGS": "answer",
+   "MAX_LANES": "answer",
+   "MAX_OPEN_TODOS": "open",
+   "MAX_PASSES": "integer"
   }
  },
  "slices": {

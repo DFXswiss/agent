@@ -10,7 +10,12 @@ a task asks for it (`agent_hub.agents.review_child`); whenever the preferred mod
 hub decides the fallback (`reason`, `REASONS`), keeps it (`record`, `hub.review2_fallback`) and starts the reviewer on
 the base's `review2_model` instead (`agent_hub.operations.register`). The reasons, in the order the hub checks them:
 
-- `logs_read`: the task has read production logs (ADR-775 section 3: its sessions stay with Anthropic);
+- `logs_read`: no longer decided. Until ADR-775 section 3 was amended on 2026-12-23 a task that had read production
+  logs fell back for this reason; the first and the second agent program's provider families are treated
+  alike, and the second program's family runs
+  for such a task like the first program's (`agent_hub.agents.combinations.LOG_PROVIDERS`). The value stays in
+  `REASONS`, in the column's closed list (migration `20261223105019_review2_fallback`) and in the device state's
+  contract, so the rows that name it are read as before and no older runner meets an unknown value;
 - `credential`: neither the task's organization nor the task owner holds a record of the program's family;
 - `quota`: every subscription of the family the access walk would take (the organization's, then the owner's own,
   `agent_hub.agents.review_child._access`) is used up by the access decision's own rule (`quota_used_up`): a limit the
@@ -53,7 +58,10 @@ LOGS, CREDENTIAL, QUOTA = "logs_read", "credential", "quota"
 START_FAILED, NO_DEVICE = "start_failed", "no_device"
 REASONS = (LOGS, CREDENTIAL, QUOTA, START_FAILED, NO_DEVICE)
 """The reasons of a fallback (module docstring), in the order the hub checks them; the closed list of the column
-`hub.review2_fallback.reason`."""
+`hub.review2_fallback.reason`. `LOGS` is only read (rows from before 2026-12-23), never decided again (`DECIDED`)."""
+DECIDED = tuple(reason for reason in REASONS if reason != LOGS)
+"""The reasons the hub decides (module docstring): every reason but `LOGS`, which ADR-775 section 3 as amended on
+2026-12-23 no longer gives."""
 
 
 def start_window() -> timedelta:
