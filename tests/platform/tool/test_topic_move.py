@@ -150,6 +150,15 @@ def test_a_wait_out_of_range_and_ids_that_are_no_ids_ask_nothing() -> None:
             "move": _move(state="failed", reason="attempts_exhausted", moved=None, pending=None, pending_more=None),
         },
         {"topic_id": TOPIC, "move": _move(moved=True)},
+        # the failed steps in a row end at five (`attempts_exhausted`): six is no answer of the hub
+        {"topic_id": TOPIC, "move": _move(attempts=6)},
+        {"topic_id": TOPIC, "move": _move(attempts=-1)},
+        {
+            "topic_id": TOPIC,
+            "move": _move(
+                state="failed", reason="attempts_exhausted", attempts=6, finished_at="2026-12-23T12:00:09.000Z"
+            ),
+        },
         {"topic_id": TOPIC, "move": _move(requested_at=None)},
         {"topic_id": TOPIC, "move": _move(finished_at=7)},
     ],
@@ -217,10 +226,20 @@ def test_a_retry_of_a_move_that_did_not_fail_is_said_so() -> None:
         with pytest.raises(PlatformError) as error:
             _state(Retried(other), retry=True)
         assert error.value is other
-    for answer in ({"topic_id": TOPIC, "move": None}, {"topic_id": uuid7(), "move": _move()}):
+    for answer in (
+        {"topic_id": TOPIC, "move": None},
+        {"topic_id": uuid7(), "move": _move()},
+        {"topic_id": TOPIC, "move": _move(attempts=6)},
+    ):
         with pytest.raises(PlatformError) as error:
             _state(Retried(answer), retry=True)
         assert error.value.fields.get("reason") == "response_invalid"
+    # a retry answered right, then a read of the wait that does not fit
+    hub = Retried({"topic_id": TOPIC, "move": _move()}, {"topic_id": TOPIC, "move": _move(attempts=6)})
+    clock = Clock()
+    with pytest.raises(PlatformError) as error:
+        _state(hub, retry=True, wait=60, clock=clock, sleep=clock.sleep)
+    assert error.value.fields.get("reason") == "response_invalid"
 
 
 def test_the_commands_are_of_work_management() -> None:
