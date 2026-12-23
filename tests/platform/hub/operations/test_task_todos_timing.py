@@ -1,0 +1,255 @@
+"""E-87 / ADR-1191 for the to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task";
+switch `task_todos`; inventory entry docs/platform/hub-call-inventory/P-PR2291.md): every call the list adds or
+changes answers within 100 ms, each single request, and so does each of its statements, at a volume beyond
+production's (where the list is new and holds nothing yet).
+
+The calls: `GET /v1/tasks/{task}/todos` (first page and a later page), `GET
+/v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos` (first page and the page after it), a person's `POST
+/v1/tasks/{task}/todos`, `.../{todo}/done` and `.../{todo}/drop` (with the member check and, for done, the pull request
+and head of the hub's facts, `todos.done_pull`), and `POST /v1/device/operations` with `task.todo_list`,
+`task.todo_add`, `task.todo_done`, the refusal of `task.complete` while the task has open to-dos, and the repetitions of
+a `task.todo_done` and a `task.todo_list` (`operations.replayed`).
+
+The volume, seeded as marked fixture setup (`tests/platform/hub/statement_budget.py`): `TASKS` further tasks of the
+scene's workgroup with `PER_TASK` to-dos each (20 open, 20 done, 10 dropped: a million rows in
+`hub.task_todo_item`), the measured task with `OWN` to-dos of which `OWN_OPEN` are open, and `RECORDS` review records
+on the measured pull request, each with 50 to-dos on one of the further tasks (2,000 to-dos the pull request left).
+The kept counts of the tasks match their rows. Each call is measured from the client's request to its answer through
+the hub app, every single one held to the bound - no percentile, no second round (ADR-1191 section 2) -, and the hub's
+own figures of every statement of those requests (`agent_hub.http.timing`) are held to it as well. The figures are
+printed (`pytest -s`) for the pull request and the inventory; a failure names each request over the bound.
+
+Not measured here: the append of the audit chain at a production-sized `hub.audit` (the hub's existing append, the same
+for every audited write) and the calls while another writer holds the global audit lock (they wait for it by design:
+`test_task_todos.test_a_persons_write_takes_the_audit_lock_before_the_tasks_row`).
+
+Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+
+from __future__ import annotations
+
+import time
+from collections import defaultdict
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_hub.http import timing
+from tests.platform.hub import statement_budget
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, REPO, _ours, _repo
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.quiet import quiet
+
+BOUND_MS = 100.0
+"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+RUNS = 20
+TASKS = 20_000
+PER_TASK = 50
+OWN = 450
+OWN_OPEN = 150
+RECORDS = 40
+FINDINGS = 50
+"""To-dos per review record (a record holds at most 50 findings)."""
+LATER = 400
+"""The position after which the measured later page of the task's list starts."""
+SEEDED = ("hub.task", "hub.task_todo_item", "hub.pull_record")
+"""The tables the seed fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+V7 = (
+    "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
+    " || substr(md5(random()::text), 1, 15))::uuid"
+)
+"""A random UUIDv7-shaped ID per row."""
+TASK_LIST = "GET /v1/tasks/{task}/todos"
+PULL_LIST = "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos"
+ADD = "POST /v1/tasks/{task}/todos"
+DONE = "POST /v1/tasks/{task}/todos/{todo}/done"
+DROP = "POST /v1/tasks/{task}/todos/{todo}/drop"
+REGISTER = "POST /v1/device/operations"
+OWNERS = frozenset({TASK_LIST, PULL_LIST, ADD, DONE, DROP, REGISTER})
+"""The owners of the statements held to the bound: the routes of the measured requests."""
+
+_TASKS = (
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
+    f" open_todos) SELECT {V7}, %(org)s, %(wg)s, %(owner)s, 'idle', %(t0)s, %(t0)s, %(t0)s,"
+    " (SELECT coalesce(max(number), 0) FROM hub.task WHERE org_id = %(org)s) + i, 20"
+    " FROM generate_series(1, %(count)s) i"
+)
+_STATE = "CASE WHEN p <= 20 THEN 'open' WHEN p <= 40 THEN 'done' ELSE 'dropped' END"
+_FURTHER = (
+    "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, created_by, created_at, state,"
+    " state_at, done_repo_id, done_number, done_head_sha, done_by, dropped_by)"
+    f" SELECT {V7}, t.org_id, t.wg_id, t.id, p, 'person', %(owner)s, %(t0)s, s.state, %(t0)s,"
+    " CASE WHEN s.state = 'done' THEN %(repo)s::uuid END, CASE WHEN s.state = 'done' THEN %(number)s END,"
+    " CASE WHEN s.state = 'done' THEN %(head)s END, CASE WHEN s.state = 'done' THEN %(owner)s::uuid END,"
+    " CASE WHEN s.state = 'dropped' THEN %(owner)s::uuid END"
+    " FROM (SELECT id, org_id, wg_id FROM hub.task WHERE wg_id = %(wg)s AND id <> %(task)s) t"
+    f" CROSS JOIN generate_series(1, %(per)s) p CROSS JOIN LATERAL (SELECT {_STATE} AS state) s"
+)
+_OWN = (
+    "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, created_by, created_at, state,"
+    " state_at, done_repo_id, done_number, done_head_sha, done_by)"
+    f" SELECT {V7}, %(org)s, %(wg)s, %(task)s, p, 'person', %(owner)s, %(t0)s,"
+    " CASE WHEN p <= %(open)s THEN 'open' ELSE 'done' END, %(t0)s,"
+    " CASE WHEN p > %(open)s THEN %(repo)s::uuid END, CASE WHEN p > %(open)s THEN %(number)s END,"
+    " CASE WHEN p > %(open)s THEN %(head)s END, CASE WHEN p > %(open)s THEN %(owner)s::uuid END"
+    " FROM generate_series(1, %(own)s) p"
+)
+_RECORDS = (
+    "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
+    f" passes, models, blockers, todos, hints) SELECT {V7}, %(org)s, %(wg)s, %(repo)s, %(number)s, 'review',"
+    " md5('head-' || r) || substr(md5('more-' || r), 1, 8), %(session)s, %(task)s, %(t0)s - make_interval(secs => r),"
+    " 1, 1, ARRAY['model-1'], 0, %(findings)s, 0 FROM generate_series(1, %(records)s) r"
+)
+_REVIEW_TODOS = (
+    "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id, record_position, repo_id,"
+    " number, session_id, created_at, state, state_at, done_repo_id, done_number, done_head_sha, done_session_id)"
+    f" SELECT {V7}, r.org_id, r.wg_id, t.id, %(per)s + f, 'review', r.id, f, r.repo_id, r.number, r.session_id, r.at,"
+    " 'done', r.at, r.repo_id, r.number, r.head_sha, r.session_id"
+    " FROM (SELECT id, org_id, wg_id, repo_id, number, session_id, head_sha, at, row_number() OVER (ORDER BY id) AS k"
+    " FROM hub.pull_record WHERE repo_id = %(repo)s) r"
+    " JOIN (SELECT id, row_number() OVER (ORDER BY id) AS k FROM hub.task WHERE wg_id = %(wg)s AND id <> %(task)s) t"
+    " ON t.k = r.k CROSS JOIN generate_series(1, %(findings)s) f"
+)
+
+
+def _seed(ops: Ops, task: str, session: str, repo: str) -> None:
+    """The volume of the module docstring, as the test's own SQL, then `ANALYZE`."""
+    values = {
+        "org": ops.desk.org,
+        "wg": ops.scene.wg,
+        "owner": ops.scene.writer.id,
+        "task": task,
+        "session": session,
+        "repo": repo,
+        "number": NUMBER,
+        "head": HEAD,
+        "t0": ops.hub.clock(),
+        "count": TASKS,
+        "per": PER_TASK,
+        "own": OWN,
+        "open": OWN_OPEN,
+        "records": RECORDS,
+        "findings": FINDINGS,
+    }
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_TASKS, values)
+        connection.execute(_FURTHER, values)
+        connection.execute(_OWN, values)
+        connection.execute("UPDATE hub.task SET open_todos = %(open)s WHERE id = %(task)s", values)
+        connection.execute(_RECORDS, values)
+        connection.execute(_REVIEW_TODOS, values)
+    with ops.hub.pool.connection() as connection:
+        connection.execute("ANALYZE hub.task, hub.task_todo_item, hub.pull_record")
+        counted = connection.execute("SELECT count(*) FROM hub.task_todo_item").fetchone()
+    assert counted is not None
+    assert counted[0] >= TASKS * PER_TASK + OWN + RECORDS * FINDINGS
+
+
+Seeded = tuple[str, str]
+"""The measured task and its session."""
+
+
+@pytest.fixture
+def seeded(ops: Ops) -> Seeded:
+    """The measured task with its session, its listed repository and pull request (`_repo`, `_ours`) and the volume
+    of the module docstring, before the test's call: the bulk statements run as marked fixture setup
+    (`tests/platform/hub/statement_budget.py`), the test's own SQL, not hub work; the session's start is a request
+    of the hub and counts as always."""
+    task, session = ops.session()
+    with statement_budget.fixture_setup("seeded"):
+        repo = _ours(ops, _repo(ops), task)
+        _seed(ops, task, session, repo)
+    return task, session
+
+
+class Clock:
+    """The time of each request of a call, in ms, by the call's name."""
+
+    def __init__(self) -> None:
+        self.ms: dict[str, list[float]] = defaultdict(list)
+
+    def __call__(self, name: str, call: Callable[[], httpx.Response]) -> dict[str, Any]:
+        started = time.perf_counter()
+        response = call()
+        self.ms[name].append((time.perf_counter() - started) * 1000)
+        assert response.status_code == 200, f"{name}: {response.text}"
+        return dict(response.json())
+
+
+def _registration(ops: Ops, session: str, op_type: str, field: dict[str, Any]) -> dict[str, Any]:
+    """A new registration body of `op_type` with its clear field `task_todo`."""
+    body = ops.request(session, op_type)
+    body["task_todo"] = field
+    return body
+
+
+@pytest.mark.timing
+def test_the_todo_list_answers_within_100_ms_at_volume(
+    ops: Ops, seeded: Seeded, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, session = seeded
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    writer = ops.scene.writer.browser
+    todos = f"/v1/tasks/{task}/todos"
+    owner, name = REPO.split("/")
+    pull = f"/v1/orgs/{ops.desk.org}/pulls/{owner}/{name}/{NUMBER}/todos"
+    done_body = {"repo": REPO, "number": NUMBER, "head_sha": HEAD}
+    # the warm-up, not measured: the pages hold what the seed wrote, and the pull request's second page has a cursor
+    first = writer.get(pull)
+    assert first.status_code == 200, first.text
+    before = first.json()["next_before"]
+    assert before is not None
+    assert len(first.json()["todos"]) == 50
+    listed = writer.get(todos)
+    assert listed.status_code == 200, listed.text
+    assert (listed.json()["open_todos"], len(listed.json()["todos"])) == (OWN_OPEN, 50)
+
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    clock = Clock()
+    for _ in range(RUNS):
+        assert clock(TASK_LIST, lambda: writer.get(todos))["open_todos"] == OWN_OPEN
+        assert clock(f"{TASK_LIST}?after", lambda: writer.get(todos, params={"after": LATER}))["todos"]
+        assert clock(PULL_LIST, lambda: writer.get(pull))["todos"]
+        assert clock(f"{PULL_LIST}?before", lambda: writer.get(pull, params={"before": before}))["todos"]
+        added = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
+        path = f"{todos}/{added}"
+        assert clock(DONE, lambda: writer.post(f"{path}/done", json=done_body))["todo"]["state"] == "done"  # noqa: B023
+        dropped = clock(ADD, lambda: writer.post(todos, json={"todo_id": new_id()}))["todo"]["id"]
+        drop = f"{todos}/{dropped}/drop"
+        assert clock(DROP, lambda: writer.post(drop, json={}))["todo"]["state"] == "dropped"  # noqa: B023
+        # a session's operations through the registration, each a new operation, then two repetitions
+        listing = _registration(ops, session, "task.todo_list", {})
+        assert clock(f"{REGISTER} task.todo_list", lambda: ops.register(listing))["todo"]  # noqa: B023
+        adding = _registration(ops, session, "task.todo_add", {})
+        todo = clock(f"{REGISTER} task.todo_add", lambda: ops.register(adding))["todo"]["todo"]["id"]  # noqa: B023
+        doing = _registration(ops, session, "task.todo_done", {"todo_id": todo, **done_body})
+        answer = clock(f"{REGISTER} task.todo_done", lambda: ops.register(doing))  # noqa: B023
+        assert answer["todo"]["todo"]["state"] == "done", answer
+        completing = _registration(ops, session, "task.complete", {})
+        refused = clock(f"{REGISTER} task.complete refused", lambda: ops.register(completing))  # noqa: B023
+        assert refused["todo"]["reason"] == "open_todos", refused
+        again = clock(f"{REGISTER} task.todo_done repeated", lambda: ops.register(doing))  # noqa: B023
+        assert (again["replayed"], again["todo"]["todo"]["id"]) == (True, todo), again
+        assert clock(f"{REGISTER} task.todo_list repeated", lambda: ops.register(listing))["replayed"]  # noqa: B023
+
+    statements = [kept for kept in figures.snapshot().statements if kept.owner in OWNERS]
+    assert {kept.owner for kept in statements} == OWNERS
+    longest = max(statements, key=lambda kept: kept.largest)
+    for call, ms in sorted(clock.ms.items()):
+        print(f"E-87 {call}: {len(ms)} requests, slowest {max(ms):.1f} ms, median {sorted(ms)[len(ms) // 2]:.1f} ms")
+    print(
+        f"E-87 to-do list: {sum(kept.count for kept in statements)} statements, the longest"
+        f" {longest.largest * 1000:.1f} ms ({longest.owner}: {longest.shape.text!r})"
+    )
+    over = [
+        f"{call}: request {index + 1} of {len(ms)} took {took:.1f} ms"
+        for call, ms in sorted(clock.ms.items())
+        for index, took in enumerate(ms)
+        if took > BOUND_MS
+    ]
+    assert not over, ", ".join(over)
+    assert longest.largest * 1000 <= BOUND_MS, f"a statement over {BOUND_MS} ms: {longest}"
