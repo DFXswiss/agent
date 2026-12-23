@@ -89,7 +89,8 @@ these differences only (`Device.systemd`):
 - the login parts belong to the central executor (ADR-538 section 2, never a legacy path): the `login` extra stays,
   without a Chromium on the host (the browser of a login runs in its container), Claude Code follows the pin and is
   installed when missing (as root: the host's global npm prefix is root's), and the second agent program's login
-  program is `not_pinned` while the release pins no Linux build of it;
+  program follows the release's `linux-arm64` pin (the golden's musl build, `images/versions.json` `codex_tarball_*`)
+  like a Mac's, installed at the same fixed path; a release without a Linux pin reports `not_pinned` (`hub_host_pin`);
 - before anything changes, a switch checks that the login container image the release will run with carries the
   release's Playwright version in its label `agent.login.playwright`, which the runner requires of it
   (`login_image`): `login_image_stale` (exit 1) otherwise. A release that changes that version names the image built
@@ -198,7 +199,8 @@ PROGRAM = "codex"
 """The second agent program: its binary, its directory prefix and its entry of `PROGRAM_LOCK`."""
 PROGRAM_LOCK = "scripts/macos-package/lock.json"
 """The pinned builds of the second agent program per system and architecture (`{version, <system>-<arch>: {url,
-sha256}}`), read from the release commit: the same pin the package installs (`install/build.py` `program_builds`)."""
+sha256}}`), read from the release commit: the same pin the package installs (`install/build.py` `program_builds`);
+its `linux-arm64` build, the central executor's, is the golden's (`images/versions.json`, a test keeps both equal)."""
 PROGRAM_SUFFIX = ".tar.gz"
 PROGRAM_MEMBER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 """The one member of a release tarball: its file name without `.tar.gz` (`install/hosttools.py` `program_member`)."""
