@@ -28,6 +28,7 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.failover import sweep as sweep_module
 from agent_hub.features import MULTI_AGENT, OFF, Switches
+from agent_hub.handling import settings as handling_settings
 from agent_hub.model_credentials import store as credential_store
 from agent_hub.models import access as access_module
 from agent_hub.models import limits
@@ -393,8 +394,14 @@ def test_a_default_whose_model_left_the_catalog_refuses_new_tasks_until_an_admin
     assert reset.json()["agent_default"]["model_id"] is None
     created = desk.create(scene.writer)
     assert created.status_code == 200, created.text
-    # a default without a model leaves the task the role model of its handling, as for the migrated default
-    assert created.json()["task"]["combination"] == ALLOWED[0].as_json(SUBSCRIPTION_MODEL)
+    # a task that starts now takes the role model of its handling, stored as the hub's preference (ADR-1012 section 4)
+    task = created.json()["task"]["task_id"]
+    [(handling,)] = keys.rows("SELECT handling FROM hub.task WHERE id = %s", task)
+    with keys.hub.pool.connection() as connection:
+        role = handling_settings.role_model(connection, UUID(desk.org), handling)
+    assert role is not None
+    assert created.json()["task"]["combination"] == ALLOWED[0].as_json(role)
+    assert keys.rows("SELECT model_id, model_by_role FROM hub.task WHERE id = %s", task) == [(role, True)]
 
 
 # --- the access of every session of a pinned task ---
