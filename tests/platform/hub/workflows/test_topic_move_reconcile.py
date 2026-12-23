@@ -10,12 +10,12 @@ again). A change of the topic's workflow probes the statuses the topic's tasks h
 such a status gets its successor in the new mapping, and going back to a workflow such a status belongs to is refused
 like going back to one a move names.
 
-The previous code's writes are written here as it writes them: the same rows, no `hub.topic_move`. `_unrecorded`
-writes a status no move names whichever code runs: it says that it records its move itself, which the triggers of the
-earlier rollout honoured."""
+The previous code's writes are written here as it writes them: the same rows, no `hub.topic_move` (`_old_code`);
+`_unrecorded` writes such a row in a transaction of its own as well, for a status no move names whoever wrote it."""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -45,7 +45,6 @@ def _old_code(desk: Desk, query: str, *params: object) -> None:
 def _unrecorded(desk: Desk, query: str, *params: object) -> None:
     """A write that leaves a status no move names (module docstring)."""
     with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_catalog.set_config('agent_hub.moves_recorded', 'on', true)")
         connection.execute(query, params)
 
 
@@ -175,6 +174,64 @@ def test_a_lock_failure_in_a_pass_loses_no_topic(desk: Desk) -> None:
     assert sorted(row[0] for row in _moves(desk)) == sorted(ordered)
     _drain(desk)
     assert {row[0] for row in desk.rows("SELECT status_id::text FROM hub.task WHERE status_id IS NOT NULL")} == {a2}
+
+
+def test_an_error_no_pass_expects_ends_the_pass_before_its_topic_and_logs_only_its_kind(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The first topic of a pass fails with an error that is no lock wait (a defect): the pass records nothing, keeps
+    its place where the pass before left it, and logs the error's kind, never its text; the next pass looks at that
+    topic again."""
+    monkeypatch.setattr(moves, "SCAN_TOPICS", 1)
+    ordered, a1, a2 = _topics(desk, 2)
+    assert moves.reconcile(_context(desk)) == 0
+    assert _cursor(desk) == (desk.org, ordered[0])
+    _archive(desk, a1, a2)
+
+    class Broken:
+        def __init__(self, _pool: Any) -> None:
+            pass
+
+        def __enter__(self) -> Any:
+            raise RuntimeError("the text of the defect")
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    with monkeypatch.context() as patched, caplog.at_level(logging.ERROR, logger=moves.LOG.name):
+        patched.setattr(moves, "transaction", Broken)
+        assert moves.reconcile(_context(desk)) == 0
+    assert "the reconciliation of a topic failed with RuntimeError" in caplog.text
+    assert "the text of the defect" not in caplog.text
+    assert _cursor(desk) == (desk.org, ordered[0])
+    assert _moves(desk) == []
+    assert moves.reconcile(_context(desk)) == 1
+    assert [row[0] for row in _moves(desk)] == [ordered[1]]
+
+
+def test_a_place_the_pass_could_not_keep_is_looked_at_again_and_records_nothing_twice(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another transaction holds the place of the round longer than a pass waits: the pass records the move of its
+    topic, logs that its place was not kept and leaves it where it was; the next pass looks at the same topic again,
+    which records nothing twice, and moves on."""
+    monkeypatch.setattr(moves, "SCAN_TOPICS", 1)
+    ordered, a1, a2 = _topics(desk, 3)
+    assert moves.reconcile(_context(desk)) == 0
+    _archive(desk, a1, a2)
+    with (
+        desk.hub.pool.connection() as holder,
+        holder.transaction(),
+        caplog.at_level(logging.WARNING, logger=moves.LOG.name),
+    ):
+        holder.execute("SELECT 1 FROM hub.topic_move_scan WHERE id = 1 FOR UPDATE")
+        assert moves.reconcile(_context(desk)) == 1
+    assert "the place of the reconciliation was not kept" in caplog.text
+    assert _cursor(desk) == (desk.org, ordered[0])
+    assert [row[0] for row in _moves(desk)] == [ordered[1]]
+    assert moves.reconcile(_context(desk)) == 0
+    assert _cursor(desk) == (desk.org, ordered[1])
+    assert [row[0] for row in _moves(desk)] == [ordered[1]]
 
 
 # ----------------------------------------------------------------------------------------------- the change's probe

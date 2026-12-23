@@ -105,7 +105,6 @@ def test_two_organizations_with_one_topic_ref_keep_their_configuration_and_their
 def _unrecorded_archive(desk: Desk, status_id: str, successor: str) -> None:
     """An archive no move names (`test_topic_move_reconcile`): the previous hub code's write."""
     with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_catalog.set_config('agent_hub.moves_recorded', 'on', true)")
         connection.execute(
             "UPDATE hub.workflow_status SET archived_at = %s, archived_by = %s, move_to = %s WHERE id = %s",
             (desk.hub.clock(), desk.scene.admin.id, successor, status_id),

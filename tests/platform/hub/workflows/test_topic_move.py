@@ -21,6 +21,7 @@ or an archive, its state on the Agent API, its failures and its retry (`agent_hu
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from datetime import timedelta
@@ -35,8 +36,10 @@ from psycopg.rows import dict_row
 from agent_hub.audit.chain import AUDIT_LOCK, append_audits, touch
 from agent_hub.automation import engine
 from agent_hub.db.pool import transaction
+from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.workflows import moves, store
+from agent_hub.workitems import follow
 from tests.platform.hub import lock_waits
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import World, new_id
@@ -54,7 +57,7 @@ from tests.platform.hub.workflows.support import (
     stored,
     topic,
 )
-from tests.platform.hub.workitems.support import followed, second_wg, tree
+from tests.platform.hub.workitems.support import followed, second_wg, task_of, tree
 
 Json = dict[str, Any]
 
@@ -1185,6 +1188,53 @@ def test_a_failed_step_counts_against_the_generation_it_carried_out(
     assert _held(desk, changed[1]) == [c1] * 3
 
 
+def test_a_step_that_fails_with_an_error_no_step_expects_counts_one_failure_and_logs_only_its_kind(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An error that is no lock wait and no transient error of the database (a defect): the step is rolled back, the
+    move counts one failure as for a transient one, and the log names the error's kind, never its text."""
+    subject, tasks, _new, own = _changed(desk)
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the text of the defect")
+
+    with monkeypatch.context() as patched, caplog.at_level(logging.ERROR, logger=moves.LOG.name):
+        patched.setattr(moves, "append_audits", broken)
+        assert moves.run(_context(desk)) == 0
+    assert _row(desk, subject)[:3] == ("running", 1, None)
+    assert "a step failed with RuntimeError" in caplog.text
+    assert "the text of the defect" not in caplog.text
+    desk.hub.clock.advance(moves.backoff(1).total_seconds())
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 3
+
+
+def test_a_step_of_a_move_that_is_no_longer_due_moves_nothing(desk: Desk) -> None:
+    """A pass reads its due moves before it steps them; a move that went back to wait meanwhile (another pass gave it
+    back) is not stepped: the step finds no due row, ends with None and moves nothing."""
+    subject, _tasks, _new, _own = _changed(desk)
+    with desk.hub.pool.connection() as connection:
+        (due,) = moves.due_moves(connection, desk.hub.clock(), moves.PASS_STEPS)
+    desk.execute(
+        "UPDATE hub.topic_move SET next_at = %s WHERE topic_id = %s", desk.hub.clock() + timedelta(seconds=60), subject
+    )
+    moved_tasks: moves.Moved = []
+    with transaction(desk.hub.pool) as connection:
+        assert moves.step(connection, due, desk.hub.clock(), moved_tasks) is None
+    assert moved_tasks == []
+    assert desk.rows("SELECT state, moved FROM hub.topic_move WHERE topic_id = %s", subject) == [("running", 0)]
+
+
+def test_the_frames_of_a_step_that_moved_nothing_read_nothing(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    def unread(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("no frame is read")
+
+    monkeypatch.setattr(rows, "tasks_json", unread)
+    effects = Effects()
+    with desk.hub.pool.connection() as connection:
+        moves.announce(connection, [], effects)
+
+
 # ----------------------------------------------------------------------------------------------------- concurrency
 
 
@@ -1330,6 +1380,56 @@ def test_a_sub_task_that_follows_its_parent_ends_where_a_move_in_one_go_takes_it
     rows = [row for row in audited(desk, "task.fields")[before:] if row[2] == sub]
     assert [row[3]["status_id"] for row in rows if "status_id" in row[3]] == [y]
     assert _unannounced(desk) == []
+
+
+def _archived_beside_a_follow(desk: Desk, count: int) -> tuple[list[str], str, str]:
+    """`count` sub-tasks of one story hold the own status X in a first topic; the story moves to a second topic of the
+    same workflow and an admin archives X with the successor Y before the follow runs: the sub-tasks, X and Y."""
+    flow, (x, y) = _flow(desk)
+    source, target = topic(desk), topic(desk)
+    for found in (source, target):
+        assert assign(desk, found, flow.id).status_code == 200
+    _epic, story, first = tree(desk)
+    subs = [first, *(task_of(desk, "subtask", story) for _ in range(count - 1))]
+    assert fields(desk, story, {"topic_id": source}).status_code == 200
+    followed(desk)
+    for sub in subs:
+        assert fields(desk, sub, {"status_id": x}).status_code == 200
+    assert fields(desk, story, {"topic_id": target}).status_code == 200
+    gone = next(item for item in flow.statuses if item["status_id"] == x)
+    gone["archived"], gone["move_to"] = True, y
+    assert flow.put().status_code == 200
+    return subs, x, y
+
+
+def test_the_follow_reads_the_final_status_once_for_sub_tasks_that_hold_the_same_status(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two sub-tasks of one topic hold the same archived status: the follow settles both to its successor with one read
+    of that final status (`follow._settled`)."""
+    subs, x, y = _archived_beside_a_follow(desk, 2)
+    reads: list[tuple[str, ...]] = []
+    final_status = store.final_status
+
+    def counted(connection: Any, org: Any, subject: Any, held: Any) -> Any:
+        reads.append((str(org), str(subject), str(held)))
+        return final_status(connection, org, subject, held)
+
+    monkeypatch.setattr(store, "final_status", counted)
+    followed(desk)
+    assert [row[2] for row in reads] == [x]
+    assert _held(desk, subs) == [y, y]
+
+
+def test_with_its_reads_of_the_configuration_used_up_the_follow_settles_from_the_last(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reads of the sub-tasks' workflows are bounded (`follow.SETTLE_ROUNDS`): with one read, whose workflows it
+    then holds, the follow settles from that read - the sub-task ends in the successor, as with the reads to spare."""
+    monkeypatch.setattr(follow, "SETTLE_ROUNDS", 1)
+    subs, _x, y = _archived_beside_a_follow(desk, 1)
+    followed(desk)
+    assert _held(desk, subs) == [y]
 
 
 # ------------------------------------------------------------------------------------------------------- the rules

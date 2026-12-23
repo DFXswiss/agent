@@ -392,7 +392,7 @@ def _settled(connection: Connection, batch: list[UUID]) -> dict[UUID, UUID | Non
         found = connection.execute(
             "SELECT t.id, t.org_id, t.topic_id, t.status_id, w.workflow_id FROM hub.task t"
             " LEFT JOIN hub.topic_workflow w ON w.org_id = t.org_id AND w.topic_id = t.topic_id"
-            " WHERE t.id = ANY(%s::uuid[]) AND t.status_id IS NOT NULL",
+            " WHERE t.id = ANY(%s::uuid[]) AND t.topic_id IS NOT NULL AND t.status_id IS NOT NULL",
             (batch,),
         ).fetchall()
         needed = sorted({cast(UUID, row[4]) for row in found if row[4] is not None} - held)
@@ -405,8 +405,6 @@ def _settled(connection: Connection, batch: list[UUID]) -> dict[UUID, UUID | Non
     finals: dict[tuple[UUID, UUID, UUID], UUID | None] = {}
     settled: dict[UUID, UUID | None] = {}
     for task, org, topic, status, _workflow in found:
-        if topic is None:
-            continue
         key = (cast(UUID, org), cast(UUID, topic), cast(UUID, status))
         if key not in finals:
             finals[key] = final_status(connection, *key)
