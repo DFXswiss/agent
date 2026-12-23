@@ -402,9 +402,12 @@ def test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_h
 
 
 def test_a_rebase_outside_the_core_repositories_names_its_new_head(rig: Rig) -> None:
-    """Switch `pull_records_all_repositories`: a rebase that moved the branch names its new head (`result.new_sha`), a
-    creation after it takes that head as the branch's newest, and a creation that names no branch and has no push or
-    rebase before it names none."""
+    """Switch `pull_records_all_repositories`: a rebase that moved the branch names its new head (`result.new_sha`) for
+    the pull request the task had opened on the branch at the rebase's time (#545), also when the round runs only after
+    the task opened another one on the same branch (#546, `store.pull_of_branch`); a creation after it takes that head
+    as the branch's newest, and a creation that names no branch and has no push or rebase before it names none. A first
+    push before the creation names the pull request opened after it
+    (`test_a_pull_request_outside_the_core_repositories_names_its_head_while_the_hub_asks`)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -418,6 +421,7 @@ def test_a_rebase_outside_the_core_repositories_names_its_new_head(rig: Rig) -> 
         assert await involvement.round(ck.contexts) == 4
         assert "pull" not in ck.store.involved[created]
         assert ck.store.involved[rebased]["role"] == "rebased"
+        # #546 exists when the round runs, but was opened after the rebase: the rebase belongs to #545
         assert ck.store.involved[rebased]["pull"] == {"repo": REPO, "number": 545, "head_sha": moved}
         assert ck.store.involved[reopened]["pull"] == {"repo": REPO, "number": 546, "head_sha": moved}
         assert "pull" not in ck.store.involved[unnamed]

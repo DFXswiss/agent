@@ -114,6 +114,10 @@ def _names_pull_request(name: str) -> bool:
         # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
         # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
         return False
+    if name == "done_pull_id":
+        # the row of `hub.pull_record_pull` a to-do was done by outside the core repositories, the done counterpart of
+        # `task_todo_item.pull_id` (migration 20261223213000_pull_record_pull): an ID, the clear facts are that row's
+        return False
     return re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name) is not None
 
 

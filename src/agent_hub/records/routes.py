@@ -48,12 +48,16 @@ organization is `404 not_found` like an unknown one.
   (the record, its organization) and one range of the key of `hub.pull_finding`.
 
 Outside the core repositories (switch `pull_records_all_repositories`, `agent_hub.records.outside`): for a pull request
-of no listed coordinated core repository, `records` reads its row of `hub.pull_record_pull` by key
-(`store.outside_of`, after the one row of `pull_of` that finds nothing) and one range of `pull_record_outside_by_pull`;
-the first page (no `before`) adds the row as `pull` (`store.Outside.api`: repository, number, head, task, the counts
-`open_blockers` and `todos_left`, its times). `findings` answers a record of such a pull request only while the switch
-is on, and the to-dos route reads the row the same way (`todos.pull_rows`, at most three rows by key) and one range of
-`task_todo_item_outside`. While the switch is off such a pull request is `404 not_found`, as before.
+of no listed coordinated core repository, `records` probes whether the organization lists the repository at all
+(`outside.listed`; one listed for the overview only is `404 not_found`, also with a row kept from before), reads its
+row of `hub.pull_record_pull` by key (`store.outside_of`, after the one row of `pull_of` that finds nothing) and one
+range of `pull_record_outside_by_pull`; the first page (no `before`) adds the row as `pull` (`store.Outside.api`:
+repository, number, head, task, the counts `open_blockers` and `todos_left`, its times) and the records of the row's
+head as `head_records` (`store.head_records` with `outside`: the review record of each run and the newest record of
+every other kind, one statement of at most seven rows on `pull_record_outside_head`), so the page shows the reviews of
+the current head also when they lie beyond the first page. `findings` answers a record of such a pull request only
+while the switch is on, and the to-dos route reads the row the same way (`todos.pull_rows`, at most three rows by key)
+and one range of `task_todo_item_outside`. While the switch is off such a pull request is `404 not_found`, as before.
 
 The extension of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (`counts`, `head_records`) is
 `agent_hub.records.store.pull_extension`, which `agent_hub.pulls.routes.get_pull` calls in its transaction while the
@@ -327,12 +331,17 @@ async def get_records(
         if pull is not None:
             page = store.records_of_pull(connection, org_id, pull.repo, wanted, after)
             return {"records": [record.api() for record in page.rows], "next": _next_record_cursor(page)}
-        row = store.outside_of(connection, org_id, full_name, wanted) if every else None
+        # a repository the organization lists only for the overview keeps its comments: its retained row is not read
+        unlisted = every and outside.listed(connection, org_id, full_name) is None
+        row = store.outside_of(connection, org_id, full_name, wanted) if unlisted else None
         if row is None:
             raise HubError("not_found")
         page = store.records_of_pull(connection, org_id, row.id, wanted, after, outside=True)
         answer = {"records": [record.api() for record in page.rows], "next": _next_record_cursor(page)}
-        return answer if after is not None else {**answer, "pull": row.api()}
+        if after is not None:
+            return answer
+        head = store.head_records(connection, org_id, row.id, wanted, row.head, outside=True)
+        return {**answer, "pull": row.api(), "head_records": [record.api() for record in head]}
 
     return await pull_routes.read_route(context, principal, org, "records", work)
 

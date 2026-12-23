@@ -806,9 +806,11 @@ async def pull_of_branch(
 ) -> int | None:
     """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
     it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
-    (`github.merge_base`). Without `others` only the operations of the task count (its newest); with `others` only
-    those of other tasks, the one nearest in time to `at` (the push), so a branch name reused later or earlier names
-    the pull request of its own time."""
+    (`github.merge_base`). Without `others` only the operations of the task count: the newest made at or before `at`
+    (the push or rebase), so a delayed registration never names a pull request the task opened on the same branch
+    later; only without one the earliest after `at` (a first push before the pull request is opened). With `others`
+    only those of other tasks, the one nearest in time to `at`, so a branch name reused later or earlier names the pull
+    request of its own time."""
     named = (
         "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
         " WHERE type = '{type}' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
@@ -825,7 +827,10 @@ async def pull_of_branch(
     choice = (
         " WHERE task_id <> %(task)s ORDER BY abs(extract(epoch FROM created_at - %(at)s)) LIMIT 1"
         if others
-        else " WHERE task_id = %(task)s ORDER BY created_at DESC LIMIT 1"
+        else (
+            " WHERE task_id = %(task)s ORDER BY created_at > %(at)s,"
+            " CASE WHEN created_at <= %(at)s THEN created_at END DESC NULLS LAST, created_at LIMIT 1"
+        )
     )
     cur = await conn.execute(
         f"SELECT number FROM ({union}) found{choice}",

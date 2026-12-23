@@ -48,7 +48,8 @@ the session for the pull request's creator (as its link is sealed as adopted, CI
 that pull request (`store.own_creation`, CI-02 D-12), it is `skipped`: the creation's `created` row says it already.
 
 A push or rebase names a branch, not a pull request: the pull request is the one an operation of the same task on
-this device names with that head (`store.pull_of_branch`: opened, read or merged into). While none does, the operation
+this device names with that head (`store.pull_of_branch`: opened, read or merged into; the newest at or before the push
+or rebase, else the first after it). While none does, the operation
 waits (a push usually comes before the pull request is opened) - at most `RESOLVE_WINDOW` after it was made. Only then
 an operation of another task counts, the one nearest in time to the push (a branch name used again for another pull
 request never takes a new task's push); without one it is `skipped`. A back-filled push older than the window is

@@ -15,8 +15,9 @@
 //   before (`{records, next}`).
 // - `readOutside`: while the hub's switches `pull_records` and `pull_records_all_repositories` are on, a pull request
 //   outside the core repositories (`404` of `readPull`) through the first page of `GET …/records`, which then names the
-//   hub's row of it (`pull`: its head, task and counts); its head records are taken from that page, it has no state
-//   and no stored decision. Without the row the page rejects as `not_found`.
+//   hub's row of it (`pull`: its head, task and counts) and the records of that head (`head_records`, at most
+//   `HEAD_RECORDS`, also when they lie beyond the first page); it has no state and no stored decision. Without the row
+//   the page rejects as `not_found`.
 // - `readFindings`: `GET /v1/orgs/{org}/records/{record}/findings` - the record and its findings, at most 50, by
 //   position (`{record, findings}`).
 //
@@ -165,21 +166,9 @@ export async function readPull(
   };
 }
 
-/** The records of the head of a page, newest first: the newest review of each run and the newest record of every other
- *  kind, as `head_records` of a core repository holds them. */
-function headOf(records: readonly PullRecord[], head: string): PullRecord[] {
-  const seen = new Set<string>();
-  return records.filter((record) => {
-    if (record.head_sha !== head) return false;
-    const key = record.review === null ? record.kind : `review ${record.review.run}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
-
 /** A pull request outside the core repositories (module comment, `readOutside`): the first page of its records names
- *  the hub's row of it (`pull`); a page without the row rejects as `not_found`, as the hub answers an unknown one. */
+ *  the hub's row of it (`pull`) and the records of the row's head (`head_records`, whatever page of the history holds
+ *  them); a page without the row rejects as `not_found`, as the hub answers an unknown one. */
 export async function readOutside(
   context: Client,
   org: string,
@@ -193,12 +182,16 @@ export async function readOutside(
   const pull = answer.pull;
   if (pull === undefined) throw new HubError('not_found', 404);
   if (!isPullRecordPull(pull) || pull.repo !== ref.repo.toLowerCase() || pull.number !== ref.number) return invalid();
+  const records = answer.head_records;
+  if (!Array.isArray(records) || records.length > HEAD_RECORDS || !records.every(isPullRecord)) return invalid();
+  // a record of another head or of another pull request is no record of this head: the answer is not used
+  if (records.some((record) => record.head_sha !== pull.head_sha || record.number !== ref.number)) return invalid();
   return {
     headSha: pull.head_sha,
     state: null,
     outside: true,
     served: true,
-    head: await recordRows(context, org, ref.repo, headOf(answer.records, pull.head_sha), wgOf),
+    head: await recordRows(context, org, ref.repo, records, wgOf),
     counts: pull.counts,
     decision: null,
   };

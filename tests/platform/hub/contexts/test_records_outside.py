@@ -120,7 +120,7 @@ def test_a_repository_listed_for_the_overview_gets_no_row(ops: Ops) -> None:
 
 def test_a_review_record_outside_is_decided_against_the_row(ops: Ops) -> None:
     task, session = ops.session()
-    facts = {"repo": REPO, "number": 544}
+    facts: dict[str, Any] = {"repo": REPO, "number": 544}
     # no row yet: the review stays a comment
     assert told(ops.register(verdict(ops, session, **facts)).json()) == stored_none("not_kept")
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})

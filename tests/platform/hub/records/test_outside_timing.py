@@ -7,10 +7,11 @@ earlier heads) and `TODOS` to-dos of their records; the measured pull request wi
 
 Measured, `ROUNDS` times each: the involvement row of a push that names the head (`POST /v1/device/pr-involvement`, the
 row moves to the round's head), the review record of the round's head (`POST /v1/device/operations`, H3f outside,
-accepted), the first page of its records with the row and the page after it, the first page of its to-dos, and a
-person's to-do of the task done by it at the round's head (`POST /v1/tasks/{task}/todos/{todo}/done`). Every
-request and every statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints
-the figures of the hub call inventory. Marked `timing`: CI runs it without coverage tracing."""
+accepted), the first page of its records with the row and the records of its head and the page after it, the first
+page of its to-dos, and a person's to-do of the task done by it at the round's head
+(`POST /v1/tasks/{task}/todos/{todo}/done`). Every request and every statement of those routes must hold the bound, no
+percentile (ADR-1191 section 2); the test prints the figures of the hub call inventory. Marked `timing`: CI runs it
+without coverage tracing."""
 
 from __future__ import annotations
 
@@ -131,6 +132,7 @@ def test_every_call_outside_the_core_repositories_stays_below_100_ms(
         first, ms = _timed(partial(reader.get, base + "/records"))
         assert first.status_code == 200, first.text
         assert first.json()["pull"]["head_sha"] == head
+        assert [item["head_sha"] for item in first.json()["head_records"]] == [head]
         took.setdefault("records", []).append(ms)
         later, ms = _timed(partial(reader.get, base + "/records", params={"before": first.json()["next"]}))
         assert later.status_code == 200, later.text

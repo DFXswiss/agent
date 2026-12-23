@@ -141,9 +141,10 @@ describe('the records of the head', () => {
     t.client.on(PULL_ROUTE(t), () => {
       throw new HubError('not_found', 404);
     });
+    // the first page holds only a record of an earlier head: the reviews of the head come in head_records
     t.client.on(`${PULL_ROUTE(t)}/records`, () => ({
-      records: [reviewRecord(R1, 1, { merge_blocker: 1 }), reviewRecord(R2, 1, {}, { head_sha: OLD })],
-      next: null,
+      records: [reviewRecord(R2, 1, {}, { head_sha: OLD })],
+      next: '2026-12-23T10:00:00.000000Z,0193f1a0-0000-7000-8000-000000000999',
       pull: {
         repo: REPO.toLowerCase(),
         number: NUMBER,
@@ -153,6 +154,7 @@ describe('the records of the head', () => {
         created_at: AT,
         updated_at: AT,
       },
+      head_records: [reviewRecord(R1, 1, { merge_blocker: 1 })],
     }));
     features(t, { pull_records: true, pull_records_all_repositories: true });
     show(t);

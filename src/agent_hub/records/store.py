@@ -280,6 +280,14 @@ HEAD_RECORDS: LiteralString = (
 )
 """The review record of each run and the newest record of every other kind at a head: at most seven rows, each the
 first of a range of `pull_record_head` (a review range holds at most its two runs)."""
+HEAD_RECORDS_OUTSIDE: LiteralString = (
+    "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[]) AS k(kind, run)"
+    " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.pull_id = %(repo)s"
+    " AND p.head_sha = %(head)s AND p.kind = k.kind AND (k.run = 0 OR p.run = k.run)"
+    " AND p.org_id = %(org)s ORDER BY p.at DESC, p.id DESC LIMIT 1) r"
+)
+"""`HEAD_RECORDS` of a pull request outside the core repositories (`repo` is its row of `hub.pull_record_pull`): at
+most seven rows, each the first of a range of `pull_record_outside_head`."""
 FINDINGS: LiteralString = (
     "SELECT " + FINDING_COLUMNS + " FROM hub.pull_finding WHERE record_id = %s AND org_id = %s ORDER BY position"
     " LIMIT %s"
@@ -980,17 +988,18 @@ def records_of_pull(
     return Page(found, (found[-1].at, found[-1].id) if len(rows) > lists.PAGE else None)
 
 
-def head_records(connection: Any, org: UUID, repo: UUID, number: int, head: str) -> list[Record]:
+def head_records(
+    connection: Any, org: UUID, repo: UUID, number: int, head: str, *, outside: bool = False
+) -> list[Record]:
     """The review record of each run and the newest record of every other kind at `head` of a pull request of the
     organization, in the order of `RECORD_KINDS` (Review 1 before Review 2); none for a repository of another
-    organization, read by its key alone."""
-    if not _owns(connection, REPO_ORG, repo, org):
+    organization, read by its key alone. `outside` as of `records_of_pull` (`HEAD_RECORDS_OUTSIDE`)."""
+    if not _owns(connection, OUTSIDE_ORG if outside else REPO_ORG, repo, org):
         return []
     kinds = [kind for kind in lists.RECORD_KINDS for _ in (lists.REVIEW_RUNS if kind == "review" else (0,))]
     runs = [run for kind in lists.RECORD_KINDS for run in (lists.REVIEW_RUNS if kind == "review" else (0,))]
-    rows = connection.execute(
-        HEAD_RECORDS, {"kinds": kinds, "runs": runs, "org": org, "repo": repo, "number": number, "head": head}
-    ).fetchall()
+    params = {"kinds": kinds, "runs": runs, "org": org, "repo": repo, "number": number, "head": head}
+    rows = connection.execute(HEAD_RECORDS_OUTSIDE if outside else HEAD_RECORDS, params).fetchall()
     found = [_record(row) for row in rows]
     return sorted(found, key=lambda item: (lists.RECORD_KINDS.index(item.kind), item.run or 0))
 

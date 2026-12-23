@@ -238,7 +238,7 @@ def _facts_refused(facts: RecordFacts, new: store.NewRecord) -> str | None:
     return None
 
 
-def _decide(  # noqa: PLR0911 - one check, its answers in their order
+def _decide(
     connection: Connection,
     facts: RecordFacts,
     *,

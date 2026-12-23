@@ -1,9 +1,10 @@
 """U-HUB-records outside the core repositories (docs/platform/pull-request-records.md, "Order of the work", last step;
 switch `pull_records_all_repositories`, `agent_hub.records.outside`): the records of a pull request of a repository the
 organization does not list, stored against its row of `hub.pull_record_pull` - the first page of
-`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records` names the row (head, task, counts), the findings and the
-to-dos come through their routes, members only; with the switch off every such route answers `404` as before. The
-storage's statements read by key or one index range."""
+`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records` names the row (head, task, counts) and the records of its
+head (`head_records`, also beyond the first page), the findings and the to-dos come through their routes, members
+only; a repository listed for the overview only answers `404` also with a row from before; with the switch off every
+such route answers `404` as before. The storage's statements read by key or one index range."""
 
 from __future__ import annotations
 
@@ -162,13 +163,15 @@ def test_the_records_the_findings_and_the_todos_of_a_pull_request_outside(
         "created_at": answer["pull"]["created_at"],
         "updated_at": answer["pull"]["updated_at"],
     }
-    # a later page names no row: the first page did
+    assert answer["head_records"] == [first.record.api(), second.record.api()]
+    # a later page names no row and no head records: the first page did
     monkeypatch.setattr(lists, "PAGE", 1)
     page = get(desk, path(desk) + "/records")
     assert "pull" in page
     later = get(desk, path(desk) + "/records", before=page["next"])
     assert [item["id"] for item in later["records"]] == [str(first.record.id)]
     assert "pull" not in later
+    assert "head_records" not in later
     monkeypatch.undo()
     findings = get(desk, f"/v1/orgs/{desk.scene.org}/records/{first.record.id}/findings")
     assert findings["record"] == first.record.api()
@@ -186,13 +189,41 @@ def test_the_records_the_findings_and_the_todos_of_a_pull_request_outside(
     get(desk, path(desk, repo="example-org/unknown") + "/todos", status=404)
 
 
-def test_a_repository_listed_only_for_the_overview_keeps_no_row(desk: Desk, seed: Seed) -> None:
-    """A repository the organization lists only for the overview (`coordinated` false) is no repository outside: its
-    review comments decide, so the to-dos route answers `404` for it even when a row exists."""
+def test_the_head_records_come_from_the_head_beyond_the_first_page(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first page names the review records of the row's head by their own probe (`head_records`), also after a
+    return to an earlier head whose reviews lie beyond the first page of the history."""
     pull = Outside(desk, seed)
+    first = pull.review(1, Finding("hint"), seconds=1)
+    second = pull.review(2, seconds=2)
+    assert pull.note(SHA_B, seconds=3)
+    later = pull.review(1, head=SHA_B, seconds=4)
+    assert pull.note(SHA_A, seconds=5)
+    monkeypatch.setattr(lists, "PAGE", 1)
+    answer = get(desk, path(desk) + "/records")
+    assert [item["id"] for item in answer["records"]] == [str(later.record.id)]
+    assert answer["pull"]["head_sha"] == SHA_A
+    assert answer["head_records"] == [first.record.api(), second.record.api()]
+
+
+def test_a_repository_listed_only_for_the_overview_keeps_no_row(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repository the organization lists only for the overview (`coordinated` false) is no repository outside: its
+    review comments decide, so the records and the to-dos routes answer `404` for it even when a row and records exist
+    from before it was listed, also for a later page."""
+    pull = Outside(desk, seed)
+    pull.review(1, seconds=1)
+    pull.review(2, seconds=2)
+    monkeypatch.setattr(lists, "PAGE", 1)
+    page = get(desk, path(desk) + "/records")
+    assert page["next"] is not None
     seed.repo(REPO.lower(), coordinated=False)
     with desk.hub.pool.connection() as connection:
         assert outside.listed(connection, pull.org, REPO) is False
+    get(desk, path(desk) + "/records", status=404)
+    get(desk, path(desk) + "/records", status=404, before=page["next"])
     get(desk, path(desk) + "/todos", status=404)
 
 
@@ -260,6 +291,7 @@ def test_every_statement_outside_reads_by_key_or_one_index_range(
         store.outside_names(explaining, [pull.id])
         page = store.records_of_pull(explaining, pull.org, pull.id, 3, outside=True)
         store.records_of_pull(explaining, pull.org, pull.id, 3, (page.rows[0].at, page.rows[0].id), outside=True)
+        store.head_records(explaining, pull.org, pull.id, 3, SHA_A, outside=True)
         store.todos_of_pull(explaining, pull.org, pull.id, 3, outside=True)
         store.todos_of_pull(explaining, pull.org, pull.id, 3, stored.opened[0], outside=True)
     plans = dict(explaining.plans)
@@ -274,6 +306,7 @@ def test_every_statement_outside_reads_by_key_or_one_index_range(
         store.OUTSIDE_ORG: "pull_record_pull_pkey",
         store.RECORDS_OF_OUTSIDE: "pull_record_outside_by_pull",
         store.RECORDS_OF_OUTSIDE_BEFORE: "pull_record_outside_by_pull",
+        store.HEAD_RECORDS_OUTSIDE: "pull_record_outside_head",
         store.TODOS_OF_OUTSIDE: "task_todo_item_outside",
         store.TODOS_OF_OUTSIDE_BEFORE: "task_todo_item_outside",
     }

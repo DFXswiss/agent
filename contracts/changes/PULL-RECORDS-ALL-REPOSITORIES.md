@@ -17,6 +17,8 @@ This step lands in two pull requests; the switch stays off until the second buil
   - With it the device names a pull request outside the listed repositories, of any organization; the hub keeps its row of `hub.pull_record_pull` for a repository the session's organization does not list.
 - Contract: `api/pull-records.response.json`, `api/objects.json`
   - Added: `pull` (`$defs/pull_record_pull`) on the first page of the records of a pull request outside the core repositories: `owner/name` in lower case, number, head, task, counts and times.
+  - Added: `head_records` on the same first page, always together with `pull`: the review record of each run and the newest record of every other kind at the row's head, at most 7, whatever page of the history holds them.
+  - Fixtures: `api/pull-records.response/valid/outside.json`, `invalid/pull-without-head-records.json`.
   - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records` and `…/todos` answer such a pull request while the switch is on; off they answer as for an unknown pull request.
 - Contract: `api/task-todo-done.request.json`, `ops/objects.json` (`params_task_todo_done`)
   - Added: a to-do is also done by a pull request of a repository the organization does not list at all, when its row names the to-do's task and the named head; else `404 not_found` with the reason `pull` or `409 conflict` with the reason `head`.
