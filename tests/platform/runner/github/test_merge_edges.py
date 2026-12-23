@@ -84,7 +84,8 @@ def listed(entry: dict[str, str]) -> dict[str, Any]:
         ({"compare": (500, {})}, "upstream_error"),
         ({"tree": (200, {"sha": TREE, "truncated": True, "tree": []})}, "size_exceeded"),
         ({"tree": (200, listed({"path": "../x", "mode": F, "type": "blob", "sha": HEAD}))}, "upstream_error"),
-        ({"tree": (200, listed({"path": "x", "mode": "100600", "sha": HEAD}))}, "upstream_error"),  # no mode, no type
+        # an unknown mode and no type
+        ({"tree": (200, listed({"path": "x", "mode": "100600", "sha": HEAD}))}, "upstream_error"),
         ({"tree": (200, listed({"path": "x", "mode": F, "sha": HEAD}))}, "upstream_error"),  # a mode without its type
         ({"tree": (200, {"sha": TREE, "truncated": False, "tree": None})}, "upstream_error"),
         ({"tree": (200, {"sha": TREE, "tree": []})}, "upstream_error"),  # no `truncated`: never taken as complete

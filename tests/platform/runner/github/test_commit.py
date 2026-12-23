@@ -667,6 +667,12 @@ BAD_ENTRY = [{"path": "../x", "mode": "100644", "type": "blob"}]
 SUBTREE = gitobj.tree_sha([(gitobj.FILE_MODE, "z.txt", gitobj.blob_sha(b"z\n"))])
 """A nonempty subtree; `LEFT_OUT_ROOT` is the root that names it as `a` (review 2 of #2342)."""
 LEFT_OUT_ROOT = gitobj.tree_sha([(gitobj.TREE_MODE, "a", SUBTREE)])
+"""The roots one entry `a` makes as a leaf of each mode, or as an empty subtree: a malformed entry under the root it
+makes is refused by `gitobj.flatten` alone, never by the root comparison (review 1 of #2342)."""
+UNKNOWN_ROOT = gitobj.tree_sha([("100600", "a", SUBTREE)])
+FILE_ROOT = gitobj.tree_sha([(gitobj.FILE_MODE, "a", SUBTREE)])
+LISTED_TREE_ROOT = gitobj.tree_sha([(gitobj.LISTED_TREE_MODE, "a", SUBTREE)])
+EMPTY_SUBTREE_ROOT = gitobj.tree_sha([(gitobj.TREE_MODE, "a", gitobj.EMPTY_TREE)])
 
 
 def entry_listing(**entry: object) -> dict[str, Any]:
@@ -687,12 +693,14 @@ def entry_listing(**entry: object) -> dict[str, Any]:
         {"sha": gitobj.EMPTY_TREE, "tree": []},  # no `truncated`: never taken as complete (review 2 of #2342)
         {"sha": gitobj.EMPTY_TREE, "truncated": None, "tree": []},  # a null `truncated`
         {"sha": gitobj.EMPTY_TREE, "truncated": "false", "tree": []},  # a `truncated` that is no boolean
-        entry_listing(mode="100600", sha=SUBTREE),  # an unknown mode and no type
-        entry_listing(mode="777777", type="tree", sha=SUBTREE),  # an unknown mode with a type
-        entry_listing(mode="100644", type=None, sha=SUBTREE),  # a known mode with a null type
-        entry_listing(mode="040000", type="blob", sha=SUBTREE),  # a known mode with the wrong type
-        entry_listing(mode="100644", type=5, sha=SUBTREE),  # a type that is no string
-        entry_listing(mode=100644, type="blob", sha=SUBTREE),  # a mode that is no string
+        {**entry_listing(mode="100600", sha=SUBTREE), "sha": UNKNOWN_ROOT},  # an unknown mode and no type
+        {**entry_listing(mode="100600", type=None, sha=SUBTREE), "sha": UNKNOWN_ROOT},  # the same, a null type
+        # an unknown mode with a type, an empty subtree under the root it makes
+        {**entry_listing(mode="777777", type="tree", sha=gitobj.EMPTY_TREE), "sha": EMPTY_SUBTREE_ROOT},
+        {**entry_listing(mode="100644", type=None, sha=SUBTREE), "sha": FILE_ROOT},  # a known mode with a null type
+        {**entry_listing(mode="040000", type="blob", sha=SUBTREE), "sha": LISTED_TREE_ROOT},  # a mode, the wrong type
+        {**entry_listing(mode="100644", type=5, sha=SUBTREE), "sha": FILE_ROOT},  # a type that is no string
+        {**entry_listing(mode=100644, type="blob", sha=SUBTREE), "sha": FILE_ROOT},  # a mode that is no string
         {**entry_listing(mode="40000", sha=SUBTREE), "sha": LEFT_OUT_ROOT},  # a subtree without type and entries
         {**entry_listing(mode="40000", type=None, sha=SUBTREE), "sha": LEFT_OUT_ROOT},  # the same, a null type
     ],
