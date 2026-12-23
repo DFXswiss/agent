@@ -2937,6 +2937,7 @@
    "/properties/owner_requests/properties/count/maximum": "open",
    "/properties/owner_requests/properties/subscriptions/maxItems": "open",
    "/properties/program_records/maxItems": "integer",
+   "/properties/records/maxItems": "open",
    "/properties/subscriptions/maxItems": "open"
   },
   "contracts/audit/subscription.transfer_item.json": {
