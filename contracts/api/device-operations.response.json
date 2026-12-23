@@ -339,7 +339,11 @@
           ]
         },
         "error_code": {
-          "$ref": "../common.json#/$defs/operation_error_code"
+          "$ref": "../common.json#/$defs/operation_error_code",
+          "not": {
+            "const": "combination_unavailable"
+          },
+          "description": "every code but combination_unavailable, which the hub answers only with state rejected and which is the next branch's, the only one that may carry review2_refused (DFXswiss/intern#787)"
         },
         "hold": {
           "description": "WP-08/WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-19): whether and how long the device holds the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
@@ -414,9 +418,69 @@
           ],
           "additionalProperties": false
         },
+        "runner_outdated": {
+          "type": "object",
+          "description": "a refusal with the code runner_outdated, only to a device whose runner announced code.runner_outdated, also on a repetition: the registration field the hub needs and the device's runner does not send (contracts/changes/RUNNER-OUTDATED.md)",
+          "properties": {
+            "needs": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            }
+          },
+          "required": [
+            "needs"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "state",
+        "error_code"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "a rejection with combination_unavailable (ADR-1027 section 13, ADR-1882 decision 4): the only refusal that may carry review2_refused, the reason of a refused reviewer of a base's preferred Review 2 model (DFXswiss/intern#787, contracts/changes/REVIEW2-REFUSAL.md), and only as an object; without it (a hub before the field, a device that did not announce refusal.review2, or a refusal of another cause) it is the refusal it was before",
+      "properties": {
+        "state": {
+          "type": "string",
+          "const": "rejected"
+        },
+        "error_code": {
+          "type": "string",
+          "const": "combination_unavailable"
+        },
+        "hold": {
+          "description": "WP-08/WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-19): whether and how long the device holds the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "wait": {
+          "description": "WP-08/WP-30 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-08/WP-30): the wait of a step of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "workvm": {
+          "description": "WP-19 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-19): the size of the work VM of the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "acting": {
+          "description": "WP-15 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-15): the acting person of the operation's turn; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "github_identity": {
+          "description": "WP-26 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-26): the GitHub identity the operation acts with; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "merge": {
+          "description": "WP-29 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-29): the merge gate's result for the operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "pages": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the deployment, smoke test and retry of a Pages operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "mail": {
+          "description": "WP-31 (ADR-820, rule E-76; declared optional by WP-00, its form set by WP-31): the waits of a mail operation; absent from a hub before that package, and a runner of that package refuses the work that needs it with decision_missing <field> instead of a default of its own"
+        },
+        "replayed": {
+          "type": "boolean"
+        },
         "review2_refused": {
           "type": "object",
-          "description": "subagent.request rejected combination_unavailable for the reviewer of a base's preferred Review 2 model (ADR-1882 decision 4, DFXswiss/intern#787), only to a device whose runner announced refusal.review2, also on a repetition: the reason, so the session reads its sentence and next step - logs_read (the task read production logs, ADR-775 section 3), credential_missing (neither the task's organization holds a subscription of the program's family nor the task owner an own record of it), no_device (no device but the parent's takes the child: none announces the program's runtime and capacity.move with room for it, or the task keeps its children with their parent) (contracts/changes/REVIEW2-REFUSAL.md)",
+          "description": "only to a device whose runner announced refusal.review2, also on a repetition: the reason, so the session reads its sentence and next step - logs_read (the task read production logs, ADR-775 section 3), credential_missing (neither the task's organization holds a subscription of the program's family nor the task owner an own record of it), no_device (no device but the parent's takes the child: none announces the program's runtime and capacity.move with room for it, or the task keeps its children with their parent)",
           "properties": {
             "reason": {
               "type": "string",
@@ -429,20 +493,6 @@
           },
           "required": [
             "reason"
-          ],
-          "additionalProperties": false
-        },
-        "runner_outdated": {
-          "type": "object",
-          "description": "a refusal with the code runner_outdated, only to a device whose runner announced code.runner_outdated, also on a repetition: the registration field the hub needs and the device's runner does not send (contracts/changes/RUNNER-OUTDATED.md)",
-          "properties": {
-            "needs": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,63}$"
-            }
-          },
-          "required": [
-            "needs"
           ],
           "additionalProperties": false
         }

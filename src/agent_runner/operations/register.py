@@ -227,12 +227,15 @@ REVIEW2 = "review2_refused"
 REVIEW2_CODE = "combination_unavailable"
 
 
-def parse_review2(value: object, code: str) -> str | None:
-    """The reason of `review2_refused: {reason}` (one of `failures.REVIEW2_REASONS`), None without the field;
-    ValueError for any other form and for the field with another code than `REVIEW2_CODE` (the contract)."""
-    if value is None:
+def parse_review2(data: Mapping[str, object], state: object, code: str) -> str | None:
+    """The reason of `review2_refused: {reason}` of the decision `data` (one of `failures.REVIEW2_REASONS`), None
+    without the field (a hub before it, or one that answers it only to a runner that announced it); ValueError for any
+    other form - also an explicit null - and for the field on another state than `rejected` or with another code than
+    `REVIEW2_CODE` (the contract's branch of the reviewer's refusal)."""
+    if REVIEW2 not in data:
         return None
-    if not isinstance(value, Mapping) or set(value) != {"reason"} or code != REVIEW2_CODE:
+    value = data[REVIEW2]
+    if state != "rejected" or code != REVIEW2_CODE or not isinstance(value, Mapping) or set(value) != {"reason"}:
         raise ValueError("decision")
     reason = value["reason"]
     if not isinstance(reason, str) or reason not in REVIEW2_REASONS:
@@ -718,7 +721,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         dispatch_refused=refused,
         outdated_needs=needs,
         ready_refused=ready_target.parse_refused(data.get(ready_target.DATA)),
-        review2_refused=parse_review2(data.get(REVIEW2), code),
+        review2_refused=parse_review2(data, state, code),
     )
 
 

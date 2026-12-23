@@ -34,9 +34,11 @@ def test_the_reason_is_parsed_with_its_code(reason: str) -> None:
         {**REFUSED, "review2_refused": {"reason": 1}},
         {**REFUSED, "review2_refused": {"reason": "logs_read", "more": 1}},
         {**REFUSED, "review2_refused": "logs_read"},
-        # the contract: the field only with the code
+        # the contract: the field only on `rejected` with `combination_unavailable`, and only as an object
         {"state": "rejected", "error_code": "params_invalid", "review2_refused": {"reason": "logs_read"}},
         {"state": "denied", "error_code": "model_not_allowed", "review2_refused": {"reason": "no_device"}},
+        {"state": "denied", "error_code": "combination_unavailable", "review2_refused": {"reason": "no_device"}},
+        {**REFUSED, "review2_refused": None},
         # never with an accepted decision
         {"state": "accepted", "review2_refused": {"reason": "logs_read"}},
     ],

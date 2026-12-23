@@ -616,7 +616,8 @@ def _replay(
     local_error_matches = request.local_check == "passed" or tuple(decision) == ("rejected", request.error_code)
     if stored != given or not local_error_matches:
         raise HubError("id_conflict")
-    child = children.child_of(connection, operation)
+    # only an accepted operation has a child: a refusal reads none (ADR-1191, DFXswiss/intern#787)
+    child = children.child_of(connection, operation) if decision[0] == "accepted" else None
     announced_now = features_of(connection, row[11])  # one statement for every feature flag of the answer
     knows = compat.KNOWS_CODE in announced_now
     body = _answer(
@@ -1066,7 +1067,7 @@ def _child_placement(
         return state, error_code, None, _refusal_reason(request, decision)
     reviewer = _review_child(connection, request, task)
     requested_model = _requested(connection, task, parent, request)["requested_model"]
-    device = children.child_device(
+    device, outdated = children.child_device(
         connection,
         task,
         parent,
@@ -1078,7 +1079,8 @@ def _child_placement(
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
         if placement.below_minimum(connection, parent.device_id):
             return "denied", CHILD_VERSION_REFUSAL, None, None
-        if reviewer is not None and not children.parent_outdated(connection, task, parent, requested_model):
+        # the placement's own answer says why (`ChildPlace.parent_outdated`): no cause is read again
+        if reviewer is not None and not outdated:
             # DFXswiss/intern#787: the reviewer has no device - said as it is, not as a model the task may not run
             return "rejected", combinations.UNAVAILABLE, None, review_refusal.NO_DEVICE
         return "denied", CHILD_MODEL_REFUSAL, None, None

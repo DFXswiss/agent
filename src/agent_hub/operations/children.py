@@ -54,7 +54,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import psycopg
@@ -118,38 +118,35 @@ def child_device(
     *,
     requested_model: str | None = None,
     runtime: str | None = None,
-) -> UUID | None:
+) -> ChildPlace:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
     before the decision is written; None while the task's model is chosen and the parent's device has not announced
     `task.model` (`agent_hub.operations.placement.outdated_parent`), and likewise while the child would take the
     model of its owner's setting for subagents (`setting_model` for `requested_model`) and the parent's device has
     not announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`): the registration
-    denies the request. Else `agent_hub.operations.placement.device_for`, which places a child on the setting only on a
-    device that announced the feature, and answers None as well while the parent's device runs a runner below the
-    minimum runner version and no other device takes the child (KONZEPT E-89,
+    denies the request (`ChildPlace.parent_outdated`, so the registration reads that cause from this decision and
+    never again, DFXswiss/intern#787). Else `agent_hub.operations.placement.device_for`, which places a child on the
+    setting only on a device that announced the feature, and answers None as well while the parent's device runs a
+    runner below the minimum runner version and no other device takes the child (KONZEPT E-89,
     `agent_hub.operations.placement.below_minimum`)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
-    if _outdated(connection, task, parent, setting=setting):
-        return None
-    return placement.device_for(
+    if placement.outdated_parent(connection, task, parent.device_id):
+        return ChildPlace(None, parent_outdated=True)
+    if setting and placement.outdated_for_setting(connection, parent.device_id):
+        return ChildPlace(None, parent_outdated=True)
+    found = placement.device_for(
         connection, task, parent.device_id, now, binding.online_window(), setting=setting, runtime=runtime
     )
+    return ChildPlace(found, parent_outdated=False)
 
 
-def _outdated(connection: Connection, task: TaskRow, parent: Parent, *, setting: bool) -> bool:
-    """The parent's device cannot have the child (`child_device`): the task's model is chosen and it has not announced
-    `task.model`, or the child would take its owner's setting for subagents and it has not announced
-    `model.access_order`."""
-    if placement.outdated_parent(connection, task, parent.device_id):
-        return True
-    return setting and placement.outdated_for_setting(connection, parent.device_id)
+class ChildPlace(NamedTuple):
+    """The answer of `child_device`: the child's device, None without one, and whether the parent's own device cannot
+    have the child (the task's chosen model or the owner's setting for subagents, which an update of that device
+    settles) - False when no device has room or runs what the child needs."""
 
-
-def parent_outdated(connection: Connection, task: TaskRow, parent: Parent, requested_model: str | None) -> bool:
-    """Whether `child_device` answered None for the parent's device (`_outdated`) rather than for a missing place: read
-    only after it answered None, on the refusal's path (`agent_hub.operations.register._child_placement`)."""
-    setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
-    return _outdated(connection, task, parent, setting=setting)
+    device: UUID | None
+    parent_outdated: bool
 
 
 def create_child(

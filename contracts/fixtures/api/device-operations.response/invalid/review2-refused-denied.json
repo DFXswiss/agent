@@ -1,0 +1,7 @@
+{
+  "state": "denied",
+  "error_code": "combination_unavailable",
+  "review2_refused": {
+    "reason": "no_device"
+  }
+}
