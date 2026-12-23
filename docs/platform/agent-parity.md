@@ -258,7 +258,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - State: done
 - Action: subscriptions-addresses
   - Screen: screens/subscriptions (no button: a visit of the page stores the e-mail address of each own subscription, and of each subscription of an organization for its admin, sealed for the members who see a row of it, where it is missing, cleared by a login, sealed under an older epoch or no longer the record's; ADR-1892 §6c)
-  - Command: `subscriptions addresses --org` (without `--org` the own subscriptions)
+  - Command: `subscriptions addresses --org` (without the option the own subscriptions)
   - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
