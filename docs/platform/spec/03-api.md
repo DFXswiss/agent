@@ -1753,10 +1753,15 @@ The room is computed before
 the global audit lock; under it only the bookings are read again and the mark or booking is written, so two hub
 processes never count the same room twice.
 With these terms the hub moves a task off a short device
-(§4.6.3, §4.6.5), places a new subagent on a device with room when its parent's device has none (§8.3,
-`child_elsewhere`) and hands a `test.run` or a CI check to a device with room (`13-work-vm.md` §12.2a).
+(§4.6.3, §4.6.5), places a new subagent on another device with room (§8.3, `child_elsewhere`) and hands a `test.run`
+or a CI check to a device with room (`13-work-vm.md` §12.2a).
 While the hub switch `child_anywhere` is on, the hub places a new subagent on the first usable device with room in the one order of every candidate, its parent's device judged like any other, and with none lets it wait without a device or denies the request (rule E-92).
-That a subagent goes elsewhere only when its parent's device has no room, while the switch is off, is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
+While it is off (`agent_hub.operations.placement._beside_parent`, ADR-1284, ADR-1452), the request is denied when the parent's device does not run the task's chosen model or, for a subagent that takes the subagent setting, has not announced `model.access_order`.
+A task bound to its device, or a parent's device whose runner does not take a remote child (`capacity.move`), keeps the subagent on the parent's device, except in the two cases of denial named below.
+Otherwise the parent's device keeps it only while it has room and is not strained (`room_key`: a free VM slot or a ready pool VM, RAM that is not short and no VM waiting in its queue).
+Even then the subagent goes elsewhere when the first other device with room whose runner takes a remote child - the least strained first - is as little strained and less occupied once it takes the subagent, or, at equal occupancy, freer when every eligible device reports its free figure (ML-22).
+When the parent's device does not keep it, the subagent goes to that other device; without one it stays on its parent's device, and the request is denied when the parent's device runs below the minimum runner version (KONZEPT E-89) or the subagent runs another program than its task (ADR-1882).
+That the parent's device comes first at all while the switch is off is today's state, an open deviation of E-78 (sharpened 2026-12-22) that ML-17 of ADR-2020 ends, never a rule.
 All of it always: the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone (ADR-1284, the owner's rule of 2026-12-15 that a bug fix never sits behind a switch), and a hub whose environment still sets it ignores it and names it once as retired.
 The queue rule of ADR-953 (decision 4, `agent_hub.capacity.stuck`) runs first in every round: a work start in a device's
 fresh VM start queue that had waited longer than 600 s (before the runner's time-out of 900 s), or longer than 60 s on a full device when another device is clearly less strained (ADR-1284), moves its task - its newest main session on

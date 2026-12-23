@@ -40,6 +40,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -242,39 +243,58 @@ def need_mib(connection: Connection, task_id: UUID | str, now: datetime) -> int:
     return max(-(-int(cast(tuple[int], vms)[0]) // MIB) + queued, int(cast(tuple[int], booked)[0]))
 
 
+NEED_VMS = (
+    "SELECT w.task_id::text, COALESCE(sum(w.mem_limit_bytes), 0) FROM (SELECT DISTINCT ON (s.task_id, m.entity_id)"
+    " s.task_id, m.mem_limit_bytes, m.state FROM hub.metric_sample m JOIN hub.session s ON s.id = m.session_id"
+    " AND m.device_id = s.device_id WHERE s.task_id = ANY(%(tasks)s::uuid[])"
+    " AND s.state NOT IN ('stopped', 'failed') AND m.entity_kind = 'workvm' AND m.ts > %(now)s - %(fresh)s"
+    " ORDER BY s.task_id, m.entity_id, m.ts DESC) w WHERE w.state IS NULL OR w.state = ANY(%(live)s)"
+    " GROUP BY w.task_id"
+)
+"""The work VMs of the tasks (`need_many`): their sessions that have not ended through the partial index
+`session_task_live` (hub migration `20261224093000_session_task_live`, which holds no ended session, so a task's
+history adds no row to it), then `metric_sample_workvm` of each of them in `FRESH_SAMPLE`."""
+NEED_BOOKED = (
+    "SELECT b.task_id::text, COALESCE(max(b.need), 0) FROM ("
+    " SELECT s.task_id, s.release_need_mib AS need FROM hub.session s WHERE s.task_id = ANY(%(tasks)s::uuid[])"
+    " AND s.release_requested_at IS NOT NULL AND s.release_closed_at IS NULL"
+    " UNION ALL SELECT n.task_id, p.release_need_mib FROM hub.session n JOIN hub.session p ON p.id = n.moved_from"
+    " AND p.task_id = n.task_id WHERE n.task_id = ANY(%(tasks)s::uuid[]) AND n.moved_from IS NOT NULL"
+    " AND n.vm_id IS NULL AND n.state NOT IN ('stopped', 'failed')) b GROUP BY b.task_id"
+)
+"""The needs the moves of the tasks booked (`need_many`), the same as `need_mib` reads (a session of the task with an
+open mark, or the released session of a next session without a VM that has not ended), but read from the rows that
+book: the open marks through the partial index `session_release_open_task` (hub migration
+`20261224093001_session_release_open_task`, only open marks), the next sessions through `session_task_live` (above)
+and their released sessions by primary key - never every session a task ever had."""
+NEED_QUEUES = "SELECT DISTINCT q.device_id FROM hub.device_vm_queue q WHERE q.entries @> ANY(%s::jsonb[])"
+"""The devices whose VM start queue holds a start of one of the tasks (`need_many`, one array `[{"task_id": <task>}]`
+per task, `contained`): the same rows as `need_mib`'s read of `jsonb_array_elements` finds (an entry whose `task_id` is
+the task's text; the contract stores it as text), but through the GIN index `device_vm_queue_task` (hub migration
+`20261224093002_device_vm_queue_task`, `jsonb_path_ops`), so the queues of other devices are not expanded."""
+
+
+def contained(task_ids: list[str]) -> list[Jsonb]:
+    """The values `NEED_QUEUES` looks for in the entries of a queue: one array with one entry of each task."""
+    return [Jsonb([{"task_id": task}]) for task in task_ids]
+
+
 def need_many(connection: Connection, task_ids: Iterable[UUID | str], now: datetime) -> dict[str, int]:
     """`need_mib` of every task of `task_ids` at once, keyed by the task's text (0 for a task that needs nothing), in
     statements whose number does not depend on the number of tasks (ADR-1191; `booked_many` reads it for the tasks a
-    move books): the work VMs of all of them (`session_task`, then `metric_sample_workvm` of each of their sessions in
-    `FRESH_SAMPLE`), the needs their moves booked (`session_task`, `session_moved_from`), the devices whose VM start
-    queue holds a start of one of them (every row of `hub.device_vm_queue`, one per device, at most 100 entries each,
-    as in `need_mib`) and, only when one does, those queues (`monitoring.vm_queue.queues`, by primary key). No task: no
-    statement. Each task gets exactly what `need_mib` gives it, whose statements its own callers keep."""
+    move books) and whose rows read do not grow with a task's ended sessions or with the queues of other tasks: the
+    work VMs of all of them (`NEED_VMS`), the needs their moves booked (`NEED_BOOKED`), the devices whose VM start
+    queue holds a start of one of them (`NEED_QUEUES`) and, only when one does, those queues
+    (`monitoring.vm_queue.queues`, by primary key). No task: no statement. Each task gets exactly what `need_mib` gives
+    it, whose statements its own callers keep (those of `develop`)."""
     wanted = sorted({str(task) for task in task_ids})
     found = dict.fromkeys(wanted, 0)
     if not wanted:
         return found
-    vms = connection.execute(
-        "SELECT w.task_id::text, COALESCE(sum(w.mem_limit_bytes), 0) FROM (SELECT DISTINCT ON (s.task_id, m.entity_id)"
-        " s.task_id, m.mem_limit_bytes, m.state FROM hub.metric_sample m JOIN hub.session s ON s.id = m.session_id"
-        " AND m.device_id = s.device_id WHERE s.task_id = ANY(%(tasks)s::uuid[])"
-        " AND s.state NOT IN ('stopped', 'failed') AND m.entity_kind = 'workvm' AND m.ts > %(now)s - %(fresh)s"
-        " ORDER BY s.task_id, m.entity_id, m.ts DESC) w WHERE w.state IS NULL OR w.state = ANY(%(live)s)"
-        " GROUP BY w.task_id",
-        {"tasks": wanted, "now": now, "fresh": FRESH_SAMPLE, "live": list(LIVE_VM)},
-    ).fetchall()
-    booked = connection.execute(
-        "SELECT s.task_id::text, COALESCE(max(s.release_need_mib), 0) FROM hub.session s"
-        " WHERE s.task_id = ANY(%(tasks)s::uuid[]) AND ((s.release_requested_at IS NOT NULL"
-        " AND s.release_closed_at IS NULL) OR EXISTS (SELECT 1 FROM hub.session n WHERE n.moved_from = s.id"
-        " AND n.task_id = s.task_id AND n.vm_id IS NULL AND n.state NOT IN ('stopped', 'failed'))) GROUP BY s.task_id",
-        {"tasks": wanted},
-    ).fetchall()
-    holding = connection.execute(
-        "SELECT DISTINCT q.device_id FROM hub.device_vm_queue q, jsonb_array_elements(q.entries) e"
-        " WHERE e->>'task_id' = ANY(%s::text[])",
-        (wanted,),
-    ).fetchall()
+    params = {"tasks": wanted, "now": now, "fresh": FRESH_SAMPLE, "live": list(LIVE_VM)}
+    vms = connection.execute(NEED_VMS, params).fetchall()
+    booked = connection.execute(NEED_BOOKED, {"tasks": wanted}).fetchall()
+    holding = connection.execute(NEED_QUEUES, (contained(wanted),)).fetchall()
     # a start of a task stands only in the queues of the devices that hold it, so the sum over all of them is its own
     queued = dict.fromkeys(wanted, 0)
     for queue in queues(connection, (row[0] for row in holding), now).values():

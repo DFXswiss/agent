@@ -19,16 +19,23 @@ runtime); without one it waits on and its task is left as it is. So does a first
 registration (rule E-92, `agent_hub.operations.placement.Waits`, only while the switch `child_anywhere` is on; its
 device needs `capacity.move` instead of `subagent.retry`) - and once its `subagent.request` ended, no device will start
 it, so the hub ends it `stopped` (`child_retry.Waiting.orphaned`), which also releases its parent's task, whether the
-switch is on or off. Whether that request lives is read only after the global audit lock (`occupancy.lock`, held to the
-commit), which every writer of an operation's state takes before it changes one (`agent_hub.outbox.handlers_operation`,
-`agent_hub.operations.jobs`): no expiry or transition falls between the read and the placement or stop it decides. The
-lock order stays the tasks area's: task row, session row, then the audit lock. While the switch is off such a child is
-one left from a time it was on: the reads of the waiting sessions and of their workgroups leave every first child out
-in their SQL (`FIRSTS_OUT`), so it is never placed and no request reads it. Only the background job ends them
-(`end_leftovers`): at most `LEFTOVERS_PER_PASS` per pass, from where its last pass stopped (`child_retry.leftovers`, one
-statement on the partial index `session_waiting_first` that reads at most that many entries), each `stopped` - with
-the reason `child_retry.SWITCHED_OFF` while its request lives. A leftover whose transaction fails is logged and passed
-over, and the next pass goes on after it, so none holds up the others or the waiting sessions. A request's read of
+switch is on or off. Whether that request lives is read only after the global audit lock (held to the commit), which
+every writer of an operation's state takes before it changes one (`agent_hub.outbox.handlers_operation`,
+`agent_hub.operations.jobs`): no expiry or transition falls between the read and the placement or stop it decides.
+These paths hold the task and session rows when they need that lock, and a registration takes the lock before the
+task row (`agent_hub.operations.register.register`): waiting for it there could close a circle with a registration of
+the same task. So they only try it (`audit.chain.try_audit_lock`, ADR-1191: no wait for a lock another transaction
+holds): while another transaction holds it, the session's transaction is rolled back (`AuditHeld`), logged
+`reschedule.held` and left for a later pass. With the switch on that holds for every waiting child (`_waiting` reads
+each before its placement); a main session, and every session while the switch is off, is placed after the lock as
+`develop` takes it (`_one`: task row, session row, then a wait for the lock - the order `develop` has). While the
+switch is off such a child is one left from a time it was on: the reads of the waiting sessions and of their
+workgroups leave every first child out in their SQL (`FIRSTS_OUT`), so it is never placed and no request reads it.
+Only the background job ends them (`end_leftovers`): at most `LEFTOVERS_PER_PASS` per pass, from where its last pass
+stopped (`child_retry.leftovers`, one statement on the partial index `session_waiting_first` that reads at most that
+many entries), each `stopped` - with the reason `child_retry.SWITCHED_OFF` while its request lives. A leftover whose
+transaction fails is logged and passed over, and the next pass goes on after it, so none holds up the others or the
+waiting sessions; one left for the lock ends the pass, and the next pass begins with it again. A request's read of
 the waiting sessions of its workgroup reads a partial index that holds no first child that waits (`MAINS`:
 `session_waiting_main`, `FIRSTS_OUT`: `session_waiting_ordinary`), so a backlog of such children adds no row to the
 rows it examines (ADR-1191). Each session is handled in its own short transaction under the lock order of the tasks
@@ -46,6 +53,7 @@ from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import health, load, occupancy
 from agent_hub.scheduler.core import Candidate, Decision, NoPlacement, Placement
@@ -135,7 +143,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
     anywhere = load.child_anywhere()
     with transaction(context.pool) as connection:
         waiting = connection.execute(
-            "SELECT s.id, s.task_id, s.wg_id"
+            "SELECT s.id, s.task_id, s.wg_id, s.parent_session_id IS NOT NULL"
             + _WAITING_FROM
             + _restriction(children=children, anywhere=anywhere)
             + " AND s.wg_id = ANY(%s::uuid[]) ORDER BY s.created_at, s.id",
@@ -143,9 +151,12 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
         ).fetchall()
     online_seconds = context.config.device_online_seconds
     placed = 0
-    for session_id, task_id, wg in waiting:
-        act = partial(_waiting, wg=wg, anywhere=anywhere, online_seconds=online_seconds)
-        placed += _turn(context, task_id, session_id, act)
+    for session_id, task_id, wg, of_parent in waiting:
+        act = partial(_waiting, wg=wg, read=anywhere and bool(of_parent), online_seconds=online_seconds)
+        try:
+            placed += _turn(context, task_id, session_id, act)
+        except AuditHeld:
+            LOG.info("reschedule.held session=%s", session_id)  # rolled back, left for a later pass
     return placed
 
 
@@ -162,21 +173,26 @@ def end_leftovers(context: Any) -> int:
     docstring): the next `LEFTOVERS_PER_PASS` after where the last pass stopped (`child_retry.leftovers`), each in its
     own transaction (`_turn`, `_leftover`); the number handled. A leftover whose transaction fails is logged and passed
     over: the position moves past it, and once a pass reads fewer than the batch the next one begins with the oldest
-    again, so a leftover that fails every time holds up no later one. Nothing while the switch is on: a waiting first
-    child is then a waiting session that `reschedule` places."""
+    again, so a leftover that fails every time holds up no later one. A leftover whose transaction finds the audit lock
+    held (`AuditHeld`) is rolled back and ends the pass before the position moves past it, so the next pass begins with
+    it again. Nothing while the switch is on: a waiting first child is then a waiting session that `reschedule`
+    places."""
     if load.child_anywhere():
         return 0
     with transaction(context.pool) as connection:
         left = child_retry.leftovers(connection, _position(context), LEFTOVERS_PER_PASS)
     handled = 0
     for session_id, task_id, created_at in left:
-        _AFTER["last"] = (context.pool, created_at, session_id)
         try:
             _turn(context, task_id, session_id, _leftover)
+        except AuditHeld:
+            LOG.info("reschedule.held session=%s", session_id)  # rolled back; the next pass begins with it
+            return handled
         except Exception:
             LOG.error("reschedule.leftover_failed session=%s", session_id, exc_info=True)
-            continue
-        handled += 1
+        else:
+            handled += 1
+        _AFTER["last"] = (context.pool, created_at, session_id)
     if len(left) < LEFTOVERS_PER_PASS:
         _AFTER.pop("last", None)
     return handled
@@ -203,8 +219,9 @@ def _leftover(connection: Any, task: TaskRow, session: SessionRow, now: datetime
     without a reason once its `subagent.request` ended (`Waiting.orphaned`); while it lives with its reason
     (`child_retry.SWITCHED_OFF`), which fails the parent's request - its parent's runner follows it as a child elsewhere
     and starts no child it did not request itself, so it cannot start beside its parent either. Whether the request
-    lives is read after the global audit lock (module docstring). 0: nothing placed."""
-    occupancy.lock(connection)
+    lives is read after the global audit lock, only tried (`AuditHeld` while another transaction holds it, module
+    docstring). 0: nothing placed."""
+    try_audit_lock(connection)
     child = child_retry.waiting(connection, session.id)
     if child is None or child.orphaned:
         hub_transition(connection, task, session, STOPPED, now, actor=HUB, effects=effects)
@@ -231,18 +248,21 @@ def _waiting(
     effects: Effects,
     *,
     wg: UUID,
-    anywhere: bool,
+    read: bool,
     online_seconds: int,
 ) -> int:
-    """Place one waiting session (`_one`); 1 when it got a device. While the switch `child_anywhere` is on a waiting
-    child (an attempt, or a first child that waits since its registration) is read once (ML-17), and one whose
-    `subagent.request` ended meanwhile is ended instead: no device will ever start it, as a waiting child of an ended
-    parent (rule E-92, `Waiting.orphaned`). Off nothing is read here, and `_one` judges an attempt by the lookups of
-    before the switch (`child_retry.candidates`, whose `fitting` reads the bookings of all candidates at once). The
-    global audit lock comes first (`occupancy.lock`, which `_one` takes anyway): the child's request then keeps the
-    state read here until the commit (module docstring)."""
-    occupancy.lock(connection)
-    child = child_retry.waiting(connection, session.id) if anywhere else None
+    """Place one waiting session (`_one`); 1 when it got a device. `read`: a waiting child (an attempt, or a first child
+    that waits since its registration) while the switch `child_anywhere` is on, which is read once (ML-17), and one
+    whose `subagent.request` ended meanwhile is ended instead: no device will ever start it, as a waiting child of an
+    ended parent (rule E-92, `Waiting.orphaned`). The global audit lock comes first, only tried (`AuditHeld` while
+    another transaction holds it; `_one` takes it anyway): the child's request then keeps the state read here until the
+    commit (module docstring). A main session, and every session while the switch is off, is read nothing here: `_one`
+    places it after the lock of `develop`, an attempt by the lookups of before the switch (`child_retry.candidates`,
+    whose `fitting` reads the bookings of all candidates at once)."""
+    child: child_retry.Waiting | None = None
+    if read:
+        try_audit_lock(connection)
+        child = child_retry.waiting(connection, session.id)
     if child is not None and child.orphaned:
         hub_transition(connection, task, session, STOPPED, now, actor=HUB, effects=effects)
         return 0
@@ -263,8 +283,8 @@ def _one(
     1 when it got a device."""
     session_id, wg, waiting_child = waiting
     task_id = task.id
-    # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held; `_waiting` took it
-    # already, so this waits for nothing)
+    # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held; for a child with the
+    # switch on `_waiting` took it already, so this waits for nothing; else the wait of `develop`)
     occupancy.lock(connection)
     found = load.candidates(connection, wg, now, online_seconds)
     owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
@@ -282,7 +302,7 @@ def _one(
     if waiting_child is not None:
         child = child_retry.waiting_candidates(connection, waiting_child, running, now)
     elif load.child_anywhere():
-        child = None  # `child_retry.waiting` found no child: a main session
+        child = None  # a main session (`_waiting` reads only a child), or no child `child_retry.waiting` found
     else:
         child = child_retry.candidates(connection, session_id, running, now)  # an attempt, as before the switch
     decision: Decision
@@ -293,7 +313,9 @@ def _one(
             else load.without_device(connection, wg)
         )
         if isinstance(decision, Placement):
-            child_retry.place(connection, task, session_id, UUID(decision.device_id), now=now, effects=effects)
+            parent = None if waiting_child is None else waiting_child.parent_device  # read under the lock (`waiting`)
+            device = UUID(decision.device_id)
+            child_retry.place(connection, task, session_id, device, parent=parent, now=now, effects=effects)
             return 1
         return 0
     pick, preferred = load.pinned(running, load.task_pin(connection, task_id))

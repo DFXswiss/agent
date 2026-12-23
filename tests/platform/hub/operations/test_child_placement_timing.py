@@ -6,7 +6,9 @@ with a fresh load score and room for children, so the order of a child's candida
 one of them; `SESSIONS` ended main sessions spread over the devices, as the occupancy count reads them. A placement
 reads the bookings of all its candidates at once (`placement.with_room`: `room.booked_many`, with the needs of the
 tasks a move books there in one batched read, `room.need_many`); the estate books no move, so that batch sends no
-statement here, and at most four whatever the number of moving tasks (`test_moves.py`).
+statement here, and at most four whatever the number of moving tasks, whose rows examined grow neither with a moving
+task's ended sessions nor with the queues of other tasks (`tests/platform/hub/capacity/test_moves.py`,
+`test_the_batched_needs_read_no_ended_session_and_no_queue_of_another_task`); no time of them is measured here.
 
 Measured (each of `TRIES` calls on its own, the slowest held to the bound):
 

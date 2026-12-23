@@ -34,6 +34,7 @@ from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
 from agent_hub.sessions import child_retry
+from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
@@ -1770,16 +1771,24 @@ def test_with_the_switch_off_a_leftover_that_always_fails_holds_up_no_later_one(
 
 
 @pytest.mark.parametrize("anywhere", [True, False], ids=["on", "off"])
-def test_the_sweep_reads_whether_a_request_lives_under_the_lock_of_its_writers(
-    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, anywhere: bool
+def test_the_sweep_never_waits_for_the_audit_lock_of_a_registration_that_waits_for_its_task(
+    ops: Ops,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    anywhere: bool,
 ) -> None:
-    """Review 2 of #2046 at a81f3c97, defect 4: every writer of an operation's state takes the global audit lock first
-    (`agent_hub.outbox.handlers_operation.handle`, the expiry job `agent_hub.operations.jobs`). While a writer (here the
-    test) holds it, the sweep holds the first child's task and session rows and waits for that lock before it reads
-    whether the child's request lives; the writer ends the request and commits, and the sweep reads the ended request
-    and ends the child `stopped` without a reason - on (`reschedule.reschedule`), never placing it on a device with
-    room; off (`reschedule.end_leftovers`), never with the reason of a live request (`child_retry.SWITCHED_OFF`)."""
-    _task, operation, child = _first_child_waiting(ops)
+    """Review 2 of #2046 at 47a5b110, defect 1: a registration takes the global audit lock and then its task's row
+    (`agent_hub.operations.register.register`: `pg_advisory_xact_lock`, then `lock_task`), the sweep the child's task
+    and session rows and then that lock. Here a registration of the child's task (the test's `holder`, with the same
+    two calls) holds the audit lock and waits for the task row the sweep holds when the sweep comes to the lock: the
+    sweep only tries it (`audit.chain.try_audit_lock`), rolls the child's transaction back - which frees the task row
+    for the registration - logs `reschedule.held` and leaves the child as it was, on (`reschedule.reschedule`) and off
+    (`reschedule.end_leftovers`, whose position does not pass it). Every writer of an operation's state takes the lock
+    first (`agent_hub.outbox.handlers_operation.handle`, `agent_hub.operations.jobs`): the holder ends the request and
+    commits, and the next pass reads the ended request under the lock and ends the child `stopped` without a reason -
+    on never placed on a device with room, off never with the reason of a live request (`child_retry.SWITCHED_OFF`)."""
+    task, operation, child = _first_child_waiting(ops)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
     _capacity(ops, ops.device, children=5)
     _capacity(ops, ops.scene.other_device, children=3)
@@ -1788,29 +1797,38 @@ def test_the_sweep_reads_whether_a_request_lives_under_the_lock_of_its_writers(
     monkeypatch.setitem(load._bound, "child_anywhere", anywhere)
     monkeypatch.setattr(scheduler_reschedule, "_AFTER", {})
     hub = ops.hub.app.state.hub
-    errors: list[Exception] = []
 
-    def sweep() -> None:
-        try:
-            if anywhere:
-                scheduler_reschedule.reschedule(hub, [UUID(ops.desk.wg)])
-            else:
-                scheduler_reschedule.end_leftovers(hub)
-        except Exception as error:
-            errors.append(error)
+    def sweep() -> int:
+        if anywhere:
+            return scheduler_reschedule.reschedule(hub, [UUID(ops.desk.wg)])
+        return scheduler_reschedule.end_leftovers(hub)
 
-    worker = threading.Thread(target=sweep)
-    with psycopg.connect(migrated_db.writer_url) as holder, holder.transaction():
-        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        worker.start()
-        deadline = time.monotonic() + 30
-        while _lock_waits(holder) < 1:
-            assert time.monotonic() < deadline, "the sweep waits for the audit lock"
-            time.sleep(0.05)
-        holder.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", (operation,))
-    worker.join(timeout=60)
-    assert not worker.is_alive()
-    assert errors == []
+    with psycopg.connect(migrated_db.writer_url) as holder, psycopg.connect(migrated_db.writer_url) as watcher:
+        registering = threading.Thread(target=lambda: lock_task(holder, task))
+        real = scheduler_reschedule.try_audit_lock
+
+        def tried(connection: Any) -> None:
+            """The sweep holds the child's task row: the registration asks for it and waits, then the sweep tries."""
+            registering.start()
+            deadline = time.monotonic() + 30
+            while _lock_waits(watcher) < 1:
+                assert time.monotonic() < deadline, "the registration waits for the task row the sweep holds"
+                time.sleep(0.05)
+            real(connection)
+
+        with holder.transaction():
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            monkeypatch.setattr(scheduler_reschedule, "try_audit_lock", tried)
+            with caplog.at_level(logging.INFO, logger="agent_hub.scheduler"):
+                assert sweep() == 0
+            monkeypatch.setattr(scheduler_reschedule, "try_audit_lock", real)
+            registering.join(timeout=60)
+            assert not registering.is_alive()
+            assert _waiting(ops, child)[:3] == (None, "requested", "capacity_exhausted")
+            holder.execute("UPDATE hub.operation SET state = 'failed', finished_at = now() WHERE id = %s", (operation,))
+    held = [record.getMessage() for record in caplog.records if "reschedule.held" in record.getMessage()]
+    assert held == [f"reschedule.held session={child}"]
+    sweep()
     assert ops.desk.rows("SELECT state, state_reason, device_id FROM hub.session WHERE id = %s", child) == [
         ("stopped", None, None)
     ]

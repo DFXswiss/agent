@@ -66,7 +66,8 @@ batch of them per pass from where its last pass stopped, oldest first (`leftover
 off, `agent_hub.scheduler.reschedule.end_leftovers`), and ends each `stopped`, as `orphaned` once its request ended,
 else with the reason `SWITCHED_OFF`. Whether a request lives is read only after the global audit lock, which every
 writer of an operation's state takes first (`agent_hub.scheduler.reschedule`), so no state change falls between that
-read and the decision.
+read and the decision; the sweep only tries that lock and leaves a child for a later pass while another transaction
+holds it.
 """
 
 from __future__ import annotations
@@ -345,12 +346,9 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
 
 def parent_device(connection: Connection, session_id: UUID | str) -> str | None:
     """The device a waiting child attempt is never placed on (`agent_hub.scheduler.reschedule`): its parent's device
-    (the parent requested it, so it has one); None for a session that is no child attempt. While the hub switch
-    `child_anywhere` is on, the same of a first child that waits since its registration as well (`waiting`); off, the
-    statement is the one of before that switch."""
-    if load.child_anywhere():
-        found = waiting(connection, session_id)
-        return None if found is None else found.parent_device
+    (the parent requested it, so it has one); None for a session that is no child attempt. The statement of `develop`,
+    read only while the hub switch `child_anywhere` is off (`candidates`, `place`): on, the sweep reads the parent's
+    device of every waiting child with `waiting` and hands it to `place`."""
     row = connection.execute(
         "SELECT p.device_id FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
         " WHERE c.id = %s AND c.retry_of IS NOT NULL",
@@ -392,7 +390,8 @@ WAITING_SQL = (
 `subagent.request` still lives and its own program (a review child of ADR-1882) - one statement by primary keys
 (`waiting`), run for every waiting session while the hub switch `child_anywhere` is on, and while it is off only for
 a first child left from a time it was on (`LEFTOVER_SQL`), which the sweep ends. The sweep runs it after the global
-audit lock (`agent_hub.scheduler.reschedule`), which the writers of an operation's state take before they change it
+audit lock, taken without waiting (`agent_hub.scheduler.reschedule`), which the writers of an operation's state take
+before they change it
 (`agent_hub.outbox.handlers_operation.handle`, `agent_hub.operations.jobs`), so the liveness it reads holds until the
 sweep's commit."""
 
@@ -452,8 +451,9 @@ class Waiting:
 
 def waiting(connection: Connection, session_id: UUID | str) -> Waiting | None:
     """The waiting child `session_id` (`Waiting`, one statement, `WAITING_SQL`); None for a session that is no child.
-    Called while the hub switch `child_anywhere` is on (`agent_hub.scheduler.reschedule`, `parent_device`), and while
-    it is off only for a leftover (`leftovers`); the sweep calls it under the global audit lock (`WAITING_SQL`)."""
+    Called while the hub switch `child_anywhere` is on (`agent_hub.scheduler.reschedule`, which hands its
+    `parent_device` to `place`), and while it is off only for a leftover (`leftovers`); the sweep calls it under the
+    global audit lock (`WAITING_SQL`)."""
     row = connection.execute(WAITING_SQL, (session_id,)).fetchone()
     if row is None:
         return None
@@ -473,16 +473,25 @@ def waiting_candidates(
 
 
 def place(
-    connection: Connection, task: TaskRow, session_id: UUID, device: UUID, *, now: datetime, effects: Effects
+    connection: Connection,
+    task: TaskRow,
+    session_id: UUID,
+    device: UUID,
+    *,
+    parent: str | None,
+    now: datetime,
+    effects: Effects,
 ) -> None:
     """Place a waiting child - an attempt or a first child that waited since its registration - on `device`
     (`agent_hub.scheduler.reschedule`), as `start` places one: the hub decides its model access as for a child, the
-    device gets `session.start` and the parent's device `reconcile`. The caller holds the global audit lock since its
-    read of the child (`waiting`), so the parent's device read here again is the one of that read."""
+    device gets `session.start` and the parent's device `reconcile`. `parent`: the parent's device as `waiting` read it
+    under the global audit lock (the switch `child_anywhere` on); None while it is off, and the parent's device of the
+    attempt is read here as `develop` reads it (`parent_device`)."""
     connection.execute("UPDATE hub.session SET device_id = %s, placed_at = %s WHERE id = %s", (device, now, session_id))
     access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
     effects.hint(device, START_HINT, {"session_id": str(session_id)})
-    effects.hint(UUID(cast(str, parent_device(connection, session_id))), RECONCILE_HINT, {})  # a child: it has one
+    found = parent if parent is not None else cast(str, parent_device(connection, session_id))  # an attempt has one
+    effects.hint(UUID(found), RECONCILE_HINT, {})
     LOG.info("child_retry.placed session=%s device=%s", session_id, device)
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
     refresh_task(connection, task, now, HUB, effects)
