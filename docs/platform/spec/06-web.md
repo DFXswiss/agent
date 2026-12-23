@@ -4001,7 +4001,7 @@ all still shown, in these places:
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
   capacity-low badge, the load score beside it ("Load 63%", the hub's `load`, ADR-819 §10, through the component of
   the device card; the landing page and the full list do not show it), the age of its values, version, uptime, the last contact as a relative time with the exact
-  time on demand, CPU, memory, disk, network, the organizations) and its VMs in the six groups, each a disclosure
+  time on demand, CPU, memory, disk, network, the organizations) and its VMs in the seven groups, each a disclosure
   with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
   raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
   by state apply to all groups, and a group with a match opens.
