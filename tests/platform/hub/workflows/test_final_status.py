@@ -8,8 +8,8 @@ go had taken it, whatever changes of the configuration come before the job (`age
   changes of a topic's workflow with mappings, status changes of tasks and steps of the job, compared after every
   operation with a model that makes every move at once.
 - A request that takes back the archive of a status whose tasks still wait is refused (`409 conflict`, `moving`).
-- A step of the job waits for a change of the configuration that holds the organization's lock, and then moves by
-  the configuration that change left.
+- A step of the job never moves by a change of the configuration that runs: it gives the move back while the change
+  holds the topic's configuration rows, and the next step moves by the configuration that change left.
 - The guards of the review's mutation report: an archived transition between two live statuses allows no move; a
   request moves no task over all the statuses it archives or maps; a status change is timed with the hub's clock.
 """

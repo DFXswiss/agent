@@ -921,7 +921,7 @@ def test_a_change_that_waits_for_a_running_step_is_carried_out_by_the_next(desk:
     assert found is not None
     answers: list[int] = []
     with transaction(desk.hub.pool) as connection:
-        # a step that holds the organization's lock of the configuration and the task rows
+        # a step that holds its topic's configuration rows and the task rows
         assert moves.step(connection, found, desk.hub.clock(), []) == 2
         worker = threading.Thread(
             target=lambda: answers.append(assign(desk, subject, third.id, {own[0]: c1}).status_code)

@@ -456,7 +456,7 @@ def put_workflow(
     topic_moves.recorded_here(connection)
     _write_statuses(connection, (workflow, org), statuses, stored_statuses, now)
     _write_transitions(connection, (workflow, org), transitions, stored_transitions, archived, now=now)
-    # an archive taken back forgets who takes over; a status that goes stores it, and the request moves its share
+    # an archive taken back forgets who takes over; a status that goes stores it, and the job moves its tasks there
     connection.execute(
         "UPDATE hub.workflow_status SET move_to = NULL, archived_by = NULL WHERE workflow_id = %s"
         " AND archived_at IS NULL AND archived_by IS NOT NULL",

@@ -462,10 +462,11 @@ def _move(
 
 
 def announce(connection: Connection, moved_tasks: Moved, effects: Effects) -> None:
-    """The frames of the tasks a step moved, read after its commit - outside the organization's lock and the audit
-    lock the step held, so the read of the rows and of the tables beside them (`rows.tasks_json`) never lengthens the
-    time a request waits for the step - and recorded in `effects` in the order of the moves. A frame shows the task as
-    it is when it is read; a task changed meanwhile sends its newer row, as its own change does too."""
+    """The frames of the tasks a step moved, read after its commit - outside the configuration rows, the task rows and
+    the audit lock the step held, so the read of the rows and of the tables beside them (`rows.tasks_json`) never
+    lengthens the time a request waits for the step - and recorded in `effects` in the order of the moves. A frame
+    shows the task as it is when it is read; a task changed meanwhile sends its newer row, as its own change does
+    too."""
     if not moved_tasks:
         return
     framed = rows.tasks_json(connection, [task for task, _org in moved_tasks])
