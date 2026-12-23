@@ -362,6 +362,10 @@
         "github_hook_kinds": {
           "type": "boolean",
           "description": "ADR-1937 W2, ADR-2032 S2: the hub's webhook route accepts a delivery of an app hook for an installation of its App that a public organization of the platform has bound (an unverified choice until ADR-2032 S5; until then such deliveries are stored and fed, never handed to the pull reader), and an operator may create an app hook (POST /v1/platform/github-hooks kind app); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "github_write_echo": {
+          "type": "boolean",
+          "description": "ADR-2032 S1b: the hub matches each of its own writes at GitHub to the webhook delivery that echoes it and measures in its monitoring how long the echo takes and how often it is late or missing, in comparison only; no read is switched off and no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

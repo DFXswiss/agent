@@ -801,6 +801,12 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/topics',
     module: 'src/ui/screens/topics/TopicsScreen.tsx',
   },
+  // every epic of a topic on the timeline, or every child of one epic (WM-22): the timeline - the view `timeline` of the
+  // topic's shell (`screens/timeline/topic-views.ts`), a child of this route - shows the first ten
+  '/o/:org/topics/:topic/timeline/all': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/timeline/TimelineAllScreen.tsx',
+  },
   // every own issue type and every resolution of the organization, the archived ones too (WM-19a): the landing pages
   // show the first ten live ones
   '/o/:org/settings/issue-types/all': {

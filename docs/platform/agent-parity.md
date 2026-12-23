@@ -1368,11 +1368,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
 - Action: task-dates
-  - Screen: – (agent only until the web package WM-22 builds the dates on the task page: set or clear the start and the due date of a task and read whether it is overdue on the reader's day, for the time zone the command names - `--tz`, else the machine's; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/task, screens/tasks, screens/timeline (the section "Dates" of the task page's detail column and the dates of "Create", WM-22: the start and the due date in words and the hub's overdue state for the reader's day (`GET /v1/tasks/{task}` with `tz`),
+    set or cleared with `PUT /v1/tasks/{task}/fields`, also by moving a bar of the timeline; the web takes the browser's zone, the command `--tz` or the machine's; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `task dates --task --start --due --tz`
   - State: done
 - Action: topic-timeline
-  - Screen: – (agent only until the web package WM-22 builds the timeline page: the epics of a topic by rank or the children of one epic, each with its span, the progress of its children and whether it is overdue, the late `blocks` links between them and the three figures of the summary, page by page; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Screen: screens/timeline (the timeline of a topic, WM-22: `/o/:org/topics/:topic/timeline` with its full list `/o/:org/topics/:topic/timeline/all` and `?parent=`, `GET /v1/orgs/{org}/topics/{topic}/timeline` -
+    the epics by rank or the children of one epic, each with its span as a bar, the progress of its children and whether it is overdue, the `blocks` links as arrows and in words, a late one marked, and the three figures of the summary, by week, month or quarter and page by page; behind the feature `work_management`; ADR-906 §5, 06-web.md §12.1b)
   - Command: `timeline show --org --topic --epic --from --to --tz --cursor --limit --all`
   - State: done
 - Action: task-import
@@ -1881,7 +1883,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/tasks`
   - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling, work-navigation
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation
+  - Actions: task-fields, tasks-table, work-parts, task-status, task-hierarchy, work-navigation, task-dates
 - Route: `GET /v1/orgs/{org}/issue-types`
   - Actions: issue-types, work-parts, work-navigation
 - Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`

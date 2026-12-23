@@ -14,6 +14,7 @@ Three findings shape the plan:
   Amended on 2026-12-22: package S0 (#2065) counts every request of the clients of E1 to E5 on each client's own `send` (`agent_hub.github_calls`, `agent_hub_github_requests_total{exit,identity,caller,resource,endpoint,outcome,status}`).
   E6 counts under the client its call is built on, E7 to E9 stay uncounted outside the hub.
   The label `identity`, the credential a request spends, came with ADR-1914, whose capacity view takes its counted requests from this one counter.
+  Amended on 2026-12-23: package S1b (#2177) takes the writes among those requests at the same `send` and matches each to its webhook delivery in memory (`agent_hub.github_echo`), sending nothing and counting no request a second time.
 - **The live-write job is not wired.**
   Nothing in `src/` constructs `prflow.live.GitHubWriter` or registers it on `live.WRITER`, so no code binds the path.
   H-71 to H-82 send nothing at this commit, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.

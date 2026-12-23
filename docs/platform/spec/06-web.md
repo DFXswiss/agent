@@ -5402,6 +5402,55 @@ there.
   The capture form of the task overview and of a workgroup's task list gains the same two fields while the switch is
   on.
 
+### 12.1b The timeline and the dates of a task (WM-22; [ADR-906](../adr/906-work-management.md) §§5, 10)
+
+Everything of this section exists only while the hub has the feature `work_management` on; off, and on a hub from
+before it, its routes are the not-found page, the view is not in the topic's navigation, the task page has no section
+of the dates, the capture form has no date fields, and nothing of it is read.
+
+- **The timeline.**
+  `/o/:org/topics/:topic/timeline` is the view `timeline` of a topic's shell (§12.1a, after its summary).
+  It reads `GET /v1/orgs/{org}/topics/{topic}/timeline` at every visit with the reader's zone in `tz` (read again for
+  the UTC day once the hub refused the zone): the hub's three figures of the topic (the open epics, the tasks due in the
+  period, the late dependencies), the zoom - "Weeks" (28 days), "Months" (91 days, the default) or "Quarters" (364
+  days), `?zoom=` - and the period (`?from=`), paged by whole periods with "Earlier", "Today" and "Later"; nothing
+  scrolls sideways.
+  "Today" is the hub's: a read without a period gets the 91 days from the reader's day, and the page takes the start of
+  that window as today (the mark on the axis); the client computes no day of its own.
+  The rows are the hub's first ten epics by rank, each with its key and title as the link to the task, its dates in
+  words ("No dates yet", or "…, from its children" for a span the hub derives) and its bar; a bar outside the period says
+  on which side it lies; the hub's overdue state marks the bar and is said in words.
+  An epic with children offers "Show the children ({n})" (closed by default, C6): the first ten of the period with "Show
+  all {n} children".
+  With more than ten epics "Show all {n}" leads to `/o/:org/topics/:topic/timeline/all`.
+  Each `blocks` link between two bars shown is an arrow from the end of the blocking bar to the start of the blocked
+  one, a late one in the colour of a danger, and each row names its dependencies in words as its link's description;
+  on a phone, where the bars stand below the names, the words are shown instead of the arrows.
+  A failed read is said by the shared read state (§9.3), a failed read again above the rows that stay.
+- **Editing on the timeline** (a writer of the task's workgroup, a bar of the task's own dates).
+  The handle at the start of a bar moves the bar (both dates by the same days, in one `PUT /v1/tasks/{task}/fields`),
+  the handle at its end moves the due date: the shared drag and drop of §12.3a with the days of the period as its places,
+  by pointer, touch and keyboard (Space lifts, the arrows go day by day, Space or Enter drops, Escape puts it back).
+  The bar shows its drop place with the pending mark until the hub answered; then every page shown is read again, or
+  the bar stands at its old place with the refusal in words - a start after the due date in its own sentence.
+  The focus stays on the handle.
+  A span from the children is drawn dashed and has no handle.
+- **The full list** `/o/:org/topics/:topic/timeline/all` (list id `topic.timeline`, the sub-page shell): every epic in
+  the hub's order, or with `?parent=<epic>` every child of that epic, read in pages of 100 ("Load more"), each with its
+  dates in words and the overdue state; a search over key and title and an order by rank or, once every page is read,
+  by start (a row without dates last).
+- **The dates on the task page.**
+  The section "Dates" of the detail column (§5.2e): the start and the due date in words, or "none", and the hub's
+  overdue state; for a writer "Change dates" opens two date fields (1900 to 2999) with "Save" and "Cancel" (Escape as
+  well).
+  The form says a field that holds no day and a start after the due date before it sends; "Save" sends only what
+  changed, an emptied field clears its date; the write waits with the pending mark, a refusal is said in words with
+  "Dismiss", and the focus is on "Change dates" after every outcome.
+- **The dates in "Create".**
+  The capture form (§12.1a) takes the start and the due date; they follow the capture in the same write as type and
+  parent, the form sends nothing while the start is after the due date, a change of the type keeps them, and a failed
+  write after the capture names them with type and parent.
+
 ### 12.1c The issue types and the resolutions of an organization (WM-19a; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
 
 Two pages of the category "Organization", after "Task handling", routes of the feature `work_management`: the issue
