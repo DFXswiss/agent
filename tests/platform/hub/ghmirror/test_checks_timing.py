@@ -30,7 +30,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.ghmirror import checkstore, ci, projector, rebuild
+from agent_hub.ghmirror import checkstore, ci, projector, rebuild, store
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.ghmirror.support import retotal
 from tests.platform.hub.ghmirror.test_timing import RAW, REPOS, SEEDED, SLOWEST, _each_call, _name, _seed, _uses
@@ -226,7 +226,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
             HEADS * 10 + 9, MIDDLE_REPO, MIDDLE_SHA, "context-1", "success", "hub[bot]", OWNER, 2, later, later,
         ),
         # a replay's close of an object's reasons up to its delivery, by the partial index of the open reasons
-        checkstore.REPLAY_CLOSE: (later, 2, "check_run", 70, OWNER, 2),
+        store.REPLAY_CLOSE: (later, 2, "check_run", 70, OWNER, 2),
     }  # fmt: skip
     for statement, params in writes.items():
         _uses(writer, statement, params)

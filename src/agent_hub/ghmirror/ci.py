@@ -276,5 +276,22 @@ def head_checks(
         (),
         tuple(Run(*row[:7]) for row in runs),
         tuple(Status(*row[:4]) for row in statuses),
-        tuple(WorkflowRun(*row[:6], tuple(row[6]), row[7]) for row in flows),
+        tuple(_workflow_run(row) for row in flows),
+    )
+
+
+def _workflow_run(row: Sequence[Any]) -> WorkflowRun:
+    """A row of `WORKFLOW_RUNS` as a `WorkflowRun`, each field named. The row is still read by position: a row of
+    another number of columns fails here, and `test_a_consumer_reads_the_checks_of_a_head` holds the order of the
+    statement's columns against the fields."""
+    run_id, attempt, workflow_file, check_suite_id, status, conclusion, linked_numbers, created_at = row
+    return WorkflowRun(
+        id=run_id,
+        attempt=attempt,
+        workflow_file=workflow_file,
+        check_suite_id=check_suite_id,
+        status=status,
+        conclusion=conclusion,
+        linked_numbers=tuple(linked_numbers),
+        created_at=created_at,
     )

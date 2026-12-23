@@ -448,7 +448,8 @@ def test_with_the_switch_off_the_events_are_skipped_as_before(
     with writer.transaction(force_rollback=True):
         stored(writer, Sent("check_run", run(1, "completed", 3, conclusion="failure")), NOW)
         taken = projector.project_one(writer, NOW)  # the switch off
-        assert taken is not None and (taken.outcome, taken.name) == ("failed", "check_run")
+        assert taken is not None
+        assert (taken.outcome, taken.name) == ("failed", "check_run")
         reasons = "SELECT kind, object_id, repository_id, closed_at IS NOT NULL, head_sha FROM hub.gh_sync_reason"
         assert one(writer, reasons) == ("delivery", None, REPO_ID, True, None)
 
@@ -488,6 +489,17 @@ def test_a_consumer_reads_the_checks_of_a_head(writer: Connection) -> None:
         assert [(item.workflow_file, item.conclusion) for item in found.workflow_runs] == [
             (".github/workflows/ci.yml", "success")
         ]
+        # every field of the workflow run holds its own column's value (`ci._workflow_run`)
+        assert found.workflow_runs[0] == ci.WorkflowRun(
+            id=900,
+            attempt=1,
+            workflow_file=".github/workflows/ci.yml",
+            check_suite_id=501,
+            status="completed",
+            conclusion="success",
+            linked_numbers=(12,),
+            created_at=when(0),
+        )
         assert head(writer, HEAD.upper()).state == "success"
 
 
