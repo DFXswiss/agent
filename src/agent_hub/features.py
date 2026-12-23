@@ -158,6 +158,13 @@ OPEN_PULL_GUARD = "open_pull_guard"
 the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull
 request waits for a named person (its label `waits-for:<login>`), and the device hands the hub's notice of the kind
 `pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
+PULL_PAGE_LINK = "pull_page_link"
+"""The address of a pull request's page as the first line of its text (PR-2279, `docs/platform/pull-request-records.md`
+"The link at the top of the pull request text"): on, the registration of a `github.create_pull_request` or of a
+`github.update_pull_request` that changes the text answers the address without its number for a coordinated repository
+(`agent_hub.operations.pullpage`), which the device puts first in the text it writes; a job of the hub for a text
+opened or edited on GitHub itself follows as its own pull request. Off, the registration answers nothing of it. No route
+is behind it."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
@@ -452,6 +459,7 @@ FEATURES = (
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
     OPEN_PULL_GUARD,
+    PULL_PAGE_LINK,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
     WORK_VM_ONE_CORE,

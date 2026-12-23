@@ -59,6 +59,7 @@ ALL = frozenset(
         "coordinator_check_triage",
         "coordinator_light_on_push",
         "open_pull_guard",
+        "pull_page_link",
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
@@ -175,6 +176,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "coordinator_check_triage",
         "coordinator_light_on_push",
         "open_pull_guard",
+        "pull_page_link",
         "pull_supervision",
         "tests_in_run_vm",
         "work_vm_one_core",
@@ -253,6 +255,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.OPEN_PULL_GUARD not in features.KIND_FEATURES.values()
     assert features.PULL_SUPERVISION == "pull_supervision"
     assert features.PULL_SUPERVISION not in features.KIND_FEATURES.values()
+    assert features.PULL_PAGE_LINK == "pull_page_link"
+    assert features.PULL_PAGE_LINK not in features.KIND_FEATURES.values()
     assert features.TESTS_IN_RUN_VM == "tests_in_run_vm"
     assert features.TESTS_IN_RUN_VM not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ONE_CORE == "work_vm_one_core"
@@ -429,7 +433,7 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
-            " pull_decision_read, pull_records,"
+            " pull_decision_read, pull_page_link, pull_records,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
@@ -595,6 +599,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "coordinator_check_triage",
                 "coordinator_light_on_push",
                 "open_pull_guard",
+                "pull_page_link",
                 "pull_supervision",
                 "tests_in_run_vm",
                 "work_vm_one_core",

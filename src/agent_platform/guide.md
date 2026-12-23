@@ -1429,6 +1429,10 @@ of a new conflict by itself - `checked_at` is the time of the last read, `confli
 in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it; a
 pull request with an outcome (merged or closed) shows that outcome; `current` is the platform's own decision whether
 the state may be shown as it is (a settled state read at most 15 minutes ago, `merged` always, `checking` never).
+For a link of a closed task whose pull request the hub's own reader keeps, the platform writes `watch` itself from
+that reader (merged, closed, or `checking` once reopened); `checked_at` is then the time of that write, and `current`
+counts its 15 minutes from it: a `closed` such a link shows stays current for 15 minutes after the write, `merged`
+always.
 `untold` of a link (`pr list` and `pr show`, on each link) says since when and why no session of the task was told of
 the link's current conflict, or nobody read the link, for longer than 15 minutes - for example `device_away` (the
 session's device is not online), `session_ended` (the session ended and the notice waits for the next one), `identity`
