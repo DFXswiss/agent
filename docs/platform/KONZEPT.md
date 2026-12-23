@@ -545,7 +545,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   außen dicht und enthält keine Zugangsdaten der Plattform (GitHub bleibt bei den kontrollierten
   Plattform-Operationen), und eine Session sagt nie, sie könne etwas nicht ausführen.
   Geändert durch [E-90](#e-90) (2026-12-18): die Tests eines Agenten für ein privates Repository laufen nicht in der Arbeits-VM, sondern in den kurzlebigen Testläufen von `test.run`; alles andere bleibt erlaubt.
-  Since 2026-12-23 this also holds for public repositories and for lint and formatting checks (addendum of [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)).
+  This also holds for public repositories and for lint and formatting checks (addendum of [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)).
 - **Wortlaut:** „ich will dass meine ki sessions alles tun können, die sollen vollständig produktiv sein! zwingend!
   die Session selbst ist nur eine session, aber wenn ein ki agent sowas wie eine software ausführen will oder so muss
   der ki agent eine ubuntu vm anfordern können, dann bekommt er zugriff auf eine separate isolierte ubuntu vm in einem
@@ -4139,7 +4139,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (Auftrag vom 2026-12-18, über den Agenten erteilt.)
 - **Bezug:** Ändert [E-08](#e-08) für Tests: die Arbeits-VM erlaubt weiter alles ausser Tests, die die Plattform als solche erkennt; ändert die Auslegung [A6](#a-6) entsprechend.
   Ergänzt [E-84](#e-84) Punkt 2.
-  Since 2026-12-23 point 3 also holds for public repositories and for lint and formatting checks; the required checks of a public repository still run on GitHub Actions ([E-54](#e-54), [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)).
+  Point 3 also holds for public repositories and for lint and formatting checks; the required checks of a public repository still run on GitHub Actions ([E-54](#e-54), [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md)).
 - **Umsetzung:** gebaut – [ADR-1594](adr/1594-agent-tests-run-in-test-vms.md), hinter dem Schalter `tests_in_run_vm` (`src/agent_hub/features.json`).
 
 <a id="e-91"></a>

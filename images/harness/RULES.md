@@ -85,7 +85,8 @@ content.
 
 - You must not run programs, scripts, shell commands, git commands, tests or builds yourself in your own sandbox, in
   any way.
-  Run them in your work VM instead, and every test, lint and formatting check in a test VM of `test.run`.
+  Run them in your work VM instead.
+  Run every test, lint and formatting check in a test VM of `test.run`.
 - You must not start subagents yourself.
 - You must not modify, disable or bypass hooks, settings, this harness or the sandbox, and you must not try to.
 - You must not read or write files outside your task workspace.
