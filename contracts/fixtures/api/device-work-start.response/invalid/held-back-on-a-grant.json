@@ -1,0 +1,20 @@
+{
+  "state": "grant",
+  "held_back": {
+    "reason": "disk",
+    "short": [],
+    "disk": {
+      "need_mib": 15360,
+      "free_mib": null
+    },
+    "memory": {
+      "need_mib": 4096,
+      "free_mib": null
+    },
+    "cores": {
+      "need": 1,
+      "device": null
+    },
+    "message": "A grant is held back by nothing."
+  }
+}

@@ -81,8 +81,8 @@ def test_polls_that_judge_nothing_answer_within_the_bound_under_a_held_audit_loc
     moves.desk.offline(moves.room)
     client = moves.fleet.client(moves.short)
     assert client.post(PATH, json=request(granted)).json() == {"state": "grant"}
-    assert client.post(PATH, json=request(waiting, 2)).json() == {"state": "waiting"}
-    assert client.post(PATH, json=request(held, 3)).json() == {"state": "waiting"}
+    assert client.post(PATH, json=request(waiting, 2)).json()["state"] == "waiting"
+    assert client.post(PATH, json=request(held, 3)).json()["state"] == "waiting"
     _held(moves, held)
     figures: dict[str, list[float]] = {}
 

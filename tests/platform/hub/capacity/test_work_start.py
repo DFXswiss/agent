@@ -43,7 +43,7 @@ def test_grant_is_scoped_idempotent_and_released(scene: Moves) -> None:
     assert scene.fleet.client(scene.room).post(PATH, json=request(session)).status_code == 403
     for _ in range(2):
         assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
-    assert client.post(PATH, json=request(session, 2)).json() == {"state": "waiting"}
+    assert client.post(PATH, json=request(session, 2)).json()["state"] == "waiting"
     assert client.post(PATH, json=request(session, action="close")).json() == {"state": "closed"}
     assert client.post(PATH, json=request(session)).json() == {"state": "closed"}
     scene.desk.hub.clock.advance(4)
@@ -58,7 +58,7 @@ def test_a_refused_start_waits_unassigned_until_a_device_reports_room(scene: Mov
     scene.desk.online(scene.short, {**ROOM, "memory_free_mib": 1})
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
-    assert client.post(PATH, json=request(session, action="refuse")).json() == {"state": "waiting"}
+    assert client.post(PATH, json=request(session, action="refuse")).json()["state"] == "waiting"
     assert scene.desk.rows("SELECT target FROM hub.work_start WHERE session_id=%s", session) == [(None,)]
     scene.desk.hub.clock.advance(4)
     scene.desk.online(scene.room, ROOM)
@@ -131,10 +131,10 @@ def test_an_older_due_ticket_takes_the_local_grant_first(scene: Moves) -> None:
     scene.desk.offline(scene.room)
     short = scene.fleet.client(scene.short)
     assert short.post(PATH, json=request(first)).json() == {"state": "grant"}
-    assert short.post(PATH, json=request(older, 2)).json() == {"state": "waiting"}
+    assert short.post(PATH, json=request(older, 2)).json()["state"] == "waiting"
     assert short.post(PATH, json=request(first, action="close")).json() == {"state": "closed"}
     scene.desk.hub.clock.advance(3)  # the older ticket is due and has not polled since
-    assert short.post(PATH, json=request(younger, 3)).json() == {"state": "waiting"}
+    assert short.post(PATH, json=request(younger, 3)).json()["state"] == "waiting"
     assert short.post(PATH, json=request(older, 2)).json() == {"state": "grant"}
 
 
@@ -162,7 +162,7 @@ def test_a_lease_renews_while_its_grant_is_polled(scene: Moves) -> None:
     for _ in range(3):
         scene.desk.hub.clock.advance(20)
         assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
-    assert client.post(PATH, json=request(session, 2)).json() == {"state": "waiting"}
+    assert client.post(PATH, json=request(session, 2)).json()["state"] == "waiting"
 
 
 def test_lowest_load_moves_even_when_local_has_capacity(scene: Moves) -> None:
@@ -211,13 +211,13 @@ def test_refusal_unassigns_and_a_lapsed_grant_is_never_replayed(scene: Moves) ->
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
     assert client.post(PATH, json={**request(session), "cpus": 4}).is_error
-    assert client.post(PATH, json=request(session, action="refuse")).json() == {"state": "waiting"}
+    assert client.post(PATH, json=request(session, action="refuse")).json()["state"] == "waiting"
     assert scene.desk.rows("SELECT target FROM hub.work_start WHERE session_id=%s", session) == [(None,)]
     assert client.post(PATH, json=request(session, 2)).json() == {"state": "grant"}
     scene.desk.hub.clock.advance(31)
     scene.desk.online(scene.short, ROOM)
     assert client.post(PATH, json=request(session, 3)).json() == {"state": "grant"}
-    assert client.post(PATH, json=request(session, 2)).json() == {"state": "waiting"}
+    assert client.post(PATH, json=request(session, 2)).json()["state"] == "waiting"
     assert client.post(PATH, json=request(session, 3, action="close")).json() == {"state": "closed"}
     scene.desk.hub.clock.advance(4)
     assert client.post(PATH, json=request(session, 2)).json() == {"state": "grant"}
@@ -294,4 +294,4 @@ def test_a_ci_check_is_judged_on_its_controller_alone(scene: Moves) -> None:
     controller = scene.fleet.client(scene.room)
     check = {**request(session), "kind": "ci"}
     assert controller.post(PATH, json=check).json() == {"state": "grant"}
-    assert controller.post(PATH, json={**check, "ticket": f"{2:016x}"}).json() == {"state": "waiting"}
+    assert controller.post(PATH, json={**check, "ticket": f"{2:016x}"}).json()["state"] == "waiting"
