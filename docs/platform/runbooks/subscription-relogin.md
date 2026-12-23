@@ -28,8 +28,8 @@ that answers them moves.
 
 ## 0. In the web: an organization's subscription, by an admin (the way for everyone)
 
-An active admin of the organization does this on "My subscriptions", in the box "Subscriptions of <organization> waiting
-for an admin", one row at a time.
+An active admin of the organization does this on "My subscriptions", in the box "Waiting for your login or check as an admin
+of the organization – <organization>", one row at a time.
 While the device's browser gets through, it needs no mailbox access and no password of the person.
 
 1. **Own mailbox first.**
