@@ -4442,7 +4442,8 @@ The card's explanation is a closed disclosure (ADR-796 C6), "What is the KAS log
   - `credentials.orgkas.conflict` for a version or epoch written meanwhile (`version_conflict`, and `epoch_stale` when a newer epoch reached the admin meanwhile): "another admin changed the KAS login meanwhile.";
   - `credentials.orgkas.key-missing` for a key that exists but that this admin does not hold, also when it still holds an older epoch: no epoch at all, a record under an epoch above every held one (load, show), or the hub's `epoch_stale` for a store or move while a fresh read of the wraps holds no newer epoch (`orgkas.ts`).
     Either it has not reached the admin yet (a device or another admin's browser passes it on), or the admin who made the current epoch was removed or demoted, so every admin's key of that epoch is refused and nothing passes it on (ADR-1892, open questions).
-    The text names both and the safe order: an admin who stays runs `agent-platform subscriptions org-rotate` before another admin is removed or demoted;
+    The text names both and the safe order in words (calm rule C11): "an admin who stays rotates the organization's key with the agent tool before another admin is removed or loses the admin role; the command is behind "Copy the rotation command"."
+    Beside the failure (load, show, store and the move of an own record), the card offers the command `agent-platform subscriptions org-rotate --org <org>` only behind the shared copy control `CopyButton` ("Copy the rotation command", `subscription-login.org.rotation-copy`), as "My subscriptions" offers it for a rotation that is due (`RotateCommand` in `OrgKas.tsx`);
   - `credentials.orgkas.readers-unknown` when the members cannot be verified in this browser, so the first epoch was not made;
   - every other code the text of the error catalog.
 - The password lives only in the card's state (never a store, the address, a log or an error).

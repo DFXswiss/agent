@@ -200,7 +200,19 @@ describe('an organization without a credential key yet', () => {
     expect(failed).toHaveTextContent(
       'If the admin who made it was removed or lost the admin role, it never reaches you',
     );
-    expect(failed).toHaveTextContent('an admin who stays runs "agent-platform subscriptions org-rotate"');
+    // the safe order in words, the command only behind its copy control (calm rules C9 and C11)
+    expect(failed).toHaveTextContent("an admin who stays rotates the organization's key with the agent tool");
+    expect(failed.textContent).not.toContain('agent-platform');
+    const copy = screen.getByTestId('orgkas.rotation.copy');
+    expect(copy).toHaveTextContent('Copy the rotation command');
+    expect(copy.textContent).not.toContain('agent-platform');
+    const copied: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: (text: string) => Promise.resolve(void copied.push(text)) },
+      configurable: true,
+    });
+    fireEvent.click(copy);
+    await waitFor(() => expect(copied).toEqual([`agent-platform subscriptions org-rotate --org ${w.t.org}`]));
     expect(failed.textContent).not.toContain(KAS.password);
     // the form stays open with what the admin typed, the password masked
     expect(screen.getByTestId('orgkas.form.password')).toHaveAttribute('type', 'password');
@@ -514,6 +526,8 @@ describe('every state of the card and the move', () => {
       'If the admin who made it was removed or lost the admin role, it never reaches you',
     );
     expect(missing).not.toHaveTextContent('Replace or delete it');
+    expect(missing.textContent).not.toContain('agent-platform');
+    expect(screen.getByTestId('orgkas.rotation.copy')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('orgkas.edit'));
     fireEvent.change(screen.getByTestId('orgkas.form.login'), { target: { value: OTHER_KAS.login } });
     fireEvent.change(screen.getByTestId('orgkas.form.password'), { target: { value: OTHER_KAS.password } });

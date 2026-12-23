@@ -2,7 +2,9 @@
 // 2026-12-23, behind the hub's switch `org_kas`; `core/credentials/orgkas.ts`). For every organization the user is an
 // active admin of (`kasAdminOrgs`) one card: whether a login is stored (its login name and the time of its last change,
 // never the password), "Store" or "Replace" (a form of login and password), "Reveal password" and "Delete" with a
-// confirmation. Nobody but an active admin sees anything of it, and with the switch off nothing is shown.
+// confirmation. Nobody but an active admin sees anything of it, and with the switch off nothing is shown. A key this
+// admin does not hold (`ORG_KEY_MISSING`) is said in words; the command that rotates the key is offered only behind its
+// copy control (`RotateCommand`, calm rules C9 and C11), as "My subscriptions" offers it.
 //
 // The password is shown only after the hub recorded its reveal (`revealOrgKas`), only on this page: it lives in this
 // component's state alone (never a store, the URL, a log or an error), is hidden again after `REVEAL_MS`, when the page
@@ -45,6 +47,7 @@ import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { BUTTON, PRIMARY } from './DevicePicker';
 import '../../../../core/i18n/lazy/credentials';
+import '../../../../core/i18n/lazy/subscription-login';
 
 /** How long a revealed password stays on the page (ms). */
 export const REVEAL_MS = 30_000;
@@ -67,6 +70,23 @@ function useFailure(): (code: string) => string {
     if (code === ORG_READERS_UNKNOWN) return t('credentials.orgkas.readers-unknown');
     return reason(code);
   };
+}
+
+/** The command that rotates the organization's key, offered after the words of a missing key (`ORG_KEY_MISSING`): only
+ *  behind its copy control, as "My subscriptions" offers it (`OrgSubscriptions`; calm rules C9 and C11). Nothing for any
+ *  other code. */
+function RotateCommand({ org, code }: { readonly org: string; readonly code: string | null }) {
+  const { t } = useI18n();
+  if (code !== ORG_KEY_MISSING) return null;
+  return (
+    <CopyButton
+      text={`agent-platform subscriptions org-rotate --org ${org}`}
+      label={t('subscription-login.org.rotation-copy')}
+      status={{ copied: t('calm.copy-id.copied'), failed: t('calm.copy-id.failed') }}
+      resetMs={COPIED_MS}
+      testId="orgkas.rotation.copy"
+    />
+  );
 }
 
 type Load =
@@ -150,6 +170,7 @@ function KasForm({
           {t('credentials.orgkas.save-failed', { reason: failure(status.code) })}
         </p>
       )}
+      {typeof status === 'object' && <RotateCommand org={org} code={status.code} />}
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={PRIMARY} disabled={busy} data-testid="orgkas.form.save">
           {replace ? t('credentials.orgkas.replace') : t('credentials.orgkas.set')}
@@ -290,6 +311,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
             : t('credentials.orgkas.unverifiable', { reason: reason(found.code) })}
         </p>
       )}
+      {found?.status === 'unverifiable' && <RotateCommand org={org} code={found.code} />}
       {saved && (
         <p role="status" data-testid="orgkas.saved">
           {t('credentials.orgkas.saved')}
@@ -318,6 +340,7 @@ function OrgKasCard({ org, round, now }: { readonly org: string; readonly round:
           {t('credentials.orgkas.reveal-failed', { reason: failure(revealFailure) })}
         </p>
       )}
+      <RotateCommand org={org} code={revealFailure} />
       {found !== null && !editing && (
         // the card's actions (ADR-796 C13): one primary action, "Replace" in the menu, "Delete" apart in red
         <ActionGroup
@@ -506,6 +529,7 @@ export function KasMove({ opens, onMoved }: { readonly opens: boolean; readonly 
           {message(code)}
         </p>
       )}
+      {org !== null && <RotateCommand org={org} code={code} />}
     </div>
   );
 }
