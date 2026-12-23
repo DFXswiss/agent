@@ -1685,6 +1685,8 @@ agent-platform claude login                                      # Claude login 
 printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
+agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
+                                             # the organization's key on a central executor that holds it, for every session
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code

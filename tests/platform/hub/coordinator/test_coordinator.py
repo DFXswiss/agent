@@ -97,12 +97,14 @@ def _pull(ops: Ops, task: str, *, repo: str | None = None, **columns: Any) -> st
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted, merge_ready,"
-        " release, read_at, written_by) VALUES (%s, %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop',"
-        " 'feature', %s, 'clean', %s, true, now(), now(), 'draft', true, false, false, now(), 'reconcile')",
+        " release, read_at, written_by, changed_files, changed_files_head) VALUES (%s, %s, %s, %s, 'Invented change',"
+        " 'dev-one', true, 'open', 'develop', 'feature', %s, 'clean', %s, true, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile', 1, %s)",
         pull,
         ops.desk.org,
         repo,
         NUMBER,
+        HEAD,
         HEAD,
         HEAD,
     )
@@ -111,8 +113,11 @@ def _pull(ops: Ops, task: str, *, repo: str | None = None, **columns: Any) -> st
 
 
 def _set(ops: Ops, repo: str, **columns: Any) -> None:
-    """Set `columns` of the repository's pull requests; a new head comes with GitHub's merge state computed for it, as
-    the reader writes it, unless `columns` name the merge state's head themselves."""
+    """Columns of the pull request's row; a new `head_sha` is read with a change, as the reader reads it (GitHub's
+    count of changed files for that head, ADR-1417 addendum of 2026-12-22), unless the count is named, and with
+    GitHub's merge state computed for it, unless `columns` name the merge state's head themselves."""
+    if "head_sha" in columns and "changed_files_head" not in columns:
+        columns = {**columns, "changed_files": 1, "changed_files_head": columns["head_sha"]}
     if "head_sha" in columns and "mergeable_head_sha" not in columns:
         columns = {**columns, "mergeable_head_sha": columns["head_sha"]}
     for name, value in columns.items():
@@ -669,18 +674,48 @@ def test_a_new_head_that_restarts_review_1_audits_its_new_job(ops: Ops) -> None:
     ]
 
 
+def test_a_head_without_change_gets_no_job_until_the_first_change(ops: Ops) -> None:
+    """ADR-1417 addendum of 2026-12-22: the reader's count of changed files of 0 for exactly the head (the signed empty
+    start commit of a new draft) gives no job and audits `no_change_yet` once; a count of another head is unknown; the
+    first head with a change gets `review_1`."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, changed_files=0)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 0
+    state = _state(ops, task)
+    assert (state.step, state.wait_reason, state.order) == ("observe", "no_change_yet", None)
+    assert _sweep(ops, now + timedelta(minutes=1)) == 0
+    hub = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-2:] == [
+        {"mode": "coordinator", "step": "observe"},
+        {"mode": "coordinator", "step": "observe", "reason": "no_change_yet"},
+    ]
+    other = "d" * 40
+    _set(ops, repo, head_sha=other, changed_files=0, changed_files_head=HEAD)  # the hand-off moved the head first
+    assert _sweep(ops, now + timedelta(minutes=2)) == 0
+    assert (_state(ops, task).head, _state(ops, task).order) == (other, None)  # not counted yet: a while, no job
+    _set(ops, repo, changed_files=3, changed_files_head=other)  # the reader's read of the pushed change
+    assert _sweep(ops, now + timedelta(minutes=3)) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.head) == ("review_1", other)
+
+
 def _another(ops: Ops, task: str, repo: str, number: int, head: str) -> None:
-    """A further pull request `number` of the task in the repository `repo` of `_tied`, linked by its title, clean for
-    its head as `_pull`."""
+    """A further pull request `number` of the task in the repository `repo` of `_tied`, linked by its title, read with
+    a change and clean for its head as `_pull`."""
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted, merge_ready,"
-        " release, read_at, written_by) VALUES (%s, %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop',"
-        " 'feature', %s, 'clean', %s, true, now(), now(), 'draft', true, false, false, now(), 'reconcile')",
+        " release, read_at, written_by, changed_files, changed_files_head) VALUES (%s, %s, %s, %s, 'Invented change',"
+        " 'dev-one', true, 'open', 'develop', 'feature', %s, 'clean', %s, true, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile', 1, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
         number,
+        head,
         head,
         head,
     )

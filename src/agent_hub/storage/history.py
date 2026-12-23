@@ -376,16 +376,27 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
         # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
         # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
-        # kept; the trigger fires only for a change of the grant or the close (`changed`), so a poll that only renews
-        # the lease or moves the retry time calls no trigger function (M44); the hub deletes no row. A ticket judged
-        # again loses its grant time with its grant (`granted_at`, #1855), which the history keeps as well
-        # (20261222143700_work_start_history_granted_at); it changes only together with `target`, so no more
-        # updates fire
+        # kept; the trigger fires only for a change of what it watches (`changed`), so a poll that only renews the lease
+        # or moves the retry time calls no trigger function (M44); the hub deletes no row. A ticket judged again loses
+        # its grant time with its grant (`granted_at`, #1855, 20261222143700_work_start_history_granted_at); a grant, a
+        # placement or a new judgement overwrites the wait reason and the size, which the history keeps as well
+        # (20261222151509_work_start_history_reason, ADR-1776)
         "work_start": (
             Kept(
                 (("session", "session_id"),),
                 ("seq",),
-                watched=("target", "closed_at", "granted_at"),
+                watched=("target", "closed_at", "granted_at", "reason", "memory_mib"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        # the attempts of a placed test run (ADR-1776, 20261219103000_run_placement): a change of state or target keeps
+        # their old values; a renewed lease or a report that changes neither calls no trigger function; never deleted
+        "run_placement": (
+            Kept(
+                (("session", "session_id"),),
+                ("id",),
+                watched=("state", "target"),
                 events="UPDATE",
                 changed=True,
             ),

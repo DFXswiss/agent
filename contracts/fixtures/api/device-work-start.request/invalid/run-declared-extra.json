@@ -1,0 +1,14 @@
+{
+  "session_id": "0193b6a1-7e00-7000-8000-000000000001",
+  "ticket": "00000000000000a1",
+  "cpus": 2,
+  "kind": "run",
+  "action": "poll",
+  "operation_id": "0193b6a1-7e00-7000-8000-000000000002",
+  "declared": {
+    "cpus": 4,
+    "memory_mib": null,
+    "disk_gib": null,
+    "gpu": 1
+  }
+}

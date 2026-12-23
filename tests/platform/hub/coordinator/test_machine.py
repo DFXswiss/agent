@@ -10,6 +10,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
+import pytest
+
 from agent_hub.audit.detail_schemas import DETAIL_SCHEMAS
 from agent_hub.automerge import declared
 from agent_hub.coordinator import machine, store, texts
@@ -740,6 +742,112 @@ def test_a_state_and_a_job_stored_before_the_triage_still_read() -> None:
 
 
 LIGHT = ("platform-pr-check.yml", "platform-static.yml")
+
+
+EMPTY = facts(unchanged=True, light=LIGHT, branch="feature", base="develop")
+"""A head that adds nothing to its base: the signed empty start commit of a new draft (live run of 2026-12-22)."""
+
+
+@pytest.mark.parametrize(
+    ("found", "later", "wanted"),
+    [
+        # a head without change gets no job, whatever else its facts say
+        pytest.param(EMPTY, timedelta(), (machine.OBSERVE, "no_change_yet", None), id="empty"),
+        pytest.param(replace(EMPTY, ci="failure"), timedelta(), (machine.OBSERVE, "no_change_yet", None), id="red"),
+        pytest.param(replace(EMPTY, ci="pending"), timedelta(), (machine.OBSERVE, "no_change_yet", None), id="pending"),
+        pytest.param(
+            replace(EMPTY, review1=clean(1), review2=clean(2), ci="success"),
+            timedelta(),
+            (machine.OBSERVE, "no_change_yet", None),
+            id="reviewed-and-green",
+        ),
+        pytest.param(
+            replace(EMPTY, review1=Review(machine.DEFECTS, 41, NOW)),
+            timedelta(),
+            (machine.OBSERVE, "no_change_yet", None),
+            id="findings",
+        ),
+        pytest.param(
+            replace(EMPTY, mergeable="conflict"), timedelta(), (machine.OBSERVE, "no_change_yet", None), id="conflict"
+        ),
+        pytest.param(EMPTY, timedelta(days=3), (machine.OBSERVE, "no_change_yet", None), id="days-later"),
+        # the reader has not counted the head's changed files yet: a while without a job and without a reason
+        pytest.param(
+            replace(EMPTY, unchanged=False, change_read=False),
+            machine.CARRY_WAIT,
+            (machine.OBSERVE, None, None),
+            id="unread",
+        ),
+        pytest.param(
+            replace(EMPTY, unchanged=False, change_read=False),
+            machine.CARRY_WAIT + timedelta(seconds=1),
+            (machine.REVIEW_1, None, "review_1"),
+            id="unread-too-long",
+        ),
+        # a head with a change: the normal flow
+        pytest.param(replace(EMPTY, unchanged=False), timedelta(), (machine.REVIEW_1, None, "review_1"), id="changed"),
+        pytest.param(
+            replace(EMPTY, unchanged=False, review1=clean(1)),
+            timedelta(),
+            (machine.REVIEW_2, None, "review_2"),
+            id="changed-reviewed-1",
+        ),
+        pytest.param(
+            replace(EMPTY, unchanged=False, mergeable="conflict"),
+            timedelta(),
+            (machine.CONFLICT, None, "conflict"),
+            id="changed-conflict",
+        ),
+    ],
+)
+def test_a_head_without_change_gets_no_job_and_a_head_with_one_does(
+    found: Facts, later: timedelta, wanted: tuple[str, str | None, str | None]
+) -> None:
+    """ADR-1417 addendum of 2026-12-22 (task #2407: `review_1` of the signed empty start commit of DFXswiss/agent#2041
+    at `09f9515` and #2144 at `0367779`): a head whose diff against its merge base is empty gets neither a review job
+    nor a check job; `observe` names `no_change_yet`. The head is observed at `NOW` and decided `later`."""
+    observed = step(replace(found, turn_ended=False), State())
+    assert (observed.step, observed.order) == (machine.OBSERVE, None)
+    decided = step(found, observed, later)
+    assert (decided.step, decided.wait_reason, None if decided.order is None else decided.order.kind) == wanted
+
+
+def test_the_first_change_after_an_empty_head_starts_the_normal_flow() -> None:
+    """The draft's empty start head waits in `observe`; the session's turn opening and ending keeps it there with its
+    reason; its first pushed change is a new head whose first `review_1` job names the light checks (ADR-1478)."""
+    empty = step(EMPTY, State())
+    assert (empty.step, empty.wait_reason, empty.order, empty.lit) == (machine.OBSERVE, "no_change_yet", None, False)
+    assert step(EMPTY, empty, timedelta(minutes=5)) == empty  # the same reason: nothing new to audit
+    assert State.of(empty.json(NOW)) == empty
+    busy = step(replace(EMPTY, turn_ended=False), empty, timedelta(minutes=6))
+    assert (busy.step, busy.wait_reason) == (machine.OBSERVE, "turn_open")
+    again = step(EMPTY, busy, timedelta(minutes=7))
+    assert (again.step, again.wait_reason, again.order) == (machine.OBSERVE, "no_change_yet", None)
+    pushed = step(replace(EMPTY, head=OTHER, unchanged=False), again, timedelta(minutes=8))
+    assert pushed.order is not None
+    assert (pushed.step, pushed.head, pushed.wait_reason, pushed.order.kind, pushed.order.head, pushed.order.light) == (
+        machine.REVIEW_1,
+        OTHER,
+        None,
+        "review_1",
+        OTHER,
+        LIGHT,
+    )
+    # a count that names a change after all for the same head clears the reason and gives the head's job
+    counted = step(replace(EMPTY, unchanged=False), empty, timedelta(minutes=9))
+    assert counted.order is not None
+    assert (counted.step, counted.wait_reason, counted.order.kind) == (machine.REVIEW_1, None, "review_1")
+    # a head that got its job keeps it when a count of no change comes late
+    assert step(EMPTY, delivered(counted), timedelta(minutes=10)) == delivered(counted)
+
+
+def test_every_wait_reason_is_one_the_audit_takes() -> None:
+    """The hub audits each new wait reason as `task.mode_driver {reason}`: every reason of `machine.WAITS`,
+    `no_change_yet` included, is in the audit's enum of the hub's detail schema and of the contract."""
+    [schema] = DETAIL_SCHEMAS["task.mode_driver"]["properties"]["reason"]
+    contract = json.loads((ROOT / "contracts/audit/task.mode_driver.json").read_text(encoding="utf-8"))
+    assert set(machine.WAITS) <= set(schema["enum"])
+    assert set(machine.WAITS) <= set(contract["properties"]["reason"]["enum"])
 
 
 def test_the_first_review_1_job_of_a_head_starts_its_light_checks() -> None:
