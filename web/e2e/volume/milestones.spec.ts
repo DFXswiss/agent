@@ -66,8 +66,10 @@ test('route:/o/:org/milestones', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/milestones',
     path: orgPath(volume.data, '/milestones'),
-    ready: (page) => page.getByTestId('milestones.overview'),
-    primary: (page) => page.getByTestId('milestones.create'),
+    // the card of the open milestones, shown once the overview is read (the former `milestones.overview` is gone)
+    ready: (page) => page.getByTestId('milestones.open'),
+    // the search of the filters, always there; "Create" shows only where the user may create in a scope
+    primary: (page) => page.getByTestId('milestones.filter.search'),
   });
 });
 
