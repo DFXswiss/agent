@@ -671,6 +671,56 @@ def test_a_device_that_is_a_reader_now_never_writes_the_kas_login(hub: Hub) -> N
     _all_refused(hub, alice)
 
 
+def test_an_agent_its_user_revoked_never_writes_the_kas_login(hub: Hub, kas_api: KasFake) -> None:
+    """An admin's agent is a reader of the organization's key and may write its KAS login; once its user revokes it in
+    the verified log it is no former author either (`orgsubs.former_reader_key` skips the log's revoked agents), also
+    under the newest epoch: every read refuses its record, nothing is revealed and the KAS API is never called."""
+    alice = person(hub, "alice")
+    store(alice)
+    hub.builder.agent_add("carol", "bot", "carol", 1)  # carol's agent, a reader of the organization's key
+    hub.log = verify_log(hub.builder.entries, v.sig_pk("alice"))
+    assert v.pid("bot") in cred_readers([hub.log.state], hub.org)
+    hub.org_record = _forged(hub, "bot", 1, 2)
+    assert orgkas.show(cast(Any, alice), _args())["kas"]["author"] == v.pid("bot")  # its record while it is one
+    hub.builder.add("remove", "carol", subject=v.pid("bot"))  # its user revokes it
+    hub.log = verify_log(hub.builder.entries, v.sig_pk("alice"))
+    _all_refused(hub, alice)
+    assert kas_api.calls == []
+
+
+def test_the_org_option_goes_only_with_from_kas(hub: Hub, boundary: list[tuple[str, Json, object]]) -> None:
+    """`subscriptions mailbox --org` without `--from-kas` - with `--id` alone, `--clear` or `--check` - is
+    `invalid_argument` `kas_org_option` before anything reaches the hub or a device."""
+    alice = person(hub, "alice")
+    for extra in ({}, {"clear": True}, {"check": True}):
+        args = SimpleNamespace(
+            **{
+                "id": uuid7(),
+                "org": hub.org,
+                "from_kas": False,
+                "all_missing": False,
+                "dry_run": False,
+                "clear": False,
+                "check": False,
+                "mailbox_host": None,
+                "mailbox_port": None,
+                "mailbox_user": None,
+                "mailbox_email": None,
+                "mailbox_password_stdin": False,
+                "device": None,
+                "wait": 0,
+                **extra,
+            }
+        )
+        with pytest.raises(PlatformError) as refused_option:
+            subscriptions.mailbox(cast(Any, alice), args, cast(Any, None))
+        assert (refused_option.value.code, refused_option.value.fields["reason"]) == (
+            "invalid_argument",
+            "kas_org_option",
+        )
+    assert (hub.calls, boundary, hub.chosen) == ([], [], [])
+
+
 def test_the_remaining_admins_lose_the_key_when_the_admin_who_made_its_epoch_leaves(hub: Hub) -> None:
     """The key model's wrap rule (`check_cred_wrap`, W1/W2 of the organization's `cred` scope, vector
     `cred_org_removed_admin_is_no_wrapper`): a wrap counts only while its signer is a reader or an admin now. When the

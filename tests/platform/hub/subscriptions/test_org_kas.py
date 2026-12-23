@@ -333,6 +333,8 @@ def test_a_user_moves_its_own_record_to_the_organization(desk: Any) -> None:
     assert (response.status_code, response.json()) == (200, {"version": 2})
     assert _owners(studio) == [(record_id, studio.org, "org", 2, 1)]
     assert admin.browser.get("/v1/me/credentials/kas").status_code == 404
+    # the devices that hold the user's `CK` re-read the user's records, as after a delete; none for the organization
+    assert studio.rows("SELECT DISTINCT owner_id::text FROM hub.credential_notice WHERE kind = 'kas'") == [(admin.id,)]
     # the second admin reads what the first moved, without the first typing anything again
     assert _opened(studio, second, second.browser.get(_url(studio)).json(), admin) == _body("-v2")
     assert admin.browser.post(_url(studio, "/move"), json=body).json() == {"version": 2}
@@ -432,6 +434,10 @@ def test_the_rotation_of_the_organizations_key_keeps_it_for_the_remaining_admins
     answer = admin.browser.get(_url(studio)).json()
     assert answer["record"]["header"]["epoch"] == 2
     assert _opened(studio, admin, answer, admin) == _body("-v2")
+    # a record sealed under the epoch before is stale now and stores nothing
+    stale = _put(admin, studio, _org_record(studio, record_id, 3, admin, epoch=1), 2)
+    assert stale.json() == {"error": "epoch_stale"}
+    assert _owners(studio) == [(record_id, studio.org, "org", 2, 2)]
     assert former.browser.get(_url(studio)).status_code == 404
     # the rotation noted no change of it for a device, which never reads it
     assert studio.rows("SELECT count(*) FROM hub.credential_notice WHERE kind = 'kas'") == [(0,)]
