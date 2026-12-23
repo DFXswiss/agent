@@ -3579,7 +3579,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `putResolution`, `putIssueType`, `archiveConfig`, `nextPosition`, `moveWrites`, `CONFIG_KIND` (`web/src/core/work/config.ts:197`, `:218`, `:232`, `:255`, `:268`, `:283`), `RESOLUTIONS_LIVE_MAX` and `TYPES_LIVE_MAX` (`web/src/core/work/config.ts:38`, `:39`)
 - Added: `useConfigPage`, `ConfigPage`, `readView`, `useConfigNames` (`web/src/ui/screens/work-config/hooks.ts:41`, `:27`, `:83`, `:93`), `nameText`, `Notice`, `NoticeLine`, `NotOpen` (`web/src/ui/screens/work-config/parts.tsx:17`, `:23`, `:35`, `:65`)
 - Added: `IssueTypesScreen`, `IssueTypesAllScreen`, `TypeDialog`, `useTypes`, `TypeRow` (`web/src/ui/screens/work-config/IssueTypesScreen.tsx:406`, `:508`, `:120`, `:329`, `:69`), `ResolutionsScreen`, `ResolutionsAllScreen`, `ResolutionDialog`, `useResolutions`, `ResolutionRowView` (`web/src/ui/screens/work-config/ResolutionsScreen.tsx:326`, `:420`, `:88`, `:215`, `:62`)
-- Added: `workConfigHidden` and `nav` (`web/src/ui/screens/work-config/nav.ts:11`, `:16`), `routes` (`web/src/ui/screens/work-config/routes.tsx:14`), the texts of the area `workconfig` from `not-open` on (`web/src/core/i18n/lazy/workconfig.en.json:2`, `web/src/core/i18n/lazy/workconfig.de.json:2`) and `page.issue-types` (`web/src/core/i18n/catalog/shell.en.json:57`)
+- Added: `workConfigHidden` and `nav` (`web/src/ui/screens/work-config/nav.ts:11`, `:16`), `routes` (`web/src/ui/screens/work-config/routes.tsx:14`), the texts of the area workconfig, from `not-open` on (`web/src/core/i18n/lazy/workconfig.en.json:2`, `web/src/core/i18n/lazy/workconfig.de.json:2`) and `page.issue-types` (`web/src/core/i18n/catalog/shell.en.json:57`)
 
 ## 14. Open decisions of the owner
 
