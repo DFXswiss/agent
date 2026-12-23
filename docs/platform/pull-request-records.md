@@ -225,6 +225,12 @@ The reviewer cannot forget it, and the finding and the to-do cannot differ.
   The limit of five complete passes stays.
 - `REVIEW.md` and the prompts of the review jobs name the three classes, the harms and the reading of the list.
 
+### Releases
+
+- Open to-dos never hold a release (decided by the owner on 2026-12-23).
+- A release into production is the decision of an admin, taken on the admin's own responsibility.
+  The rules of the platform do not bind an admin in it; the page of a release pull request shows the count of open to-dos of the tasks it contains, as information.
+
 ### After the merge
 
 - The task stays open with its to-dos, and its session goes on with them: it opens the next pull request of the same task.
@@ -310,7 +316,5 @@ Switches in `src/agent_hub/features.json`: `pull_records`, `task_todos`, `findin
 
 ## Decisions the owner still has
 
-- Whether a release into production is held by open to-dos of the tasks it contains.
-  Recommended: no; the release page shows their count.
 - The repository is public, and reviews become visible to members only.
   Recommended: accepted, as ordered.
