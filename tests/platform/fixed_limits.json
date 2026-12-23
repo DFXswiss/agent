@@ -2660,6 +2660,17 @@
   "src/agent_runner/ci/placed.py": {
    "RESULT_MAX": "size",
    "URL_MAX": "size"
+  },
+  "src/agent_hub/images/routes.py": {
+   "max_bytes": "size"
+  },
+  "src/agent_hub/images/store.py": {
+   "DEFAULT_MAX_BYTES": "setting",
+   "LIST_LIMIT": "page",
+   "MAX_BYTES_BOUNDS": "setting",
+   "MAX_PLACEMENTS": "retry",
+   "OPEN_LIMIT": "page",
+   "max_bytes": "size"
   }
  },
  "slices": {
@@ -5347,6 +5358,39 @@
   },
   "contracts/api/device-ci-placements-room-post.request.json": {
    "/properties/cpus/maximum": "integer"
+  },
+  "contracts/api/device-images.response.json": {
+   "/$defs/build/properties/max_bytes/maximum": "size",
+   "/$defs/build/properties/placements/maximum": "retry",
+   "/$defs/build/properties/timeout_seconds/maximum": "time",
+   "/$defs/image/properties/size_bytes/maximum": "size",
+   "/$defs/store/properties/max_bytes/maximum": "size",
+   "/$defs/store/properties/size_bytes/anyOf/0/maximum": "size",
+   "/properties/builds/maxItems": "answer",
+   "/properties/images/maxItems": "answer",
+   "/properties/stores/maxItems": "answer"
+  },
+  "contracts/api/platform-images.response.json": {
+   "/$defs/build/properties/max_bytes/maximum": "size",
+   "/$defs/build/properties/placements/maximum": "retry",
+   "/$defs/build/properties/size_bytes/anyOf/0/maximum": "size",
+   "/$defs/build/properties/timeout_seconds/maximum": "time",
+   "/$defs/image/properties/size_bytes/maximum": "size",
+   "/properties/builds/maxItems": "page",
+   "/properties/images/maxItems": "page"
+  },
+  "contracts/api/device-image-builds-report.request.json": {
+   "/anyOf/1/properties/size_bytes/maximum": "size"
+  },
+  "contracts/api/platform-image-builds.request.json": {
+   "/properties/max_bytes/maximum": "size",
+   "/properties/timeout_seconds/maximum": "time"
+  },
+  "contracts/api/platform-image-builds.response.json": {
+   "/$defs/build/properties/max_bytes/maximum": "size",
+   "/$defs/build/properties/placements/maximum": "retry",
+   "/$defs/build/properties/size_bytes/anyOf/0/maximum": "size",
+   "/$defs/build/properties/timeout_seconds/maximum": "time"
   }
  }
 }

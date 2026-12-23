@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-images.request.json",
+  "title": "GET /v1/device/images request",
+  "description": "query parameters (none)",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

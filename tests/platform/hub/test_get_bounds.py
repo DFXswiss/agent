@@ -101,6 +101,12 @@ BOUNDS: dict[str, str] = {
     "/v1/device/fix-orders": "capped:100",
     # ADR-2020 section 4 (ML-03): the device's queued orders, at most `agent_hub.launcher.orders.QUEUE_MAX` (32)
     "/v1/device/launcher/orders": "capped:32",
+    # ADR-2020 D-2020-8 (ML-05): the current and previous image of each kind and the 16 newest retired ones
+    # (`agent_hub.images.store.KEPT`, `RETIRED_LISTED`), and at most 8 builds of the device and 8 of the executor
+    # (`DEVICE_BUILDS`)
+    "/v1/device/images": "capped:20",
+    # ML-05: the newest builds and images, `agent_hub.images.store.LIST_LIMIT` (50) of each
+    "/v1/platform/images": "capped:50",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
     "/v1/device/notices": "capped:100",
     # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)

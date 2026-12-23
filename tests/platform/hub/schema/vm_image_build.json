@@ -1,0 +1,46 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["kind", "text"],
+    ["source_commit", "text"],
+    ["task_id", "uuid"],
+    ["cpus", "integer"],
+    ["timeout_seconds", "integer"],
+    ["max_bytes", "bigint"],
+    ["state", "text"],
+    ["reason", "text"],
+    ["device_id", "uuid"],
+    ["executor_id", "uuid"],
+    ["placements", "integer"],
+    ["sha256", "text"],
+    ["size_bytes", "bigint"],
+    ["created_at", "timestamp with time zone"],
+    ["placed_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(created_at, id) WHERE (ended_at IS NULL)",
+    "(device_id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
+    "(executor_id) WHERE (state = ANY (ARRAY['placed'::text, 'started'::text, 'built'::text]))",
+    "(kind, source_commit) WHERE (state <> ALL (ARRAY['failed'::text, 'superseded'::text]))",
+    "(created_at DESC, id DESC)"
+  ],
+  "closed": [
+    ["kind", ["golden", "work"]],
+    ["state", ["waiting", "placed", "started", "built", "published", "failed", "superseded"]]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the builds of the images of the VMs the hub orders once and every device fetches by digest (ADR-2020 D-2020-8,",
+      "ML-05, migration 20261223114500_vm_images)"
+    ],
+    "indexes": [
+      "ML-05, migration 20261223114500_vm_images: the open builds of the job, a device's and an executor's live ones,",
+      "one live build per kind and commit, and the operator's newest list, each one probe with a fixed bound"
+    ],
+    "writer": [
+      "an ended build stays (E-66, migration 20261223114500_vm_images)"
+    ]
+  }
+}

@@ -65,6 +65,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "health",
         "hostbridge",
         "http",
+        "images",
         "invites",
         "jobs",
         "launcher",

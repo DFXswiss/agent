@@ -444,12 +444,32 @@ def device_for(
     placed on each device and not ended, which its report may not count yet: they take their room. `refused` are the
     devices that refused a VM of the build's head within the hold (`refusing`, `refusal_hold`): no candidates, whatever
     their report says."""
-    from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
-
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
     if row is None:
         return None
-    cores, taken = int(rule.field("cpus")), placed or {}
+    return ranked_device(
+        connection, row[0], int(rule.field("cpus")), DEVICE_FEATURE, now, online_seconds, placed, refused=refused
+    )
+
+
+def ranked_device(
+    connection: Connection,
+    wg_id: UUID | str,
+    cores: int,
+    feature: str,
+    now: datetime,
+    online_seconds: int,
+    placed: Mapping[str, tuple[int, int]] | None = None,
+    *,
+    refused: frozenset[str] = frozenset(),
+) -> str | None:
+    """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
+    has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452), or None while none has room; the
+    placement of a central build (`device_for`) and of the build of a VM image (ADR-2020 D-2020-8, ML-05,
+    `agent_hub.images.store`). `placed` and `refused` as in `device_for`."""
+    from agent_hub.scheduler import core, load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
+
+    taken = placed or {}
 
     def room(candidate: Any) -> bool:
         builds, used = taken.get(candidate.device_id, (0, 0))
@@ -460,7 +480,7 @@ def device_for(
     # in the order every pass takes them, right before its claims, `_audit_lock`; the placements run last, `_place`)
     found = [
         candidate
-        for candidate in load.refreshed(connection, load.candidates(connection, row[0], now, online_seconds))
+        for candidate in load.refreshed(connection, load.candidates(connection, wg_id, now, online_seconds))
         if candidate.online
         and not candidate.below_minimum
         and not candidate.unpaid
@@ -471,7 +491,7 @@ def device_for(
     announced = {
         str(device)
         for (device,) in connection.execute(
-            ANNOUNCED, ([candidate.device_id for candidate in found], DEVICE_FEATURE)
+            ANNOUNCED, ([candidate.device_id for candidate in found], feature)
         ).fetchall()
     }
     eligible = [candidate for candidate in found if candidate.device_id in announced]

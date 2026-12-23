@@ -929,6 +929,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
             " work_placement_live, work_placement_target)",
         ),
+        "vm_image_build": (
+            "record",
+            "one per build of an image of the VMs an operator ordered (ADR-2020 D-2020-8, ML-05,"
+            " 20261223114500_vm_images), a few per release; ended once (published, failed or superseded) and never"
+            " deleted (E-66); readers load the open builds, a device's or an executor's live ones and the newest for"
+            " the operator, each with a fixed bound (indexes vm_image_build_open, _device, _executor, _newest)",
+        ),
+        "vm_image": (
+            "record",
+            "one per published image of the VMs by its SHA-256 (ML-05, 20261223114500_vm_images), the image itself"
+            " kept by a central executor, never here; retired once and never deleted (E-66); readers load the newest"
+            " of a kind and the newest retired ones (indexes vm_image_kind, vm_image_retired)",
+        ),
         "launcher_order": (
             "record",
             "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"

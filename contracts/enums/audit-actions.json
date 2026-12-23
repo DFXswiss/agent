@@ -718,6 +718,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.central_secrets",
       "group": "read"
     },
@@ -1131,6 +1135,10 @@
     },
     {
       "action": "read.device.launcher_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.device.images",
       "group": "read"
     },
     {

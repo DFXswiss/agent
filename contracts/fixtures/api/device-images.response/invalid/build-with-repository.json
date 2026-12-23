@@ -1,0 +1,22 @@
+{
+  "images": [],
+  "builds": [
+    {
+      "id": "01930028-0000-7000-8000-0000000000e1",
+      "kind": "golden",
+      "source_commit": "0123456789abcdef0123456789abcdef01234567",
+      "task_id": "01930028-0000-7000-8000-0000000000e2",
+      "org_id": "01930028-0000-7000-8000-0000000000e5",
+      "wg_id": "01930028-0000-7000-8000-0000000000e6",
+      "cpus": 4,
+      "timeout_seconds": 3600,
+      "max_bytes": 17179869184,
+      "state": "placed",
+      "executor_id": "01930028-0000-7000-8000-0000000000e4",
+      "channel": "https://archive.example.com",
+      "placements": 1,
+      "repo": "example/repo"
+    }
+  ],
+  "stores": []
+}

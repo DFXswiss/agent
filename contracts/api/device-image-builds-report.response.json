@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-image-builds-report.response.json",
+  "title": "POST /v1/device/image-builds/{id}/report response",
+  "description": "the build's state after the report; a report that does not fit its state changes nothing and answers the state",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "waiting",
+        "placed",
+        "started",
+        "built",
+        "published",
+        "failed",
+        "superseded"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

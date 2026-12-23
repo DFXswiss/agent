@@ -1,0 +1,22 @@
+{
+  "result": "exists",
+  "build": {
+    "id": "01930028-0000-7000-8000-0000000000e1",
+    "kind": "golden",
+    "source_commit": "0123456789abcdef0123456789abcdef01234567",
+    "task_id": "01930028-0000-7000-8000-0000000000e2",
+    "cpus": 4,
+    "timeout_seconds": 3600,
+    "max_bytes": 17179869184,
+    "state": "published",
+    "reason": null,
+    "device_id": "01930028-0000-7000-8000-0000000000e3",
+    "executor_id": "01930028-0000-7000-8000-0000000000e4",
+    "placements": 1,
+    "sha256": "3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f3f",
+    "size_bytes": 4294967296,
+    "created_at": "2026-12-23T12:00:00.000Z",
+    "placed_at": "2026-12-23T12:00:00.000Z",
+    "ended_at": "2026-12-23T12:00:00.000Z"
+  }
+}

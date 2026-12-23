@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by ML-05 (contracts/changes/ML-05.md; feature central_images): a runner device reads the images it may fetch by address and SHA-256, the retired ones it deletes and its part of the builds, and the build's device and executor report it (ADR-2020 D-2020-8, 03-api.md section 6.1).",
+  "rights": [
+    "device"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/images",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/image-builds/{id}/report",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

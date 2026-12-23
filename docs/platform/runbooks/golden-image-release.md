@@ -51,6 +51,23 @@ build by hand on a platform device makes that device's record wrong: remove the 
    host of the legacy path without it (its login browser exists: `claude=installed_<V>`); only a stripped host stays
    without (`claude=absent`).
 
+## Images built once by the hub's order (ADR-2020 D-2020-8, ML-05)
+
+The build on every device above is today's state, which [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-8 removes.
+The target: the hub orders one build per kind and commit, a build VM on any eligible runner device builds it, a central executor keeps it, and every device fetches it by its address and SHA-256, so a new pinned program needs a new image and no update of the devices.
+Part 1 (the hub's side, switch `central_images` in `src/agent_hub/features.json`) is built; part 2 (the build VM's command, the executor's image store on its archive channel and the runner's fetch by digest) is not, so nothing below changes a device yet.
+
+Release order of part 1, the hub alone:
+
+1. Deploy the hub; the migration `20261223114500_vm_images` adds two empty tables.
+   Check: `agent-hub platform images --key-file <root key> --hub <hub>` answers `no image and no build` once the switch is on, and `404` while it is off.
+   Way back: the previous hub; it never names the two tables.
+2. Switch `central_images` on in one environment (one line of `features.json`).
+   Check: the hub's log names no `images.loop` line while nothing is ordered.
+   Way back: the same line off; the rows stay.
+3. Order a build only after part 2 is released: `agent-hub platform image-build --key-file <root key> --hub <hub> --kind golden --commit <sha> --task <fixed task>`.
+   Until a device announces `vm.image_build` and an executor `central.images`, the build waits `waiting`, which `images` shows.
+
 ## The first golden with a boot key (ADR-538 step P3, part 1)
 
 The release that brings the guest change `ADR-538-P3-boot-key` changes `src/agent_guest/` and `images/provision/`,

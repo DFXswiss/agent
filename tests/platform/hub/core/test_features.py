@@ -88,6 +88,7 @@ ALL = frozenset(
         "github_hook_kinds",
         "github_write_echo",
         "pr_outcomes_compare",
+        "central_images",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -193,10 +194,13 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_hook_kinds",
         "github_write_echo",
         "pr_outcomes_compare",
+        "central_images",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
     assert features.PR_OUTCOMES_COMPARE not in features.KIND_FEATURES.values()
+    assert features.CENTRAL_IMAGES == "central_images"
+    assert features.CENTRAL_IMAGES not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ANYWHERE == "work_vm_anywhere"
     assert features.WORK_VM_ANYWHERE not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -360,9 +364,9 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: ai_value, auto_fix_conflicts, ci_check_anywhere, coordinator_base_merge,"
-            " coordinator_check_triage, coordinator_default, coordinator_light_on_push, coordinator_review1_scope,"
-            " coordinator_review_carry, cost_monitoring,"
+            "features misses keys: ai_value, auto_fix_conflicts, central_images, ci_check_anywhere,"
+            " coordinator_base_merge, coordinator_check_triage, coordinator_default, coordinator_light_on_push,"
+            " coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_write_echo,"
             " head_read_installation, hub_pr_live,"
@@ -561,6 +565,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_hook_kinds",
                 "github_write_echo",
                 "pr_outcomes_compare",
+                "central_images",
             }
         ),
     )

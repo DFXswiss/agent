@@ -632,6 +632,11 @@ RULES: tuple[TableRule, ...] = (
     # the build rules, every row kept (E-66), the writer may only insert
     TableRule("central_build", ALL_ROWS, append_only=True),
     TableRule("central_build_read", ALL_ROWS, append_only=True),
+    # the builds and the published images of the VMs (ADR-2020 D-2020-8, ML-05, migration 20261223114500_vm_images):
+    # hub-wide like the central builds (no foreign key to a task or a device), never deleted (E-66); a build ends once,
+    # an image is retired once; an image after its build (foreign key)
+    TableRule("vm_image_build", ALL_ROWS),
+    TableRule("vm_image", ALL_ROWS),
     # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
     # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
     # row is kept, its confirmation is set once (E-66).

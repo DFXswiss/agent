@@ -1,0 +1,5 @@
+{
+  "event": "failed",
+  "reason": "exit",
+  "tail": "error"
+}

@@ -69,6 +69,11 @@ OTHER_BRACES = {
     "20261222210500_audit_wait_ci_placement": "'/v1/device/launcher/orders/{id}/result'",
     # the quantifiers of the head a pull request's count of changed files was read for (#2149)
     "20261222223012_core_pull_changed_files": "'^([0-9a-f]{40}|[0-9a-f]{64})$'",
+    # the same check widened for the routes of placed work VMs (ML-18), keeping the launcher's routes
+    "20261222222426_work_placement": "'/v1/device/launcher/orders/{id}/result'",
+    # the closed forms of an image's commit and digest and the routes of the images in the check of the waiting audit
+    # rows (ADR-2020 D-2020-8, ML-05)
+    "20261223114500_vm_images": "'/v1/device/image-builds/{id}/report'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

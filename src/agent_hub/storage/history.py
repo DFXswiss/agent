@@ -414,6 +414,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the boot data of a start are cleared then and never kept (a single-use enrollment code, D-2020-9); the newest
         # report of a device keeps what changes the device's state (version, instances, images, evidence snapshot),
         # never the moving figures the next report carries again; the hub deletes no row of either
+        # the images of the VMs (ADR-2020 D-2020-8, ML-05, 20261223114500_vm_images): hub-wide like the central builds;
+        # the tables are the only record of a build and an image (no audit row of their own, audit/generic_routes.py),
+        # so every change of a build's state and placement and an image's retirement is kept; the hub deletes no row
+        "vm_image_build": (
+            Kept(
+                HUB,
+                ("id",),
+                watched=("state", "reason", "device_id", "executor_id", "sha256"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        "vm_image": (Kept(HUB, ("sha256",), watched=("retired_at",), events="UPDATE", changed=True),),
         "launcher_order": (
             Kept(DEVICE, ("id",), excluded=("boot",), watched=("state",), events="UPDATE", changed=True),
         ),

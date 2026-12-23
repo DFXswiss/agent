@@ -354,6 +354,15 @@ a link a session made for which the watch serves its reader's state, also a clos
 and keeps it beside the booked outcome in `hub.pr_link_outcome_compare`, with the kind of their difference and the
 day's count of each new kind. It books, closes and answers nothing. Off, the job reads and writes nothing; the rows
 stay. No route is behind it."""
+CENTRAL_IMAGES = "central_images"
+"""The images of the VMs are built once by the hub's order and fetched by their digest (ADR-2020 D-2020-8, package ML-05
+of docs/platform/runner-host-inventory.md, contracts/changes/ML-05.md, `agent_hub.images`): an operator orders the
+build of an image of a commit (`POST /v1/platform/image-builds`), the job `images.loop` places its build VM on an
+eligible runner device and names the central executor that keeps the image, the device and the executor read their
+part (`GET /v1/device/images`) and report it (`POST /v1/device/image-builds/{id}/report`), and a stored image becomes
+the current one of its kind, fetched by its address and SHA-256; the job retires all but the two newest of a kind and
+queues the launcher's delete of a retired image a device still holds. Off, none of the four routes exists and the job
+reads and writes nothing; every device builds its images as before, and the rows stay stored."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -410,6 +419,7 @@ FEATURES = (
     GITHUB_HOOK_KINDS,
     GITHUB_WRITE_ECHO,
     PR_OUTCOMES_COMPARE,
+    CENTRAL_IMAGES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

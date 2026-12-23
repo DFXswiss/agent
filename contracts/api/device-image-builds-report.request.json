@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-image-builds-report.request.json",
+  "title": "POST /v1/device/image-builds/{id}/report request",
+  "description": "ML-05: the report of a build by its device (started; built with the image's sha256 and size_bytes; failed with reason exit, timeout, oversized or refused - the device refused the build's VM before it existed) or by its executor (stored with the sha256 and size_bytes of the image it keeps; refused with reason image_mismatch, image_incomplete or oversized)",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "started"
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event": {
+          "enum": [
+            "built",
+            "stored"
+          ]
+        },
+        "sha256": {
+          "$ref": "../common.json#/$defs/sha256_hex"
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 68719476736
+        }
+      },
+      "required": [
+        "event",
+        "sha256",
+        "size_bytes"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "failed"
+        },
+        "reason": {
+          "enum": [
+            "exit",
+            "timeout",
+            "oversized",
+            "refused"
+          ]
+        }
+      },
+      "required": [
+        "event",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "refused"
+        },
+        "reason": {
+          "enum": [
+            "image_mismatch",
+            "image_incomplete",
+            "oversized"
+          ]
+        }
+      },
+      "required": [
+        "event",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

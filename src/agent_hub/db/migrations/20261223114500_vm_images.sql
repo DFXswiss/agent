@@ -1,0 +1,131 @@
+-- 20261223114500_vm_images: The images of the VMs built once by the hub's order and kept by their digest (ADR-2020 D-2020-8, ML-05)
+-- requires: 20261210092540_row_history
+-- requires: 20261222222426_work_placement
+--
+-- ADR-2020 D-2020-8 and package ML-05 of docs/platform/runner-host-inventory.md (contracts/changes/ML-05.md): an image
+-- of the VMs (the golden of the session VMs, the image of the work VMs) is built once, in a build VM the hub places on
+-- an eligible runner device, kept by a central executor and fetched by every device by its address and SHA-256, so a new
+-- pinned program in the image needs a new image and no update of the devices. The routes and the job are behind the
+-- switch `central_images` (`agent_hub.images`).
+--
+-- `hub.vm_image_build` holds one row per build an operator ordered (`POST /v1/platform/image-builds`), never deleted
+-- (rule E-66): `waiting` until the job `images.loop` places it (a device, the executor that keeps the image), `placed`,
+-- `started` and `built` (the SHA-256 and size the device reported) as the device reports, then `published` once the
+-- executor reported that it keeps exactly that image, else `failed` with a closed reason or `superseded` by a newer
+-- order of its kind before it was placed. A build that lost its device or its executor goes back to `waiting`, at most
+-- four placements in all. One build of a kind and commit lives at a time (`vm_image_build_commit`); the open builds are
+-- read by `vm_image_build_open`, a device's and an executor's by `vm_image_build_device` and
+-- `vm_image_build_executor`, each one probe, and the operator's list by `vm_image_build_newest`.
+--
+-- `hub.vm_image` holds one row per published image, by its SHA-256, never deleted: the image itself lies with the
+-- executor, never in the hub's database (D-2020-8); the row holds its kind, size, build, commit and executor and, once
+-- the job retired it, `retired_at` (all but the two newest images of a kind; a device deletes a retired image it holds).
+-- The newest images of a kind are read by `vm_image_kind`, the retired ones by `vm_image_retired`.
+--
+-- Both tables are hub-wide like the central builds of ADR-538 section 4c: no foreign key to a task or a device (the hub
+-- checks the task when the build is ordered and names only devices it chose), so every export carries them whole
+-- (`agent_hub.backup.tables`). Both keep every change of their state in `hub.row_history`: no route and no job writes
+-- an audit row of its own for them (`agent_hub.audit.generic_routes`).
+--
+-- No report and no order waits for the global audit lock (ADR-1191): the write log's first rows of
+-- `POST /v1/device/image-builds/{id}/report` and `POST /v1/platform/image-builds` are appended at once while the lock is
+-- free, else stored in `hub.audit_read_wait` to wait for their place (`readwait.IMAGE_ROUTES`). The check of that table
+-- admits them here: exactly the check of 20261222222426_work_placement plus these two routes, added NOT VALID like the
+-- earlier widenings (it only widens).
+--
+-- The previous hub code runs on this schema unchanged: it never names the two tables and writes no waiting row of
+-- these routes.
+
+CREATE TABLE hub.vm_image_build (
+  id uuid PRIMARY KEY,
+  kind text NOT NULL CHECK (kind IN ('golden', 'work')),
+  source_commit text NOT NULL CHECK (source_commit ~ '^[0-9a-f]{40}$'),
+  task_id uuid NOT NULL,
+  cpus integer NOT NULL CHECK (cpus BETWEEN 1 AND 64),
+  timeout_seconds integer NOT NULL CHECK (timeout_seconds BETWEEN 60 AND 21600),
+  max_bytes bigint NOT NULL CHECK (max_bytes BETWEEN 1048576 AND 68719476736),
+  state text NOT NULL CHECK (state IN ('waiting', 'placed', 'started', 'built', 'published', 'failed', 'superseded')),
+  reason text CHECK (reason ~ '^[a-z][a-z0-9_]{0,31}$'),
+  device_id uuid,
+  executor_id uuid,
+  placements integer NOT NULL CHECK (placements BETWEEN 0 AND 4),
+  sha256 text CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  size_bytes bigint CHECK (size_bytes > 0),
+  created_at timestamptz NOT NULL,
+  placed_at timestamptz,
+  ended_at timestamptz,
+  CHECK ((state IN ('published', 'failed', 'superseded')) = (ended_at IS NOT NULL)),
+  CHECK (state NOT IN ('placed', 'started', 'built') OR (device_id IS NOT NULL AND executor_id IS NOT NULL
+    AND placed_at IS NOT NULL)),
+  CHECK (state NOT IN ('built', 'published') OR (sha256 IS NOT NULL AND size_bytes IS NOT NULL)),
+  CHECK ((sha256 IS NULL) = (size_bytes IS NULL)),
+  CHECK (size_bytes IS NULL OR size_bytes <= max_bytes)
+);
+CREATE INDEX vm_image_build_open ON hub.vm_image_build (created_at, id) WHERE ended_at IS NULL;
+CREATE INDEX vm_image_build_device ON hub.vm_image_build (device_id) WHERE state IN ('placed', 'started', 'built');
+CREATE INDEX vm_image_build_executor ON hub.vm_image_build (executor_id) WHERE state IN ('placed', 'started', 'built');
+CREATE UNIQUE INDEX vm_image_build_commit ON hub.vm_image_build (kind, source_commit)
+  WHERE state NOT IN ('failed', 'superseded');
+CREATE INDEX vm_image_build_newest ON hub.vm_image_build (created_at DESC, id DESC);
+REVOKE ALL ON hub.vm_image_build FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.vm_image_build TO {writer};
+
+CREATE TRIGGER vm_image_build_history AFTER UPDATE ON hub.vm_image_build
+  FOR EACH ROW WHEN ((OLD.state IS DISTINCT FROM NEW.state) OR (OLD.reason IS DISTINCT FROM NEW.reason)
+    OR (OLD.device_id IS DISTINCT FROM NEW.device_id) OR (OLD.executor_id IS DISTINCT FROM NEW.executor_id)
+    OR (OLD.sha256 IS DISTINCT FROM NEW.sha256))
+  EXECUTE FUNCTION hub.keep_row('hub', '', 'id', '', 'state,reason,device_id,executor_id,sha256', '');
+
+CREATE TABLE hub.vm_image (
+  sha256 text PRIMARY KEY CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  kind text NOT NULL CHECK (kind IN ('golden', 'work')),
+  size_bytes bigint NOT NULL CHECK (size_bytes > 0),
+  build_id uuid NOT NULL UNIQUE REFERENCES hub.vm_image_build(id),
+  source_commit text NOT NULL CHECK (source_commit ~ '^[0-9a-f]{40}$'),
+  executor_id uuid NOT NULL,
+  published_at timestamptz NOT NULL,
+  retired_at timestamptz,
+  CHECK (retired_at IS NULL OR retired_at >= published_at)
+);
+CREATE INDEX vm_image_kind ON hub.vm_image (kind, published_at DESC, sha256);
+CREATE INDEX vm_image_retired ON hub.vm_image (retired_at DESC, sha256) WHERE retired_at IS NOT NULL;
+REVOKE ALL ON hub.vm_image FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.vm_image TO {writer};
+
+CREATE TRIGGER vm_image_history AFTER UPDATE ON hub.vm_image
+  FOR EACH ROW WHEN (OLD.retired_at IS DISTINCT FROM NEW.retired_at)
+  EXECUTE FUNCTION hub.keep_row('hub', '', 'sha256', '', 'retired_at', '');
+
+ALTER TABLE hub.audit_read_wait DROP CONSTRAINT audit_read_wait_action_check;
+ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
+  CHECK (
+    action LIKE 'read.%'
+    OR action IN ('audit.repeat', 'org.pull_overview', 'github.head_read_installation', 'device.launcher_order')
+    OR (
+      action IN ('request.write', 'request.refused')
+      AND (
+        (detail->>'method' = 'PUT'
+          AND detail->>'route' IN ('/v1/orgs/{org}/pull-overview', '/v1/github-identities/{id}/head-read-installation'))
+        OR (detail->>'method' = 'POST'
+          AND detail->>'route' IN ('/v1/device/launcher/orders/{id}/result', '/v1/device/launcher/report'))
+        OR (
+          detail->>'method' = 'POST'
+          AND detail->>'route' IN (
+            '/v1/device/ci-placements',
+            '/v1/device/ci-placements/room',
+            '/v1/device/ci-placements/poll',
+            '/v1/device/ci-placements/cancel',
+            '/v1/device/ci-placements/report'
+          )
+        )
+        OR (
+          detail->>'method' = 'POST'
+          AND detail->>'route' IN ('/v1/device/work-placements/report', '/v1/device/work-placements/cancel')
+        )
+        OR (
+          detail->>'method' = 'POST'
+          AND detail->>'route' IN ('/v1/device/image-builds/{id}/report', '/v1/platform/image-builds')
+        )
+      )
+    ) IS TRUE
+  ) NOT VALID;

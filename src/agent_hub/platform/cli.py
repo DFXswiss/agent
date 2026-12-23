@@ -999,6 +999,10 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
         simple(operator, {"type": "org_operator_subscriptions", "org": args.org, "granted": not args.revoke}, out)
     elif command in ("central", "secret", "build-rule", "central-builds"):
         central_command(operator, args, out)
+    elif command == "image-build":
+        order_image(operator, args, out)
+    elif command == "images":
+        show_images(operator, out)
     else:
         roles(operator, args, out)
     return EXIT_OK
@@ -1014,6 +1018,44 @@ def central_command(operator: Operator, args: argparse.Namespace, out: TextIO) -
         show_published(operator, out)
     else:
         put_secret(operator, args, out)
+
+
+def order_image(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
+    """`image-build --kind K --commit C --task T`: order the build of an image of the VMs of commit C (ADR-2020
+    D-2020-8, ML-05, `POST /v1/platform/image-builds`); a build of that kind and commit that lives or was published is
+    named again and nothing changes."""
+    body: dict[str, Any] = {"kind": args.kind, "source_commit": args.commit, "task_id": args.task}
+    for name in ("cpus", "timeout_seconds", "max_bytes"):
+        if getattr(args, name) is not None:
+            body[name] = getattr(args, name)
+    answer = operator.request("POST", "/v1/platform/image-builds", body)
+    build = answer["build"]
+    print(
+        f"image-build {build['kind']} {build['source_commit']}: {answer['result']} {build['id']} {build['state']}",
+        file=out,
+    )
+
+
+def show_images(operator: Operator, out: TextIO) -> None:
+    """`images`: the newest images of the VMs by digest and the newest builds, one line each (ML-05,
+    `GET /v1/platform/images`)."""
+    data = operator.request("GET", "/v1/platform/images")
+    for image in data["images"]:
+        print(
+            f"image {image['kind']} {image['state']} sha256:{image['sha256']} commit {image['source_commit']}", file=out
+        )
+    for build in data["builds"]:
+        reason = f" ({build['reason']})" if build["reason"] else ""
+        print(f"build {build['id']} {build['kind']} {build['source_commit']} {build['state']}{reason}", file=out)
+    if not data["images"] and not data["builds"]:
+        print("no image and no build", file=out)
+
+
+def commit_text(value: str) -> str:
+    """A commit SHA of 40 lower-case hex digits (`image-build --commit`)."""
+    if len(value) != 40 or any(char not in "0123456789abcdef" for char in value):
+        raise argparse.ArgumentTypeError("a commit SHA of 40 lower-case hex digits")
+    return value
 
 
 def devices(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
@@ -1128,6 +1170,14 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     named_central.add_argument("--device", type=uuid_text, required=True)
     _secret_command(command("secret", "import a secret of the operator sealed to every central executor (ADR-538 §5)"))
     _rule_command(command("build-rule", "sign and store a build rule of the image builds (ADR-538 section 4c)"))
+    image = command("image-build", "order the build of an image of the VMs of a commit (ADR-2020 D-2020-8, ML-05)")
+    image.add_argument("--kind", choices=["golden", "work"], required=True)
+    image.add_argument("--commit", type=commit_text, required=True, help="the commit of this repository")
+    image.add_argument("--task", type=uuid_text, required=True, help="the fixed task the build VM is billed to")
+    image.add_argument("--cpus", type=int, default=None, help="cores of the build VM (default 4)")
+    image.add_argument("--timeout-seconds", type=int, default=None, help="time limit (default 3600)")
+    image.add_argument("--max-bytes", type=int, default=None, help="size limit of the image (default 16 GiB)")
+    command("images", "list the newest images of the VMs by digest and the newest builds (ML-05)")
     decertify = command("decertify", "decertify a platform device")
     decertify.add_argument("--device", type=uuid_text, required=True)
     users = command("certify-user", "certify the identity keys of existing accounts (direct admission, ADR-060)")
