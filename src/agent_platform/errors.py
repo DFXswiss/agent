@@ -190,9 +190,10 @@ NEXT: dict[str, str] = {
     ),
     "kas_refused": (
         "The KAS API of the mail provider refused the stored KAS login or answered in a form this tool does not read "
-        "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` and store it "
-        "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
-        "the provider could not be reached: run the command again later."
+        "(see `reason`), so nothing was changed. Check the login with `agent-platform credentials list` (the "
+        "organization's: `agent-platform credentials show-kas --org <org_id>`) and store it again with "
+        "`agent-platform credentials set-kas --login <login>` (password on stdin; the organization's with `--org "
+        "<org_id>`); `unreachable` means the provider could not be reached: run the command again later."
     ),
     "telegram_refused": (
         "Telegram refused the sign-in (see `reason`), so nothing was stored. `code`: the code was wrong or ran out, "
@@ -214,7 +215,10 @@ NEXT: dict[str, str] = {
         "done. `kas_<code>` with `password_replaced` false: the provider refused the new password, the mail account is "
         'unchanged; with `password_replaced` "unknown" (`kas_unreachable`, `kas_response_invalid`, `kas_fault`) the '
         "provider may have replaced it already, run the command again with `--id` to set a known one. `store_failed`: "
-        "the password was replaced at the provider but not stored, run the command again with `--id`. `check_failed` "
+        "the password was replaced at the provider but not stored, run the command again with `--id`. "
+        "`reread_failed` or `takeover_lost` (the run lost its reservation of the organization's login): nothing was "
+        "sent for it, run the command again. The command again is `agent-platform subscriptions mailbox --from-kas "
+        "--id <subscription_id>`, on the organization's path with `--org <org_id>`. `check_failed` "
         "or `check_unfinished`: the mailbox is stored but a device could not sign in to it yet; check it with "
         "`agent-platform subscriptions mailbox --id <subscription_id> --check`."
     ),
@@ -440,8 +444,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "org_kas_login_missing"): (
         "The organization holds no KAS login (or you are no active admin of it): an admin stores it once with "
-        "`printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login>`, or moves an own one "
-        "there with `agent-platform credentials move-kas`; then run the command again."
+        "`printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login> --org <org_id>`, or moves "
+        "an own one there with `agent-platform credentials move-kas --org <org_id>`; then run the command again."
     ),
     ("invalid_argument", "kas_target"): (
         "`--all-missing` and `--dry-run` go only with `--from-kas`. Name exactly one target of `--from-kas`: "
@@ -471,8 +475,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("not_found", "org_kas_missing"): (
         "The organization holds no KAS login, or you are no active admin of it (the hub answers both alike). An admin "
-        "stores it with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login>`, or moves "
-        "an own one there with `agent-platform credentials move-kas`."
+        "stores it with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials set-kas --login <login> --org "
+        "<org_id>`, or moves an own one there with `agent-platform credentials move-kas --org <org_id>`."
     ),
     ("hub_refused", "org_kas_off"): (
         "The organization's KAS login is switched off on this hub (`org_kas`), or the hub does not have it yet; "
@@ -481,20 +485,26 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "org_kas_exists"): (
         "The organization holds a KAS login already, so your own one was not moved and stays as it is. Compare them "
-        "(`agent-platform credentials show-kas`, `agent-platform credentials list`), then remove your own with "
-        "`agent-platform credentials delete --kind kas`, or the organization's with `agent-platform credentials "
-        "delete-kas` and move again."
+        "(`agent-platform credentials show-kas --org <org_id>`, `agent-platform credentials list`), then remove your "
+        "own with `agent-platform credentials delete --kind kas`, or the organization's with `agent-platform "
+        "credentials delete-kas --org <org_id>` and move again (`agent-platform credentials move-kas --org <org_id>`)."
     ),
     ("hub_refused", "org_owned"): (
         "The KAS login belongs to the organization now, so no own KAS login is stored any more. Store the "
-        "organization's with this version of the tool (`agent-platform credentials set-kas --login <login>`, password "
-        "on stdin) and move an own one with `agent-platform credentials move-kas`."
+        "organization's with this version of the tool (`agent-platform credentials set-kas --login <login> --org "
+        "<org_id>`, password on stdin) and move an own one with `agent-platform credentials move-kas --org <org_id>`."
     ),
     ("hub_refused", "human_only"): (
         "The organization's KAS login stays with the person: the hub never gives it to a session, nor rotates an "
         "organization that holds it for one, and shows its password only to the person's own identity, never to an "
         "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
-        "credentials reveal-kas`)."
+        "credentials reveal-kas --org <org_id>`)."
+    ),
+    ("hub_refused", "kas_takeover_running"): (
+        "Another run of `subscriptions mailbox --from-kas` holds the organization's KAS login until `until` (an admin "
+        "replaces mailbox passwords with it), so nothing was sent to the provider and nothing changed. Run the command "
+        "again after it ended (`agent-platform credentials show-kas --org <org_id>` names a running one as "
+        "`takeover`); a run that stopped without ending frees the login at `until` by itself."
     ),
     ("hub_refused", "owner_changed"): (
         "The subscription changed owner meanwhile (a transfer to or from the organization), so nothing was written to "
@@ -526,7 +536,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "kas_unverifiable"): (
         "Your own KAS login does not open on this computer (another agent of yours wrote it, or your credential key "
         "changed), so it was not moved. Rotate your credential key (`agent-platform credentials rotate`) and run the "
-        "command again, or store the organization's login anew with `agent-platform credentials set-kas`."
+        "command again, or store the organization's login anew with `agent-platform credentials set-kas --login "
+        "<login> --org <org_id>`."
     ),
     ("invalid_argument", "cloudflare_pages"): (
         "The Cloudflare Pages token comes on stdin (1 to 4096 printable characters, no space), `--account` is the "
@@ -1111,4 +1122,9 @@ class PlatformError(Exception):
             from agent_platform import relay  # noqa: PLC0415
 
             step = relay.not_in_session_next()
+        org = self.fields.get("org_id")
+        if isinstance(org, str):
+            # a failure of one organization's command names that organization in every command of its `next`, so a
+            # follow-up never resolves to another organization of the caller (ADR-418 as amended, `orgkas.for_org`)
+            step = step.replace("<org_id>", org)
         return {"ok": False, "error": self.code, "next": step, **self.fields}

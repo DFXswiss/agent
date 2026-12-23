@@ -35,8 +35,20 @@ path with the switch off as before.
    free: every match is then `unchanged` (`records_unverifiable`) and the answer names those records (`unverifiable`);
    the records are repaired or removed first. Nothing of an unmatched mail account is ever sent back to the provider.
 3. `--dry-run` stops here: each match is `planned` with the mail account's login and the IMAP host, nothing changes.
-4. Otherwise a device that checks mailboxes is chosen first (none: `no_device` before anything changed), then one
-   subscription at a time: on the organization's path it is read once more and must still be the organization's,
+4. Otherwise a device that checks mailboxes is chosen first (none: `no_device` before anything changed). On the
+   organization's path the run then reserves the organization's KAS login for itself (`Reservation`), so two admins
+   never replace the password of one mail account one after the other: the reservation is the field `takeover`
+   `{by, run, until}` of the organization's `kas` record, written with the record's versioned `PUT`
+   (`expected_version`), so exactly one of two concurrent runs gets it. A live reservation of another run refuses the
+   command before anything is sent to the provider (`hub_refused` `kas_takeover_running` with `until`, nothing
+   changed); one whose `until` passed (a run that crashed) is taken over. It lasts `RESERVATION` and is renewed before a
+   subscription once less than `RENEW_BELOW` is left; when it is lost meanwhile (the record was removed, or another run
+   took it over after it ran out), no further subscription is taken over (`failed` `takeover_lost`, `password_replaced`
+   false). It is released at the end of the run, also after a failure (a release that fails ends at `until`). No
+   database transaction is open across the provider's call: every write is one request. `--dry-run` takes none, a
+   session cannot write the record anyway, and with the switch off (the user's own login) there is none, as before.
+   Then one subscription at a time: on the organization's path it is read once more and must still be the
+   organization's,
    still have no own mailbox and still name the matched address, ignoring case (else `unchanged` `candidate_changed`,
    nothing sent to the provider); when it cannot be read again at all (the hub refuses or does not answer) it is
    `failed` `reread_failed` with the error's code and `password_replaced` false, and the next subscription goes on; a
@@ -70,6 +82,8 @@ from __future__ import annotations
 import secrets
 import string
 from collections import Counter
+from contextlib import suppress
+from datetime import timedelta
 from typing import Any
 
 from agent_platform import mailboxes, orgkas, subscriptions, vnc
@@ -81,6 +95,88 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.kas import Kas, KasError, MailAccount
+from agent_runner.crypto.encoding import format_time
+from agent_runner.crypto.ids import uuid7
+
+RESERVATION = timedelta(minutes=20)
+"""How long a reservation of the organization's login lasts (module docstring, point 4): longer than one subscription
+can take - the provider's flood delay of at most a minute with its retries, the store and a check of at most
+`devicereq.WAIT_MAX_S` (600 s) -, so a run renews it in time, and short enough that a crashed run blocks no other for
+long."""
+RENEW_BELOW = timedelta(minutes=15)
+"""A run renews its reservation before the next subscription once less than this is left of it."""
+RUNNING = "kas_takeover_running"
+LOST = "takeover_lost"
+
+
+class Reservation:
+    """The exclusive reservation of the organization's KAS login for one run (module docstring, point 4): the field
+    `takeover` `{by, run, until}` of the organization's `kas` record, written with the record's versioned `PUT`
+    (`orgkas.write_body`), so of two admins only one acquires it. A live reservation of another run is refused before
+    anything is sent to the provider (`hub_refused` `kas_takeover_running` with `until`); one that ended is taken
+    over."""
+
+    def __init__(self, account: Account, org: str) -> None:
+        self.account, self.org = account, org
+        self.run = uuid7()
+        self.version = 0
+        self.until = orgkas.clock()
+
+    def _write(self, until: object) -> None:
+        """The record's body with the reservation of this run until `until` (None: without one), as its next version;
+        refused while another run's reservation lasts, `LOST` when the record is gone or another run took it over."""
+        found = orgkas.current(self.account, self.org)
+        if found is None:
+            raise PlatformError("invalid_argument", reason="org_kas_login_missing")
+        version, header, body = found
+        try:
+            stored = body.get(orgkas.TAKEOVER)
+            ours = isinstance(stored, dict) and stored.get("run") == self.run
+            if until is None and not ours:
+                return  # nothing of this run to release
+            other = orgkas.live(body)
+            if other is not None and not ours:
+                raise PlatformError("hub_refused", reason=RUNNING, until=other["until"])
+            body.pop(orgkas.TAKEOVER, None)
+            if until is not None:
+                body[orgkas.TAKEOVER] = {"by": self.account.actor, "run": self.run, "until": until}
+            self.version = orgkas.write_body(self.account, self.org, header, version, body)
+        finally:
+            body.clear()
+
+    def _try(self, until: object) -> None:
+        """`_write`, read again once after a version written meanwhile (a store or a rotation)."""
+        try:
+            self._write(until)
+        except PlatformError as error:
+            if error.fields.get("hub_error") != "version_conflict":
+                raise
+            self._write(until)
+
+    def acquire(self) -> None:
+        """Takes the reservation (before the first candidate is checked once more)."""
+        until = orgkas.clock() + RESERVATION
+        self._try(format_time(until))
+        self.until = until
+
+    def renew(self) -> None:
+        """Before the next subscription: renewed once less than `RENEW_BELOW` is left, so the reservation outlasts it;
+        `hub_refused` `takeover_lost` when the record was removed or another run took it over meanwhile."""
+        if self.until - orgkas.clock() >= RENEW_BELOW:
+            return
+        try:
+            self.acquire()
+        except PlatformError as error:
+            if error.fields.get("reason") in (RUNNING, "org_kas_login_missing"):
+                raise PlatformError("hub_refused", reason=LOST) from None
+            raise
+
+    def release(self) -> None:
+        """Removes this run's reservation at the end of the run, also after a failure; a release that fails leaves it
+        to its expiry (`until`)."""
+        with suppress(PlatformError):  # it ends by itself at `until`
+            self._try(None)
+
 
 IMAP_PORT = subscriptions.IMAP_PORT
 IMAP_DOMAIN = "kasserver.com"
@@ -342,12 +438,51 @@ def from_kas(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         raise PlatformError("invalid_argument", reason="kas_target")
     subscriptions._wait_option(args)
     org = _org(account, args)
+    if org is None:
+        return _with_login(account, args, None)
+    with orgkas.for_org(org):
+        return _with_login(account, args, org)
+
+
+def _with_login(account: Account, args: Any, org: str | None) -> dict[str, Any]:
     kas = _credential(account, org)
     try:
         return _run(account, args, kas, org)
     finally:
         kas.password = ""
         kas.token = None
+
+
+def _work(
+    account: Account,
+    args: Any,
+    kas: Kas,
+    work: list[tuple[dict[str, Any], dict[str, Any], MailAccount]],
+    org: str | None,
+) -> None:
+    """Point 4 of the module docstring for every matched subscription. On the organization's path the run holds the
+    reservation of the organization's login (`Reservation`) from before the first second check to the end, renews it
+    before each subscription and releases it at the end, also after a failure; when it is lost meanwhile, no further
+    subscription is taken over (`failed` `takeover_lost`, nothing sent for it)."""
+    device, keys, _side = subscriptions._device(account, args.device, parallel=True, org=org)
+    reservation = None if org is None else Reservation(account, org)
+    if reservation is not None:
+        reservation.acquire()
+    try:
+        for index, (entry, row, mail) in enumerate(work):
+            try:
+                if reservation is not None:
+                    reservation.renew()
+            except PlatformError as error:
+                if error.fields.get("reason") != LOST:
+                    raise
+                for _entry, left, _mail in work[index:]:
+                    left.update(result="failed", reason=LOST, password_replaced=False)
+                return
+            row.update(_take_over(account, kas, (device, keys), entry, mail=mail, seconds=args.wait, org=org))
+    finally:
+        if reservation is not None:
+            reservation.release()
 
 
 def _run(account: Account, args: Any, kas: Kas, org: str | None) -> dict[str, Any]:
@@ -380,15 +515,14 @@ def _run(account: Account, args: Any, kas: Kas, org: str | None) -> dict[str, An
     extra: dict[str, Any] = {"unverifiable": unknown} if unknown else {}
     if org is not None:
         # the organization's path only: the own KAS login from before that is still to be moved (`orgkas.own_hint`)
-        extra.update(org_id=org, **orgkas.own_hint(account))
+        extra.update(org_id=org, **orgkas.own_hint(account, org))
     if args.dry_run:
+        # the dry run changes nothing and takes no reservation
         for _entry, row, _mail in work:
             row["result"] = "planned"
         return {"dry_run": True, "kas_login": kas.login, "subscriptions": rows, **extra}
     if work:
-        device, keys, _side = subscriptions._device(account, args.device, parallel=True, org=org)
-        for entry, row, mail in work:
-            row.update(_take_over(account, kas, (device, keys), entry, mail=mail, seconds=args.wait, org=org))
+        _work(account, args, kas, work, org)
     failed = sum(row["result"] == "failed" for row in rows)
     if failed:
         raise PlatformError("kas_incomplete", failed=failed, subscriptions=rows)

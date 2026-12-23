@@ -2647,6 +2647,13 @@ your user's own login does not open here, so it was not moved; in a `--from-kas`
 and `failed` `store_failed` (`error_reason` `owner_changed`, `mailbox_present` or `address_changed`) when a transfer,
 another admin or a login that replaced the address came first; `failed` `reread_failed` when the hub did not answer
 the second read of one subscription - nothing was sent for it, the others went on: run the command again for it.
+A `--from-kas` run reserves the organization's KAS login while it changes passwords, so two admins never replace one
+mailbox's password one after the other: `kas_takeover_running` (with `until`) - another run holds it, nothing changed,
+run the command again once it ended (`credentials show-kas --org <org_id>` names it as `takeover`; one that stopped
+without ending frees the login at `until`); `failed` `takeover_lost` - the run lost its reservation, nothing was sent
+for that subscription.
+A refusal of a command of one organization names it (`org_id`) and `--org <org_id>` in its `next`: run the follow-up
+exactly so, never without `--org`, which would take another organization of your user.
 On a hub without `org_kas` the KAS login is your user's own as before (`credentials set-kas`, `credentials list`
 shows the login only): nothing of the organization's is stored, moved or shown.
 An organization's KAS login stored while the switch was on stays stored all the same: every rotation seals it again, a

@@ -23,6 +23,14 @@ A record of an organization stored while the switch was on stays stored: it is l
   Nothing is stored then, and an admin who stays rotates first (`POST /v1/orgs/{org}/credentials/rotate`).
   A client opens a former author's record only under the newest epoch it holds, so without the refusal that write would leave the record unreadable and block every rotation; without a `kas` record nothing changes.
 
+## Credential body (`credentials/kas.json`)
+- An optional field `takeover` `{by, run, until}` (two UUIDv7 and a time): the reservation of the organization's login by one running `subscriptions mailbox --from-kas`, written with the record's versioned `PUT` (`expected_version`), so of two admins only one holds it.
+  No secret, never shown with the password; a store by the tool or the web keeps one whose `until` lies ahead and drops one that passed.
+  A client from before refuses a body with it (`params_invalid`), which the condition of switching `org_kas` on already excludes (every admin's tool and the web client updated first).
+
+## Web (`06-web.md` section 8.2)
+- The organizations' KAS logins on `/subscriptions/access` are the shared overview (a compact row per organization that opens its card, at most ten) with "Show all {n}" to the new full list `/subscriptions/access/kas` (the windowed list `settings.kas`, contracts `enums/ui-views.json`).
+
 ## Common (`common.json`)
 - The error detail `reason` takes `org_owned`, `human_only` and `org_rotate_first`.
 
@@ -35,6 +43,10 @@ A record of an organization stored while the switch was on stays stored: it is l
 - In a session (`agent_platform.relay`): `show-kas`, `reveal-kas`, `move-kas`, `delete-kas` and `subscriptions mailbox --from-kas` are refused (`not_in_session`); `set-kas` is refused there while `org_kas` is on (off, it stores the user's own record as before), and `subscriptions org-rotate` of an organization that holds its `kas` record (the hub's `human_only`, nothing changes).
 - New tool reasons: `org_kas_off`, `org_kas_missing`, `org_kas_login_missing`, `org_kas_exists`, `kas_org_missing`, `kas_org_ambiguous`, `kas_org_option`, `kas_not_org`, `kas_unverifiable`, `owner_changed`, `mailbox_present` and `address_changed` (the `error_reason` of a `store_failed` row of `--from-kas`), and the hub's `org_owned` and `human_only`.
   A row of `--from-kas` may be `unchanged` `candidate_changed` (also for an address a login replaced meanwhile) or `failed` `reread_failed` (its second read failed; nothing sent for it, the next subscription goes on).
+- `--from-kas` on the organization's path reserves the organization's KAS login for its run (the body field `takeover`, below).
+  A live reservation of another run is `hub_refused` `kas_takeover_running` with `until` before anything reaches the provider, and a run that lost its reservation marks the remaining subscriptions `failed` `takeover_lost` (nothing sent for them).
+  `show-kas` names a running one (`kas.takeover {by, until}`); new tool reasons `kas_takeover_running` and `takeover_lost`.
+- Every refusal of a command of one organization carries `org_id`, and its `next` names `--org <that organization>` in every command of it (`errors.PlatformError.to_json` fills `<org_id>`); `own_kas.next` and `must_move`'s `next` name `move-kas --org <org>`.
 - With the switch off (or against an older hub) every answer, `next` text and error of the tool's existing commands is the one of before, with the two exceptions below; only the new commands and `--org` answer `org_kas_off`.
 - The first exception, whatever the switch says (ADR-1892, open questions; `agent_platform.orgsubs`): when an epoch of the organization's key lies above every epoch the admin holds, `subscriptions org-rotate` answers `hub_refused` `org_key_missing` instead of `epoch_stale`, `author_not_writer` or `version_conflict`.
   In that case `subscriptions org` (a row's `unverifiable`), `subscriptions login`, `mailbox`, `rename`, `note`, `logout` and `use` with `--id` (`hub_refused`) and `subscriptions transfer --back` (an item's `failed` reason) name such a subscription `org_key_missing` instead of `epoch_stale` or `author_not_writer`, with a hint of its own; everything else is as before.

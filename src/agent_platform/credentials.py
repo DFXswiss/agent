@@ -255,11 +255,33 @@ KAS_LOGIN_RE = re.compile(r"[a-z0-9]{1,32}")
 """A KAS login (`contracts/credentials/kas.json`), the name of the account at the mail provider (`w0…`)."""
 
 
+KAS_FIELDS = frozenset({"login", "password"})
+TAKEOVER_FIELDS = frozenset({"by", "run", "until"})
+"""The reservation of `subscriptions mailbox --from-kas` in the organization's `kas` record (`kas_mailbox`): who holds
+it (`by`, a principal ID), the run (`run`, a UUIDv7 of that run) and when it ends (`until`, a time of the record's
+form); no secret."""
+
+
+def valid_takeover(value: object) -> bool:
+    """The optional field `takeover` of `contracts/credentials/kas.json` (`TAKEOVER_FIELDS`)."""
+    if not isinstance(value, dict) or set(value) != TAKEOVER_FIELDS:
+        return False
+    if not all(isinstance(value[key], str) and is_uuid7(value[key]) for key in ("by", "run")):
+        return False
+    try:
+        parse_time(value["until"])
+    except (CryptoError, TypeError, ValueError):
+        return False
+    return True
+
+
 def valid_kas(body: dict[str, Any]) -> bool:
-    """A body of `contracts/credentials/kas.json`: the login of a KAS account and its password."""
+    """A body of `contracts/credentials/kas.json`: the login of a KAS account and its password, and optionally the
+    reservation of a running takeover (`takeover`, `valid_takeover`)."""
     password = body.get("password")
+    fields = set(body)
     return (
-        set(body) == {"login", "password"}
+        (fields == KAS_FIELDS or (fields == KAS_FIELDS | {"takeover"} and valid_takeover(body["takeover"])))
         and _text(body["login"], KAS_LOGIN_RE)
         and isinstance(password, str)
         and 1 <= len(password) <= 1024

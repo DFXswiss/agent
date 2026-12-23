@@ -54,6 +54,8 @@ organization (the hub answers both alike), or a hub before the routes.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -65,13 +67,42 @@ from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.reader import excluded
 from agent_runner.crypto.credential import new_header, seal_credential
-from agent_runner.crypto.encoding import body_json, format_time
+from agent_runner.crypto.encoding import body_json, format_time, parse_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
 
 KIND = "kas"
 FEATURE = "org_kas"
 MOVE = "agent-platform credentials move-kas"
+TAKEOVER = "takeover"
+"""The optional field of the organization's record that reserves it for one run of `subscriptions mailbox --from-kas`
+(`agent_platform.kas_mailbox`, `credentials.valid_takeover`)."""
+clock: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731 - replaced in tests
+"""The time a reservation is compared with (`live`)."""
+
+
+def live(body: dict[str, Any]) -> dict[str, Any] | None:
+    """The reservation of a running takeover in a `kas` body while it lasts (`until` after now), else None."""
+    held = body.get(TAKEOVER)
+    if not isinstance(held, dict):
+        return None
+    return held if parse_time(str(held["until"])) > clock() else None
+
+
+@contextmanager
+def for_org(org: str) -> Iterator[None]:
+    """Every failure of a command of `org` names it (`org_id`), so the `next` of the failure names `--org <org_id>`
+    (`errors.PlatformError.to_json`) and never resolves to another organization of the caller."""
+    try:
+        yield
+    except PlatformError as error:
+        error.fields.setdefault("org_id", org)
+        raise
+
+
+def move_next(org: str | None) -> str:
+    """The command that moves the caller's own record to `org`; `--org <org_id>` to fill in without one."""
+    return f"{MOVE} --org {org if org is not None else '<org_id>'}"
 
 
 def org_kas_on(account: Account) -> bool:
@@ -149,8 +180,9 @@ def opened(account: Account, org: str, record: object) -> tuple[int, dict[str, A
     return version, header, body
 
 
-def own_kas(account: Account) -> dict[str, Any] | None:
-    """The caller's own `kas` record from before, as `{version, next}` naming the move (None without one)."""
+def own_kas(account: Account, org: str | None) -> dict[str, Any] | None:
+    """The caller's own `kas` record from before, as `{version, next}` naming the move to `org` (`move_next`; None
+    without an own record)."""
     record, body = read_record(account, KIND)
     if body is not None:
         body.clear()
@@ -158,14 +190,29 @@ def own_kas(account: Account) -> dict[str, Any] | None:
         return None
     header = record.get("header")
     version = header.get("version") if isinstance(header, dict) else None
-    return {"version": version, "next": MOVE}
+    return {"version": version, "next": move_next(org)}
 
 
-def own_hint(account: Account) -> dict[str, Any]:
+def own_hint(account: Account, org: str) -> dict[str, Any]:
     """`{"own_kas": {version, next}}` while the caller holds an own `kas` record, else nothing (module docstring);
-    called only on the organization's path, so only while the switch is on."""
-    found = own_kas(account)
+    called only on the organization's path of `org`, so only while the switch is on."""
+    found = own_kas(account, org)
     return {} if found is None else {"own_kas": found}
+
+
+def current(account: Account, org: str) -> tuple[int, dict[str, Any], dict[str, Any]] | None:
+    """`(version, header, body)` of the organization's record as `opened` checks it, None without one."""
+    found = fetch(account, org)
+    return None if found is None else opened(account, org, found["record"])
+
+
+def write_body(account: Account, org: str, header: dict[str, Any], version: int, body: dict[str, Any]) -> int:
+    """`body` as the next version of the organization's record of `header` (the same record ID), sealed by the caller
+    and stored with `PUT /v1/orgs/{org}/kas` and `expected_version` `version`: exactly one of two concurrent writers
+    succeeds, the other gets `version_conflict`. The stored version."""
+    epoch, record = _seal(account, org, str(header["id"]), version + 1, body)
+    answer = _write(account, org, epoch, "", {"record": record, "expected_version": version})
+    return int(str(answer.get("version", version + 1)))
 
 
 def _seal(account: Account, org: str, record_id: str, version: int, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -196,12 +243,28 @@ def _write(account: Account, org: str, epoch: int, part: str, body: dict[str, An
         raise
 
 
+def _kept(account: Account, org: str, record: object) -> dict[str, Any]:
+    """The reservation of a running takeover in the record a store replaces, while it lasts (`live`): the new login
+    keeps it, so the run that holds it is not overtaken by a second one; nothing of a record that does not open here."""
+    try:
+        _version, _header, body = opened(account, org, record)
+    except PlatformError:
+        return {}
+    held = live(body)
+    body.clear()
+    return {} if held is None else {TAKEOVER: dict(held)}
+
+
 def _store(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
     found = fetch(account, org)
     header = None if found is None else found["record"].get("header")
     version = int(header["version"]) if isinstance(header, dict) else 0
     record_id = str(header["id"]) if isinstance(header, dict) else uuid7()
-    epoch, record = _seal(account, org, record_id, version + 1, body)
+    stored = {**body, **({} if found is None else _kept(account, org, found["record"]))}
+    try:
+        epoch, record = _seal(account, org, record_id, version + 1, stored)
+    finally:
+        stored.clear()
     answer = _write(account, org, epoch, "", {"record": record, "expected_version": version})
     return {"stored": True, "version": answer.get("version")}
 
@@ -223,18 +286,19 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
         body.clear()
         raise PlatformError("invalid_argument", reason="kas")
     login = body["login"]
-    try:
+    with for_org(org):
         try:
-            result = _store(account, org, body)
+            try:
+                result = _store(account, org, body)
+            except PlatformError as error:
+                if error.fields.get("hub_error") != "version_conflict":
+                    raise
+                result = _store(account, org, body)
         except PlatformError as error:
-            if error.fields.get("hub_error") != "version_conflict":
-                raise
-            result = _store(account, org, body)
-    except PlatformError as error:
-        raise _refusal(error) from None
-    finally:
-        body.clear()
-    return {**result, "kind": KIND, "org_id": org, "login": login, **own_hint(account)}
+            raise _refusal(error) from None
+        finally:
+            body.clear()
+        return {**result, "kind": KIND, "org_id": org, "login": login, **own_hint(account, org)}
 
 
 def _refusal(error: PlatformError) -> PlatformError:
@@ -253,14 +317,22 @@ def show(account: Account, args: Any) -> dict[str, Any]:
     """`credentials show-kas` (module docstring): never the password."""
     require_on(account)
     org = resolve_org(account, getattr(args, "org", None))
-    found = fetch(account, org)
-    if found is None:
-        raise PlatformError("not_found", reason="org_kas_missing")
-    version, header, body = opened(account, org, found["record"])
-    login = body["login"]
-    body.clear()
-    shown = {"login": login, "version": version, "author": header.get("author"), "updated_at": found.get("updated_at")}
-    return {"org_id": org, "kas": shown, **own_hint(account)}
+    with for_org(org):
+        found = fetch(account, org)
+        if found is None:
+            raise PlatformError("not_found", reason="org_kas_missing")
+        version, header, body = opened(account, org, found["record"])
+        login, held = body["login"], live(body)
+        body.clear()
+        shown = {
+            "login": login,
+            "version": version,
+            "author": header.get("author"),
+            "updated_at": found.get("updated_at"),
+        }
+        if held is not None:  # a running takeover of `subscriptions mailbox --from-kas` (no secret)
+            shown[TAKEOVER] = {"by": held["by"], "until": held["until"]}
+        return {"org_id": org, "kas": shown, **own_hint(account, org)}
 
 
 def reveal(account: Account, args: Any) -> dict[str, Any]:
@@ -268,30 +340,33 @@ def reveal(account: Account, args: Any) -> dict[str, Any]:
     vnc.human_only(account, reason="owner_only")
     require_on(account)
     org = resolve_org(account, getattr(args, "org", None))
-    found = fetch(account, org)
-    if found is None:
-        raise PlatformError("not_found", reason="org_kas_missing")
-    version, header, body = opened(account, org, found["record"])
-    try:
-        # the record it opened by ID and version: one deleted and stored anew meanwhile is refused (`version_conflict`)
-        account.call("POST", _url(org, "/reveal"), {"record_id": str(header["id"]), "version": version})
-    except PlatformError as error:
+    with for_org(org):
+        found = fetch(account, org)
+        if found is None:
+            raise PlatformError("not_found", reason="org_kas_missing")
+        version, header, body = opened(account, org, found["record"])
+        try:
+            # the record it opened by ID and version: one deleted and stored anew meanwhile is `version_conflict`
+            account.call("POST", _url(org, "/reveal"), {"record_id": str(header["id"]), "version": version})
+        except PlatformError as error:
+            body.clear()
+            raise _refusal(error) from None
+        login, password = body["login"], body["password"]
         body.clear()
-        raise _refusal(error) from None
-    login, password = body["login"], body["password"]
-    body.clear()
-    return {"org_id": org, "login": login, "version": version, "password": password}
+        # the password exactly as stored: the JSON string of the answer keeps every space, tab and line break
+        return {"org_id": org, "login": login, "version": version, "password": password}
 
 
 def delete(account: Account, args: Any) -> dict[str, Any]:
     """`credentials delete-kas` (module docstring)."""
     require_on(account)
     org = resolve_org(account, getattr(args, "org", None))
-    try:
-        account.call("DELETE", _url(org))
-    except PlatformError as error:
-        raise _refusal(error) from None
-    return {"org_id": org, "kind": KIND, "deleted": True}
+    with for_org(org):
+        try:
+            account.call("DELETE", _url(org))
+        except PlatformError as error:
+            raise _refusal(error) from None
+        return {"org_id": org, "kind": KIND, "deleted": True}
 
 
 def _move_once(account: Account, org: str) -> dict[str, Any] | None:
@@ -318,26 +393,32 @@ def move(account: Account, args: Any) -> dict[str, Any]:
     """`credentials move-kas` (module docstring)."""
     require_on(account)
     org = resolve_org(account, getattr(args, "org", None))
-    try:
-        result = _move_once(account, org)
-    except PlatformError as error:
-        if error.fields.get("hub_error") != "version_conflict":
-            raise _refusal(error) from None
-        try:  # a version written meanwhile: read again once
+    with for_org(org):
+        try:
             result = _move_once(account, org)
-        except PlatformError as again:
-            raise _refusal(again) from None
-    if result is not None:
-        return result
-    found = fetch(account, org)
-    header = None if found is None else found["record"].get("header")
-    stored = {"version": header.get("version")} if isinstance(header, dict) else None
-    return {"moved": False, "org_id": org, "reason": "no_own_kas", "kas": stored}
+        except PlatformError as error:
+            if error.fields.get("hub_error") != "version_conflict":
+                raise _refusal(error) from None
+            try:  # a version written meanwhile: read again once
+                result = _move_once(account, org)
+            except PlatformError as again:
+                raise _refusal(again) from None
+        if result is not None:
+            return result
+        found = fetch(account, org)
+        header = None if found is None else found["record"].get("header")
+        stored = {"version": header.get("version")} if isinstance(header, dict) else None
+        return {"moved": False, "org_id": org, "reason": "no_own_kas", "kas": stored}
 
 
 def mark_own(account: Account, entries: list[dict[str, Any]]) -> None:
-    """`credentials list`: the user's own `kas` record names the move while the switch is on (module docstring)."""
+    """`credentials list`: the user's own `kas` record names the move while the switch is on (module docstring), with
+    `--org` of the organization `resolve_org` takes without one, else `--org <org_id>` to fill in."""
     rows = [entry for entry in entries if entry.get("kind") == KIND]
     if rows and org_kas_on(account):
+        try:
+            org: str | None = resolve_org(account, None)
+        except PlatformError:
+            org = None
         for entry in rows:
-            entry.update(must_move=True, next=MOVE)
+            entry.update(must_move=True, next=move_next(org))

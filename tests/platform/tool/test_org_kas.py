@@ -13,6 +13,7 @@ import io
 import json
 import logging
 import secrets
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -23,6 +24,7 @@ import pytest
 from agent_platform import (
     cli,
     commands,
+    credentials,
     devicereq,
     identities,
     kas,
@@ -36,7 +38,7 @@ from agent_platform import (
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
-from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.encoding import body_json, format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.state import DEVICE
@@ -580,6 +582,14 @@ def test_the_kas_commands_run_through_the_command_line(
     assert run("credentials", "delete-kas")[0] == 0
     code, missing, text = run("credentials", "show-kas")
     assert (code, missing["ok"], missing["error"], missing["reason"]) == (1, False, "not_found", "org_kas_missing")
+    # the refusal names the organization it is about in every command of its `next`
+    assert (missing["org_id"], missing["next"].count(f"--org {hub.org}")) == (hub.org, 2)
+    # the password exactly as stored, also its spaces, tab and line break: the JSON string of the answer keeps them
+    spaced = "  two  spaces\tand\na line  "
+    store(alice, spaced)
+    code, revealed, text = run("credentials", "reveal-kas")
+    assert (code, revealed["password"]) == (0, spaced)
+    assert json.dumps(spaced) in text
 
 
 def test_a_session_never_reads_stores_or_removes_the_kas_login(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -735,7 +745,7 @@ def test_a_company_account_waits_for_the_rotation_while_the_kas_logins_author_le
         identities.store_company(cast(Any, alice), hub.org, dict(COMPANY), None)
     found = caught.value.to_json()
     assert (found["error"], found["reason"], found["org_id"]) == ("hub_refused", "org_rotate_first", hub.org)
-    assert "agent-platform subscriptions org-rotate --org <org_id>" in str(found["next"])
+    assert f"agent-platform subscriptions org-rotate --org {hub.org}" in str(found["next"])
     assert (hub.epoch, dict(hub.company), hub.org_record) == before
     assert orgkas.show(cast(Any, alice), _args())["kas"]["login"] == KAS_LOGIN
     rotated = orgsubs.org_rotate(cast(Any, alice), _args(org=hub.org), cast(Any, None))
@@ -1087,11 +1097,16 @@ def test_an_own_record_is_named_until_it_is_moved(hub: Hub) -> None:
         "status": "verified",
         "login": KAS_LOGIN,
         "must_move": True,
-        "next": "agent-platform credentials move-kas",
+        "next": f"agent-platform credentials move-kas --org {hub.org}",
     }
     assert "must_move" not in entries[1]
     stored = store(alice)
-    assert stored["own_kas"] == {"version": 1, "next": "agent-platform credentials move-kas"}
+    assert stored["own_kas"] == {"version": 1, "next": f"agent-platform credentials move-kas --org {hub.org}"}
+    # without one organization the list cannot name, the command names the option to fill in
+    two = Person(hub, "alice", [_team(hub.org, "admin"), _team(OTHER_ORG, "admin")])
+    several: list[Json] = [{"kind": "kas"}]
+    orgkas.mark_own(cast(Any, two), several)
+    assert several[0]["next"] == "agent-platform credentials move-kas --org <org_id>"
     hub.features = {}
     off: list[Json] = [{"kind": "kas"}]
     orgkas.mark_own(cast(Any, alice), off)
@@ -1197,7 +1212,7 @@ def test_a_second_admin_runs_the_dry_run_with_the_organizations_login(
     assert "own_kas" not in answer  # carol holds no own KAS login
     # an own KAS login from before is named with the command that moves it, in the dry run and in a run
     _own_record(carol, "KASCANARY-carols-own")
-    hint = {"version": 1, "next": "agent-platform credentials move-kas"}
+    hint = {"version": 1, "next": f"agent-platform credentials move-kas --org {hub.org}"}
     assert kas_mailbox.from_kas(cast(Any, carol), dry, cast(Any, None))["own_kas"] == hint
     kas_api.accounts = []  # nothing matches: a run that changes nothing needs no device
     run = SimpleNamespace(id=None, all_missing=True, dry_run=False, wait=0, device=None, org=None)
@@ -1754,3 +1769,289 @@ def test_a_member_makes_no_key_and_an_admin_without_one_learns_that_it_exists(hu
         store(carol)
     assert missing.value.fields["reason"] == "org_key_missing"
     assert orgsubs.former_reader_key(hub.log, hub.org, None) is None
+
+
+# --- the reservation of the organization's login for one takeover (`kas_mailbox.Reservation`) ---
+
+
+def _kas_body(hub: Hub, reader: Person) -> Json:
+    """The organization's `kas` body as `reader` opens it (the reservation included)."""
+    found = orgkas.current(cast(Any, reader), hub.org)
+    assert found is not None
+    return found[2]
+
+
+def _reserve(hub: Hub, who: Person, left: timedelta) -> Json:
+    """Another run's reservation of the organization's login that ends `left` from now (in the past when negative)."""
+    found = orgkas.current(cast(Any, who), hub.org)
+    assert found is not None
+    version, header, body = found
+    held = {"by": who.actor, "run": uuid7(), "until": format_time(orgkas.clock() + left)}
+    orgkas.write_body(cast(Any, who), hub.org, header, version, {**body, "takeover": held})
+    return held
+
+
+def test_two_takeovers_at_once_never_replace_one_mailbox_password_twice(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two admins start `--from-kas` at once: the second, started while the first holds the reservation and is about to
+    replace the provider's password, is refused before it sends anything to the provider (`kas_takeover_running`, with
+    `until` and the organization in its `next`); the stored mailbox password is the provider's, and the first run
+    releases the reservation at its end."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    original = kas.Kas.set_password
+    second: list[PlatformError] = []
+
+    def set_while_another_starts(self: Any, mail: Any, password: str) -> None:
+        with pytest.raises(PlatformError) as refused_run:
+            kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+        second.append(refused_run.value)
+        original(self, mail, password)
+
+    monkeypatch.setattr(kas.Kas, "set_password", set_while_another_starts)
+    done = kas_mailbox.from_kas(cast(Any, carol), RUN, cast(Any, None))
+    assert done["subscriptions"][0]["result"] == "set_checked"
+    (refusal,) = second
+    assert (refusal.code, refusal.fields["reason"], refusal.fields["org_id"]) == (
+        "hub_refused",
+        "kas_takeover_running",
+        hub.org,
+    )
+    assert isinstance(refusal.fields["until"], str)
+    assert f"--org {hub.org}" in str(refusal.to_json()["next"])
+    assert hub.events == ["provider", "store", "check"]  # the second run sent nothing to the provider
+    assert _org_body(hub, ada, alice)["mailbox"]["imap_password"] == kas_api.passwords["m0000001"]
+    assert "takeover" not in _kas_body(hub, alice)
+
+
+def test_a_live_reservation_refuses_and_one_that_ran_out_is_taken_over(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]]
+) -> None:
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, PASSWORD)
+    _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    held = _reserve(hub, alice, timedelta(minutes=10))
+    with pytest.raises(PlatformError) as running:
+        kas_mailbox.from_kas(cast(Any, carol), RUN, cast(Any, None))
+    assert (running.value.fields["reason"], running.value.fields["until"]) == ("kas_takeover_running", held["until"])
+    assert (hub.events, kas_api.passwords) == ([], {})
+    assert _kas_body(hub, carol)["takeover"] == held  # the other run's reservation stays
+    # `show-kas` names a running takeover, without a secret
+    shown = orgkas.show(cast(Any, carol), _args())["kas"]
+    assert shown["takeover"] == {"by": alice.actor, "until": held["until"]}
+    # a run that stopped without ending: its reservation ran out, the next run takes it over
+    _reserve(hub, alice, timedelta(minutes=-1))
+    assert "takeover" not in orgkas.show(cast(Any, carol), _args())["kas"]
+    done = kas_mailbox.from_kas(cast(Any, carol), RUN, cast(Any, None))
+    assert done["subscriptions"][0]["result"] == "set_checked"
+    assert "takeover" not in _kas_body(hub, carol)
+
+
+@pytest.mark.parametrize("failure", ["provider", "store", "check", "crash"])
+def test_the_reservation_is_released_after_every_failure(
+    hub: Hub,
+    kas_api: KasFake,
+    boundary: list[tuple[str, Json, object]],
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    ada = _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    if failure == "provider":
+        kas_api.faults["update_mailaccount"] = ["password_syntax_incorrect"]
+    if failure == "check":
+        hub.answers["request-1"] = {"step": "done", "valid": False}
+    if failure == "store":
+        original = kas.Kas.set_password
+
+        def set_then_boxed(self: Any, mail: Any, password: str) -> None:
+            original(self, mail, password)
+            _org_mailbox(hub, ada, alice)
+
+        monkeypatch.setattr(kas.Kas, "set_password", set_then_boxed)
+    if failure == "crash":
+
+        def crashed(*_args: Any, **_kwargs: Any) -> Json:
+            assert "takeover" in _kas_body(hub, alice)  # held while the subscription is taken over
+            raise RuntimeError("stopped")
+
+        monkeypatch.setattr(kas_mailbox, "_take_over", crashed)
+    with pytest.raises((PlatformError, RuntimeError)):
+        kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    assert "takeover" not in _kas_body(hub, alice)
+
+
+def test_a_long_batch_renews_its_reservation_and_stops_once_it_is_lost(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each subscription takes six minutes: the reservation of twenty minutes is renewed before a subscription once
+    less than fifteen are left, so it outlasts the batch; when the login is removed meanwhile, the renewal finds it
+    lost and no further subscription is taken over (`failed` `takeover_lost`, nothing sent for it)."""
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    emails = ["ada@example.org", "ben@example.org", "cat@example.org"]
+    for email in emails:
+        _org_subscription(hub, alice, email)
+    kas_api.accounts = [mail_account(f"m000000{index}", email) for index, email in enumerate(emails, 1)]
+    start = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
+    now = [start]
+    monkeypatch.setattr(orgkas, "clock", lambda: now[0])
+    original = kas.Kas.set_password
+
+    def six_minutes(self: Any, mail: Any, password: str) -> None:
+        original(self, mail, password)
+        now[0] += timedelta(minutes=6)
+
+    monkeypatch.setattr(kas.Kas, "set_password", six_minutes)
+    written: list[object] = []
+    write = orgkas.write_body
+
+    def kept(account: Any, org: str, header: Json, version: int, body: Json) -> int:
+        written.append(body.get("takeover", {}).get("until"))
+        return write(account, org, header, version, body)
+
+    monkeypatch.setattr(orgkas, "write_body", kept)
+    done = kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    assert [row["result"] for row in done["subscriptions"]] == ["set_checked"] * 3
+    minutes = [20, 26, 32]
+    assert written == [*(format_time(start + timedelta(minutes=value)) for value in minutes), None]
+    # lost: the login is removed after the first subscription; the renewal before the second one finds it gone
+    store(alice, PASSWORD)
+    for email in emails:
+        _org_subscription(hub, alice, email.replace("@", "2@"))
+    kas_api.accounts = [mail_account(f"m000001{index}", email.replace("@", "2@")) for index, email in enumerate(emails)]
+    hub.events.clear()
+
+    def six_minutes_then_removed(self: Any, mail: Any, password: str) -> None:
+        six_minutes(self, mail, password)
+        hub.org_record = None
+
+    monkeypatch.setattr(kas.Kas, "set_password", six_minutes_then_removed)
+    with pytest.raises(PlatformError) as lost:
+        kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    taken = [row for row in _rows(lost.value) if row.get("result") != "unchanged"]
+    assert [row["reason"] for row in taken if row["result"] == "failed"] == ["takeover_lost", "takeover_lost"]
+    assert all(row["password_replaced"] is False for row in taken if row["result"] == "failed")
+    assert hub.events.count("provider") == 1
+
+
+def test_set_kas_keeps_a_running_reservation_and_the_dry_run_takes_none(hub: Hub, kas_api: KasFake) -> None:
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, PASSWORD)
+    _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    held = _reserve(hub, carol, timedelta(minutes=10))
+    store(alice, PASSWORD)  # a new login while carol's run holds the old one: the run keeps its reservation
+    assert _kas_body(hub, alice)["takeover"] == held
+    _reserve(hub, carol, timedelta(minutes=-1))
+    store(alice, PASSWORD)  # one that ran out is dropped
+    assert "takeover" not in _kas_body(hub, alice)
+    assert hub.org_record is not None
+    version = hub.org_record["header"]["version"]
+    kas_mailbox.from_kas(cast(Any, alice), _dry(), cast(Any, None))
+    assert (hub.org_record["header"]["version"], "takeover" in _kas_body(hub, alice)) == (version, False)
+
+
+def test_every_hint_of_an_organizations_command_names_that_organization(hub: Hub) -> None:
+    """A private organization beside a team organization, and several team organizations: a refusal of a command of
+    one organization names that organization (`org_id`) and `--org <it>` in every command of its `next`, so a
+    follow-up never resolves to another organization of the caller; the own login's move names it too."""
+    private = Person(hub, "alice", [_team(OTHER_ORG, "admin"), {"org_id": hub.org, "role": "admin", "private": True}])
+    orgkas.store(cast(Any, private), _args(login=KAS_LOGIN, org=hub.org), SECRET)
+    _own_record(private)
+    with pytest.raises(PlatformError) as exists:
+        orgkas.move(cast(Any, private), _args(org=hub.org))
+    found = exists.value.to_json()
+    step = str(found["next"])
+    assert (found["reason"], found["org_id"]) == ("org_kas_exists", hub.org)
+    for command in ("show-kas", "delete-kas", "move-kas"):
+        assert f"credentials {command} --org {hub.org}" in step
+    assert "<org_id>" not in step
+    assert orgkas.show(cast(Any, private), _args(org=hub.org))["own_kas"]["next"].endswith(f"--org {hub.org}")
+    # several team organizations: the organization named, never one the tool would choose itself
+    several = Person(hub, "carol", [_team(hub.org, "admin"), _team(OTHER_ORG, "admin")])
+    hub.org_record = None
+    for run in (orgkas.show, orgkas.delete):
+        with pytest.raises(PlatformError) as missing:
+            run(cast(Any, several), _args(org=hub.org))
+        assert str(missing.value.to_json()["next"]).count(f"--org {hub.org}") == 2
+    with pytest.raises(PlatformError) as login_missing:
+        kas_mailbox.from_kas(cast(Any, several), SimpleNamespace(**{**vars(RUN), "org": hub.org}), cast(Any, None))
+    assert login_missing.value.fields["reason"] == "org_kas_login_missing"
+    assert str(login_missing.value.to_json()["next"]).count(f"--org {hub.org}") == 2
+    with pytest.raises(PlatformError) as ambiguous:
+        orgkas.show(cast(Any, several), _args())
+    assert "--org <org_id>" in str(ambiguous.value.to_json()["next"])  # no organization to fill in
+    for reason in ("org_key_missing", "org_rotate_first", "kas_takeover_running", "human_only", "org_owned"):
+        step = str(PlatformError("hub_refused", reason=reason, org_id=hub.org).to_json()["next"])
+        assert f"--org {hub.org}" in step, reason
+        assert "<org_id>" not in step, reason
+
+
+def test_the_reservation_reads_again_after_a_concurrent_write_and_never_removes_another_runs(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first write of the reservation meets a version written meanwhile (a store, a rotation) and is read again
+    once; at its end a run removes only its own reservation, never one another run took over meanwhile."""
+    alice, carol = person(hub, "alice"), person(hub, "carol")
+    store(alice, PASSWORD)
+    _org_subscription(hub, alice, "ada@example.org")
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org")]
+    hub.put_conflicts = 1
+    done = kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    assert (done["subscriptions"][0]["result"], hub.put_conflicts) == ("set_checked", 0)
+    assert "takeover" not in _kas_body(hub, alice)
+    # carol's run: its reservation is replaced meanwhile (another run after it ran out), so its end leaves that one
+    _org_subscription(hub, alice, "ben@example.org")
+    kas_api.accounts = [mail_account("m0000002", "ben@example.org")]
+    original = kas.Kas.set_password
+    taken: list[Json] = []
+
+    def set_then_taken_over(self: Any, mail: Any, password: str) -> None:
+        original(self, mail, password)
+        taken.append(_reserve(hub, alice, timedelta(minutes=10)))
+
+    monkeypatch.setattr(kas.Kas, "set_password", set_then_taken_over)
+    kas_mailbox.from_kas(cast(Any, carol), RUN, cast(Any, None))
+    assert _kas_body(hub, alice)["takeover"] == taken[0]
+
+
+def test_a_renewal_the_hub_does_not_answer_ends_the_run_with_its_failure(
+    hub: Hub, kas_api: KasFake, boundary: list[tuple[str, Json, object]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A renewal that fails for another reason than a lost reservation is the run's failure: nothing further is taken
+    over, and the release is tried all the same (a failed release ends at `until`)."""
+    alice = person(hub, "alice")
+    store(alice, PASSWORD)
+    for email in ("ada@example.org", "ben@example.org"):
+        _org_subscription(hub, alice, email)
+    kas_api.accounts = [mail_account("m0000001", "ada@example.org"), mail_account("m0000002", "ben@example.org")]
+    now = [datetime(2026, 12, 23, 12, 0, tzinfo=UTC)]
+    monkeypatch.setattr(orgkas, "clock", lambda: now[0])
+    original = kas.Kas.set_password
+
+    def set_then_unanswered(self: Any, mail: Any, password: str) -> None:
+        original(self, mail, password)
+        now[0] += timedelta(minutes=6)
+        hub.kas_answer = refused("unavailable")
+
+    monkeypatch.setattr(kas.Kas, "set_password", set_then_unanswered)
+    with pytest.raises(PlatformError) as failed:
+        kas_mailbox.from_kas(cast(Any, alice), RUN, cast(Any, None))
+    assert (failed.value.fields.get("hub_error"), failed.value.fields["org_id"]) == ("unavailable", hub.org)
+    assert hub.events.count("provider") == 1
+
+
+def test_a_reservation_of_another_form_is_no_kas_body() -> None:
+    plain = {"login": KAS_LOGIN, "password": SECRET}
+    held = {"by": uuid7(), "run": uuid7(), "until": TS}
+    assert credentials.valid_kas({**plain, "takeover": held})
+    shapes: list[object] = [[], {**held, "extra": 1}, {**held, "by": "x"}, {**held, "run": 7}, {**held, "until": "x"}]
+    for bad in shapes:
+        assert not credentials.valid_kas({**plain, "takeover": bad}), bad
