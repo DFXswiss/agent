@@ -28,6 +28,12 @@ CI is `derive.rollup` of the conclusions of the head's check runs and commit sta
 approval policy names the model of Review 2 for the base, the newest Review 2 counts only when it is invalid or of that
 model (`counted_review`), as the guard and the coordinator choose it; `hub.core_review` keeps every review comment
 with its model.
+
+While the switch `records_decide` is on (`Context.records_decide`, docs/platform/pull-request-records.md, "The record
+decides"), a review comment decides nothing: `write_pull` parses none, writes no row of `hub.core_review` for it and
+counts the runs from the review records of the current head alone (`recorded_runs`); the rows of comments parsed
+before the switch stay as history and authorize nothing. The review records write their rows and the review columns
+themselves (`agent_hub.pulls.records`).
 """
 
 from __future__ import annotations
@@ -44,6 +50,7 @@ from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
+from agent_hub.records import store as records_store
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
 MAX_VALUE_BYTES = 1024
@@ -358,6 +365,77 @@ class Context:
 
     heavy: frozenset[str]
     one_review_authors: tuple[str, ...]
+    classes: bool = False
+    """The switch `finding_classes` of the hub (ADR-2294): on, a v2 review block counts `merge_blockers` in place of
+    `blocks_merge` (`a38_reviews.read_comment_once`, `blocks_merge_of`)."""
+    records: bool = False
+    """The switch `pull_records`: a review comment new to the hub is compared with the review record of its run and
+    head (`agent_hub.records.store.compare_with_record`)."""
+    records_decide: bool = False
+    """The switch `records_decide` for a coordinated repository (the reader sets it only for an entry of
+    `core_repos.json`; docs/platform/pull-request-records.md, "The record decides"): the review columns
+    come from the review records of the current head (`recorded_runs`), and a parsed review comment writes no row of
+    `hub.core_review` and sets nothing; off, the comments decide as before."""
+
+
+HEAD_REVIEWS = (
+    "SELECT v.run, v.head_sha, v.result, v.defects, v.model, v.at FROM hub.pull_record x"
+    " JOIN hub.core_review v ON v.record_id = x.id WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s"
+    " AND x.kind = 'review'"
+)
+"""The review rows of the review records of a head: at most one per run (the unique index `pull_record_review` of the
+records, each record's row by the unique index `core_review_record`), so at most two rows. A row of a comment has no
+record and is never read here: it stays as history and authorizes nothing."""
+RECORD_COUNTS = (
+    "SELECT count(*) FILTER (WHERE run = 1), count(*) FILTER (WHERE run = 2) FROM hub.core_review"
+    " WHERE repo_id = %s AND number = %s AND record_id IS NOT NULL"
+)
+"""How many review records of each run the pull request has over all its heads (one index range of
+`core_review_number`): the counts of the review columns, apart from the runs of the head, so no limit drops a run."""
+
+
+def recorded_runs(
+    connection: Any, repo: Repo, base: str, number: int, head_sha: str
+) -> tuple[rules.RunState, rules.RunState, str | None]:
+    """Review 1 and Review 2 of the pull request from the review records of its current head `head_sha` alone
+    (`HEAD_REVIEWS`; a run without a record there has no result), counted as `runs` counts them (a Review 2 only of the
+    policy's model), with the counts of all its review records (`RECORD_COUNTS`). A return to an earlier head finds
+    that head's records again; a comment counts for nothing."""
+    rows = connection.execute(HEAD_REVIEWS, (repo.id, number, head_sha)).fetchall()
+    reviewed = [
+        (
+            rules.ReviewComment(0, int(run), head, result, at),
+            a38_reviews.Review(int(run), head, result, None if defects is None else int(defects), model),
+        )
+        for run, head, result, defects, model, at in rows
+    ]
+    first, second, model = runs(connection, repo, base, number, reviewed)
+    counted = connection.execute(RECORD_COUNTS, (repo.id, number)).fetchone()
+    count1, count2 = (0, 0) if counted is None else (int(counted[0]), int(counted[1]))
+    return replace(first, count=count1), replace(second, count=count2), model
+
+
+def runs(
+    connection: Any, repo: Repo, base: str, number: int, reviewed: Sequence[tuple[Any, a38_reviews.Review]]
+) -> tuple[rules.RunState, rules.RunState, str | None]:
+    """Review 1 and Review 2 of the pull request from `(comment, review)` pairs, each with `comment_id` and `at`, and
+    the policy's Review 2 model they were counted under: the newest Review 2 counts only when `counted_review` lets it
+    (module docstring)."""
+    review_comments = [
+        rules.ReviewComment(comment.comment_id, review.run, review.head, review.result, comment.at)
+        for comment, review in reviewed
+    ]
+    first, second = rules.reviews(review_comments)
+    last_review2 = newest_review2(reviewed)
+    # the policy's model the runs were counted under, kept with the row (`Stored.review2_model`, `reader._differs`)
+    model = None if last_review2 is None else review2_model(repo.full_name, base)
+    if (
+        last_review2 is not None
+        and not counted_review(last_review2, model)
+        and not counted_review(last_review2, model, _fallback(connection, repo, base, number))
+    ):
+        second = replace(second, result=None, head=None)  # the newest Review 2 names another model: none counts
+    return first, second, model
 
 
 @dataclass(frozen=True)
@@ -403,10 +481,22 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tu
     return last[0], last[1], last[2], current, pending
 
 
-def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime) -> bool:
+def _write_reviews(
+    connection: Any,
+    repo: Repo,
+    pull: Pull,
+    comments: Sequence[Any],
+    now: datetime,
+    *,
+    classes: bool = False,
+    records: bool = False,
+) -> bool:
     """The A38 review comments of `pull` (`hub.core_review`), each with whether it blocks the merge
     (`blocks_merge_of`, written in the same upsert, so a record that reads as Review 1 or invalid now clears its flag
-    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7)."""
+    with its run and result); True when one is new or changed (the flag alone shows on no read of section 7).
+    `classes` is the switch `finding_classes` (ADR-2294): on, the flag is that of the block's `merge_blockers`. With
+    `records` (the switch `pull_records`) a comment new to the hub is compared with the review record of its run and
+    head (`agent_hub.records.store.compare_with_record`)."""
     rows = connection.execute(
         "SELECT comment_id, run, head_sha, result, defects, model FROM hub.core_review"
         " WHERE repo_id = %s AND number = %s",
@@ -438,11 +528,17 @@ def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[A
                 comment.author,
                 comment.at,
                 now,
-                blocks_merge_of(comment.body, review),
+                blocks_merge_of(comment.body, review, classes=classes),
             ),
         )
         found = (review.run, review.head, review.result, review.defects, review.model)
         changed = changed or stored.get(comment.comment_id) != found
+        if records and comment.comment_id not in stored:
+            # pull request records: compared where the second of comment and record arrives, once per comment
+            facts = (review.result, review.defects, review.model)
+            records_store.compare_with_record(
+                connection, repo.id, pull.number, review.head, run=review.run, comment=facts
+            )
     # a row of a comment GitHub no longer lists was read too: the pull request is read once for the model, never again
     connection.execute(
         "UPDATE hub.core_review SET model_read = true WHERE repo_id = %s AND number = %s AND NOT model_read",
@@ -458,6 +554,10 @@ def _review_text(first: str | None, first_on_head: bool, second: str | None, sec
         return f"{result or 'none'}{'@head' if on_head else ''}"
 
     return f"1:{one(first, first_on_head)} 2:{one(second, second_on_head)}"
+
+
+review_text = _review_text
+"""`_review_text` for the writer of the review columns from the review records (`agent_hub.pulls.records`)."""
 
 
 def _value(value: Any) -> str | None:
@@ -534,14 +634,19 @@ def fallback_model(connection: Any, repo: Repo, pull: Pull) -> str | None:
     the preferred one is decided and one of the pull request's tasks fell back (ADR-1882 amendment of 2026-12-23,
     `agent_hub.agents.review2_fallback.for_pull`); None otherwise. Read only for a Review 2 the decided model does not
     count, so a pull request without one runs no statement for it."""
+    return _fallback(connection, repo, pull.base, pull.number)
+
+
+def _fallback(connection: Any, repo: Repo, base: str, number: int) -> str | None:
+    """`fallback_model` of the pull request `number` into `base`."""
     from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
     from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
 
     try:
-        fallback = policy.load().review2_fallback(repo.full_name, pull.base) if repo.full_name else None
+        fallback = policy.load().review2_fallback(repo.full_name, base) if repo.full_name else None
     except ValueError:
         return None
-    if fallback is None or not review2_fallback.for_pull(connection, repo.id, pull.number):
+    if fallback is None or not review2_fallback.for_pull(connection, repo.id, number):
         return None
     return fallback
 
@@ -576,22 +681,16 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
-    found = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in pull.comments]
-    reviewed = [(comment, review) for comment, review in found if review is not None]
-    review_comments = [
-        rules.ReviewComment(comment.comment_id, review.run, review.head, review.result, comment.at)
-        for comment, review in reviewed
-    ]
-    first, second = rules.reviews(review_comments)
-    last_review2 = newest_review2(reviewed)
-    # the policy's model the runs were counted under, kept with the row (`Stored.review2_model`, `reader._differs`)
-    model = None if last_review2 is None else review2_model(repo.full_name, pull.base)
-    if (
-        last_review2 is not None
-        and not counted_review(last_review2, model)
-        and not counted_review(last_review2, model, fallback_model(connection, repo, pull))
-    ):
-        second = replace(second, result=None, head=None)  # the newest Review 2 names another model: none counts
+    reviewed: Sequence[tuple[Any, a38_reviews.Review]] = ()
+    if context.records_decide:
+        # the record decides: the runs come from the review records of the head, and no comment is parsed into them
+        first, second, model = recorded_runs(connection, repo, pull.base, pull.number, pull.head_sha)
+    else:
+        found = [
+            (comment, a38_reviews.read_comment_once(comment.body, classes=context.classes)) for comment in pull.comments
+        ]
+        reviewed = [(comment, review) for comment, review in found if review is not None]
+        first, second, model = runs(connection, repo, pull.base, pull.number, reviewed)
     ci, counts = _ci(pull.checks)
     facts = derive.Facts(
         state=pull.state,
@@ -684,8 +783,12 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         )
     heavy = context.heavy if derived.release else frozenset()
     checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
-    reviews = _write_reviews(connection, repo, pull, reviewed, now)
-    mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
+    reviews = False
+    if not context.records_decide:
+        reviews = _write_reviews(
+            connection, repo, pull, reviewed, now, classes=context.classes, records=context.records
+        )
+        mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
     return Written(answered or checks or reviews, mergeable_unanswered(pull))
 
@@ -698,12 +801,13 @@ def mergeable_unanswered(pull: Pull) -> bool:
     return pull.state == "open" and pull.mergeable not in ("MERGEABLE", "CONFLICTING")
 
 
-def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None:
+def blocks_merge_of(body: str | None, review: a38_reviews.Review, *, classes: bool = False) -> bool | None:
     """Whether a valid Review 2 record blocks the merge, as the guard reads its signal (the gate's own
     `guard_copy._second_run_merge_signal`: true drafts, false clears); None for Review 1, an invalid record and a
     record that gives no signal. The merge gate checks the model of a clearing record before its defects, so a record
     with defects that does not block, of another model, is refused for its model (ADR-1882 decision 8 as amended on
-    2026-12-21, `agent_hub.openpulls.store.review2_due`)."""
+    2026-12-21, `agent_hub.openpulls.store.review2_due`). With the switch `finding_classes` on (`classes`) the signal
+    of a v2 block is its count `merge_blockers` > 0 (ADR-2294), kept in the same boolean column."""
     from agent_hub.automerge.rules.guard_copy import _second_run_merge_signal  # noqa: PLC0415 - the gate's own reading
 
     if review.run != 2 or review.result == "invalid":
@@ -712,7 +816,7 @@ def blocks_merge_of(body: str | None, review: a38_reviews.Review) -> bool | None
         payload = a38_reviews.parse_review_block(body or "")
     except a38_reviews.ReviewError:
         return None
-    return _second_run_merge_signal(payload)
+    return _second_run_merge_signal(payload, classes=classes)
 
 
 def mark_unlisted(connection: Any, repo: Repo, number: int, listed: Sequence[int]) -> None:

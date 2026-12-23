@@ -70,8 +70,12 @@ export const MERGE_REQUESTS = 'merge_requests';
 /** Whether this hub has merge requests switched on. */
 export const mergeRequestsOn = (state: StoreState): boolean => featureOn(state.config.config, MERGE_REQUESTS);
 
-/** The to-do list of a task (pull-request-records.md): a switch of its own; the web shows no page of it yet. */
-export const TASK_TODOS = 'task_todos';
+/** The start of the heavy checks of a head as a platform action (pull-request-records.md, "The comments end"): the
+ *  pull request page offers it only while the hub has the switch on. */
+export const CI_START_ACTION = 'ci_start_action';
+
+/** Whether this hub has the start of heavy checks switched on. */
+export const ciStartOn = (state: StoreState): boolean => featureOn(state.config.config, CI_START_ACTION);
 
 /** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */
 export const MILESTONES = 'milestones';
@@ -192,6 +196,27 @@ export const COORDINATOR_DEFAULT = 'coordinator_default';
 
 /** Whether this hub has the coordinator as the chosen default of a new task switched on. */
 export const coordinatorDefaultOn = (state: StoreState): boolean => featureOn(state.config.config, COORDINATOR_DEFAULT);
+
+/** The records of a pull request (docs/platform/pull-request-records.md, "The page"): on, the page
+ *  `/github/:owner/:repo/pull/:number` shows per organization that links the pull request the reviews of its head, the
+ *  other records of the head and the earlier heads (`ui/records/PullRecords.tsx`). Off, the page is as before; no new
+ *  route is behind it. */
+export const PULL_RECORDS = 'pull_records';
+
+/** Whether this hub has the records of a pull request switched on. */
+export const pullRecordsOn = (state: StoreState): boolean => featureOn(state.config.config, PULL_RECORDS);
+
+/** The to-do list of a task (docs/platform/pull-request-records.md, "The to-do list of a task"): on, the tab "Details"
+ *  of a task shows its to-dos with add, done and drop by the person's rights, and the page of a pull request shows the
+ *  to-dos of its task with those it left marked (`ui/records/TodoList.tsx`); the full list of a task is the route
+ *  `/o/:org/t/:task/todos` (`TODOS_ROUTE`). Off, none of it is shown and the route is the not-found page. */
+export const TASK_TODOS = 'task_todos';
+
+/** Whether this hub has the to-do list of a task switched on. */
+export const taskTodosOn = (state: StoreState): boolean => featureOn(state.config.config, TASK_TODOS);
+
+/** The `handle` of the route of the full to-do list of a task. */
+export const TODOS_ROUTE: FeatureHandle = { feature: TASK_TODOS };
 
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
