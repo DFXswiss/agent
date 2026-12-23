@@ -73,7 +73,8 @@ def test_the_replay_audit_lookup_reads_its_index_within_the_bound_in_its_generic
     for mode in ("auto", "force_generic_plan"):
         with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
             connection.execute(f"SET plan_cache_mode = {mode}")
-            for name, target, expected in (("operation", operation, [("rejected", None, None)]), ("missing", missing, [])):
+            cases = (("operation", operation, [("rejected", None, None)]), ("missing", missing, []))
+            for name, target, expected in cases:
                 took, rows = _timed(connection, register.REPLAY_AUDIT, (org, target, task))
                 assert rows == expected, (name, rows)
                 assert connection.execute(BEFORE, (task, target)).fetchall() == expected, name
