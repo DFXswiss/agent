@@ -992,10 +992,8 @@ def _review_fallback(
     found = _review_decision(connection, request, task, held, known.features, now=now)
     if isinstance(found, combinations.Combination):
         device = _place(connection, task, parent, request, now=now, reviewer=found)
-        placed = _PLACED.get()
         if device is not None:
-            if placed is not None:
-                placed[request.operation_id] = device
+            _placed()[request.operation_id] = device
             return request
         found = _no_device(request)
     if not isinstance(found, review2_fallback.Fallback):
@@ -1003,14 +1001,13 @@ def _review_fallback(
     return _fall_back(request, found, announced)
 
 
-def _no_device(request: RegistrationRequest) -> review2_fallback.Fallback | None:
-    """The fallback of a reviewer of the preferred model that no device takes now (reason `no_device`)."""
-    found = None if request.child_model is None else review_child.preferred_of(str(request.child_model))
-    if found is None:
-        return None
-    program, base_model = found
+def _no_device(request: RegistrationRequest) -> review2_fallback.Fallback:
+    """The fallback of a reviewer of the preferred model that no device takes now (reason `no_device`); only for a
+    request `review_child.decide` gave its own combination, whose model is a preferred Review 2 model."""
+    model = str(request.child_model)
+    program, base_model = cast(tuple[str, str], review_child.preferred_of(model))
     return review2_fallback.Fallback(
-        model=base_model, preferred=str(request.child_model), program=program, reason=review2_fallback.NO_DEVICE
+        model=base_model, preferred=model, program=program, reason=review2_fallback.NO_DEVICE
     )
 
 
@@ -1025,18 +1022,22 @@ def _fresh_review() -> None:
     _PLACED.set({})
 
 
+def _placed() -> dict[str, UUID]:
+    """The reviewers placed in the registration under way (`_PLACED`, set by `register` through `_fresh_review`)."""
+    return cast(dict[str, UUID], _PLACED.get())
+
+
 def _fall_back(
     request: RegistrationRequest, fallback: review2_fallback.Fallback, announced: frozenset[str]
 ) -> RegistrationRequest:
-    """The request on the fallback's model (`_review_fallback`), kept as this registration's decision; a refusal where
-    the parent's device would not start the child on it."""
-    kept = _REVIEWED.get()
+    """The request on the fallback's model (`_review_fallback`), kept as this registration's decision (`_REVIEWED`,
+    set by `register` through `_fresh_review`); a refusal where the parent's device would not start the child on
+    it."""
+    kept = cast(dict[str, Reviewed], _REVIEWED.get())
     if MODEL_ACCESS_ORDER not in announced:
-        if kept is not None:
-            kept[request.operation_id] = review_child.Refused(fallback.reason)
+        kept[request.operation_id] = review_child.Refused(fallback.reason)
         return request
-    if kept is not None:
-        kept[request.operation_id] = fallback
+    kept[request.operation_id] = fallback
     return request.model_copy(update={"child_model": fallback.model})
 
 
@@ -1168,11 +1169,11 @@ def _child_placement(
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
     reviewer = _review_child(connection, request, task)
-    placed = _PLACED.get()
+    # a reviewer with its own combination was placed by `_review_fallback` (else it fell back there)
     device = (
-        placed[request.operation_id]
-        if reviewer is not None and placed is not None and request.operation_id in placed
-        else _place(connection, task, parent, request, now=now, reviewer=reviewer)
+        _placed()[request.operation_id]
+        if reviewer is not None
+        else _place(connection, task, parent, request, now=now, reviewer=None)
     )
     if device is None:
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated

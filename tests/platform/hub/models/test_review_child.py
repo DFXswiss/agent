@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -389,6 +390,48 @@ def test_a_refused_review_child_falls_back_when_no_device_of_its_program_takes_t
     assert keys.rows("SELECT reason, model FROM hub.review2_fallback WHERE task_id = %s", task) == [
         ("no_device", FABLE)
     ]
+
+
+def test_a_held_attempt_of_a_refused_review_child_falls_back_and_waits_for_its_hold(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 amendment of 2026-12-23: an attempt held by the limit of refusals in a row (`plan.held`) waits for its
+    hold without a device, as before, but as an ordinary child on the base's model, so it never waits for a device of
+    the second program; the task keeps the fallback `no_device`."""
+    from agent_hub.scheduler import settings as scheduler_settings  # noqa: PLC0415
+
+    monkeypatch.setattr(scheduler_settings, "capacity_refusals", lambda: 1)
+    task, _session, child, _other = _refused_review_child(keys, monkeypatch, runs=True)
+    [(attempt, device)] = _attempts_of(keys, child)
+    assert device is None
+    assert keys.rows("SELECT requested_model, not_before IS NOT NULL FROM hub.session WHERE id = %s", attempt) == [
+        (FABLE, True)
+    ]
+    assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", attempt) == []
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("no_device",)]
+
+
+def test_an_attempt_without_a_preferred_model_has_no_fallback() -> None:
+    """`child_retry._fallback`: a refused child without its own combination, or whose model is no preferred Review 2
+    model of the shipped policy, has no fallback (its attempt is placed as before)."""
+    from agent_hub.sessions import child_retry  # noqa: PLC0415
+
+    class Rows:
+        def __init__(self, row: Any) -> None:
+            self.row = row
+
+        def execute(self, *_: Any) -> Any:
+            return self
+
+        def fetchone(self) -> Any:
+            return self.row
+
+    plan: Any = SimpleNamespace(refused=UUID(int=1))
+    assert child_retry._fallback(Rows(None), plan) is None  # type: ignore[arg-type]
+    assert child_retry._fallback(Rows(("gpt-5.2-codex",)), plan) is None  # type: ignore[arg-type]
+    found = child_retry._fallback(Rows((ASTRA,)), plan)  # type: ignore[arg-type]
+    assert found is not None
+    assert (found.model, found.preferred, found.reason) == (FABLE, ASTRA, "no_device")
 
 
 def test_a_refused_review_child_is_placed_at_once_on_a_device_that_runs_the_program(
