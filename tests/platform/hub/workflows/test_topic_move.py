@@ -406,6 +406,82 @@ def test_a_small_move_of_another_organization_is_not_held_behind_a_large_one(
     assert _row(desk, large)[0] == "done"
 
 
+def test_a_failed_read_ahead_leaves_the_step_to_run(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The read ahead (`warm`) decides nothing: when it fails, the step goes on, reads the pages itself and moves its
+    tasks; the failure is logged without its text and counted against no move."""
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    subject, tasks, _new, own = _changed(desk, count=2)
+
+    def warm(*args: Any, **kwargs: Any) -> list[UUID]:
+        raise psycopg.OperationalError("the connection was lost: secret text")
+
+    monkeypatch.setattr(moves, "warm", warm)
+    with caplog.at_level("WARNING", logger="agent_hub.workflows"):
+        assert moves.run(_context(desk)) == 2
+    assert _held(desk, tasks) == [own[0]] * 2
+    assert _row(desk, subject)[:3] == ("running", 0, None)
+    logged = [record.getMessage() for record in caplog.records if record.name == "agent_hub.workflows"]
+    assert logged == ["workflows.moves: the pages of a step could not be read ahead: OperationalError"]
+    assert _unannounced(desk) == []
+
+
+def test_a_failed_read_of_the_frames_after_the_commit_keeps_the_step(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The frames of a step are read after its commit (`announce`): when that read fails, the step's moves stand - they
+    committed -, no failure is counted against the move, no frame is sent, and the error is logged without its text."""
+    monkeypatch.setattr(moves, "BATCH", 1)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    subject, tasks, _new, own = _changed(desk, count=2)
+    flushed: list[int] = []
+
+    def announce(*args: Any, **kwargs: Any) -> None:
+        raise psycopg.OperationalError("the connection was lost: secret text")
+
+    monkeypatch.setattr(moves, "announce", announce)
+    monkeypatch.setattr(moves.Effects, "flush", lambda self: flushed.append(1))
+    with caplog.at_level("ERROR", logger="agent_hub.workflows"):
+        assert moves.run(_context(desk)) == 1
+    assert _held(desk, tasks).count(own[0]) == 1
+    assert _row(desk, subject)[:3] == ("running", 0, None)
+    assert flushed == []
+    logged = [record.getMessage() for record in caplog.records if record.name == "agent_hub.workflows"]
+    assert logged == ["workflows.moves: the frames of a step could not be read: OperationalError"]
+    _drain(desk)
+    assert _held(desk, tasks) == [own[0]] * 2
+
+
+def test_a_step_that_finds_probes_max_empty_statuses_stores_the_rest_and_the_next_goes_on(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step drops at most `PROBES_MAX` statuses it finds without a task; with statuses still left it stores the
+    shorter list - the order kept, no cursor - moves nothing and ends, and the next step goes on with the rest."""
+    monkeypatch.setattr(moves, "PROBES_MAX", 2)
+    monkeypatch.setattr(moves, "PASS_STEPS", 1)
+    old, (a1, a2) = _flow(desk)
+    new, own = _flow(desk)
+    spare, (c1, _c2) = _flow(desk)
+    subject = topic(desk)
+    assert assign(desk, subject, old.id).status_code == 200
+    tasks = _tasks(desk, subject, a1, 2)
+    assert assign(desk, subject, new.id, {a1: own[0]}).status_code == 200
+    empty = [UUID(a2), UUID(c1), UUID(spare.statuses[1]["status_id"])]
+    with desk.hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.topic_move SET statuses = %s::uuid[] || statuses WHERE topic_id = %s", (empty, subject)
+        )
+    assert moves.run(_context(desk)) == 0
+    assert desk.rows(
+        "SELECT state, statuses, cursor_status, cursor, moved FROM hub.topic_move WHERE topic_id = %s", subject
+    ) == [("running", [empty[2], UUID(a1)], None, None, 0)]
+    assert _held(desk, tasks) == [a1] * 2
+    _drain(desk)
+    assert _row(desk, subject)[0] == "done"
+    assert _held(desk, tasks) == [own[0]] * 2
+
+
 def test_a_step_commits_with_the_default_durability(desk: Desk) -> None:
     """A step's commit waits for the disk as every commit of the hub does: whether a commit may skip the flush is the
     owner's decision still open for the read log (ADR-063 section 3), which this job does not take ahead of it."""
