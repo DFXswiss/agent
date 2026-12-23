@@ -547,9 +547,18 @@ class Explaining:
         return self.connection.execute(query, params)
 
 
-def test_every_statement_reads_by_key_or_one_index_range(writer: psycopg.Connection[Any], scene: Scene) -> None:
+def test_every_statement_reads_by_key_or_one_index_range(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], scene: Scene
+) -> None:
     """ADR-1191: every read and every guarded write of the storage is served by an index in the order it needs - no
-    scan of a table, no sort; no call of the hub runs them yet, so no call changes."""
+    scan of a table, no sort; no call of the hub runs them yet, so no call changes. The pull request has records of
+    many earlier heads, so the planner sees a table where the range of one head is small."""
+    writer.execute(
+        "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, at) SELECT gen_random_uuid(),"
+        " %s, %s, %s, %s, 'notice', lpad(to_hex(n), 40, '0'), %s FROM generate_series(1, 400) AS n",
+        (scene.org, scene.wg, scene.repo, NUMBER, NOW - timedelta(days=1)),
+    )
+    owner.execute("ANALYZE hub.pull_record")
     with writer.transaction():
         for setting in ("enable_seqscan", "enable_bitmapscan"):
             writer.execute(f"SET LOCAL {setting} = off")
@@ -591,7 +600,7 @@ def test_every_statement_reads_by_key_or_one_index_range(writer: psycopg.Connect
     }
     expected = {
         store.NEXT_POSITION: "task_todo_position",
-        store.PULL_COUNTS: "pull_record_review",
+        store.PULL_COUNTS: "core_pull_repo_id_number_key",
         store.RECORDS_OF_PULL: "pull_record_pull",
         store.RECORDS_OF_PULL_BEFORE: "pull_record_pull",
         store.HEAD_RECORDS: "pull_record_head",
@@ -608,6 +617,7 @@ def test_every_statement_reads_by_key_or_one_index_range(writer: psycopg.Connect
         assert "Index" in plan, plan
         if query in expected:
             assert expected[query] in plan, plan
+    assert "pull_record_review" in dict(explaining.plans)[store.PULL_COUNTS]
 
 
 # ------------------------------------------------------------------------------------------- the switches off

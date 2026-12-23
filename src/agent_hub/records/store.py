@@ -102,9 +102,10 @@ PULL_COUNTS: LiteralString = (
     " + COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.repo_id = p.repo_id AND r.number = p.number"
     " AND r.head_sha = p.head_sha AND r.kind = 'review' AND r.run = 2), 0)"
     " ELSE p.open_blockers END, todos_left = p.todos_left + %(opened)s"
-    " WHERE p.repo_id = %(repo)s AND p.number = %(number)s AND p.org_id = %(org)s RETURNING p.id"
+    " WHERE p.repo_id = %(repo)s AND p.number = %(number)s RETURNING p.org_id"
 )
-"""The counts of the pull request (key `core_pull_repo_id_number_key`; each run one probe of `pull_record_review`)."""
+"""The counts of the pull request (key `core_pull_repo_id_number_key`; each run one probe of `pull_record_review`); the
+repository names its organization, which the caller compares."""
 INSERT_TODO: LiteralString = (
     "INSERT INTO hub.task_todo (id, org_id, wg_id, task_id, position, origin, session_id, created_by, created_at,"
     " state, state_at) VALUES (%(id)s, %(org)s, %(wg)s, %(task)s, %(position)s, %(origin)s, %(session)s, %(by)s,"
@@ -497,9 +498,9 @@ def insert_record(connection: Any, new: NewRecord, *, todo_task: UUID | None = N
         if review:
             pulled = connection.execute(
                 PULL_COUNTS,
-                {"head": new.head, "opened": len(opening), "repo": new.repo, "number": new.number, "org": new.org},
+                {"head": new.head, "opened": len(opening), "repo": new.repo, "number": new.number},
             ).fetchone()
-            if pulled is None:
+            if pulled is None or pulled[0] != new.org:
                 raise HubError("not_found")
     record = Record(
         id=record_id,
