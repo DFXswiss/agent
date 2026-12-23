@@ -4382,6 +4382,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert [ADR-1836](adr/1836-ordinary-work-vms-have-one-core-test-vms-count-apart.md) und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md); hält [E-89](#e-89) (die Mindestversion der Runner steigt dafür nicht).
 - **Umsetzung:** gebaut – [ADR-2054](adr/2054-every-work-vm-has-one-core-test-run-included.md), Pull Request #2054: das fehlende Angebot ohne Schalter, die Ablehnung zur Laufzeit beim Hub und für die Deklaration eines `test.run` hinter dem Schalter `work_vm_one_core_all` (`src/agent_hub/features.json`).
 
+<a id="e-98"></a>
+
+### E-98 – Sessions arbeiten ihren Task durch: konsistent zum Bestehenden und professionell entscheiden, erst am Ende stillstehen
+
+- **Datum:** 2026-12-23
+- **Regel:**
+  1. **Grundsatz.**
+     Ist eine Session nicht sicher, welche Methode richtig ist, prüft sie, wie die bestehenden Lösungen im Repository und auf der Plattform aussehen, und entscheidet nach dem Grundsatz „konsistent zum Bestehenden und professionell“.
+     Sie hält den Entscheid mit seinem Grund fest (im Text des Pull Requests, ohne Pull Request in ihrer Antwort) und arbeitet weiter; ein solcher Entscheid wird nie zur Frage an eine Person.
+  2. **Alles erledigen, was sie kann.**
+     Ein Punkt, den nur eine Person klären kann, hält den Rest nicht auf: Die Session erledigt zuerst alle Arbeit, die nicht davon abhängt.
+  3. **Erst am Ende stillstehen.**
+     Eine Session kommt erst zum Stillstand, wenn alles erledigt ist, was sie erledigen konnte; ihre letzte Antwort nennt dann jeden offenen Punkt in einer genauen Zeile: was, warum nur eine Person es tun kann, Link oder Befehl.
+  4. **Subagenten berichten.**
+     Ein Subagent fragt nicht, er berichtet seinem Hauptagenten; der Hauptagent entscheidet nach demselben Grundsatz.
+  5. **Geschlossene Liste.**
+     Eine Person wird nur aus einem von vier Gründen gebraucht:
+     - `sign_in`: eine Anmeldung, ein Captcha oder ein zweiter Faktor;
+     - `missing_access`: ein fehlendes Recht, eine fehlende Verbindung oder ein fehlendes Geheimnis;
+     - `reserved_approval`: eine Freigabe, die die Regeln einer Person vorbehalten, etwa die Produktion;
+     - `order_conflict`: ein Widerspruch zu einer ausdrücklichen Anweisung der Person oder eine Änderung ihres entschiedenen Kerns.
+- **Wortlaut:** „das harness soll so gebaut sein dass die agents ihren task durcharbeiten, wenn sie nicht sicher sind was die richtige methode ist dann sollen sie evaluieren wie die bestehenden Lösungen aussehen und sie sollen immer nach dem Grundsatz "Konsistent zum bestehenden und profesionell" entscheiden.
+  Sessions sollen so alles vollständig abarbeiten was sie tun können und erst wenn alles erledigt ist was sie so erledigen konnten zum stillstand kommen.“
+  (Anweisung des Auftraggebers vom 2026-12-23.)
+- **Bezug:** Anlass: Der Task #2560 stand ab dem 2026-12-22 17:35 UTC still, auf einer Entwurfsfrage zum Pull Request #2029, die [E-76](#e-76) schon beantwortete.
+  Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
+- **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
+
 <a id="regel-pull-request-records"></a>
 
 ### Alles zu einem Pull Request liegt in der Agent-Datenbank, und ein Review trennt Merge-Blocker von To-dos des Tasks
@@ -4763,7 +4791,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Fakten des Auto-Merge und der Prüfung vor dem Merge-Aufruf werden nach [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) Abschnitt 3 teils frisch bei GitHub gelesen, und der Merge-Executor von [ADR-1660](adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) liest vor einem wiederholten Schreiben und vor `refused`, ob GitHub gemergt hat.
     Geräte und Sessions lesen GitHub in einzelnen Wegen der Koordination ([runner-coordination-inventory.md](runner-coordination-inventory.md)), und Module des Hubs, der Runner und der Werkzeuge rufen die GitHub-API selbst auf; die Bestandsaufnahme jeder Anfrage steht in [github-request-inventory.md](github-request-inventory.md) ([ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md)).
     Gebaut ist [ADR-1869](adr/1869-e93-agent-db-authority-implementation.md) Teil 1: die gespeicherte Entscheidung je offenem Pull Request der koordinierten Core-Repositories und ihre periodische Neubewertung aus der Agent-Datenbank, nur hinter dem Schalter `e93_agent_db_authority` (seine Umgebungen stehen in `src/agent_hub/features.json`).
-    Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit); kein Verbraucher liest sie, die Agent-API bietet sie nicht an, und die Repositories nur der Übersicht haben keine.
+    Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
+    Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
   - Schließt: die Arbeitspakete S0 bis S12 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), je ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält (die Zuordnung der offenen Punkte von Teil 1 steht in ADR-1869 Abschnitt 4), und das Einschalten des Schalters `e93_agent_db_authority` durch eine Person
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
   - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.

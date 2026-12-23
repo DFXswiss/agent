@@ -3348,6 +3348,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state and a kept conflict ("Fix conflicts" needs the pull request's own state; `readsByItself`).
   The read runs in the background and its answer replaces the kept state in the row as it arrives, while a failed read leaves the kept state with the failure's reason.
   When the platform's watch of a pull request (ADR-608) sees its state change, the hub sends the live frame `pr_watch` to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
+  The hub sends the same frame when it writes a closed task's link from its own reader (ADR-608 amendment of 2026-12-22); the row takes it like any other.
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
@@ -3455,9 +3456,9 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   person's link can be removed ("Unlink"); a device's link stays.
 - **Calm pages** (rule E-70, ADR-796, calm pages WP-6; `ui/screens/pulls/`, `core/pulls/order.ts`).
   The workgroup view is a landing page: the heading with one sentence, "Link a pull request" as one control that opens the form in a dialog (the task chosen with a search over the titles), the workgroup bar, the summary, the first ten rows and "Show all {n}".
-  The summary names the open links of the workgroup, those with a kept conflict, those past the bound of ADR-608 (`untold`), those whose auto-merge waits and those older than 24 hours.
+  The summary names the open pull requests of the workgroup, those with a kept conflict, those past the bound of ADR-608 (`untold`), those whose auto-merge waits and those older than 24 hours.
   The last one says "should be 0" and is in the bad tone while any (contracts/changes/PR-AGE-RESPONSIBLE.md).
-  The figures are the hub's `counts` over every open link (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
+  The figures are the hub's `counts` over every open pull request of the workgroup - its counted link only, one per pull request linked under several key epochs (contracts/changes/PR-LINK-SAME.md) - (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
   The client counts nothing itself (rule E-58): from a hub before `counts` the figures are "–".
   While the hub sends `stale_people` (the feature `pulls_stale_by_person`, contracts/changes/PR-STALE-BY-PERSON.md) and any pull request is older than 24 hours, "By responsible person" stands directly below the figures, closed until asked for (C6; `?people=1` opens it, `ui/screens/pulls/StalePeople.tsx`).
   Opened, it is a compact table of the first ten persons with the number of their open pull requests older than 24 hours, in the hub's order (the most first); the numbers of all persons add up to the figure.

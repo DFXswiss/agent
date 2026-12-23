@@ -189,7 +189,19 @@ def judged(pull: Mapping[str, Any], facts: Facts) -> list[text.Broken]:
         markdown_only=facts.markdown_only,
         release=facts.release,
         many=facts.many,
+        page_line=page_line_on(),
     )
+
+
+def page_line_on() -> bool:
+    """Whether the hub's switch `pull_page_link` is on in this process (`agent_hub.scheduler.settings`, bound at the
+    hub's start): only then does the first line that is a page address count for nothing (`text.unlinked`, PR-2279);
+    unbound, off."""
+    from agent_hub.features import PULL_PAGE_LINK  # noqa: PLC0415 - kept beside its one use
+    from agent_hub.scheduler import settings  # noqa: PLC0415 - the scheduler area imports far beyond the rules
+
+    known = settings.access()
+    return known is not None and known.features.enabled(PULL_PAGE_LINK)
 
 
 MERGE_LEAD = (

@@ -1,0 +1,9 @@
+{
+  "state": "idle",
+  "claude_session_id": "0f8b2c1e-6a3d-4f5e-9b7c-2d1e0a9f8c7b",
+  "early_stop": {
+    "rule": 1,
+    "cause": "announced"
+  },
+  "at": "2026-12-23T08:45:29.000Z"
+}

@@ -1867,6 +1867,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     This rule does not touch the VM of a CI check, which keeps its cores, or a login VM; a test that cannot run on one core and 2 GiB of RAM is an open decision of the owner.
   - Status: gebaut
   - Where: [ADR-2054](../adr/2054-every-work-vm-has-one-core-test-run-included.md): `agent_hub.sessions.work_cap`, `agent_hub.capacity.starts`, `agent_runner.workvm.work_cap`, `agent_runner.workvm.session_request`; switch `work_vm_one_core_all` (`src/agent_hub/features.json`)
+- ID: E-98
+  - Ref: [E-98](../KONZEPT.md#e-98)
+  - Rule (short): A session that is unsure of the right method evaluates the existing solutions, decides by the principle "consistent with what exists, and professional", records the decision and goes on; it does everything it can do and comes to a standstill only when that is done, naming each remaining point in one exact line.
+    A person is needed only for `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`; a subagent reports to its main agent and does not ask.
+  - Status: offen
+  - Where: [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md): `images/harness/RULES.md` (section "Work your task through to the end"); the reason of `human.question` and the continuation of an early stop behind the switch `work_through` (`src/agent_hub/features.json`)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

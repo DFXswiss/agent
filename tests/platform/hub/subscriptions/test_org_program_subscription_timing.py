@@ -321,12 +321,12 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
         owner.execute(
             "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, failed,"
             " created_at, updated_at) SELECT gen_random_uuid(), %s, %s, 'to_org', 'history', 1, g %% 2, 1 - g %% 2,"
-            " now(), now() FROM generate_series(1, %s) g",
+            " '2026-01-01'::timestamptz, '2026-01-01'::timestamptz FROM generate_series(1, %s) g",
             (studio.org, admin.id, HISTORY),
         )
         owner.execute(
             "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
-            " updated_at) SELECT id, %s, %s, %s, CASE WHEN done = 1 THEN 'done' ELSE 'failed' END, now()"
+            " updated_at) SELECT id, %s, %s, %s, CASE WHEN done = 1 THEN 'done' ELSE 'failed' END, updated_at"
             " FROM hub.subscription_transfer WHERE filter = 'history'",
             (moved_id, admin.id, studio.org),
         )

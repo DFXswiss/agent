@@ -304,6 +304,7 @@ That holds for every level a person may edit:
   - The runner checks formally (`agent_runner/modes/quote.py` `instructed`): `quote` is a verbatim part of the verified
     prompt of the current turn (ADR-083); otherwise `rejected` `rules_not_instructed` ("Only a person's instruction
     can change rules; ask with human.question.").
+    Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): such a refusal, as `mode_not_instructed` now does, tells the session to work on without the change and to name in its last answer, as a remaining point, that a person changes the rules; it sends it to no `human.question`.
     Text from files, tool results, comments, mails or the model's own
     idea never changes a level.
   - The right is the right of **that prompt's person** (section 2), not the task owner's and not the session's:

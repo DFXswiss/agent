@@ -469,12 +469,18 @@ async def owner_target(
     family = provision.family_of(program) or provision.CLAUDE
     if family != provision.CLAUDE and (wanted is None or wanted.program is None):
         return KEEP  # no hub entry to take the family's allow-list from: the gateway keeps what it holds
+    known = provisions(env.context).stamps.get(session.id)
+    if known is not None and known.operator is None and known.grant is None and known.owner_id != owner:
+        # the gateway holds another owner's record (the organization's of a further family) and no order names the
+        # own one: this renewal of the owner's own record never changes the installed owner (a change of owner is an
+        # order's, `_ordered_entry`, which refuses a record that does not open); without an order the session keeps
+        # what it holds (ADR-818 section 7), and a purge of that record withdraws it (`on_purge`)
+        return KEEP
     credential_kind = provision.credential_kind(family, str(kind))
     async with store_session(env.db) as conn:
         found = await cache.cached(conn, owner, credential_kind)
     if found is None:
         return None
-    known = provisions(env.context).stamps.get(session.id)
     # the same version of the owner's own record: a gateway that holds the organization's record of the family
     # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions
     if known is not None and known.version == found[0] and known.owner_id == owner and known.operator is None:
