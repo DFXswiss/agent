@@ -3700,6 +3700,8 @@ Both failures are decided at the step `model`, before the request reaches the gu
 checkpoint the session restored (`agent_runner.sessions.failure.model_step`); the hub's next attempt after such a
 failed start (`agent_hub.sessions.recovery`, `agent_hub.scheduler.health.avoided`) goes to another device while one is
 eligible and restores the conversation.
+Amendment of 2026-12-23 (second review of #2229, L2): a start set up again ends the session with every failure at the step `model`, a `decision_missing` included, never as `capacity_exhausted` (`agent_runner.sessions.start.Starter.restart`).
+Amendment of 2026-12-23 (second review of #2229, C4): that next attempt follows only for the newest main session of an open task that leaves an instruction to take, at most three in a row, and it avoids the device only when the session never worked; decisions/CLI-355.md decision 9 names every condition with its code.
 For `platform`: `ANTHROPIC_MODEL`,
 `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`,
 `CLAUDE_CODE_SUBAGENT_MODEL` all = chosen model; `CLAUDE_CODE_MAX_CONTEXT_TOKENS` = catalog window when < 1 000 000;
