@@ -135,6 +135,8 @@ class FakeLink:
         """The reason `review` names for a hub answer the runner could not read (with `records`)."""
         self.record = "missing"
         """What `review` names of a head's record that does not count (with `records`; `area.record_of`)."""
+        self.action: bool | None = None
+        """What `starts` relays as `action` (the hub offers the start of checks); None: an answer without it."""
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.audits: list[dict[str, Any]] = []
         self.fail: dict[str, list[Exception]] = {}
@@ -169,6 +171,8 @@ class FakeLink:
             return {"fits": self.fits.get(self.cores(body), True)}
         if op == "review":
             return self.review(body["sha"])
+        if op == "starts" and self.action is not None:
+            return {"starts": [], "action": self.action}
         if op == "check":
             self.next_check += 1
             check_id = f"ck-{self.next_check:012x}"

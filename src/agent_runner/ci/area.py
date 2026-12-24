@@ -19,7 +19,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
 | `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
-| `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off) |
+| `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off), `action` |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended the start once |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
@@ -646,10 +646,12 @@ class Area:
 
     async def hub_starts(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The hub's open starts of heavy checks (`ci.starts.HubStarts.open`); `unknown_op` while the device is not
-        enrolled, `hub_unavailable` when the hub did not answer."""
+        enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub offers the starts (its switch
+        `ci_start_action`), from which the controller ends the comment command (`Controller.comments_end`)."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
-        return {"starts": await self.starts.open()}
+        found = await self.starts.open()
+        return {"starts": found, "action": self.starts.on}
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and

@@ -1092,6 +1092,7 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
   `src/agent_hub/prflow/triggers.py:57` lists it as a command that is `ignored` once the hub alone coordinates the repository.
   Replaced by: the start of checks as a platform action for a member with write rights, which the controller takes from the hub, with the same effect (section "Order of the work").
   Precondition: that action exists; the command keeps working until the one activation.
+  The controller ends it with the switch `ci_start_action`: while the device's read of the starts says that the hub offers them, a new command is handled and starts nothing, and while that read fails a new command waits for the next poll.
 - `src/agent_cli/conflict_mandate_github.py:199` and `src/agent_cli/conflict_mandate_github.py:343`: the conflict worker takes its mandate from a comment and posts its result as a comment.
   Replaced by: the coordinator's job to resolve a conflict; the worker's comments end.
   Precondition: the switch `records_decide`, in the one activation.
