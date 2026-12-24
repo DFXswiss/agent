@@ -7,6 +7,7 @@
     ["device_id", "uuid"],
     ["label", "text"],
     ["file_bucket", "timestamp with time zone"],
+    ["file_read", "timestamp with time zone"],
     ["done", "boolean"]
   ],
   "primary_key": ["id"],
