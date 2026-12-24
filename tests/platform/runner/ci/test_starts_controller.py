@@ -121,6 +121,15 @@ def _ticks(control: Controller, clock: list[float], count: int) -> None:
         clock[0] += 10.0
 
 
+def _both_run(control: Controller, link: FakeLink, clock: list[float]) -> None:
+    """The start without names runs both heavy checks once: `unit` runs, and `lint` starts once it ended (one heavy
+    check of a pull request at a time)."""
+    assert _started(link) == [(7, SHA, "unit")]
+    link.finish("ck-000000000001")
+    _ticks(control, clock, 1)
+    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+
+
 def _ledger(tmp_path: Path) -> dict[str, Any]:
     return dict(json.loads((tmp_path / "spool" / LEDGER).read_text(encoding="utf-8")))
 
@@ -139,7 +148,7 @@ def test_a_start_becomes_an_intent_first_and_is_taken_once_its_head_is_followed(
     clock[0] += 10.0
     _tick(control)
     assert link.ops("start_end") == [TAKEN]
-    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    _both_run(control, link, clock)
     assert "ci.start number=7 checks=heavy" in logs
     assert control.start_intents == {}
     assert "starts" not in _ledger(tmp_path)
@@ -191,7 +200,7 @@ def test_an_unknown_outcome_keeps_the_intent_and_asks_the_same_end_again(tmp_pat
     assert _ledger(tmp_path)["starts"][0]["end"] == "taken"
     _ticks(control, clock, 2)
     assert link.ops("start_end") == [TAKEN, TAKEN]
-    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    _both_run(control, link, clock)
     assert control.start_intents == {}
 
 
@@ -248,7 +257,7 @@ def test_after_a_restart_a_confirmed_start_runs_before_its_head_is_followed_also
     _ticks(again, clock, 3)
     assert relink.ops("start_end") == [TAKEN]
     assert "ci.start number=7 checks=heavy" in logs
-    assert _started(relink) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    _both_run(again, relink, clock)
     assert again.start_intents == {}
 
 
@@ -262,7 +271,7 @@ def test_a_failed_end_keeps_the_intent(tmp_path: Path, failure: Exception) -> No
     assert START in control.start_intents
     _ticks(control, clock, 2)
     assert link.ops("start_end") == [TAKEN, TAKEN]
-    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    _both_run(control, link, clock)
 
 
 @pytest.mark.parametrize("code", ["ended", "not_found", "request_invalid"])
@@ -295,7 +304,7 @@ def test_a_restart_asks_the_end_again_and_never_takes_the_start_twice(tmp_path: 
     again, relink, _github, clock, logs = _setup(tmp_path, hub)
     _ticks(again, clock, 2)
     assert relink.ops("start_end") == [TAKEN]
-    assert _started(relink) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    _both_run(again, relink, clock)
     assert "ci.start number=7 checks=heavy" in logs
     _ticks(again, clock, 2)
     assert len(relink.ops("check")) == 2
@@ -312,7 +321,7 @@ def test_a_restart_before_the_end_was_asked_takes_the_start_once(tmp_path: Path)
     assert again.start_intents == {}  # loaded at the first poll
     _ticks(again, clock, 3)
     assert relink.ops("start_end") == [TAKEN]
-    assert _started(relink) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    _both_run(again, relink, clock)
 
 
 def test_of_two_controllers_only_the_one_the_hub_confirmed_runs_the_start(tmp_path: Path) -> None:
@@ -334,7 +343,7 @@ def test_of_two_controllers_only_the_one_the_hub_confirmed_runs_the_start(tmp_pa
     _ticks(two, two_clock, 2)
     _ticks(three, three_clock, 2)
     assert hub.ended == {START: ("taken", None, "device-a")}
-    assert _started(one_link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    _both_run(one, one_link, one_clock)
     assert (_started(two_link), _started(three_link)) == ([], [])
     assert two_link.ops("start_end") == [TAKEN, TAKEN]
     assert three_link.ops("start_end") == []
@@ -365,7 +374,7 @@ def test_a_failed_read_keeps_the_intents_and_settles_them(tmp_path: Path) -> Non
     link.fail["starts"] = [LinkDown("x"), LinkRefused("hub_unavailable")]
     _ticks(control, clock, 2)
     assert link.ops("start_end") == [TAKEN]
-    assert _started(link) == [(7, SHA, "unit"), (7, SHA, "lint")]
+    _both_run(control, link, clock)
 
 
 def test_a_start_that_does_not_fit_is_left_out(tmp_path: Path) -> None:

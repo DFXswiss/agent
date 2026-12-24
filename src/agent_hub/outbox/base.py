@@ -16,11 +16,12 @@ work that needs a connection of its own after the commit - a write, or reads kep
 
 Lock order inside the push (`agent_hub.events.store`, `agent_hub.sessions.taskstate`): the events of the push are
 stored first (org rows, scope heads, audit lock), then the handlers run in `origin_seq` order; a handler locks task
-rows before session rows and writes its audit rows last. A handler whose effect locks the task rows of other sessions
-and then takes the lock of the audit chain again - a decision of the model access made again
-(`agent_hub.models.outbox`) - does not do it in the push: the push may hold the lock of the audit chain already (its
-events, an earlier item), and every other writer of a session takes the task row first. It keeps an open row of
-`hub.access_pending` instead, which the notification worker decides right after the answer
+rows before session rows and writes its audit rows last. The rows the items leave with `item.together` are written after
+everything else, so a push holds them only for its commit and never waits for another lock while it does. A handler
+whose effect locks the task rows of other sessions and then takes the lock of the audit chain again - a decision of the
+model access made again (`agent_hub.models.outbox`) - does not do it in the push: the push may hold the lock
+of the audit chain already (its events, an earlier item), and every other writer of a session takes the task row first.
+It keeps an open row of `hub.access_pending` instead, which the notification worker decides right after the answer
 (`agent_hub.models.pending`). `item.later`, which the route runs after the commit
 (`agent_hub.outbox.process.Outcome.follow`), carries the log counts of `agent_hub.outbox.handlers_audit` and the
 `session` frames of a push's `usage` items, read once per push for all its sessions
@@ -47,9 +48,12 @@ from agent_hub.events.store import StoredEvent
 from agent_hub.sessions.effects import Effects
 
 if TYPE_CHECKING:
+    from agent_hub.consumption.prices import Market
     from agent_hub.http.readlog import ReadLog
 
 Connection = psycopg.Connection[Any]
+Write = Callable[["PushContext", list[Any]], None]
+"""A writer of rows the items of a push left for its end (`ItemContext.together`)."""
 PLATFORM_KIND = "platform"
 """The `kind` of a platform device in `hub.device`."""
 
@@ -80,6 +84,18 @@ class PushContext:
     session_frames: dict[UUID, tuple[UUID, UUID]] = field(default_factory=dict)
     """The sessions whose `session` frame the push's `usage` items leave for after the commit, with their org and
     task (`agent_hub.usage.outbox.frame_later`): built once for all of them, however many items name a session."""
+    sessions: dict[str, tuple[UUID, UUID, UUID, UUID]] = field(default_factory=dict)
+    """`(org_id, wg_id, task_id, session_id)` of the sessions the push's `runtime` items name, by session ID
+    (`agent_hub.outbox.runtime`): read once per push, as a session never changes them."""
+    market: Market = field(default_factory=dict)
+    """The market prices in force over the intervals of the push's `runtime` items (`agent_hub.outbox.runtime`)."""
+    quiet: set[int] = field(default_factory=set)
+    """The `origin_seq`s of the items whose chain runs no statement of its own (`agent_hub.outbox.runtime`)."""
+    together: bool = True
+    """Whether what the items leave with `ItemContext.together` is written once for the push; False writes it item by
+    item, each in its item's savepoint, after the database refused the rows of a push (`agent_hub.outbox.process`)."""
+    batches: dict[Write, list[Any]] = field(default_factory=dict)
+    """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
@@ -131,6 +147,17 @@ class ItemContext:
     persons: dict[tuple[UUID | None, str | None], str | None] = field(default_factory=dict)
     """The attribution of the item's `triggered_by` per task (`agent_hub.billing.outbox.attributed`), computed once
     for the handlers of the item that need it."""
+    batches: dict[Write, list[Any]] = field(default_factory=dict)
+    """The rows the item leaves for the end of its push (`together`); a refused item's are dropped with it."""
+
+    def together(self, write: Write, rows: list[Any]) -> None:
+        """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the
+        push (`agent_hub.outbox.process`, ADR-1191): for additive rows no handler of the push reads. `write` sums the
+        rows of one key and writes in the order of the keys. At once when the push writes item by item."""
+        if self.push.together:
+            self.batches.setdefault(write, []).extend(rows)
+        else:
+            write(self.push, rows)
 
     @property
     def connection(self) -> Connection:

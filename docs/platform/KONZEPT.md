@@ -1064,6 +1064,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Reihe zwingen: Was ein Vorgang braucht, gehört zu ihm.
   So hat jedes Abo sein eigenes Postfach statt eines einzigen je
   Konto.
+- **Abgrenzung (Vorgabe des Owners vom 2026-12-24):** Die schweren Testläufe eines Pull Requests sind in diesem Sinn nicht unabhängig voneinander; was für sie gilt, steht allein in den [Harness-Regeln](../../images/harness/RULES.md), Abschnitt „What a pull request tests and measures“.
 - **Wortlaut:** „agent sollte doch so augebaut sein dass es parallel solche dinge machen kann in parallellen sandboxen“
   (zur Anmeldung von fünf neuen Abos, die nur nacheinander ging, weil die Plattform nur ein Postfach je Konto hält)
 - **Bezug:** präzisiert [§16 Punkt 1](#k-16-b1) (Hunderte parallele Hauptagenten und temporäre Umgebungen) für die

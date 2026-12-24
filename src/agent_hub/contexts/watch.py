@@ -505,7 +505,9 @@ def _assignment(columns: str) -> str:
     `LIMIT 1`, so the plan never reads a whole table for the page (every kept pull request, about 4 ms). It answers
     exactly what one condition over every link of the workgroups answered (`test_pr_watch_assigned_volume.py`)."""
     page = (
-        f"SELECT f.*, {_WATCH_COLUMNS} FROM found f LEFT JOIN LATERAL (SELECT * FROM hub.pr_link_watch w"
+        "SELECT f.wg_id, f.epoch, f.tag, f.created_at, f.sealed, f.task_id, f.session_id, f.linked_by, f.main,"
+        f" f.main_state, f.task_open, {_WATCH_COLUMNS} FROM found f"
+        " LEFT JOIN LATERAL (SELECT * FROM hub.pr_link_watch w"
         " WHERE w.wg_id = f.wg_id AND w.epoch = f.epoch AND w.tag = f.tag LIMIT 1) w ON true"
         f" WHERE f.pending OR w.state IS DISTINCT FROM 'merged'{_in_order('f')} LIMIT %(max)s"
     )
