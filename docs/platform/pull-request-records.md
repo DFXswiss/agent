@@ -877,8 +877,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It writes only Ready and the way back to draft, with the node ID of the hub's own read, and refuses every other write.
   The same registration lets the hub's own Ready of the core repositories write (`agent_hub.prflow.ready`), which no writer reached before; it is behind the same switch.
   While the switch `hub_pr_live` is on, the start registers nothing, since `prflow.live` would then hand every other write of the organization to this writer, which refuses it.
-  Which switches register it is a predicate of the caller (`register`, keyword `wanted`); the hub's start passes none today, which means `pull_records_outside_hub` as above, so nothing changes.
-  A later pull request inside the core repositories (the hub's own merge, #2550, switch `hub_self_merge`) passes its own predicate; the other conditions hold for every predicate.
+  Which switches register it is a predicate of the caller (`register`, keyword `wanted`); the hub's start passes `ready_writer.wanted`: `pull_records_outside_hub` as above, or the hub's own merge (switch `hub_self_merge`).
+  The other conditions hold for every predicate.
 - The writer's outcomes (#2549): a Ready whose fresh read names the pull request out of draft already is `stale` at once, with no write, since someone else marked it ready.
   A Ready GitHub answered without the head it marked is `unconfirmed`: the first read that started after it turns it into `compare`, and the writer decides it once from that read, as `prflow.ready` compares such an answer with the reader's head.
   The decided head out of draft is `done`, a draft is `unwritten`, and a newer head out of draft is put back to draft at once only when the hub's own App took it out of draft last (`reverted`); one a person or another app took out of draft is `stale`, since the hub never undoes someone else's Ready.
@@ -1130,6 +1130,7 @@ The comments of every coordinated repository end together with `records_decide` 
   Built: `review.verdict` gives the role `reviewed` (`src/agent_runner/contexts/involvement.py:86`).
 - `.github/workflows/ci-after-review-1.yml:68` and `.github/workflows/ci-after-review-1.yml:92`: the CI gate runs on every new comment and dispatches the light checks for a defect-free Review 1 comment of a trusted poster ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
   Replaced by: the hub's job `ci_dispatch` on the Review 1 record; the workflow ends.
+  While the switch `hub_leads_pulls` is on, a light run that only its time limit ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
   Precondition: the switch `records_decide`, in the one activation, which also starts the light checks on the record.
   Built: the hub's job `prflow.dispatch` starts them on the record while the switch is on (pull request #2441).
   Built: nothing of the platform starts the gate while the record decides (pull request #2440, the entry below; the CI controller already starts it no more, `_gate` at `src/agent_runner/ci/controller.py:1588`).

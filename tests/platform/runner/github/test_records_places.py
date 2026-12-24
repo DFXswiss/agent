@@ -224,6 +224,39 @@ def test_the_gate_judges_the_records_of_the_head(found: Any, reasons: tuple[str,
     assert approval_gate.record_reasons(found) == reasons
 
 
+@pytest.mark.parametrize(
+    ("found", "reasons"),
+    [
+        (NONE, (approval_gate.RECORD1_MISSING,)),
+        (review_records.Reviews(records=True, head=HEAD, review1=run()), ()),
+        (review_records.Reviews(records=True, head=HEAD, review1=run(), review2=run(counts=False)), ()),
+        (UNREAD, (f"{approval_gate.RECORDS_UNREAD}: {review_records.UNREACHABLE}",)),
+    ],
+    ids=["none", "review1-only", "review2-not-clean", "unread"],
+)
+def test_where_review_2_follows_the_merge_the_gate_judges_review_1_alone(found: Any, reasons: tuple[str, ...]) -> None:
+    """ADR-1153, amendment of 2026-12-24 (switch `hub_self_merge`): a missing or unclean Review 2 holds nothing, an
+    unread answer still holds everything (fail closed)."""
+    assert approval_gate.record_reasons(found, after=True) == reasons
+
+
+def test_the_pairs_whose_review_2_follows_come_with_the_device_state() -> None:
+    """`limits.review2_after` names the pairs only while the hub's switch `hub_self_merge` is on; an entry outside the
+    contract, an older hub and no device state name none."""
+    pairs = [{"repo": "DFXswiss/Agent", "base": "develop"}, {"repo": 1, "base": "develop"}, "develop"]
+    try:
+        review_records.publish({"limits": {"review2_after": pairs}})
+        assert review_records.follows("dfxswiss/agent", "develop")
+        assert not review_records.follows("dfxswiss/agent", "staging")
+        review_records.publish({"limits": {"review2_after": "dfxswiss/agent"}})
+        assert not review_records.follows("dfxswiss/agent", "develop")
+        review_records.publish({"limits": {}})
+        assert not review_records.follows("dfxswiss/agent", "develop")
+    finally:
+        review_records.publish(None)
+        review_records.PUBLISHED[0] = None
+
+
 def test_the_gates_assessment_leaves_out_the_review_comments_while_the_records_decide() -> None:
     reviews = ["second review comment missing"]
     found = SimpleNamespace(ok=False, report_gate_ok=True, reasons=reviews, review_reasons=reviews, status="fail")
