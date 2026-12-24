@@ -44,7 +44,6 @@ from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.subscriptions import verdict
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -714,39 +713,10 @@ def rotate_org(
     """A new epoch of the organization's credential key and every record of the organization sealed again under it
     (module docstring): the wraps reach every reader of the hub's verified log (devices, active admins and their
     agents), every record of the organization comes once with the next version, signed by the caller; anything missing,
-    extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`. The worker's checks of
-    the stored records (`verdict.prepare`) start once the rotation's own work is done (`verdict.held`). An admin's
-    agent paired to a platform session (`session`) is `403 forbidden` `human_only` while the organization holds its KAS
-    login, which never reaches a session (`agent_hub.credentials.orgkas`); a rotation without it would be incomplete."""
-    with verdict.held():
-        return _rotate_org(
-            connection,
-            org=org,
-            user=user,
-            author=author,
-            epoch=epoch,
-            wraps=wraps,
-            record_list=record_list,
-            now=now,
-            root_key=root_key,
-            session=session,
-        )
-
-
-def _rotate_org(
-    connection: Connection,
-    *,
-    org: UUID,
-    user: UUID,
-    author: records.Author,
-    epoch: int,
-    wraps: Sequence[Mapping[str, Any]],
-    record_list: Sequence[Mapping[str, Any]],
-    now: datetime,
-    root_key: bytes,
-    session: bool,
-) -> records.Rotation:
-    """`rotate_org` inside its `verdict.held` block."""
+    extra or stale is `409 version_conflict`, a wrap of another scope or epoch `request_invalid`. An admin's agent
+    paired to a platform session (`session`) is `403 forbidden` `human_only` while the organization holds its KAS login,
+    which never reaches a session (`agent_hub.credentials.orgkas`); a rotation without it would be incomplete. Each
+    signature is checked once, here; the later verdicts of the records find that check kept (`verdict.keep`)."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     records.lock_owner(connection, org, records.ORG)
     # the admin right again under the organization's lock, which a demotion in its log holds as well

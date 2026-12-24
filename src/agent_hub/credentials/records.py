@@ -307,9 +307,9 @@ def verified_record(record: object, *, owner: UUID, kind: str, author: Author, e
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - verdict imports this module
 
     if kind in verdict.KINDS:
-        # the bytes every writer of a subscription record stores, checked now outside the request for the verdicts that
-        # read them later (`verdict.prepare`, ADR-1191)
-        verdict.prepare(found.header_text, found.ct, found.sig, author.sig_public)
+        # the check just made of the bytes every writer of a subscription record stores, kept for the verdicts that read
+        # them later (`verdict.keep`, ADR-1191)
+        verdict.keep(found.header_text, found.ct, found.sig, author.sig_public, header["epoch"])
     return found
 
 
