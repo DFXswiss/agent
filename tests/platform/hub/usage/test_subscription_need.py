@@ -127,15 +127,25 @@ def test_the_need_of_an_organizations_second_program_record_is_kept_by_its_id(me
     """ADR-1882 as amended on 2026-12-24: the device that renews an organization's records of the second program reports
     what each of them needs by its ID; a report without a need clears exactly that one. The organization's admin is told
     once per record, as for its subscriptions of the first program."""
-    org = meter.desk.org
+    org, now = meter.desk.org, meter.hub.clock()
+    # the device holds the organization's credential key, so the hub elects it for the organization (ADR-1892)
+    meter.execute(
+        "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)", org, now
+    )
+    meter.execute(
+        "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
+        " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s)",
+        org, meter.low.id, b"wrap", meter.low.id, bytes(64), now,
+    )  # fmt: skip
     records = [new_id(), new_id()]
     for record, primary in zip(records, (True, False), strict=True):
         meter.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
             " owner_kind, created_at, is_primary)"
             " VALUES (%s, %s, 'openai_subscription', 1, 1, 'h', %s, %s, %s, 'org', %s, %s)",
-            record, org, b"ct", bytes(64), meter.hub.clock(), meter.hub.clock(), primary,
+            record, org, b"ct", bytes(64), now, now, primary,
         )  # fmt: skip
+    assert meter.poll_owners(meter.low) == [org]
     wanted = {"cause": "renewal_failed", "blocker": "manual"}
 
     def report(record: str, at: str, need_: dict[str, Any] | None) -> object:
