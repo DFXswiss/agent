@@ -198,8 +198,9 @@ How it decides the details the order left open:
   The runner follows them and decides nothing about the switches (`agent_runner.operations.record_kinds`); a later kind adds its switch there and shares the path.
 - Only a report of schema `dfx-local-ci/v2` names them, because only that schema names the base.
   A report of schema `dfx-local-ci/v1`, of another repository, with more than 32 jobs, a time out of the bounds of the columns or a machine block the parser refuses names only `{repo, number, unreadable: true}`, so the hub knows that the comment is a report; it is decided as a report whose facts break the bounds (`ci_facts`).
-- The clear facts are the repository, the number, the head, the base, the time the run recorded (`ran_at`), whether the report says the repository is private, why it omitted its jobs (`markdown`, `readme`, `guard_docs`) and per job its ID, result, exit code, duration and time limit in milliseconds.
-  A command, a job's name, an output or a file is never named ([E-67](KONZEPT.md#e-67)).
+- The clear facts are the repository, the number, the head, the base, the time the run recorded (`ran_at`), whether the report says the repository is private, why it omitted its jobs (`markdown`, `readme`, `guard_docs`) and per job its ID, result, exit code, duration and time limit in milliseconds and the digest of its definition.
+  The digest is the SHA-256 in lower-case hex of the compact JSON array of the job's ID, name, command and time limit in milliseconds as the report's machine block names them (`agent_cli.local_ci_gate.job_digest`, the one definition of the form, which the runner and the reader share).
+  A command, a job's name, an output or a file is never named ([E-67](KONZEPT.md#e-67)); the hub keeps the digests in `ci_digests`, one per job, and the page does not show them.
 - The hub adds the runner version of the registering device as it keeps it (`hub.device.runner_version`, null while unknown); the device does not name it.
 - The session may record the run when its task has a link of the pull request in `hub.core_pull_task`, in any role, and the head is the head the hub keeps.
 - While `records_decide` is off, no reason refuses the comment, because the comment is the one that counts.
@@ -217,13 +218,19 @@ How it decides the details the order left open:
   While the record alone counts, the device does not run the report gate before it posts, since nothing is posted; the reader judges the record.
 - The record is clear only: the report's text stays the sealed parameters of its operation (and the comment while one is posted), and the hub writes no sealed half for it.
 - While `records_decide` is on as well, every reader of the report reads the records of the head from the hub instead of the comments: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` (`agent_hub.records.device_local_ci`, only to a device of a workgroup of the core organization).
-  It answers `records: false` with `switch` or `not_core` where the comments decide, and otherwise the head's records, newest run first, at most 20, each with its time, base, private flag, omission and jobs.
-- The approval gate, which carries the guard's judgment ([ADR-871](adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7), is that reader (`agent_runner.github.a38_local_ci`): its assessment takes the newest record of the head that meets the guard's report gate instead of the author's report comment (`agent_cli.local_ci_gate`), and a report comment counts for nothing then.
+  It answers `records: false` with `switch` or `not_core` where the comments decide, and otherwise the head's records, newest run first, at most 20, each with its time, base, private flag, omission and jobs, each job with its digest.
+- The approval gate, which carries the guard's judgment ([ADR-871](adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7), is that reader (`agent_runner.github.a38_local_ci`): its assessment judges the records of the head instead of the author's report comments, and a report comment counts for nothing then.
   It asks the hub only while the device state names `limits.local_ci_decides` true; with the flag off it reads the comments as before and makes no hub call.
-  The gate checks a record as `a38.verify_report` checks a report: the private flag, a time not ahead, exactly the policy's job IDs, each job's time limit, result, exit code and duration, the base (the pull request's base or another base the gate allows) and an omission against the change set GitHub lists.
-  A record names no job name and no command: the job's ID binds them in the trusted policy, which the device that ran the jobs read.
+  The reader checks the answer against its whole contract first: exactly the contract's keys, the asked head and pull request, at most 20 records of at most 32 jobs, every value in its pattern, closed list and bounds, and a time that is a date; anything else is an unreadable answer, never an exception.
+  Each record is then written as the report comment its run would have posted (`agent_cli.local_ci_gate.as_comments`): created at its `ran_at`, by the pull request's author, with the changed paths of the guard's own inventory.
+  The guard judges these comments with its own selection of the newest qualifying report (`a38_guard.select_gate_report`) and its own report gate (`a38.verify_report`, the report's facts, the independent confirmation of an omission), so no second selection exists.
+  A record names no job name and no command.
+  The written report names the trusted policy's name and command of a job only where the record's digest equals the digest of that policy job.
+  Otherwise it names a name and command the report gate refuses (`name does not match policy`, `command does not match policy`), as it refuses a report whose run executed another definition; the time limit is always the record's own.
   A record stored by a session whose task has a link of the pull request takes the place of the author's report.
-  The order to Review 1 is the one of a report: the latest possible start of the run, its time plus one second minus its longest job, must not lie before the defect-free Review 1 comment of the head.
+  The order to Review 1 is the one of a report: the latest possible start of the run, its time plus one second minus its longest job, must not lie before the Review 1 of the head.
+  While the review records decide as well, that Review 1 is the clean, counting Review 1 record of exactly this head, its time the `review1.at` of the hub's answer of `GET /v1/device/core-reviews` (`agent_runner.github.review_records.Reviews.review1_at`).
+  Without such a record no report counts then (`a38_guard.REVIEW1_UNRECORDED`, fail closed); while the comments decide the reviews, it is the first defect-free Review 1 comment of the head as before.
   A read that fails after the hub said that the records decide for the repository counts no record (fail closed); a device that was never told so leaves the comments deciding, so a hub out of reach changes nothing while the switch is off.
 - The guard's own GitHub workflow has no connection to the hub and keeps reading comments; no coordinated repository runs it any more, so the approval gate carries the judgment ([Repositories that run a guard workflow](#repositories-that-run-a-guard-workflow)).
 - The page shows the record among the other records of the head, with passed or failed and the count of jobs per result, for members only, as every record.
@@ -252,7 +259,8 @@ Who writes which record, each in the transaction that writes what it records, in
 - `notice`, a session: `github.update_issue` with `state` closed, or `github.update_pull_request` with a label `waits-for:<login>`, with the new optional parameter `notice` (`{text}`, sealed).
   Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes, the login), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps, the codes `closed` and/or `waits_for` and the login.
   `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session that posted no comment says it in one instead.
-  `notice_facts` (neither a close nor a login) and `not_worker` (the session's task has no link of the pull request) refuse the update with `params_invalid`.
+  The notice names exactly what the update carries out: `github.update_issue` on a pull request changes only its state, so its notice goes with `state` closed alone, and `github.update_pull_request` never closes, so its notice goes with the label; the runner refuses anything else with `params_invalid` before it registers.
+  `notice_facts` (facts that name what the update does not carry out) and `not_worker` (the session's task has no link of the pull request) refuse the update with `params_invalid`.
   A second update under a new operation is a second notice, as a second comment was.
 - The label `waits-for:<login>` stays the person-wait's mark on GitHub and rule 1 of the guard still reads it.
 
@@ -277,6 +285,7 @@ The kind `release` keeps what the platform's session prepared for a release pull
 - The head must be the head the hub keeps (`stale_head`), and one release record of each type exists per head (`release_recorded`, the unique index `pull_record_release`).
 - Facts out of the closed lists or limits are refused with `release_facts`.
 - Where the hub keeps no row (`not_core`, `not_kept`), the comment is accepted and posted as without the facts, and the answer names the reason.
+- While the record alone counts, a listed coordinated core repository whose pull request the hub has not read yet is `not_synced` instead of `not_kept`: the comment is refused, nothing is stored or posted, and the session repeats it once the hub keeps the pull request.
 - The same comment given again under a new operation ID is the `duplicate` of the first, because the hub decides the record after the dedupe slot.
 - The decision keeps what the check decided (the detail `release_record` of the decision's audit row), and a repetition answers exactly that.
 - The kind has its own switch, `pull_records_release`, beside `pull_records`, and no phase of comparison (decided by the owner on 2026-12-23).
@@ -880,9 +889,9 @@ A place that reads only what people write by hand stays, and its entry says so.
   Precondition: the switch `records_decide`.
   Built: with records deciding, the review rule of the gate is a clean Review 1 record and a clean counted Review 2 record of exactly the head (`record_reasons`), with the review threads and the owner's waiver read as before, and the gate's own assessment leaves out the reasons of its review evaluation of the comments (`_without_reviews`); a failed read of the hub is a reason.
   The trusted `one_review_authors` waive no Review 2 while the records decide, as for a merge.
-- `src/agent_cli/a38_guard.py:3567` to `src/agent_cli/a38_guard.py:3570`: the same live assessment selects the author's local CI report among the comments, apart from the reviews.
+- `src/agent_cli/a38_guard.py:3660` to `src/agent_cli/a38_guard.py:3662`: the same live assessment selects the author's local CI report among the comments, apart from the reviews.
   It reads the report comment while the switch of the kind `local_ci` (`pull_records_local_ci`) is off; that switch turns on in the one activation together with `records_decide`.
-  Replaced by: the `local_ci` record of the head, read from the hub (`agent_runner.github.a38_local_ci`, judged by `agent_cli.local_ci_gate`).
+  Replaced by: the `local_ci` records of the head, read from the hub (`agent_runner.github.a38_local_ci`) and written as report comments (`agent_cli.local_ci_gate.as_comments`) for the same selection and report gate.
   Precondition: the start of the kind `local_ci` (below).
 - `src/agent_cli/a38_review.py:1841` and `src/agent_cli/a38_review.py:1857`, called at `src/agent_cli/a38_review.py:2467` through `src/agent_runner/github/approval_gate.py:361`: the review rule reads the unresolved review threads and their decision markers.
   It stays: a review thread is what people write by hand (section "What stays on GitHub").
@@ -1001,7 +1010,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
 - `src/agent_cli/a38.py:2436`, `src/agent_cli/local_ci.py:422`, `src/agent_runner/github/a38_report.py:110` and `src/agent_cli/a38_guard.py:684`: `agent a38 run` writes the local CI report, `github.comment` posts it after the guard's report gate, and the guard chooses the author's report among the comments.
   DFXswiss/agent needs none, because its guard configuration sets `public_ci_on_github` (`.github/pr-guard.json:3`).
   Auto-merge knows the marker `DFX-LOCAL-CI:v1` of a report (`src/agent_hub/automerge/rules/text.py:92`), and its copy of the guard uses it to spot a comment that is both a report and a review (`src/agent_hub/automerge/rules/guard_copy.py:177`).
-  The approval gate's live assessment selects the report at `src/agent_cli/a38_guard.py:3567` to `src/agent_cli/a38_guard.py:3570` and reads the report comment while the switch of the kind `local_ci` is off (subsection "With the record deciding").
+  The approval gate's live assessment selects the report at `src/agent_cli/a38_guard.py:3660` to `src/agent_cli/a38_guard.py:3662` and reads the report comment while the switch of the kind `local_ci` is off (subsection "With the record deciding").
   Replaced by: the `local_ci` record, which the approval gate then reads from the hub as well.
   Precondition: the start of the kind `local_ci`.
 - `src/agent_cli/a38_visual.py:452`, `src/agent_cli/a38_visual.py:519` and `src/agent_hub/automerge/rules/visual_copy.py:393`: the visual review of screenshot baselines is written as a comment and read by the guard and by auto-merge.

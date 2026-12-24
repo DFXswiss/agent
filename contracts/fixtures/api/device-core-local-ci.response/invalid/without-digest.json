@@ -1,0 +1,25 @@
+{
+  "records": true,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "pull": {
+    "number": 7,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "local_ci": [
+    {
+      "ran_at": "2026-12-23T20:00:00.000Z",
+      "base_sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "private": true,
+      "omitted": null,
+      "jobs": [
+        {
+          "id": "ruff",
+          "result": "pass",
+          "exit_code": 0,
+          "duration_ms": 4200,
+          "timeout_ms": 600000
+        }
+      ]
+    }
+  ]
+}

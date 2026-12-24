@@ -1840,13 +1840,14 @@ def _answer_decision(
     task: TaskRow,
     now: datetime,
     executor: UUID | None,
-    refused: tuple[dispatch.Decision | None, readying.Decision | None, str | None],
+    refused: tuple[dispatch.Decision | None, readying.Decision | None, tuple[str, str | None]],
     ended: bool,
 ) -> None:
     """The answer of the decision written (`register`, after the child): the body of the decision with the fields the
     parent's device announced (`announced_now`), the fields later work packages register (ADR-820), the executor of a
-    routed operation, the reasons of a refusal of H4c, H3e and H3f (`refused`: `dispatched`, `readied` and the outcome
-    of H3f) and the end of a review comment of H3b (`ended`), in this order and in the caller's transaction."""
+    routed operation, the reasons of a refusal of H4c, H3e and H3f (`refused`: `dispatched`, `readied` and what the
+    record's check decided, its field and outcome as `_refused_fields` takes them) and the end of a review comment of
+    H3b (`ended`), in this order and in the caller's transaction."""
     state, error_code, duplicate_of = decision
     dispatched, readied, record_outcome = refused
     knows = compat.KNOWS_CODE in announced_now

@@ -49,9 +49,10 @@ LOCAL_CI_FACTS = ", ".join(
         f"array_fill(0, ARRAY[{CI_JOBS}])",
         f"array_fill(1000, ARRAY[{CI_JOBS}])",
         f"array_fill(600000, ARRAY[{CI_JOBS}])",
+        f"array_fill(repeat('d', 64), ARRAY[{CI_JOBS}])",
     )
 )
-"""The facts of a local CI record of `CI_JOBS` jobs (`base_sha` to `ci_timeouts_ms`), null on every other kind."""
+"""The facts of a local CI record of `CI_JOBS` jobs (`base_sha` to `ci_digests`), null on every other kind."""
 RELEASES = (
     "(VALUES ('release_review', 'pass', 0::smallint, 7), ('security_review', 'fail', 2::smallint, 8))"
     " AS k(type, outcome, findings, n)"
@@ -75,7 +76,7 @@ SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author', false, 'open', 'develop',
 FROM hub.core_repo r CROSS JOIN generate_series(1, {PULLS}) n WHERE r.org_id = %(org)s;
 INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
   models, blockers, todos, hints, base_sha, ran_at, ci_private, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms,
-  ci_timeouts_ms, visual_base_sha, visual_result, visual_defects, visual_files, visual_digest)
+  ci_timeouts_ms, ci_digests, visual_base_sha, visual_result, visual_defects, visual_files, visual_digest)
 SELECT {V7}, %(org)s, %(wg)s, p.repo_id, p.number, k.kind, {HEAD},
   CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s::uuid END,
   CASE WHEN k.kind IN ('closing', 'notice') THEN NULL ELSE %(wg)s::uuid END,

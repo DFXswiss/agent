@@ -33,11 +33,10 @@ from agent_hub.http import timing
 from agent_hub.records import store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_review_records import DUPLICATE, REPO, refused, seed, told
+from tests.platform.hub.operations.test_review_records import DUPLICATE, PLAIN, REPO, refused, seed, told
 from tests.platform.hub.operations.test_visual_records import (
     COMMENT_REFUSED,
     DECIDES,
-    PLAIN,
     REVIEWED,
     visual_comment,
     visual_verdict,

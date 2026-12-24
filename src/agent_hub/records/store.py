@@ -138,7 +138,7 @@ kind; part of `INSERT_COLUMNS`."""
 INSERT_COLUMNS: LiteralString = (
     "id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes, models, blockers, todos,"
     " hints, base_sha, ran_at, runner_version, ci_private, ci_omitted, ci_jobs, ci_outcomes, ci_exits, ci_durations_ms,"
-    " ci_timeouts_ms, release_type, release_outcome, release_findings, release_base, " + VISUAL_COLUMNS
+    " ci_timeouts_ms, ci_digests, release_type, release_outcome, release_findings, release_base, " + VISUAL_COLUMNS
 )
 """The columns `insert_record` writes, every kind's facts in columns of its own (`_record` reads them by position); the
 codes and login of a closing or notice record are written by `agent_hub.records.hub_records` alone."""
@@ -157,8 +157,9 @@ _INSERT_RECORD: LiteralString = (
     "INSERT INTO hub.pull_record (" + INSERT_COLUMNS + ") VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s,"
     " %(kind)s, %(head)s, %(session)s, %(task)s, %(at)s, %(run)s, %(passes)s, %(models)s, %(blockers)s, %(todos)s,"
     " %(hints)s, %(base)s, %(ran_at)s, %(runner_version)s, %(private)s, %(omitted)s, %(jobs)s, %(outcomes)s,"
-    " %(exits)s, %(durations)s, %(timeouts)s, %(release_type)s, %(release_outcome)s, %(release_findings)s,"
-    " %(release_base)s, %(visual_base)s, %(visual_result)s, %(visual_defects)s, %(visual_files)s, %(visual_digest)s)"
+    " %(exits)s, %(durations)s, %(timeouts)s, %(digests)s, %(release_type)s, %(release_outcome)s,"
+    " %(release_findings)s, %(release_base)s, %(visual_base)s, %(visual_result)s, %(visual_defects)s, %(visual_files)s,"
+    " %(visual_digest)s)"
 )
 INSERT_RECORD: LiteralString = (
     _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, run) WHERE kind = 'review' DO NOTHING RETURNING id"
@@ -470,13 +471,15 @@ class Finding:
 @dataclass(frozen=True)
 class CiJob:
     """One job of a local CI record: its ID from the repository's job set, its result, its exit code, its duration and
-    its time limit in milliseconds."""
+    its time limit in milliseconds, and the digest of the job's definition the run executed (SHA-256 in hex,
+    `agent_cli.local_ci_gate.job_digest`), the only trace of its name and command the hub keeps."""
 
     job: str
     outcome: str
     exit: int
     duration_ms: int
     timeout_ms: int
+    digest: str
 
     def passed(self, *, omitted: bool) -> bool:
         """The job passed as the report's check counts it (`agent_cli.local_ci.evaluate`): a pass with exit code 0
@@ -762,7 +765,7 @@ def _record(row: Sequence[Any]) -> Record:
         id=row[0],
         org=row[1],
         wg=row[2],
-        repo=row[37] if outside else row[3],
+        repo=row[38] if outside else row[3],
         number=int(row[4]),
         kind=row[5],
         head=row[6],
@@ -773,18 +776,18 @@ def _record(row: Sequence[Any]) -> Record:
         passes=None if row[11] is None else int(row[11]),
         models=None if row[12] is None else tuple(row[12]),
         counts=counts,
-        ci=_ci(row[16:26]) if row[5] == "local_ci" else None,
-        release=None if row[26] is None else Release(row[26], row[27], int(row[28]), row[29]),
-        visual=_visual(row[30:35]) if row[5] == "visual_review" else None,
-        codes=None if row[35] is None else tuple(row[35]),
-        login=row[36],
+        ci=_ci(row[16:27]) if row[5] == "local_ci" else None,
+        release=None if row[27] is None else Release(row[27], row[28], int(row[29]), row[30]),
+        visual=_visual(row[31:36]) if row[5] == "visual_review" else None,
+        codes=None if row[36] is None else tuple(row[36]),
+        login=row[37],
         outside=outside,
     )
 
 
 def _ci(row: Sequence[Any]) -> CiFacts:
-    """The facts of a local CI record from its columns (`base_sha` to `ci_timeouts_ms` of `RECORD_COLUMNS`)."""
-    base, ran_at, version, private, omitted, jobs, outcomes, exits, durations, timeouts = row
+    """The facts of a local CI record from its columns (`base_sha` to `ci_digests` of `RECORD_COLUMNS`)."""
+    base, ran_at, version, private, omitted, jobs, outcomes, exits, durations, timeouts, digests = row
     return CiFacts(
         base=base,
         ran_at=ran_at,
@@ -792,9 +795,9 @@ def _ci(row: Sequence[Any]) -> CiFacts:
         private=bool(private),
         omitted=omitted,
         jobs=tuple(
-            CiJob(str(job), str(outcome), int(exit_code), int(duration), int(timeout))
-            for job, outcome, exit_code, duration, timeout in zip(
-                jobs, outcomes, exits, durations, timeouts, strict=True
+            CiJob(str(job), str(outcome), int(exit_code), int(duration), int(timeout), str(digest))
+            for job, outcome, exit_code, duration, timeout, digest in zip(
+                jobs, outcomes, exits, durations, timeouts, digests, strict=True
             )
         ),
     )
@@ -865,7 +868,8 @@ def _check(new: NewRecord) -> None:
 def _check_ci(ci: CiFacts) -> None:
     """The facts of a local CI record against the closed lists and limits of its columns (`params_invalid`, reason
     `ci_facts`): the base a SHA, a time with its zone, at most `MAX_JOBS` jobs of distinct IDs, each of a result of the
-    closed list, an exit code, a duration from 0 and a limit from 1 millisecond of an `integer`."""
+    closed list, an exit code, a duration from 0 and a limit from 1 millisecond of an `integer` and a SHA-256 in hex
+    as the digest of its definition."""
     valid = (
         SHA_RE.fullmatch(ci.base) is not None
         and ci.ran_at.tzinfo is not None
@@ -882,6 +886,7 @@ def _check_ci(ci: CiFacts) -> None:
             and EXIT_MIN <= job.exit <= EXIT_MAX
             and 0 <= job.duration_ms <= lists.MAX_JOB_MS
             and 1 <= job.timeout_ms <= lists.MAX_JOB_MS
+            and DIGEST_RE.fullmatch(job.digest) is not None
         )
     if not valid:
         raise _refuse("params_invalid", "ci_facts")
@@ -1099,6 +1104,7 @@ def _record_params(new: NewRecord, record_id: UUID, counts: dict[str, int]) -> d
         "exits": None if ci is None else [job.exit for job in jobs],
         "durations": None if ci is None else [job.duration_ms for job in jobs],
         "timeouts": None if ci is None else [job.timeout_ms for job in jobs],
+        "digests": None if ci is None else [job.digest for job in jobs],
         "release_type": None if release is None else release.type,
         "release_outcome": None if release is None else release.outcome,
         "release_findings": None if release is None else release.findings,
@@ -1128,7 +1134,11 @@ def insert_visual(connection: Any, new: NewRecord, visual: Visual) -> Record:
     path (`insert_record` with `NewRecord.visual`): the organization of the giver's task (`not_found` for another), the
     pull request's row held to the end (`not_found` without it or of another organization), the record and the pull
     request's `changed_at` (`VISUAL_CHANGED`). No uniqueness: a newer visual record of a head stands beside the older
-    one, and the newest of a reviewed head decides (ADR-1525); the operation's dedupe keeps one per session and head."""
+    one, and the newest of a reviewed head decides (ADR-1525); the operation's dedupe keeps one per session and head.
+    `new` of another kind is refused with the reason `kind` before anything is read; the complete record (`new` with
+    `visual`) is then checked once by `insert_record` (`_check`)."""
+    if new.kind != "visual_review":
+        raise _refuse("params_invalid", "kind")
     return insert_record(connection, replace(new, visual=visual)).record
 
 

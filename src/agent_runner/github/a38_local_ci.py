@@ -5,8 +5,9 @@ switch `records_decide`).
 While the hub's switch `records_decide` is on, the local CI record alone counts for a pull request of a listed
 coordinated core repository: the report's comment is not posted. The approval gate, which carries the guard's judgment
 (`agent_runner.github.approval_gate`, ADR-871 section 7), then reads the records of the head here and the guard judges
-them instead of a comment (`agent_cli.local_ci_gate`). The hub decides which records exist and whether they decide; the
-device judges them against the trusted job set (KONZEPT E-76).
+them instead of a comment: in the shape of the author's report comments (`agent_cli.local_ci_gate.as_comments`), judged
+by the guard's own selection and report gate. The hub decides which records exist and whether they decide; the device
+judges them against the trusted job set as it judges a report (KONZEPT E-76).
 
 `read(context, repo, number, head)`: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` (one hub call),
 only while the newest device state names `limits.local_ci_decides` true (`record_kinds.held`), which the hub publishes
@@ -23,6 +24,12 @@ exactly while `pull_records`, `pull_records_local_ci` and `records_decide` are o
   (`DECIDING`, kept for the life of the process), `Records` with `unread`, so no report counts and the gate holds
   (fail closed, visibly). A report comment is never posted while the records decide, so the comments the gate reads
   instead hold no report of a new head either.
+
+Outside the contract (`BROKEN`) is every answer whose objects do not have exactly the contract's keys and types, whose
+values leave their patterns, closed lists or bounds (at most `MAX_RUNS` records, at most `local_ci_record.MAX_JOBS` jobs
+a record, exit codes, durations and time limits of an `integer`, a time that is no date, a digest that is no SHA-256),
+that answers another head or another pull request than the asked one, or that names records of a pull request the hub
+does not keep; such an answer is never an exception.
 """
 
 from __future__ import annotations
@@ -34,7 +41,8 @@ from typing import Any
 from urllib.parse import quote
 
 from agent_cli import local_ci_gate
-from agent_runner.operations import record_kinds
+from agent_runner.github import review_records
+from agent_runner.operations import local_ci_record, record_kinds
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -43,9 +51,19 @@ KIND = "local_ci"
 TARGET = "/v1/device/core-local-ci/{owner}/{name}/{number}?head={head}"
 REASONS = frozenset({"switch", "not_core"})
 """The reasons of `records` false (`contracts/api/device-core-local-ci.response.json`)."""
+COMMENTS_KEYS = frozenset({"records", "reason"})
+RECORDS_KEYS = frozenset({"records", "head_sha", "pull", "local_ci"})
+PULL_KEYS = frozenset({"number", "head_sha"})
+RUN_KEYS = frozenset({"ran_at", "base_sha", "private", "omitted", "jobs"})
+JOB_KEYS = frozenset({"id", "result", "exit_code", "duration_ms", "timeout_ms", "digest"})
+"""The exact keys of each object of the answer (the contract's required keys, `additionalProperties` false)."""
+MAX_RUNS = 20
+"""The most records of an answer (the contract's `maxItems`, `agent_hub.records.device_local_ci.MAX_RUNS`)."""
 SHA_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
-TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
+TIME_RE = review_records.TIME_RE
+"""The contract's `time` (`contracts/common.json`), its fields in their ranges."""
 JOB_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 RESULTS = frozenset({"pass", "fail", "error", "timeout", "not_applicable"})
 OMITTED = frozenset({"markdown", "readme", "guard_docs"})
 UNREACHABLE = "the hub could not be reached for the local CI records of the head"
@@ -56,57 +74,97 @@ DECIDING: set[str] = set()
 """The repositories (lower case) for which the hub answered that the records decide (module docstring)."""
 
 
+def _exactly(value: object, keys: frozenset[str]) -> Mapping[str, Any] | None:
+    """`value` when it is an object with exactly the keys `keys`, else None."""
+    return value if isinstance(value, Mapping) and set(value) == keys else None
+
+
+def _whole(value: object, least: int, most: int) -> int | None:
+    """`value` when it is an integer (not a boolean) from `least` to `most`, else None."""
+    return value if type(value) is int and least <= value <= most else None
+
+
+def _named(value: object, names: frozenset[str]) -> str | None:
+    """`value` when it is a string of `names`, else None (never a membership test of a value that is no string)."""
+    return value if isinstance(value, str) and value in names else None
+
+
 def _job(value: object) -> local_ci_gate.Job | None:
     """One job of a record, or None outside the contract."""
-    if not isinstance(value, Mapping) or set(value) != {"id", "result", "exit_code", "duration_ms", "timeout_ms"}:
+    found = _exactly(value, JOB_KEYS)
+    if found is None:
         return None
-    ident, result = value["id"], value["result"]
-    exit_code, duration, timeout = value["exit_code"], value["duration_ms"], value["timeout_ms"]
-    if not isinstance(ident, str) or not JOB_RE.fullmatch(ident) or result not in RESULTS:
+    ident, result, digest = found["id"], _named(found["result"], RESULTS), found["digest"]
+    exit_code = _whole(found["exit_code"], -local_ci_record.EXIT_BOUND, local_ci_record.EXIT_BOUND - 1)
+    duration = _whole(found["duration_ms"], 0, local_ci_record.MILLIS_MAX)
+    timeout = _whole(found["timeout_ms"], 0, local_ci_record.MILLIS_MAX)
+    if not isinstance(ident, str) or not JOB_RE.fullmatch(ident) or result is None:
         return None
-    if type(exit_code) is not int or type(duration) is not int or type(timeout) is not int:
+    if exit_code is None or duration is None or timeout is None:
         return None
-    if duration < 0 or timeout < 0:
+    if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
         return None
-    return local_ci_gate.Job(ident, str(result), exit_code, duration, timeout)
+    return local_ci_gate.Job(ident, result, exit_code, duration, timeout, digest)
+
+
+def _when(value: object) -> datetime | None:
+    """The time of a record (`ran_at`, the contract's `time`) in UTC, or None outside the contract."""
+    if not isinstance(value, str) or not TIME_RE.fullmatch(value):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:  # a day the month does not have
+        return None
 
 
 def _record(value: object) -> local_ci_gate.Record | None:
     """One record of the answer, or None outside the contract."""
-    if not isinstance(value, Mapping) or set(value) != {"ran_at", "base_sha", "private", "omitted", "jobs"}:
+    found = _exactly(value, RUN_KEYS)
+    if found is None:
         return None
-    ran_at, base, private, omitted, jobs = (value[key] for key in ("ran_at", "base_sha", "private", "omitted", "jobs"))
-    if not isinstance(ran_at, str) or not TIME_RE.fullmatch(ran_at) or not isinstance(base, str):
+    when, base, private, omitted, jobs = (found[key] for key in ("ran_at", "base_sha", "private", "omitted", "jobs"))
+    ran_at = _when(when)
+    if ran_at is None or not isinstance(base, str) or not SHA_RE.fullmatch(base) or type(private) is not bool:
         return None
-    if not SHA_RE.fullmatch(base) or type(private) is not bool or (omitted is not None and omitted not in OMITTED):
+    if omitted is not None and _named(omitted, OMITTED) is None:
         return None
-    found = [_job(job) for job in jobs] if isinstance(jobs, list) else [None]
-    if any(job is None for job in found):
+    if not isinstance(jobs, list) or len(jobs) > local_ci_record.MAX_JOBS:
         return None
-    when = datetime.fromisoformat(ran_at)
-    return local_ci_gate.Record(when, base, private, omitted, tuple(job for job in found if job is not None))
+    parsed = [_job(job) for job in jobs]
+    kept = tuple(job for job in parsed if job is not None)
+    if len(kept) != len(parsed):
+        return None
+    return local_ci_gate.Record(ran_at, base, private, None if omitted is None else str(omitted), kept)
 
 
 def _comments(answer: object) -> bool:
     """The answer is `records` false with a reason of the contract: the comments decide."""
-    if not isinstance(answer, Mapping) or set(answer) != {"records", "reason"}:
+    found = _exactly(answer, COMMENTS_KEYS)
+    return found is not None and found["records"] is False and _named(found["reason"], REASONS) is not None
+
+
+def _pull(value: object, number: int) -> bool:
+    """The answer's pull request is the asked one (`number`) as the contract names it, or null."""
+    if value is None:
+        return True
+    found = _exactly(value, PULL_KEYS)
+    if found is None or _whole(found["number"], 1, review_records.NUMBER_MAX) != number:
         return False
-    return answer["records"] is False and answer["reason"] in REASONS
+    return isinstance(found["head_sha"], str) and SHA_RE.fullmatch(found["head_sha"]) is not None
 
 
-def _parsed(answer: object, head: str) -> local_ci_gate.Records | None:
-    """The answer `records` true as `Records`, None outside the contract."""
-    if not isinstance(answer, Mapping):
+def _parsed(answer: object, head: str, number: int) -> local_ci_gate.Records | None:
+    """The answer `records` true for `head` of the pull request `number` as `Records`, None outside the contract, for
+    another head or pull request, or with more than `MAX_RUNS` records; never an exception."""
+    found = _exactly(answer, RECORDS_KEYS)
+    if found is None or found["records"] is not True or found["head_sha"] != head or not _pull(found["pull"], number):
         return None
-    pull, runs = answer.get("pull"), answer.get("local_ci")
-    if answer.get("records") is not True or answer.get("head_sha") != head or not isinstance(runs, list):
-        return None
-    if pull is not None and not (isinstance(pull, Mapping) and type(pull.get("number")) is int):
-        return None
-    found = [_record(run) for run in runs]
-    if any(record is None for record in found):
-        return None
-    return local_ci_gate.Records(records=tuple(record for record in found if record is not None))
+    runs = found["local_ci"]
+    if not isinstance(runs, list) or len(runs) > MAX_RUNS or (found["pull"] is None and runs):
+        return None  # a pull request the hub does not keep has no record
+    parsed = [_record(run) for run in runs]
+    kept = tuple(record for record in parsed if record is not None)
+    return local_ci_gate.Records(records=kept) if len(kept) == len(parsed) else None
 
 
 def _unread(repo: str, why: str) -> local_ci_gate.Records | None:
@@ -124,15 +182,16 @@ async def read(context: Any, repo: str, number: int, head: str) -> local_ci_gate
     owner, _, name = repo.partition("/")
     if sync is None:
         return _unread(repo, NO_HUB)
-    if not owner or not name or not SHA_RE.fullmatch(head):
+    if not owner or not name or not SHA_RE.fullmatch(head) or _whole(number, 1, review_records.NUMBER_MAX) is None:
         return _unread(repo, BROKEN)
     target = TARGET.format(owner=quote(owner), name=quote(name), number=number, head=head)
-    return await _fetch(sync, repo, target, head)
+    return await _fetch(sync, repo, target, (number, head))
 
 
-async def _fetch(sync: Any, repo: str, target: str, head: str) -> local_ci_gate.Records | None:
-    """The records of `read` from the hub at `target`: None while the hub says the comments decide, an unread answer for
-    a refusal, an unreachable hub or a broken answer; it keeps whether the records decide for `repo` (`DECIDING`)."""
+async def _fetch(sync: Any, repo: str, target: str, asked: tuple[int, str]) -> local_ci_gate.Records | None:
+    """The records of `read` from the hub at `target` for `asked` (`(number, head)`): None while the hub says the
+    comments decide, an unread answer for a refusal, an unreachable hub or a broken answer; it keeps whether the records
+    decide for `repo` (`DECIDING`)."""
     try:
         answer = await sync.client.request("GET", target)
     except (HubTransportError, HubRefusal) as error:
@@ -140,7 +199,7 @@ async def _fetch(sync: Any, repo: str, target: str, head: str) -> local_ci_gate.
     if _comments(answer):
         DECIDING.discard(repo.lower())
         return None
-    found = _parsed(answer, head)
+    found = _parsed(answer, asked[1], asked[0])
     if found is None:
         return _unread(repo, BROKEN)
     DECIDING.add(repo.lower())

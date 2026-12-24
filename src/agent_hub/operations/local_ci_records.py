@@ -7,8 +7,10 @@ The session that ran the tests posts its local CI report with `github.comment` (
 the sealed parameters (`local_ci_record` of the registration, `contracts/api/device-operations.request.json`, only
 toward a hub of `limits.api` 13 or later): the repository as `owner/name`, the number, the head and the base, the time
 the run recorded, whether the repository is private, why the report omitted its jobs, and per job its ID, result, exit
-code, duration and time limit. Never a command, a job's name or a file. The hub adds the runner version of the
-registering device as it keeps it (`hub.device.runner_version`, read with the device's features anyway).
+code, duration, time limit and the digest of the job's definition the run executed (`agent_cli.local_ci_gate.
+job_digest`, a SHA-256 of its ID, name, command and time limit). Never a command, a job's name or a file: the hub stores
+and answers only the digest. The hub adds the runner version of the registering device as it keeps it
+(`hub.device.runner_version`, read with the device's features anyway).
 
 A report whose machine block the runner cannot read names only `{repo, number, unreadable: true}` (`Unreadable`), so
 the hub knows that the comment is a report.
@@ -48,10 +50,10 @@ record exists for this kind: while the comment counts the record is in addition,
 comment.
 
 The record is what the session ran, not what the guard counts: the guard's own rules - the job set of
-`.github/a38.json`, the order to Review 1 - apply to the record where a reader takes it
-(`agent_cli.local_ci_gate`). While the record does not decide, the report gate of the comment
-(`agent_runner.github.a38_report`) runs when the comment is posted, after the registration, and a refused comment
-leaves its record.
+`.github/a38.json` with each job's definition (its digest), the order to Review 1 - apply to the record where a reader
+takes it, in the shape of the report (`agent_cli.local_ci_gate`). While the record does not decide, the report gate of
+the comment (`agent_runner.github.a38_report`) runs when the comment is posted, after the registration, and a refused
+comment leaves its record.
 """
 
 from __future__ import annotations
@@ -102,6 +104,7 @@ class GivenJob(Strict):
     exit_code: _EXIT
     duration_ms: _MS
     timeout_ms: _MS
+    digest: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class CiFacts(Strict):
@@ -126,7 +129,8 @@ class CiFacts(Strict):
             private=self.private,
             omitted=self.omitted,
             jobs=tuple(
-                store.CiJob(job.id, job.result, job.exit_code, job.duration_ms, job.timeout_ms) for job in self.jobs
+                store.CiJob(job.id, job.result, job.exit_code, job.duration_ms, job.timeout_ms, job.digest)
+                for job in self.jobs
             ),
         )
 

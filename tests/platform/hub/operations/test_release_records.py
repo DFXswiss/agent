@@ -22,7 +22,7 @@ from agent_hub import features
 from agent_hub.features import Switches
 from agent_hub.operations import release_records, review_records
 from agent_hub.records import lists, store
-from agent_runner.operations import checks
+from agent_runner.operations import checks, record_fields
 from agent_runner.operations import release_record as runner_record
 from agent_runner.operations.register import parse_decision
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
@@ -243,6 +243,64 @@ def test_where_the_hub_keeps_no_row_the_comment_is_posted_without_a_record(
     assert audited(ops) == [("operation.accepted", reason, None)]
 
 
+@pytest.mark.parametrize(
+    ("switches", "post"), [(IN_ADDITION, True), (None, False)], ids=["records-in-addition", "decide"]
+)
+def test_the_accepting_path_from_the_session_to_the_page(ops: Ops, post: bool) -> None:
+    """The whole accepting path of a release record, each step the real one: the runner's formal check of the comment
+    (`checks._schema`: `checks.RELEASE_RECORD`), the kinds the hub's device state says it takes and the facts of the
+    registration (`record_fields.taken`, `record_fields.fields`), the hub's registration (H3f release,
+    `release_records.decide`, stored by `review_records.record`), the runner's reading of the answer and what the
+    pipeline keeps for the executor (`parse_decision`, `record_fields.kept`), the executor's decision whether the
+    comment is posted (`release_record.posts`, false while the record alone counts) and its result, and the readers:
+    the page's records of the pull request (`store.records_of_pull`, the work of `GET .../records`) and the pull
+    request's head records (`store.pull_extension`)."""
+    task, session = ops.session()
+    repo = release_pull(ops, task)
+    given = {"head_sha": HEAD, "type": "release_review", "outcome": "pass", "findings": 0}
+    params = {"repo": REPO, "number": 7, "body": "Release review: no findings.", "release_record": given}
+    checks._schema(TYPE, params)
+    state = ops.fleet.client(ops.device).get("/v1/device/state").json()
+    sent = record_fields.fields(TYPE, params, record_fields.taken(state))
+    assert sent == {"release_record": facts()}
+    body = ops.request(session, TYPE)
+    body.update(sent)
+    decision = parse_decision(ops.register(body).json())
+    assert (decision.state, decision.release_record) == ("accepted", {"accepted": True, "post": post})
+    kept = record_fields.kept(TYPE, decision)
+    assert runner_record.posts(kept) is post
+    assert runner_record.result(kept, posted=post) == {"release_record": {"accepted": True, "posted": post}}
+    org = UUID(str(ops.desk.org))
+    with ops.hub.pool.connection() as connection:
+        page = store.records_of_pull(connection, org, repo, 7)
+        head = store.pull_extension(connection, org, REPO, 7, head=HEAD)["head_records"]
+    assert [(row.kind, row.head, str(row.session), row.release) for row in page.rows] == [
+        ("release", HEAD, session, store.Release("release_review", "pass", 0, "staging"))
+    ]
+    assert [item["release"]["type"] for item in head] == ["release_review"]
+
+
+@pytest.mark.parametrize("switches", [None], ids=["decide"])
+def test_while_the_record_alone_counts_a_pull_request_not_read_yet_is_refused(ops: Ops) -> None:
+    """With `records_decide` on as well a listed coordinated core repository whose pull request the hub keeps no row
+    of yet is `not_synced`: rejected, nothing stored, nothing for the device to post, and the session's sentence says
+    to repeat it - also on a repetition. Outside the core it stays `not_core` and is posted as before."""
+    task, session = ops.session()
+    release_pull(ops, task)
+    body = comment(ops, session, number=8)
+    assert told(ops.register(body).json()) == refused(release_records.NOT_SYNCED)
+    assert told(ops.register(body).json()) == again(refused(release_records.NOT_SYNCED))
+    assert records(ops) == []
+    assert audited(ops) == [("operation.rejected", "not_synced", None)]
+    decision = parse_decision(ops.register(comment(ops, session, number=8)).json())
+    assert (decision.state, decision.release_record) == ("rejected", {"refused": "not_synced"})
+    assert "repeat" in runner_record.message("not_synced")
+    elsewhere = comment(ops, session, repo="invented-org/elsewhere")
+    assert told(ops.register(elsewhere).json()) == stored_none("not_core")
+    assert told(ops.register(comment(ops, session)).json()) == ALONE  # once the row is kept, the record alone counts
+    assert records(ops) == STORED
+
+
 @pytest.mark.parametrize("switches", [IN_ADDITION, RECORDS_OFF], ids=["records-in-addition", "records-off"])
 def test_the_field_belongs_to_a_comment_alone(ops: Ops) -> None:
     """`release_record` on another type is a malformed registration, in both states of the switch."""
@@ -369,7 +427,8 @@ def test_the_reasons_are_those_of_the_contract() -> None:
     rejected = json.loads((audit / "operation.rejected.json").read_text())["properties"]["release_record"]["enum"]
     assert tuple(accepted) == ("accepted", release_records.ALONE, *release_records.ACCEPTING)
     assert tuple(rejected) == refusing
-    assert lists.RELEASE_TYPES == tuple(sorted(checks.RELEASE_TYPES))
+    checked_types = tuple(sorted(checks.RELEASE_TYPES))
+    assert checked_types == lists.RELEASE_TYPES
     assert set(lists.RELEASE_OUTCOMES) == checks.RELEASE_OUTCOMES
     assert lists.MAX_RELEASE_FINDINGS == checks.RELEASE_FINDINGS
 

@@ -14,7 +14,9 @@ range each, no call to GitHub), with the statements of `review_records`:
 
 - the repository is no listed, coordinated core repository of the task's organization (`review_records.REPO`):
   `not_core`;
-- the facts name neither a close nor a login (`hub_records.check`): `notice_facts`;
+- the facts name what the executor does not carry out (`carried_out`: `github.update_issue` closes and names no
+  login, since on a pull request it changes only the state; `github.update_pull_request` closes nothing and names the
+  login of its `waits-for:` label), or codes and login break the catalog (`hub_records.check`): `notice_facts`;
 - the hub keeps no row of the pull request (`review_records.PULL_HELD`): `not_kept`;
 - the session's task has no link of the pull request (`hub.core_pull_task`): `not_worker`.
 
@@ -45,6 +47,8 @@ from . import review_records
 Connection = psycopg.Connection[Any]
 TYPES = review_records.NOTICE_TYPES
 FIELD = review_records.NOTICE_FIELD
+ISSUE_TYPE = "github.update_issue"
+"""The type whose notice records a close; the other type of `TYPES` records a person-wait (`carried_out`)."""
 REASONS = ("not_core", "notice_facts", "not_kept", "not_worker")
 """Every reason H3h names (module docstring), in the order they are checked."""
 ACCEPTING = ("not_core", "not_kept")
@@ -80,11 +84,21 @@ def decide_for(
     `notice_record` and while `pull_records` or `pull_records_notice` is off (`kinds.stored`)."""
     if operation_type not in TYPES or facts is None or not kinds.stored(switches, "notice"):
         return None
-    return decide(connection, facts, org=org, task=task, session=session, now=now)
+    return decide(connection, operation_type, facts, org=org, task=task, session=session, now=now)
+
+
+def carried_out(operation_type: str, facts: NoticeFacts) -> bool:
+    """The facts name exactly what the executor of `operation_type` carries out: `github.update_issue` on a pull
+    request's number changes only its state (`agent_runner.github.issues.PULL_FIELDS`), so its notice records the
+    close and no login; `github.update_pull_request` never closes, so its notice records the `waits-for:` login."""
+    if operation_type == ISSUE_TYPE:
+        return facts.closes and facts.waits_for is None
+    return not facts.closes and facts.waits_for is not None
 
 
 def decide(
     connection: Connection,
+    operation_type: str,
     facts: NoticeFacts,
     *,
     org: UUID,
@@ -92,14 +106,15 @@ def decide(
     session: UUID,
     now: datetime,
 ) -> review_records.Decision:
-    """The decision of check H3h (module docstring) on the facts of a registration of a type of `TYPES` while
-    `pull_records` and `pull_records_notice` are on (`decide_for`). An accepted one carries the record it stores
+    """The decision of check H3h (module docstring) on the facts of a registration of `operation_type` of `TYPES`
+    while `pull_records` and `pull_records_notice` are on (`decide_for`). An accepted one carries the record it stores
     (`Decision.notice`)."""
     repo = connection.execute(review_records.REPO, {"org": org, "repo": facts.repo}).fetchone()
     if repo is None:
         return review_records.Decision(reason="not_core", field=FIELD)
     codes = facts.codes()
-    if hub_records.check("notice", session=True, codes=codes, login=facts.waits_for) is not None:
+    fitting = carried_out(operation_type, facts)
+    if not fitting or hub_records.check("notice", session=True, codes=codes, login=facts.waits_for) is not None:
         return review_records.Decision(reason="notice_facts", field=FIELD)
     params = {"org": org, "repo": repo[0], "number": facts.number, "task": task}
     pull = connection.execute(review_records.PULL_HELD, params).fetchone()

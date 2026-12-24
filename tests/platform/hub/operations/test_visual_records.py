@@ -9,15 +9,18 @@ off beside either (everything as before)."""
 from __future__ import annotations
 
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 from agent_cli import a38_visual
 from agent_hub import features
+from agent_hub.automerge import visual_carry
 from agent_hub.features import Switches
 from agent_hub.operations import review_records
 from agent_hub.operations.device_state import API
-from agent_runner.operations import checks
+from agent_hub.records import store
+from agent_runner.operations import checks, record_fields
 from agent_runner.operations import review_record as runner_record
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.register import parse_decision
@@ -152,6 +155,46 @@ def test_with_records_deciding_the_record_alone_counts_and_the_comment_is_refuse
     assert told(ops.register(visual_comment(ops, session, repo="invented-org/elsewhere")).json()) == PLAIN
     assert audited(ops) == [("operation.accepted", "decides")]
     assert audited(ops, COMMENT) == [("operation.rejected", "visual_recorded"), ("operation.accepted", None)]
+
+
+@pytest.mark.parametrize(
+    ("switches", "decides"), [(IN_ADDITION, False), (None, True)], ids=["records-in-addition", "records-decide"]
+)
+def test_the_accepting_path_from_the_session_to_the_carry(ops: Ops, decides: bool) -> None:
+    """The whole accepting path of a visual review record, each step the real one: the runner's formal check of the
+    verdict (`checks._schema`: `checks.VISUAL`, `checks.BETWEEN`), the kinds the hub's device state says it takes and
+    the facts of the registration (`record_fields.taken`, `record_fields.fields`: `review_record.visual_field`), the
+    hub's registration (H3f, `review_records.decide_visual`: the complete record checked once, stored by
+    `review_records.record` through `store.insert_record`), the runner's reading of the answer and what the pipeline
+    keeps (`parse_decision`, `record_fields.kept`: `decides` while the record alone counts), and the readers: the
+    page's records of the pull request (`store.records_of_pull`, the work of `GET .../records`) and the hub's facts
+    build of the carry (`store.visual_of_heads`, `visual_carry.recorded`, `agent_hub.automerge.hubfacts.build_due`)."""
+    task, session = ops.session()
+    repo = seed(ops, task)
+    visual_review = {"base_sha": REVIEWED, "defects": 0, "files": CHANGES}
+    params = {**VERDICT, "summary": "Both baselines approved.", "visual": visual_review}
+    checks._schema(TYPE, params)
+    checks.BETWEEN[TYPE](params)
+    state = ops.fleet.client(ops.device).get("/v1/device/state").json()
+    sent = record_fields.fields(TYPE, params, record_fields.taken(state))
+    assert set(sent) == {"visual_record"}
+    body = ops.request(session, TYPE)
+    body.update(sent)
+    decision = parse_decision(ops.register(body).json())
+    assert (decision.state, decision.review_record, decision.record_decides) == ("accepted", True, decides)
+    assert record_fields.kept(TYPE, decision) == runner_record.kept(True, None, decided=decides)
+    org = UUID(str(ops.desk.org))
+    with ops.hub.pool.connection() as connection:
+        page = store.records_of_pull(connection, org, repo, 7)
+        due = store.visual_of_heads(connection, [(repo, 7)])
+    [record] = page.rows
+    assert (record.kind, record.head, str(record.session), record.visual) == (
+        "visual_review",
+        HEAD,
+        session,
+        store.Visual(REVIEWED, "approved", 0, 2, sent["visual_record"]["digest"]),
+    )
+    assert [found.ident for found in visual_carry.recorded(due[(repo, 7)], HEAD)] == [str(record.id)]
 
 
 @pytest.mark.parametrize(
@@ -330,6 +373,11 @@ def test_the_runner_reads_the_answers_of_the_hub(ops: Ops) -> None:
         ({"files": []}, False),
         ({"files": CHANGES * 51}, False),
         ({"files": [{**CHANGES[0], "status": "copied"}]}, False),
+        # a status of another type is no member of the closed list: refused, never a `TypeError` of the set lookup
+        ({"files": [{**CHANGES[0], "status": ["modified"]}]}, False),
+        ({"files": [{**CHANGES[0], "status": {"modified": True}}]}, False),
+        ({"files": [{key: value for key, value in CHANGES[0].items() if key != "status"}]}, False),
+        ({"files": ["web/e2e/__screenshots__/home.png"]}, False),
         ({"files": [{**CHANGES[0], "sha": "x" * 40}]}, False),
         ({"files": [{**CHANGES[0], "note": "text"}]}, False),
         ({"base_sha": "bad"}, False),
