@@ -5,7 +5,7 @@ canary branch."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
@@ -79,7 +79,7 @@ class Release:
 
     @property
     def device(self) -> Actor:
-        return self.desk.scene.device
+        return cast(Actor, self.desk.scene.device)
 
     def body(self, actor: Actor | None = None, **extra: Any) -> dict[str, Any]:
         """The body of `POST /v1/tasks` the release page sends."""

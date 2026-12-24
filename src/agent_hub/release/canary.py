@@ -198,9 +198,12 @@ def require(connection: Connection, user: UUID, wg: UUID, request: str) -> UUID:
 
 
 def attach(
-    connection: Connection, release: UUID, task: UUID, *, org: UUID, wg: UUID, user: UUID, now: datetime
+    connection: Connection, release: UUID | None, task: UUID, *, org: UUID, wg: UUID, user: UUID, now: datetime
 ) -> None:
-    """Make the new task the canary of the request `require` answered, in the same transaction."""
+    """Make the new task the canary of the request `require` answered, in the same transaction; nothing for a task
+    that is no canary (None)."""
+    if release is None:
+        return
     connection.execute(
         "INSERT INTO hub.release_canary (task_id, release_id, org_id, wg_id, person_id, state, created_at, updated_at)"
         " VALUES (%s, %s, %s, %s, %s, 'waiting', %s, %s)",
@@ -241,7 +244,7 @@ def stop(connection: Connection, request: str, now: datetime) -> None:
 
 
 def _refusal(
-    connection: Connection, found: Canary, device: UUID, commit: str, now: datetime, online: int
+    connection: Connection, found: Canary, device: UUID, commit: str, now: datetime, *, online: int
 ) -> Outcome | None:
     """Why `run` cannot bind the canary to the device now; None when it can."""
     if found.request_state != "ordered" or found.merge_state != "merged" or found.merge_sha != commit:
@@ -249,17 +252,15 @@ def _refusal(
     row = connection.execute(_CLOSED_BY, (device,)).fetchone()
     if row is None:
         return rollout.UNKNOWN
-    if row[2] != rollout.PLATFORM:
-        return rollout.FOREIGN
-    if row[0] != found.request:
-        return Outcome(False, "This release request did not close the device.")
-    if row[1] != commit:
-        return Outcome(False, "The runner of the device does not run this release.")
-    if str(device) not in {item.device_id for item in load.candidates(connection, found.wg, now, online)}:
-        return Outcome(False, "The device does not serve the workgroup of the canary task.")
-    if found.base_read_at is None:
-        return Outcome(False, "The hub has not read the canary branch yet.", running=True)
-    return None
+    serving = {item.device_id for item in load.candidates(connection, found.wg, now, online)}
+    checks = (
+        (rollout.FOREIGN, row[2] != rollout.PLATFORM),
+        (Outcome(False, "This release request did not close the device."), row[0] != found.request),
+        (Outcome(False, "The runner of the device does not run this release."), row[1] != commit),
+        (Outcome(False, "The device does not serve the workgroup of the canary task."), str(device) not in serving),
+        (Outcome(False, "The hub has not read the canary branch yet.", running=True), found.base_read_at is None),
+    )
+    return next((answer for answer, holds in checks if holds), None)
 
 
 def _state(found: Canary, device: UUID, commit: str) -> Outcome | None:
@@ -290,7 +291,7 @@ def run(
     known = _state(found, device, commit)
     if known is not None:
         return known
-    refused = _refusal(connection, found, device, commit, now, online)
+    refused = _refusal(connection, found, device, commit, now, online=online)
     if refused is not None:
         return refused
     connection.execute(
@@ -378,7 +379,7 @@ def judge(found: Canary, ran: Ran, head: facts.Head | None, now: datetime) -> tu
 
 
 def _finish(
-    connection: Connection, found: Canary, state: str, reason: str | None, now: datetime, head: str | None = None
+    connection: Connection, found: Canary, state: str, reason: str | None, now: datetime, *, head: str | None = None
 ) -> None:
     """Store the end of the canary with its audit row."""
     connection.execute(
@@ -437,7 +438,7 @@ def _one(pool: Any, task: UUID, clock: Callable[[], datetime], on: bool, read: C
         ended = ("failed", "unread") if unread else judge(locked, ran, head, clock())
         if ended is not None:
             sha = head.sha if ended[0] == "passed" and head is not None else None
-            _finish(connection, locked, ended[0], ended[1], clock(), sha)
+            _finish(connection, locked, ended[0], ended[1], clock(), head=sha)
 
 
 def _keep_base(connection: Connection, task: UUID, sha: str | None, now: datetime) -> None:
