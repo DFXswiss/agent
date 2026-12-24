@@ -550,7 +550,7 @@ def register(tree: Tree) -> None:
         lambda account, args, _context: offer_answer(account, args.task, args.offer, args.answer),
         "answer an offer to start an agent: taken (then start it with a prompt) or dismissed",
         writes=True,
-        example="agent-platform task offer-answer --task SEC-12 --offer <offer_id> --answer dismissed",
+        example="agent-platform task offer-answer --task SEC-12 --offer <offer_id> --answer taken",
         words="task offer answer angebot annehmen ablehnen",
         then="agent-platform task offers --task SEC-12",
     )
