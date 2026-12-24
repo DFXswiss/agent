@@ -11,6 +11,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.device.features import RELEASE_REVIEW as FEATURE
@@ -195,6 +196,19 @@ def test_a_request_sent_before_is_never_taken_for_an_approval(checkpoints: Check
     assert len(release.requests()) == 1
 
 
+def test_a_follow_up_of_an_earlier_review_is_refused(checkpoints: Checkpoints, required: int) -> None:
+    release = Release(checkpoints)
+    envelope = release.ordered(required)
+    release.desk.execute("UPDATE hub.merge_request SET state = 'cancelled', ended_at = now()")
+    release.text = release_text(release.hub.clock())
+    release.seq, release.signed = release.target.propose(release.text)
+    for _ in range(required - 1):
+        assert release.approve()[0] == 200
+    status, body = release.approve(release.sealed(follows=envelope["header"]["id"]))
+    assert (status, body["error"], body["detail"]) == (400, "params_invalid", {"pointers": ["/review/header/follows"]})
+    assert len(release.requests()) == 1
+
+
 def test_the_outcome_goes_only_with_the_final_answer_of_the_kind(checkpoints: Checkpoints, required: int) -> None:
     release = Release(checkpoints)
     envelope = release.ordered(required)
@@ -214,7 +228,9 @@ def test_the_outcome_goes_only_with_the_final_answer_of_the_kind(checkpoints: Ch
     assert shown["at"] is not None
 
 
-def test_the_executor_waits_for_the_review_and_merges_once_it_counts(checkpoints: Checkpoints, required: int) -> None:
+def test_the_executor_waits_for_the_review_and_merges_once_it_counts(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], required: int
+) -> None:
     release = Release(checkpoints)
     envelope = release.ordered(required)
     engine, writer = Engine(refuse=MISSING), Writer()
@@ -223,7 +239,10 @@ def test_the_executor_waits_for_the_review_and_merges_once_it_counts(checkpoints
         assert release.run(engine, writer, after=STEP) == ("queued", policy.REVIEW_PENDING, 0)
     assert len(engine.assessed) == 1
     old = release.hub.clock() - timedelta(minutes=5)
+    # the scene reads its pull request at the wall clock, and the trigger never moves the time of a change back
+    owner.execute("ALTER TABLE hub.core_pull DISABLE TRIGGER core_pull_changed")
     release.desk.execute("UPDATE hub.core_pull SET changed_at = %s, read_at = %s WHERE number = 1830", old, old)
+    owner.execute("ALTER TABLE hub.core_pull ENABLE TRIGGER core_pull_changed")
     assert release.answer(envelope, "given") == (200, {})
     changed = release.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = 1830")
     assert changed == [(release.hub.clock(),)]  # the reader builds the facts anew
@@ -293,6 +312,12 @@ def test_githubs_refusal_after_a_failed_review_names_the_review(checkpoints: Che
     writer = Writer(answer="refused")
     assert release.run(Engine(), writer)[:2] == ("refused", "review_no_access")
     assert len(writer.calls) == 1
+
+
+def test_githubs_refusal_after_a_given_review_keeps_its_own_reason(checkpoints: Checkpoints, required: int) -> None:
+    release = Release(checkpoints)
+    assert release.answer(release.ordered(required), "given") == (200, {})
+    assert release.run(Engine(), Writer(answer="refused"))[:2] == ("refused", "github_refused")
 
 
 @pytest.mark.parametrize(("sealed", "reason"), [(True, review.UNANSWERED), (False, "approvals_missing")])

@@ -364,6 +364,7 @@
     "agent_runner.github.reach": "execution:session",
     "agent_runner.github.ready_shapes": "execution:session",
     "agent_runner.github.rebase": "execution:session",
+    "agent_runner.github.release_review": "credential",
     "agent_runner.github.repos": "execution:session",
     "agent_runner.github.review_once": "execution:session",
     "agent_runner.github.text_gate": "execution:session",

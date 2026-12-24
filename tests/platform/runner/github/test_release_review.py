@@ -27,6 +27,7 @@ from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.github import release_review, release_text
 from agent_runner.github.client import GitHubOptions
 from agent_runner.requests.service import service_for
+from agent_runner.sync.http import HubTransportError
 
 from ..credentials.kit import ALICE, WALL, Env, github_body, kit_env, make_record, seal_request
 from ..reconcile.rig import HUB_URL
@@ -93,6 +94,7 @@ class GitHub:
         }
         self.on_post: Callable[[Json], httpx.Response] = self.store
         self.refuse: dict[str, int] = {}
+        self.now = WALL  # the device's clock while the request runs
 
     def store(self, sent: Json) -> httpx.Response:
         made = {"id": 7, "user": self.user, "state": "APPROVED", "commit_id": sent["commit_id"]}
@@ -133,6 +135,9 @@ def run(dsn: str, github: GitHub, body: Json, *, record: Json | None = None, **r
                 env.hub.records[(ALICE, "github")] = make_record(github_body())
             elif record:
                 env.hub.records[(ALICE, "github")] = make_record(record)
+            service = service_for(env.context)
+            assert service is not None
+            service.sync.wall = lambda: github.now
             found.append(await process(env, body, **request))
 
     asyncio.run(main())
@@ -278,6 +283,13 @@ def test_without_an_own_connected_account_nothing_is_written(store_dsn: str) -> 
     refused(run(store_dsn, bot, body_of(release())), "review_not_connected", bot)
 
 
+@pytest.mark.parametrize("user", [{"login": "octo-user"}, {"id": 101}, {"id": 101, "login": "no login"}])
+def test_an_account_github_does_not_name_writes_nothing(store_dsn: str, user: Json) -> None:
+    github = GitHub()
+    github.user = user
+    refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
+
+
 def test_an_account_without_write_access_writes_nothing(store_dsn: str) -> None:
     github = GitHub()
     github.push = False
@@ -336,6 +348,49 @@ def test_a_head_that_moves_after_an_unclear_answer_gets_no_second_try(store_dsn:
     github.on_post = moved
     assert run(store_dsn, github, body_of(release()))[1] == "review_stale"
     assert len(github.written) == 1
+
+
+def test_an_approval_that_expires_between_two_tries_is_not_used_any_more(store_dsn: str) -> None:
+    github = GitHub()
+
+    def late(_sent: Json) -> httpx.Response:
+        github.now = WALL + 13 * 3600
+        return httpx.Response(502, json={})
+
+    github.on_post = late
+    assert run(store_dsn, github, body_of(release()))[1] == "review_invalid"
+    assert len(github.written) == 1
+
+
+@pytest.mark.parametrize("change", [{"user": {"id": "x", "login": "octo-user"}}, {"pull": []}])
+def test_an_answer_the_device_cannot_read_writes_nothing(store_dsn: str, change: Json) -> None:
+    github = GitHub()
+    for name, value in change.items():
+        setattr(github, name, value)
+    refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
+
+
+def test_a_write_githubs_answer_does_not_confirm_is_read_back(store_dsn: str) -> None:
+    github = GitHub()
+
+    def unconfirmed(sent: Json) -> httpx.Response:
+        github.store(sent)
+        return httpx.Response(200, json={"id": 7, "state": "PENDING", "commit_id": HEAD})
+
+    github.on_post = unconfirmed
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert len(github.written) == 1
+
+
+def test_a_hub_that_does_not_hand_out_the_credential_is_no_failure_of_the_person(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreachable(*_arguments: Any) -> Any:
+        raise HubTransportError("unreachable")
+
+    monkeypatch.setattr(release_review, "opened", unreachable)
+    github = GitHub()
+    refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
 
 
 def test_the_device_reads_a_release_text_exactly_as_the_hub_does() -> None:

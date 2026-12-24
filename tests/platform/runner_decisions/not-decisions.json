@@ -209,6 +209,10 @@
       "Meter.fallback": "format",
       "ResponseCache.fallback": "format"
     },
+    "agent_runner.github.release_review": {
+      "DELAYS": "transport",
+      "_with_retries": "transport"
+    },
     "agent_runner.github.watch": {
       "Link.candidate_key": "format"
     },

@@ -1159,6 +1159,9 @@
    "MAX_DEPTH": "structure",
    "MAX_SAFE_INTEGER": "integer"
   },
+  "src/agent_runner/crypto/deploysig/sshsig.py": {
+   "MAX_SIGNATURE_BYTES": "size"
+  },
   "src/agent_runner/crypto/directmessage.py": {
    "MAX_CT_BYTES": "size",
    "MAX_READERS": "answer"
@@ -1367,6 +1370,11 @@
   },
   "src/agent_runner/github/app_form.py": {
    "ID_MAX": "integer"
+  },
+  "src/agent_runner/github/release_text.py": {
+   "MAX_BYTES": "size",
+   "MAX_VALIDITY": "time",
+   "PULL_MAX": "integer"
   },
   "src/agent_runner/github/rebase.py": {
    "MAX_BLOB_READS": "answer",
