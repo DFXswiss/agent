@@ -22,6 +22,7 @@ import time
 import traceback
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import cycle
@@ -138,10 +139,16 @@ def _ok(response: Any) -> None:
     assert response.status_code == 200, response.text
 
 
-def _flows(checkpoints: Checkpoints, ops: Ops) -> list[tuple[str, Callable[[], object]]]:
+Flow = tuple[str, Callable[[], object], bool]
+"""A flow's name, one request of it, and whether it pushes the device's outbox: such flows push one after the other, as
+a runner does (`origin_seq` counts on), and the time a request waits for its turn there is no time of the hub's."""
+
+
+def _flows(checkpoints: Checkpoints, ops: Ops) -> list[Flow]:
     """One flow per thread: the routes of the module docstring, each on rows of its own."""
     from tests.platform.hub.contexts import test_pr_outcomes as outcomes  # noqa: PLC0415
     from tests.platform.hub.contexts import test_pr_watch as watch  # noqa: PLC0415
+    from tests.platform.hub.contexts.test_pr_links import OTHER  # noqa: PLC0415
     from tests.platform.hub.contexts.test_pr_links import post as link  # noqa: PLC0415
 
     writer = ops.scene.writer
@@ -149,7 +156,7 @@ def _flows(checkpoints: Checkpoints, ops: Ops) -> list[tuple[str, Callable[[], o
     task, _session = ops.session()
     _ok(writer.browser.put(f"/v1/tasks/{task}/watch", json={}))  # watched from now on: each repeat changes nothing
     _task, linked = ops.session()
-    assert link(checkpoints, linked)[0] == 200
+    assert link(checkpoints, linked, tag=OTHER)[0] == 200  # another pull request than the one of the pr-watch scene
     _task, moving = ops.session()
     _task, finishing = ops.session()
     results = iter([ops.decide(finishing)[0] for _ in range(ROUNDS)])
@@ -169,20 +176,20 @@ def _flows(checkpoints: Checkpoints, ops: Ops) -> list[tuple[str, Callable[[], o
         _ok(writer.browser.delete(f"/v1/tasks/{task}/modes/test"))
 
     def unchanged() -> None:
-        assert outcomes.report(checkpoints, outcomes.item(linked, "open"))[0] == 200
+        assert outcomes.report(checkpoints, outcomes.item(linked, "open", tag=OTHER))[0] == 200
 
-    flows: list[tuple[str, Callable[[], object]]] = [
-        ("PUT /v1/tasks/{task}/watch, repeated", watched),
-        ("DELETE /v1/tasks/{task}/modes/{mode}, off", mode_off),
-        ("supervision.step, nothing to decide", step),
-        ("POST /v1/device/pr-watch, conflict", lambda: watch.report(checkpoints, watch.item())),
-        ("POST /v1/device/pr-outcomes, unchanged", unchanged),
-        ("session transition (push)", transition),
-        ("operation result", lambda: ops.finish(next(results))),
+    flows: list[Flow] = [
+        ("PUT /v1/tasks/{task}/watch, repeated", watched, False),
+        ("DELETE /v1/tasks/{task}/modes/{mode}, off", mode_off, False),
+        ("supervision.step, nothing to decide", step, False),
+        ("POST /v1/device/pr-watch, conflict", lambda: watch.report(checkpoints, watch.item()), False),
+        ("POST /v1/device/pr-outcomes, unchanged", unchanged, False),
+        ("session transition (push)", transition, True),
+        ("operation result", lambda: ops.finish(next(results)), True),
     ]
     for _ in range(2):
         _task, session = ops.session()
-        flows.append(("registration", partial(ops.decide, session)))
+        flows.append(("registration", partial(ops.decide, session), False))
     return flows
 
 
@@ -197,14 +204,17 @@ def test_every_request_waits_for_the_audit_lock_and_holds_it_within_the_bound(
         holds.holds.clear()
         holds.pipelined.clear()
 
-    def run(name: str, flow: Callable[[], object]) -> None:
+    pushing = threading.Lock()
+
+    def run(name: str, flow: Callable[[], object], pushes: bool) -> None:
         for _ in range(ROUNDS):
-            started = time.perf_counter()
-            flow()
-            took.setdefault(name, []).append((time.perf_counter() - started) * 1000)
+            with pushing if pushes else nullcontext():
+                started = time.perf_counter()
+                flow()
+                took.setdefault(name, []).append((time.perf_counter() - started) * 1000)
 
     with ThreadPoolExecutor(max_workers=len(flows)) as pool:
-        for done in [pool.submit(run, name, flow) for name, flow in flows]:
+        for done in [pool.submit(run, *flow) for flow in flows]:
             done.result(timeout=120)
     lines = [f"flow {name}: requests={len(times)} max_ms={max(times):.1f}" for name, times in sorted(took.items())]
     over: list[tuple[str, str, float]] = []

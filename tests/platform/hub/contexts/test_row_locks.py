@@ -382,7 +382,7 @@ def test_a_writer_of_a_device_leaves_a_foreign_keys_share_free(ops: Ops) -> None
     with ops.hub.pool.connection() as writer, writer.transaction():
         writer.execute("SET LOCAL lock_timeout = '5s'")
         assert writer.execute(f"{lock} {DEVICE_ROW_LOCK}", (device,)).fetchone() is not None
-        writer.execute("UPDATE hub.device SET placement_paused_at = now() WHERE id = %s", (device,))  # as a pause
+        writer.execute("UPDATE hub.device SET vm_class = vm_class WHERE id = %s", (device,))  # as a class's choice
         assert _probe(ops, f"{lock} FOR KEY SHARE", device)
         assert not _probe(ops, f"{lock} {DEVICE_ROW_LOCK}", device)
 
