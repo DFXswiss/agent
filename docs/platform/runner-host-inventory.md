@@ -279,7 +279,7 @@ Texts and code comments that still state the binding as a rule; each is correcte
 - ADR-059, ADR-471 ("Work, browser and test VMs of a session run on the session's device"), ADR-631, ADR-819, ADR-910, ADR-953, ADR-1284, ADR-1452 and ADR-1882 (its amendment of 2026-12-21, "the reviewer never starts on its parent's device"): marked the same way by a line of their status.
 - The docstring of `agent_hub.capacity.starts` and its comment of `pinned` in `_admit`: rewritten by #2097 (the first part of ML-18) as today's state, not a rule ("Room elsewhere").
 - `agent_hub/capacity/stuck.py` (line 58, "a work VM stays on its session's device, so the session moves"): ML-18; #2142 names it as the state while the switch `work_vm_anywhere` is off or the device lacks `work.placed`, and places such a stuck start anew otherwise.
-- `agent_runner/workvm/testrun.py` (line 65, "Without `placed` a run executes on the device of its session as before"): ML-19, whose #1776 rewrote the text and places a run where the runner takes part in placed runs, only while the hub's switch `placed_test_runs` is on (off in `dev`, `stg` and `prd`, where ML-19 stays open).
+- `agent_runner/workvm/testrun.py` (line 65, "Without `placed` a run executes on the device of its session as before"): ML-19, whose #1776 rewrote the text and places a run where the runner takes part in placed runs, only while the hub's switch `placed_test_runs` is on (its environments in `src/agent_hub/features.json`; ML-19 stays open).
 - The texts the revert #2036 restored, a subagent's preference for or fallback to its parent's device: [key-model.md](key-model.md) (subagent), [03-api.md](spec/03-api.md) (the closed parent device and the hub's terms of room), [05-runner.md](spec/05-runner.md) section 13 and [device-certification.md](runbooks/device-certification.md) ("What does not change").
   They are marked in this pull request as today's state, ended by ML-17 (and by ML-18 and ML-19 for the work VMs, test runs and browsers that stay).
 - The comments of `agent_hub/operations/placement.py` (module docstring line 8, `_bound`, `device_for` lines 182 to 190, "the child stays with its parent"): ML-17.
@@ -298,7 +298,7 @@ The order (the owner's decisions of 2026-12-22 on E-78 and E-71, D-2020-14 and D
 ML-21, ML-19 and ML-17 need no other package and may go side by side; ML-18 is the first placement package of a VM with new code, and its brief follows the packages; ML-22 changes the order of every placement, those of ML-17, ML-18 and ML-19 included, so it follows them.
 ML-14 is a priority 1 bug fix ([E-87](KONZEPT.md#e-87)) that changes no placement, and ML-02 (#2031) waited for no placement package; neither holds a placement package back.
 No package introduces or keeps a start that is possible only on the caller's own device.
-State on 2026-12-24 (`develop` 0081b9a), the order unchanged:
+State on 2026-12-24 (`develop` 0081b9a; ML-15 and the switches at `develop` 6be630f; #1894, #2160 and #2167 at `develop` f75018a), the order unchanged:
 - Merged: ML-01, ML-02, ML-03, ML-04, ML-14, ML-17, ML-19, ML-20, ML-21, ML-22, the first part of ML-05 and of ML-06, defect b of ML-15 and the first three parts of ML-18; ML-03, ML-05, ML-06, ML-17, ML-18, ML-19, ML-20 and ML-22 are behind switches, each named in its package.
 - Open in the placement step: the acceptance of ML-17, the rest of ML-18 (the runner's wiring, its end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
 - In work, each still an open draft on 2026-12-24: ML-16 (#2233) and #2579 for ML-05 by the task of ADR-2020.
@@ -323,7 +323,7 @@ State on 2026-12-24 (`develop` 0081b9a), the order unchanged:
   - Title: The launcher's contract and the hub's side: order, result and report schemas, the device routes and the hub's order queue per device, behind a switch that is off
   - Covered by: pull request #2109 (merged, `develop` b228cab): `contracts/launcher/objects.json`, `agent_hub/launcher/`, hub migration `20261222201830_launcher_orders`, the switch `vm_launcher` ([contracts/changes/ML-03.md](../../contracts/changes/ML-03.md))
   - State: behind the switch `vm_launcher` (its environments in `src/agent_hub/features.json`); nothing of the package is left
-  - Since #2588 (merged, `develop` 80a273b) the switch is no longer off in every environment, as the title says; no producer queues an order yet, packages ML-08 to ML-10 follow ([contracts/changes/ML-04.md](../../contracts/changes/ML-04.md))
+  - The title's words "behind a switch that is off" no longer describe the switch `vm_launcher` (its environments in `src/agent_hub/features.json`, last changed by #2588, `develop` 80a273b); no producer queues an order yet, packages ML-08 to ML-10 follow ([contracts/changes/ML-04.md](../../contracts/changes/ML-04.md))
   - Depends on: none
   - Release first: no, the hub only
   - Owner: no
@@ -443,9 +443,9 @@ State on 2026-12-24 (`develop` 0081b9a), the order unchanged:
   - Covered by: #1776 (merged, `develop` d9e9546, 2026-12-23; its follow-up #2165): `_dispatch_run` and `_admit_run` of `agent_hub/capacity/starts.py`, `agent_hub/runplace/` (store, routes, stream), `hub.run_placement`, `agent_runner/runplace/source.py` and `target.py`
   - State: behind the switch `placed_test_runs` (its environments in `src/agent_hub/features.json`); ADR-1776 section 8 names the violations V1, V7, V23 and V66 of the hub call inventory that are repaired before the switch is widened
   - Left: the physical acceptance of ADR-1774 section 6 on two devices (a person's decision is requested in #1776), the condition of ADR-1776 for switching it on
-  - Left, V66: `POST /v1/device/run-placements/cancel` and `report` over 100 ms, open draft #2167
-  - Left, V23: a `COMMIT` of `POST /v1/device/work-start` over 100 ms, open draft #2160
-  - Left, V1: open draft #1894
+  - Left, V66: `POST /v1/device/run-placements/cancel` and `report` over 100 ms; #2167 was closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable, and V66 stays open until the measurement of the hub in operation
+  - Left, V23: a `COMMIT` of `POST /v1/device/work-start` over 100 ms; #2160 was closed unmerged on 2026-12-24 by the same decision, and V23 stays open until the measurement of the hub in operation
+  - Left, V1: #1894 is merged (`develop` 0a5f080); V1 stays a violation of the hub call inventory until a run of CI measures it within the bound
   - Left, V7: the first `POST /v1/tasks` after a restart that #1776 found was worked on by #2161 (merged, `develop` 88075dd)
   - [V7](hub-call-inventory/V7.md) keeps that call open at priority 1 until a run on the release runners shows otherwise
   - Depends on: ML-01
@@ -559,7 +559,7 @@ Tests:
 
 The packages above take up this work instead of repeating it.
 
-State of the pull requests read on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a; a pull request named merged has its merge commit on develop, and the owner of an open one is the task whose session its title names.
+State of the pull requests read on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, #1894, #1963, #2160, #2167, #2232, #2233 and #2579 at `develop` f75018a; a pull request named merged has its merge commit on develop, and the owner of an open one is the task whose session its title names.
 
 - The packages of this inventory merged since 2026-12-22: #2019 (ML-01), #2031 (ML-02), #2109 (ML-03), #2230, #2470 and #2564 (ML-04), #2231 (ML-05), #2235 and #2336 (ML-06), #2058 (ML-14), #2232 (ML-15), #2046 and #2466 (ML-17), #2097, #2142, #2172 and #2236 (ML-18), #1776 (ML-19), #2098 and #2171 (ML-20), #2059 (ML-21) and #2139 (ML-22); their packages name the commits.
 - ADR-1932 section 2 and section 3: the gates RG-01 to RG-04 leave the runner (WP-29); #1938 (WP-29a), #1939 (WP-29b) and #1967 (WP-29c) are merged; the minimum rises for VM operation only, which is all the launcher does.
@@ -567,7 +567,7 @@ State of the pull requests read on 2026-12-23 at `develop` 614fd22 and on 2026-1
 - runner-logic-inventory.md WP-00 to WP-34: WP-00 (#1966) is merged.
 - ADR-1774: #1776 (merged) places every test run on the least loaded eligible device behind the switch `placed_test_runs` and streams its sealed workspace and result over the device sockets; it is ML-19, and what is left of it is named there.
 - ADR-1774 V5: #1845 placed a subagent's VM by the central order alone and let a child wait without a device; it was merged and then reverted on develop by #2036 (d5d3322), and #2046 (merged) brings it back behind the switch `child_anywhere`; ML-17 is #2046 with the acceptance and four open points.
-- The device state's children (#1894, open, draft, also the repair of the violation V1) go into ML-18.
+- The device state's children (#1894, merged, `develop` 0a5f080, also the repair of the violation V1) go into ML-18.
 - Pull request #1865 (disk use of every VM) and #1849 (a hard lifetime of every test and CI VM) are merged; #1865 changes the runner's VM handling that ML-09 moves.
 
 The dependencies of the packages, read on 2026-12-23 in their inventories and on develop 614fd22; the pull requests of P8 and of the violations read again on 2026-12-24:
@@ -586,8 +586,8 @@ The dependencies of the packages, read on 2026-12-23 in their inventories and on
 - ADR-538 section 4c (the image builds of the CI controller's loop, part of P4): built (#1396, #1397, #1419, #1449, #1461); ML-05 builds on it.
 - ADR-538 P5 (central platform key), P6 (strip) and P7 (sealed content, section 4a): not built; no open pull request builds them.
 - The violations of the hub call inventory that ADR-1776 section 8 repairs before `placed_test_runs` is widened:
-  - V23 (#2160) and V66 (#2167): open drafts of session 01a2a03c.
-  - V1 (#1894): open draft.
+  - V23 (#2160) and V66 (#2167): both closed unmerged on 2026-12-24 by the owner's decision that every commit stays durable; both stay open until the measurement of the hub in operation.
+  - V1 (#1894): merged (`develop` 0a5f080); the entry stays a violation until a run of CI measures it within the bound.
   - V7: its call `POST /v1/tasks` after a restart was worked on by #2161 (merged, `develop` 88075dd) and stays open at priority 1 until a run on the release runners.
   - V7's other finding, the access decision at 1,000 candidates: its repair option is #1963 (open draft).
 
