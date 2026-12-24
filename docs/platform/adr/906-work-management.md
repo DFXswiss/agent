@@ -332,7 +332,8 @@ the contract changes `contracts/changes/WM-02.md`).
      the topic's move belongs to is refused `409 moving` while a task of the topic still holds it.
      The stored mapping also keeps the successor of every status the old mapping names and every archived status of the
      old workflow: a status no move names yet (point 2) so ends where a move in one go had taken it once the
-     reconciliation recorded its move. Going back to the workflow such an unnamed status belongs to is taken, and its
+     reconciliation recorded its move.
+     Going back to the workflow such an unnamed status belongs to is taken, and its
      tasks keep the status, live again: the limit of the rollout, as for every write of the previous code the
      reconciliation has not looked at.
      Taking an archive back probes only the topics whose move names the status.
@@ -530,12 +531,18 @@ The release before this change writes a topic's workflow with `INSERT … ON CON
 So the change ships in two stages, the way an index or a key is changed without breaking its writer (expand, then contract).
 The first stage, pull request 2332, keys `hub.topic_key_counter`, `hub.task_key` and `hub.topic_type` by organization and topic at once: the release before writes them without `ON CONFLICT` and with its task's organization, so its statements fit the new keys.
 For `hub.topic_workflow` it adds the unique key `(org_id, topic_id)` (`topic_workflow_org_topic`), which every statement of the new release names, and keeps the key by `topic_id` alone (`topic_workflow_pkey`), the arbiter of the release before's upsert: a ref has one row of that table until the second stage.
-What the release before writes across organizations meanwhile is repaired, never refused: the trigger `topic_workflow_own` keeps a row of a topic from naming another organization's workflow (an update of such a row keeps the row as it was, an insert takes the built-in default workflow), the trigger `board_column_status_own` ends a board's mapping of another organization's status as it is written, and `task_workflow_status` and `task_key_assign` work as above.
-Writes of the release before that commit after the migration's repair are repaired by the job `workflows.topic_repair`: it notes the transactions that hold a lock on the four tables when it first runs, waits until each of them has ended (it reads `pg_locks`, takes no lock of a table and blocks no request), then runs the migration's repair `hub.topic_org_repair()` once more and records it in `hub.topic_org_handover`; the triggers keep every later write in order.
+What the release before writes across organizations meanwhile is repaired, never refused.
+The trigger `topic_workflow_own` keeps a row of a topic from naming another organization's workflow: an update of such a row keeps the row as it was, an insert takes the built-in default workflow.
+The trigger `board_column_status_own` ends a board's mapping of another organization's status as it is written, and `task_workflow_status` and `task_key_assign` work as above.
+Writes of the release before that commit after the migration's repair are repaired by the job `workflows.topic_repair`.
+When it first runs, it notes the transactions that hold a lock on the four tables and waits until each of them has ended; it reads `pg_locks`, takes no lock of a table and blocks no request.
+Then it runs the migration's repair `hub.topic_org_repair()` once more and records it in `hub.topic_org_handover`; the triggers keep every later write in order.
 The one refusal of the first stage, an exception to the first sentence of this paragraph recorded here (invariant 12): the new release's change of a topic's workflow (`PUT /v1/orgs/{org}/topics/{topic}/workflow`) is `409 conflict` with the reason `in_use` while another organization's topic with the same ref holds the ref's one row of `hub.topic_workflow`.
 It tells only that the caller's own ref has a workflow row elsewhere, about a ref the caller's organization already uses; the topic keeps the built-in default workflow, and its types, keys and boards stay its own.
 The second stage, a pull request in a release after the one that ships the first stage, makes `(org_id, topic_id)` the primary key of `hub.topic_workflow`, drops the key by `topic_id` alone and the refusal; the release before it names the organization in every statement, so nothing of it depends on the key it drops.
-While the release before runs, it reads and writes a shared ref's rows by the ref alone, as it did before this change: its change of a shared ref's types, or of its workflow to the built-in default one, reaches the other organization's rows, and the guards repair only what would name another organization's workflow, status or counter, since a row does not tell which organization such a write came from.
+While the release before runs, it reads and writes a shared ref's rows by the ref alone, as it did before this change.
+Its change of a shared ref's types, or of its workflow to the built-in default one, reaches the other organization's rows.
+The guards repair only what would name another organization's workflow, status or counter, since a row does not tell which organization such a write came from.
 The first stage changes none of its answers for a ref one organization uses.
 
 ### 2. Issue types, hierarchy and keys

@@ -398,9 +398,7 @@ def final_status(connection: Connection, org: UUID, topic: UUID | None, status: 
     return None if wanted is None else UUID(wanted)
 
 
-def final_statuses(
-    connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]
-) -> dict[UUID, UUID | None]:
+def final_statuses(connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]) -> dict[UUID, UUID | None]:
     """`final_status` of each of `statuses` for `topic` of `org`, in one statement: the same answer per status."""
     if not statuses:
         return {}
@@ -890,6 +888,19 @@ def _in_use() -> HubError:
     return HubError("conflict", detail={"reason": "in_use"})
 
 
+def _take_back(connection: Connection, org: UUID, topic: UUID, workflow: UUID, waiting: Sequence[UUID]) -> list[UUID]:
+    """The statuses of the topic's move (`waiting`) that belong to `workflow`, which the topic goes back to: they are
+    live for the topic again and leave its move, with a cursor on one of them. `409 conflict` `moving` while a task of
+    the topic still holds one: under the workflow its status would read as its own again, where a move in one go had
+    taken it away; refused until the job moved it."""
+    statuses_of_new = {row[0] for row in _statuses(connection, workflow)}
+    back = sorted(set(waiting) & statuses_of_new)
+    if topic_moves.held_of(connection, org, topic, back):
+        raise HubError("conflict", detail={"reason": "moving"})
+    topic_moves.forget_live(connection, org, back, topics=[topic])
+    return back
+
+
 def put_topic_workflow(
     connection: Connection,
     user: UUID,
@@ -934,16 +945,7 @@ def put_topic_workflow(
     # hub code during the rollout - is the reconciliation's (module docstring of `agent_hub.workflows.moves`, "Statuses
     # no move names"); the stored mapping below keeps its successor.
     waiting = topic_moves.waiting(connection, org, topic)
-    back: list[UUID] = []
-    if workflow is not None:
-        statuses_of_new = {row[0] for row in _statuses(connection, workflow)}
-        back = sorted(set(waiting) & statuses_of_new)
-        if topic_moves.held_of(connection, org, topic, back):
-            # the topic goes back to a workflow some of its tasks still wait to leave: under it their status would
-            # read as their own again, where a move in one go had taken them away; refused until the job moved them
-            raise HubError("conflict", detail={"reason": "moving"})
-        # the statuses of the workflow are live for the topic again: they leave its move, with a cursor on one of them
-        topic_moves.forget_live(connection, org, back, topics=[topic])
+    back = [] if workflow is None else _take_back(connection, org, topic, workflow, waiting)
     live_old = [status for status, _category, _default, archived in old_rows if archived is None]
     holding = sorted({*topic_moves.held_of(connection, org, topic, live_old), *(set(waiting) - set(back))})
     # The stored mapping is the request's, carried forward: where a move in one go had taken a task before this change

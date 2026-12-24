@@ -813,12 +813,12 @@ def _one_step(context: Any, move: Move) -> int:
 
 
 SCAN_TOPICS = 20
+"""The topics one pass of the reconciliation looks at (`reconcile`), each in a transaction of its own: a full round of a
+hub of `n` topics takes `n / SCAN_TOPICS` passes, one per `INTERVAL_SECONDS`."""
 FAILURES_MAX = 3
 """The passes in a row that may fail at the same topic (`reconcile`): the next one passes over it, so a topic whose
 reconciliation fails every time - a defect of its data - never stops the round for every other topic. A round that
 passed over a topic does not settle; the next round looks at the topic again."""
-"""The topics one pass of the reconciliation looks at (`reconcile`), each in a transaction of its own: a full round of a
-hub of `n` topics takes `n / SCAN_TOPICS` passes, one per `INTERVAL_SECONDS`."""
 RECONCILE_SQL = (
     "INSERT INTO hub.topic_move (topic_id, org_id, statuses, requested_by, requested_at, state, attempts, next_at,"
     " moved, generation) SELECT w.topic_id, w.org_id, g.statuses, w.updated_by, %(now)s, 'running', 0, %(now)s, 0, 1"
@@ -910,6 +910,37 @@ def _next_topics(connection: Connection) -> Round:
     )
 
 
+def _reconcile_topic(context: Any, org: UUID, topic: UUID) -> int:
+    """The pass of `reconcile` at one topic: the statuses its tasks hold, read outside every lock (`held`, the skip
+    scan over the topic's tasks: it may step over many dead index entries), and, when there are some, the topic's move
+    recorded in a transaction of its own that holds the topic's configuration rows and waits for no lock longer than
+    `ROW_LOCK_WAIT_MS` (`_hold_reconciled`, `RECONCILE_SQL`). The moves it recorded; a failure is the caller's."""
+    with context.pool.connection() as connection:
+        candidates = held(connection, org, topic)
+    if not candidates:
+        return 0
+    with transaction(context.pool) as connection:
+        connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
+        _hold_reconciled(connection, org, topic)
+        found = connection.execute(
+            RECONCILE_SQL + " RETURNING 1",
+            {"org": org, "topic": topic, "now": context.clock(), "candidates": candidates},
+        )
+        return len(found.fetchall())
+
+
+def _keep_place(context: Any, row: dict[str, Any]) -> None:
+    """Write the place of the round (`_SCAN_PLACE`) in a transaction of its own that waits for no lock longer than
+    `ROW_LOCK_WAIT_MS`. A failure is logged, never raised: the next pass looks at the same topics again."""
+    try:
+        with transaction(context.pool) as connection:
+            connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
+            connection.execute(_SCAN_PLACE, row)
+    except Exception as error:
+        level = logging.WARNING if isinstance(error, _TRANSIENT) else logging.ERROR
+        LOG.log(level, "workflows.moves: the place of the reconciliation was not kept: %s", type(error).__name__)
+
+
 def reconcile(context: Any) -> int:
     """One pass of the round over every topic (module docstring, "Statuses no move names"): the next `SCAN_TOPICS`
     topics after its place, each read outside every lock (`held`) and, when it holds a status, recorded in a
@@ -940,20 +971,7 @@ def reconcile(context: Any) -> int:
             reached = (org, topic)
             continue
         try:
-            # the skip scan over the topic's tasks outside every lock: it may step over many dead index entries
-            with context.pool.connection() as connection:
-                candidates = held(connection, org, topic)
-            if candidates:
-                with transaction(context.pool) as connection:
-                    connection.execute(
-                        "SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",)
-                    )
-                    _hold_reconciled(connection, org, topic)
-                    found = connection.execute(
-                        RECONCILE_SQL + " RETURNING 1",
-                        {"org": org, "topic": topic, "now": context.clock(), "candidates": candidates},
-                    )
-                    recorded += len(found.fetchall())
+            recorded += _reconcile_topic(context, org, topic)
         except Exception as error:
             if not isinstance(error, _TRANSIENT):
                 LOG.error("workflows.moves: the reconciliation of a topic failed with %s", type(error).__name__)
@@ -966,13 +984,9 @@ def reconcile(context: Any) -> int:
         if len(topics) < SCAN_TOPICS:
             reached = (None, None)
     ended = reached == (None, None)
-    if failed:
-        # the place stays before the failed topic; a pass that failed at the first topic after it counts once more
-        place = reached if reached is not None else current.place
-        failures = current.failures + 1 if reached is None else 1
-    else:
-        place = reached if reached is not None else current.place
-        failures = 0
+    # the place stays before a failed topic; a pass that failed at the first topic after it counts once more
+    place = reached if reached is not None else current.place
+    failures = (current.failures + 1 if reached is None else 1) if failed else 0
     # the end of the round: it went over every topic, so it is the last settled round (`reconciled`) - unless it passed
     # over one, which the next round looks at again
     row = {
@@ -984,16 +998,7 @@ def reconcile(context: Any) -> int:
         "failures": failures,
         "passed_over": False if ended else passed_over,
     }
-    try:
-        with transaction(context.pool) as connection:
-            connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
-            connection.execute(_SCAN_PLACE, row)
-    except Exception as error:
-        # the next pass looks at these topics again
-        if not isinstance(error, _TRANSIENT):
-            LOG.error("workflows.moves: the place of the reconciliation was not kept: %s", type(error).__name__)
-        else:
-            LOG.warning("workflows.moves: the place of the reconciliation was not kept: %s", type(error).__name__)
+    _keep_place(context, row)
     if recorded:
         LOG.warning("workflows.moves: the reconciliation recorded the moves of %d topics", recorded)
     return recorded
