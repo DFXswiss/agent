@@ -126,9 +126,15 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
         for sel_kind, _ in kept.sel:
             assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
             assert sel_kind != "none", table  # `none` is the trigger's own result, never a table's choice
-    # `hub` only where a table names it: the hub-wide tables
+    # `hub` only where a table names it: the hub-wide tables (the community, ADR-069; the images of the VMs, ML-05)
     hub_wide = {table for table, found in HISTORY.items() for kept in found for kind, _ in kept.sel if kind == "hub"}
-    assert hub_wide == {"community_member", "community_moderator", "community_request"}
+    assert hub_wide == {
+        "community_member",
+        "community_moderator",
+        "community_request",
+        "vm_image_build",
+        "vm_image",
+    }
     assert history.trigger_names()["credential"] == ("credential_history_rules", "credential_history")
     # only the credential records run before the change (their cascade children name their owner through them)
     assert {table for table, found in HISTORY.items() for kept in found if kept.timing != "AFTER"} == {"credential"}
