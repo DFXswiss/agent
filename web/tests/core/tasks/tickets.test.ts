@@ -587,12 +587,39 @@ describe('edit', () => {
         return { session_id: 's1', scope_seq: 4 };
       })
       .on(`GET /v1/tasks/${TASK}`, () => ({ task: { ...task, main_session_id: 's1' }, sessions: [] }));
-    await startAgent(t.context, task, 'Title', undefined, () => order.push('posting'));
+    await startAgent(t.context, task, 'Title', undefined, () => {
+      order.push('posting');
+    });
     expect(order).toEqual(['device', 'posting', 'post']);
     // a prompt the hub would refuse fails before any request: nothing went out
     const posting = vi.fn();
     expect(await rejects(startAgent(t.context, task, '   ', undefined, posting))).toBe('request_invalid');
     expect(posting).not.toHaveBeenCalled();
+  });
+
+  it('awaits the check right before the start request, and sends nothing when it throws', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    const order: string[] = [];
+    t.client
+      .on(`GET /v1/workgroups/${t.wg}`, () => {
+        order.push('device');
+        return { devices: [{}] };
+      })
+      .on(`POST /v1/tasks/${TASK}/prompts`, () => {
+        order.push('post');
+        return { session_id: 's1', scope_seq: 4 };
+      })
+      .on(`GET /v1/tasks/${TASK}`, () => ({ task: { ...task, main_session_id: 's1' }, sessions: [] }));
+    const changed = new Error('changed');
+    const check = async () => {
+      await Promise.resolve();
+      order.push('check');
+      throw changed;
+    };
+    await expect(startAgent(t.context, task, 'Title', undefined, check)).rejects.toBe(changed);
+    expect(order).toEqual(['device', 'check']);
+    expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toEqual([]);
   });
 });
 

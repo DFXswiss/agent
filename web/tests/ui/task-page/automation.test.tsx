@@ -22,12 +22,15 @@ import { mountWork, workWorld, type WorkWorld } from '../work/world';
 import { heard, held, named, stored, TASK } from './kit';
 
 // the start of an agent (`startAgent` of the task page's "Start agent"): recorded and answered by the test; `posted`
-// says whether its request went out before it failed (`onPosting`, the moment `POST /v1/tasks/{task}/prompts` goes)
+// says whether its request went out before it failed (`onPosting`, awaited, the moment `POST /v1/tasks/{task}/prompts`
+// goes; what it throws sends nothing), `device` stands for the device step before it, `sent` records each prompt sent
 const starts = vi.hoisted(() => ({
   calls: [] as string[],
+  sent: [] as string[],
   fail: null as unknown,
   order: [] as string[],
   posted: true,
+  device: null as (() => void) | null,
   then: null as (() => void) | null,
 }));
 vi.mock('../../../src/core/tasks/tickets', async (original) => {
@@ -39,10 +42,14 @@ vi.mock('../../../src/core/tasks/tickets', async (original) => {
       _row: unknown,
       text: string,
       _onAssigning?: () => void,
-      onPosting?: () => void,
+      onPosting?: () => void | Promise<void>,
     ) => {
       starts.calls.push(text);
-      if (starts.posted) onPosting?.();
+      starts.device?.();
+      if (starts.posted) {
+        await onPosting?.();
+        starts.sent.push(text);
+      }
       starts.then?.();
       if (starts.fail !== null) throw starts.fail;
       starts.order.push('start');
@@ -55,9 +62,11 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   starts.calls = [];
+  starts.sent = [];
   starts.fail = null;
   starts.order = [];
   starts.posted = true;
+  starts.device = null;
   starts.then = null;
 });
 
@@ -444,6 +453,22 @@ describe('the start of an agent from an offer, and the section kept fresh', () =
     fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
     expect(await screen.findByTestId('task.automation.offer.refused')).toHaveAttribute('data-reason', 'changed');
     expect(starts.calls).toEqual([]);
+    expect(screen.queryByTestId('task.automation.offer.form')).toBeNull();
+  });
+
+  it('checks again right before the prompt goes, after the device step, and sends nothing when an agent was started meanwhile', async () => {
+    const { t, row, task } = await world();
+    hub(t, { offer: offer(), runs: [run(0)] });
+    mount(t, row);
+    fireEvent.click(await screen.findByTestId('task.automation.offer.start'));
+    // the first check passes; another tab starts an agent while the device step runs, so the hub offers no start any more
+    starts.device = () => {
+      task.row = { ...task.row, actions: [], main_session_id: MAIN };
+    };
+    fireEvent.click(screen.getByTestId('task.automation.offer.submit'));
+    expect(await screen.findByTestId('task.automation.offer.refused')).toHaveAttribute('data-reason', 'changed');
+    expect(starts.calls).toHaveLength(1);
+    expect(starts.sent).toEqual([]);
     expect(screen.queryByTestId('task.automation.offer.form')).toBeNull();
   });
 
