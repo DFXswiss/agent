@@ -752,3 +752,27 @@ def test_the_verdict_reaches_the_text_as_plain_characters_in_bounds(tmp_path: Pa
     assert done.returncode == 0, done.stderr
     text = (tmp_path / "body.md").read_text(encoding="utf-8")
     assert f"- Verdict of the heavy results check: `{shown}`\n" in text
+
+
+@pytest.mark.parametrize("locale", ["C", "C.UTF-8"])
+@pytest.mark.parametrize(
+    ("verdict", "shown"),
+    [
+        (b"", ""),
+        (b"no newline", "no newline"),
+        (b"\nsecond line", ""),
+        (b"one \r\ntwo\n", "one "),
+        ("a\xe9\uff21/\\z".encode() + b"\xff\xc3\n", "a/z"),
+        # only the first 1000 bytes count, a removed one as well
+        (b"#" * 999 + b"ab\n", "a"),
+        (b"\0" * 999 + b"ab\n", "a"),
+        (b"#" + b"a" * 141 + b"\n", "a" * 140),
+    ],
+)
+def test_the_verdict_is_the_same_for_every_form_of_its_file(
+    tmp_path: Path, verdict: bytes, shown: str, locale: str
+) -> None:
+    hand_over(tmp_path, verdict=verdict)
+    [lines] = re.findall(r"^first=.*\nverdict=.*$", step("open", "Open the pull request")["run"], re.MULTILINE)
+    done = bash(f"set -euo pipefail\n{lines}\nprintf '%s' \"$verdict\"", tmp_path, {"LC_ALL": locale})
+    assert (done.returncode, done.stdout) == (0, shown), done.stderr

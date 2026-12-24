@@ -1,0 +1,84 @@
+{
+  "subscriptions": [],
+  "program_records": [
+    {
+      "kind": "openai_subscription",
+      "record": {
+        "header": {
+          "v": 1,
+          "alg": "A256GCM-HKDF",
+          "id": "01930050-0000-7000-8000-00000000005a",
+          "owner": "0193000c-0000-7000-8000-00000000000c",
+          "kind": "openai_subscription",
+          "version": 3,
+          "epoch": 2,
+          "author": "0193000a-0000-7000-8000-00000000000a",
+          "ts": "2026-11-21T12:00:00.000Z",
+          "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+          "nonce": "FhYWFhYWFhYWFhYW"
+        },
+        "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+        "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+      },
+      "id": "01930050-0000-7000-8000-00000000005a",
+      "owner_id": "0193000c-0000-7000-8000-00000000000c",
+      "primary": true,
+      "version": 3,
+      "epoch": 2,
+      "created_at": "2026-11-20T12:00:00.000Z",
+      "updated_at": "2026-11-21T12:00:00.000Z",
+      "reading": {
+        "fetched_at": "2026-11-21T12:00:00.000Z",
+        "device_id": "0193000a-0000-7000-8000-00000000000a",
+        "unreadable": true,
+        "windows": []
+      },
+      "state": null,
+      "need": {
+        "cause": "unreadable",
+        "blocker": "manual",
+        "since": "2026-11-21T12:00:00.000Z"
+      }
+    },
+    {
+      "kind": "openai_subscription",
+      "record": {
+        "header": {
+          "v": 1,
+          "alg": "A256GCM-HKDF",
+          "id": "01930050-0000-7000-8000-00000000005b",
+          "owner": "0193000c-0000-7000-8000-00000000000c",
+          "kind": "openai_subscription",
+          "version": 3,
+          "epoch": 2,
+          "author": "0193000a-0000-7000-8000-00000000000a",
+          "ts": "2026-11-21T12:00:00.000Z",
+          "salt": "FRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRU",
+          "nonce": "FhYWFhYWFhYWFhYW"
+        },
+        "ct": "FxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcXFxcX",
+        "sig": "GBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGA"
+      },
+      "id": "01930050-0000-7000-8000-00000000005b",
+      "owner_id": "0193000c-0000-7000-8000-00000000000c",
+      "primary": false,
+      "version": 3,
+      "epoch": 2,
+      "created_at": "2026-11-20T12:00:00.000Z",
+      "updated_at": "2026-11-21T12:00:00.000Z",
+      "reading": {
+        "fetched_at": "2026-11-21T12:00:00.000Z",
+        "device_id": "0193000a-0000-7000-8000-00000000000a",
+        "unreadable": true,
+        "windows": []
+      },
+      "state": null,
+      "need": {
+        "cause": "unreadable",
+        "blocker": "manual",
+        "since": "2026-11-21T12:00:00.000Z"
+      }
+    }
+  ],
+  "rotation_due": false
+}
