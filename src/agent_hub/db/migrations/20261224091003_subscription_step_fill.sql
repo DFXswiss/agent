@@ -1,6 +1,6 @@
--- 20261224090006_subscription_step_fill: the cursor of the one-time backfill of the step tables from the kept samples
+-- 20261224091003_subscription_step_fill: the cursor of the one-time backfill of the step tables from the kept samples
 --
--- The step tables of migration 20261224090005_subscription_step fill from the next sample on. The samples kept before
+-- The step tables of migration 20261224091001_subscription_step fill from the next sample on. The samples kept before
 -- (`hub.subscription_sample`, `hub.operator_sample`, 90 days) get their steps from the job `subscriptions.fill_steps`
 -- (`agent_hub.subscriptions.steps.fill`): bounded steps, each in its own transaction, every record first and then every
 -- token file of a device, with the write path's own function. This table is its cursor - one row, written by the job's

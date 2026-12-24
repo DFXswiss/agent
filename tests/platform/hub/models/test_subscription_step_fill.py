@@ -1,4 +1,4 @@
-"""U-HUB-subscriptions (backfill of the steps of the course, migration 20261224090006_subscription_step_fill): the job
+"""U-HUB-subscriptions (backfill of the steps of the course, migration 20261224091003_subscription_step_fill): the job
 `subscriptions.fill_steps` writes the steps of the samples kept before the write path existed
 (`agent_hub.subscriptions.steps.fill`), with the write path's own function, in bounded steps that move a cursor in
 their own transaction. Every test compares with what the write path writes for the same samples, and with the

@@ -17,10 +17,10 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.coordinator import carry, scope
+from agent_hub.coordinator import carry, machine, scope, store
 from agent_hub.db.pool import transaction
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.coordinator.test_coordinator import NUMBER, _now, _on, _pull
+from tests.platform.hub.coordinator.test_coordinator import HEAD, NUMBER, _now, _on, _pull, _session, _sweep
 from tests.platform.hub.coordinator.test_coordinator_timing import _timed
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
@@ -52,9 +52,16 @@ _REVIEWS = (
 def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    task, _session = _on(ops)
+    task, session = _on(ops)
     repo = _pull(ops, task)
     now = _now(ops)
+    # the machine observed the head, and the driver state keeps judgements of comments from before the activation:
+    # while the records decide the task is due again (`RECORD_DUE`, a really due task)
+    _session(ops, session, "working")
+    _sweep(ops, now)
+    stale = [machine.Carry(run, "carried", "b" * 40, 300 + run, store.in_ms(now), "tree", "1" * 40) for run in (1, 2)]
+    with transaction(ops.hub.pool) as connection:
+        assert carry.keep(connection, UUID(task), HEAD, stale, now)
     # the measured pull request's earlier heads (step 0), then the other pull requests' records (step 1)
     owner.execute(_RECORDS, (repo, NUMBER, 0, now, 2 * HEADS + 2, 2, 2 * HEADS + 1, task))
     owner.execute(_RECORDS, (repo, NUMBER + 1000, 1, now, RECORDS, 0, RECORDS - 1, task))
@@ -74,7 +81,8 @@ def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
 
     def tasks() -> None:
         with transaction(pool) as connection:
-            assert len(carry.due(connection, records=True)[0]) <= 1  # the one task with the mode on
+            [item], _after = carry.due(connection, records=True)  # due: its judgements name comments
+            assert [found.run for found in item.runs] == [1]  # the clean Review 1 record of an earlier head
 
     def kept() -> None:
         return None

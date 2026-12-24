@@ -8,8 +8,9 @@ never reaches it - in one transaction per case (`decide`, the job `earlystop.dec
 (`hub.early_stop_event`, the unique index `early_stop_event_decided`). The case is bound to the `idle` transition of
 exactly the turn end it reports: the report names that transition's device time (`at`, the runner enqueues the
 transition first in the same transaction), and a report whose turn end the hub does not hold among the session's
-newest transitions, or whose time two of them share, is stored as no case (#2310: the time is unique only to the
-device's millisecond, so an ambiguous match fails closed). The case keeps the runner's number of the reported turn
+newest transitions, or whose time two `idle` transitions of the session share, is stored as no case (#2310: the time
+is unique only to the device's millisecond, so an ambiguous match fails closed; #2335: over all of the session's
+`idle` transitions, not only the newest). The case keeps the runner's number of the reported turn
 (`turn`, `Report.turn`), which its continuation carries back: the device hands it only while that turn is still the
 session's newest (`agent_hub.notices.early_stop`). A turn end has one case at most (the unique index
 `early_stop_event_turn`), so a report sent again stores nothing; the rule's version must be one the hub wrote
@@ -60,7 +61,9 @@ Every statement reads by an index - the case's session and task, the session's t
 the session's operations from its newest backwards - and takes no row lock; the decision is one insert that the unique
 index keeps single, with its audit row (ADR-1191). The job decides each case in a transaction of its own, under the
 session's transaction lock (`SESSION_LOCK`), so two deciders of cases of one session count its continuations one after
-the other and the bound holds for decisions at the same time.
+the other and the bound holds for decisions at the same time. The lock is tried and never waited for (ADR-2194 point
+17): while another decision of the session holds it, `decide` reads and writes nothing (`Decided.locked`), and the case
+stays undecided: the job notes it and its next pass decides it first (`noted`, ADR-2194 point 18).
 """
 
 from __future__ import annotations
@@ -90,8 +93,11 @@ MAX_CONTINUATIONS = MAX_WAKES
 """Continuations per instruction of a person (step 4): the bound of the supervision's wakes under one input of a
 person, the same job - prompts of the platform that continue a task without a person in between."""
 SCAN_WINDOW = moved.SCAN_WINDOW
-"""How far back a pass reads undecided cases, the moved-target check's window of the same job: every case is decided by
-the first pass that sees it."""
+"""How far back the scan of a pass reads undecided cases, the moved-target check's window of the same job: a case is
+decided by the first pass that sees it, unless another decision of its session holds the session's lock
+(`SESSION_LOCK`); then the job notes it and its next pass decides it first, whatever its age (`noted`, ADR-2194 point
+18). A case the job could not note - its note full, or a hub restarted since - is decided by a later scan inside the
+window, or not at all once the window has passed it."""
 OPEN_STATES = moved.TEST_OPEN
 """The states of an operation that has not ended (step 3), the moved-target check's states of the same question."""
 OPEN_WINDOW = moved.TEST_WINDOW
@@ -136,11 +142,14 @@ class Case:
 
 @dataclass(frozen=True)
 class Decided:
-    """What `decide` wrote: the event (None: another decider wrote first), its reason and the device to hint."""
+    """What `decide` wrote: the event (None: another decider wrote first, or the session's lock was held), its reason,
+    the device to hint, and whether another decision of the session held its lock (`locked`: nothing was read or
+    written, the case stays undecided for a later pass)."""
 
     event: str | None
     reason: str | None = None
     device: UUID | None = None
+    locked: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,14 +176,21 @@ class Report:
 _CASE_COLUMNS = (
     "f.id, f.org_id, f.wg_id, f.task_id, f.session_id, f.rule, f.cause, f.turn_at, f.at, f.turn_seq, f.device_id"
 )
+_IS_DECIDED = "EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id AND d.event IN ('final', 'ordered'))"
+"""Whether the case `f` is decided, by the unique index `early_stop_event_decided`."""
 _UNDECIDED = (
-    f"SELECT {_CASE_COLUMNS}, EXISTS (SELECT 1 FROM hub.early_stop_event d WHERE d.case_id = f.id"
-    " AND d.event IN ('final', 'ordered')) FROM (SELECT * FROM hub.early_stop_event c WHERE c.event = 'found'"
+    f"SELECT {_CASE_COLUMNS}, {_IS_DECIDED} FROM (SELECT * FROM hub.early_stop_event c WHERE c.event = 'found'"
     " AND (c.at, c.id) > (%(after_at)s, %(after_id)s) ORDER BY c.at, c.id LIMIT %(page)s) f ORDER BY f.at, f.id"
 )
 """One page of at most `SCAN_PAGE_LIMIT` cases after the cursor `(at, id)`, oldest first, each with whether it is
 decided: the cursor is the only bound of the scan, as in `agent_hub.movedtarget.store._UNDECIDED`, so the partial index
 `early_stop_event_found` is entered exactly there and read for one page."""
+_NOTED = (
+    f"SELECT {_CASE_COLUMNS} FROM hub.early_stop_event f WHERE f.id = ANY(%s::uuid[]) AND f.event = 'found'"
+    f" AND NOT {_IS_DECIDED} ORDER BY f.at, f.id"
+)
+"""The cases the job noted as skipped (`noted`) that are still undecided, oldest first, by the primary key: at most the
+job's bounded note (`agent_hub.earlystop.jobs.NOTED_MAX`), whatever their age (ADR-2194 point 18)."""
 SCAN_PAGE_LIMIT = moved.SCAN_PAGE_LIMIT
 """The cases one page of the scan reads, the moved-target check's page of the same read."""
 _NO_ID = UUID(int=0)
@@ -191,23 +207,35 @@ _FOUND = _INSERT + " ON CONFLICT (session_id, turn_seq) WHERE event = 'found' DO
 """A case once per turn end of a session (the unique index `early_stop_event_turn`): a report sent again - a replay
 under a new outbox sequence, a duplicate - stores nothing."""
 TURN_SCAN_LIMIT = 64
-"""The newest transitions of a session `_TURN_END` reads for the reported turn end: a report is enqueued right after
-its own transition, so a turn end further back is a report so late that newer turns ended since - nothing to continue,
-and it is stored as no case."""
+"""The newest transitions of a session among which `_TURN_END` binds the reported turn end: a report is enqueued right
+after its own transition, so a turn end further back is a report so late that newer turns ended since - nothing to
+continue, and it is stored as no case."""
 _TURN_END = (
-    "SELECT t.seq, t.at FROM (SELECT seq, state, at FROM hub.session_transition WHERE session_id = %s"
-    " ORDER BY seq DESC LIMIT %s) t WHERE t.state = 'idle'"
-    " AND date_trunc('milliseconds', t.at) = date_trunc('milliseconds', %s::timestamptz) ORDER BY t.seq DESC LIMIT 2"
+    "SELECT t.seq, t.at, t.seq > COALESCE((SELECT n.seq FROM hub.session_transition n"
+    " WHERE n.session_id = %(session)s ORDER BY n.seq DESC OFFSET %(scan)s LIMIT 1), 0)"
+    " FROM hub.session_transition t WHERE t.session_id = %(session)s AND t.state = 'idle'"
+    " AND t.at >= date_trunc('milliseconds', %(at)s::timestamptz)"
+    " AND t.at < date_trunc('milliseconds', %(at)s::timestamptz) + interval '1 millisecond' LIMIT 2"
 )
 """The reported turn end: the session's `idle` transitions of exactly the report's `turn_at` (the contract's
-millisecond time), among its newest `TURN_SCAN_LIMIT` transitions, read backwards by the primary key - at most two,
-for `record` binds the report only to a transition the time names alone. The runner stamps a page of journal records
-in one pass, so a fast turn's `idle` can share its device millisecond with the one before (#2310, Review 2 of #2194
-finding 3): the time then names no transition, and the report stores no case (fail closed)."""
+millisecond time) among all of the session's transitions, read by the partial index `session_transition_idle`
+(`session_id`, `at`, `WHERE state = 'idle'`; hub migration `20261223213041_session_transition_idle`) - at most two,
+for `record` binds the report only to a transition the time names alone - each with whether it lies among the
+session's newest `TURN_SCAN_LIMIT` transitions (its `seq` above the one `TURN_SCAN_LIMIT` places back from the newest,
+read backwards by the primary key). The runner stamps a page of journal records in one pass, so a fast turn's `idle`
+can share its device millisecond with the one before (#2310, Review 2 of #2194 finding 3): the time then names no
+transition, and the report stores no case (fail closed). The ambiguity is judged over every `idle` transition of the
+session of that time, not only over the newest `TURN_SCAN_LIMIT`, so a transition just outside the window that shares
+the time makes the report ambiguous too (#2335, Review 2 of #2310 finding 3): the transition carries no identity of
+the runner the hub stores, so the report cannot name its transition otherwise."""
 SESSION_LOCK = 742182194
-"""The class of the transaction lock of one session's decisions (`pg_advisory_xact_lock(SESSION_LOCK,
+"""The class of the transaction lock of one session's decisions (`pg_try_advisory_xact_lock(SESSION_LOCK,
 hashtext(session_id))`, `decide`): two deciders of cases of the same session never count its continuations at once, so
-the bound holds also for decisions that run at the same time."""
+the bound holds also for decisions that run at the same time. It is tried and never waited for
+(`_TRY_SESSION_LOCK`)."""
+_TRY_SESSION_LOCK = "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))"
+"""The session's lock, tried and never waited for (ADR-2194 point 17), as the wakes try the task's prompt lock
+(`agent_hub.autofix.wake._prompt_lock`, `agent_hub.openpulls.store`): it answers at once whether it is held now."""
 _SESSION = (
     "SELECT s.state, s.device_id, s.depth, t.state, (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id"
     " AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1), EXISTS (SELECT 1 FROM hub.task_mode m"
@@ -273,9 +301,10 @@ def record(connection: Connection, report: Report, now: datetime) -> str | None:
     (`_TURN_END`, module docstring), with the runner's number of that turn (`Report.turn`); its ID, None when the hub
     holds no such turn end among the session's newest transitions, when two of them carry its time (ambiguous: no
     case), or when that turn end has its case already (a replay or a duplicate): nothing is stored."""
-    ends = connection.execute(_TURN_END, (report.session_id, TURN_SCAN_LIMIT, report.turn_at)).fetchall()
-    if len(ends) != 1:
-        return None  # no such turn end, or two that share the time: the report names none of them alone
+    found = {"session": report.session_id, "scan": TURN_SCAN_LIMIT, "at": report.turn_at}
+    ends = connection.execute(_TURN_END, found).fetchall()
+    if len(ends) != 1 or not ends[0][2]:
+        return None  # none, two that share the time, or one older than the newest transitions: no case
     end = ends[0]
     case_id = uuid7()
     written = connection.execute(
@@ -322,6 +351,14 @@ def undecided(
                 return cases, after
         if len(rows) < SCAN_PAGE_LIMIT:
             return cases, FIRST
+
+
+def noted(connection: Connection, ids: list[UUID]) -> list[Case]:
+    """The cases of `ids` that are still undecided, oldest first, whatever their age (`_NOTED`): a case decided
+    meanwhile, or no longer stored, is not among them. No ID, no statement."""
+    if not ids:
+        return []
+    return [Case(*row) for row in connection.execute(_NOTED, (ids,)).fetchall()]
 
 
 def audit(
@@ -464,10 +501,13 @@ def continuations(
 
 
 def decide(connection: Connection, case: Case, now: datetime) -> Decided:
-    """Decide one case (module docstring); what was written. The session's lock (`SESSION_LOCK`) is taken first and
+    """Decide one case (module docstring); what was written. The session's lock (`SESSION_LOCK`) is tried first and
     held to the end of the transaction, so a second decider of a case of the same session counts after this one's
-    continuation (step 4)."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (SESSION_LOCK, str(case.session_id)))
+    continuation (step 4). While another decision holds it, nothing is read or written (`Decided.locked`): the case
+    stays undecided, and the job's next pass decides it."""
+    taken = connection.execute(_TRY_SESSION_LOCK, (SESSION_LOCK, str(case.session_id))).fetchone()
+    if taken is None or not taken[0]:
+        return Decided(None, locked=True)
     session = _session_reason(connection, case)
     if session.reason is not None:
         return _final(connection, case, now, session.reason)
@@ -478,9 +518,8 @@ def decide(connection: Connection, case: Case, now: datetime) -> Decided:
     if counted is None:
         return _final(connection, case, now, "no_person")
     count, _newest, progress = counted
-    if count >= MAX_CONTINUATIONS:
-        return _final(connection, case, now, BOUND_REACHED, count)
-    if not progress:
-        return _final(connection, case, now, NO_PROGRESS, count)
+    bounded = BOUND_REACHED if count >= MAX_CONTINUATIONS else None if progress else NO_PROGRESS
+    if bounded is not None:  # the bound first, then a continuation that changed nothing (step 4)
+        return _final(connection, case, now, bounded, count)
     written = _write(connection, case, ORDERED, now, answers=count + 1)
     return Decided(ORDERED if written else None, case.cause, session.device if written else None)

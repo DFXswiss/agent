@@ -934,6 +934,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " is in device_decision and the audit chain (ADR-820, migration 20261221211500_device_decision)",
         ),
         "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
+        "subscription_address_head": (
+            "3c",
+            "the current row of subscription_address per record and organization, replaced only by the insert trigger"
+            " of that append-only table, which keeps every row it replaces (ADR-1892 section 6c, migration"
+            " 20261224090137_subscription_address_head)",
+        ),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
@@ -1003,12 +1009,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the figure of a record's newest sample of an owner at the end of each step, replaced only by a sample that"
             " is not older and deleted once its length no longer keeps it; the samples are in subscription_sample and"
-            " row_history (subscriptions.steps, 20261224090005_subscription_step)",
+            " row_history (subscriptions.steps, 20261224091001_subscription_step)",
         ),
         "operator_step": (
             "3c",
             "the same per device and token file; the samples are in operator_sample and row_history"
-            " (subscriptions.steps, 20261224090005_subscription_step)",
+            " (subscriptions.steps, 20261224091001_subscription_step)",
         ),
         "runner_usage_entity": (
             "3c",
@@ -1116,7 +1122,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_step_fill": (
             "cursor",
             "one row, the cursor of the one-time backfill of the step tables, written by the job's first pass and moved"
-            " by each step (subscriptions.fill_steps, 20261224090006_subscription_step_fill); no row: the backfill has"
+            " by each step (subscriptions.fill_steps, 20261224091003_subscription_step_fill); no row: the backfill has"
             " not started; not exported, so a restore starts without a row and the hub fills again",
         ),
         "audit_verify": (

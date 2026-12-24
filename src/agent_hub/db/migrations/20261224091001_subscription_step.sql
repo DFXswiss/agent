@@ -1,4 +1,4 @@
--- 20261224090005_subscription_step: each sample writes the figure of its subscription at the end of every step it is the newest sample before, per step length of the course (300, 1800, 7200, 21600 s), unread until the summary reads it
+-- 20261224091001_subscription_step: each sample writes the figure of its subscription at the end of every step it is the newest sample before, per step length of the course (300, 1800, 7200, 21600 s), unread until the summary reads it
 --
 -- The course of "net free" (`GET /v1/me/subscriptions/summary`, ADR-091 section 3c) needs per subscription and step the
 -- figure of the newest sample before the step's end, evaluated at that end. These tables keep it per step length of the

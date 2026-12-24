@@ -329,21 +329,48 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         gone = entry.get("unverifiable") == "not_found"
         entry.update(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))
         shown.append(entry)
-    # the organization's subscription of the second agent program (ADR-1882 as amended): its metadata, no secret
-    program = []
-    for item in rows_of(answer, "program_records") if "program_records" in answer else []:
-        record = item.get("record")
-        header = record.get("header") if isinstance(record, dict) else {}
-        header = header if isinstance(header, dict) else {}
-        program.append(
-            {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version"), "status": "logged_in"}
-        )
     return {
         "org_id": org,
         "subscriptions": shown,
-        "program_subscriptions": program,
+        "program_subscriptions": _program_list(account, org, answer, keys),
         "rotation_due": answer.get("rotation_due") is True,
     }
+
+
+def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict[int, bytes]) -> list[dict[str, Any]]:
+    """The organization's subscription of the second agent program in `subscriptions org` (ADR-1882 as amended), from
+    the same answer: opened with the organization's key after the check of its author (`_opened_org_record`), titled by
+    the address its access token names by the one naming rule (`subaddresses.program_title`), never a secret. One that
+    does not verify or open names why (`unverifiable` and its title) and no status."""
+    rows = _program_rows(answer)
+    if not rows:
+        return []
+    log = account.org_log(org)
+    readers = cred_readers([log.state], org, excluded(account, log))
+    program = []
+    for item in rows:
+        record = item.get("record")
+        header = record.get("header") if isinstance(record, dict) else None
+        header = header if isinstance(header, dict) else {}
+        # a record without an ID is named by the placeholder of an unknown one in its sentence
+        record_id = str(header["id"]) if isinstance(header.get("id"), str) else "unknown"
+        entry: dict[str, Any] = {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version")}
+        try:
+            ours = (header.get("owner"), header.get("kind")) == (org, PROGRAM_KIND)
+            if not ours or not isinstance(header.get("id"), str):
+                raise subscriptions.Unverifiable("header_invalid")
+            _version, body = _opened_org_record(log, readers, keys, record)
+        except subscriptions.Unverifiable as error:
+            entry["unverifiable"] = error.code
+            entry.update(subaddresses.own_title({"id": record_id, "unverifiable": error.code}))
+        else:
+            token = body.get("token")
+            body.clear()
+            email = subaddresses.token_address(token)
+            entry["status"] = "logged_in" if isinstance(token, str) and token else "not_logged_in"
+            entry.update(subaddresses.program_title((record_id, email), record_id))
+        program.append(entry)
+    return program
 
 
 def _domain(value: str) -> str:

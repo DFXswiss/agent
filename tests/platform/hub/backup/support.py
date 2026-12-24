@@ -1612,7 +1612,7 @@ class Estate:
                     Jsonb({"usable": True, "binding": None, "release": None}),
                 ),
             ),
-            # a step of that course (migration 20261224090005_subscription_step)
+            # a step of that course (migration 20261224091001_subscription_step)
             (
                 "INSERT INTO hub.subscription_step (credential_id, step, ts, owner_id, at, general, fable)"
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', %s, '2026-11-21T12:10:00Z', 42.5, NULL)",

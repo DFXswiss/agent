@@ -62,6 +62,10 @@ export const LIST_IDS = [
   'work.resolutions',
   // every type the list of a topic names, in its order, the hidden ones too (work management, WM-19b; ADR-796 C4)
   'topic.types',
+  // every automation rule of the organization or of a topic, the archived ones too, and the runs of one rule on the
+  // tasks of one workgroup (work management, WM-15a; ADR-796 C4)
+  'work.rules',
+  'work.rule-runs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',

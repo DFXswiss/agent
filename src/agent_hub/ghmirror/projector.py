@@ -83,7 +83,9 @@ RECORDED = (
     " AND (s.closed_at IS NULL OR s.kind = 'delivery') AND s.seq = %s LIMIT 1"
 )
 """Whether a reason of a delivery's `seq` names its commit already (`_failed`), by the partial index
-`gh_sync_reason_head` (its predicate written as the index writes it)."""
+`gh_sync_reason_head` (`repository_id`, `head_sha`, `seq`; its predicate written as the index writes it): one entry
+of the delivery or none, however many records name the commit (hub migration
+`20261224090005_github_mirror_reason_head_seq`)."""
 COUNT = (
     "WITH day AS (INSERT INTO hub.gh_count (day, outcome, name, count) VALUES (%(day)s, %(outcome)s, %(name)s, %(by)s)"
     " ON CONFLICT (day, outcome, name) DO UPDATE SET count = hub.gh_count.count + EXCLUDED.count)"

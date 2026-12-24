@@ -89,7 +89,17 @@ UPSERT_SAMPLE = (
     " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary = %(primary)s"
     " ON CONFLICT (credential_id, bucket) DO UPDATE SET at = EXCLUDED.at, reading = EXCLUDED.reading,"
     " state = EXCLUDED.state, fable_state = EXCLUDED.fable_state WHERE hub.subscription_sample.at <= EXCLUDED.at"
+    " RETURNING owner_id"
 )
+"""The sample of a record of the owner; a newer measurement of a bucket replaces the stored one and keeps the stored
+row's owner (a bucket the former owner of a transferred record measured stays that owner's), whose sample the course
+reads (`OWN_SAMPLES`): the steps are written under that owner (`store_sample`)."""
+STORED_FILE = (
+    "SELECT at, (entry->>'fetched_at') IS NOT NULL FROM hub.operator_sample"
+    " WHERE device_id = %s AND label = %s AND bucket = %s FOR UPDATE"
+)
+"""The sample a device's token file holds in a bucket (one row of the primary key, locked until the upsert replaces
+it): a sample never read that replaces a read one leaves steps that held the read one (`steps.write_file`)."""
 UPSERT_OPERATOR = (
     "INSERT INTO hub.operator_sample (device_id, label, bucket, at, entry) VALUES (%s, %s, %s, %s, %s)"
     " ON CONFLICT (device_id, label, bucket) DO UPDATE SET at = EXCLUDED.at, entry = EXCLUDED.entry"
@@ -232,8 +242,8 @@ def store_sample(
     fable: dict[str, Any],
 ) -> bool:
     """Keep the sample of a record of the owner (`UPSERT_SAMPLE`: nothing for a record of another owner or kind, nor
-    for an older measurement of its bucket) and, when it was kept, write its steps in the same transaction
-    (`agent_hub.subscriptions.steps.write_record`); whether it was kept."""
+    for an older measurement of its bucket) and, when it was kept, write its steps in the same transaction under the
+    owner the stored row keeps (`agent_hub.subscriptions.steps.write_record`); whether it was kept."""
     stored = connection.execute(
         UPSERT_SAMPLE,
         {
@@ -247,10 +257,10 @@ def store_sample(
             "state": Jsonb(state),
             "fable": Jsonb(fable),
         },
-    ).rowcount
-    if stored:
-        steps.write_record(connection, record, owner, at, (reading, state, fable))
-    return bool(stored)
+    ).fetchone()
+    if stored is not None:
+        steps.write_record(connection, record, UUID(str(stored[0])), at, (reading, state, fable))
+    return stored is not None
 
 
 def record_family_reading(connection: Connection, owner: UUID, family: str) -> None:
@@ -294,10 +304,16 @@ def record_operator(connection: Connection, device: UUID, snapshot: list[dict[st
 def store_file_sample(connection: Connection, device: UUID, label: str, at: datetime, entry: dict[str, Any]) -> bool:
     """Keep the sample of a device's token file (`UPSERT_OPERATOR`: nothing for an older measurement of its bucket) and,
     when it was kept, write its steps in the same transaction (`agent_hub.subscriptions.steps.write_file`); whether it
-    was kept."""
-    stored = connection.execute(UPSERT_OPERATOR, (device, label, bucket_start(at), at, Jsonb(entry))).rowcount
+    was kept. A sample never read that replaces a read one of its bucket names it, so its steps follow the stored
+    samples (`STORED_FILE`)."""
+    bucket = bucket_start(at)
+    replaced = None
+    if entry["fetched_at"] is None:
+        held = connection.execute(STORED_FILE, (device, label, bucket)).fetchone()
+        replaced = held[0] if held is not None and held[1] and held[0] <= at else None
+    stored = connection.execute(UPSERT_OPERATOR, (device, label, bucket, at, Jsonb(entry))).rowcount
     if stored:
-        steps.write_file(connection, device, label, at, entry)
+        steps.write_file(connection, device, label, at, entry, replaced=replaced)
     return bool(stored)
 
 

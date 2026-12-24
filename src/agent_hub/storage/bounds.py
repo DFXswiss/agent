@@ -216,12 +216,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "one row per record, owner, step length (300, 1800, 7200, 21600 s) and step; each length keeps its range"
             " and two lead steps (290, 338, 362, 362 steps), the older ones go with the record's next sample and the"
-            " sweep subscriptions.prune_steps (20261224090005_subscription_step)",
+            " sweep subscriptions.prune_steps (20261224091001_subscription_step)",
         ),
         "operator_step": (
             "retention",
             "one row per device, token file, step length and step, kept as subscription_step"
-            " (20261224090005_subscription_step)",
+            " (20261224091001_subscription_step)",
         ),
         "ceremony": (
             "retention",
@@ -283,7 +283,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_step_fill": (
             "latest",
-            "one row: how far the one-time backfill of the step tables reached (20261224090006_subscription_step_fill)",
+            "one row: how far the one-time backfill of the step tables reached (20261224091003_subscription_step_fill)",
         ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
@@ -365,6 +365,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"
             " or another and by a person's login with a new account, append-only (ADR-1892 section 6c)",
+        ),
+        "subscription_address_head": (
+            "latest",
+            "the current row of subscription_address per record and organization, kept by its insert trigger"
+            " (ADR-1892 section 6c, 20261224090137_subscription_address_head)",
         ),
         "hosted_orchestrator": (
             "latest",

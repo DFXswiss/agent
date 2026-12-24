@@ -582,7 +582,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_address", "org_id = %(org)s", append_only=True),
     # the course of the readings of the org's users' subscriptions and of the org's own (ADR-091 section 3c, ADR-1892)
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
-    # its steps per owner (migration 20261224090005_subscription_step)
+    # its steps per owner (migration 20261224091001_subscription_step)
     TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
     TableRule("subscription_usage", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
@@ -605,7 +605,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("quota_limit", "owner_id = ANY(%(users)s)"),
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
-    TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224090005_subscription_step)
+    TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
     TableRule("dfx_key_cost", ORG_ROWS),
@@ -752,6 +752,11 @@ EXCLUDED: Mapping[str, str] = {
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
+    "subscription_address_head": (
+        "the current row of subscription_address per record and organization (migration"
+        " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
+        " again from the restored rows"
+    ),
     "github_delivery_count": (
         "hub-wide counters of received and refused GitHub deliveries per day, and of stored ones whose hand-off"
         " failed by event (handoff_failed): no org's data"
@@ -836,7 +841,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "subscription_step_fill": (
         "the hub-wide cursor of the one-time backfill of the step tables (migration"
-        " 20261224090006_subscription_step_fill): no org's data; the job's first pass writes its row (no row: the"
+        " 20261224091003_subscription_step_fill): no org's data; the job's first pass writes its row (no row: the"
         " backfill has not started), so a restore starts without one and the hub fills again, which writes the step"
         " rows the restore holds already"
     ),
@@ -984,7 +989,7 @@ def array_type(data_type: str, udt_name: str) -> str:
 
 def schema_tables(connection: psycopg.Connection[Any]) -> dict[str, Table]:
     """Every table of the schema `hub` with its columns and primary key, from the catalog: the key's own columns, not
-    the ones a covering key only carries (`INCLUDE`, `indnkeyatts`; migration 20261224090005_subscription_step)."""
+    the ones a covering key only carries (`INCLUDE`, `indnkeyatts`; migration 20261224091001_subscription_step)."""
     columns: dict[str, list[Column]] = {}
     for table, name, data_type, udt in connection.execute(
         "SELECT table_name, column_name, data_type, udt_name FROM information_schema.columns"

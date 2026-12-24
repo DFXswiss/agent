@@ -1,4 +1,4 @@
-"""The steps of the course of "net free" (migration 20261224090005_subscription_step; slice 1 of 3: written here, read
+"""The steps of the course of "net free" (migration 20261224091001_subscription_step; slice 1 of 3: written here, read
 by no one yet).
 
 The course of `GET /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3c) shows per
@@ -9,9 +9,6 @@ one of a device that never read the file (`FILE_BEFORE`; `summary.FileSeries.bef
 the step's end with the figure the course computes from it (`summary.sample_free`, before the row's verdict); a step
 the read cuts at `until` will be the same function at `until` (slice 3).
 
-- The neighbours: the record's sample before and after it whoever's, one row through the primary key each
-  (`NEAREST_BEFORE`, `NEAREST_AFTER`); only where that is another owner's (the record changed its owner) the owner's
-  own one (`RECORD_BEFORE`, `RECORD_AFTER`, which read the record's samples on the other side).
 - `write_record(connection, record, owner, at, values)`: in the transaction that keeps a record's sample
   (`agent_hub.subscriptions.history.store_sample`), the steps of every length (`STEPS`) whose end comes after the
   owner's sample before it (or after this one, without such a sample) and no later than the owner's sample after it
@@ -20,14 +17,21 @@ the read cuts at `until` will be the same function at `until` (slice 3).
   the step that held it. A row takes only a sample that is not older than the one it holds (`UPSERT_RECORD`), and the
   same sample with the same figures rewrites no row. No step older than its length keeps (`KEPT`, from the sample's
   time) is written, and the record's steps older than that are removed (`EXPIRED_RECORD`).
-- `write_file(connection, device, label, at, entry)`: the same per device and token file (`hub.operator_step`), with
-  the read sample before it as well (a read sample beats a newer one never read) and the next read sample as the end of
-  a read one's steps.
+- `write_file(connection, device, label, at, entry, replaced=...)`: the same per device and token file
+  (`hub.operator_step`), with the read sample before it as well (a read sample beats a newer one never read) and the
+  next read sample as the end of a read one's steps - without one, the step of the file's newest sample, as a read
+  sample is what `FileSeries.before` gives after it over every newer sample never read. A sample never read that
+  replaced a read one of its bucket (`replaced`, `history.store_file_sample`) also sets every step that held the
+  replaced one to what the stored samples give now (`RESET_FILE`).
+- `record_rows` and `file_rows` compute those rows from the samples given: the one function both the write path and
+  the backfill use.
+- Every lookup of a sample reads at most two index rows (100 ms per statement, ADR-1191): the read samples of a file
+  along `operator_sample_read` and an owner's samples of a record along `subscription_sample_owner_bucket`.
 - `prune(connection, now, credential, device, batch=BATCH)`: the job `subscriptions.prune_steps` - the steps older than
   their length keeps of the next `batch` records after `credential` and devices after `device` (each found by one
   probe of the primary key), so a subscription no longer measured loses them too; the place to go on from.
 - `fill(connection, now, samples=FILL_SAMPLES)`: one step of the backfill, the job `subscriptions.fill_steps`
-  (migration 20261224090006_subscription_step_fill): the steps of the samples kept before the write path existed, from
+  (migration 20261224091003_subscription_step_fill): the steps of the samples kept before the write path existed, from
   the oldest step any length keeps at `now` on. A step reads, forwards through the primary key, the sample of one
   record the cursor `hub.subscription_step_fill` names (the one done last), the next `samples` and the one after them
   (every record first, then every token file of a device), and gives each sample the rows the write path gives it
@@ -36,7 +40,8 @@ the read cuts at `until` will be the same function at `until` (slice 3).
   step or where the owner changed (for a token file the cursor keeps its newest read sample) - merged and upserted in
   one statement by the rule of the write path. A sample whose next one of its owner lies beyond the step's writes up to
   the end of its own steps, as the write path does without a next one: the steps go forwards, so that next one is done
-  later with this one as the sample before it and writes the steps between. The cursor moves in the same transaction,
+  later with this one as the sample before it and writes the steps between (for a token file a sample never read after
+  a read one writes the read one's steps on, as it does in the write path). The cursor moves in the same transaction,
   so a step that fails is done again and a stopped hub goes on after the last step done. A live sample written
   meanwhile wins or is equal: the backfill's rows lose to every newer sample (`UPSERT_RECORD`, `UPSERT_FILE`), a live
   sample that commits before a step reads its samples is among them, and one that commits later writes its own steps
@@ -82,47 +87,81 @@ BATCH = 100
 NIL = UUID(int=0)
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
-NEAREST_BEFORE = (
-    "SELECT s.at, s.reading, s.state, s.fable_state, s.owner_id FROM hub.subscription_sample s"
-    " WHERE s.credential_id = %(id)s AND s.bucket <= %(bucket)s AND s.at < %(at)s"
-    " ORDER BY s.credential_id DESC, s.bucket DESC LIMIT 1"
-)
-"""The record's newest sample before `at` (the bucket of `at` and older), whoever's: one row backwards through the
-primary key. It is the owner's newest one - the one function of a step's value - unless the record changed its owner
-since (`RECORD_BEFORE`). On 90 days of samples every 15 minutes: 1.7 to 2.7 ms cold, 0.1 ms warm."""
-NEAREST_AFTER = (
-    "SELECT s.at, s.owner_id FROM hub.subscription_sample s WHERE s.credential_id = %(id)s AND s.bucket > %(bucket)s"
-    " ORDER BY s.credential_id, s.bucket LIMIT 1"
-)
-"""The record's next sample after the bucket of `at`, whoever's, the same way: where the steps of the sample end."""
 RECORD_BEFORE = (
-    "SELECT p.at, p.reading, p.state, p.fable_state FROM (SELECT s.bucket, s.at, s.reading, s.state, s.fable_state,"
-    " s.owner_id FROM hub.subscription_sample s WHERE s.credential_id = %(id)s AND s.bucket <= %(bucket)s"
-    " AND s.at < %(at)s ORDER BY s.bucket DESC OFFSET 0) p WHERE p.owner_id = %(owner)s"
-    " ORDER BY p.bucket DESC LIMIT 1"
+    "SELECT p.at, p.reading, p.state, p.fable_state FROM (SELECT s.credential_id, s.owner_id, s.bucket, s.at,"
+    " s.reading, s.state, s.fable_state FROM hub.subscription_sample s"
+    " WHERE (s.credential_id, s.owner_id, s.bucket) <= (%(id)s, %(owner)s, %(bucket)s)"
+    " ORDER BY s.credential_id DESC, s.owner_id DESC, s.bucket DESC LIMIT 2) p"
+    " WHERE p.credential_id = %(id)s AND p.owner_id = %(owner)s AND p.at < %(at)s ORDER BY p.bucket DESC LIMIT 1"
 )
-"""The newest sample of the record and owner before `at`, only when the record's newest one (`NEAREST_BEFORE`) is
-another owner's: the record's samples from the primary key, the owner checked on them (`OFFSET 0` keeps the planner
-from the owner's index `subscription_sample_owner`, 9 to 32 ms for an owner of 1,000 records). It reads every sample of
-the record before `at` (a bitmap scan and a sort: 238 ms cold on 90 days of samples every 15 minutes), so it runs once
-per change of the record's owner, never for every sample."""
+"""The newest sample of the record and owner before `at` (the bucket of `at` and older): the one function of a step's
+value. One probe of at most two rows in the order (`credential_id`, `owner_id`, `bucket`) of the index
+`subscription_sample_owner_bucket` (migration 20261224091002_subscription_step_indexes), which only that index
+answers, as `history.PIECE_BEFORE` of #2028 reads it; record, owner and time are checked on the rows found. Two rows,
+as the bucket of `at` may hold this very sample. Along the primary key the read walked back past every sample of the
+record when the owner had none yet (the first sample after a transfer: 24.6 ms cold over 8,640 samples, Review 2 of
+#2448)."""
 RECORD_AFTER = (
-    "SELECT p.at FROM (SELECT s.bucket, s.at, s.owner_id FROM hub.subscription_sample s WHERE s.credential_id = %(id)s"
-    " AND s.bucket > %(bucket)s ORDER BY s.bucket OFFSET 0) p WHERE p.owner_id = %(owner)s ORDER BY p.bucket LIMIT 1"
+    "SELECT p.at FROM (SELECT s.credential_id, s.owner_id, s.at FROM hub.subscription_sample s"
+    " WHERE (s.credential_id, s.owner_id, s.bucket) > (%(id)s, %(owner)s, %(bucket)s)"
+    " ORDER BY s.credential_id, s.owner_id, s.bucket LIMIT 1) p"
+    " WHERE p.credential_id = %(id)s AND p.owner_id = %(owner)s"
 )
-"""The record and owner's next sample after the bucket of `at`, only when the record's next one (`NEAREST_AFTER`) is
-another owner's (the same way)."""
-READ = " AND (o.entry->>'fetched_at') IS NOT NULL"
+"""The record and owner's next sample after the bucket of `at`: where the steps of the sample end (one probe of one row
+of the same index)."""
 FILE_BEFORE = (
     "SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
-    " AND o.bucket <= %(bucket)s AND o.at < %(at)s{read}"
-    " ORDER BY o.device_id DESC, o.label DESC, o.bucket DESC LIMIT 1"
+    " AND o.bucket <= %(bucket)s AND o.at < %(at)s ORDER BY o.device_id DESC, o.label DESC, o.bucket DESC LIMIT 1"
 )
-"""The newest sample of the device's token file before `at` (`{read}`: the newest read one)."""
+"""The newest sample of the device's token file before `at`, along the primary key (at most two rows: the bucket of
+`at` may hold this very sample)."""
 FILE_AFTER = (
     "SELECT o.at FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
-    " AND o.bucket > %(bucket)s{read} ORDER BY o.device_id, o.label, o.bucket LIMIT 1"
+    " AND o.bucket > %(bucket)s ORDER BY o.device_id, o.label, o.bucket LIMIT 1"
 )
+"""The next sample of the device's token file after the bucket of `at` (one row of the primary key)."""
+FILE_LAST = (
+    "SELECT o.at FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
+    " ORDER BY o.device_id DESC, o.label DESC, o.bucket DESC LIMIT 1"
+)
+"""The newest sample of the device's token file (one row of the primary key)."""
+READ = "(p.entry->>'fetched_at') IS NOT NULL"
+FILE_BEFORE_READ = (
+    "SELECT o.at, o.entry FROM (SELECT p.device_id, p.label, p.bucket, p.at, p.entry FROM hub.operator_sample p"
+    f" WHERE {READ} AND (p.label, p.device_id, p.bucket) <= (%(label)s, %(device)s, %(bucket)s)"
+    " ORDER BY p.label DESC, p.device_id DESC, p.bucket DESC LIMIT 2) o"
+    " WHERE o.device_id = %(device)s AND o.label = %(label)s AND o.at < %(at)s ORDER BY o.bucket DESC LIMIT 1"
+)
+"""The newest read sample of the device's token file before `at`: one probe of at most two rows in the order (`label`,
+`device_id`, `bucket`) of the partial index `operator_sample_read` (the samples read; migration
+20261224091002_subscription_step_indexes, as `history.LABEL_SAMPLES` of #2028 reads it), an order the primary key does
+not have, so only that index answers it; device, file and time are checked on the rows found. Along the primary key
+with a filter on the entry the read walked back past every sample of a device that never reads the file (545.4 ms cold
+at 25,920 samples of the file, Review 2 of #2448)."""
+FILE_AFTER_READ = (
+    "SELECT o.at FROM (SELECT p.device_id, p.label, p.at FROM hub.operator_sample p"
+    f" WHERE {READ} AND (p.label, p.device_id, p.bucket) > (%(label)s, %(device)s, %(bucket)s)"
+    " ORDER BY p.label, p.device_id, p.bucket LIMIT 1) o WHERE o.device_id = %(device)s AND o.label = %(label)s"
+)
+"""The next read sample of the device's token file after the bucket of `at` (one row of the same index)."""
+FILE_HELD = (
+    "SELECT s.step, s.ts FROM hub.operator_step s WHERE s.device_id = %(device)s AND s.label = %(label)s"
+    " AND s.at = %(replaced)s AND s.read"
+)
+"""The steps that hold a read sample of the device's token file that a sample never read replaced in its bucket: an
+index-only read of the file's steps (at most `KEPT` of each length, 1,352 rows)."""
+FILE_NEWEST = (
+    "SELECT DISTINCT b.bucket FROM unnest(%(ends)s::timestamptz[]) e(t) CROSS JOIN LATERAL ("
+    "SELECT o.bucket FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
+    " AND o.bucket < e.t ORDER BY o.device_id DESC, o.label DESC, o.bucket DESC LIMIT 1) b"
+)
+"""Per step end of `ends` the bucket of the device's newest sample before it: one probe of one key of the primary key
+each (a bucket before a step end holds a time before it, as the end is on the grid of the buckets)."""
+FILE_SAMPLES = (
+    "SELECT o.at, o.entry FROM hub.operator_sample o WHERE o.device_id = %(device)s AND o.label = %(label)s"
+    " AND o.bucket = ANY(%(buckets)s::timestamptz[])"
+)
+"""The samples of the buckets `FILE_NEWEST` found (each one row of the primary key)."""
 ROWS = (
     "unnest(%(steps)s::integer[], %(ts)s::timestamptz[], %(at)s::timestamptz[], %(read)s::boolean[],"
     " %(general)s::float8[], %(fable)s::float8[]) AS r(step, ts, at, read, general, fable)"
@@ -144,6 +183,16 @@ UPSERT_FILE = (
     f" OR (s.read = EXCLUDED.read AND s.at = EXCLUDED.at AND {SAME})"
 )
 """The same per device and token file: a read sample beats one never read, then the newer one."""
+RESET_FILE = (
+    "INSERT INTO hub.operator_step AS s (device_id, label, step, ts, at, read, general, fable)"
+    f" SELECT %(device)s, %(label)s, r.step, r.ts, r.at, r.read, r.general, r.fable FROM {ROWS}"
+    " ON CONFLICT (device_id, label, step, ts) DO UPDATE SET at = EXCLUDED.at, read = EXCLUDED.read,"
+    " general = EXCLUDED.general, fable = EXCLUDED.fable"
+    " WHERE (s.at, s.read, s.general, s.fable) IS DISTINCT FROM (EXCLUDED.at, EXCLUDED.read, EXCLUDED.general,"
+    " EXCLUDED.fable)"
+)
+"""The steps of a replaced read sample (`FILE_HELD`) with what the stored samples give now, whatever they held: the
+sample they held is gone, so the rule of `UPSERT_FILE` (a read sample beats one never read) no longer holds for them."""
 EXPIRED = " AND ((step = 300 AND ts < %(k300)s) OR (step = 1800 AND ts < %(k1800)s) OR (step = 7200 AND ts < %(k7200)s)"
 EXPIRED += " OR (step = 21600 AND ts < %(k21600)s))"
 EXPIRED_RECORD = "DELETE FROM hub.subscription_step WHERE credential_id = %(id)s" + EXPIRED
@@ -239,27 +288,41 @@ def _expired(moment: datetime) -> dict[str, datetime]:
     return {f"k{length}": kept_from(length, moment) for length in STEPS}
 
 
-def _rows(series: Any, at: datetime, low: int, after: int | None, horizon: datetime) -> dict[str, list[Any]]:
+def _rows(
+    series: Any, at: datetime, low: int, after: int | None, *, horizon: datetime, top: int | None = None
+) -> dict[str, list[Any]]:
     """The steps of every length whose end comes after `low` and no later than `after` (None: the end of the step that
-    holds `at`) and that the length keeps at `horizon`: the newest sample before the end (`series.before`, the one
+    holds `top`, by default `at`) and that the length keeps at `horizon`: the newest sample before the end
+    (`series.before`, the one function) and the figures it gives then."""
+    newest = _ms(at) if top is None else top
+    return _values(
+        series,
+        [
+            (length, start)
+            for length in STEPS
+            for start in range(
+                max(low // (length * 1000) * length * 1000, _ms(kept_from(length, horizon))),
+                (newest // (length * 1000) * length * 1000 if after is None else after - length * 1000) + 1,
+                length * 1000,
+            )
+        ],
+    )
+
+
+def _values(series: Any, keys: Sequence[tuple[int, int]]) -> dict[str, list[Any]]:
+    """The steps `keys` (`(length, start)` in ms): the newest sample before each end (`series.before`, the one
     function) and the figures it gives then."""
     summary = _summary()
     found: dict[str, list[Any]] = {"steps": [], "ts": [], "at": [], "read": [], "general": [], "fable": []}
-    moment = _ms(at)
-    for length in STEPS:
-        size = length * 1000
-        last = moment // size * size if after is None else after - size
-        start = max(low // size * size, _ms(kept_from(length, horizon)))
-        while start <= last:
-            end = start + size
-            sample = series.before(end)
-            found["steps"].append(length)
-            found["ts"].append(_time(start))
-            found["at"].append(_time(sample.at))
-            found["read"].append(not isinstance(sample, summary.FileSample) or sample.entry["fetched_at"] is not None)
-            found["general"].append(summary.sample_free(sample, end, False))
-            found["fable"].append(summary.sample_free(sample, end, True))
-            start += size
+    for length, start in keys:
+        end = start + length * 1000
+        sample = series.before(end)
+        found["steps"].append(length)
+        found["ts"].append(_time(start))
+        found["at"].append(_time(sample.at))
+        found["read"].append(not isinstance(sample, summary.FileSample) or sample.entry["fetched_at"] is not None)
+        found["general"].append(summary.sample_free(sample, end, False))
+        found["fable"].append(summary.sample_free(sample, end, True))
     return found
 
 
@@ -272,33 +335,11 @@ def write_record(
 ) -> None:
     """The steps a record's kept sample changes (module docstring); `values` its reading, state and Fable state."""
     params = {"id": credential, "owner": owner, "at": at, "bucket": bucket_start(at)}
-    rows = record_rows(_before(connection, params), at, values, _after(connection, params), at)
+    before = connection.execute(RECORD_BEFORE, params).fetchone()
+    after = connection.execute(RECORD_AFTER, params).fetchone()
+    rows = record_rows(before, at, values, None if after is None else after[0], horizon=at)
     connection.execute(EXPIRED_RECORD, {"id": credential, **_expired(at)})
     connection.execute(UPSERT_RECORD, {"id": credential, "owner": owner, **rows})
-
-
-def _before(connection: Connection, params: dict[str, Any]) -> tuple[Any, ...] | None:
-    """The owner's newest sample of the record before `params["at"]`: the record's newest (`NEAREST_BEFORE`), else -
-    another owner's - the owner's own one from before (`RECORD_BEFORE`)."""
-    found = connection.execute(NEAREST_BEFORE, params).fetchone()
-    if found is None:
-        return None
-    if found[4] == params["owner"]:
-        return tuple(found[:4])
-    other = connection.execute(RECORD_BEFORE, params).fetchone()
-    return None if other is None else tuple(other)
-
-
-def _after(connection: Connection, params: dict[str, Any]) -> datetime | None:
-    """The time of the owner's next sample of the record after the bucket of `params["at"]`, the same way."""
-    found = connection.execute(NEAREST_AFTER, params).fetchone()
-    if found is None:
-        return None
-    row = found if found[1] == params["owner"] else connection.execute(RECORD_AFTER, params).fetchone()
-    if row is None:
-        return None
-    moment: datetime = row[0]
-    return moment
 
 
 def record_rows(
@@ -306,6 +347,7 @@ def record_rows(
     at: datetime,
     values: Sequence[dict[str, Any]],
     after: datetime | None,
+    *,
     horizon: datetime,
 ) -> dict[str, list[Any]]:
     """The steps a record's sample at `at` changes (module docstring) and their figures, given the owner's sample
@@ -315,7 +357,7 @@ def record_rows(
     summary = _summary()
     samples = [summary.record_sample(_ms(before[0]), *before[1:])] if before is not None else []
     samples.append(summary.record_sample(_ms(at), *values))
-    return _rows(summary.Series(samples), at, samples[0].at, None if after is None else _ms(after), horizon)
+    return _rows(summary.Series(samples), at, samples[0].at, None if after is None else _ms(after), horizon=horizon)
 
 
 def put_record(connection: Connection, credential: UUID, owner: UUID, rows: Sequence[tuple[Any, ...]]) -> None:
@@ -335,18 +377,43 @@ def _file(row: Sequence[Any], until: datetime) -> Any:
     return _summary().file_sample_of(_ms(row[0]), history.file_sample(row[0], row[1], until))
 
 
-def write_file(connection: Connection, device: UUID, label: str, at: datetime, entry: dict[str, Any]) -> None:
-    """The steps a token file's kept sample changes (module docstring)."""
+def _past(moment: int) -> datetime:
+    """A time after the end of the longest step that holds `moment`: the later entries of a sample (`file_sample`)
+    up to it cover every step end up to that step's."""
+    size = STEPS[-1] * 1000
+    return _time(moment // size * size + size + 1)
+
+
+def write_file(
+    connection: Connection,
+    device: UUID,
+    label: str,
+    at: datetime,
+    entry: dict[str, Any],
+    *,
+    replaced: datetime | None = None,
+) -> None:
+    """The steps a token file's kept sample changes (module docstring); `replaced`: the time of the read sample of the
+    same bucket this one, never read, replaced (`history.store_file_sample`)."""
     read = entry["fetched_at"] is not None
     params = {"device": device, "label": label, "at": at, "bucket": bucket_start(at)}
-    before = connection.execute(FILE_BEFORE.format(read=""), params).fetchone()
+    before = connection.execute(FILE_BEFORE, params).fetchone()
     before_read = before
     if before is not None and before[1]["fetched_at"] is None:
-        before_read = connection.execute(FILE_BEFORE.format(read=READ), params).fetchone()
-    after = connection.execute(FILE_AFTER.format(read=READ if read else ""), params).fetchone()
-    rows = file_rows(before, before_read, at, entry, None if after is None else after[0], horizon=at)
+        before_read = connection.execute(FILE_BEFORE_READ, params).fetchone()
+    after = connection.execute(FILE_AFTER_READ if read else FILE_AFTER, params).fetchone()
+    top = None
+    if read and after is None:
+        # no later read sample: this one is what `FileSeries.before` gives at every later step end, also over newer
+        # samples never read, up to the step of the newest sample
+        newest = connection.execute(FILE_LAST, params).fetchone()
+        top = max(_ms(at), _ms(newest[0])) if newest is not None else None
+    after_at = None if after is None else after[0]
+    rows = file_rows(before, before_read, at, entry, after_at, horizon=at, top=top)
     connection.execute(EXPIRED_FILE, {"device": device, "label": label, **_expired(at)})
     connection.execute(UPSERT_FILE, {"device": device, "label": label, **rows})
+    if replaced is not None:
+        _reset_held(connection, params, replaced, before_read)
 
 
 def file_rows(
@@ -357,19 +424,42 @@ def file_rows(
     after: datetime | None,
     *,
     horizon: datetime,
+    top: int | None = None,
 ) -> dict[str, list[Any]]:
     """The steps a token file's sample at `at` changes and their figures, given the device's sample of the file before
-    it and the newest read one before it (`(at, entry)`, None without; the same row when the one before was read) and
-    the time of the one after it (the next read one for a read sample; None without), from the first step `horizon`
-    keeps on: what `write_file` writes and the backfill (`fill`), as `record_rows`."""
+    it and the newest read one before it (`(at, entry)`, None without; the same row when the one before was read), the
+    time of the one after it (the next read one for a read sample; None without) and, without one, the time in ms of
+    the step up to which it writes (`top`, the file's newest sample for a read one; None: its own), from the first step
+    `horizon` keeps on: what `write_file` writes and the backfill (`fill`), as `record_rows`."""
     summary = _summary()
-    end = _ms(at) // (STEPS[-1] * 1000) * (STEPS[-1] * 1000) + STEPS[-1] * 1000
-    until = _time(end + 1 if after is None else _ms(after) + 1)
+    until = _past(_ms(at) if top is None else top) if after is None else _time(_ms(after) + 1)
     rows_ = {row[0]: row for row in (before_read, before) if row is not None}
     samples = sorted((_file(row, until) for row in rows_.values()), key=lambda sample: sample.at)
     samples.append(_file((at, entry), until))
     low = _ms(before[0]) if before is not None else _ms(at)
-    return _rows(summary.FileSeries(samples), at, low, None if after is None else _ms(after), horizon)
+    after_ms = None if after is None else _ms(after)
+    return _rows(summary.FileSeries(samples), at, low, after_ms, horizon=horizon, top=top)
+
+
+def _reset_held(connection: Connection, params: dict[str, Any], replaced: datetime, before_read: Any) -> None:
+    """The steps that held a read sample that a sample never read replaced in its bucket: what `FileSeries.before`
+    gives from the stored samples at each end. They held it as the newest read sample before their end, so no read
+    sample lies between it and the end: an older read sample (`before_read`) gives every one of them, else the newest
+    sample before each end (`FILE_NEWEST`, one probe per step) - every sample there was never read."""
+    held = [(row[0], _ms(row[1])) for row in connection.execute(FILE_HELD, {**params, "replaced": replaced})]
+    if not held:
+        return
+    last = max(start + length * 1000 for length, start in held)
+    until = _past(last)
+    if before_read is not None:
+        found: list[tuple[Any, ...]] = [before_read]
+    else:
+        ends = sorted({_time(start + length * 1000) for length, start in held})
+        buckets = [row[0] for row in connection.execute(FILE_NEWEST, {**params, "ends": ends})]
+        found = list(connection.execute(FILE_SAMPLES, {**params, "buckets": buckets}))
+    samples = sorted((_file(row, until) for row in found), key=lambda sample: sample.at)
+    rows = _values(_summary().FileSeries(samples), held)
+    connection.execute(RESET_FILE, {"device": params["device"], "label": params["label"], **rows})
 
 
 def prune(
@@ -464,12 +554,13 @@ def _fill_record(
         owners.setdefault(row[2], []).append(row)
     written = 0
     for owner, group in owners.items():
-        # the owner's sample before the first: the one done last when it is the owner's, else looked up (the first
-        # step of a record, or a record that changed its owner)
+        # the owner's sample before the first: the one done last when it is the owner's, else looked up as the write
+        # path does (the first step of a record, or a record that changed its owner)
         if context is not None and context[2] == owner:
             before: Sequence[Any] | None = (context[1], *context[3:])
         else:
-            before = _before(connection, {"id": record, "owner": owner, "at": group[0][1], "bucket": group[0][0]})
+            params = {"id": record, "owner": owner, "at": group[0][1], "bucket": group[0][0]}
+            before = connection.execute(RECORD_BEFORE, params).fetchone()
         # the owner's next sample after the last: the one after the step's when it is the owner's; else a later step
         # writes from that sample on, with this one as the sample before it (the steps go forwards)
         after = beyond[1] if beyond is not None and beyond[2] == owner else None
@@ -477,7 +568,7 @@ def _fill_record(
         for index, row in enumerate(group):
             previous = before if index == 0 else (group[index - 1][1], *group[index - 1][3:])
             following = group[index + 1][1] if index + 1 < len(group) else after
-            _merge(found, record_rows(previous, row[1], row[3:], following, now))
+            _merge(found, record_rows(previous, row[1], row[3:], following, horizon=now))
         written += connection.execute(UPSERT_RECORD, {"id": record, "owner": owner, **_columns(found)}).rowcount
     connection.execute(FILL_RECORD, {"id": record, "bucket": work[-1][0], "done": False})
     return int(written)
@@ -520,10 +611,10 @@ def _fill_file(
     else:
         # the first step of the file: the samples before the oldest kept step, looked up as the write path does
         params = {**file, "at": work[0][1], "bucket": work[0][0]}
-        previous = connection.execute(FILE_BEFORE.format(read=""), params).fetchone()
+        previous = connection.execute(FILE_BEFORE, params).fetchone()
         previous_read = previous
         if previous is not None and previous[1]["fetched_at"] is None:
-            previous_read = connection.execute(FILE_BEFORE.format(read=READ), params).fetchone()
+            previous_read = connection.execute(FILE_BEFORE_READ, params).fetchone()
     # the time of the next read sample in the step after each of its samples, from the last one backwards
     next_read: list[datetime | None] = [None] * len(work)
     upcoming: datetime | None = None
@@ -535,8 +626,9 @@ def _fill_file(
     found: Found = {}
     for index, (_bucket, at, entry) in enumerate(work):
         read = entry["fetched_at"] is not None
-        # a read sample's steps end at the next read one; beyond the step's samples at the next one, whose step writes
-        # on with this one as the read sample before it (the steps go forwards)
+        # a read sample's steps end at the next read one; else at the next sample, which writes them on with this one
+        # as the read sample before it (in the step, or a later one: the steps go forwards); the file's newest sample
+        # writes up to its own step, as the write path does for it
         following = next_read[index] if read else None
         if following is None:
             following = work[index + 1][1] if index + 1 < len(work) else after

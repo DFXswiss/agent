@@ -61,7 +61,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.pulls import age, overview, tasks
+from agent_hub.pulls import age, overview, review_source, tasks
 
 Connection = psycopg.Connection[Any]
 
@@ -106,14 +106,27 @@ WAIVED: LiteralString = (
 )
 """The one-review waiver of `p` in its repository `r`: the author is listed in `hub.core_repo.one_review_authors`,
 without case (`agent_hub.pulls.rules.one_review`); a list the reader has not read yet (NULL) waives nothing."""
+_SHOWN = review_source.SHOWN
+SHOWN_JOIN: LiteralString = review_source.join()
+"""The tests of `review_source.SHOWN` once per row of `p` (`review_source.join`, the parameter `%(records)s`)."""
 RANK: LiteralString = (
-    "CASE WHEN p.draft THEN 1 WHEN p.mergeable = 'conflict' THEN 2 WHEN p.ci = 'failure' THEN 3"
-    " WHEN p.merge_ready THEN 6 WHEN p.review1_on_head AND p.review1_result = 'no_defect' AND ("
+    "CASE WHEN p.draft THEN 1 WHEN p.mergeable = 'conflict' THEN 2 WHEN p.ci = 'failure' THEN 3 WHEN "
+    + _SHOWN["merge_ready"]
+    + " THEN 6 WHEN "
+    + _SHOWN["review1_on_head"]
+    + " AND "
+    + _SHOWN["review1_result"]
+    + " = 'no_defect' AND ("
     + WAIVED
-    + " OR (p.review2_on_head AND p.review2_result = 'no_defect')) THEN 5 ELSE 4 END"
+    + " OR ("
+    + _SHOWN["review2_on_head"]
+    + " AND "
+    + _SHOWN["review2_result"]
+    + " = 'no_defect')) THEN 5 ELSE 4 END"
 )
 """The position of the state of `p` (of the repository `r`) in `STATES` (1-based), from the stored columns (module
-docstring)."""
+docstring) as a page shows them (`review_source.SHOWN` over `SHOWN_JOIN`): a run held only by rows of the source the
+switch `records_decide` does not count is no review, and the stored `merge_ready` with it."""
 PERSON: LiteralString = (
     "coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = coalesce(tt.assignee_id, tt.owner_id)),"
     " coalesce(tt.assignee_id, tt.owner_id))"
@@ -169,7 +182,9 @@ def _statement(
     after_rows: LiteralString = (
         ", a AS (SELECT p.id, p.created_at, coalesce(p.changed_at, p.read_at) AS changed, "
         + RANK
-        + " AS rank FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.id = %(after)s)"
+        + " AS rank FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+        + SHOWN_JOIN
+        + " WHERE p.id = %(after)s)"
         if after
         else ""
     )
@@ -183,13 +198,15 @@ def _statement(
         + RANK
         + " AS rank, "
         + WAIVED
-        + " AS waived FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-        " WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current)"
+        + " AS waived, h.review1_hidden, h.review2_hidden FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+        + SHOWN_JOIN
+        + " WHERE p.repo_id IN (SELECT e.repo_id FROM entries e WHERE e.current)"
         " AND p.state = 'open' AND p.release = %(release)s"
         + conditions
         + ")"
         + after_rows
-        + ", page AS (SELECT o.id, o.changed, o.rank, o.waived, row_number() OVER (ORDER BY "
+        + ", page AS (SELECT o.id, o.changed, o.rank, o.waived, o.review1_hidden, o.review2_hidden,"
+        " row_number() OVER (ORDER BY "
         + order
         + ") AS position FROM "
         + page_from
@@ -202,12 +219,20 @@ def _statement(
         " (SELECT coalesce(jsonb_agg(x.j ORDER BY x.position), '[]'::jsonb) FROM (SELECT o.position,"
         " jsonb_build_object('id', p.id, 'repo', e.name, 'number', p.number, 'title', p.title, 'author', p.author,"
         " 'draft', p.draft, 'base', p.base, 'release', p.release, 'created_at', p.created_at, 'updated_at',"
-        " p.updated_at, 'changed_at', o.changed, 'rank', o.rank, 'class', p.class, 'mergeable', p.mergeable,"
-        " 'mergeable_current', p.mergeable_current, 'ci', p.ci, 'review1_result', p.review1_result,"
-        " 'review1_on_head', p.review1_on_head, 'review2_result', p.review2_result, 'review2_on_head',"
-        " p.review2_on_head, 'one_review', o.waived, 'task_id', t.id, 'task_number', t.number, 'task_wg', tp.wg_id,"
+        " p.updated_at, 'changed_at', o.changed, 'rank', o.rank, 'class', "
+        + _SHOWN["class"]
+        + ", 'mergeable', p.mergeable, 'mergeable_current', p.mergeable_current, 'ci', p.ci, 'review1_result', "
+        + _SHOWN["review1_result"]
+        + ", 'review1_on_head', "
+        + _SHOWN["review1_on_head"]
+        + ", 'review2_result', "
+        + _SHOWN["review2_result"]
+        + ", 'review2_on_head', "
+        + _SHOWN["review2_on_head"]
+        + ", 'one_review', o.waived, 'task_id', t.id, 'task_number', t.number, 'task_wg', tp.wg_id,"
         " 'person', tp.person) AS j"
-        " FROM page o JOIN hub.core_pull p ON p.id = o.id JOIN entries e ON e.repo_id = p.repo_id"
+        " FROM page o JOIN hub.core_pull p ON p.id = o.id"
+        " CROSS JOIN LATERAL (SELECT o.review1_hidden, o.review2_hidden) h JOIN entries e ON e.repo_id = p.repo_id"
         + tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
         + " LEFT JOIN LATERAL (SELECT t.id AS rid) rt ON true"
         " LEFT JOIN LATERAL (SELECT tt.wg_id, "
@@ -301,10 +326,11 @@ def open_all(
     found: Filter,
     *,
     now: datetime,
+    records: bool = False,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-all` (module docstring) for the caller `user` at the hub's time
     `now`; `not_found` for a `repo` the setting does not name, `400 request_invalid` for an `after` that is no pull
-    request of the organization."""
+    request of the organization. `records` is the switch `records_decide` (`review_source.params`)."""
     if found.after is not None and connection.execute(KNOWN, (found.after, org_id)).fetchone() is None:
         raise HubError("request_invalid", detail={"pointers": ["/after"]})
     wgs = overview.readable(connection, org_id, user)
@@ -316,6 +342,7 @@ def open_all(
         "limit": OPEN_ALL_MAX + 1,
         "name": found.repo,
         "after": found.after,
+        **review_source.params(records),
     }
     if found.state is not None:
         params["rank"] = STATES.index(found.state) + 1

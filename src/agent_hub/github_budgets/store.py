@@ -709,9 +709,16 @@ def _words(connection: Any, names: Iterable[tuple[str, str]] | None, since: date
     return [row for row in rows if wanted is None or (row[0], row[1]) in wanted]
 
 
-def views(connection: Any, now: datetime, names: Iterable[tuple[str, str]] | None = None) -> list[view.View]:
+def views(
+    connection: Any,
+    now: datetime,
+    names: Iterable[tuple[str, str]] | None = None,
+    own: Mapping[tuple[str, str], view.Word] | None = None,
+) -> list[view.View]:
     """The merged views (module docstring) of the identities and resources `names` (every one with a fresh word when
-    None), ordered by identity and resource."""
+    None), ordered by identity and resource. `own`: the words of the daemon the views are answered to, by identity and
+    resource - each view is then the one of the window that daemon's scheduler goes by (`view.window_for`), with that
+    window's sessions; the same statements either way."""
     fresh = now - timedelta(seconds=view.FRESH_S)
     words: dict[tuple[str, str], list[view.Word]] = {}
     for identity, resource, device, received, limit, remaining, reset, seen in _words(connection, names, fresh):
@@ -739,8 +746,9 @@ def views(connection: Any, now: datetime, names: Iterable[tuple[str, str]] | Non
             )
             for row in rows
         ]
-        live = [item for item in listed if item.reset > wall]
-        reset = view.window_of(live) if live else None  # the window the view goes by, its sessions
+        mine = None if own is None else own.get((identity, resource))
+        # the window of the view and of its sessions: the one `view.merge` takes, of the same fresh words
+        reset = view.window_for(listed, wall, mine)
         sessions = 0
         if reset is not None:
             row = connection.execute(
@@ -749,7 +757,7 @@ def views(connection: Any, now: datetime, names: Iterable[tuple[str, str]] | Non
                 (identity, resource, _time(reset)),
             ).fetchone()
             sessions = 0 if row is None else int(row[0])
-        merged = view.merge(identity, resource, listed, counts, sessions=sessions, now=wall)
+        merged = view.merge(identity, resource, listed, counts, sessions=sessions, now=wall, own=mine)
         if merged is not None:
             found.append(merged)
     return found
