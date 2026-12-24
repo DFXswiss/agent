@@ -476,7 +476,8 @@ Test (a) of task #2633 on DFXswiss/agent#2204 and test (c) (2026-12-23) showed t
 
 - **A review run that ended without a result was not ordered again** (Review 1 ended by the GitHub quota; a Review 2 whose start failed was ordered again only after the four hours of `REVIEW_WAIT`, 19:24Z to 23:27Z).
   The store now reads the task's subagents (`store.helpers_of`): whether one runs, and the newest state change of the main session or of a subagent.
-  When none runs and `REVIEW_IDLE` (the delivery bound) passed since the job's delivery and since that change, the run ended without a result, and the review job is ordered again within `REVIEW_TRIES` (`machine._run_ended`).
+  When none runs, no operation of the task is pending and `REVIEW_IDLE` (the delivery bound) passed since the job's delivery and since that change, the run ended without a result, and the review job is ordered again within `REVIEW_TRIES` (`machine._run_ended`).
+  A pending operation - `accepted` or `executing` (`store.operating`, the states `PENDING_OPERATIONS` of ADR-1517's guard), for example the full suite of a `review_2` job's step 0b - keeps the run open, still bounded by `REVIEW_WAIT`.
 - **A first review job beside a review that runs already** waits with the new reason `review_running` while a subagent that began after the step's start runs, at most `REVIEW_WAIT` (`machine._review_running`).
 - **A conflict under auto-fix never reached the session** (15:41Z `auto_fix`, 15:42Z `merge_unknown`, then nothing until 16:20Z).
   Auto-fix now has `AUTO_FIX_WAIT`, twice the delivery bound; after it the session gets the job `conflict` once, and a job without a new head asks the person after `FIX_WAIT` (`no_push`), as without auto-fix.

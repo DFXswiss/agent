@@ -65,9 +65,11 @@ step names its own reason again once the turn ended. A new job or step clears it
 
 **A review that runs or ended** (test (a) of 2026-12-23, task #2633 on DFXswiss/agent#2204): the hub reads the task's
 subagent sessions (`Facts.helpers_read`). A delivered review job whose run has no result while no subagent of the task
-runs and `REVIEW_IDLE` passed since the job's delivery and since the newest state change of a subagent - its turn ended
-without an answer, or no subagent was started at all - starts the run once more as its `REVIEW_WAIT` would
-(`_run_ended`), then asks; before, such a run waited 4 hours. The first job of a review run waits with the reason
+runs, no operation of the task is pending (`Facts.operating`: the full suite of a `review_2` job's step 0b, for
+example) and `REVIEW_IDLE` passed since the job's delivery and since the newest state change of a subagent - its turn
+ended without an answer, or no subagent was started at all - starts the run once more as its `REVIEW_WAIT` would
+(`_run_ended`), then asks; before, such a run waited 4 hours. A pending operation keeps the run open, still bounded by
+`REVIEW_WAIT`. The first job of a review run waits with the reason
 `review_running` while a subagent created since the step began still runs, at most `REVIEW_WAIT` (`_review_running`),
 so a review started on another order is not started twice. A defect fixed without a new head (only in the pull
 request's text) is reviewed again the same way: the review job tells the session to give its subagent the run once
