@@ -1,9 +1,8 @@
 """The platform tests a change touches (HOT-43; `make platform-test-affected`, docs/platform/spec/07-testing.md
 section 3).
 
-After the base was merged into a pull request's branch, the merge lane runs these tests first and the full suite
-(`make platform-ci`) only before the merge into the base: on 2026-12-01 every develop merge into #320 was followed by
-the full suite (about 20 minutes), and the base moved again meanwhile.
+How a pull request uses the selection, also one that names all of `tests/platform`, says `images/harness/RULES.md`, "A
+pull request runs only the tests it affects".
 
 `affected(paths)` maps changed paths to pytest targets:
 

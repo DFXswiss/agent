@@ -393,14 +393,23 @@ MANDATORY = [
     # ADR-692: the repository re-runs a run held for Review 1 itself, a limited number of times
     "Never re-run a run held for Review 1: the repository re-runs it itself once the Review 1 comment of its head"
     " exists",
-    # ADR-655: the full test suite of a pull request runs only after its defect-free Review 1 comment
-    "## The full test suite runs only after Review 1",
-    "The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports"
-    " no defect",
-    "A new head needs a new Review 1 comment before its next full run.",
-    "Review 2 may run in parallel to the full suite or after it.",
-    "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`)",
-    "The A38 guard refuses a local CI report whose run started before that comment.",
+    # a pull request runs only the tests it affects, one by one, never a whole suite; the one place of the rule
+    "## A pull request runs only the tests it affects",
+    "Never run a whole suite: not in a test VM, not on GitHub, not once at the end, in no repository.",
+    "This section is the whole rule, and every other text points to it.",
+    "Every test and every response time the pull request affects, light or heavy.",
+    "also due when its last entry is older than 74 hours, missing or red.",
+    "Such an entry turns only the release pull request `staging` -> `main` red, never a pull request into `develop`",
+    "`python3 scripts/affected_tests.py <base commit>`",
+    "name the areas your change affects in the pull request and run the tests of these areas.",
+    "one at a time or in small groups, each named by file or test ID.",
+    "Enter each result on its own, with the time of its run,",
+    "A red test is entered red, and a test that did not run keeps its entry.",
+    "Do not run the suite and look for no way around the check:",
+    # ADR-655: what the platform and the guard still enforce
+    "The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) before"
+    " Review 1 of the head, and the A38 guard refuses a local CI report whose run started before it;",
+    "## No CI before Review 1",
     # ADR-902 (superseding the start parts of ADR-889): no CI before Review 1 - nothing that takes a runner and no
     # platform check before the head's Review 1 comment, the label ci does not lift it, a new commit voids it; then only
     # light checks (a draft with ci), heavy suites only by hand, a newer commit cancels the older CI; only the release
@@ -429,7 +438,8 @@ MANDATORY = [
     "A pull request becomes ready on its light checks alone;",
     "that a heavy suite did not run is no failure and no defect of the change",
     "Never set a label to start a heavy suite, and never start one yourself",
-    "Its own CI checks of a pull request head, light and heavy, are released by that comment",
+    "The platform's own CI checks of a pull request head, light and heavy, are released by a Review 1 comment of that"
+    " head posted through `github.comment`",
     "Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902);",
     "In DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there;",
 ]
@@ -1066,7 +1076,7 @@ COMMENT_RULES = [
     "The titles read `First review with <model>` / `Erster Review mit <model>`",
     "every pass lane records `Provider: <provider>`, `Model: <model>` and `Model number: <model ID>`",
     "you post that text unchanged with `github.comment`",
-    "runs only after the Review 1 comment of the same head is posted",
+    "are released by a Review 1 comment of that head posted through `github.comment`",
     "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.",
     "So an agent sets `ci` on a draft only after that comment",
     "and post its defect-free result as the Review 1 comment of the head",

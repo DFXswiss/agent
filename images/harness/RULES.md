@@ -834,7 +834,7 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
 - Checks that fail are fixed in the change; checks that stay `pending` because the repository holds the runs of a pull
   request from a fork wait for the repository's approval.
   A heavy suite of
-  DFXswiss/agent that did not run is no failure of the change (section "The full test suite runs only after Review 1").
+  DFXswiss/agent that did not run is no failure of the change (section "No CI before Review 1").
 - Read why a check failed with `github.get_job_logs` (the logs of the failed jobs, cut to the places of failure).
   Never ask a person for logs.
   In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md).
@@ -899,31 +899,44 @@ judged.
 When a word of that kind cannot be left out of a text (a path, a branch name), do not
 look for a way around the refusal: report the case to the person.
 
-## The full test suite runs only after Review 1
+## A pull request runs only the tests it affects
 
-The full test suite of a pull request runs only after the Review 1 comment of the same head is posted and reports no
-defect (`docs/a38.md` of DFXswiss/agent, "Full suite after Review 1").
-Before that, run only targeted tests: the tests
-of the changed files, named by file or test ID.
-A new head needs a new Review 1 comment before its next full run.
+Never run a whole suite: not in a test VM, not on GitHub, not once at the end, in no repository.
+This section is the whole rule, and every other text points to it.
+A text, a job of the platform or a check that still asks for a whole suite does not change it.
 
-- The order: quick checks and targeted tests; Review 1 until it finds no defect, then its comment for the final head
-  (`github.comment` with `"a38_review": true`); only then the full suite and the local CI report of that head.
-  Review 2
-  may run in parallel to the full suite or after it.
-- The full suite is `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest, a CI script that runs
-  them under any file name, and the CI checks of the pull request.
-  A whole test directory is no targeted test.
-- The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) until a
-  Review 1 comment of the head the task fetched with `github.bundle` was posted through `github.comment`.
-  Its own CI
-  checks of a pull request head, light and heavy, are released by that comment, or by a defect-free first-run Review 1
-  comment of the pull request's author on exactly that head that the A38 guard counts, whichever device posted it.
-  The
-  A38 guard refuses a local CI report whose run started before that comment.
-  Only the release pull request of a
-  repository's release rule (for example `develop` -> `main` from the repository's own branch) has its CI checks run
-  without that hold, because each of its commits was reviewed in its own pull request.
+- **What is due.**
+  Every test and every response time the pull request affects, light or heavy.
+  A heavy test or a response time is also due when its last entry is older than 74 hours, missing or red.
+  Such an entry turns only the release pull request `staging` -> `main` red, never a pull request into `develop`, so a
+  feature pull request that does not affect it leaves it alone.
+- **How to find the affected tests.**
+  In DFXswiss/agent with `python3 scripts/affected_tests.py <base commit>` in a clone of `github.bundle`, elsewhere with
+  the repository's own selection, for example `npx jest --listTests --findRelatedTests <changed files>`.
+  The selection is no order to run all it names.
+  When it finds nothing certain or names a whole test tree (a central file, an unknown path, an error), name the areas
+  your change affects in the pull request and run the tests of these areas.
+- **How to run them.**
+  On the finished state of your change, with `test.run`, one at a time or in small groups, each named by file or test ID.
+  They wait for no review.
+  A whole test directory, `agent a38 run`, `agent a38 job`, the command of a job of the A38 manifest and a CI script that
+  runs them, under any file name, are a whole suite.
+- **Where the result goes.**
+  Enter each result on its own, with the time of its run, in the same pull request and only with the repository's script
+  from the report of that run, in DFXswiss/agent `scripts/last_test_results.py` into `docs/platform/test-results.csv`.
+  A red test is entered red, and a test that did not run keeps its entry.
+  A repository without such a file names each test, its result and its time in the pull request's text.
+- **When a check still demands the report of a whole suite.**
+  Do not run the suite and look for no way around the check: when no waiver applies, name the missing report as a
+  remaining point of your last answer.
+  The platform holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run` (`params_invalid`) before
+  Review 1 of the head, and the A38 guard refuses a local CI report whose run started before it; neither asks you to run
+  them afterwards.
+- **What stays automatic.**
+  The light checks of a pull request, together at most 10 minutes per push (section "No CI before Review 1").
+
+## No CI before Review 1
+
 - No CI before Review 1 (DFXswiss/agent ADR-902, for its GitHub workflows and the platform checks of agent.dfx.swiss):
   on a pull request no run that takes a runner starts before a Review 1 comment names its current head - no light
   check, no signal or guard job, no platform check; the label `ci` does not lift that, and a new commit voids it until a
@@ -958,9 +971,13 @@ A new head needs a new Review 1 comment before its next full run.
   defect either.
   Never merge or ask for the merge of a pull request whose light checks did not pass on its head.
   Never
-  set a label to start a heavy suite, and never start one yourself: start it by hand, or post the platform command,
-  only when a person asks you to.
-- A pull request that changes only markdown files runs no suite at all.
+  set a label to start a heavy suite, and never start one yourself: a heavy test your pull request affects runs on its
+  own (section "A pull request runs only the tests it affects").
+- The platform's own CI checks of a pull request head, light and heavy, are released by a Review 1 comment of that head
+  posted through `github.comment`, or by a defect-free first-run Review 1 comment of the pull request's author on exactly
+  that head that the A38 guard counts, whichever device posted it.
+  Only the release pull request of a repository's release rule (for example `develop` -> `main` from the repository's own
+  branch) has them run without that hold, because each of its commits was reviewed in its own pull request.
 - A later head that only merged the base or only changed Markdown since the last reviewed head gets one reduced review,
   not two full runs (`docs/a38.md` of DFXswiss/agent, "Reduced review of a later head").
   In a clone of the head from `github.bundle` (with the base and the last reviewed head), run `agent a38 review-scope
@@ -973,8 +990,8 @@ A new head needs a new Review 1 comment before its next full run.
   Review 2 that names the head itself.
 <!-- switch: records_decide -->
 - Where records decide (section "Where records decide", case (a)), the Review 1 record of a head stored without a
-  merge blocker takes the place of its Review 1 comment in this section: it releases the full suite of that head,
-  `agent a38 run` and `agent a38 job` and the platform's own CI checks of that head.
+  merge blocker takes the place of its Review 1 comment in this section: it releases the platform's own CI checks
+  of that head.
   There the platform starts the light checks (format, lint, types, build, unit tests without services) of a head
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
@@ -1064,7 +1081,7 @@ Records decide only together with the switch `pull_records`, which the activatio
 - Case (a), a pull request of a listed, coordinated core repository: its reviews are records only, and no review
   comment is asked for, posted or needed.
   Wherever these rules name the Review 1 or Review 2 comment of a head, its record at that head takes its place:
-  Ready, `github.merge`, the full suite and the light checks of that head wait for the records instead of the
+  Ready, `github.merge` and the checks of that head wait for the records instead of the
   comments.
 - Case (b), a pull request of every other repository: it keeps its review comments, and every rule of these rules on
   them holds as written - `github.comment` with `"a38_review": true`, the titles and lane lines that may name the
@@ -1564,7 +1581,7 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    amended on 2026-12-24).
    Only while the switch `coordinator_light_on_push` is on may a Review 1 job name them to start at once with
    `github.workflow_dispatch`: start exactly those then, only on that job - the platform refuses them otherwise, and
-   the section "The full test suite runs only after Review 1" holds for everything else.
+   the section "No CI before Review 1" holds for everything else.
    Do exactly that job on the same pull request and its branch (a stacked pull request: section "A task that changes a
    repository"), then end your turn: the hub reads the result itself.
    No turn of yours starts only to wait: the platform answers no turn end of this task, and neither the end of

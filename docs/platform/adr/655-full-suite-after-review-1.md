@@ -5,6 +5,7 @@ only the heavy checks of a head for its Review 1 comment (they start only on a p
 checks start without it, on a pull request that is no draft or carries the label `ci`; amended by
 [ADR-902](902-no-ci-before-review-1.md) (2026-12-10): the CI controller holds the light checks of a head for its Review 1
 comment again, like the heavy ones, and only a release rule's head is not held.
+Amended on 2026-12-24: nobody runs the full suite of a pull request any more, also not after Review 1 ([`images/harness/RULES.md`](../../../images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects)); the holds and the guard's order check below stay.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest makes the hold of §3 for `workvm_exec` and `test.run` and hands the runner the refusal code; the runner no longer reads the command, and for the CI controller's hold of §4 the central executor gives the `review` answer (§4a).
 Until then this decision holds as written.
 
@@ -151,7 +152,7 @@ another pair of branches, or a fork with the same branch names - is held as abov
 
 ### 5. The session rules and the guide
 
-`images/harness/RULES.md` gets the section "The full test suite runs only after Review 1"; the guide
+`images/harness/RULES.md` got a section for it, today "A pull request runs only the tests it affects"; the guide
 (`src/agent_platform/guide.md`) names it next to ADR-552.
 
 ## Consequences
