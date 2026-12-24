@@ -1,0 +1,6 @@
+{
+  "summary": "The result of github.comment says the same in a form the strict Ajv harness compiles, closed oneOf alternatives in place of not with required, so no result is accepted or refused differently.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_github_comment"
+  ]
+}

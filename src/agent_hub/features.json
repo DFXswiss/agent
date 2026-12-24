@@ -313,6 +313,14 @@
         "local": true
       }
     },
+    "test_run_files": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "warm_vm_pool": {
       "environments": {
         "dev": false,
@@ -583,6 +591,14 @@
         "stg": true,
         "prd": true,
         "local": true
+      }
+    },
+    "pull_records_outside_hub": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
       }
     },
     "work_through": {

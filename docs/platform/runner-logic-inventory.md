@@ -6734,6 +6734,8 @@ covers that.
   - `MARGIN` (transport): how long the source waits beyond the call's own timeout for its close before it counts the stream as broken
 - Module: `src/agent_runner/workvm/resources.py`
   - Items: WV-03
+- Module: `src/agent_runner/workvm/resultfiles.py`
+  - Items: none - applies the hub's limits and keep time of the result files of test runs (`test_run_files` of the device state, ADR-2488) and has no value of its own; a value it cannot read refuses the run visibly (`decision_missing test_run_files`)
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - Module: `src/agent_runner/workvm/session_request.py`
