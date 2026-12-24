@@ -182,7 +182,6 @@ FEATURES = (
     "review.once",
     "subagent.retry",
     "model.admin_private",
-    "model.program_records",
     "ready.hub",
     "review.ended",
     "wait.self_pull",
@@ -245,10 +244,6 @@ lists `retry_of` only for such a device; `model.admin_private` - it admits an or
 organization on a subscription released for an organization its owner is an active admin of, by its own verified logs,
 while the device state names `subscriptions.admin_private` (`model.hosted.admin_orgs`, ADR-1907), so the hub places
 such a session on such a subscription only on this device and an older runner never refuses (and bars) it;
-`model.program_records` - it keeps an organization's subscriptions of the second agent program by record ID, opens
-exactly the ordered one, renews each on its own, logs one in by its ID (`program.login` with `subscription_id`, `name`,
-`note`) and reports what each needs (`credentials.program_records`, `quota.program_renewal`, ADR-1882 as amended on
-2026-12-24), so the hub orders a further record of an organization only to such a device and sends it such a login;
 `ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
 `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
 for such a device and refuses its registration without the target, while an older runner's passes as before from

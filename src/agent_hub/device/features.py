@@ -266,7 +266,9 @@ device that announced this (`agent_hub.models.access.org_program_steps`). While 
 (`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question whether a task can
 start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as not usable. A
 reviewer that needs one, and its next attempt after a refusal, goes only to such a device
-(`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`)."""
+(`agent_hub.operations.placement.device_for`, `agent_hub.sessions.child_retry`). No runner announces it yet: the
+runner keeps the records by ID (`agent_runner.credentials.program_records`), but it renews and reports a further one
+only towards a hub of `subscriptions.api` 9, so the change that raises that level announces it."""
 WORK_PLACED = "work.placed"
 """The runner holds a work VM the hub placed on another device and serves one placed on itself (ML-18 of
 docs/platform/runner-host-inventory.md, second part; `agent_runner.workvm.remote`): as the source it takes the answer
@@ -331,11 +333,7 @@ names them).
 
 Since `wait.self_pull` (ADR-1191) `agent_runner.sync.ws.FEATURES` holds 37, so the largest valid announcement is 53
 tokens and 56 still leaves room for three; the token sorts last, so a hub of 52 cuts only it and a hub of 48 cuts it and
-the same four as before - neither reads it.
-
-Since `model.program_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 38, so the largest valid announcement is
-54 tokens and 56 still leaves room for two; a hub of 52 cuts the last two sorted tokens and a hub of 48 the last six
-(`test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole` names them)."""
+the same four as before - neither reads it."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

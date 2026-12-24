@@ -1,1 +1,0 @@
-{"kind": "rule", "reason": "an older runner keeps one second-program subscription per organization, so it never gets a further record or a login by record ID while its primary record keeps working"}

@@ -54,8 +54,8 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     # device's end of the archive channel, D-538-6); central.builds and central.builds.socket of a central executor
     # (ADR-538 section 4c points 9 and 11); run.placed (ADR-1776); ready.hub (ADR-1939); ci.placed_check, the checks
     # the hub places on the device (ML-20); model.admin_private (ADR-1907);
-    # review.ended (the hub's flag of an ended review); wait.self_pull (ADR-1191); model.program_records (ADR-1882)
-    assert len(announced) == 54
+    # review.ended (the hub's flag of an ended review); wait.self_pull (ADR-1191)
+    assert len(announced) == 53
     assert len(set(announced)) == len(announced) < features.MAX_FEATURES
     assert features.parse_features(",".join(announced)) == tuple(sorted(announced))
     assert features.CI_CHECKS in announced
@@ -78,29 +78,27 @@ FULL = (
     "central.builds",
     "central.builds.socket",
 )
-"""The largest valid announcement of a runner of this release, 54 tokens: the same input as
+"""The largest valid announcement of a runner of this release, 53 tokens: the same input as
 `test_every_token_of_a_fully_configured_runner_fits`, `ci.placed_check` (ML-20), `model.admin_private` (ADR-1907),
-`review.ended`, `wait.self_pull` (ADR-1191) and `model.program_records` (ADR-1882) included."""
+`review.ended` and `wait.self_pull` (ADR-1191) included."""
 PREVIOUS_MAX = 48
 """`MAX_FEATURES` of the hub release before `run.placed` (ADR-1776)."""
 
 
 def test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     """Mixed versions: a hub still on the bound of 48 (released after or rolled back behind the runners) keeps the first
-    48 of the 54 sorted tokens of the largest announcement of this release - a fully configured central executor's,
+    48 of the 53 sorted tokens of the largest announcement of this release - a fully configured central executor's,
     since `run.placed` (ADR-1776), `ready.hub` (ADR-1939), `ci.placed_check` (ML-20), `model.admin_private`
-    (ADR-1907), `review.ended`, `wait.self_pull` (ADR-1191) and `model.program_records` (ADR-1882) each added one - and
-    cuts exactly the last six, `terminal`, `terminal.files`, `vm.choice`, `vm.cpus`, `vnc` and `wait.self_pull`, which
-    such a hub never reads; every
+    (ADR-1907), `review.ended` and `wait.self_pull` (ADR-1191) each added one - and cuts exactly the last five,
+    `terminal.files`, `vm.choice`, `vm.cpus`, `vnc` and `wait.self_pull`, which such a hub never reads; every
     announcement of 48 tokens or fewer stays whole."""
     assert {features.RUN_PLACED, runner_ws.PLACED_CHECK, features.ADMIN_PRIVATE, features.REVIEW_ENDED} <= set(FULL)
     assert features.SELF_PULL in FULL
-    assert len(set(FULL)) == len(FULL) == PREVIOUS_MAX + 6 == 54
+    assert len(set(FULL)) == len(FULL) == PREVIOUS_MAX + 5 == 53
     monkeypatch.setattr(features, "MAX_FEATURES", PREVIOUS_MAX)
     kept = features.parse_features(",".join(FULL))
     assert kept == tuple(sorted(FULL))[:PREVIOUS_MAX]
-    cut = ["terminal", "terminal.files", "vm.choice", "vm.cpus", "vnc", "wait.self_pull"]
-    assert sorted(set(FULL) - set(kept)) == cut
+    assert sorted(set(FULL) - set(kept)) == ["terminal.files", "vm.choice", "vm.cpus", "vnc", "wait.self_pull"]
     assert features.parse_features(",".join(FULL[:PREVIOUS_MAX])) == tuple(sorted(FULL[:PREVIOUS_MAX]))
 
 
@@ -110,13 +108,13 @@ BEFORE_PLACED_CHECK_MAX = 52
 
 def test_a_hub_of_the_bound_before_ml20_keeps_the_largest_announcement_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     """Mixed versions of ML-20: a hub still on the bound of 52 keeps every token of the same largest announcement
-    (`FULL`) but the last two sorted ones since `model.program_records` (ADR-1882): `wait.self_pull` (ADR-1191), which
-    such a hub never reads, and `vnc`, which only a device with every optional feature at once - a fully configured
-    central executor - announces beyond the bound."""
-    assert len(set(FULL)) == len(FULL) == 54
+    (`FULL`, with `ci.placed_check`, `model.admin_private` and `review.ended`) but the last sorted one,
+    `wait.self_pull` (ADR-1191), which such a hub never reads, so neither order of release nor a downgrade of the hub
+    loses a feature it uses."""
+    assert len(set(FULL)) == len(FULL) == 53
     assert max(FULL) == features.SELF_PULL
     monkeypatch.setattr(features, "MAX_FEATURES", BEFORE_PLACED_CHECK_MAX)
-    assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))[:-2]
+    assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))[:-1]
 
 
 def test_malformed_tokens_never_take_the_room_of_valid_ones() -> None:

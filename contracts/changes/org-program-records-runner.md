@@ -6,12 +6,11 @@ Additive; no schema changes with this entry.
 
 ## The runner feature `model.program_records`
 
-- `Agent-Features` of `GET /v1/device/ws` (ADR-060 decision 6, `agent_hub.device.features.PROGRAM_RECORDS`): the runner of this change announces `model.program_records`.
-  It opens exactly the record an order names, renews each record by its ID and withdraws a deleted one from the sessions that hold exactly it.
+- `Agent-Features` of `GET /v1/device/ws` (ADR-060 decision 6, `agent_hub.device.features.PROGRAM_RECORDS`): the runner of this change does not announce `model.program_records` yet, although it keeps, opens and withdraws the records by their ID.
+  The feature promises the renewal of each record by its ID as well, which needs `subscriptions.api` 9 (below); the change that raises that level announces it.
 - The hub orders a further record of an organization only to a device that announced it.
-- An older runner does not announce it, so it never gets a further record ordered and never a login that names one; the organization's primary record keeps working there through `/v1/device/credentials/{org}/openai_subscription`.
-- The runner version rises by one raise file of the kind `rule` (`runner_raises/PR-2634.json` of both packages, ADR-1299); the minimum runner version stays (ADR-1932).
-- No change of the bound: a fully configured central executor announces 54 tokens, which fit the hub's 56 (`agent_hub.device.features.MAX_FEATURES`).
+- So no runner gets a further record ordered yet, and none a login that names one; the organization's primary record keeps working there through `/v1/device/credentials/{org}/openai_subscription`.
+- The runner version stays: it rises with the announcement (ADR-1299).
 
 ## The outbox item `quota` of a record of the second program
 

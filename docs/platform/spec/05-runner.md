@@ -3763,7 +3763,7 @@ Otherwise the runner provisions the direct form:
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
   `program.login` for an organization takes `subscription_id`, `name` and `note`; without `subscription_id` it writes the primary record.
   Towards a hub with `subscriptions.api >= 9` the device lists the organization's records on its change notice, and the elected device renews each further one with `PUT /v1/device/subscriptions/{id}` and reports per record ID what it needs (`quota.need` with `unavailable`, no reading of a quota).
-  The runner announces it as `model.program_records`; the hub orders a further record only to a device that announced it.
+  The hub orders a further record only to a device that announced `model.program_records`; the runner announces it with the change that raises `subscriptions.api` to 9, not before.
 
 ### 10.3 Session environment (allow-list; nothing inherited)
 
