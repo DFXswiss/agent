@@ -751,7 +751,7 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "subscription_address_head": (
         "the current row of subscription_address per record and organization (migration"
-        " 20261224090004_subscription_address_head), derived: the insert trigger of subscription_address fills it"
+        " 20261224090137_subscription_address_head), derived: the insert trigger of subscription_address fills it"
         " again from the restored rows"
     ),
     "github_delivery_count": (

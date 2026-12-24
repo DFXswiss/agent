@@ -272,7 +272,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_open_fold",),
             ("session_transition_active_at",),  # V57, the same migration: the order key moved by a new transition
             # the current address of a subscription per organization (ADR-1892 section 6c, migration
-            # 20261224090004_subscription_address_head)
+            # 20261224090137_subscription_address_head)
             ("subscription_address_head",),
             # the completion order of a record's done moves (ADR-1882 amendment, migration
             # 20261223200001_transfer_login_replay_order)

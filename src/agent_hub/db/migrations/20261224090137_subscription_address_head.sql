@@ -1,4 +1,4 @@
--- 20261224090004_subscription_address_head: the current address per record and organization, with its version
+-- 20261224090137_subscription_address_head: the current address per record and organization, with its version
 -- requires: 20261223200000_subscription_address
 --
 -- ADR-1892 section 6c, the second review of #2312 (findings 5 and 9). The previous hub code runs on this schema

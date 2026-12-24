@@ -938,7 +938,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the current row of subscription_address per record and organization, replaced only by the insert trigger"
             " of that append-only table, which keeps every row it replaces (ADR-1892 section 6c, migration"
-            " 20261224090004_subscription_address_head)",
+            " 20261224090137_subscription_address_head)",
         ),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),

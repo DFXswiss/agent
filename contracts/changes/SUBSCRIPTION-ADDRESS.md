@@ -104,5 +104,5 @@ It replaces the event kind `subscription.address` of the first amendment (sectio
 - So a row of an organization the owner left shows no stored address and names `outside`, also when another operator is still a member.
 - A login with `request_id` clears only when it stored a new version; an idempotent repeat of the stored bytes clears nothing.
 - A clear (a login, the deletion of a record, the creation of one under a retired ID) also ends a row `absent`, so a record created again under the same ID and version is due again; a row a login already cleared is not cleared again.
-- Hub migration `20261224090004_subscription_address_head` adds `record_version`, the reason `absent` and the projection `hub.subscription_address_head`, which every read of the current addresses and the clear of a login probe by its primary key.
+- Hub migration `20261224090137_subscription_address_head` adds `record_version`, the reason `absent` and the projection `hub.subscription_address_head`, which every read of the current addresses and the clear of a login probe by its primary key.
 - Migration `20261223200000_subscription_address` is unchanged.

@@ -352,7 +352,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "subscription_address_head": (
             "latest",
             "the current row of subscription_address per record and organization, kept by its insert trigger"
-            " (ADR-1892 section 6c, 20261224090004_subscription_address_head)",
+            " (ADR-1892 section 6c, 20261224090137_subscription_address_head)",
         ),
         "hosted_orchestrator": (
             "latest",
