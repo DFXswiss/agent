@@ -2279,6 +2279,37 @@ def test_every_switch_in_place_cut_off_by_a_restart_keeps_withdraws_or_renews_by
     case(store_dsn, tmp_path, body)
 
 
+@pytest.mark.parametrize("move", ["own>key", "key>own"])
+def test_an_order_for_the_stored_kind_after_a_switch_renewed_by_the_held_kind_delivers_the_ordered_kind(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: str
+) -> None:
+    """Review 2 of #2371 at 2fa4fcf3, finding 1, over the real store: a subagent's switch in place between its owner's
+    own subscription and API key (`own>key`, and the reverse `key>own`) whose delivery the guest took before `taken`
+    ran is renewed without an order as the kind its gateway holds, while `model_access` still names the former kind.
+    A new order for that stored kind is carried out: the owner's record of the ordered kind is opened and put, also
+    when both records are at the same version. Red before: `owner_target` took the stamp of the other kind for the same
+    version of the ordered record and kept it, so the API key stayed live under a subscription order (and the
+    reverse)."""
+
+    async def body(found: FKit) -> None:
+        parent, child = await switched(found, monkeypatch, move, "after")
+        delivered = await unordered_after_restart(found, parent, child)
+        await renew(found, child)
+        held = SWITCHES[move][3]
+        stored = "api_key" if held == "subscription" else "subscription"
+        assert (await found.stored(child)).model_access == stored  # `taken` never ran
+        assert access.provisions(found.context).stamps[child].access == held
+        found.set_desired(obeying(listed(2, order(3, stored), depth=1, parent_session_id=parent)))
+        await renew(found, child)
+        put = [secret(body) for sid, body in found.credentials()[delivered:] if sid == child]
+        assert put == [SECRETS[f"owner:{held}"], SECRETS[f"owner:{stored}"]]
+        assert access.provisions(found.context).stamps[child].access == stored
+        owner = "owner:" + desired().owner_id
+        assert (await held_holder(found, child), await held_kind(found, child)) == (owner, stored)
+
+    case(store_dsn, tmp_path, body)
+
+
 @pytest.mark.parametrize("former", ["entry", "own"])
 def test_an_api_key_taken_in_place_before_the_stored_kind_followed_is_renewed_as_the_api_key_after_a_restart(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, former: str

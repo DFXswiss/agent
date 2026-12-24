@@ -317,6 +317,7 @@ It must work in production as it is now, without the relay.
    A row that holds an entry of the pool is renewed as such whatever its stored kind says, and a session of unknown holder that was bound to the pool once (`operator.used_pool`) is withdrawn as `holder_unknown`, since an interrupted move off the pool may have left the entry with the guest.
    Without an order the renewal follows the access kind the gateway holds, not a stale `model_access`, keeps a known holder of unknown kind without a delivery, and withdraws it on a reprovisioning (`gateways._held_session`, `gateways._unknown_holding`).
    An expired token of a verified shared record leaves the pool, but its verified sealed use stays, so an ended release is still seen (`operator.Pool.lapsed`).
+   An expired token is never published, a failed check takes its entry out at once, and refreshes never overlap (`operator.Pool.refreshing`); an owner's stamp is reused only for the same access kind (`gateways.owner_target`); a missing list of shared subscriptions keeps a held entry and is never read as an ended release (`gateways._subscription_target`, `gateways._not_served`).
    A start's or resume's proposal lives only for its attempt and is gone on every exit, also a retry or a cancellation (`access.attempt`).
    A purge withdraws a matching or unknown holder despite a binding.
    A withdrawal or purge that waited for the session's lock reads the session's row again under it, so it reaches the VM a resume moved the session to (`gateways._current`).

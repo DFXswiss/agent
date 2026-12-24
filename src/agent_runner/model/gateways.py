@@ -266,6 +266,13 @@ async def _subscription_target(
     evidence = await _pool_evidence(env, session, installed)
     # a restarted daemon has no pool yet: an entry the session holds or may hold makes it (`operator.ensure`)
     pool = operator.ensure(env.context, held=evidence)
+    if evidence and pool is None:
+        # the gateway holds or may hold an entry of the pool, and no pool can be made: the desired state carries no
+        # list of shared subscriptions (absent, not empty) or the device has no identity. Nothing is known against the
+        # entry and no order names another access, so it keeps what it holds (ADR-818 section 7), never the owner's
+        # record in its place (Review 2 of #2371 at 2fa4fcf3, finding 2)
+        _line(env, f"pool_unknown_kept session_id={session.id}")
+        return KEEP
     if installed == access.UNKNOWN_HOLDER and evidence and pool is not None:
         name = await operator.bound(env.context, session.id)
         if name is not None:
@@ -681,10 +688,12 @@ async def owner_target(
         return None
     # the same version of the same record of the owner: a gateway that holds the organization's record of the family
     # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions, and so is
-    # one that holds another record of the owner at that version (a further family's stamp names its record)
+    # one that holds another record of the owner at that version (a further family's stamp names its record), and one
+    # that holds the owner's record of the other kind: an API key and a subscription of the same owner may both be at
+    # version 1, and an order for the one never keeps the other live (Review 2 of #2371 at 2fa4fcf3, finding 1)
     record = access.record_of(found) if family != provision.CLAUDE else None
     same = known is not None and known.version == found[0] and known.owner_id == owner and known.record == record
-    if same and known is not None and known.operator is None:
+    if same and known is not None and known.operator is None and known.access == kind:
         return known, None
     return await _opened_target(env, session, wanted, family)
 
@@ -760,6 +769,11 @@ def _not_served(
         return ENDED
     if pool.unsettled(name):
         pool.note(f"kept:{session.id}", name, f"shared_list_unreadable session_id={session.id} file={name}")
+        return KEEP
+    if name.startswith(operator.SHARED_PREFIX) and pool.released is None:
+        # the desired state carries no list of shared subscriptions (absent, not empty): no end of the release is known
+        # and no access was revoked, so the gateway keeps what it holds (Review 2 of #2371 at 2fa4fcf3, finding 2)
+        pool.note(f"kept:{session.id}", name, f"shared_list_absent session_id={session.id} file={name}")
         return KEEP
     if name not in pool.shared and (name in pool.unknown or any(pool.lists(name, org) for org in orgs)):
         # the hub's list still names the further subscription for the session, and this device could not open its

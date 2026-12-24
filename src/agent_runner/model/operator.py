@@ -61,6 +61,7 @@ runner log and the metrics.
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import os
 import re
@@ -198,6 +199,10 @@ class Pool:
     """`sub-<record ID>` whose record was opened and verified by the last `refresh_shared` but whose token expired
     (`_expired`): no entry - its token is offered to nobody -, but its verified sealed use stays in `uses`, so an ended
     release it shows is still known (`ended`; Review 2 of #2371 at 24fb8e53, finding 2)."""
+    refreshing: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held by `refresh_shared` for its whole run: two refreshes never overlap, so neither discards the other's
+    verified release decisions (`uses`, `lapsed`) nor removes an entry the other has just verified (Review 2 of #2371
+    at 2fa4fcf3, finding 3)."""
     released: dict[str, frozenset[str]] | None = None
     """`sub-<record ID>` -> the organizations the hub releases it for (`orgs` of its row of `subscriptions.shared`,
     the one rule of list and placement, ADR-788); None while no desired state with that list was read."""
@@ -682,14 +687,24 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
     if token is None or use is None:
         pool.note(f"shared:{record_id}", "unused", f"shared_unusable id={record_id} reason=unused")
         return False
-    pool.shared[name] = Entry((0, 0, found.version, 0), token, None)
+    pool.reported.pop(f"shared:{record_id}", None)
+    return _published(pool, name, Entry((0, 0, found.version, 0), token, None), use, expiry)
+
+
+def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | None) -> bool:
+    """The opened and verified record `name` with its sealed use and the end of its token: the use is kept, and the
+    token enters the pool only when it has not expired - decided before it is published, so an expired token is never
+    in the pool, not even for the rest of the refresh, while the verified use of its record stays (`Pool.lapsed`;
+    Review 2 of #2371 at 2fa4fcf3, finding 3)."""
     pool.uses[name] = use
     if expiry is None:
         pool.expires.pop(name, None)
     else:
         pool.expires[name] = expiry
-    pool.reported.pop(f"shared:{record_id}", None)
-    return not _expired(pool, name)
+    if _expired(pool, name):
+        return False
+    pool.shared[name] = entry
+    return True
 
 
 def _expired(pool: Pool, name: str) -> bool:
@@ -712,7 +727,16 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     record is opened without an order - a hub that sends none (`orders.obeys`), a session whose entry carries none, a
     subagent whose order waits without an access -, because the session's gateway holds its token: only the opened
     record says whether its sealed use still allows the session's organization (`Pool.ended`, ADR-788 section 4).
-    Opening it offers it to nobody: this device chooses no entry."""
+    Opening it offers it to nobody: this device chooses no entry. Refreshes never overlap (`Pool.refreshing`), and an
+    entry whose check fails leaves the pool at once (`_refresh`)."""
+    async with pool.refreshing:
+        await _refresh(context, pool)
+
+
+async def _refresh(context: Any, pool: Pool) -> None:
+    """`refresh_shared` under its lock: a record whose check fails - it does not verify, open or carry a token, or its
+    token expired - is out of `Pool.shared` the moment its check ends, never only at the end of the refresh, so its
+    token is offered to nobody while the other records are read (Review 2 of #2371 at 2fa4fcf3, finding 3)."""
     desired = _desired(context)
     found = listed_shared(desired)
     listed = found or []
@@ -728,11 +752,14 @@ async def refresh_shared(context: Any, pool: Pool) -> None:
     if listed:
         held |= await _installed(context)
     pool.lapsed = set()
-    kept = {
-        SHARED_PREFIX + record_id
-        for record_id, owner, _orgs in listed
-        if record_id in ordered | held and await _shared_entry(context, pool, record_id, owner)
-    }
+    kept: set[str] = set()
+    for record_id, owner, _orgs in listed:
+        if record_id not in ordered | held:
+            continue
+        if await _shared_entry(context, pool, record_id, owner):
+            kept.add(SHARED_PREFIX + record_id)
+        else:
+            pool.shared.pop(SHARED_PREFIX + record_id, None)
     for name in [name for name in pool.shared if name not in kept]:
         del pool.shared[name]
     # an expired token leaves the pool, the verified release decision of its record does not: a sealed use without
