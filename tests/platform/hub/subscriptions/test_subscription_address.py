@@ -26,7 +26,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.subaddress import open_address, seal_address
 from agent_hub.http.timing import TIMINGS
@@ -36,6 +36,7 @@ from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, st
 from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.subscriptions.test_org_owned import _body, _created, _first_key, _online, _org_record
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login, _store
@@ -53,14 +54,26 @@ def _epoch(studio: Studio) -> int:
 
 
 def _record(studio: Studio, owner: str, owner_kind: str, kind: str = "claude_subscription") -> str:
-    """A stored subscription record of `owner` (only its owner matters here; the content is a placeholder)."""
+    """A stored subscription record of `owner` (only its owner matters here): a header and a ciphertext of the form of
+    `contracts/common.json` (`credential_header`), so every answer that carries it passes its contract, under a key
+    nobody holds, and the placeholder signature `PLACEHOLDER_SIG` a test's client names as the record it opened."""
     record = str(uuid7())
+    sealed = studio.desk.record(
+        Actor(owner, owner_kind, studio.scene.admin.identity),
+        kind,
+        record_id=record,
+        author=studio.scene.admin,
+        key=secrets.token_bytes(32),
+        body={},
+    )
     studio.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', '\\x00', %s, now(), %s, now(), %s)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, now(), %s, now(), %s)",
         record,
         owner,
         kind,
+        canonical(sealed["header"]).decode("ascii"),
+        b64u_decode(sealed["ct"]),
         bytes(64),
         owner_kind,
         kind != "claude_subscription",
@@ -189,7 +202,8 @@ def test_a_write_names_only_target_organizations_once_under_their_current_epoch(
     assert unversioned.status_code == 400, unversioned.text
     # an unknown record and a record of another kind
     assert _write(scene.admin, str(uuid7()), item).status_code == 404
-    assert _write(scene.admin, _record(studio, studio.org, "org", "mailbox"), item).status_code == 404
+    # (the caller's own `mailbox` record: an organization owns no record of that kind, `credential_org_check`)
+    assert _write(scene.admin, _record(studio, str(scene.admin.id), "user", "mailbox"), item).status_code == 404
     assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(0,)]
 
 
@@ -278,7 +292,8 @@ def test_a_write_of_a_version_a_login_replaced_is_refused_in_either_order(desk: 
 def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(desk: Any, owner: Any) -> None:
     # The second review of #2312, finding 1: a write holds the rows of its organizations and of its record. While a
     # login holds the record (`records.put_identity`, `FOR UPDATE`) or an append to the organization's log holds the
-    # organization (`logs.org_row` with `lock`), the write waits for it; here it gives up after its lock timeout.
+    # organization (`logs.org_row` with `lock`), the write waits for it and stores its address once it is released
+    # (read from PostgreSQL, `until_waiting`: no statement waits longer than that read).
     studio = Studio(desk)
     scene = studio.scene
     ours = _record(studio, studio.org, "org")
@@ -287,26 +302,25 @@ def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(de
         "SELECT 1 FROM hub.credential WHERE id = %s FOR UPDATE": ours,
         "SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE": studio.org,
     }
+    written: list[int] = []
 
     def attempt() -> None:
         with studio.hub.pool.connection() as connection, connection.transaction():
-            connection.execute("SET LOCAL lock_timeout = '200ms'")
-            addresses.write(
-                connection,
-                UUID(ours),
-                UUID(str(scene.admin.id)),
-                addresses.Opened(1, bytes(64)),
-                [(item["org_id"], item["epoch"], item["sealed"])],
-                now=studio.hub.clock(),
-            )
+            opened = addresses.Opened(1, bytes(64))
+            items = [(item["org_id"], item["epoch"], item["sealed"])]
+            now = studio.hub.clock()
+            written.append(addresses.write(connection, UUID(ours), UUID(str(scene.admin.id)), opened, items, now=now))
 
-    for statement, target in held.items():
+    for count, (statement, target) in enumerate(held.items(), start=1):
         with owner.transaction():
             owner.execute(statement, (target,))
-            with pytest.raises(psycopg.errors.LockNotAvailable):
-                attempt()
-    assert _reasons(studio, ours) == []
-    _wrote(_write(scene.admin, ours, item))
+            writer = threading.Thread(target=attempt)
+            writer.start()
+            until_waiting(studio.hub.pool, what="the write of the record's address")
+            assert len(written) == count - 1  # it waits for the held row
+        writer.join(20)
+        assert len(written) == count
+    assert _reasons(studio, ours) == [("written",), ("written",)]
 
 
 def test_a_verified_version_without_an_address_ends_the_stored_one(desk: Any) -> None:
@@ -505,6 +519,37 @@ def test_a_publication_during_a_primary_deletion_ends_with_it_and_a_record_creat
     [entry] = [found for found in own if found["id"] == primary]
     assert entry["sealed"] == []
     assert studio.org in entry["due"]
+
+
+def test_a_write_that_waits_for_a_deletion_of_its_record_is_not_found_and_stores_nothing(desk: Any, owner: Any) -> None:
+    # Review 2 of #2355 at bc58158: a deletion holds the record's row and has not committed yet. The write passes its
+    # read of the record before the locks (`targets`), then waits for that row (`addresses.LOCK_RECORD`); once the
+    # deletion commits, the read under the lock finds no record, and the write is `404 not_found` with no row of its
+    # own - no publication and no clear after the deletion's clear
+    studio = Studio(desk)
+    scene = studio.scene
+    ours = _record(studio, studio.org, "org")
+    _released(studio, ours, studio.org)
+    _wrote(_write(scene.admin, ours, _sealed(studio, ours)))
+    late = _sealed(studio, ours, "late@example.com")
+    outcomes: list[tuple[int, str]] = []
+
+    def publish() -> None:
+        response = _write(scene.admin, ours, late)
+        outcomes.append((response.status_code, response.json()["error"]))
+
+    with owner.transaction():
+        # the deletion of the record as `DELETE /v1/subscriptions/{id}` makes it, its clear in the same transaction
+        owner.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", (ours,))
+        owner.execute("DELETE FROM hub.credential WHERE id = %s", (ours,))
+        addresses.clear_for_login(owner, UUID(ours), studio.hub.clock())
+        writer = threading.Thread(target=publish)
+        writer.start()
+        until_waiting(studio.hub.pool, what="the write of the record's address")
+        assert outcomes == []  # the write passed its first read and waits for the deleted row
+    writer.join(20)
+    assert outcomes == [(404, "not_found")]
+    assert _reasons(studio, ours) == [("written",), ("login",)]
 
 
 def _own_due(owner: Any, record: str) -> list[str]:

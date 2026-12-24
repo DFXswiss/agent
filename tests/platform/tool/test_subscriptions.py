@@ -404,6 +404,24 @@ def test_every_constraint_of_the_subscription_contracts_has_an_invalid_fixture()
         assert len(named) > 20, kind
 
 
+@pytest.mark.parametrize("case", [fixture for fixture in _fixtures() if fixture[0] == KIND], ids="-".join)
+def test_the_contract_check_decides_every_fixture_of_the_first_programs_contract(case: tuple[str, str, str]) -> None:
+    """Review 2 of #2355 at bc58158: the writers' tests below reach `contract_body` only for the bodies the opener's
+    lenient `valid_body` lets through, so its decision is checked directly on every fixture: each valid one passes,
+    each invalid one (one per constraint) fails."""
+    kind, validity, stem = case
+    content = json.loads((CONTRACTS / "fixtures" / "credentials" / kind / validity / f"{stem}.json").read_text())
+    assert subscriptions.contract_body(content) is (validity == "valid")
+
+
+def test_the_contract_check_admits_what_only_the_lenient_check_refuses() -> None:
+    """`orgs` of `use` may repeat an organization under the contract (no `uniqueItems`); the opener's `valid_use`
+    refuses it before, `contract_body` follows the contract."""
+    org = "0190f000-0000-7000-8000-0000000000d1"
+    body = {"email": None, "kind": "setup_token", "use": {"pool": False, "orgs": [org, org]}}
+    assert (subscriptions.contract_body(body), subscriptions.valid_body(body)) == (True, False)
+
+
 def _sealed_as(owner: str, kind: str, content: object, key: bytes, user: User) -> Json:
     fields = new_header(id=uuid7(), owner=owner, kind=kind, version=1, epoch=1, author=user.id, ts=now_ms_text())
     return seal_credential(key, fields, body_json(content), user.identity.sig)

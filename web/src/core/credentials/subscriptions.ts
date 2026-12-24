@@ -191,6 +191,16 @@ const isContractMailbox = (value: unknown): boolean =>
   isText(1, 1024)(value.imap_password) &&
   isAddress(value.email);
 
+/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7). The contract names no
+ *  uniqueness of `orgs`, so neither does this check (`isUse`, the page's own reading, refuses a repeated one). */
+const isContractUse = (value: unknown): boolean =>
+  isRecord(value) &&
+  Object.keys(value).length === 2 &&
+  typeof value.pool === 'boolean' &&
+  Array.isArray(value.orgs) &&
+  value.orgs.length <= MAX_ORGS &&
+  value.orgs.every(matches(UUID7_RE));
+
 /** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
  *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
 const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
@@ -205,7 +215,7 @@ const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
   relogin: (value) => value === 'renewal_refused',
   name: isContractLabel(64),
   note: isContractLabel(500),
-  use: (value) => isUse(value) && value.orgs.every((org) => UUID7_RE.test(org)),
+  use: isContractUse,
   mailbox: isContractMailbox,
 };
 const REQUIRED = ['email', 'kind'];

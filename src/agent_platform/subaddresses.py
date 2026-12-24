@@ -349,18 +349,18 @@ def _org_records(account: Any, org: str, answer: dict[str, Any], keys: dict[int,
             )
         except subscriptions.Unverifiable:
             continue
+        # an admitted body names an address or none (`email` of the contract); the opener's `valid_body` makes a
+        # `mailbox` a dict, whose password is cleared with the body
         admitted = subscriptions.contract_body(body)
         email = body.get("email")
-        mailbox = body.pop("mailbox", {})
-        if isinstance(mailbox, dict):
-            mailbox.clear()
+        body.pop("mailbox", {}).clear()
         body.clear()
         if not admitted:
             # a body the contract does not allow exactly is never taken for one without an address (ADR-1892)
             continue
         # the version of the record this answer carried and the writer verified, never the `version` of `addresses`:
         # the hub reads the two in separate statements, so a login may store a new version in between
-        emails[record_id] = (int(str(header["version"])), str(record["sig"]), email if is_address(email) else None)
+        emails[record_id] = (int(str(header["version"])), str(record["sig"]), email)
     return emails
 
 

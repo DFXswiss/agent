@@ -311,15 +311,12 @@ def _contract_time(value: object) -> bool:
 
 
 def _contract_use(value: object) -> bool:
+    """`use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7). The contract names no
+    uniqueness of `orgs`, so neither does this check; the opener's `valid_use` refuses a repeated one before."""
     if not isinstance(value, dict) or set(value) != {"pool", "orgs"} or not isinstance(value["pool"], bool):
         return False
     orgs = value["orgs"]
-    return (
-        isinstance(orgs, list)
-        and len(orgs) <= MAX_ORGS
-        and all(_text(org, UUID7_RE) for org in orgs)
-        and len(set(orgs)) == len(orgs)
-    )
+    return isinstance(orgs, list) and len(orgs) <= MAX_ORGS and all(_text(org, UUID7_RE) for org in orgs)
 
 
 def _contract_mailbox(value: object) -> bool:

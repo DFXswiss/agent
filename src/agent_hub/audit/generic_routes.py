@@ -9,6 +9,10 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `POST /v1/device/requests/{id}/responses` (encrypted response parts; the state changes write `device_request.*`), and
   `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, possibly thousands per
   checkpoint; the commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072),
+  `PUT /v1/subscriptions/{id}/addresses` (the sealed address of a subscription for the members of its organizations,
+  ADR-1892 section 6c: each write appends its rows to `hub.subscription_address` - its own record, append-only for the
+  writer, with the record, the organization, the epoch, the author and the time -, and every client that opens the
+  record writes it again where it is due),
   `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (sealed chunks of a file attached to a prompt, up to
   32 per file; the commit writes `attachment.stored`, ADR-109),
   `POST /v1/device/sessions/{session}/browser/live` (the latest live frame of a watched platform browser, up to five
@@ -95,6 +99,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("PUT", "/v1/direct-messages/read"),
         ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
         ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
+        ("PUT", "/v1/subscriptions/{id}/addresses"),
         ("POST", "/v1/device/sessions/{session}/browser/live"),
         ("POST", "/v1/device/requests/{id}/picture"),
         ("POST", "/v1/telemetry/ui"),

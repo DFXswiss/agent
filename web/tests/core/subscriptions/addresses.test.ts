@@ -10,6 +10,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { isSubscriptionRecord, isUse } from '../../../src/core/credentials/subscriptions';
 import type { Secret } from '../../../src/core/crypto/secret';
 import { openAddress } from '../../../src/core/crypto/subaddress';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -96,6 +97,11 @@ const CONTRACT_CASES: [string, 'own' | 'org', Fixture][] = ['own' as const, 'org
     ),
   ),
 );
+
+/** The fixtures of the first program's contract, once each (the owner's path names every one). */
+const FIRST_PROGRAM_CASES = CONTRACT_CASES.filter(
+  ([, where, fixture]) => where === 'own' && fixture.kind === 'claude_subscription',
+).map(([name, where, fixture]): [string, 'own' | 'org', Fixture] => [name.slice('own '.length), where, fixture]);
 
 /** An access token as the provider issues it: a JWT whose payload carries `claims` (its signature is not read). */
 function jwt(claims: Record<string, unknown>): string {
@@ -583,6 +589,18 @@ describe('the address of a subscription sealed in its record', () => {
     const { epoch } = memberKey(t.store, t.org);
     return { t, hub, epoch, record };
   }
+
+  it.each(FIRST_PROGRAM_CASES)('decides by the contract check alone: %s', (_, __, fixture) => {
+    // Review 2 of #2355 at bc58158: the writers above reach `isSubscriptionRecord` only through the opener, so its
+    // decision is checked directly on every fixture of the first program's contract: each valid one passes, each
+    // invalid one (one per constraint) fails
+    expect(isSubscriptionRecord(fixture.content)).toBe(fixture.validity === 'valid');
+  });
+
+  it('admits a use that repeats an organization, as the contract does, where the reading of the page refuses it', () => {
+    const body = { email: null, kind: 'setup_token', use: { pool: false, orgs: [OTHER_ORG, OTHER_ORG] } };
+    expect([isSubscriptionRecord(body), isUse(body.use)]).toEqual([true, false]);
+  });
 
   it.each(PROGRAM_CASES)("writes no address of the organization's program record when %s", async (_, change) => {
     const { t, hub } = await programWorld(async (world, key) =>
