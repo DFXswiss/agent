@@ -1,0 +1,248 @@
+"""U-HUB-pulls (timing, ADR-1191): every write of a core repository's row that moves its `decision_revision` (trigger
+`core_repo_decision_revision`, migration `20261223230115_core_repo_decision_revision`, #2383) stays within 100 ms on
+each single call, on a real PostgreSQL, at the volume of `tests/platform/hub/evaluation/test_decide_timing.py`.
+
+The writes run in the reader's and the list's own transactions (`agent_hub.pulls.store`, `agent_hub.pulls.sync`), not
+in a request, but each holds the repository's row a request or the decision job may need, so each one is bounded like a
+request's (ADR-1191 section 3). Seeded: the measured repository with `CLOSED` closed and `OPEN` open pull requests, the
+live decision of every open one, and `FURTHER` repositories of another organization (the repository table the trigger's
+row lives in). Measured, `CALLS` times each after a warm call, every call with its commit, never an average: the
+reader's state (`store.set_reader`), the read error (`store.set_read_error`), the failed read
+(`store.set_read_failure`), GitHub's facts with a changed default branch (`store.write_repo`), the same facts again (the
+revision stays) and the list's passes (`sync.write_list`): `coordinated` turned (which also runs the title trigger
+`core_repo_core_pull_titles` over the repository's pull requests), a repository unlisted and another listed again, and a
+new repository listed while the one before is unlisted. Each call that changes a column the stored decision reads moves
+the revision by one; the same facts again keep it.
+
+Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from datetime import timedelta
+from functools import partial
+from itertools import count
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
+from agent_hub.mergepolicy import engine
+from agent_hub.pulls import store, sync
+from agent_hub.pulls.core_repos import CoreRepo
+from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.quiet import quiet
+
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_decision")
+"""The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
+BOUND = 0.100
+CALLS = 20
+OPEN = 3_000
+CLOSED = 20_000
+FURTHER = 2_000
+ORG = UUID("01930000-0000-7000-8000-000000000003")
+OTHER = UUID("01930000-0000-7000-8000-000000000004")
+NAME = "invented-org/invented-volume"
+SPARE = ("invented-org/spare-one", "invented-org/spare-two")
+REVISION = "SELECT decision_revision FROM hub.core_repo WHERE id = %s"
+LISTED = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL"
+
+
+def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
+    """The measured repository with its pull requests and decisions, and the repository table (module docstring)."""
+    repo = UUID(str(uuid7()))
+    now = clock()
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private, coordinated,"
+        " default_branch) VALUES (%s, %s, %s, now(), 'ok', 60, false, true, 'develop')",
+        (repo, ORG, NAME),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, coordinated)"
+        " SELECT gen_random_uuid(), %s, 'invented-org/further-' || n, now(), 'ok', 60, n %% 2 = 0"
+        " FROM generate_series(1, %s::integer) AS n",
+        (OTHER, FURTHER),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, closed_at, class, counted, merge_ready, release, read_at, written_by, changed_at)"
+        " SELECT gen_random_uuid(), %s, %s, n, 'Invented change ' || n, 'dev-one', false,"
+        " CASE WHEN n > %s THEN 'open' ELSE 'closed' END, 'develop', 'feature', lpad(to_hex(n), 40, '0'), %s, %s,"
+        " CASE WHEN n > %s THEN NULL ELSE %s::timestamptz END, 'waiting', true, false, false, %s, 'reconcile', %s"
+        " FROM generate_series(1, %s::integer) AS n",
+        (ORG, repo, CLOSED, now, now, CLOSED, now, now, now, CLOSED + OPEN),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, verdict, blockers, rule_version,"
+        " assessed_at, repo_revision) SELECT %s, n, %s, lpad(to_hex(n), 40, '0'), 'blocked', '{review2,checks}', %s,"
+        " %s, 1 FROM generate_series(%s::integer, %s::integer) AS n",
+        (repo, ORG, engine.VERSION, now, CLOSED + 1, CLOSED + OPEN),
+    )
+    owner.execute("ANALYZE hub.core_repo, hub.core_pull, hub.core_pull_decision")
+    return repo
+
+
+def _repo(repo: UUID, **values: Any) -> store.Repo:
+    """The reader's view of the measured repository, with `values` in place of its listed fields."""
+    fields: dict[str, Any] = {
+        "id": repo,
+        "org_id": ORG,
+        "full_name": NAME,
+        "alias": None,
+        "default_branch": "develop",
+        "read_error": None,
+        "reader": "not_configured",
+        "reconcile_seconds": None,
+        "reader_reset_at": None,
+        "branches": (),
+    }
+    return store.Repo(**{**fields, **values})
+
+
+def _each_call(
+    label: str,
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    repo: Callable[[], UUID],
+    *,
+    call: Callable[[int], object],
+    moves: int,
+) -> None:
+    """`call(i)` in a transaction of its own, a warm call first and then `CALLS` timed ones, each with its commit within
+    100 ms (ADR-1191); after each the revision of the row `repo()` names is `moves` above the one before."""
+    with writer.transaction():
+        call(0)
+    for index in range(1, CALLS + 1):
+        row = repo()
+        before = owner.execute(REVISION, (row,)).fetchone()
+        started = time.perf_counter()
+        with writer.transaction():
+            call(index)
+        took = time.perf_counter() - started
+        assert took <= BOUND, f"{label} call {index} took {took * 1000:.1f} ms (ADR-1191)"
+        after = owner.execute(REVISION, (row,)).fetchone()
+        assert before is not None
+        assert after is not None
+        assert after[0] == before[0] + moves, label
+
+
+def _reader_writes(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock
+) -> None:
+    """The reader's writes of `agent_hub.pulls.store` that move the revision, and its re-read that does not."""
+    now = clock()
+
+    def reader(index: int) -> None:
+        # the reader's state turns between `ok` and `throttled`; the given view differs, so `set_reader` always writes
+        throttled = index % 2 == 0
+        state = ("throttled", None, now + timedelta(minutes=5)) if throttled else ("ok", 60, None)
+        assert store.set_reader(writer, _repo(repo), *state)
+
+    def read_error(index: int) -> None:
+        store.set_read_error(writer, _repo(repo), "forbidden" if index % 2 == 0 else "not_installed", now)
+
+    def read_failure(index: int) -> None:
+        code = "rate_limited" if index % 2 == 0 else "unavailable"
+        store.set_read_failure(writer, _repo(repo), store.Failure(code, 429, None, 0, now), now)
+
+    def facts(branch: Callable[[int], str]) -> Callable[[int], object]:
+        def write(index: int) -> None:
+            store.write_repo(
+                writer,
+                _repo(repo),
+                github_id=4242,
+                private=False,
+                default_branch=branch(index),
+                open_issues=7,
+                one_review_authors=(),
+                now=now,
+            )
+
+        return write
+
+    def measured() -> UUID:
+        """The one row of the reader's writes."""
+        return repo
+
+    _each_call("set_reader", writer, owner, measured, call=reader, moves=1)
+    _each_call("set_read_error", writer, owner, measured, call=read_error, moves=1)
+    _each_call("set_read_failure", writer, owner, measured, call=read_failure, moves=1)
+    # a changed default branch (the first call also clears the read error and the failed read above)
+    changed = facts(lambda i: "main" if i % 2 == 0 else "develop")
+    _each_call("write_repo", writer, owner, measured, call=changed, moves=1)
+    _each_call("write_repo unchanged", writer, owner, measured, call=facts(lambda _i: "develop"), moves=0)
+
+
+def _list_passes(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock) -> None:
+    """The list's passes of `agent_hub.pulls.sync.write_list` that move the revision of a row: the measured repository
+    as an entry of `core_repos.json` and as a name of the overview setting by turns (`coordinated` turns), two spare
+    repositories by turns (one unlisted, the other listed again) and a new repository each pass (listed, the one
+    before unlisted)."""
+    entry = CoreRepo(NAME, None, ("develop",), ())
+
+    def listed(name: str) -> Callable[[], UUID]:
+        def find() -> UUID:
+            row = owner.execute(LISTED, (ORG, name)).fetchone()
+            assert row is not None, name
+            return UUID(str(row[0]))
+
+        return find
+
+    def turn(index: int) -> None:
+        entries, names = ((entry,), ()) if index % 2 == 0 else ((), (NAME,))
+        sync.write_list(writer, str(ORG), entries, {}, clock(), overview_names=names)
+
+    def spare(index: int) -> None:
+        sync.write_list(writer, str(ORG), (entry,), {}, clock(), overview_names=(SPARE[index % 2],))
+
+    fresh = count()
+
+    def new(_index: int) -> None:
+        sync.write_list(writer, str(ORG), (entry,), {}, clock(), overview_names=(f"invented-org/new-{next(fresh)}",))
+
+    with writer.transaction():
+        sync.write_list(writer, str(ORG), (entry,), {}, clock(), overview_names=SPARE)  # both spares listed once
+    # the measured row: `coordinated` turns each pass (the claim locks and the title trigger over its pull requests)
+    _each_call("write_list coordinated", writer, owner, listed(NAME), call=turn, moves=1)
+    # the spare the pass lists again moves by one (its unlisting moved the other spare's row by one as well)
+    _each_call("write_list relisted", writer, owner, partial(_unlisted, owner), call=spare, moves=1)
+    # a new row per pass, inserted at revision 1; the measured row stays
+    _each_call("write_list listed", writer, owner, listed(NAME), call=new, moves=0)
+    assert owner.execute(
+        "SELECT count(*) FROM hub.core_repo WHERE org_id = %s AND full_name LIKE 'invented-org/new-%%'"
+        " AND decision_revision = CASE WHEN unlisted_at IS NULL THEN 1 ELSE 2 END",
+        (ORG,),
+    ).fetchone() == (CALLS + 1,)
+
+
+def _unlisted(owner: psycopg.Connection[Any]) -> UUID:
+    """The spare repository the next pass of `spare` lists again: the one that is unlisted now."""
+    row = owner.execute(
+        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = ANY(%s) AND unlisted_at IS NOT NULL"
+        " AND NOT EXISTS (SELECT 1 FROM hub.core_repo l WHERE l.org_id = %s AND l.full_name = hub.core_repo.full_name"
+        " AND l.unlisted_at IS NULL) ORDER BY unlisted_at DESC LIMIT 1",
+        (ORG, list(SPARE), ORG),
+    ).fetchone()
+    assert row is not None
+    return UUID(str(row[0]))
+
+
+@pytest.mark.timing
+def test_every_write_that_moves_the_repository_revision_stays_within_100_ms(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], clock: FixedClock, migrated_db: HubDatabase
+) -> None:
+    repo = _seed(owner, clock)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
+    assert owner.execute(REVISION, (repo,)).fetchone() == (1,)  # its insert
+    _reader_writes(writer, owner, repo, clock)
+    _list_passes(writer, owner, clock)
+    # the decision job reads the revision the writes left by the repository's key, within the bound as before
+    found = writer.execute(decide._ROW_RECORDED, (repo, CLOSED + 1)).fetchone()
+    stored = owner.execute(REVISION, (repo,)).fetchone()
+    assert found is not None
+    assert stored is not None
+    assert found[-1] == stored[0]

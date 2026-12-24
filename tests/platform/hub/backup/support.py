@@ -648,6 +648,11 @@ class Estate:
                 (new_id(), org, core_repo, now),
             ),
             (
+                # the repository's open request of the count of its release pull requests (task_todos)
+                "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) VALUES (%s, %s, %s)",
+                (core_repo, org, now),
+            ),
+            (
                 # the core pull request merged without Review 1: the task's merge obligation and its first step
                 # (ADR-1153)
                 "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, repo_id, number, opened_at)"

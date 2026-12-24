@@ -1,0 +1,131 @@
+"""`GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>`: the review facts of one head of a pull request of a
+core repository as the hub counts them, the one read of every place of a device that waits for Review 1 or Review 2
+(docs/platform/pull-request-records.md, "What follows a record instead of a comment", switch `records_decide`).
+
+While the switch `records_decide` is on, the review facts of a pull request of a listed coordinated core repository
+come from its review records only (`agent_hub.records.store.decide_review`), and a comment without a record counts for
+nothing. A device that waits for a review - the hold of the full suite, the facts of the label `ci`, the merge
+pre-check, the obligation after a merge, the approval gate and the CI controller - then reads the review facts here
+instead of the comments. The hub decides; the device applies the answer (KONZEPT E-76):
+
+- `{records: false, reason}`: the comments decide for the repository, as before - `switch` while `records_decide` is
+  off (nothing is read), `not_core` for a device of no workgroup of the core organization (`AGENT_HUB_CORE_REPOS_ORG`,
+  as `GET /v1/device/core-repos`), for a repository that is no listed coordinated core repository of that
+  organization, among them one the hub reads only for the overview (ADR-1516).
+- `{records: true, head_sha, pull, review1, review2}`: the records decide. `pull` is null when the hub keeps no pull
+  request to answer for: with `number`, that pull request; without it, the one pull request of the repository whose
+  current head is `head_sha` (none, or two that share the head: null). Else `pull` names its number and its current
+  head, and `review1` and `review2` are the review of that run of `head_sha` as the hub counts it - the row of
+  `hub.core_review` the review record of the head wrote (`agent_hub.pulls.store.HEAD_REVIEWS`, the rows the review
+  columns of `hub.core_pull` are counted from; a row of a comment has no record and is never read) - or null without
+  one. A run names `at` (the time of the record), `defects` (its merge blockers, `decide_review`), `model` (the model
+  of a Review 2 whose lanes name one alike, else null), `counts` (the hub counts it for its run: always for Review 1; a
+  Review 2 only of the model the approval policy decides for the base, or of the base's fallback model of a task that
+  fell back, `store.counted_review`) and `clean` (it counts and has no merge blocker).
+
+A device that cannot read this answer, or reads one outside the contract, while the records decide holds what waits
+for the review (fail closed, `agent_runner.github.review_records`): no failed read counts as a clean review.
+
+**Statements** (ADR-1191): the device's view (`_device_work`), and nothing else while the switch is off; else the
+repository by the key `core_repo_listed_name`, the pull request by the key `core_pull_repo_id_number_key` or, without
+a number, at most `SAME_HEAD` rows of the index `core_pull_head_sha`, the review rows of the head
+(`store.HEAD_REVIEWS`: at most two rows by the unique indexes `pull_record_review` and `core_review_record`), and only
+for a Review 2 of another model than the policy's the fallback of the pull request (`store.fallback_of`, one statement
+of the index `core_pull_task_pull`). Nothing is written, no GitHub request is made.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.device.access import DeviceView
+from agent_hub.features import RECORDS_DECIDE
+from agent_hub.pulls import a38_reviews, store
+
+Connection = psycopg.Connection[Any]
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""A head as the hub keeps it (`hub.core_pull.head_sha`)."""
+SAME_HEAD = 2
+"""Pull requests read for a head named without a number: exactly one counts, so two say that it is not one."""
+REASONS = ("switch", "not_core")
+_REPO = (
+    "SELECT id, full_name FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL"
+    " AND coordinated"
+)
+"""The listed coordinated core repository of the organization by its name in lower case (`core_repo_listed_name`)."""
+_BY_NUMBER = "SELECT number, head_sha, base FROM hub.core_pull WHERE repo_id = %s AND number = %s"
+"""The pull request by its key (`core_pull_repo_id_number_key`)."""
+_BY_HEAD = "SELECT number, head_sha, base FROM hub.core_pull WHERE head_sha = %s AND repo_id = %s LIMIT %s"
+"""The pull requests whose current head is the head (`core_pull_head_sha`), at most `SAME_HEAD`."""
+
+
+def _pull_of(connection: Connection, repo_id: UUID, head: str, number: int | None) -> tuple[int, str, str] | None:
+    """`(number, current head, base)` of the pull request the answer is for (module docstring), None without one."""
+    if number is not None:
+        row = connection.execute(_BY_NUMBER, (repo_id, number)).fetchone()
+        return None if row is None else (int(row[0]), str(row[1]), str(row[2]))
+    rows = connection.execute(_BY_HEAD, (head, repo_id, SAME_HEAD)).fetchall()
+    if len(rows) != 1:
+        return None
+    return int(rows[0][0]), str(rows[0][1]), str(rows[0][2])
+
+
+def _counts(connection: Connection, repo: tuple[UUID, str], pull: tuple[int, str, str], row: Sequence[Any]) -> bool:
+    """Whether the hub counts the Review 2 row `row` (`store.HEAD_REVIEWS`) for its run (`store.counted_review`, as
+    `store.runs` counts it): the policy's model of the base, else the fallback of the pull request."""
+    repo_id, full_name = repo
+    number, _current, base = pull
+    review = a38_reviews.Review(2, str(row[1]), row[2], None if row[3] is None else int(row[3]), row[4])
+    model = store.review2_model(full_name, base)
+    if store.counted_review(review, model):
+        return True
+    return store.counted_review(review, model, store.fallback_of(connection, repo_id, full_name, base, number))
+
+
+def _run(row: Sequence[Any], *, counts: bool) -> dict[str, Any]:
+    """One run of the answer (module docstring) from its row of `store.HEAD_REVIEWS`."""
+    _run_number, _head, result, defects, model, at = row
+    return {
+        "at": format_time(at),
+        "defects": 0 if defects is None else int(defects),
+        "model": model,
+        "counts": counts,
+        "clean": counts and result == "no_defect",
+    }
+
+
+def device_reviews(
+    connection: Connection,
+    view: DeviceView,
+    core_org: str | None,
+    asked: tuple[str, str, int | None],
+    *,
+    switches: Any,
+) -> dict[str, Any]:
+    """The answer of the route (module docstring); `asked` is `(owner/name in any case, head, number or None)` and
+    `switches` the hub's features."""
+    full_name, head, number = asked
+    if not switches.enabled(RECORDS_DECIDE):
+        return {"records": False, "reason": "switch"}
+    org = None if core_org is None else view.org(core_org)
+    found = None
+    if org is not None and org.wgs:
+        found = connection.execute(_REPO, (core_org, full_name.lower())).fetchone()
+    if found is None:
+        return {"records": False, "reason": "not_core"}
+    repo = (found[0], str(found[1]))
+    pull = _pull_of(connection, repo[0], head, number)
+    answer: dict[str, Any] = {"records": True, "head_sha": head, "pull": None, "review1": None, "review2": None}
+    if pull is None:
+        return answer
+    answer["pull"] = {"number": pull[0], "head_sha": pull[1]}
+    for row in connection.execute(store.HEAD_REVIEWS, (repo[0], pull[0], head)).fetchall():
+        run = int(row[0])
+        answer[f"review{run}"] = _run(row, counts=run == 1 or _counts(connection, repo, pull, row))
+    return answer

@@ -900,6 +900,20 @@ A new capability stands behind the feature switch named with it (`src/agent_hub/
 - Removes: the fact reads of every row [runner-operations.md](github-request-inventory/runner-operations.md) assigns to S9, and of its rows assigned to S6, with a verdict (a), (b) or (c) by key or by event; the direct reads of O-8, the content, the tokens and the writes stay.
 - Stays as the fallback until O-4 is decided: the direct read for a fact that is not current, for an incomplete table and for a text no delivery holds.
 - Switch: `github_mirror_sessions`.
+- Amended on 2026-12-23 (S9a, #2255): the read interface is settled once, before any route is built, in [session-reads.md](github-request-inventory/session-reads.md); S9 is built in the slices S9a (that page) and S9b to S9e, each after the packages whose tables it serves.
+  Every slice that builds a route waits for S5, and beyond it S9b waits for S3c and S6, S9c for S3b-2 and S3c and S9e for S4; a slice bundles routes for building only, and each route has a switch of its own.
+- Amended on 2026-12-23 (S9a, #2255): the read routes are one per kind of read, not one per operation type, because the same fact read stands in several operation types (R-027, R-106 and R-119 all read `GET /repos/{r}/pulls/{n}`); each route names the operation types and rows it serves.
+  The kinds are a pull request, the comments, a list of pull requests, an issue, a list of issues, the reviews, a commit, a run and the runs of a head.
+- Amended on 2026-12-23 (S9a, #2255): the contracts of the planned read routes enter `contracts/api/` with the slice that builds each route, since every row of `contracts/api/INDEX.json` names a built route; until then their fields and sources are those of session-reads.md section 2.
+- Amended on 2026-12-23 (S9a, #2255): S9 has no comparison phase; the line "Compared" above is not built, and a route answers from the mirror only while its facts are current and its table is complete for the repository, else `kept` false, and the operation reads GitHub (session-reads.md section 1).
+- Amended on 2026-12-23 (S9a, #2255): the fact reads inside writing operations, which the line "Changes" names, stay reads at GitHub; the routes serve only operations that write nothing on GitHub (session-reads.md section 2).
+- Amended on 2026-12-24 (S9a, #2255): the one switch `github_mirror_sessions` of the line "Switch" above is replaced by one switch per read route, so each replacement is switched on and off alone (session-reads.md sections 2 and 4).
+  The planned switches are `github_mirror_read_pull`, `github_mirror_read_comments`, `github_mirror_read_pulls`, `github_mirror_read_issue`, `github_mirror_read_issues`, `github_mirror_read_reviews`, `github_mirror_read_commit`, `github_mirror_read_run` and `github_mirror_read_runs`.
+- Amended on 2026-12-24 (S9a, #2255): S5 is a prerequisite of every read route, since only GitHub's own installation facts prove that the operation's installation holds the repository and the permission of the read.
+  Without those proofs a route answers `kept` false with the reason `access` and returns no fact (session-reads.md section 1).
+  S5 keeps an installation's permissions and its suspension for that proof, which its lines above do not name yet.
+- Amended on 2026-12-24 (S9a, #2255): of the rows assigned to S6 that the line "Removes" above names, the commit list of `github.list_commits` (R-093) gets no route in S9b to S9e.
+  It stays a read at GitHub until an amendment of session-reads.md plans its route and switch on the list S6 keeps.
 
 ### S10: waiting for checks and the CI controller
 

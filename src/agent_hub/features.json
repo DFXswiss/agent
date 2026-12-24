@@ -505,6 +505,14 @@
         "local": false
       }
     },
+    "pull_records_local_ci": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "task_todos": {
       "environments": {
         "dev": false,
@@ -522,6 +530,38 @@
       }
     },
     "records_decide": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "pull_records_closing": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "pull_records_notice": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "pull_records_release": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "pull_records_visual_review": {
       "environments": {
         "dev": false,
         "stg": false,

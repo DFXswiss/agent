@@ -96,9 +96,14 @@ ALL = frozenset(
         "hub_pull_facts",
         "rounds_from_hub",
         "pull_records",
+        "pull_records_local_ci",
         "task_todos",
         "finding_classes",
         "records_decide",
+        "pull_records_closing",
+        "pull_records_notice",
+        "pull_records_release",
+        "pull_records_visual_review",
         "pull_records_all_repositories",
         "work_through",
         "github_mirror_checks_model",
@@ -219,9 +224,14 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "hub_pull_facts",
         "rounds_from_hub",
         "pull_records",
+        "pull_records_local_ci",
         "task_todos",
         "finding_classes",
         "records_decide",
+        "pull_records_closing",
+        "pull_records_notice",
+        "pull_records_release",
+        "pull_records_visual_review",
         "pull_records_all_repositories",
         "work_through",
         "github_mirror_checks_model",
@@ -370,10 +380,30 @@ def test_the_checks_model_of_the_mirror_is_a_feature_of_its_own() -> None:
 
 
 def test_the_pull_record_features_name_no_sealed_event_kind() -> None:
-    """docs/platform/pull-request-records.md: the four switches of the records exist, each a feature of its own without
-    a sealed event kind, and a hub built without the file has them off like every feature."""
-    found = (features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE)
-    assert found == ("pull_records", "task_todos", "finding_classes", "records_decide")
+    """docs/platform/pull-request-records.md: the switches of the records exist - the four of the first steps, the
+    start of the kinds `closing` and `notice` (#2350), of the kind `release` (#2351) and of the kind `visual_review`
+    (#2353) -, each a feature of its own without a sealed event kind, and a hub built without the file has them off like
+    every feature."""
+    found = (
+        features.PULL_RECORDS,
+        features.TASK_TODOS,
+        features.FINDING_CLASSES,
+        features.RECORDS_DECIDE,
+        features.PULL_RECORDS_CLOSING,
+        features.PULL_RECORDS_NOTICE,
+        features.PULL_RECORDS_RELEASE,
+        features.PULL_RECORDS_VISUAL_REVIEW,
+    )
+    assert found == (
+        "pull_records",
+        "task_todos",
+        "finding_classes",
+        "records_decide",
+        "pull_records_closing",
+        "pull_records_notice",
+        "pull_records_release",
+        "pull_records_visual_review",
+    )
     assert set(found) <= set(features.FEATURES)
     assert not set(found) & set(features.KIND_FEATURES.values())
     assert not any(features.OFF.enabled(name) for name in found)
@@ -461,7 +491,8 @@ def test_switches_of_an_environment() -> None:
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
             " pull_decision_read, pull_merge_state_batched, pull_page_link, pull_records,"
-            " pull_records_all_repositories,"
+            " pull_records_all_repositories, pull_records_closing,"
+            " pull_records_local_ci, pull_records_notice, pull_records_release, pull_records_visual_review,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
@@ -664,9 +695,14 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "hub_pull_facts",
                 "rounds_from_hub",
                 "pull_records",
+                "pull_records_local_ci",
                 "task_todos",
                 "finding_classes",
                 "records_decide",
+                "pull_records_closing",
+                "pull_records_notice",
+                "pull_records_release",
+                "pull_records_visual_review",
                 "pull_records_all_repositories",
                 "work_through",
                 "github_mirror_checks_model",
