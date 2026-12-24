@@ -6,8 +6,9 @@ that ended - with 100 of the open links marked with another open link of their p
 so the open list counts 520. Measured: the first open page (rows, `counts` with `untold`, `stale_people`,
 `open_people`), the same page of one responsible person, the first open page again once the first link of 50 of the
 marked pull requests is booked `closed` (the link that stands for a pull request and its age read the links that have
-not ended, `same.counted`, `same.opened`), and `POST /v1/workgroups/{wg}/pr-links/same` (a mark and an unchanged
-repeat in turn). Every case prints its median, p95 and slowest call and the slowest statement the hub recorded.
+not ended, `same.counted`, `same.opened`), the first open page while the database has no statistics of `hub.pr_link` yet
+(`unread`), and `POST /v1/workgroups/{wg}/pr-links/same` (a mark and an unchanged repeat in turn). Every case prints its
+median, p95 and slowest call and the slowest statement the hub recorded.
 
 On the same volume, the three writes this change makes take the workgroup's lock of `agent_hub.contexts.same` and the
 links of a pull request (`test_the_writes_of_a_pull_requests_links_answer_within_100_ms`): `POST /v1/device/pr-links`
@@ -76,17 +77,35 @@ def marked(checkpoints: Checkpoints, migrated_db: HubDatabase) -> str:
     """`seed` and the marks of `MARKED` open links before the test's call as marked fixture setup, in the shape of
     `test_pr_stale_people_timing.seeded`; the task a session opened."""
     with statement_budget.fixture_setup("marked"):
-        task = seed(checkpoints)
-        desk, wg = checkpoints.outbox.desk, checkpoints.scene.wg
-        desk.execute(
-            f"UPDATE hub.pr_link l SET same_epoch = 1, same_tag = m.root FROM (SELECT {TAG} AS tag,"
-            f" {TAG.replace('i::text', '(i - 1)::text').replace('(i + 7)', '(i + 6)')} AS root"
-            " FROM generate_series(2, %s, 2) i) m WHERE l.wg_id = %s AND l.epoch = 1 AND l.tag = m.tag",
-            2 * MARKED,
-            wg,
-        )
+        task = seed_marked(checkpoints)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return task
+
+
+def seed_marked(checkpoints: Checkpoints) -> str:
+    """`seed` and the marks of `MARKED` open links; the task a session opened."""
+    task = seed(checkpoints)
+    checkpoints.outbox.desk.execute(
+        f"UPDATE hub.pr_link l SET same_epoch = 1, same_tag = m.root FROM (SELECT {TAG} AS tag,"
+        f" {TAG.replace('i::text', '(i - 1)::text').replace('(i + 7)', '(i + 6)')} AS root"
+        " FROM generate_series(2, %s, 2) i) m WHERE l.wg_id = %s AND l.epoch = 1 AND l.tag = m.tag",
+        2 * MARKED,
+        checkpoints.scene.wg,
+    )
+    return task
+
+
+@pytest.fixture
+def unread(checkpoints: Checkpoints, migrated_db: HubDatabase) -> None:
+    """The volume of `marked` in a `hub.pr_link` the database has no statistics of yet, as marked fixture setup: a
+    table just filled, before the first autovacuum reaches it. Its autovacuum is off, so the test always meets that
+    state and not only when it comes first; the other seeded tables are quiet. The hub's role does not own the table,
+    so the `ANALYZE` of `seed` leaves it out."""
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.pr_link SET (autovacuum_enabled = off)")
+    with statement_budget.fixture_setup("unread"):
+        seed_marked(checkpoints)
+    quiet(migrated_db, *(table for table in SEEDED if table != "hub.pr_link"))
 
 
 @pytest.fixture
@@ -160,6 +179,35 @@ def test_the_open_list_of_counted_links_answers_within_100_ms(checkpoints: Check
     assert read()["counts"]["open"] == OPEN - MARKED
     case("first open page, half the first links closed", read)
     assert not over, over
+
+
+@pytest.mark.timing
+@pytest.mark.usefixtures("unread")
+def test_the_open_list_before_the_first_statistics_answers_within_100_ms(
+    checkpoints: Checkpoints, migrated_db: HubDatabase
+) -> None:
+    """Without statistics the planner expects one open link in the workgroup. It must read the links of a pull request
+    by their key all the same (`same._members`, the index `pr_link_root`), never every open link for each open one."""
+    scene = checkpoints.scene
+    statistics = "SELECT count(*) FROM pg_catalog.pg_stats WHERE schemaname = 'hub' AND tablename = 'pr_link'"
+
+    def read() -> None:
+        query = {"state": "open", "limit": "200"}
+        response = scene.reader.browser.get(
+            f"/v1/workgroups/{scene.wg}/pr-links", params=query, extensions=NOT_CONTRACT
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["counts"]["open"] == OPEN - MARKED
+
+    with recorded() as figures:
+        took = every(read)
+    longest = slowest(figures, "GET")
+    report("first open page without statistics", took)
+    print(f"without statistics: slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
+    with migrated_db.admin() as admin:
+        assert admin.execute(statistics).fetchone() == (0,), "the table was analyzed: another state was measured"
+    assert took[-1] <= BUDGET_MS, f"the first open page took up to {took[-1]:.1f} ms"
+    assert longest.largest * 1000 <= BUDGET_MS, f"a statement over the bound: {longest}"
 
 
 @pytest.mark.timing

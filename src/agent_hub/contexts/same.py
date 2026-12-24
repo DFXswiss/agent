@@ -33,8 +33,8 @@ the single read still show each link with its own facts and time, and the task r
 stay the task's.
 
 Nothing here reads a repository or a number: the hub learns only that tags of one workgroup name one pull request.
-Each read is a probe of the primary key and of the partial index `pr_link_same` per open link (ADR-1191, 100 ms):
-almost every link has no other link of its pull request, so the probes find only the link itself.
+Each read is a probe of the index `pr_link_root` per open link (ADR-1191, 100 ms): almost every link has no other link
+of its pull request, so the probe finds only the link itself.
 
 Invariant of the marks, at every commit, for the links of a workgroup the hub was told name one pull request (linked
 by marks); the marks only group the links, whatever their state, and the rule above reads the group:
@@ -88,15 +88,19 @@ PLACES_MAX = 200
 """Tags one member request names at most (`POST /v1/workgroups/{wg}/pr-links/same`)."""
 
 
+_ROOT = "(coalesce({link}.same_epoch, {link}.epoch), coalesce({link}.same_tag, {link}.tag))"
+"""The root of the link `{link}` - the link it is marked with, else itself -, the two expressions of the index
+`pr_link_root`."""
+
+
 def _members(member: str, link: str) -> str:
     """SQL that holds when the link `member` is a link of the pull request of the link `link` (both aliases of
-    `hub.pr_link`): `link`'s root - the link it is marked with, else itself - or a link marked with that root. A probe
-    of the primary key and one of the partial index `pr_link_same`."""
-    epoch, tag = f"coalesce({link}.same_epoch, {link}.epoch)", f"coalesce({link}.same_tag, {link}.tag)"
-    return (
-        f"{member}.wg_id = {link}.wg_id AND (({member}.epoch = {epoch} AND {member}.tag = {tag})"
-        f" OR ({member}.same_tag IS NOT NULL AND {member}.same_epoch = {epoch} AND {member}.same_tag = {tag}))"
-    )
+    `hub.pr_link`): both have the same root. A probe of the index `pr_link_root` (migration
+    `20261224232700_pr_link_root`): one whole key, so the planner reads the few links of the pull request by it,
+    whatever it expects of the table. As the root's own key or the key of a mark, joined with OR, it read every open
+    link of the workgroup for each open link while it expected one of them (a table without statistics yet): 700 ms at
+    850 links without an outcome (ADR-1191)."""
+    return f"{member}.wg_id = {link}.wg_id AND {_ROOT.format(link=member)} = {_ROOT.format(link=link)}"
 
 
 def _kept(link: str, states: str) -> str:
@@ -123,17 +127,23 @@ def watched(link: str) -> str:
     """SQL that holds when the conflict watch watches the link `link` now (`agent_hub.contexts.watch._WATCHER`): it has
     not ended and its task is open, or its task is closed and an open task adopted it - that task's involvement row in
     a working role names the link, and no auto-merge outcome of the link is pending."""
+    return f"({not_ended(link)} AND {_worked(link)})"
+
+
+def _worked(link: str) -> str:
+    """The part of `watched` after `not_ended`, for a link known not to have ended: its task is open, or an open task
+    adopted it."""
     from agent_hub.automerge.store import OUTCOME_PENDING  # noqa: PLC0415 - the contexts area imports this module
     from agent_hub.contexts.watch import WORKING_ROLES  # noqa: PLC0415 - the watch imports the readers of this area
 
     roles = ", ".join(f"'{role}'" for role in WORKING_ROLES)
     return (
-        f"({not_ended(link)} AND (EXISTS (SELECT 1 FROM hub.task same_task WHERE same_task.id = {link}.task_id"
+        f"(EXISTS (SELECT 1 FROM hub.task same_task WHERE same_task.id = {link}.task_id"
         " AND same_task.state <> 'closed') OR (NOT "
         + OUTCOME_PENDING.format(link=link)
         + " AND EXISTS (SELECT 1 FROM hub.pr_involvement same_i JOIN hub.task same_it ON same_it.id = same_i.task_id"
         f" WHERE same_i.wg_id = {link}.wg_id AND same_i.epoch = {link}.epoch AND same_i.tag = {link}.tag"
-        f" AND same_it.state <> 'closed' AND same_i.role IN ({roles})))))"
+        f" AND same_it.state <> 'closed' AND same_i.role IN ({roles}))))"
     )
 
 
@@ -141,15 +151,14 @@ def counted(alias: str) -> str:
     """The condition on the open link `alias` of `hub.pr_link` (module docstring, "Counting"): it is the link that
     stands for its pull request - no link of the pull request is merged, and no other link of it that has not ended
     ranks before it (a watched link before one that is not watched, then the newer before the older: `created_at`,
-    then epoch and tag). A link of no other link's pull request is the probe of the primary key and of `pr_link_same`
-    alone, finding itself."""
+    then epoch and tag). A link of no other link's pull request is the probe of `pr_link_root` alone, finding itself:
+    it is not merged and ranks not before itself, so the condition needs no exception for it. Both reasons stand in one
+    condition, so each is written once and the planner's estimate stays low (`_members`)."""
     return (
         f" AND NOT EXISTS (SELECT 1 FROM hub.pr_link same_link WHERE {_members('same_link', alias)}"
-        f" AND {merged('same_link')})"
-        f" AND NOT EXISTS (SELECT 1 FROM hub.pr_link same_link WHERE {_members('same_link', alias)}"
-        f" AND NOT (same_link.epoch = {alias}.epoch AND same_link.tag = {alias}.tag) AND {not_ended('same_link')}"
-        f' AND ({watched("same_link")}, same_link.created_at, same_link.epoch, same_link.tag COLLATE "C")'
-        f' > ({watched(alias)}, {alias}.created_at, {alias}.epoch, {alias}.tag COLLATE "C"))'
+        f" AND ({merged('same_link')} OR ({not_ended('same_link')}"
+        f' AND ({_worked("same_link")}, same_link.created_at, same_link.epoch, same_link.tag COLLATE "C")'
+        f' > ({_worked(alias)}, {alias}.created_at, {alias}.epoch, {alias}.tag COLLATE "C"))))'
     )
 
 
@@ -157,8 +166,8 @@ def opened(alias: str) -> str:
     """The age of the pull request of the open link `alias` as an SQL expression (module docstring, "Counting"): the
     `created_at` of its oldest link that has not ended, `alias` itself included."""
     return (
-        f"(SELECT min(same_age.created_at) FROM hub.pr_link same_age WHERE {_members('same_age', alias)}"
-        f" AND {not_ended('same_age')})"
+        f"(SELECT min(same_age.created_at) FILTER (WHERE {not_ended('same_age')}) FROM hub.pr_link same_age"
+        f" WHERE {_members('same_age', alias)})"
     )
 
 
