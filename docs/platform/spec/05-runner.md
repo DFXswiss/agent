@@ -2838,7 +2838,7 @@ Deltas of different subscriptions are not merged.
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, the one nearest in time to the push.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
-  round with due rows first reads `GET /v1/device/core-repos` (the core organization and its repositories), and a
+  round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a
   row of an operation of that organization and of a repository on that list (compared in lower case) also carries
   `pull {repo, number}` in the clear; the hub names both, the device decides nothing (E-76).
   A row of another organization never carries `pull`, also for a listed repository: its tag stays opaque (ADR-650).
