@@ -1,5 +1,6 @@
 // The page of one automation rule (ADR-906 sections 8 and 10; work package WM-15a),
-// `/o/:org/settings/automation/rules/:rule`, the one place of a rule: its name and description, what it applies to, its
+// `/o/:org/settings/automation/rules/:rule`, the one place of a rule: its name and description (a long one as its
+// preview, the whole text on request: `Description`), what it applies to, its
 // state, its trigger, its condition and its actions in words (`words.ts`), who saved it last - the person whose rights
 // it acts with - and the first ten of its runs on the tasks of one workgroup the reader reads, with the full list of
 // those runs `/o/:org/settings/automation/rules/:rule/runs?workgroup=<wg>` (calm pages C3 and C4). A member reads. An
@@ -26,6 +27,7 @@ import {
   switchRule,
 } from '../../../core/work/automation';
 import { ActionGroup } from '../../calm/ActionGroup';
+import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { Page, PageHead } from '../../calm/Page';
@@ -49,6 +51,41 @@ import { outcomeWord, ruleLabel, stateWord, useRuleWords } from './words';
 import '../../../core/i18n/lazy/automation';
 
 const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
+
+/** The most characters of the preview of a rule's description: up to three lines on a phone, however long and in however
+ *  many lines the description is (up to `RULE_DESCRIPTION_MAX`; ADR-796 C2). */
+export const DESCRIPTION_PREVIEW_CHARS = 160;
+
+/**
+ * The preview of a description (the pattern of `previewOf` of the conversation page): null when the description is one
+ * line of at most `DESCRIPTION_PREVIEW_CHARS` characters, shown as it is; else its first characters on one line,
+ * ended by "…", with the whole text on request.
+ */
+export function descriptionPreview(text: string): string | null {
+  const line = text.replace(/\s+/g, ' ');
+  const chars = [...line];
+  if (chars.length > DESCRIPTION_PREVIEW_CHARS) return `${chars.slice(0, DESCRIPTION_PREVIEW_CHARS).join('')}…`;
+  return line === text ? null : line;
+}
+
+/** A rule's description: one short line as it is, a longer one as its preview with the whole text closed until it is
+ *  asked for (C2, C6). */
+function Description({ text }: { readonly text: string }) {
+  const { t } = useI18n();
+  const preview = descriptionPreview(text);
+  return (
+    <div className="flex min-w-0 flex-col">
+      <p className="text-sm text-theme-text-body [overflow-wrap:anywhere]" data-testid="automation.rule.description">
+        {preview ?? text}
+      </p>
+      {preview !== null && (
+        <Disclosure summary={t('automation.rule.description-all')} testId="automation.rule.description.more">
+          <p className="whitespace-pre-line text-sm text-theme-text-body [overflow-wrap:anywhere]">{text}</p>
+        </Disclosure>
+      )}
+    </div>
+  );
+}
 
 /** The workgroup whose runs a page shows: the one of the address while the reader reads it, else the first. */
 function useChosenWorkgroup(org: string): {
@@ -431,14 +468,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
             testId="automation.rule.stale"
           />
           <NoticeLine notice={notice} testId="automation.rule.notice" settled={page.read.status !== 'loading'} />
-          {profile?.kind === 'named' && profile.description !== null && (
-            <p
-              className="whitespace-pre-line text-sm text-theme-text-body [overflow-wrap:anywhere]"
-              data-testid="automation.rule.description"
-            >
-              {profile.description}
-            </p>
-          )}
+          {profile?.kind === 'named' && profile.description !== null && <Description text={profile.description} />}
           {profile?.kind !== 'named' && (
             <p className="text-sm text-theme-text-body" data-testid="automation.rule.no-name">
               {t(profile?.kind === 'locked' ? 'automation.rule.locked-text' : 'automation.rule.unnamed-text')}

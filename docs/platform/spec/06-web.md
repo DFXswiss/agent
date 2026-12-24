@@ -5708,7 +5708,9 @@ a condition `web/src/core/work/rule-text.ts`.
   A hub of before that number gets "Show all rules, the archived ones too" without a number when the list holds more
   than ten; the page counts no total of its own and never adds the hub's figures up.
 - **What the rule's page shows.**
-  The rule's name and description; what it applies to (the whole organization or a topic by its name), its state, its
+  The rule's name and description: a description of one line of at most 160 characters as it is, a longer one or one of
+  several lines as its first 160 characters on one line with "…" and "Show the whole description" below it, closed until
+  it is asked for (C2: up to 2,000 characters in as many lines keep the page short); what it applies to (the whole organization or a topic by its name), its state, its
   trigger, its condition and its actions, each in whole sentences (`words.ts`): a person by the name the directory gives,
   a topic, a status or a resolution by its sealed name, and a name not known here in words of its own, never an ID; a
   number and a day an action sets as the reader's language writes them (`Intl`, the day as the UTC day it is), and an

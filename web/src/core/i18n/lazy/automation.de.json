@@ -34,6 +34,7 @@
   "rule.locked": "Name hier nicht lesbar",
   "rule.unnamed-text": "Diese Regel hat noch keinen Namen.",
   "rule.locked-text": "Der Name dieser Regel kann in diesem Browser nicht gelesen werden.",
+  "rule.description-all": "Ganze Beschreibung zeigen",
   "rule.facts": "{scope} · {state}",
   "rule.saved-by": "Von {person}, Version {version}",
   "rule.rename": "Name und Beschreibung",
