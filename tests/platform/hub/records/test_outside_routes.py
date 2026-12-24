@@ -24,6 +24,7 @@ from agent_hub.records import lists, outside, store
 from agent_hub.records.store import Finding, NewRecord
 from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.credentials.conftest import desk, fresh_state, published
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 from tests.platform.hub.records.test_store import Explaining
@@ -32,7 +33,16 @@ Json = dict[str, Any]
 REPO = "Example-Org/Outside"
 OUTSIDE_OFF = without(features.PULL_RECORDS_ALL_REPOSITORIES)
 """Every feature on but the records outside the core repositories."""
+HEAD_INDEXES = ("pull_record_outside_review", "pull_record_outside_head")
+"""The two indexes that serve a probe of the review records of one row at one head: the unique one of its runs, or the
+range of the head's records (both one index range of at most a few rows; the planner picks either on few rows)."""
 outside_off = pytest.mark.parametrize("switches", [OUTSIDE_OFF], ids=["outside-off"])
+"""Replaces the fixture `switches` of the test hub, which the credentials desk is built on (`desk` -> `hub` ->
+`hub_config` -> `switches`); without the desk in this module the mark names an argument no fixture uses, and pytest
+refuses to collect the module."""
+__all__ = ["desk", "fresh_state", "published"]
+"""The credentials desk with its fresh caches and recorded frames, as the suites without a conftest of their own take it
+(`tests/platform/hub/central/conftest.py`)."""
 
 
 @pytest.fixture
@@ -256,13 +266,14 @@ def test_every_statement_outside_reads_by_key_or_one_index_range(
 ) -> None:
     """ADR-1191: the statements of a pull request outside the core repositories - the row's note, its lock and counts,
     the record and its to-dos, the reads of the routes - are each served by an index, no scan and no sort, with many
-    rows of other pull requests."""
+    rows of other pull requests of the same repository; `REVIEW_RECORDED_OUTSIDE` and the review probe of
+    `OUTSIDE_COUNTS` may take either index of the row's head (`HEAD_INDEXES`), as `outside.REVIEWS` below."""
     pull = Outside(desk, seed)
     owner.execute(
         "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
-        " updated_at) SELECT gen_random_uuid(), %s, %s, 'example-org/other-' || n, n, %s, %s, now(), now(), now()"
+        " updated_at) SELECT gen_random_uuid(), %s, %s, %s, 100 + n, %s, %s, now(), now(), now()"
         " FROM generate_series(1, 400) AS n",
-        (pull.org, pull.wg, SHA_A, pull.task),
+        (pull.org, pull.wg, REPO.lower(), SHA_A, pull.task),
     )
     owner.execute("ANALYZE hub.pull_record_pull")
     with desk.hub.pool.connection() as connection, connection.transaction():
@@ -300,12 +311,12 @@ def test_every_statement_outside_reads_by_key_or_one_index_range(
         store.todos_of_pull(explaining, pull.org, pull.id, 3, outside=True)
         store.todos_of_pull(explaining, pull.org, pull.id, 3, stored.opened[0], outside=True)
     plans = dict(explaining.plans)
-    expected = {
+    expected: dict[str, str | tuple[str, ...]] = {
         outside.LISTED: "core_repo_listed_name",
         outside.HELD: "pull_record_pull_key",
         store.LOCK_OUTSIDE: "pull_record_pull_pkey",
         store.OUTSIDE_COUNTS: "pull_record_pull_pkey",
-        store.REVIEW_RECORDED_OUTSIDE: "pull_record_outside_review",
+        store.REVIEW_RECORDED_OUTSIDE: HEAD_INDEXES,
         store.OUTSIDE_PULL: "pull_record_pull_key",
         store.OUTSIDE_NAMES: "pull_record_pull_pkey",
         store.OUTSIDE_ORG: "pull_record_pull_pkey",
@@ -321,8 +332,9 @@ def test_every_statement_outside_reads_by_key_or_one_index_range(
         assert "Sort" not in plan, plan
         assert "Index" in plan, plan
         if query in expected:
-            assert expected[query] in plan, plan
-    assert "pull_record_outside_review" in plans[store.OUTSIDE_COUNTS]
+            named = expected[query]
+            assert any(index in plan for index in ((named,) if isinstance(named, str) else named)), plan
+    assert any(index in plans[store.OUTSIDE_COUNTS] for index in HEAD_INDEXES), plans[store.OUTSIDE_COUNTS]
 
 
 def test_the_device_reads_of_the_review_facts_outside_read_by_key_or_one_index_range(
@@ -336,9 +348,9 @@ def test_the_device_reads_of_the_review_facts_outside_read_by_key_or_one_index_r
     pull.review(1)
     owner.execute(
         "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
-        " updated_at) SELECT gen_random_uuid(), %s, %s, 'example-org/other-' || n, n, %s, %s, now(), now(), now()"
+        " updated_at) SELECT gen_random_uuid(), %s, %s, %s, 100 + n, %s, %s, now(), now(), now()"
         " FROM generate_series(1, 400) AS n",
-        (pull.org, pull.wg, SHA_A, pull.task),
+        (pull.org, pull.wg, REPO.lower(), SHA_A, pull.task),
     )
     owner.execute("ANALYZE hub.pull_record_pull")
     name = REPO.lower()
@@ -346,7 +358,7 @@ def test_the_device_reads_of_the_review_facts_outside_read_by_key_or_one_index_r
         outside.LISTED: ((pull.org, name), ("core_repo_listed_name",)),
         outside.BY_NUMBER: ((pull.org, name, 3), ("pull_record_pull_key",)),
         outside.BY_HEAD: ((pull.org, name, SHA_A, 2), ("pull_record_pull_head",)),
-        outside.REVIEWS: ((pull.id, SHA_A), ("pull_record_outside_review", "pull_record_outside_head")),
+        outside.REVIEWS: ((pull.id, SHA_A), HEAD_INDEXES),
     }
     with desk.hub.pool.connection() as connection, connection.transaction():
         for setting in ("enable_seqscan", "enable_bitmapscan"):
