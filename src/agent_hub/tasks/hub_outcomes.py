@@ -83,7 +83,12 @@ that end (`Seen.watched`, the device's last report of the hub's own state, `agen
 takes the link out of the watch's assignment, and the device whose outcome round reads nothing of a covered link at
 GitHub (ADR-2032) learns the end only from that assignment, so it must have seen the end first - else it never reports
 the merge, and the review facts the merge waits for never arrive. A reopen and a new time of the same outcome wait for
-nothing: they keep the link in the assignment or change nothing there.
+nothing: they keep the link in the assignment or change nothing there. Nor waits an end no device's watch can report
+(`unwatched`): the device the assignment names reported last that it cannot open the link (`UNOPENED`: the task's
+newest main session moved to a device that holds no record of the link's session), or no device reported the link for
+more than `watch.BOUND_S` (no device asks for it). The device that opened the pull request then reads it at GitHub
+itself (`agent_runner.contexts.outcomes`), and its report of a booked link stays counted (`completion._HELD`), so the
+pass books the end alone instead of holding that report without bound. A missing time of the newest report waits.
 
 **Current** (`current`): a pass books only from a reader's row that is current and newer than what is booked. A row can
 be behind GitHub while its reader is `ok` (a lost entry of the queue waits for the reconciliation, `agent_hub.pulls.
@@ -110,7 +115,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.contexts.watch import END_COLUMNS, PULL_STATE, WATCHED_OPEN, WATCHER, WATCHING_TASK
+from agent_hub.contexts.watch import BOUND_S, END_COLUMNS, PULL_STATE, WATCHED_OPEN, WATCHER, WATCHING_TASK
 from agent_hub.features import PR_OUTCOMES_BOOK, PR_OUTCOMES_COMPARE
 from agent_hub.pulls.device_pull import FRESH_S
 from agent_hub.sessions.effects import Effects
@@ -132,6 +137,9 @@ KINDS = (SAME, HUB_AHEAD, BOOKED_ENDED, DIFFERS, TIME)
 """The kinds of a comparison (module docstring, "The kinds"); the check of `kind` in both tables."""
 CLOSED, READER = "closed", "reader"
 """Why a link left coverage (`left_reason`, module docstring "Leaving coverage")."""
+UNOPENED = "unopened"
+"""The reason of a device's report that it cannot open the link (`hub.pr_link_watch.reason`; module docstring,
+"Booking", `unwatched`)."""
 Key = tuple[UUID, int, str]
 START: Key = (UUID(int=0), -(2**31), "")
 """The cursor before the first watch row: no row has a smaller primary key (`epoch` is an `integer`)."""
@@ -152,7 +160,7 @@ _ROWS = (
     f"SELECT w.wg_id, w.epoch, w.tag, {WATCHING_TASK}, {WATCHED_OPEN}, cp.state, cp.merged_at, cp.closed_at,"
     " cp.changed_at, l.outcome, l.outcome_at, l.outcome_seen_at, c.task_id, c.kind, c.covered, c.left_reason,"
     " c.hub_outcome, c.hub_at, c.booked_outcome, c.booked_at, c.booked_seen_at, c.hub_changed_at, c.hub_since,"
-    f" c.kind_since, c.changed_at, t.state <> 'closed', w.state, {END_COLUMNS}"
+    f" c.kind_since, c.changed_at, t.state <> 'closed', w.state, {END_COLUMNS}, w.reason, w.polled_at"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) AS k(wg_id, epoch, tag)"
     " JOIN hub.pr_link_watch w ON w.wg_id = k.wg_id AND w.epoch = k.epoch AND w.tag = k.tag"
     " JOIN hub.pr_link l ON l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag AND l.session_id IS NOT NULL"
@@ -162,8 +170,9 @@ _ROWS = (
 """The rows of a window's links a session made (module docstring, "Covered"): the watching task, whether the link is
 watched for an open task, the reader's row when it is served (`cp.state` NULL otherwise), the booked outcome and the
 link's kept comparison (`c.covered` NULL without one), whether the link's own task is open, the state the link's
-watch row shows and the reader's `END_COLUMNS`, of which the last is how current its row is (the booking's conditions,
-module docstring "Booking" and "Current"); all of rows the statement joins already."""
+watch row shows, the reader's `END_COLUMNS`, of which the last is how current its row is, and the reason and time of
+the watch row's newest report (the booking's conditions, module docstring "Booking" and "Current"); all of rows the
+statement joins already."""
 _COLUMNS = (
     "wg_id, epoch, tag, task_id, kind, covered, left_reason, hub_outcome, hub_at, booked_outcome, booked_at,"
     " booked_seen_at, hub_changed_at, hub_since, kind_since, changed_at"
@@ -238,6 +247,11 @@ class Seen:
     as_of: datetime | None = None
     """How current the reader's row is (the last of `END_COLUMNS`; module docstring, "Current"), None while it is not
     served."""
+    watch_reason: str | None = None
+    """The reason of the watch row's newest report (`hub.pr_link_watch.reason`; `UNOPENED`: the device the assignment
+    names cannot open the link; module docstring, "Booking"), None without one."""
+    polled_at: datetime | None = None
+    """The time of the watch row's newest report at all (`hub.pr_link_watch.polled_at`), None without one."""
 
 
 @dataclass(frozen=True)
@@ -311,10 +325,19 @@ def bookable(hub: Outcome, booked: Outcome) -> bool:
     return booked[0] != "merged" or hub[0] == "merged"
 
 
-def seen_end(item: Seen, hub: Outcome) -> bool:
-    """Whether the link's watch row shows the end the hub books (module docstring, "Booking"): always for a reopen and
-    for a new time of the booked outcome, else only once the device's last report named that end."""
-    return hub[0] is None or hub[0] == item.booked[0] or item.watched == hub[0]
+def seen_end(item: Seen, hub: Outcome, now: datetime) -> bool:
+    """Whether the hub may book the end `hub` (module docstring, "Booking"): always for a reopen and for a new time of
+    the booked outcome, else once the device's last report named that end or no device's watch can report it
+    (`unwatched`)."""
+    return hub[0] is None or hub[0] == item.booked[0] or item.watched == hub[0] or unwatched(item, now)
+
+
+def unwatched(item: Seen, now: datetime) -> bool:
+    """No device's watch can report the link's end (module docstring, "Booking"): the device the assignment names
+    reported last that it cannot open the link (`UNOPENED`), or the newest report is more than `BOUND_S` old at `now`; a
+    missing time of the newest report waits."""
+    stale = item.polled_at is not None and (now - item.polled_at).total_seconds() > BOUND_S
+    return item.watch_reason == UNOPENED or stale
 
 
 def current(item: Seen, now: datetime) -> bool:
@@ -362,6 +385,8 @@ def seen(row: Sequence[Any]) -> Seen:
         bool(row[25]),
         None if row[26] is None else str(row[26]),
         row[29],
+        None if row[30] is None else str(row[30]),
+        row[31],
     )
 
 
@@ -404,7 +429,7 @@ def decide(item: Seen, now: datetime) -> Decision:
     values = (item.task_id, kind, covered, left, hub, item.booked, item.booked_seen_at)
     book: tuple[Key, Outcome] | None = None
     over: Outcome | None = None
-    if covered and item.own_open and bookable(hub, item.booked) and seen_end(item, hub) and current(item, now):
+    if covered and item.own_open and bookable(hub, item.booked) and seen_end(item, hub, now) and current(item, now):
         book, over = (item.key, hub), item.booked
     if prior is None:
         return Decision(kind, Row(item.key, *values, item.changed_at, now, now, now, True), book, over)
