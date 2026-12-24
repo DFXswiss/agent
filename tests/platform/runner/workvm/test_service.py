@@ -742,7 +742,7 @@ def installed_device(monkeypatch: pytest.MonkeyPatch) -> None:
     overcommit of the admission: two accounts."""
     monkeypatch.setattr(service, "physical_memory_mib", lambda: 4096 + 8400 + 100)
     monkeypatch.setattr(service, "installed", lambda slots: True)
-    monkeypatch.setattr(service.os, "cpu_count", lambda: 12)
+    monkeypatch.setattr(os, "cpu_count", lambda: 12)
 
 
 @pytest.mark.parametrize(
@@ -765,7 +765,7 @@ def test_the_largest_test_vm_is_what_the_device_physically_has(
     largest: int,
 ) -> None:
     vm_class, cores, memory_gib = device
-    monkeypatch.setattr(service.os, "cpu_count", lambda: cores)
+    monkeypatch.setattr(os, "cpu_count", lambda: cores)
     monkeypatch.setattr(service, "physical_memory_mib", lambda: memory_gib * 1024)
     assert service.run_max_cpus(config(tmp_path, vm_class=vm_class, workvm_run_limit=limit)) == largest
 

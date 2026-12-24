@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
@@ -411,7 +412,7 @@ def test_a_test_run_without_a_number_gets_exactly_one_core(
     world: World, vm_class: str, cap: work_cap.Cap | None, script: bytes | None
 ) -> None:
     """Neither `cpus` nor a declaration: 1 core and its 2 GiB, however large and free the device is."""
-    sized(world, vm_class=vm_class, max_cpus=16, run_max_cpus=max(manager_module.vm_size.offered(vm_class)))
+    sized(world, vm_class=vm_class, max_cpus=16, run_max_cpus=max(vm_size.offered(vm_class)))
     if script is not None:
         world.workspace = {"ci.sh": script}
 
