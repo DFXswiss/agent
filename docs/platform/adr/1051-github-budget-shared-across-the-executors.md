@@ -415,13 +415,13 @@ Recorded on 2026-12-24 for the DFX App installation's `core` budget (limit 7 850
 Recorded: they came in bursts with gaps, 0 or 3 in the minutes 01:08, 01:11, 01:13 and 01:14 and 38 to 87 in the minutes between, and the hour from 01:00 counted 970 held reads, all between 01:03 and 01:20.
 Recorded: the hub's table of windows held ends around 00:20, 00:58, 01:20, 01:58 and 02:20.
 Recorded: `hub.github_budget_word` read at 01:25 held three devices in the window to 01:58:07 (7 587 left at 01:01:39, 6 656 at 01:20:13 and 6 475 at 01:23:02), one device in the window to 01:20:04 (3 855 at 01:02:15) and the other eight in the window to 02:20:05 (7 273 to 7 812 left).
-Recorded: at 01:53 all twelve devices stood in the window to 02:20, since 01:25 no read was held, and in the devices' logs no single hold between 01:02 and 01:20 lasted longer than 65 s, many of them repeated.
+Recorded: at 01:53 all twelve devices stood in the window to 02:20, since 01:25 no read was held, and in the devices' logs no single hold between 01:02 and 01:20 lasted longer than 65 s.
 Recorded: `hub.github_budget_report` was empty, and `hub.github_budget_count` does not separate the read floor from the fair share.
 Not recorded: the write rate of that night, how often the newest word changed its window per minute, and which floor held each request.
 Derived: words of the window to 01:58:07 kept arriving between 01:01 and 01:23 and what was left in it fell from 7 587 to 6 475, while the window to 02:20 had more than 7 200 left, so two budgets both in use is what the data suggests; it is not proven.
 Derived from the code, why a word of the window to 01:58:07 that keeps arriving alternates as the newest: a device's row keeps the word of the later reset (`store.WORD_UPSERT`, `store.py:100-108`), and within that reset the later `seen` (`store.py:106-107`), while a word of an earlier window changes none of its figures.
 So each new answer of the window to 01:58:07 to such a device moves its row's `seen`, and the view goes by that window (`view.window_of`, `view.py:224`) until a device of the window to 01:20 reports a later answer, and then the other way round.
-A daemon goes by the one of its own word and the view that shows more used (`quota.Budget.current`), so with its own 3 691 of the window to 01:20 against 7 587 of the other window it goes by its own.
+Derived: a daemon goes by the one of its own word and the view that shows more used (`quota.Budget.current`), so with its own word of the window to 01:20:04 (recorded 3 855 at 01:02:15; 3 691 left when the holds began) against 7 587 of the other window it goes by its own.
 Derived, assuming about 3 000 writes an hour, the rate measured on 2026-12-22 (the addenda of 2026-12-22 above) and not recorded for that night: whenever the newest word at the hub was of the window to 01:58:07, such a daemon was answered that window's read floor, about 3 870 at 01:03 and about 2 925 at 01:18, above what was left.
 Derived under the same assumption: the write reserve of its own window until 01:20:04 was about 1 470 at 01:03 and lower later, below every remaining recorded.
 The change fits the measurements, as a derivation: holds in bursts with gaps, as a newest word that changes its window gives, and none after the window to 01:20 ended.
@@ -444,7 +444,8 @@ That line needs a runner rollout; the change of the answer itself is the hub's a
 The longest hold a report names (`longest_read` of `hub.github_budget_count` and `hub.github_budget_hour`) is the largest planned wait of one hold, never a sum (`GREATEST` in `store.MINUTE_UPSERT` and `store.HOUR_UPSERT`).
 A daemon's scheduler plans a hold at most until its view runs out or for `quota.OWN_FLOOR_RECHECK_S` (`quota.Budget.recheck`).
 A planned wait to the reset comes from GitHub's own 0 (`client.py:648-651`) or GitHub's refusal with its wait (`client.py:930-931`) on a daemon, or from the hub's own clients, which note the time to the moment their guard waits for (`dfx_app/provider.py:474`, `pulls/github_app.py:607`, into `hub.github_budget_hour`).
-Recorded is only that the reported longest wait was up to 997 s and that it equals the time to the end of a window; if it was planned to the reset at 01:20:04, it began at about 01:03:27, and its start is not recorded.
+Recorded: the reported longest wait was up to 997 s.
+Derived: if it was planned to the reset at 01:20:04, it began at about 01:03:27; its start is not recorded.
 Which of the paths above named it is not recorded either, so this addendum changes none of them.
 
 Open: whether GitHub's two resets of one installation are two buckets or two readings of one bucket; the data suggests two budgets in use, and neither the code nor GitHub's documentation shows it.
