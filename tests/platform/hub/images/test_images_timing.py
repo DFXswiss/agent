@@ -3,7 +3,8 @@ the VMs answer each call within 100 ms in the hub's process, on a real PostgreSQ
 each of their statements, each transaction of a pass of the job `images.loop`, the occupancy's statement of the live
 image builds and the occupancy count with and without it. Marked `timing`, it runs only in the job `timing` of the
 heavy suite platform-runner, on a manual start or in the release suites; its figures of a test VM with 1 core are no
-measurement at the hub, so the four route files of docs/platform/hub-call-inventory say `not measured`. A call that waits for the audit lock while a placement pass holds it is timed by
+measurement at the hub, so the four route files of docs/platform/hub-call-inventory say `not measured`.
+A call that waits for the audit lock while a placement pass holds it is timed by
 `tests/platform/hub/images/test_images_lock_timing.py`.
 
 Volume, the rows a long use leaves, since the hub never deletes one (E-66), every ID of version 7 as the contracts
@@ -220,7 +221,8 @@ PATHS: dict[str, Callable[[Any], bool]] = {
     "live builds of every device": _some,
     "live builds of the serving executors": _some,
     "classes of the candidates": _some,
-    "disk of the live image builds": lambda found: any(int(row[1]) > 0 for row in found),    "RAM of the live image builds, read again under the lock": _some,
+    "disk of the live image builds": lambda found: any(int(row[1]) > 0 for row in found),
+    "RAM of the live image builds, read again under the lock": _some,
     "publish": _some,
     "retire": _some,
     "builds on a device": _some,
@@ -555,7 +557,8 @@ class Scene:
             "size": 17179869184,
             "now": now,
         }
-        reserved = {"ids": devices, "floor": now - diskroom.WINDOW, "skew": diskroom.SKEW.total_seconds()}        lock = centralbuilds.TRY_BUILD_LOCK
+        reserved = {"ids": devices, "floor": now - diskroom.WINDOW, "skew": diskroom.SKEW.total_seconds()}
+        lock = centralbuilds.TRY_BUILD_LOCK
         statements: dict[str, tuple[str, Any]] = {
             "waiting builds tried longest ago": (store._WAITING, (store.PLACE_LIMIT,)),
             "live builds checked longest ago": (store._LIVE, (store.LIVE_LIMIT,)),
@@ -585,7 +588,8 @@ class Scene:
             "live builds of every device": (store._DEVICE_LOAD, None),
             "live builds of the serving executors": (store._EXECUTOR_LOAD, ([executor],)),
             "classes of the candidates": (centralbuilds.CLASSES, (devices,)),
-            "disk of the live image builds": (diskroom.IMAGE_RESERVED_SQL, reserved),            "RAM of the live image builds, read again under the lock": (diskroom.IMAGE_MEMORY_SQL, {"ids": devices}),
+            "disk of the live image builds": (diskroom.IMAGE_RESERVED_SQL, reserved),
+            "RAM of the live image builds, read again under the lock": (diskroom.IMAGE_MEMORY_SQL, {"ids": devices}),
             "publish": (store._PUBLISH, ("e" * 64, "golden", SIZE, build, "0" * 40, executor, ordinal, now)),
             "retire": (store._RETIRE, (now, current[-1:])),
             "builds on a device": (store._ON_DEVICE, (device, store.DEVICE_BUILDS)),

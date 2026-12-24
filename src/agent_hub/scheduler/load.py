@@ -473,9 +473,7 @@ def current_sql(*, run: bool = False) -> str:
     moment (`structural_sql`). Bounded by `ids` (the primary keys of `hub.wg_device`, `hub.device` and
     `hub.device_presence`)."""
     return (
-        "SELECT a.device_id::text"
-        + ASSIGNED
-        + " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        "SELECT a.device_id::text" + ASSIGNED + " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
         " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id = ANY(%(ids)s::uuid[])"
         " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s AND d.placement_paused_at IS NULL"
         + structural_sql(run=run)
