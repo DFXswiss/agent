@@ -3788,6 +3788,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Ein Team kann sie ändern.
      Changed by [E-99](#e-99): in DFX's setting the executor and the single session use `claude-opus-5-6`; the
      orchestrator keeps `claude-fable-5-2`, and a team's own setting stays as it is.
+     The release that brings E-99 ships with the former values (`claude-opus-5-5`, [E-99](#e-99) point 4).
+     Since the rollout was carried out on 2026-12-24 (#2367) they use `claude-opus-5-6`.
 - **Wortlaut:** „When a task is created, the person decides between: 1.
   To-do only: just a task, nothing happens. 2.
   Give it to a session: one session works on it directly. 3.
@@ -4429,9 +4431,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   3. **Never on a device whose program does not know it.**
      The catalog names per model the guest change a VM's golden must hold for its program to know the model; the hub sends that rule to every device, and the runner passes such a model to no guest without the change: a required model fails the start visibly, and so does a role model, which the hub binds with the session's first order; only an unbound preference is left out.
      Such a failure is the golden's, never the checkpoint's: a checkpoint the session restored is not refused for it, so the platform's next attempt continues the conversation.
+  4. **The rollout** ([decisions/CLI-355.md](decisions/CLI-355.md) decision 9, rollout amendment of 2026-12-23).
+     The release that brings this rule ships with the former values, the default of point 1 stays `claude-opus-5-5` in it, and a later change sets `claude-opus-5-6`, once every runner device is updated and no VM of an older golden lives.
+     Carried out on 2026-12-24 (#2367): the default of point 1 is `claude-opus-5-6`.
 - **Relation:** Changes [E-82](#e-82) point 3 (DFX's setting of the executor and the single session) and decision 9 of [decisions/CLI-355.md](decisions/CLI-355.md) (its amendment).
   Keeps [E-76](#e-76) (the hub decides; the runner applies the hub's rule to the VM, which only it knows) and [E-89](#e-89) (the minimum runner version does not rise for it, [ADR-1932](adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md)).
 - **Implementation:** built – pull request #2229 (the amendment to decision 9 in decisions/CLI-355.md and to [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)); the release order and the way back are in the amendment to decision 9.
+  Point 4: pull request #2346 (the former values, the rollout amendment to decision 9); the change that sets `claude-opus-5-6` is pull request #2367.
 
 <a id="regel-pull-request-records"></a>
 

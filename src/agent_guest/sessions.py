@@ -785,6 +785,7 @@ class SessionManager:
             data["harness"]["context_markdown"],
             data["harness"].get("personal_rules"),
             skills.texts(skills.check(data["harness"].get("skills"))),
+            switches=frozenset(data["harness"].get("rule_switches", ())),
         )
         model, prompt = data["model"], data.get("initial_prompt")
         agent = _agent(data)

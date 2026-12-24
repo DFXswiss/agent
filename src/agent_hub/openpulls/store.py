@@ -63,6 +63,13 @@ notices until the hold ends, which is exactly the standstill this guard prevents
 Each order is audited `pr.unattended {pull_id, number, step}` on the task, with the hub as actor (`pull_id` the hub's
 row of the pull request).
 
+**Records** (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.records.hub_records`).
+While the switches `pull_records` and `pull_records_notice` are on (`step`'s `records`), each order and each count
+`waits` also writes the hub's `notice` record of the head in its transaction, one statement: code `told`, `started`,
+`gave_up` or `waits_for_person` (with the login of the label when it has a login's form), and `review2_model` for an
+order that names one (`NOTICE_CODES`). A pull request without a responsible task (`no_task`) gets no record, since a
+record belongs to a workgroup. Rule 1 still reads the label, which stays the person-wait's mark on the pull request.
+
 **Review 2 of another model** (ADR-1882 decision 8, amendment of 2026-12-21; `review2_due`). A head whose Review 2 was
 run with another model than the one the hub decides for its base now is refused at the merge, but a task that finished
 its reviews is idle or ended and learnt it only from that refusal, so its pull request stood open without a word. The
@@ -98,7 +105,7 @@ order, so they never both wake a session for one head (ADR-1490 section 5).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -111,6 +118,7 @@ from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import tasks
+from agent_hub.records import hub_records, kinds
 from agent_hub.scheduler import load
 from agent_hub.sessions.derive import CLOSED, STOPPING
 from agent_hub.sessions.effects import Effects
@@ -207,6 +215,36 @@ class Pull:
     """The hub's row of the pull request (`hub.core_pull.id`), which the audit names."""
     base: str = ""
     """The base branch, whose Review 2 model the hub decides (module docstring, "Review 2 of another model")."""
+    records: str = kinds.OFF
+    """The level of the records (`agent_hub.records.kinds.level`): from `STORE` on, each order and count of the
+    pull request writes its notice record (module docstring, "Records")."""
+
+
+NOTICE_CODES = {"notice": "told", "start": "started", "gave_up": "gave_up", "waits": "waits_for_person"}
+"""The code of the notice record of each order and count (`agent_hub.records.lists.HUB_NOTICE_CODES`); `no_task` has
+none (module docstring, "Records")."""
+
+
+def _notice_record(
+    connection: Connection, pull: Pull, kind: str, now: datetime, *, review2_model: str | None = None
+) -> None:
+    """The hub's notice record of an order or count `kind` of the pull request's head, in its transaction (module
+    docstring, "Records"); nothing while the records are off or without a responsible task."""
+    if pull.records == kinds.OFF or pull.task_id is None or kind not in NOTICE_CODES:
+        return
+    codes = [NOTICE_CODES[kind], *(["review2_model"] if review2_model is not None else [])]
+    login = person_wait(pull.labels) if kind == WAITS else None
+    valid = login is not None and hub_records.LOGIN_RE.fullmatch(login) is not None
+    hub_records.notice(
+        connection,
+        task=pull.task_id,
+        repo=pull.repo_id,
+        number=pull.number,
+        head=pull.head_sha,
+        codes=codes,
+        at=now,
+        login=login if valid else None,
+    )
 
 
 @dataclass(frozen=True)
@@ -304,7 +342,25 @@ def review2_due(connection: Connection, pull: Pull) -> str | None:
     # so such a head is not due (read only for a record of another model)
     if _fallback_counts(connection, pull, named):
         return None
-    return model
+    # ADR-1882 second amendment of 2026-12-23: a pull request whose task cannot start the preferred model has the base's
+    # model decided, so its new Review 2 runs with that (read only for a head that is due)
+    return _unstartable(connection, pull) or model
+
+
+def _unstartable(connection: Connection, pull: Pull) -> str | None:
+    """The base's `review2_model` where one of the pull request's tasks cannot start the decided preferred model at all
+    (`agent_hub.agents.review2_fallback.unstartable_pulls`), else None."""
+    from agent_hub.agents import review2_fallback  # noqa: PLC0415 - the agents package imports the models area
+    from agent_hub.automerge.rules import policy  # noqa: PLC0415 - the policy module reads the GitHub app's errors
+
+    try:
+        fallback = policy.load().review2_fallback(pull.repo, pull.base)
+    except ValueError:
+        return None
+    if fallback is None:
+        return None
+    key = (pull.repo_id, pull.number)
+    return fallback if review2_fallback.unstartable_pulls(connection, [key]).get(key) == fallback else None
 
 
 def _fallback_counts(connection: Connection, pull: Pull, named: object) -> bool:
@@ -387,6 +443,7 @@ def _order(
         " review2_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (uuid7(), pull.org_id, pull.repo_id, pull.number, pull.head_sha, task.id, kind, session, now, review2_model),
     )
+    _notice_record(connection, pull, kind, now, review2_model=review2_model)
     detail = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     audit(connection, HUB, AUDIT, task, now, detail=detail, session_id=session)
 
@@ -406,6 +463,7 @@ def _record(connection: Connection, pull: Pull, kind: str, now: datetime) -> Ste
     ).fetchone()
     if inserted is None:  # a concurrent pass counted this head first (`core_pull_order_once`)
         return Step("left", why=why)
+    _notice_record(connection, pull, kind, now)
     detail: dict[str, str | int | bool | None] = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     target = ("task", str(pull.task_id)) if pull.task_id is not None else ("core_pull", str(pull.pull_id))
     place = None
@@ -562,10 +620,12 @@ def step(
     online_seconds: int,
     effects: Effects,
     supervision: bool = False,
+    records: str = kinds.OFF,
 ) -> Step:
     """The rule for one pull request in the caller's transaction (module docstring); `supervision` is whether the
-    switch `pull_supervision` is on (rule 5)."""
+    switch `pull_supervision` is on (rule 5), `records` the level of the records (`kinds.level`, "Records")."""
     pull = read_pull(connection, repo_id, number)
+    pull = None if pull is None else replace(pull, records=records)
     found = _unlocked(connection, pull, now)
     if isinstance(found, Step):
         return found

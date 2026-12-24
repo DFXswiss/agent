@@ -203,6 +203,16 @@ class Provisions:
     later: set[asyncio.Task[None]] = field(default_factory=set)
     """The purges of other sessions a purge listener left to tasks of their own (`model.gateways.on_purge` inside a
     renewal never takes another session's lock), kept until each has taken its session's lock and decided."""
+    purges: dict[str, set[tuple[str, str, str, str | None]]] = field(default_factory=dict)
+    """Session ID -> the purges `(owner, family, credential kind, record)` whose task (`later`) failed before it decided
+    the session - `record` the one the installed stamp named when the purge was left (`Stamp.record`, None when none
+    was named): the cache deleted the record already, so no second purge calls the listener again; the next renewal of
+    all sessions decides each under the session's lock (`model.gateways.retry_purges`) and drops it once decided."""
+    transitions: dict[str, tuple[str, str, bool]] = field(default_factory=dict)
+    """Session ID -> `(access kind, cause, delivered)` of a withdrawal whose guest part went through
+    (`model.gateways._withdraw`: the withdrawn credential put, its holder kept) but whose session transition - the
+    pause or the failure - did not (a store error): the next renewal of all sessions finishes it
+    (`model.gateways.finish_withdrawal`), also when the gateway holds nothing any more."""
 
     def lock(self, session_id: str) -> asyncio.Lock:
         return self.locks.setdefault(session_id, asyncio.Lock())

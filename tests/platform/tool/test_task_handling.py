@@ -22,7 +22,7 @@ from .fakes.handling import handling as handling_state
 from .hubfake import Hook, HubFake, Request, User
 from .seeding import default_wg, new_task, private_org, reader
 
-OPUS = "claude-opus-5-6"
+OPUS = str(DEFAULTS["session_model"])
 """DFX's executor and single-session model, as the fake's `DEFAULTS` mirror the hub's (`handling.settings.DEFAULTS`)."""
 SONNET = "claude-sonnet-5-5"
 FABLE = "claude-fable-5-2"

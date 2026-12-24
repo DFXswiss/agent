@@ -496,6 +496,8 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     kept.stamps.pop(desired.session_id, None)
     kept.proposed[desired.session_id] = found.stamp
     kept.withdrawn.discard(desired.session_id)
+    # the store part of a former withdrawal (`gateways.finish_withdrawal`) is never carried out on this new guest
+    kept.transitions.pop(desired.session_id, None)
     if found.stamp.grant is None:
         # through the relay the central executor reports what the provider answered (ADR-538 section 3a step 7)
         orders.memory(context).held[desired.session_id] = order.seq

@@ -38,7 +38,8 @@ import psycopg
 
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN
+from agent_hub.device import row as device_row
+from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN, announced
 from agent_hub.errors import HubError
 from agent_hub.log.entries import Head, check_log_entry, entry_hash
 from agent_hub.orgs import logs
@@ -74,13 +75,12 @@ class Joined:
 
 def certified_seq(connection: Connection, device: UUID, root_key: bytes) -> int | None:
     """The `platform_seq` of the device's valid certification (verified platform log), else None (an organization
-    device, a pending or decertified one)."""
-    row = connection.execute(
-        "SELECT certified_seq FROM hub.device WHERE id = %s AND kind = 'platform' AND state = 'active'", (device,)
-    ).fetchone()
-    if row is None or row[0] is None:
+    device, a pending or decertified one); the device's row from the one the device state keeps
+    (`agent_hub.device.row`), else by its own read."""
+    row = device_row.of(connection, device)
+    if row is None or row.kind != "platform" or row.state != "active" or row.certified_seq is None:
         return None
-    return certified_seqs(connection, [(device, int(row[0]))], root_key).get(device)
+    return certified_seqs(connection, [(device, row.certified_seq)], root_key).get(device)
 
 
 def certified_seqs(connection: Connection, rows: Iterable[tuple[UUID, int | None]], root_key: bytes) -> dict[UUID, int]:
@@ -107,10 +107,7 @@ def joinable(connection: Connection, device: UUID, root_key: bytes) -> list[dict
     seq = certified_seq(connection, device, root_key)
     if seq is None:
         return []
-    own = connection.execute(
-        "SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (LOG_PLATFORM_JOIN, device)
-    ).fetchone()
-    if own is None or not own[0]:
+    if not announced(connection, device, LOG_PLATFORM_JOIN):
         return []
     rows = connection.execute(
         "SELECT o.id, o.log_head_seq, o.log_head_hash FROM hub.org o"

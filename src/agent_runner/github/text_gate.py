@@ -53,11 +53,13 @@ lane and machine-block lines.
 
 After all of this, for every type that sets labels (`label_ci.LABEL_TYPES`: `github.update_pull_request`,
 `github.create_issue`, `github.update_issue`), `labelled` reads the facts of the label `ci` into the pre-check data for
-the hub, which decides (ADR-983); it refuses nothing itself.
+the hub, which decides (ADR-983); it refuses nothing itself. While the review records decide, the Review 1 of a pull
+request is the hub's record of its head (`review_records.read`, `label_ci.read_facts`).
 """
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Mapping
 from contextvars import ContextVar
 from typing import Any
@@ -74,6 +76,7 @@ from agent_runner.github import (
     pull_text,
     ready_rule,
     ready_target,
+    review_records,
     text_rules,
     vendor_names,
 )
@@ -163,7 +166,8 @@ async def labelled(request: PrecheckRequest, result: PrecheckResult) -> Precheck
                     pull = await _pull_of(client, request)
                     facts = label_ci.Facts(requested=True)
                     if pull is not None:
-                        facts = await label_ci.read_facts(client, repo, number, kind, pull=pull)
+                        reviews = functools.partial(review_records.read, request.context)  # `records_decide`
+                        facts = await label_ci.read_facts(client, repo, number, kind, pull=pull, reviews=reviews)
         except (ops.NotConnected, GitHubError):
             facts = label_ci.Facts(requested=True)
     data = {**result.data, label_ci.DATA: facts.registration(), label_ci.DETAIL: facts.detail()}

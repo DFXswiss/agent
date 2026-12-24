@@ -330,34 +330,73 @@ def test_a_restored_repository_opens_again_by_a_newer_fact_and_a_deletion_wins_a
         assert in_order(writer, list(order))["gh_repo"][0][8] is True
 
 
-def _owned(repo: Repo) -> tuple[Any, ...]:
-    return (repo.owner_id, repo.owner.lower(), f"{repo.owner}/{repo.name}".lower())
+REPOS_BY_OWNER = "SELECT owner, owner_id, owner_login, full_name, as_of FROM hub.gh_repo ORDER BY owner"
+OPEN_BY_OWNER = (
+    "SELECT kind, object_id, owner, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL"
+    " ORDER BY kind, object_id, owner, cause"
+)
+"""The repositories and the open reasons with their owner (ADR-2032 S3b): `mirror` names no owner."""
 
 
-def test_a_transfer_and_a_later_edit_end_in_the_newest_fact_in_both_orders(writer: Connection) -> None:
-    """The newest fact by GitHub's time wins whatever hook brought it: a transfer is a newer fact like any other."""
+def bound(writer: Connection, sent: list[Sent]) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
+    """The repositories and the open reasons with their owner after `sent` in this order, rolled back afterwards."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, sent, NOW)
+        repos = [tuple(row) for row in writer.execute(REPOS_BY_OWNER).fetchall()]
+        return repos, [tuple(row) for row in writer.execute(OPEN_BY_OWNER).fetchall()]
+
+
+def _owned(repo: Repo, as_of: datetime) -> tuple[Any, ...]:
+    login = repo.owner.lower()
+    return (login, repo.owner_id, login, f"{repo.owner}/{repo.name}".lower(), as_of)
+
+
+def test_a_transfer_writes_a_row_of_the_new_owner_and_marks_the_former_owner_s_in_both_orders(
+    writer: Connection,
+) -> None:
+    """The order rule holds within the rows of one owner (ADR-2032 S3b): a transfer arrives under the new owner's login,
+    so it writes a row of that owner beside the former owner's, and the older of the two gets the reason `moved`."""
     deliver(writer, [repository_event(double(), "edited", "2026-01-01T00:00:00Z")], NOW)
     moved = Repo("Moved-Org", "Mirror", 7, 90, "Organization", False, "main", None, 0)
     transfer = repository_event(moved, "transferred", "2026-01-02T00:00:00Z")
     edit = repository_event(moved, "edited", "2026-01-03T00:00:00Z", APP_HOOK)
-    rows = [in_order(writer, order) for order in ([transfer, edit], [edit, transfer])]
-    assert rows[0] == rows[1]
-    assert rows[0]["gh_repo"][0][1:4] == _owned(moved)
-    assert rows[0]["open_reasons"] == []
+    found = [bound(writer, order) for order in ([transfer, edit], [edit, transfer])]
+    assert found[0] == found[1]
+    assert found[0] == (
+        [_owned(double(), datetime(2026, 1, 1, tzinfo=UTC)), _owned(moved, datetime(2026, 1, 3, tzinfo=UTC))],
+        [("repository", 7, "invented-org", "moved")],
+    )
     older_owner = repository_event(double(), "edited", "2026-01-02T12:00:00Z")
-    with writer.transaction(force_rollback=True):
-        deliver(writer, [edit, older_owner, transfer], NOW)  # an older fact of the former owner changes nothing
-        assert one(writer, "SELECT owner_id, owner_login, full_name FROM hub.gh_repo") == _owned(moved)
+    repos, reasons = bound(writer, [edit, older_owner, transfer])
+    # the former owner's newer fact replaces its own row and closes its reason, and the row is marked again at once:
+    # the new owner's row is newer still; the new owner's row stays as it was
+    assert repos == [
+        _owned(double(), datetime(2026, 1, 2, 12, tzinfo=UTC)),
+        _owned(moved, datetime(2026, 1, 3, tzinfo=UTC)),
+    ]
+    assert reasons == [("repository", 7, "invented-org", "moved")]
 
 
-def test_a_rename_is_a_newer_fact_and_keeps_the_row(writer: Connection) -> None:
+def test_a_rename_under_the_same_login_keeps_the_row_and_one_under_another_login_writes_its_own(
+    writer: Connection,
+) -> None:
     deliver(writer, [repository_event(double(), "edited", "2026-01-01T00:00:00Z")], NOW)
+    same_login = Repo("Invented-Org", "Renamed", 7, 70, "Organization", False, "main", None, 0)
+    deliver(writer, [repository_event(same_login, "renamed", "2026-01-02T00:00:00Z")], NOW)
+    first = _owned(same_login, datetime(2026, 1, 2, tzinfo=UTC))
+    assert [tuple(row) for row in writer.execute(REPOS_BY_OWNER).fetchall()] == [first]
+    assert reasons_of(writer) == []
     renamed = Repo("Renamed-Org", "Renamed", 7, 70, "Organization", False, "main", None, 0)
-    deliver(writer, [repository_event(renamed, "renamed", "2026-01-02T00:00:00Z")], NOW)
-    assert one(writer, "SELECT id, owner_id, owner_login, full_name FROM hub.gh_repo") == (7, *_owned(renamed))
+    deliver(writer, [repository_event(renamed, "renamed", "2026-01-03T00:00:00Z")], NOW)
+    second = _owned(renamed, datetime(2026, 1, 3, tzinfo=UTC))
+    assert [tuple(row) for row in writer.execute(REPOS_BY_OWNER).fetchall()] == [first, second]
+    assert [tuple(row) for row in writer.execute(OPEN_BY_OWNER).fetchall()] == [
+        ("repository", 7, "invented-org", "moved")
+    ]
     deliver(writer, [Sent("issue_comment", gh.issue_comment(renamed, 12, "created", 3500, comment=41))], NOW)
     deliver(writer, [Sent("issue_comment", gh.issue_comment(renamed, 12, "deleted", 3600, comment=41))], NOW)
-    assert one(writer, "SELECT deleted FROM hub.gh_comment") == (True,)  # the renamed owner's deletion counts
+    # the renamed owner's comment and its deletion land in the renamed owner's rows
+    assert writer.execute("SELECT owner, deleted FROM hub.gh_comment").fetchall() == [("renamed-org", True)]
 
 
 def test_a_deletion_through_the_app_s_hook_alone_is_taken(writer: Connection) -> None:
@@ -383,13 +422,18 @@ def test_a_deletion_through_the_app_s_hook_alone_is_taken(writer: Connection) ->
     assert reasons_of(writer) == []
 
 
-def test_a_fact_of_another_repository_is_taken_like_any_other_and_the_comparison_shows_it(writer: Connection) -> None:
-    """The limit of plan section 4.1 (2026-12-23): a delivery is authenticated by its hook's secret alone, so a newer
-    fact naming a held object of another repository wins like any other; nothing serves the mirror before S3b."""
+def test_a_fact_of_another_owner_s_repository_writes_its_own_row_and_leaves_the_owner_s(writer: Connection) -> None:
+    """The binding of ADR-2032 S3b (plan section 4.1, amendment of 2026-12-23): a delivery is authenticated by its
+    hook's secret alone, so a newer fact another owner's hook sends about a held object lands in a row of that owner
+    and never changes the owner's row."""
     deliver(writer, [Sent("pull_request", gh.pull_request(double(), pull(), "opened", 2000))], NOW)
     other = Repo("Other-Org", "Copy", 8, 80, "Organization", False, "main", None, 0)
     deliver(writer, [Sent("pull_request", gh.pull_request(other, pull(), "edited", 9000))], NOW)
-    assert one(writer, "SELECT repository_id FROM hub.gh_pull WHERE id = 1212") == (8,)
+    rows = writer.execute("SELECT owner, repository_id, as_of FROM hub.gh_pull WHERE id = 1212 ORDER BY owner")
+    assert rows.fetchall() == [
+        ("invented-org", 7, datetime.fromtimestamp(2000, UTC)),
+        ("other-org", 8, datetime.fromtimestamp(9000, UTC)),
+    ]
     assert reasons_of(writer) == []
 
 
@@ -570,7 +614,9 @@ def test_the_position_only_moves_forward(writer: Connection) -> None:
 
 def test_the_same_delivery_id_twice_is_stored_and_applied_once(writer: Connection) -> None:
     body = json.dumps(gh.pull_request(double(), pull(), "opened", 2000)).encode("utf-8")
-    raw = webhook_store.Raw("same-delivery", ORG_HOOK, "pull_request", "opened", None, None, {}, body, b"\x00" * 32)
+    owner, repository = "invented-org", "invented-org/mirror"  # as the webhook route stores them (ADR-2032 S3b)
+    digest = b"\x00" * 32
+    raw = webhook_store.Raw("same-delivery", ORG_HOOK, "pull_request", "opened", owner, repository, {}, body, digest)
     assert webhook_store.store_raw(writer, raw, NOW) is not None
     assert webhook_store.store_raw(writer, raw, NOW) is None
     assert [step.outcome for step in project_all(writer, NOW)] == ["projected"]
