@@ -1360,7 +1360,7 @@ The CI controller takes the start on its next poll, at most once.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
 
 ```
-agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <name>   # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 
