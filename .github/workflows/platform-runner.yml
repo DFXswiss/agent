@@ -421,7 +421,6 @@ jobs:
           if [ -f shard-times.json ]; then
             { echo '```json'; cat shard-times.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
-      # named like a shard's, so `combine` takes it with the shards' coverage
       # the report for heavy-results.yml, also of failed tests
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -429,6 +428,7 @@ jobs:
           name: results-runner-realhub-${{ matrix.part }}
           path: results.xml
           if-no-files-found: warn
+      # named like a shard's, so `combine` takes it with the shards' coverage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-runner-realhub-${{ matrix.part }}
