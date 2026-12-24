@@ -19,7 +19,9 @@
   request of a person (`origin` `api`: the person's own order through the Agent, under a grant that covers the base,
   which the executor checks again; `release`: the person's release approval, only into `main` from `staging`,
   ADR-1821 section 5). A request of the hub's automatic paths passes only with `merge`; a merge order
-  (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
+  (`origin` `merge_order`) lifts the class as ADR-1433 says, and while the switch `hub_self_merge` is on no request into
+  an allowed base needs a class and Review 2 follows the merge where the owner decided so
+  (`agent_hub.automerge.selfmerge`). The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
 - A request of the origin `OUTSIDE` (a pull request outside the core repositories, switch `pull_records_outside_hub`)
   is assessed by the same `assess.assess` on the hub's own build of its row of `hub.pull_record_pull`
@@ -57,7 +59,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import hubfacts, review_columns
+from agent_hub.automerge import hubfacts, review_columns, selfmerge
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.features import (
@@ -78,7 +80,7 @@ from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment,
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "2"
+ENGINE = "3"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
@@ -214,7 +216,11 @@ def inputs_of(
     reads = (pull_head, built_head, facts, *row[7:14])
     # with the records, facts of a build without the switch that may carry what a comment decided wait for the next
     fresh = hubfacts.fresh(reads, now, records=records)
-    conditions = Conditions(merge_order=origin == ORDER)
+    conditions = Conditions(
+        merge_order=origin == ORDER,
+        self_merge=selfmerge.on(),
+        review2_after=selfmerge.review2_after(request.repo, request.base),
+    )
     found = None
     if fresh:
         kept = hubfacts.Kept(cast(UUID, row[14]), int(row[15]), str(pull_head), dict(facts), bool(checks_read))

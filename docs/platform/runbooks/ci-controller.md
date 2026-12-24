@@ -690,8 +690,9 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   starts before the defect-free Review 1 comment of exactly that head exists (the same detection as for the heavy
   checks: the runner's record of this device, `ci.review_found source=runner`, else the A38 guard's count at GitHub,
   `source=github`).
-  Until then its status reads "waiting for the defect-free Review 1 comment of this head" and the head's
-  page shows `held`; no VM is asked for.
+  Until then its status reads "waiting for the defect-free Review 1 comment of this head" - where the review records
+  decide (docs/platform/pull-request-records.md) "waiting for a clean Review 1 record of this head", and only that
+  record starts it - and the head's page shows `held`; no VM is asked for.
   The label `ci` does not lift that hold, and a new head needs its own Review 1
   comment.
   Only a release rule's pull request is not held (`rule=release_rule`).

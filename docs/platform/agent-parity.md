@@ -52,14 +52,19 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-target-retire describe the deploy targets of its section 4, which the web client and the tool both offer.
 Registering an approval passkey (release-keys-add) and giving an approval (release-approve) stay `n/a` for the tool: each is the person's gesture with their own authenticator (ADR-849 section 5, ADR-1528 section 3).
 The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
-The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` (ADR-849 steps 6 to 8) are not built yet, so no row names them.
-The change that builds each adds its rows, its route mappings and its guide example, in the web client and in the tool together.
+The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) are not built yet; the rows deploy-request-show and deploy-approve name them as gaps.
+The change that builds them fills those rows with their commands, route mappings and guide examples.
+The records of open deploy requests and their notification `deploy.attention` (ADR-849 step 8) are the row deploy-pending with its route `GET /v1/orgs/{org}/deploy-attention`, `n/a` for the tool until step 7 brings `deploy pending`.
 
 ## Actions
 
 - Action: connect-agent
   - Screen: screens/connect
   - Command: `pair`
+  - State: done
+- Action: reports
+  - Screen: – (agent only until the report pages of work package WM-13: the burndown and burnup of a sprint, the velocity of a board, the cumulative flow and created against resolved of a topic, each the hub's figures over the tasks the caller reads, for the days of the caller's time zone; behind the feature `work_management`; ADR-906 §7, work package WM-12)
+  - Command: `report burndown --org --sprint --from`, `report burnup --org --sprint --from`, `report velocity --org --board --limit --before`, `report flow --org --topic --from --to`, `report created --org --topic --from --to`
   - State: done
 - Action: request-message-agent
   - Screen: screens/connect, screens/invite (the agent's personal message on the page of the approval, rule E-28)
@@ -506,8 +511,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered, with the merge request's reason while the review at GitHub is missing)
   - State: done
 - Action: release-rollout-show
-  - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the device's newest signed status, ADR-1821 section 11)
-  - Command: `release rollout --wg --pull` (the same records from the same signed status, checked as the client checks them)
+  - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the newest signed status of the bound target's device, ADR-1821 section 11)
+  - Command: `release rollout --wg --pull` (the same records from the same signed status of the bound target, checked as the client checks them, both against the shared cases of the contracts)
   - State: done
 - Action: release-approve
   - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the person's GitHub approval, whose state the card shows, ADR-1821 sections 4 and 7)
@@ -537,6 +542,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/wg-settings (retire a target: kept readable, it takes no entry any more, ADR-849 section 4)
   - Command: `deploy target-retire --wg --id`
   - State: done
+- Action: deploy-pending
+  - Screen: screens/home (the open deploy requests that wait for the person's approval, each with the link to its approval page, and their full list `/o/:org/deploys`, ADR-849 section 7)
+  - Command: (none in this step: the tool's `deploy pending` of ADR-849 step 7 lists the open requests of the targets the person reads)
+  - State: n/a
 - Action: passkey-forget-browser
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key)
@@ -1397,8 +1406,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `task list --wg|--org --group-by`, `task overview --group-by`, `task view save --org --name --group-by --collapsed`, `task view apply --org --view`
   - State: done
 - Action: session-starts
-  - Screen: screens/starts, screens/task (tab "Sessions": the tree of one task with start times and how many each session started, and the link to the organization's) ("Who started whom": the start tree of the sessions of an organization or of one task in one read – the creator of each task, its main session, every subagent at any depth with short ID, model, start time and how many it started;
-    the time of the data and the sessions per model; pin a task to the top, stored on the hub; ADR-715)
+  - Screen: screens/starts, screens/task (tab "Sessions": the tree of one task with start times and how many each session started, and the link to the organization's) ("Who started whom": the start tree of the sessions of an organization or of one task in one read – the creator of each task, its main session,
+    every subagent at any depth with model, start time and how many it started (the short ID in the agent tool);
+    the tasks of a creator in groups by state with the hub's figures; the time of the data and the sessions per model;
+    pin a task, which the hub lists first among its creator's tasks, stored on the hub; ADR-715)
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
 - Action: repo-overview
@@ -1750,6 +1761,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: attention-view, attention-list, home-overview-list
 - Route: `GET /v1/orgs/{org}/attention/summary`
   - Actions: attention-view, home-overview
+- Route: `GET /v1/orgs/{org}/deploy-attention`
+  - Actions: deploy-pending
 - Route: `GET /v1/orgs/{org}/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `POST /v1/orgs/{org}/milestones`
@@ -1840,6 +1853,16 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: sprints
 - Route: `GET /v1/orgs/{org}/boards/{board}/backlog/tasks`
   - Actions: sprints
+- Route: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown`
+  - Actions: reports
+- Route: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup`
+  - Actions: reports
+- Route: `GET /v1/orgs/{org}/boards/{board}/reports/velocity`
+  - Actions: reports
+- Route: `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow`
+  - Actions: reports
+- Route: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved`
+  - Actions: reports
 - Route: `GET /v1/orgs/{org}/topics/{topic}/timeline`
   - Actions: topic-timeline
 - Route: `GET /v1/orgs/{org}/rule-catalog`

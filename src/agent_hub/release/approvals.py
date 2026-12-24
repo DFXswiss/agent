@@ -61,7 +61,9 @@ the place of the refused one (`review`, "Again after a failure"), so nobody wait
 Every write is one `pr.release_approval` audit row with no text, signature or key.
 
 `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): the newest `SHOWN` requests of that pull request
-in the workgroup, newest first. Every route reads the hub's own tables only (ADR-1191).
+in the workgroup, newest first, and `target`, the production target an operator bound when it is live in this workgroup
+(`gate.bound_target`), else null: a client shows the rollout steps of no other target. Every route reads the hub's own
+tables only (ADR-1191).
 """
 
 from __future__ import annotations
@@ -262,7 +264,8 @@ def list_requests(
     if repo.lower() != REPO:
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     rows = connection.execute(_LIST, (wg, number, SHOWN)).fetchall()
-    return {"requests": _views(connection, rows, now)}
+    target = gate.bound_target(connection, wg)
+    return {"requests": _views(connection, rows, now), "target": None if target is None else str(target)}
 
 
 def _void(connection: Connection, row: tuple[Any, ...], reason: str, *, user: UUID, now: datetime) -> None:

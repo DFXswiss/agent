@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-release-approvals.response.json",
   "title": "GET /v1/workgroups/{wg}/release-approvals response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/release-approvals (ADR-1821): the newest 20 release requests of the pull request in the workgroup, newest first, each with its approvals and the merge request it ordered.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/release-approvals (ADR-1821): the newest 20 release requests of the pull request in the workgroup, newest first, each with its approvals and the merge request it ordered; and the bound production target.",
   "type": "object",
   "properties": {
     "requests": {
@@ -11,10 +11,22 @@
         "$ref": "objects.json#/$defs/release_approval_request"
       },
       "maxItems": 20
+    },
+    "target": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the deploy target an operator bound on the hub's host, live in this workgroup with exactly the configured device key; null without one. Only its records are the rollout of a release (ADR-1821 section 11). An older hub does not send it"
     }
   },
   "required": [
-    "requests"
+    "requests",
+    "target"
   ],
   "additionalProperties": false
 }

@@ -1,17 +1,20 @@
 """`agent-platform release rollout` (ADR-1821 section 11, `agent_platform.release_rollout`) as its user runs it, through
 the tool against the hub double: the steps in the newest status the device signed, for the pull request's newest ordered
-release, and what is ignored or answered as not readable."""
+release and the bound target only, what is ignored or answered as not readable, and every case shared with the web
+client (`contracts/release/rollout-status.json`)."""
 
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_hub.deploy import mailbox, sshsig
-from agent_platform import release_rollout
+from agent_platform import deploy, release_rollout
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -70,10 +73,17 @@ def test_nothing_before_a_request_is_ordered_and_nothing_without_a_target(
     assert tool.run("release", "rollout", f"--wg={wg}", "--pull=0")[1]["reason"] == "pull"
     state_of(hub).approvals[(wg, PULL)] = [approval(TEXT, state="ordered")]
     code, answer = tool.run("release", "rollout", f"--wg={wg}", f"--pull={PULL}")
-    assert (code, answer["target"], answer["request_id"], answer["steps"]) == (0, None, ID, [])
+    assert (code, answer["target"], answer["request_id"], answer["flow"], answer["steps"]) == (
+        0,
+        None,
+        ID,
+        "unbound",
+        [],
+    )
     gate = Gate(tool, hub, account)
     order(gate, "open")
-    assert rollout(tool, gate)["request_id"] is None
+    nothing = rollout(tool, gate)
+    assert (nothing["target"], nothing["request_id"], nothing["flow"]) == (gate.id, None, "not_ordered")
     state_of(hub).answers["approvals"] = (200, {"requests": {}})
     code, refused = tool.run("release", "rollout", f"--wg={gate.wg}", f"--pull={PULL}")
     assert (code != 0, refused["reason"]) == (True, "response_invalid")
@@ -106,11 +116,26 @@ def test_the_steps_of_the_newest_status_the_device_signed(tool: Tool, hub: HubFa
     gate.raw(gate.header("status", {"deployed": ""}), {**body, "text": "no final line end"})
     answer = rollout(tool, gate)
     assert (answer["reported"], answer["lost"], answer["cut"]) == ("2026-12-19T09:30:00Z", 0, False)
-    assert (silent["flow"], answer["flow"]) == ("unreported", "running")
+    # the report's fixed time is long past, so a step that still runs in it is no news
+    assert (silent["flow"], answer["flow"]) == ("unreported", "stale")
     assert [(row["n"], row["record"]["step"], row["record"]["state"]) for row in answer["steps"]] == [
         (1, "pause", "done"),
         (2, "hub", "running"),
     ]
+
+
+def test_it_names_what_was_read_of_the_mailbox(tool: Tool, hub: HubFake, account: User) -> None:
+    """The three values of the real `deploy._entries`, as `release request` shows them (red before: it unpacked two and
+    raised as soon as a release was ordered)."""
+    gate = Gate(tool, hub, account)
+    order(gate, "open")
+    assert rollout(tool, gate)["device"] is None  # no request is ordered: the mailbox is not read
+    order(gate)
+    assert rollout(tool, gate)["device"] == {"entries": 0, "last_received": None}
+    report(gate, status(record()))
+    device = rollout(tool, gate)["device"]
+    assert (set(device), device["entries"]) == ({"entries", "last_received"}, 1)
+    assert deploy.MS_TIME_RE.fullmatch(device["last_received"])
 
 
 def read(*lines: str | Json) -> tuple[list[Json], int]:
@@ -177,34 +202,99 @@ def test_a_record_of_another_form_is_not_readable(change: Json) -> None:
     assert read(record(**change)) == ([{"n": 1, "record": None}], 0)
 
 
-FAILED: Json = {"state": "failed", "cause": "x"}
-REFUSED: Json = {"state": "not_permitted", "cause": "Not available: x"}
-INCOMPLETE: Json = {"state": "not_permitted", "cause": "Incomplete: the devices are not updated yet"}
-RUNNING: Json = {"state": "running", "ended": None}
-
-
-@pytest.mark.parametrize(
-    ("lines", "flow"),
-    [
-        ([], "unreported"),
-        ([{}, {"step": "hub", **RUNNING}], "running"),
-        ([{}, {"step": "hub"}], "between"),
-        ([FAILED, {"step": "reopen", "device": "runner-1", **RUNNING}], "running_faulty"),
-        ([{}, {"step": "done"}], "finished"),
-        ([REFUSED, {"step": "done"}], "ended_faulty"),
-        ([{}, {"step": "done", **INCOMPLETE}], "incomplete"),
-        ([{"step": "hub", **INCOMPLETE}], "running_faulty"),
-        ([{"step": "done", **FAILED}], "refused"),
-        ([{"step": "done", **REFUSED}], "stopped"),
-        ([{}, {"step": "done", **FAILED}], "stopped"),
-        ([{"v": 2}, {"step": "done"}], "unclear"),
-        ([{"n": 0}, {"step": "done"}], "unclear"),
-        ([{}, {"step": "done", "n": 3}], "unclear"),
-        ([{"step": "done"}, {}], "unclear"),
-        ([{"step": "canary", "device": "runner-1"}, {"step": "device", "device": "runner-1"}], "unclear"),
-        ([{"step": "canary", "device": "runner-1"}, {"step": "device", "device": "runner-2"}], "between"),
-    ],
+SHARED: Json = json.loads(
+    (Path(__file__).resolve().parents[3] / "contracts" / "release" / "rollout-status.json").read_text(encoding="utf-8")
 )
-def test_what_the_records_together_say(lines: list[Json], flow: str) -> None:
-    found = read(*(record(**{"n": index, **change}) for index, change in enumerate(lines, start=1)))
-    assert release_rollout.flow_of(*found) == flow
+
+
+def shared_text(case: Json) -> str:
+    """The status text of a shared case, built as its `about` says."""
+    head = {**SHARED["head"], **case.get("head", {})}
+    lines = [
+        line if isinstance(line, str) else json.dumps({**SHARED["record"], "n": place, **line})
+        for place, line in enumerate(case["lines"], start=1)
+    ]
+    text = "\n".join(["dfx-deploy-status-v1", *(f"{name} {value}" for name, value in head.items()), *lines, ""])
+    return filled(text)
+
+
+def filled(text: str) -> str:
+    return text.replace("$ID", SHARED["request"]).replace("$OTHER", SHARED["other"])
+
+
+@pytest.mark.parametrize("case", SHARED["cases"], ids=lambda case: case["name"])
+def test_every_shared_case_reads_as_in_the_web_client(case: Json) -> None:
+    text = shared_text(case)
+    time = release_rollout._status_time(text)
+    if case["flow"] is None:
+        assert time is None
+        return
+    assert time is not None
+    now = datetime.strptime(SHARED["now"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    found = release_rollout.report_of(text, SHARED["request"], now)
+    steps = [[row["n"], row["record"] is not None] for row in found["steps"]]
+    why = None if case["why"] is None else filled(case["why"])
+    assert (found["flow"], steps, found["lost"], found["why"]) == (case["flow"], case["steps"], case["lost"], why)
+
+
+def test_only_the_bound_target_reports_a_rollout(tool: Tool, hub: HubFake, account: User) -> None:
+    gate = Gate(tool, hub, account)
+    order(gate)
+    report(gate, status(record()))
+    rogue = Gate(tool, hub, account)  # a newer target a member added with their own device key
+    report(rogue, status(record(step="hub"), record(n=2, step="done")))
+    state_of(hub).bound = gate.id
+    answer = rollout(tool, gate)
+    assert (answer["target"], answer["flow"], len(answer["steps"])) == (gate.id, "stale", 1)
+    # no bound target: none is picked, and no mailbox is read
+    state_of(hub).bound = None
+    state_of(hub).queries.clear()
+    answer = rollout(tool, gate)
+    assert (answer["target"], answer["request_id"], answer["flow"], answer["steps"]) == (None, ID, "unbound", [])
+    assert [name for name, _query in state_of(hub).queries] == ["approvals"]
+    # an older hub names none, and a name of another form is refused
+    state_of(hub).answers["approvals"] = (200, {"requests": []})
+    assert rollout(tool, gate)["flow"] == "not_ordered"
+    refusals: tuple[dict[str, Any], ...] = (
+        {"requests": [], "target": "x"},
+        {"requests": [], "target": None, "x": 1},
+        {"target": None},
+    )
+    for bad in refusals:
+        state_of(hub).answers["approvals"] = (200, bad)
+        code, refused = tool.run("release", "rollout", f"--wg={gate.wg}", f"--pull={PULL}")
+        assert (code != 0, refused["reason"]) == (True, "response_invalid")
+
+
+def test_a_bound_target_that_is_not_the_releases_or_does_not_open_shows_nothing(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = Gate(tool, hub, account)
+    order(gate)
+    report(gate, status(record()))
+    monkeypatch.setattr(deploy, "is_release", lambda repository, target: False)
+    assert (rollout(tool, gate)["flow"], rollout(tool, gate)["steps"]) == ("unopened", [])
+    monkeypatch.undo()
+    state_of(hub).targets[gate.id]["record"] = {}
+    assert rollout(tool, gate)["flow"] == "unopened"
+
+
+def test_a_request_of_another_pull_is_no_order(tool: Tool, hub: HubFake, account: User) -> None:
+    gate = Gate(tool, hub, account)
+    state_of(hub).approvals[(gate.wg, PULL)] = [approval(TEXT, state="ordered", pull=PULL + 1)]
+    assert rollout(tool, gate)["flow"] == "not_ordered"
+
+
+def test_a_cut_read_says_that_it_may_be_out_of_date(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = Gate(tool, hub, account)
+    order(gate)
+    report(gate, status(record()))
+    assert rollout(tool, gate)["note"] is None
+    report(gate, status(record(), record(n=2, step="hub")))
+    monkeypatch.setattr(deploy, "PAGE", 1)
+    monkeypatch.setattr(deploy, "ENTRY_PAGES", 1)
+    answer = rollout(tool, gate)
+    assert (answer["cut"], len(answer["steps"])) == (True, 1)
+    assert "may be out of date" in answer["note"]

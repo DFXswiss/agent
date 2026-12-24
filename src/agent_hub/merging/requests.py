@@ -155,11 +155,14 @@ PULL = (
 a task of the workgroup is linked to it; no row for a repository of another organization, one the hub reads only for
 the overview (`coordinated` false, ADR-1516 section 2) or an unknown number."""
 OUTSIDE_PULL = (
-    "SELECT p.state, p.merge_base, p.head_sha, p.wg_id = %(wg)s FROM hub.pull_record_pull p"
+    "SELECT p.state, CASE WHEN p.facts ->> 'base_ref' = p.merge_base THEN p.merge_base ELSE '' END, p.head_sha,"
+    " p.wg_id = %(wg)s FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.repo = %(repo)s AND p.number = %(number)s AND p.merge_base IS NOT NULL"
 )
 """`PULL` of a pull request outside the core repositories (origin `OUTSIDE`): the state the hub's own read keeps, the
-base of its last build of the facts (`agent_hub.records.outside_merge`), the head and whether the row's workgroup is the
+base of its last build of the facts (`agent_hub.records.outside_merge`) while the hub's newest read names the same base
+(`facts.base_ref`), else no base (empty, which differs from every request's base: a pull request retargeted after its
+build is refused `base_mismatch`, the review findings of #2558), the head and whether the row's workgroup is the
 request's (`pull_record_pull_key`). `pull` reads it only for a repository the organization does not list, decided as
 every module of the records outside the core decides it (`agent_hub.records.outside.listed`, `core_repo_listed_name`):
 a listed coordinated repository is `PULL`'s, and one listed for the overview only (`coordinated` false, ADR-1516

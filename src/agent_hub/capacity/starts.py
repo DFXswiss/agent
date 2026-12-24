@@ -116,6 +116,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.capacity import disk, marks, rebalance, room
+from agent_hub.capacity.held import held_back
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError, busy
@@ -157,9 +158,12 @@ INELIGIBLE = "ineligible"
 """A `test.run` no device of the workgroup may take as a placed run now (`_admit_run`); judged again every retry."""
 REASONS = (TURN, BUSY, DISK, MOVING, REFUSED, INELIGIBLE)
 """Why a ticket has no grant (`hub.work_start.reason`, migration `20261218034512_work_start_reason`): an older due
-ticket of the device goes first (`turn`), the device holds another open grant (`busy`), the disk does not fit now
-(`disk`), the task's release to another device was asked (`moving`), or the device refused its grant physically
-(`refused`). A ticket not judged yet has none."""
+ticket of the device goes first (`turn`), the device holds another open grant, or, where it may hold several (module
+docstring "Several grants per device"), its reported RAM does not cover the start beside them (`busy`), the disk does
+not fit now (`disk`), the task's release to another device was asked (`moving`), or the device refused its grant
+physically (`refused`). A ticket not judged yet has none. The answer `waiting` of a judgement of the kinds `work` and
+`ci` names it with the figures of the caller's device in the added field `held_back` (ML-16, `agent_hub.capacity.held`);
+a poll answered before its retry time carries none, and the runner keeps the last one it got."""
 WAIT = "wait"
 """The reason of the answer `impossible` when the backstop ended a wait (`BACKSTOP`); `disk` when no device can ever
 hold the size."""
@@ -231,6 +235,7 @@ def _admit(
     cooling: bool,
     refused: bool,
     turn: bool,
+    reads: disk.Reads | None = None,
 ) -> Judgement:
     """`grant` on the caller's device, `moving` when the task's release to a better device was asked, `impossible`
     when no device the start may use can ever hold its disk, else `waiting`, each with the reason it has no grant
@@ -240,12 +245,13 @@ def _admit(
     disk is judged first (`agent_hub.capacity.disk`): a start whose disk does not fit there now gets no grant there, so
     it never takes a grant of the device only to refuse it; beside the grants open there it needs its room by the hub's
     figures (`_beside`, module docstring "Several grants per device"). `source`: the caller's device as `dispatch` read
-    it, whose capacity also sizes the grant's disk (`disk.clone_mib`)."""
+    it, whose capacity also sizes the grant's disk (`disk.clone_mib`). `reads`: the call's disk reservations, given by
+    a caller that reads the caller's own again for the answer's `held_back` (ML-16) without a statement more."""
     caller = str(source.device_id)
     # the disk reservations of this judgement, each device's read once (V23 of the hub call inventory): `dispatch`
     # holds the placement lock already, under which every promise of disk is written, so the first read of a device is
     # the deciding one (#1855, ADR-1452) and the candidates, their refresh and the plan of a move take it from here
-    reads = disk.Reads(db, now)
+    reads = disk.Reads(db, now) if reads is None else reads
 
     def local_reserved() -> disk.Reserved:
         """The caller's reservations: what the hub granted there since it measured counts as taken (#1855: a closed
@@ -1261,6 +1267,7 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
     # would not take the grant, so a start too large for the device never holds back a smaller one (head of line).
     ahead = db.execute(AHEAD, (seq, device, now, now - RETRY, now, DISK)).fetchone()
     source = room.device(db, device, now)
+    reads = disk.Reads(db, now)
     result, reason, elsewhere = _admit(
         db,
         task,
@@ -1275,8 +1282,9 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
         cooling=rebalance.cooling(moved, now),
         refused=req.action == "refuse",
         turn=ahead is not None,
+        reads=reads,
     )
-    return _judged(
+    answer = _judged(
         db,
         device,
         req,
@@ -1288,6 +1296,15 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
         verdict=(result, reason),
         elsewhere=elsewhere,
     )
+    if answer.get("state") == "waiting" and reason is not None:
+        # ML-16 (`agent_hub.capacity.held`): why it waits, with the figures the judgement read - the caller's disk
+        # reservations were read by `_admit` on every path without a grant, so this reads nothing again (ADR-1191)
+        caller = str(source.device_id)
+        reserved = reads.of([caller]).get(caller, disk.NONE)
+        answer["held_back"] = held_back(
+            reason, source.capacity, cpus=req.cpus, memory_mib=need, disk_mib=disk_need, reserved=reserved
+        )
+    return answer
 
 
 def _judged(

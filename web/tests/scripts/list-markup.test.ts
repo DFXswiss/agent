@@ -744,6 +744,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
   },
+  'src/ui/release/RolloutSteps.tsx': {
+    count: 1,
+    reason: 'the folds of the earlier rollout steps, ten steps each (at most 9: MAX_N = 99 steps, ADR-1821 section 11)',
+  },
   'src/ui/records/TodoList.tsx': {
     count: 1,
     reason:

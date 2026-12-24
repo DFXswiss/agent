@@ -28,6 +28,9 @@
     ["looked_at", "timestamp with time zone"],
     ["blockers", "ARRAY"]
   ],
+  "indexes": [
+    "(org_id, repo, number, created_at DESC, id DESC)"
+  ],
   "plaintext_allowed": [
     "repo"
   ],
@@ -35,6 +38,9 @@
   "notes": {
     "columns": [
       "hub migration 20261219171500_merge_request_blockers (ADR-1822)"
+    ],
+    "indexes": [
+      "the newest request of a pull request (migration 20261224120100_merge_tree_indexes)"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261218170000_merge_requests)"

@@ -51,7 +51,8 @@
 // reads "Private – <name>" (`orgName`). A device reads by its label, else by its hardware name; where that name is
 // missing or more than one listed device shows it, its number among the devices of that name in the order of their
 // enrolment follows the name ("Mac mini M4 · no. 2", `deviceNames`). No ID is on the page: the ID of a device, a VM, a
-// session, an organization or a workgroup is handed out by its copy control. No task, no title, no text of another org is ever read.
+// session, an organization or a workgroup is handed out by its copy control. No title and no text of another org is
+// ever read: a task only by its ID (behind its copy control), beside the check names and work images the hub sends.
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
 // a page is visible; values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
@@ -70,6 +71,7 @@ import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { MeetsMinimum } from '../../../core/org/runner-version';
 import {
   type CiPull,
+  ciPullKey,
   decertifyCommand,
   DEVICE_RETIREMENT,
   FLEET_DEVICE_HARDWARE,
@@ -1895,7 +1897,7 @@ function VmRow({ item }: RowProps<VmItem>) {
       />
       <MemoryBadge sample={latest} prefix="platform-fleet.vm" />
       <Age item={vm} testId="platform-fleet.vm.age" />
-      <Assignment vm={vm} pull={fleet.ci_pulls.get(vm.vm_id) ?? null} />
+      <Assignment vm={vm} pull={pullOf(fleet, vm)} />
       {vm.broken && (
         <span className="text-sm text-red-800" data-testid="platform-fleet.vm.broken">
           {t('platform-fleet.broken.note')}
@@ -1989,6 +1991,13 @@ const ACTIVITY_TONE: Readonly<Record<string, Tone>> = { executing: 'busy', idle:
 
 /** What a work, CI or test VM does now and, for a CI VM, the check it carries (the hub's `assignment`; the repository
  *  and pull request only as the hub names them). Nothing for an agent or pool VM or from an older hub. */
+/** The pull request of a CI VM's check from the hub's `ci_pulls`, by the VM's ID and session (`ciPullKey`): a random
+ *  VM ID may repeat, so a VM of another session with the same ID never shows this one's pull request. */
+const pullOf = (fleet: Fleet, vm: FleetVm): CiPull | null => {
+  const key = ciPullKey(vm.vm_id, vm.session_id);
+  return key === null ? null : (fleet.ci_pulls.get(key) ?? null);
+};
+
 function Assignment({ vm, pull }: { readonly vm: FleetVm; readonly pull: CiPull | null }) {
   const { t } = useI18n();
   const given = vm.assignment;
