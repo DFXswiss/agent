@@ -125,7 +125,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   The hub orders cold work and CI requests globally by ticket sequence (`POST /v1/device/work-start`, 03-api.md §6.1).
   The authenticated session identifies the caller.
   A waiting ticket has no target.
-  While an older request of the same device is due, a younger one leaves the device's local grant to it but is still judged for a move, and it is judged again after every retry interval; requests that wait on another device never hold it back.
+  While an older request of the same device is due, a younger one leaves the device's next local grant to it but is still judged for a move, and it is judged again after every retry interval; requests that wait on another device never hold it back.
+  A device that reports its measured disk (`disk_container_free_mib`, DISK-MEASURED) and its free RAM (`memory_free_mib`) holds several open grants at once, each within its room (ML-15 of runner-host-inventory.md, `starts.several`).
+  A further start there needs its disk to fit now with every grant counted and its reported RAM to cover it and everything booked there, the RAM of the live image builds placed there that its report does not show yet included (`room.covers`, as every room); else it waits with the reason `disk` or `busy`.
+  A device without those figures holds one open grant at a time, since the hub could not count several grants against its disk.
   A move weighs the bookings of at most four targets (`starts.WEIGHED`), the least occupied first among those with room by their reported RAM; when none of them has room after its bookings, the start stays on the caller's device.
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
@@ -136,12 +139,12 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   The device monitoring (`GET /v1/platform/fleet`, `work_starts`) counts the live waiting tickets of each device with the age of the oldest and their reasons.
   The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
   A remote choice requires a safe session release (ADR-631).
-  When no other device is better or no release is possible, the caller's own device gets the grant even while it reports no free slot or RAM, because the runner can free room at the start (idle VMs give way, ADR-364).
+  When no other device is better or no release is possible, the caller's own device gets the grant even while it reports no free slot or RAM, because the runner can free room at the start (idle VMs give way, ADR-364); this holds for the first open grant of the device, a further one needs its room as above.
   A grant permits one immediate physical check, and a refusal returns the request to the hub.
   Cancellation and boot completion close the ticket.
   A lost runner leaves a bounded lease.
   A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `decisions.queue.workvm_s`, then answers `timeout` (`retryable:true`).
-  A CI check is judged only on its controller device: online, the offered size, no other open grant there and its room.
+  A CI check is judged only on its controller device: online, the offered size, no other open grant there (or room beside the open ones, as above) and its room.
   The kind `run` exists only while the feature switch `placed_test_runs` is on (off in `dev`, `stg` and `prd`; off, a start of the kind `run` is `request_invalid` and the runner runs its test run on the session's device as before).
   A test run (`test.run`, the kind `run`, ADR-1776) is never granted on its caller and needs no session release: the hub places its VM alone on the least loaded eligible device whose class holds the command's declaration, the session's own device judged by the same path, and answers `placed` with the attempt.
   While no device may take it, the run waits with the reason `ineligible` (bounded by `starts.BACKSTOP`) or `refused` (a device held back for 60 s after it refused or lost the run, not bounded by the backstop); the sentences above on the caller's own grant and the session release are about work and CI requests.
