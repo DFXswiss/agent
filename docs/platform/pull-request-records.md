@@ -1027,6 +1027,7 @@ The comments of every coordinated repository end together with `records_decide` 
 - `src/agent_hub/notices/pull.py:95`, `src/agent_cli/a38_head_class.py:383` and `src/agent_platform/guide.md:1204`: a notice, the start text of a reduced review and the guide name the review comments of a head.
   Replaced by: texts that name the review records of the head.
   Precondition: the switch `records_decide`, in the one activation.
+  Built: the notice at `src/agent_hub/notices/pull.py:98` (`records`), the start text of `agent a38 review-scope --records` at `src/agent_cli/a38_head_class.py` (`reviewed_class`, `start_text`: class `full` and the Review 1 record of the head) and the guide at `src/agent_platform/guide.md:1206`.
 - The binding documents describe the review comment, its machine block, its order before the full suite and the CI gate.
   They are the lines that match `review (1 )?comment` in any case, also across a line break, counted per file at that commit.
   `CONTRIBUTING.md` (22), `DESIGN.md` (4), `docs/a38.md` (53), `docs/a38-guard.md` (47), `docs/pull-request-lifecycle.md` (29), `docs/issue-coordinator.md` (18), `docs/pr-process-measurement.md` (4) and `docs/github-app-company-identity.md` (1).
