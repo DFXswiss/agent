@@ -4,8 +4,8 @@
     python3 scripts/last_test_results.py
 
 `tests/platform/heavy-suites.json` names the runs and their tests (`scripts/heavy_tests.py`). Each call writes exactly
-one row per run of it: a run that is new gets an empty row, and the row of a run that is gone is dropped. A row holds the
-name of the run, the start of its last run in UTC, the seconds of all of its tests together, the cores of the machine
+one row per run of it: a run that is new gets an empty row, and the row of a run that is gone is dropped. A row holds
+the name of the run, the start of its last run in UTC, the seconds of all of its tests together, the cores of the machine
 (`--cores`) and the result. A run that never ran has the start 0, the duration 0 and no result.
 
 A `<report>` is what a runner wrote about its tests; the format is read from the content:
@@ -23,8 +23,8 @@ A `<list>` names the cases of the tests: `pytest --collect-only -q`, `vitest lis
 A run is entered from the reports of one call, so the reports of all of its parts belong into one call. It says `fail`
 when one of its tests failed, and `pass` only when every test the source holds for it ran with every case and passed; a
 test the definition lists under `skipped` need not run. A run of which a test is missing or skipped, and none failed, is
-no result: its row stays as it is, and the call names it. The start is the one of its first test, so the row is as old as
-its oldest part.
+no result: its row stays as it is, and the call names it. The start is the one of its first test, so the row is as old
+as its oldest part.
 
 A test passes only when the given reports hold every case the list names, so a report with cases needs its list. A case
 that failed in any report of a call has failed, whatever the others say; else its last run counts. A run that starts in
@@ -38,8 +38,8 @@ name of a report that only a template of the same file fits is a case of that te
 
 Some runs are a job of a workflow (`job` of their kind). GitHub names the job of a called workflow `<caller> / <job>`,
 and the calling job has the name of the suite it calls. What binds such a result to its run: the jobs come from one run
-(`run_id`) of this repository (`run_url` and `html_url`; `--repository` names another one) at one commit (`head_sha`), on
-the branch develop (`head_branch`), of the workflow `heavy-results` (`workflow_name`), so a run of one suite by itself
+(`run_id`) of this repository (`run_url` and `html_url`; `--repository` names another one) at one commit (`head_sha`),
+on the branch develop (`head_branch`), of the workflow `heavy-results` (`workflow_name`), so a run of one suite by itself
 gives no result; with `--commit <sha>` the run stood on that commit; no job of the definition is missing and
 `total_count`, where given, is the number of jobs, so no page is; and of a job in several attempts within one list the
 last one counts (`run_attempt`). A list that breaks one of these is refused. A job names neither the event, the file of
@@ -325,6 +325,14 @@ def table(text: str) -> Rows:
     return found
 
 
+def held(file: Path) -> Rows:
+    """The rows of the result file; a refusal names the file."""
+    try:
+        return table(file.read_text(encoding="utf-8"))
+    except (ValueError, csv.Error) as error:
+        raise ReportError(f"{file}: {error}") from error
+
+
 def parsed(text: str) -> Any:
     try:
         return json.loads(text)
@@ -544,7 +552,7 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
         rows = in_time(rows_of(readable(args.reports, args, root)), now)
         inventory = heavy_tests.tests_of(root, definition) if rows else None
         found, held_back = runs_of(rows, definition, inventory) if rows else ({}, {})
-        old = refillable(table(args.file.read_text(encoding="utf-8")), now) if args.file.exists() else {}
+        old = refillable(held(args.file), now) if args.file.exists() else {}
         new = merged(old, found, [run.name for run in definition.runs], now)
         args.file.write_text(text_of(new), encoding="utf-8")
     except (OSError, ValueError, TypeError, csv.Error) as error:

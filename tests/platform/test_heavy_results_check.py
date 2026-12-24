@@ -48,7 +48,7 @@ OLDEST = "2026-12-22T09:00:00Z"
 RESULTS = "docs/platform/test-results.csv"
 A, B = "tests/test_a.py::test_one", "tests/test_a.py::TestGroup::test_two"
 SKIPPED = "tests/test_a.py::test_device"
-LIGHT = "tests/test_light.py::test_quick"
+UNIT = "web/tests/unit.test.ts > adds"
 ONE, GROUP, UNITS, PAGES, MERGE = "unit/one", "unit/group", "web/units", "web e2e/pages", "web e2e/merge"
 NEVER_RAN = "0,0,,"
 RUN = "1.000,4,pass"
@@ -1052,8 +1052,8 @@ WITHOUT_A_ROW = {
     "platform-web.yml": set(),
     "platform-web-e2e.yml": {"vitest", "shard", "merge", "cancelled"},
 }
-"""Jobs of the heavy suites that need no row: their tests are in runs, they only prepare others (`plan`) or post a status
-(`cancelled`), or they judge the data of the whole suite, which no single run has (`pytest`, `combine`, `merge`, and
+"""Jobs of the heavy suites that need no row: their tests are in runs, they only prepare others (`plan`) or post a
+status (`cancelled`), or they judge the data of the whole suite, which no single run has (`pytest`, `combine`, `merge`, and
 `vitest` of platform-web-e2e: the coverage gates)."""
 
 

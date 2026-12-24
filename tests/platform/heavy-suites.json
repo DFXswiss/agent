@@ -1717,7 +1717,6 @@
       "kind": "platform",
       "paths": [
         "tests/platform/tool/test_ai*",
-        "tests/platform/tool/test_agent*",
         "tests/platform/tool/test_claude*",
         "tests/platform/tool/test_mainagents*",
         "tests/platform/tool/test_model*",
@@ -1833,7 +1832,6 @@
         "tests/platform/tool/test_stalled*",
         "tests/platform/tool/test_terminal*",
         "tests/platform/tool/test_vnc*",
-        "tests/platform/tool/test_hosted*",
         "tests/platform/tool/test_long_tasks*",
         "tests/platform/tool/test_procprofile*",
         "tests/platform/tool/test_upkeep*"
@@ -1855,8 +1853,7 @@
       "kind": "platform",
       "paths": [
         "tests/platform/tool/test_sub*",
-        "tests/platform/tool/test_program_login*",
-        "tests/platform/tool/test_usage*"
+        "tests/platform/tool/test_program_login*"
       ]
     },
     {

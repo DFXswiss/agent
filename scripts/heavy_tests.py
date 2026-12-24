@@ -132,7 +132,8 @@ class Definition(NamedTuple):
         full = names[-1]
         for end in range(len(full), 0, -1):  # the longest path first
             path = full[:end]
-            if claimed := self.owners.get(f"{path}*") or (path[-1] == "/" or path in names) and self.owners.get(path):
+            whole = path[-1] == "/" or path in names
+            if claimed := self.owners.get(f"{path}*") or (self.owners.get(path) if whole else None):
                 return claimed
         return OUTSIDE if fitting(file, self.outside) else None
 
@@ -341,8 +342,8 @@ def sources(root: Path, definition: Definition) -> Iterator[tuple[str, Path]]:
 
 
 def tests_of(root: Path, definition: Definition) -> Inventory:
-    """Every test of the source and every job that is a run, and why a file is not readable. An `OSError` is no fact about
-    a file and goes to the caller; so does a source this module cannot follow to its end."""
+    """Every test of the source and every job that is a run, and why a file is not readable. An `OSError` is no fact
+    about a file and goes to the caller; so does a source this module cannot follow to its end."""
     tests = [Found(row) for row in definition.job_rows()]
     unreadable: dict[str, str] = {}
     for kind, path in sources(root, definition):

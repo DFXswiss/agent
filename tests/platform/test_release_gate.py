@@ -789,8 +789,8 @@ client (`npm ci` and
 
 
 def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_static_checks() -> None:
-    """Each job of platform-web.yml has a required row in the result file (a run of the definition with a `job`), runs the moved
-    checks and is called by an ordered run (`heavy-results.yml`), so every check that left the automatic push run of
+    """Each job of platform-web.yml has a required row in the result file (a run of the definition with a `job`),
+    runs the moved checks and is called by an ordered run (`heavy-results.yml`), so every check that left the automatic push run of
     `static` passed on develop within 72 hours before a release (ADR-1998, ADR-2559)."""
     workflow = yaml.safe_load((WORKFLOWS / "platform-web.yml").read_text(encoding="utf-8"))
     jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
