@@ -370,6 +370,46 @@ describe('moving a card', () => {
     expect(refused).toHaveTextContent(/may not/);
   });
 
+  it('on a phone shows the column a moved card waits in and then stands in, and its old column after a refusal', async () => {
+    const w = await boardWorld();
+    const answer = held<unknown>();
+    let refuse = false;
+    w.t.client.on(`PUT /v1/tasks/${A}/fields`, () => {
+      if (refuse) throw new HubError('forbidden', 403);
+      return answer.promise;
+    });
+    await opened(w);
+    // the one column a phone shows (the others are hidden below `md`)
+    const shown = () =>
+      screen
+        .getAllByTestId('board.column')
+        .filter((item) => !item.classList.contains('hidden'))
+        .map((item) => item.dataset.column);
+    const press = (key: string) => fireEvent.keyDown(within(card(A)).getByTestId('board.card.handle'), { key });
+    expect(shown()).toEqual([TODO]);
+    within(card(A)).getByTestId('board.card.handle').focus();
+    press(' ');
+    press('ArrowRight');
+    press('Enter');
+    // the card waits in "In progress", which the phone shows, so its handle keeps the focus
+    await waitFor(() => expect(cards(DOING)).toEqual([A, C]));
+    expect(shown()).toEqual([DOING]);
+    w.columns[0]!.ids = [B];
+    w.columns[1]!.ids = [A, C];
+    await act(async () => answer.resolve({ task: { ...w.rows[A], status: 'inProgress' } }));
+    await waitFor(() => expect(within(card(A)).queryByTestId('board.card.pending')).toBeNull());
+    expect(shown()).toEqual([DOING]);
+    expect(within(card(A)).getByTestId('board.card.handle')).toHaveFocus();
+    // a move the hub refuses: the card back in "In progress" with the refusal, and that column shown
+    refuse = true;
+    press(' ');
+    press('ArrowRight');
+    press('Enter');
+    await screen.findByTestId('board.card.refused');
+    expect(cards(DOING)).toEqual([A, C]);
+    expect(shown()).toEqual([DOING]);
+  });
+
   it('offers no handle, arrows or menu to a reader who may not write the workgroup of the task', async () => {
     const w = await boardWorld();
     putTasks(w.t.store, [{ ...w.rows[A], wg_id: '0190f000-0000-7000-8000-0000000000f9' } as TaskRow]);
