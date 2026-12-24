@@ -383,15 +383,18 @@ def test_no_token_file_no_dfx_access_and_no_shared_order_without_its_record_exis
     assert env.asked == []
 
 
-ORG_RECORD = "01930001-0000-7000-8000-0000000000r1"
+ORG_RECORD = "01930001-0000-7000-8000-0000000000b1"
 """The organization's record of the family an order `shared` names (ADR-1882 as amended on 2026-12-21)."""
 
 
 @pytest.fixture
 def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """The organization's record as this device's credential cache opens it (`cache.opened_header`): its header and
-    body, or the reason it does not open; `asked` the owners and kinds it was asked for."""
+    """The organization's primary record as this device's credential cache opens it (`cache.opened_header`): its header
+    and body, or the reason it does not open; `asked` the owners and kinds it was asked for. No record is kept by its ID
+    here and the hub knows none (`program_records.opened`; `credentials/test_program_records.py` has those)."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
+
+    from agent_runner.credentials import program_records, subscriptions  # noqa: PLC0415
 
     login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
     state: dict[str, Any] = {"header": {"id": ORG_RECORD, "version": 5}, "body": login, "fails": None, "asked": []}
@@ -403,7 +406,18 @@ def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             raise cache.CredentialUnavailable(state["fails"])
         yield dict(state["header"]), dict(state["body"])
 
+    @asynccontextmanager
+    async def store(_pool: Any) -> Any:
+        yield None
+
+    async def nothing(*_args: Any) -> None:
+        return None
+
     monkeypatch.setattr(cache, "opened_header", opened_header)
+    monkeypatch.setattr(program_records, "session", store)
+    monkeypatch.setattr(program_records, "_known_elsewhere", nothing)
+    monkeypatch.setattr(subscriptions, "cached", nothing)
+    monkeypatch.setattr(subscriptions, "fetch", nothing)
     return state
 
 
@@ -415,7 +429,7 @@ def test_the_direct_path_opens_the_organizations_subscription_with_its_key(
     the organization's first-program subscriptions - no relay. Exactly the ordered record, never the owner's own; the
     stamp names the organization, so a move between the two records is a new provisioning."""
     env = Env(access.Opened(KEY, 1))
-    env.context = SimpleNamespace()
+    env.context = SimpleNamespace(pool=None)
     given = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
     found = provide(env, desired(), given)
     assert org_cache["asked"] == [(desired().org_id, "openai_subscription")]
@@ -450,7 +464,7 @@ def test_the_organizations_subscription_is_absent_without_a_daemon_context(
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
-        ({"header": {"id": "01930001-0000-7000-8000-0000000000r2", "version": 5}}, orders.UNREADABLE),
+        ({"header": {"id": "01930001-0000-7000-8000-0000000000b2", "version": 5}}, orders.UNREADABLE),
         ({"fails": "missing"}, orders.ABSENT),
         ({"fails": "key_missing"}, orders.UNREADABLE),
         ({"body": {"token": TOKEN, "kind": "oauth_login"}}, orders.UNREADABLE),
@@ -463,7 +477,7 @@ def test_the_organizations_subscription_that_does_not_open_as_ordered_is_refused
     login without its account: refused with the reason, nothing provisioned, never the owner's own record instead."""
     org_cache.update(change)
     env = Env(access.Opened(KEY, 1))
-    env.context = SimpleNamespace()
+    env.context = SimpleNamespace(pool=None)
     given = orders.Order(seq=2, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
     with pytest.raises(ordered.Refused) as refused:
         provide(env, desired(), given)
@@ -655,7 +669,11 @@ def test_a_renewal_under_the_organizations_order_opens_its_record_in_place(
     monkeypatch.setattr(gateways, "family_of_session", family)
     cached["rows"]["openai_subscription"] = (9, {})  # the owner's own record is cached here
     env = SimpleNamespace(
-        db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None), desired=None, device_kind="org"
+        db=None,
+        context=SimpleNamespace(config=None, pool=None),
+        catalog=load_catalog(None),
+        desired=None,
+        device_kind="org",
     )
     session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER, depth=1, vm_id=None)
     given = orders.Order(seq=3, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
@@ -699,7 +717,11 @@ def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:
     monkeypatch.setattr(ordered, "_relayed", relayed)
     monkeypatch.setattr(gateways, "family_of_session", family)
     env = SimpleNamespace(
-        db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None), desired=None, device_kind="org"
+        db=None,
+        context=SimpleNamespace(config=None, pool=None),
+        catalog=load_catalog(None),
+        desired=None,
+        device_kind="org",
     )
     session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER, depth=1, vm_id=None)
     return env, session
@@ -983,7 +1005,7 @@ def test_an_attempt_leaves_no_proposal_of_its_session_on_any_exit() -> None:
     assert sorted(kept.proposed) == ["s2"]
 
 
-OTHER_RECORD = "01930001-0000-7000-8000-0000000000r2"
+OTHER_RECORD = "01930001-0000-7000-8000-0000000000b2"
 """Another record of the organization's login of the family: the ordered one was moved back and this one moved in."""
 
 
