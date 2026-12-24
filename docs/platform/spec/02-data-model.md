@@ -1852,7 +1852,7 @@ audit row.
     The counts are changed by `agent_hub.records.store.insert_record` in the transaction of a review record, and by a new head; no read counts.
     Never deleted; every change is kept in `row_history` (trigger `pull_record_pull_history`, E-66), a change of `updated_at` alone keeps no version.
     Exported with its organization.
-  - Since migration `20261224101011_pull_record_pull_hub`, behind the switch `pull_records_outside_hub`, all NULL without a default: `state` text (CHECK `open`, `closed`, `merged`), `facts` jsonb (CHECK an object), `read_at` timestamptz - the hub's own read (`agent_hub.records.outside_read`).
+  - Since migration `20261224101011_pull_record_pull_hub`, behind the switch `pull_records_outside_hub`, all NULL without a default: `state` text (CHECK `open`, `closed`, `merged`, `out_of_scope` - a repository the hub does not read, due again only at a new head), `facts` jsonb (CHECK an object), `read_at` timestamptz - the hub's own read (`agent_hub.records.outside_read`).
     `ready_head` text (CHECK a full SHA), `ready_operation` uuid, `ready_actor` bigint (CHECK > 0), `ready_at` timestamptz and `ready_outcome` text (CHECK `^[a-z][a-z0-9_:]{0,63}$`): the Ready check H3e accepted and what the job `records.outside_write` made of it; head, operation and time all or none (CHECK `pull_record_pull_ready`).
     Partial indexes `pull_record_pull_due` (`org_id`, `read_at` NULLS FIRST, `id`) of the rows open, unread or with a new head, and `pull_record_pull_ready_due` (`ready_at`, `id`) of the Readies without an outcome.
     The history trigger also keeps no version for a change of `read_at` alone.

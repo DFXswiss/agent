@@ -15,10 +15,12 @@ organization does not list; the provider refuses any other one in any case. The 
 `facts` (`facts_of`): the node ID, the head GitHub names, whether it is a draft, the state of the checks of that head
 (`statusCheckRollup`), whether GitHub can merge it, whether the trusted `.github/pr-guard.json` of the default branch
 sets `lifecycle.auto_ready` (null when it does not read) and a person's draft hold (`draft_hold.ready_hold` of the
-newest `EVENTS_MAX` draft events; a timeline with more does not read). A repository outside the installation, one the
-organization lists, a refusal of GitHub other than a rate limit and an answer without the pull request write the row's
-read time with no facts, so such a row never holds the others up. A rate limit ends the pass as the reader's own reads
-do (`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
+newest `EVENTS_MAX` draft events; a timeline with more does not read). A refusal of GitHub other than a rate limit
+and an answer without the pull request write the row's read time with no facts, so such a row never holds the others
+up. A repository outside the installation and one the organization lists are not read: the row's state becomes
+`OUT_OF_SCOPE` with no facts, which `DUE` no longer takes until a registration moves the row to a new head
+(`head_at > read_at`), so such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's
+own reads do (`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
 
 One statement per row besides `DUE`: `WRITE` (the row by its primary key), each in a transaction of its own after the
 call, so no call holds a row. A change of `read_at` alone keeps no version of the row (its history trigger).
@@ -50,6 +52,9 @@ PER_PASS = 5
 """The most pull requests outside the core repositories one pass of the reader reads (`DUE`)."""
 EVENTS_MAX = 30
 """The most draft events the read takes; a timeline with more does not read (`facts_unavailable` for Ready)."""
+OUT_OF_SCOPE = "out_of_scope"
+"""The state of a row the hub does not read here (module docstring): its repository is outside the installation or
+listed by the organization. `DUE` takes it again only at a new head."""
 HOLDING = frozenset({"throttled", "rate_limited"})
 """The refusals that end the reader's pass (`agent_hub.pulls.reader.HOLDING`)."""
 QUERY = (
@@ -72,7 +77,8 @@ DUE: LiteralString = (
     " AND (state IS NULL OR state = 'open' OR head_at > read_at) AND (read_at IS NULL OR read_at < %s)"
     " ORDER BY read_at NULLS FIRST, id LIMIT %s"
 )
-"""The rows due for a read of one organization, the oldest read first (one range of `pull_record_pull_due`)."""
+"""The rows due for a read of one organization, the oldest read first (one range of `pull_record_pull_due`); a row of
+the state `OUT_OF_SCOPE` only at a new head."""
 WRITE: LiteralString = (
     "UPDATE hub.pull_record_pull SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
     " updated_at = CASE WHEN state IS DISTINCT FROM COALESCE(%(state)s, state) OR facts IS DISTINCT FROM %(facts)s"
@@ -182,10 +188,10 @@ def facts_of(data: Mapping[str, Any]) -> tuple[str | None, dict[str, Any] | None
 
 
 async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | None, dict[str, Any] | None]:
-    """The state and facts of one row (module docstring); (None, None) for a repository the hub does not read here or a
-    refusal other than a rate limit, which ends the pass (`HOLDING`)."""
+    """The state and facts of one row (module docstring): (`OUT_OF_SCOPE`, None) for a repository the hub does not read
+    here, (None, None) for a refusal other than a rate limit, which ends the pass (`HOLDING`)."""
     if not scope.reaches(repo) or scope.lists(scope.org_id, repo):
-        return None, None
+        return OUT_OF_SCOPE, None
     owner, _, name = repo.partition("/")
     variables = {"owner": owner, "name": name, "number": number, "guardPath": f"HEAD:{GUARD_FILE}"}
     try:

@@ -26,6 +26,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub import github_access
 from agent_hub.http import timing
 from agent_hub.operations import limits
 from agent_hub.prflow import live
@@ -130,6 +131,9 @@ def test_the_hubs_read_and_ready_outside_the_core_repositories_stay_below_100_ms
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
+    scope = github_access.Scope(str(ops.desk.org))
+    scope.set_installed(frozenset({REPO}))
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
     task, session = ops.session()
     created = done(ops, session, "github.create_pull_request")
     pull = {"repo": REPO, "number": 1, "head_sha": HEAD}

@@ -12,8 +12,10 @@ account the operation acts as with `hold_for`, so no second reader of the hold e
 it.
 
 `kept` answers only for a pull request the hub keeps outside the core repositories: the switches are on, the
-organization does not list the repository (`outside.LISTED`) and a row of it exists (`READY`); otherwise None, and the
-check answers `not_coordinated` exactly as before. The reasons, in the order they are checked (`reason`):
+organization is the one of the installation the hub reads with and that installation reaches the repository
+(`reached`: `github_access.Scope.org_id` and `Scope.reaches`, from memory, before any statement), the organization does
+not list the repository (`outside.LISTED`) and a row of it exists (`READY`); otherwise None, and the check answers
+`not_coordinated` exactly as before. The reasons, in the order they are checked (`reason`):
 
 - `not_own`: the row names another task than the session's;
 - `guard_sets_ready`: the trusted guard configuration lets the A38 guard set Ready, so the guard keeps it;
@@ -128,10 +130,20 @@ def kept_of(row: Any) -> Kept:
     )
 
 
-def kept(connection: Any, org: UUID, repo: str, number: int, switches: Any) -> Kept | None:
+def reached(scope: Any, org: UUID, repo: str) -> bool:
+    """Whether the hub reads `repo` of `org` here (module docstring): `org` is the organization of the installation's
+    `scope` (`Scope.org_id`) and the installation reaches `repo` as GitHub last reported it (`Scope.reaches`); False
+    without a scope. From memory, no statement."""
+    return scope is not None and str(org) == str(scope.org_id) and bool(scope.reaches(repo))
+
+
+def kept(connection: Any, org: UUID, repo: str, number: int, switches: Any, *, scope: Any) -> Kept | None:
     """The row of the pull request with its review records of the head (`READY`) while the hub acts outside the core
-    repositories: the switches on, the repository not listed for the organization; None otherwise."""
-    if switches is None or not outside_read.acting(switches) or outside.listed(connection, org, repo) is not None:
+    repositories: the switches on, the repository of the installation's organization and reached by it (`reached`,
+    with the installation's `scope`), not listed for the organization; None otherwise."""
+    if switches is None or not outside_read.acting(switches) or not reached(scope, org, repo):
+        return None
+    if outside.listed(connection, org, repo) is not None:
         return None
     found = connection.execute(READY, (org, repo.lower(), number)).fetchone()
     return None if found is None else kept_of(found)

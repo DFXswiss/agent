@@ -50,13 +50,16 @@ order; ADR-1191: indexed statements of one pull request, no GitHub call in the r
 
 Outside the core repositories (docs/platform/pull-request-records.md, "The hub acts outside the core repositories"):
 while the switch `pull_records_outside_hub` is on with `pull_records` and `pull_records_all_repositories`, a pull
-request of a repository the organization does not list at all whose row the hub keeps (`hub.pull_record_pull`) is
-decided from that row, its review records and the hub's own read of it (`outside_decision`,
-`agent_hub.records.outside_ready`) instead of `not_coordinated`; its reasons are those of that module, then
-`hub_writer_unavailable`. An accepted one marks the row (`record`, `outside_ready.mark`) instead of recording an intent,
-and the hub's own writer marks it ready (`agent_hub.records.outside_write`); the answer is `{accepted: true}` as for a
-core repository. With the switch off, for a listed repository and for a pull request without a row, the answer stays
-`not_coordinated` as before, with the same statements.
+request of a repository the organization does not list at all whose row the hub keeps (`hub.pull_record_pull`), of the
+organization of the installation the hub reads with and in a repository that installation reaches
+(`outside_ready.reached`, the process's `github_access.Scope` from memory, no statement), is decided from that row,
+its review records and the hub's own read of it (`outside_decision`, `agent_hub.records.outside_ready`) instead of
+`not_coordinated`; its reasons are those of that module, then `hub_writer_unavailable`. An accepted one marks the row
+(`record`, `outside_ready.mark`) instead of recording an intent, and the hub's own writer marks it ready
+(`agent_hub.records.outside_write`); the answer is `{accepted: true}` as for a core repository. With the switch off,
+for a listed repository, for a pull request without a row, of another organization or in a repository the
+installation does not reach, the answer stays `not_coordinated` as before; with the switch off with the same
+statements.
 
 A refusal is `rejected` with `CODE` (`rights_denied`, a code every runner knows) and answers its reason
 (`ready_target: {refused}`), so the session reads `ready_rule=<reason>`. An accepted one records one `ready` intent of
@@ -78,6 +81,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, StringConstraints
 
+from agent_hub import github_access
 from agent_hub.auth.fields import B64u32, Strict
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import draft_hold, policy
@@ -701,7 +705,8 @@ def outside_decision(
     hub keeps outside the core repositories, its review records and the hub's own read of it (`outside_ready`), while
     the hub acts for them; `not_coordinated` as before without such a row, with the switches off or without `now`."""
     repo, number, head_sha = cast(tuple[str, int, str], (facts.repo, facts.number, facts.head_sha))
-    row = None if now is None else outside_ready.kept(connection, org, repo, number, switches)
+    scope = github_access.process_scope()
+    row = None if now is None else outside_ready.kept(connection, org, repo, number, switches, scope=scope)
     if row is None or now is None:
         return Decision(code=CODE, reason="not_coordinated")
     found = outside_ready.reason(row, head_sha=head_sha, task=task_id, own=facts.own(), now=now)

@@ -11,7 +11,11 @@ repositories"; contracts/changes/PULL-RECORDS-OUTSIDE-HUB.md), check H3e through
   account the operation acts as hold nothing), `review1_missing`, `review2_defects`, `review2_missing`,
   `merge_blockers`, `checks_not_green`, `conflict`, `mergeability_unknown`, and `hub_writer_unavailable` without a
   writer for the organization; a refusal stays one on a repetition (`replayed`);
-- a pull request without a row and one of a repository listed for the overview stay `not_coordinated`;
+- a pull request without a row and one of a repository listed for the overview stay `not_coordinated`, as do one
+  while the process has no installation, one of another organization than the installation's and one in a repository
+  the installation does not reach (`outside_ready.reached`), and the row is not marked;
+- the reader's pass writes a row it does not read here (outside the installation, or listed) as `out_of_scope` and
+  takes it again only at a new head (`outside_read.DUE`);
 - with `pull_records_outside_hub` or `pull_records_all_repositories` off the answer is `not_coordinated` exactly as
   before, also for a pull request with a row and a fresh read, and the row is not marked."""
 
@@ -22,12 +26,12 @@ from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub import features
+from agent_hub import features, github_access
 from agent_hub.operations import limits
 from agent_hub.prflow import live
 from agent_hub.pulls.graphql import GUARD_FILE
@@ -77,6 +81,20 @@ def writer(monkeypatch: pytest.MonkeyPatch) -> EveryOrg:
 @pytest.fixture
 def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
+
+
+def installed(org: Any, *repos: str) -> github_access.Scope:
+    """The scope of the installation of `org` the hub process reads with, reaching `repos` (`github_access.Scope`)."""
+    found = github_access.Scope(str(org))
+    found.set_installed(frozenset(repos))
+    return found
+
+
+@pytest.fixture(autouse=True)
+def installation(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The process's installation (`github_access.process_scope`): of the test's organization, reaching `REPO`."""
+    scope = installed(ops.desk.org, REPO)
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
 
 
 def target(*, head: str = HEAD) -> dict[str, Any]:
@@ -236,6 +254,23 @@ def test_without_a_row_or_in_a_repository_listed_for_the_overview_it_stays_not_c
     assert asked(ops, session, target()) == refusal("not_coordinated")
 
 
+@pytest.mark.parametrize("scope", ["no_installation", "other_organization", "not_reached"])
+def test_a_pull_request_the_installation_does_not_reach_stays_not_coordinated(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    _task, session = kept(ops)
+    read(ops)
+    found = {
+        "no_installation": None,
+        "other_organization": installed(uuid4(), REPO),
+        "not_reached": installed(ops.desk.org, "example-org/another"),
+    }[scope]
+    monkeypatch.setattr(github_access, "process_scope", lambda: found)
+    assert asked(ops, session, target()) == refusal("not_coordinated")
+    assert marks(ops) == [(None, None, None, False)]
+    assert intents(ops) == []
+
+
 class Lifecycle:
     """A fake of the Ready-only writer (`prflow.ready_writer.ReadyWriter`): records each write and answers `answered`
     as the head GitHub marked ready (None: the write's own)."""
@@ -321,16 +356,17 @@ def context(ops: Ops, switches: features.Switches) -> SimpleNamespace:
 
 
 class Installation:
-    """The installation's scope (`github_access.Scope`): it reaches `REPO` and lists nothing."""
+    """The installation's scope (`github_access.Scope`): by default it reaches `REPO` and lists nothing."""
 
-    def __init__(self, org: Any) -> None:
+    def __init__(self, org: Any, *, reached: bool = True, listed: bool = False) -> None:
         self.org_id, self.known = org, True
+        self.reached, self.listed = reached, listed
 
     def reaches(self, repo: str) -> bool:
-        return repo.lower() == REPO.lower()
+        return self.reached and repo.lower() == REPO.lower()
 
     def lists(self, _org: Any, _repo: str | None) -> bool:
-        return False
+        return self.listed
 
 
 class Reader:
@@ -374,6 +410,28 @@ def test_the_readers_pass_reads_the_row_and_a_ready_follows(ops: Ops) -> None:
     assert asked(ops, session, target())["state"] == "accepted"
     # read just now: not due again within `READ_SECONDS`
     assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 0
+
+
+@pytest.mark.parametrize(("reached", "listed"), [(False, False), (True, True)], ids=["not-reached", "listed"])
+def test_a_row_the_hub_does_not_read_here_is_due_again_only_at_a_new_head(
+    ops: Ops, reached: bool, listed: bool
+) -> None:
+    kept(ops)
+    reader, scope = Reader(ANSWER), Installation(ops.desk.org, reached=reached, listed=listed)
+    on = features.Switches("local", frozenset(features.FEATURES))
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 1
+    assert reader.asked == []
+    assert ops.desk.rows("SELECT state, facts FROM hub.pull_record_pull") == [(outside_read.OUT_OF_SCOPE, None)]
+    # no longer due, however long ago its read was
+    ops.hub.clock.advance(10 * outside_read.READ_SECONDS)
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 0
+    # a registration moves the row to a new head: due again, and read once the installation reaches it
+    ops.desk.execute("UPDATE hub.pull_record_pull SET head_at = %s", ops.hub.clock())
+    ops.hub.clock.advance(2 * outside_read.READ_SECONDS)
+    assert asyncio.run(outside_read.read_due(context(ops, on), reader, Installation(ops.desk.org))) == 1
+    assert len(reader.asked) == 1
+    [(state, facts)] = ops.desk.rows("SELECT state, facts FROM hub.pull_record_pull")
+    assert (state, facts["head_sha"]) == ("open", HEAD)
 
 
 @pytest.mark.parametrize("off", [HUB_OFF, OUTSIDE_OFF], ids=["hub-off", "outside-off"])

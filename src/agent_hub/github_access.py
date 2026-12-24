@@ -644,6 +644,13 @@ def scope_of(context: Any) -> Scope | None:
     return scope_for(context.config)
 
 
+def process_scope() -> Scope | None:
+    """The scope this hub process made for its configuration (`scope_for`), from memory: for the request path, which
+    gets no configuration (`agent_hub.operations.readying.outside_decision`). None before a job made it and without an
+    installation."""
+    return _Process.scope
+
+
 def client_for(config: Any, *, outside: bool = False) -> GitHubApp | None:
     """A scoped read client of the installation this hub reads with (module docstring), None without one: every job of
     the hub that reads GitHub takes its client here and nowhere else (`agent_hub.pulls.reader.app_of`). With the one

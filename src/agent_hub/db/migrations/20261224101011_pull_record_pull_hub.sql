@@ -7,7 +7,9 @@
 -- and marks one ready that a session asked for and the hub accepted (`agent_hub.records.outside_write`). While the switch
 -- is off nothing writes or reads the new columns; every existing row keeps them NULL.
 --
--- - `state`: the state GitHub named at the hub's last read (`open`, `closed`, `merged`); NULL before the first read.
+-- - `state`: the state GitHub named at the hub's last read (`open`, `closed`, `merged`); NULL before the first read;
+--   `out_of_scope` when the hub does not read the repository (outside its installation, or listed), which the read
+--   takes again only at a new head.
 -- - `facts`: what that read found of the pull request, as one JSON object (`outside_read.facts_of`): its node ID, the
 --   head GitHub names, whether it is a draft, the state of the checks of that head, whether GitHub can merge it,
 --   whether the trusted `.github/pr-guard.json` of the default branch lets the A38 guard set Ready, and a person's draft
@@ -24,7 +26,7 @@
 -- deleted; the history trigger is recreated so a change of `read_at` alone keeps no version either.
 
 ALTER TABLE hub.pull_record_pull
-  ADD COLUMN state text NULL CONSTRAINT pull_record_pull_state CHECK (state IN ('open', 'closed', 'merged')),
+  ADD COLUMN state text NULL CONSTRAINT pull_record_pull_state CHECK (state IN ('open', 'closed', 'merged', 'out_of_scope')),
   ADD COLUMN facts jsonb NULL CONSTRAINT pull_record_pull_facts CHECK (jsonb_typeof(facts) = 'object'),
   ADD COLUMN read_at timestamptz NULL,
   ADD COLUMN ready_head text NULL CONSTRAINT pull_record_pull_ready_head
