@@ -38,6 +38,8 @@ export class OrgKasHub {
   /** The organization's current credential key epoch (0: none yet). */
   orgEpoch = 1;
   readonly rotations: { epoch: number; wraps: Record<string, unknown>[]; records: unknown[] }[] = [];
+  /** The head of an organization's log as the hub holds it (`GET /v1/me`), where it differs from the page's. */
+  readonly heads = new Map<string, { readonly seq: number; readonly hash: string }>();
   constructor(
     readonly t: CredWorld,
     readonly cara: Actor,
@@ -160,6 +162,20 @@ export async function kasWorld(options: { member?: boolean; on?: boolean; noKey?
     return {};
   });
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+  // `GET /v1/me` as the hub answers it now: the profile's organizations, each with the head of its log - the hub's
+  // (`kas.heads`) where a test set one, else the head of the log the page verified (not behind)
+  t.client.on('GET /v1/me', () => {
+    const { me, orgs } = t.store.getState();
+    const listed = Array.isArray(me.profile?.orgs) ? (me.profile.orgs as Record<string, unknown>[]) : [];
+    return {
+      user_id: t.me.id,
+      orgs: listed.map((item) => {
+        const org = item.org_id as string;
+        const head = kas.heads.get(org) ?? orgs.byId[org]?.log?.head;
+        return head === undefined ? item : { ...item, log_head: { seq: head.seq, hash: head.hash } };
+      }),
+    };
+  });
   return { t, kas, key, cara };
 }
 

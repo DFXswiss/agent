@@ -16,8 +16,9 @@
 //   login, mailbox check or screen of the organization's subscription), else null - never from the hub.
 // While the organization's log holds a platform device and no platform log is verified, none of them names a reader:
 // a decertified device would count as one (`excludedFor`, the rule `deviceKeys` keeps for the user's own key).
-// - `kasTrust`, for the organization's KAS login only: that context read once, and a context that cannot be had - or
-//   that changes during the read (`kasTrustHolds`) - is a failed read, never a refusal of the record.
+// - `kasTrust`, for the organization's KAS login only: that context read once, and a context that cannot be had - a
+//   log behind the hub's head (`kasLogCurrent`) included - or that changes during the read (`kasTrustHolds`) is a failed
+//   read, never a refusal of the record.
 import { b64uDecode } from '../encoding/b64u';
 import { signWrap, unwrapKey, wrapKey } from '../crypto/wrap';
 import type { Identity } from '../crypto/keys';
@@ -153,8 +154,9 @@ export function orgKeysStrict(context: RequestsContext, org: string): Promise<Or
  * organization's verified log and the decertified platform devices. A context that cannot be had is a failed read,
  * never a refusal of the record - so a reservation of a running takeover is never dropped and no readable record is
  * deleted or called unreadable because of it: no signed-in identity is `RequestError` `unauthorized`; no verified,
- * unblocked log of an organization the user is an active admin of (not loaded yet, blocked, or behind the hub), or a
- * log with a platform device while no platform log is verified (`excludedFor`), is `HubError` `unavailable`.
+ * unblocked log of an organization the user is an active admin of (not loaded yet or blocked), a log behind the head
+ * the page's `GET /v1/me` names, or a log with a platform device while no platform log is verified (`excludedFor`), is
+ * `HubError` `unavailable`. A log behind the hub's head now is found by `kasLogCurrent`, which every opening calls.
  */
 export interface KasTrust {
   readonly log: VerifiedLog;
@@ -171,6 +173,9 @@ export function kasTrust(store: Store, org: string): KasTrust {
   if (userId === null || identity === null) throw new RequestError('unauthorized');
   const log = adminLog(state, org);
   if (log === null) throw new HubError('unavailable', 200);
+  // a log behind the head the page's `GET /v1/me` names (the rule of `holderLosses`); `kasLogCurrent` asks the hub again
+  const head = hubHead(state.me.profile, org);
+  if (typeof head === 'number' && head > log.head.seq) throw new HubError('unavailable', 200);
   const platform = state.orgs.platform;
   try {
     return { log, excluded: excludedFor(platform?.state ?? null, log.state), userId, identity, platform };
@@ -190,6 +195,29 @@ export function kasTrustHolds(store: Store, org: string, trust: KasTrust): void 
     adminLog(state, org) === trust.log &&
     state.orgs.platform === trust.platform;
   if (!same) throw new HubError('unavailable', 200);
+}
+
+/** The sequence number of the head of `org`'s log in a `GET /v1/me` body (`orgs[].log_head.seq`, 03-api.md section
+ *  4.1): undefined when the organization is not listed, else its `seq` as given. */
+function hubHead(profile: Readonly<Record<string, unknown>> | null, org: string): unknown {
+  const orgs = profile?.orgs;
+  const found = Array.isArray(orgs) ? orgs.find((item) => isRecord(item) && item.org_id === org) : undefined;
+  return isRecord(found) && isRecord(found.log_head) ? found.log_head.seq : undefined;
+}
+
+/**
+ * Ends with `HubError` `unavailable` unless the hub's current head of the organization's log (`GET /v1/me`, read now)
+ * is at most the head of the verified log of `trust`: the organization's KAS login is opened against the log as the
+ * hub holds it, as the agent tool verifies the current log per command (`Account.org_log`). The page's profile can be
+ * older than a promotion, a rotation or a takeover another admin started (it is read at unlock and on a reconnect), so
+ * every opening asks the hub - the read `rotateCredentialKey` makes before its rotation (`holderLosses`). An answer
+ * that does not name the organization with a whole `seq` is a failed read as well, never a log that is current. The
+ * page's log catches up by its own refresh; the next read decides.
+ */
+export async function kasLogCurrent(context: RequestsContext, org: string, trust: KasTrust): Promise<void> {
+  const me = await context.client.request('GET', '/v1/me');
+  const head = isRecord(me) ? hubHead(me, org) : undefined;
+  if (!Number.isSafeInteger(head) || (head as number) > trust.log.head.seq) throw new HubError('unavailable', 200);
 }
 
 /** `orgKeysStrict` within one context of `kasTrust`. */

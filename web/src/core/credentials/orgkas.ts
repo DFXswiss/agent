@@ -52,6 +52,7 @@ import {
   ensureOrgKey,
   kasAuthorKey,
   kasKeys,
+  kasLogCurrent,
   type KasTrust,
   kasTrust,
   kasTrustHolds,
@@ -187,7 +188,8 @@ async function openOrgKas(
 
 /** The opened record, or the code of a record that does not verify or open here (`RequestError` of `refuse`, a crypto
  *  failure of the record). What the opening depends on is had before, outside that catch: the verification context
- *  (`kasTrust`: the identity, the verified log, the platform log) and the keys (`kasKeys`, a failed or malformed answer
+ *  (`kasTrust`: the identity, the verified log, the platform log; `kasLogCurrent`: that log not behind the hub's head,
+ *  read from `GET /v1/me` now) and the keys (`kasKeys`, a failed or malformed answer
  *  of the wraps). A failure of either, a context that changed during the read (`kasTrustHolds`), and any failed request
  *  of the hub (`HubError`) say nothing about the record and are thrown, as the delete does (`liveTakeover`): the caller
  *  reports the failed read, never an unreadable record. */
@@ -197,6 +199,7 @@ async function openedOrCode(
   found: Fetched,
 ): Promise<{ readonly header: Fields; readonly body: KasBody } | { readonly code: string }> {
   const trust = kasTrust(context.store, org);
+  await kasLogCurrent(context, org, trust);
   const keys = await kasKeys(context, org, trust);
   let opened: { readonly header: Fields; readonly body: KasBody } | { readonly code: string };
   try {
@@ -393,6 +396,7 @@ export async function revealOrgKas(
 ): Promise<{ readonly login: string; readonly password: string } & ShownKas> {
   const found = (await fetchOrgKas(context, org)) ?? refuse('not_found');
   const trust = kasTrust(context.store, org);
+  await kasLogCurrent(context, org, trust);
   const opened = await openOrgKas(org, found.record, await kasKeys(context, org, trust), trust);
   kasTrustHolds(context.store, org, trust);
   const recordId = opened.header.id as string;

@@ -43,7 +43,7 @@ import {
   orgKeys,
   orgKeysStrict,
 } from '../../../src/core/credentials/orgkeys';
-import { setIdentity } from '../../../src/core/store/slices/me';
+import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
 import { openSubscription } from '../../../src/core/credentials/subscriptions';
 import type { LogFields } from '../../../src/core/log/entries';
 import { setLog } from '../../../src/core/store/slices/orgs';
@@ -860,6 +860,67 @@ describe('a verification context that cannot be had is a failed read, never a re
     expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
     expect(await putOrgKas(w.t.context, w.t.org, OTHER_KAS)).toBe(2);
     expect(await bodyOf(w.key, w.kas.stored!.record, w.t.me)).toEqual({ ...OTHER_KAS, takeover: live });
+  });
+
+  it('fails every opening while the log is behind the hub, keeps a live reservation, and opens once it caught up', async () => {
+    const w = await kasWorld();
+    // another admin is promoted after the page verified its log, stores the login and starts a takeover; the page's log
+    // predates the promotion (no `setLog`), so the author is no reader there
+    const dan = await actor('dan');
+    await w.t.world.admitUser(w.t.ada, dan, 'admin');
+    const live = {
+      by: dan.id,
+      run: '0190f000-0000-7000-8000-0000000000e2',
+      until: new Date(w.t.context.now() + 600_000).toISOString(),
+    };
+    await seedOrgKas(w, { ...KAS, takeover: live }, { author: dan });
+    const head = w.t.world.log!.head;
+    expect(head.seq).toBeGreaterThan(w.t.store.getState().orgs.byId[w.t.org]!.log!.head.seq);
+    w.kas.heads.set(w.t.org, head);
+    const shown = { recordId: ORG_RECORD_ID, version: 1 };
+    // the page's profile still names the old head: the hub's head, read now, decides
+    unavailable(await failure(loadOrgKas(w.t.context, w.t.org)));
+    unavailable(await failure(deleteOrgKas(w.t.context, w.t.org, shown)));
+    unavailable(await failure(putOrgKas(w.t.context, w.t.org, OTHER_KAS)));
+    unavailable(await failure(revealOrgKas(w.t.context, w.t.org, shown)));
+    // the profile names the newer head as well: refused before the hub is asked again
+    const profile = w.t.store.getState().me.profile!;
+    setProfile(w.t.store, {
+      ...profile,
+      orgs: [{ ...(profile.orgs as Record<string, unknown>[])[0], log_head: { seq: head.seq, hash: head.hash } }],
+    });
+    const asked = w.t.client.of('GET /v1/me').length;
+    unavailable(await failure(deleteOrgKas(w.t.context, w.t.org, shown)));
+    expect(w.t.client.of('GET /v1/me')).toHaveLength(asked);
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+    expect(w.t.client.of(`PUT ${base(w)}`)).toEqual([]);
+    expect(w.t.client.of(`POST ${base(w)}/reveal`)).toEqual([]);
+    expect(w.kas.deletes).toEqual([]);
+    expect(w.kas.reveals).toEqual([]);
+    expect(await bodyOf(w.key, w.kas.stored!.record, dan)).toEqual({ ...KAS, takeover: live });
+    // the log caught up: the record opens, the delete sees the reservation, and a store keeps it
+    setLog(w.t.store, w.t.org, w.t.world.log!);
+    expect(await loadOrgKas(w.t.context, w.t.org)).toMatchObject({ status: 'stored', login: KAS.login, version: 1 });
+    expect(await failure(deleteOrgKas(w.t.context, w.t.org, shown))).toBeInstanceOf(KasTakeoverRunning);
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
+    expect(await putOrgKas(w.t.context, w.t.org, OTHER_KAS)).toBe(2);
+    expect(await bodyOf(w.key, w.kas.stored!.record, w.t.me)).toEqual({ ...OTHER_KAS, takeover: live });
+  });
+
+  it('fails an opening whose answer of the hub names no head of the organization', async () => {
+    const w = await kasWorld();
+    await seedOrgKas(w);
+    for (const answer of [
+      null,
+      { orgs: [] },
+      { orgs: [{ org_id: w.t.org }] },
+      { orgs: [{ org_id: w.t.org, log_head: { seq: '1' } }] },
+    ]) {
+      w.t.client.on('GET /v1/me', () => answer);
+      unavailable(await failure(loadOrgKas(w.t.context, w.t.org)));
+      unavailable(await failure(deleteOrgKas(w.t.context, w.t.org, { recordId: ORG_RECORD_ID, version: 1 })));
+    }
+    expect(w.t.client.of(`DELETE ${base(w)}`)).toEqual([]);
   });
 
   it('fails a read whose context changed while it waited for the hub, and the next read decides', async () => {
