@@ -103,10 +103,10 @@ others. Every request reads that record (`serving`, `serves`): the executors ver
 at most `EXECUTORS_MAX`, then online now and with a usable channel (`_carries`, `usable_channel`), each statement
 bounded whatever the history; it never verifies a certificate or the platform log itself (ADR-1191). An executor the
 job no longer verifies serves nothing after the next pass, and none serves longer than `FRESH_S` after the last
-verification. An executor whose newest channel cannot carry an image (a query or a fragment, or no room for the
-complete address of an image within the bound) serves nothing at once:
-the placement passes it over, the job sends its live builds back (`EXECUTOR_LOST`), its reports publish nothing, and
-the hub reports the channel as a warning, also while no image is published.
+verification. An executor whose newest channel cannot carry an image (no usable channel, `usable_channel` lists the
+conditions) serves nothing at once: the placement passes it over, the job sends its live builds back
+(`EXECUTOR_LOST`), its reports publish nothing, and the hub reports the channel as a warning, also while no image is
+published; an executor that reported no channel serves nothing either and is not reported.
 
 **Reports** (`report`, `POST /v1/device/image-builds/{id}/report`): only from the build's device (`started`, `built`,
 `failed`) or its executor (`stored`, `refused`) while that executor serves images now (`serves`: an executor that
@@ -147,6 +147,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import psycopg
@@ -599,22 +600,46 @@ def _image_address(channel: str, sha256: str) -> str:
     return ADDRESS.format(channel=channel.rstrip("/"), sha256=sha256)
 
 
+def _authority(url: str) -> bool:
+    """Whether `url` names a host to fetch from, as the runner checks an executor's `ARCHIVE_URL`
+    (`agent_runner.config._url`): a host name that is not empty, a port that is a number from 1 to 65535 when one is
+    given, and no user information (neither a name nor a password, also an empty one). The standard library splits it
+    (`urlsplit`), which raises `ValueError` for a malformed authority (an unclosed or invalid `[...]` host, a port that
+    is not a number or out of range): such a URL names no host. Nothing is resolved or fetched."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        port = parts.port
+    except ValueError:
+        return False
+    return bool(host) and port != 0 and parts.username is None and parts.password is None
+
+
 def usable_channel(channel: str | None) -> str | None:
-    """`channel` when it has the one form of the contracts (`bounded`), nothing after its path (`CHANNEL_REFUSED`) and
-    room for the complete address of an image (`_image_address` of `ANY_SHA256` within `bounded`), else None: a path of
-    the archive channel (`ADDRESS`) is appended to it as text, so it must end with its path, and a channel that gives
-    no address within the bound carries no image. The one decision of `_carries` (the placement, the job's loss check
-    and the executor's reports), of `address` and of the channel a build names (`Serving.channel`)."""
+    """`channel` when an image's address can be built from it and fetched, else None. The one definition, checked in
+    this order:
+
+    1. the one form of the contracts (`bounded`): `https://`, only the characters of `ADDRESS_CHARS` (so no space or
+       control character), at most `ADDRESS_MAX` characters;
+    2. nothing after its path: no `?` or `#` (`CHANNEL_REFUSED`), also an empty query or fragment, since the path of
+       `ADDRESS` is appended to it as text and would land in them;
+    3. a host to fetch from (`_authority`): a host name that is not empty (not `https:///base`, not only slashes), a
+       valid port other than 0 when one is given, no user information;
+    4. room for the complete address of an image (`_image_address` of `ANY_SHA256` within `bounded`).
+
+    Appending the path keeps the scheme, the host and the port of the channel, and a trailing `/` is the only part
+    dropped, so the address of a usable channel passes the same checks. The one decision of `_carries` (the placement,
+    the job's loss check and the executor's reports), of `address` and of the channel a build names
+    (`Serving.channel`)."""
     found = bounded(channel)
-    if found is None or any(mark in found for mark in CHANNEL_REFUSED):
+    if found is None or any(mark in found for mark in CHANNEL_REFUSED) or not _authority(found):
         return None
     return found if bounded(_image_address(found, ANY_SHA256)) is not None else None
 
 
 def address(channel: str | None, sha256: str) -> str | None:
     """The address of an image at its executor's archive channel (`_image_address`); None without a usable channel
-    (`usable_channel`: also one with a query or a fragment, or without room for the address within the contracts'
-    bound): then no start order names the image and the routes answer null."""
+    (`usable_channel`): then no start order names the image and the routes answer null."""
     usable = usable_channel(channel)
     return None if usable is None else bounded(_image_address(usable, sha256))
 
@@ -626,11 +651,9 @@ process last reported them (`_unusable`)."""
 
 def _unusable(executor: UUID, channel: str, *, usable: bool) -> None:
     """Report once per change, as a warning `images.address unusable`, that the channel of a verified, online executor
-    gives its images no address within the contracts' bound (`ADDRESS_MAX`), or none at all (a query or a fragment):
-    no usable channel (`usable_channel`), which also ends its serving (`_carries`); its images are then named in no
-    start order
-    and every read answers their address null. A usable channel again ends the report, so the next unusable one is
-    reported anew (as the runner logs a value of the hub it cannot use once per change)."""
+    is no usable channel (`usable_channel`), which also ends its serving (`_carries`); its images are then named in no
+    start order and every read answers their address null. A usable channel again ends the report, so the next
+    unusable one is reported anew (as the runner logs a value of the hub it cannot use once per change)."""
     if usable:
         _UNUSABLE.pop(executor, None)
     elif _UNUSABLE.get(executor) != channel:
@@ -641,11 +664,10 @@ def _unusable(executor: UUID, channel: str, *, usable: bool) -> None:
 
 
 def _carries(executor: UUID, channel: str | None) -> bool:
-    """Whether `executor`'s newest reported `channel` can carry the transfer of an image (`usable_channel`, which also
-    asks for room for the complete address of an image within the bound): the one decision of `serving` and `serves`,
-    so the placement, the loss check of the job and the executor's reports agree. An executor without a usable channel
-    serves no images; a reported channel that is not usable is reported (`_unusable`), also while no published image
-    names it."""
+    """Whether `executor`'s newest reported `channel` can carry the transfer of an image (`usable_channel`): the one
+    decision of `serving` and `serves`, so the placement, the loss check of the job and the executor's reports agree.
+    An executor without a usable channel serves no images; a reported channel that is not usable is reported
+    (`_unusable`), also while no published image names it; an executor that reported no channel is not reported."""
     if channel is None:
         return False
     if usable_channel(channel) is None:
@@ -1267,8 +1289,8 @@ def _images(connection: Connection, now_serving: Serving, device: UUID) -> list[
 def start_image(connection: Connection, kind: str, *, now: datetime, online_seconds: int) -> dict[str, Any] | None:
     """The image a launcher's start order of a VM of `kind` names (ADR-2020 section 3 point 1): the current image of
     the kind as `{sha256, size_bytes, address}` (`contracts/launcher/objects.json#/$defs/start_image`, signed with the
-    order), or None while the kind has no current image, its executor serves no images (`serving`) or its address
-    exceeds the bound - then no start order is queued. The producer of the start orders (ML-09) takes the image from
+    order), or None while the kind has no current image or its executor serves no images (`serving`, which asks for a
+    usable channel) - then no start order is queued. The producer of the start orders (ML-09) takes the image from
     here; the launcher fetches it from the address with a request signed with its device key and checks the SHA-256
     and the size before it uses it."""
     if kind not in KINDS:

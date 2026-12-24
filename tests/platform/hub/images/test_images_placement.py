@@ -1461,9 +1461,41 @@ AT_ROOM = "https://archive.example/" + "a" * (ROOM - len("https://archive.exampl
 """A channel of exactly `ROOM` characters: its images' addresses have exactly `ADDRESS_MAX` characters."""
 BEYOND = AT_ROOM + "a"
 """One character beyond `ROOM`: a channel within the bound of an address that gives no image an address."""
-UNUSABLE = ["https://archive.example/base?region=ch", "https://archive.example/base#part", BEYOND]
-"""Channels that cannot carry an image (`store.usable_channel`): a query, a fragment, no room for the address."""
-UNUSABLE_IDS = ["query", "fragment", "beyond"]
+UNUSABLE = [
+    "https://archive.example/base?region=ch",
+    "https://archive.example/base?",
+    "https://archive.example/base#part",
+    "https:///base",
+    "https:////",
+    "https://archive.example:port/base",
+    "https://archive.example:65536/base",
+    "https://archive.example:0/base",
+    "https://[archive.example/base",
+    "https://mirror@archive.example/base",
+    "https://@archive.example/base",
+    "https://mirror:secret@archive.example/base",
+    BEYOND,
+]
+"""Channels that cannot carry an image, one per condition of `store.usable_channel` a channel the check of
+`hub.central_channel` stores can break: a query, also an empty one; a fragment; no host; only slashes; a port that is
+no number, out of range or 0; an unclosed `[` host; user information, also empty or with a password; no room for the
+address. (The form of the contracts, `store.bounded`, is tested at
+`test_an_address_beyond_the_bound_counts_as_none`.)"""
+UNUSABLE_IDS = [
+    "query",
+    "empty-query",
+    "fragment",
+    "no-host",
+    "slashes",
+    "port-name",
+    "port-range",
+    "port-zero",
+    "bracket",
+    "user",
+    "empty-user",
+    "password",
+    "beyond",
+]
 
 
 @pytest.mark.parametrize("channel", [AT_ROOM, AT_ROOM + "/"], ids=["room", "slash"])
@@ -1521,16 +1553,18 @@ def test_an_address_beyond_the_bound_counts_as_none(placing: Placing, caplog: py
     assert store.bounded("http://archive.example/x") is None
 
 
-@pytest.mark.parametrize("channel", ["https://archive.example/base?region=ch", "https://archive.example/base#part"])
-def test_a_channel_with_a_query_or_a_fragment_gives_no_address(
+@pytest.mark.parametrize("channel", UNUSABLE, ids=UNUSABLE_IDS)
+def test_a_channel_that_is_not_usable_gives_no_address(
     placing: Placing, caplog: pytest.LogCaptureFixture, channel: str
 ) -> None:
-    """A channel whose path ends in a query or a fragment would carry the path of an address inside them
-    (`https://archive.example/base?region=ch/archive/v1/images/<sha256>`, never fetchable): it is no usable channel
-    (`store.usable_channel`), so its image is named in no start order, both reads answer its address null, a build
-    placed with its executor before the change gets no channel, and the hub reports it once as a warning; the same
-    channel without the query or the fragment gives the address again. (That executor serves no images meanwhile: the
-    placement and the job's loss check are tested below.)"""
+    """A channel that breaks a condition of `store.usable_channel` gives no fetchable address - a query or a fragment
+    would carry the path of the address inside them
+    (`https://archive.example/base?region=ch/archive/v1/images/<sha256>`), a channel without a host, with a malformed
+    port or with user information names no host to fetch from (Review 2 of #2231 at a18dc549): its image is named in
+    no start order, both reads answer its address null, a build placed with its executor before the change gets no
+    channel, and the hub reports it once as a warning; a usable channel gives
+    the address again. (That executor serves no images meanwhile: the placement and the job's loss check are tested
+    below.)"""
     caplog.set_level(logging.WARNING, logger="agent_hub.images")
     placing.publish()
     other = _placed(placing, OTHER_COMMIT)
@@ -1561,10 +1595,10 @@ def test_an_executor_whose_channel_cannot_carry_an_image_takes_no_build(
     placing: Placing, caplog: pytest.LogCaptureFixture, channel: str
 ) -> None:
     """The placement takes an executor only while its channel can carry the image (`store.serving`, `_carries`): as
-    the only executor, one with a query or a fragment in its channel, or one character beyond the room of an address
-    (`BEYOND`, Review 2 of #2231 at e1f064b), takes no build - the build waits, no attempt is consumed - and the hub
-    reports the channel once, although no image is published yet; beside it, a healthy executor that already keeps a
-    build is chosen, although the other keeps none."""
+    the only executor, one whose channel breaks a condition of `store.usable_channel` (`UNUSABLE`: Review 2 of #2231 at
+    e1f064b added `BEYOND`, at a18dc549 the channels without a host to fetch from), takes no build - the build waits,
+    no attempt is consumed - and the hub reports the channel once, although no image is published yet; beside it, a
+    healthy executor that already keeps a build is chosen, although the other keeps none."""
     caplog.set_level(logging.WARNING, logger="agent_hub.images")
     placing.world.rows(CHANNEL_ROW, placing.executor.id, channel, placing.hub.clock())
     build_id = placing.order()["build"]["id"]
@@ -1587,8 +1621,8 @@ def test_an_executor_whose_channel_cannot_carry_an_image_takes_no_build(
 def test_a_build_whose_executor_channel_becomes_unusable_waits_again_as_its_executor_is_lost(
     placing: Placing, channel: str
 ) -> None:
-    """An executor whose newest channel can no longer carry the image during a build (a query, a fragment, or a channel
-    grown one character beyond the room of an address, `BEYOND`) serves no images from then on
+    """An executor whose newest channel can no longer carry the image during a build (any channel of `UNUSABLE`, among
+    them one grown one character beyond the room of an address, `BEYOND`) serves no images from then on
     (`store.serves`, `store.serving`): its `stored` report publishes nothing, the job's next pass sends the build back
     by the rule of a lost executor (`executor_lost`), and the next placement places it on no executor and consumes no
     attempt while that is the only executor."""
