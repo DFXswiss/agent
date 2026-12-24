@@ -35,8 +35,12 @@ that names its own `model_id` on an up-to-date device, or an owner without the s
 
 The child's device is chosen by `agent_hub.operations.placement.device_for` (ADR-631 section 7; always since ADR-1284,
 the former hub switch `AGENT_HUB_CAPACITY_MOVE` is gone) under the audit lock the registration holds, which books it
-there until that device reports its start: the parent's device while it has room and is not strained, else the least
-strained device with room. A child
+there until that device reports its start. While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`):
+the first usable device with room in the one order of every candidate, the parent's device judged like any other (rule
+E-92); with none the child is created without a device and waits with its typed reason on its first transition, as a
+child on another device (`placement.Waits`; the sweep places it), or the registration denies the request
+(`register.CHILD_CAPACITY_REFUSAL`). While it is off: the decision of before (`placement._beside_parent`,
+`docs/platform/spec/03-api.md` section 4.6.2). A child
 placed on another device gets no VM of its parent's, its `subagent.request` is recorded as its first instruction
 (`agent_hub.operations.remote.record_start`), the hint `session.start` goes to its device and the hint `reconcile` to
 its parent's, whose device state lists it in `remote_children`; the audit row keeps naming the parent's device, which
@@ -123,16 +127,16 @@ def child_device(
     *,
     requested_model: str | None = None,
     runtime: str | None = None,
-) -> UUID | None:
+) -> UUID | placement.Waits | None:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
     before the decision is written; None while the task's model is chosen and the parent's device has not announced
     `task.model` (`agent_hub.operations.placement.outdated_parent`), and likewise while the child would take the
     model of its owner's setting for subagents (`setting_model` for `requested_model`) and the parent's device has
     not announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`): the registration
     denies the request. Else `agent_hub.operations.placement.device_for`, which places a child on the setting only on a
-    device that announced the feature, and answers None as well while the parent's device runs a runner below the
-    minimum runner version and no other device takes the child (KONZEPT E-89,
-    `agent_hub.operations.placement.below_minimum`)."""
+    device that announced the feature; whether it names a device now, a waiting decision (`placement.Waits`) or None -
+    also for a parent's device below the minimum runner version (KONZEPT E-89, `placement.below_minimum`) - is its
+    decision by the switch `child_anywhere` (`agent_hub.operations.placement`, module docstring)."""
     setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
     if placement.outdated_parent(connection, task, parent.device_id):
         return None
@@ -150,7 +154,7 @@ def create_child(
     operation_id: UUID,
     now: datetime,
     *,
-    device: UUID,
+    device: UUID | placement.Waits,
     effects: Effects,
     github_identity: str | None = None,
     triggered_by: UUID | None = None,
@@ -164,24 +168,32 @@ def create_child(
     orchestrator task at any depth whose request named no model (ADR-1012 section 4), a preference, not a model the
     request asked for."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
-    elsewhere = device != parent.device_id
+    # a child that waits for a device (`placement.Waits`, routable): created without one, its reason on its first
+    # transition, placed by the sweep (`agent_hub.sessions.child_retry`)
+    waits = device if isinstance(device, placement.Waits) else None
+    target = None if isinstance(device, placement.Waits) else device
+    elsewhere = target != parent.device_id
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
     from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
+    # `parent_device_id`: the device the parent runs on, kept with every child it requests (a session's device never
+    # changes once it is set); the partial index `session_waiting_parent_device` holds the waiting first children by it,
+    # the bound of `placement.device_full`
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
-        " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model, requested_by_role, subagent_setting_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-        " 'requested', %s, %s, %s, COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s,"
-        " %s, %s, %s)",
+        " parent_device_id, origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity,"
+        " agent_profile, requested_model, requested_by_role, subagent_setting_model) VALUES (%s, %s, %s, %s, %s, %s,"
+        " %s, %s, %s, %s, %s, 'requested', %s, %s, %s, COALESCE(%s::uuid, (SELECT github_identity FROM hub.session"
+        " WHERE id = %s)), %s, %s, %s, %s)",
         (
             child,
             task.id,
             task.org_id,
             task.wg_id,
             task.owner_id,
-            device,
+            target,
             None if elsewhere else parent.vm_id,
             parent.id,
+            parent.device_id,
             operation_id,
             parent.depth + 1,
             AGENT_KIND,
@@ -195,33 +207,44 @@ def create_child(
             from_setting,
         ),
     )
-    connection.execute(
-        "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
-        " VALUES (%s, 1, 'requested', NULL, %s, %s, NULL)",
-        (child, now, now),
-    )
+    if waits is None:
+        connection.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
+            " VALUES (%s, 1, 'requested', NULL, %s, %s, NULL)",
+            (child, now, now),
+        )
+    else:
+        # only while the hub switch `child_anywhere` is on: the typed reason the child waits for (rule E-92)
+        connection.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
+            " VALUES (%s, 1, 'requested', %s, %s, %s, NULL)",
+            (child, waits.reason, now, now),
+        )
     audit(
         connection,
         Actor(agent_kind(parent.depth), parent.id),
         "session.requested",
         task,
         now,
-        detail={"reason": None, "model_access": None, "model_id": None},
+        detail={"reason": None if waits is None else waits.reason, "model_access": None, "model_id": None},
         session_id=child,
         device_id=parent.device_id,
         target=("session", child),
         on_behalf_of=triggered_by,
     )
-    # the hub decides the model access of the child it creates (ADR-818 section 1)
     if combination is not None and requested_model is not None:
-        # a review subagent of the accepted second program (ADR-1882): its own combination, read by its access below
+        # a review subagent of the accepted second program (ADR-1882): its own combination, read by its access below;
+        # such a child never waits without a device (`placement.device_for` with `runtime`)
         review_child.pin(connection, child, combination, requested_model, now)
-    access.decide_placed(connection, child, now, trigger=access.CHILD, effects=effects)
+    if target is not None:
+        # the hub decides the model access of the child it places (ADR-818 section 1); a waiting one when it is placed
+        access.decide_placed(connection, child, now, trigger=access.CHILD, effects=effects)
     if elsewhere:
         # ADR-631 section 7: the request is the child's first instruction there; the parent's device learns of it
         remote.record_start(connection, child, operation_id, now)
         effects.hint(parent.device_id, remote.RECONCILE_HINT, {})
-    effects.hint(device, START_HINT, {"session_id": str(child)})
+    if target is not None:
+        effects.hint(target, START_HINT, {"session_id": str(child)})
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, child))
     refresh_task(connection, task, now, Actor("device", parent.device_id), effects)
     return child

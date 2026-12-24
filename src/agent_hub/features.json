@@ -401,6 +401,14 @@
         "local": true
       }
     },
+    "child_anywhere": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
     "coordinator_default": {
       "environments": {
         "dev": false,

@@ -7,7 +7,9 @@ the workgroup's session VM, which only an admin of its organization changes, `ag
 A changed task choice re-runs the scheduler for the task's workgroup after the commit, so a waiting session follows
 it at once ("Choose automatically" of a task that still waits with a reason given before rule E-78), and sends the
 task's attention record again with a later `updated_at` (`agent_hub.attention.store.announce`; nothing of the record
-depends on the choice any more).
+depends on the choice any more). While the hub switch `child_anywhere` is on, the request only queues that re-run on
+the scheduler's background thread (`agent_hub.scheduler.signals.on_workgroup`) and answers the task as it committed it,
+before the re-run; off, it runs the re-run itself before it answers, as `develop` does.
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.placement import service
-from agent_hub.scheduler import reschedule, settings
+from agent_hub.scheduler import load, reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -111,7 +113,20 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
         attention.announce(connection, task.id, now, effects)
         wg = task.wg_id
     effects.flush()
-    reschedule.reschedule(context, [wg])
+    # The switch as the app bound it (`load.child_anywhere`), the one the placement and the sweep read. On (ML-17,
+    # Review 2 of #2046 at 0420519e, finding 4): the request runs no pass of the workgroup, which waits for the rows of
+    # other tasks and sessions and for the occupancy lock and grows with the workgroup's waiting sessions (ADR-1191);
+    # it queues the workgroup on the scheduler's background thread (`scheduler_signals.on_workgroup`, the path of the
+    # presence and capacity signals), which places the waiting sessions, the task's own among them; the request does not
+    # wait for that pass, which may run before the task is read below or after the answer (Review 2 at eb162196).
+    if load.child_anywhere():
+        scheduler_signals.on_workgroup(wg)
+    else:
+        # off: the pass of `develop` inside the request, except the first children left from a time the switch was on:
+        # its read of the waiting sessions leaves them out in its SQL (`reschedule.FIRSTS_OUT`) and reads its partial
+        # index, which holds none of them (`session_waiting_ordinary`), and only the background job ends them
+        # (`reschedule.end_leftovers`), so their number adds no statement and no row examined to this request
+        reschedule.reschedule(context, [wg])
     with context.pool.connection() as connection:
         return {"task": rows.task_json(connection, task_id)}
 

@@ -369,6 +369,21 @@ def test_context_markdown_of_the_runner() -> None:
     )
     assert "- Workgroup: Research (`w`)" in other
     assert "- Subagent limits (settings of the platform): unknown" in other.splitlines()
+    # the bounds on a subagent that waits for a device (E-92-V5), apart from the limits and only when sent
+    waiting = harness.context_markdown(
+        org=("o", "O"),
+        workgroup=("w", "W", True),
+        task=("t", "T"),
+        owner="B",
+        rights="read",
+        limits=(5, 0, 0, 0, 20, 100),
+    )
+    assert waiting.splitlines()[5] == (
+        "- Subagent limits (settings of the platform): depth 5, no limit of running subagents, no limit per task, no"
+        " runtime limit; a subagent waits for a device only below 20 live sessions of its task and 100 waiting"
+        " subagents of its parent's device"
+    )
+    assert harness.subagent_limits((5, 0, 0, 0, None, None)) == harness.subagent_limits((5, 0, 0, 0))
 
 
 def test_write_is_atomic_with_fixed_modes(tmp_path: Path) -> None:
