@@ -22,8 +22,9 @@ identity's token:
   token: an access refusal (`404`, SAML single sign-on, an organisation's restriction of OAuth Apps or classic tokens)
   -> `repo_not_accessible` with the one next step (`reach.refusal`, KOR-65: the pipeline holds the operation and asks
   the owner of the task's GitHub identity to take that step), `401` -> `github_not_connected`; any other failure ->
-  `upstream_error` (a
-  pre-check is not retried: the session may request the operation again). Types that write to the repository go
+  `upstream_error` (`access_failed`: a failure of the moment, `GitHubError.retryable`, marks the step's note
+  transient, so the pipeline holds the operation as `github_unavailable` and checks it again, HOT-52; only a lasting
+  failure is refused, and the session may request it again). Types that write to the repository go
   where the identity may write (`fork.route`, HOT-33): the repository itself (with the connection's reach,
   `reach.check_write`), or the identity's fork when it may only read the repository (the data's `fork`), or
   `repo_read_only` at once when no fork can be used. The types that may write labels (`LABEL_TYPES`) also get
@@ -46,9 +47,11 @@ from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, Pre
 ACCESS_FAILED = "The repository could not be checked at GitHub."
 
 
-def _access_failed(error: GitHubError) -> CheckFailed:
-    """`upstream_error` with `ACCESS_FAILED`; a failure of the moment (`GitHubError.retryable`: GitHub's server error,
-    or the hub that could not hand the identity's token, `ops.identity_body`) also marks the step's note transient
+def access_failed(error: GitHubError) -> CheckFailed:
+    """`upstream_error` with `ACCESS_FAILED`, for these pre-checks and `access.client` (the pre-checks of
+    `github.checkout`, `github.commit`, `github.push` and the others built on it); a failure of the moment
+    (`GitHubError.retryable`: GitHub unreachable or its server error, or the hub that could not hand the identity's
+    token, `ops.identity_body`) also marks the step's note transient
     (`quota.unavailable`), so the pipeline holds the operation (`github_unavailable`) and checks it again by itself
     instead of refusing it (HOT-52). Test (a) of 2026-12-23, gap 12: five `github.commit` were refused with this
     message while reads worked, and the session had to repeat them until one went through."""
@@ -70,7 +73,7 @@ async def connection(request: PrecheckRequest) -> PrecheckResult:
     except ops.NotConnected:
         raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
     except GitHubError as error:
-        raise _access_failed(error) from None
+        raise access_failed(error) from None
     return PrecheckResult()
 
 
@@ -93,7 +96,7 @@ async def verified_connection(request: PrecheckRequest) -> PrecheckResult:
             raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
         if error.sso:
             raise CheckFailed("upstream_error", message=ops.SSO_REQUIRED) from None
-        raise _access_failed(error) from None
+        raise access_failed(error) from None
     found = await identity.primary(request.context, request.operation)
     if found is None:  # the record went away in between
         raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED)
@@ -134,5 +137,5 @@ async def repo_access(request: PrecheckRequest) -> PrecheckResult:
             raise refused from None
         if error.kind == "unauthorized":
             raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
-        raise _access_failed(error) from None
+        raise access_failed(error) from None
     return PrecheckResult(data=data)
