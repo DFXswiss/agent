@@ -227,9 +227,10 @@ STAY = {
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
 PARTS = "The consistency tests, the web checks and the release build checks, at the same time"
-"""The step of the job `check` that runs the platform tests, beside them the launcher check (`make launcher-check`)
-and, in a copy of the checkout, the web checks and then the checks of a release build (`make platform-web-check`,
-web/scripts/build-check.mjs); tests/platform/test_ci_start_rule.py pins the scripts of its parts."""
+"""The step of the job `check` that runs the platform tests and, beside them in a copy of the checkout, the web checks
+and then the checks of a release build (`make platform-web-check`, web/scripts/build-check.mjs) and, in a lane of its
+own, the launcher check (`make launcher-check`); a push runs the platform tests alone.
+tests/platform/test_ci_start_rule.py pins the scripts of its parts."""
 TITLES = {
     "platform": "The fast consistency tests of the platform",
     "launcher": "The check of the launcher (ADR-2020)",
@@ -343,20 +344,20 @@ def test_the_light_job_runs_every_listed_test() -> None:
     step = steps[parts]
     assert set(step) == {"name", "env", "run"}
     lines = [line.strip() for line in step["run"].splitlines()]
-    assert lines[lines.index("platform_tests() {") + 1] == f"nice -n 10 {RUN['platform']}"
+    assert lines[lines.index("platform_tests() {") + 1] == f'"${{platform_nice[@]}}" {RUN["platform"]}'
     assert lines[lines.index("launcher() {") + 1 :][:2] == ["make launcher-check", "}"]
     start = lines.index("npm ci --prefix web \\")
     ui = "python3 -I scripts/light_consistency.py ui"
     assert lines[start + 1 : start + 3] == [f"&& {RUN['web']} \\", f"&& {ui} \\"]
     assert "nice -n 19 make platform-web-check" in lines
-    # the platform tests and the launcher check start on every event, the web parts on every event but a push
-    launcher = lines.index("part launcher &")
-    assert lines[launcher - 2 : launcher] == ["trap 'show; exit 1' INT TERM", "part platform_tests &"]
+    # the platform tests start on every event, the web parts and the launcher check on every event but a push
+    assert "part platform_tests &" in lines
     web = lines.index('( cd "$tree" && { part web_static; part web_build; } ) &')
     assert lines[web - 1] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
-    assert web == launcher + 2
-    # no step runs the launcher check alone before the parts any more: the part is the one place that runs it
+    assert lines[web + 1 : web + 3] == ['( cd "$tree" && part launcher ) &', "fi"]
+    # no step runs the launcher check before the parts any more (a push would run it): the part is the one place
     assert [index for index, other in enumerate(steps) if "launcher-check" in str(other.get("run"))] == [parts]
+    assert not any("launcher" in str(other.get("name", "")).lower() for other in steps)
     static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
     assert "light_consistency" not in yaml.safe_dump(static)
     vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
@@ -422,6 +423,10 @@ def start_parts(
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         **(env or {}),
     }
+    # what the step of the job that runs this test told the platform tests about its launcher check is not the
+    # tested step's to inherit
+    for name in ("LAUNCHER_CHECK", "LAUNCHER_CHECK_RESULT", "LAUNCHER_BINARY"):
+        full.pop(name, None)
     with output.open("wb") as out, default_signals():
         proc = subprocess.Popen(
             ["bash", "-e", str(script)],
@@ -510,38 +515,57 @@ WEB_OUTPUT = (
 """What the stand-ins print for the web part when every command passes: `npm ci` and both test runs at the normal
 priority, lint, format and types behind everything else."""
 PLATFORM_OUTPUT = f"nice -n 10\n{RUN['platform']}\n"
-"""What the stand-ins print for the platform part on every event: the tests step back behind the launcher check and
-the web tests."""
+"""What the stand-ins print for the platform part of a dispatch: the tests step back behind the web tests and the
+launcher check. A push runs them alone and without `nice`."""
 LAUNCHER_OUTPUT = "make launcher-check\n"
-"""What the stand-in prints for the launcher part: the same command on every event, at the normal priority."""
+"""What the stand-in prints for the launcher part of a dispatch: the command of the step it replaces, at the normal
+priority. A push does not run it (ADR-1998)."""
 BUILD_OUTPUT = "nice -n 19\nmake platform-web-check\n"
 """What the stand-in prints for the release build part: `git` fails, so the comparison with develop skips nothing."""
 
 
 def test_the_parts_run_side_by_side_and_each_output_has_a_group_of_its_own(tmp_path: Path) -> None:
-    """A dispatch runs all four parts; the web parts run in the copy of the checkout, and no output is interleaved."""
+    """A dispatch runs all four parts; the web parts and the launcher check run in the copy of the checkout, and no
+    output is interleaved."""
     done = run_parts(tmp_path, event="workflow_dispatch")
     assert done.returncode == 0, done.stdout + done.stderr
     assert groups_of(done.stdout) == {
         TITLES["platform"]: ("0", PLATFORM_OUTPUT),
-        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
         TITLES["web"]: ("0", WEB_OUTPUT),
         TITLES["build"]: ("0", BUILD_OUTPUT),
+        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
     }
     assert "::error" not in done.stdout
     assert (tmp_path / "temp" / "check-web" / "web").is_dir()
+
+
+WHERE = """#!/bin/sh
+echo "make $* in $PWD"
+"""
+"""A `make` that prints its call and the directory it runs in."""
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
+def test_a_feature_run_and_the_merge_queue_run_the_launcher_check_in_the_copy(tmp_path: Path, event: str) -> None:
+    """The launcher check writes its build below the directory it runs in. That is the copy of the checkout, so
+    nothing appears in the checkout while the platform tests run there."""
+    proc, output = start_parts(tmp_path, event=event, stand_ins={"make": WHERE})
+    done = end_parts(proc, output)
+    assert done.returncode == 0, done.stdout
+    copy = tmp_path / "temp" / "check-web"
+    assert groups_of(done.stdout)[TITLES["launcher"]] == ("0", f"make launcher-check in {copy}\n")
 
 
 @pytest.mark.parametrize(
     ("fail", "part"),
     [
         ("light_consistency.py platform", "platform"),
-        ("launcher-check", "launcher"),
         ("npm ci", "web"),
         ("light_consistency.py web", "web"),
         ("light_consistency.py ui", "web"),
         ("platform-static-web", "web"),
         ("platform-web-check", "build"),
+        ("launcher-check", "launcher"),
     ],
 )
 def test_a_failing_part_fails_the_step_and_the_other_parts_still_end(tmp_path: Path, fail: str, part: str) -> None:
@@ -564,20 +588,37 @@ def no_result(part: str) -> str:
     return f"::error title={TITLES[part]}::exit code none; see the group of this name"
 
 
-def test_a_push_runs_the_platform_tests_and_the_launcher_check_and_copies_nothing(tmp_path: Path) -> None:
-    """A push runs no web part (ADR-1998) and needs no copy of the checkout; the launcher check runs on a push as on
-    every other event, and its failure fails the push run as the failure of the platform tests does."""
+def test_a_push_runs_the_platform_tests_alone_and_copies_nothing(tmp_path: Path) -> None:
+    """A push runs no web part and no launcher check (ADR-1998): the one group is the platform tests', without
+    `nice`, no copy of the checkout is made and no `make` is called at all."""
     done = run_parts(tmp_path, event="push")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {
-        TITLES["platform"]: ("0", PLATFORM_OUTPUT),
-        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
-    }
+    assert groups_of(done.stdout) == {TITLES["platform"]: ("0", f"{RUN['platform']}\n")}
+    assert "make" not in done.stdout
+    assert sorted(path.name for path in (tmp_path / "temp" / "check-parts").iterdir()) == [
+        "platform_tests.log",
+        "platform_tests.result",
+    ]
     assert not (tmp_path / "temp" / "check-web").exists()
-    for fail, part in (("light_consistency.py platform", "platform"), ("launcher-check", "launcher")):
-        failed = run_parts(tmp_path / part, event="push", fail=fail)
-        assert failed.returncode == 1, failed.stdout + failed.stderr
-        assert errors_of(failed.stdout) == [f"::error title={TITLES[part]}::exit code 7; see the group of this name"]
+    failed = run_parts(tmp_path / "failed", event="push", fail="light_consistency.py platform")
+    assert failed.returncode == 1, failed.stdout + failed.stderr
+    # a launcher check that would fail is not run by a push, so it cannot fail one
+    passed = run_parts(tmp_path / "passed", event="push", fail="launcher-check")
+    assert passed.returncode == 0, passed.stdout + passed.stderr
+    assert "::error" not in passed.stdout
+
+
+def test_the_push_test_sees_a_push_that_runs_the_launcher_check(tmp_path: Path) -> None:
+    """Mutation: a step that starts the launcher check on every event runs it on a push, which the test above
+    refuses."""
+    old = '  ( cd "$tree" && part launcher ) &\nfi\n'
+    run = parts_run()
+    assert run.count(old) == 1
+    mutated = run.replace(old, "fi\npart launcher &\n")
+    done = run_parts(tmp_path, event="push", fail="launcher-check", run=mutated)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "temp" / "check-parts" / "launcher.log").read_text(encoding="utf-8") == LAUNCHER_OUTPUT
+    assert (tmp_path / "temp" / "check-parts" / "launcher.result").read_text(encoding="utf-8").split()[0] == "7"
 
 
 def test_a_part_without_a_result_counts_as_failed(tmp_path: Path) -> None:
@@ -588,18 +629,15 @@ def test_a_part_without_a_result_counts_as_failed(tmp_path: Path) -> None:
     assert run.count(old) == 1
     done = run_parts(tmp_path, event="push", run=run.replace(old, "true"))
     assert done.returncode == 1, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {
-        TITLES["platform"]: ("none", PLATFORM_OUTPUT),
-        TITLES["launcher"]: ("none", LAUNCHER_OUTPUT),
-    }
-    assert errors_of(done.stdout) == [no_result("platform"), no_result("launcher")]
+    assert groups_of(done.stdout) == {TITLES["platform"]: ("none", f"{RUN['platform']}\n")}
+    assert errors_of(done.stdout) == [no_result("platform")]
 
 
-@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "merge_group"])
+@pytest.mark.parametrize("event", ["workflow_dispatch", "merge_group"])
 def test_a_launcher_check_that_never_started_fails_the_step(tmp_path: Path, event: str) -> None:
-    """The launcher check has to run on every event: a step that names the part and does not start it finds no
-    result of it, shows its empty group and fails."""
-    old = "part launcher &\n"
+    """The launcher check has to run in a feature run and in the merge queue: a step that names the part and does
+    not start it finds no result of it, shows its empty group and fails."""
+    old = '  ( cd "$tree" && part launcher ) &\n'
     run = parts_run()
     assert run.count(old) == 1
     done = run_parts(tmp_path, event=event, run=run.replace(old, ""))
@@ -611,30 +649,41 @@ def test_a_launcher_check_that_never_started_fails_the_step(tmp_path: Path, even
 def test_the_part_tests_catch_a_launcher_check_that_does_not_have_to_run(tmp_path: Path) -> None:
     """Mutation: a step that does not name the launcher check among the parts that have to run passes although the
     check fails, which the tests above refuse."""
-    old = "names=(platform_tests launcher)\n"
+    old = "names+=(web_static web_build launcher)\n"
     run = parts_run()
     assert run.count(old) == 1
-    done = run_parts(tmp_path, event="push", fail="launcher-check", run=run.replace(old, "names=(platform_tests)\n"))
+    mutated = run.replace(old, "names+=(web_static web_build)\n")
+    done = run_parts(tmp_path, event="workflow_dispatch", fail="launcher-check", run=mutated)
     assert done.returncode == 0, done.stdout + done.stderr
     assert TITLES["launcher"] not in groups_of(done.stdout)
 
 
-RESULT_NAME = """#!/bin/sh
-echo "result ${LAUNCHER_CHECK_RESULT#"$RUNNER_TEMP"/}"
+LAUNCHER_NAMES = """#!/bin/sh
+echo "result ${LAUNCHER_CHECK_RESULT-unset} binary ${LAUNCHER_BINARY-unset} check ${LAUNCHER_CHECK-unset}"
 """
-"""A `python3` that prints where the step says the launcher check leaves its result, below the runner's temporary
-directory."""
+"""A `python3` that prints what the step tells the platform tests about the launcher check."""
 
 
-def test_the_platform_tests_learn_where_the_launcher_check_leaves_its_result(tmp_path: Path) -> None:
-    """The guard of tests/platform/launcher that reads the launcher's build waits for the result of the part that
-    writes it (`built_binary` of tests/platform/launcher/source.py), so the step names that file to the tests: the
-    very file `part` writes for the part `launcher`."""
-    proc, output = start_parts(tmp_path, event="push", stand_ins={"python3": RESULT_NAME})
+def test_the_platform_tests_learn_where_the_launcher_check_leaves_its_build_and_result(tmp_path: Path) -> None:
+    """The guard of tests/platform/launcher that reads the launcher's build (`built_binary` and `check_skipped` of
+    tests/platform/launcher/source.py) gets from the step, in a feature run, the build the launcher part writes in
+    the copy and the very file `part` writes that part's result to, which it waits for. On a push, which runs no
+    launcher check, it gets neither and is told that the check is skipped."""
+    temp = tmp_path / "temp"
+    proc, output = start_parts(tmp_path, event="workflow_dispatch", stand_ins={"python3": LAUNCHER_NAMES})
     done = end_parts(proc, output)
     assert done.returncode == 0, done.stdout
-    assert groups_of(done.stdout)[TITLES["platform"]] == ("0", "nice -n 10\nresult check-parts/launcher.result\n")
-    assert (tmp_path / "temp" / "check-parts" / "launcher.result").read_text(encoding="utf-8").split()[0] == "0"
+    result = temp / "check-parts" / "launcher.result"
+    binary = temp / "check-web" / "launcher" / "build" / "agent-launcher-darwin-arm64"
+    assert groups_of(done.stdout)[TITLES["platform"]] == (
+        "0",
+        f"nice -n 10\nresult {result} binary {binary} check unset\n",
+    )
+    assert result.read_text(encoding="utf-8").split()[0] == "0"
+    proc, output = start_parts(tmp_path / "push", event="push", stand_ins={"python3": LAUNCHER_NAMES})
+    done = end_parts(proc, output)
+    assert done.returncode == 0, done.stdout
+    assert groups_of(done.stdout) == {TITLES["platform"]: ("0", "result unset binary unset check skipped\n")}
 
 
 @pytest.mark.parametrize(
@@ -759,19 +808,20 @@ def test_a_copy_that_fails_ends_the_step_before_any_part(tmp_path: Path) -> None
 
 
 def test_web_parts_that_cannot_enter_the_copy_fail_the_step(tmp_path: Path) -> None:
-    """The copy of the checkout is gone when the web parts start (a `cp` that removes it): `cd` fails, neither
-    web part runs or leaves a result or an output, and the step shows an empty group for each and fails."""
+    """The copy of the checkout is gone when the web parts and the launcher check start (a `cp` that removes it):
+    `cd` fails, none of the three runs or leaves a result or an output, and the step shows an empty group for each
+    and fails; the launcher check never runs in the checkout instead."""
     gone = '#!/bin/sh\nrmdir "$RUNNER_TEMP/check-web"\n'
     proc, output = start_parts(tmp_path, event="workflow_dispatch", stand_ins={"cp": gone})
     done = end_parts(proc, output)
     assert done.returncode == 1, done.stdout
     assert groups_of(done.stdout) == {
         TITLES["platform"]: ("0", PLATFORM_OUTPUT),
-        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
         TITLES["web"]: ("none", ""),
         TITLES["build"]: ("none", ""),
+        TITLES["launcher"]: ("none", ""),
     }
-    assert errors_of(done.stdout) == [no_result("web"), no_result("build")]
+    assert errors_of(done.stdout) == [no_result("web"), no_result("build"), no_result("launcher")]
     assert not (tmp_path / "temp" / "check-web").exists()
 
 

@@ -6961,15 +6961,15 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # platform-web.yml runs the same commands on the release head.
 
 PARTS_STEP = "The consistency tests, the web checks and the release build checks, at the same time"
-"""The one step of `check` that runs the platform tests, beside them the launcher check and, in a copy of the checkout,
-the web checks and then the release build checks, so the job keeps its limit. Each part is a shell function of the
-step's script
+"""The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the web checks and
+then the release build checks and, in a lane of its own, the launcher check, so the job keeps its limit. Each part
+is a shell function of the step's script
 (`_part`); the rest of the script runs them, and tests/platform/test_light_consistency.py runs the whole step with
 stand-ins (a failing part fails the step, each output has a group of its own)."""
 PARTS_END = "# The parts end here; the rest runs them.\n"
 """The line of the step's script after the last part."""
 PRIORITIES = {
-    "the platform tests beside the launcher check and the web lane": "nice -n 10",
+    "the platform tests beside the web lane and the launcher check": "nice -n 10",
     "lint, format and types of the web client and the E2E harness": "nice -n 19",
     "the release build checks": "nice -n 19",
 }
@@ -6977,13 +6977,15 @@ PRIORITIES = {
 `nice` changes no limit and no check. The web and UI tests (Vitest: hooks and tests with limits of seconds) and
 `npm ci`, which they wait for, keep the normal priority, and so does the launcher check (its Go tests bound their
 calls by a second or two, and a guard of the platform tests waits for its build). The platform tests (180 s per
-test) step back behind them on every event, and what has no limit of its own steps back behind both. Before, a hook
-of `web/tests/ui/setup.ts` ran into its 10 s beside the four workers of the platform tests at the same priority
+test) step back behind them, and what has no limit of its own steps back behind both. Before, a hook of
+`web/tests/ui/setup.ts` ran into its 10 s beside the four workers of the platform tests at the same priority
 (run 51523928787)."""
 LAUNCHER_STEP_RUN = "make launcher-check"
-"""The check of the launcher (ADR-2020, scripts/launcher/check.sh): the part `launcher` of the parts step. It was a
-step of its own before the parts (#2230) and added its 68 to 87 s to the job, which then ran into its limit on a
-push to staging (run 51534817605) and to main (run 51534931486)."""
+"""The check of the launcher (ADR-2020, scripts/launcher/check.sh): the part `launcher` of the parts step in a
+feature run and in the merge queue. It was a step of its own before the parts (#2230), on every event, and added its
+68 to 87 s to the job, which then ran into its limit on a push to staging (run 51534817605) and to main (run
+51534931486). No push runs it any more (ADR-1998, amendment of 2026-12-24): the release head gets it in the job
+`e2e static` of platform-web.yml (tests/platform/test_release_gate.py)."""
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
 """What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
 the step itself."""
@@ -7128,15 +7130,19 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
         "  && python3 -I scripts/light_consistency.py ui \\\n"
         f"  && nice -n 19 {WEB_STATIC_STEP_RUN}\n"
     )
-    # `PRIORITIES`: the platform tests step back on every event, since the launcher check runs beside them on each
-    assert _part(step["run"], "platform_tests") == "nice -n 10 python3 -I scripts/light_consistency.py platform\n"
+    assert _part(step["run"], "platform_tests") == (
+        '"${platform_nice[@]}" python3 -I scripts/light_consistency.py platform\n'
+    )
     runner = step["run"].partition(PARTS_END)[2].split("\n")
-    # a push names and starts no web part; `npm ci` writes only into the copy of the checkout
-    names = runner.index("names=(platform_tests launcher)")
-    assert runner[names : names + 3] == [
-        "names=(platform_tests launcher)",
+    # a push names and starts the platform tests alone; `npm ci` writes only into the copy of the checkout
+    names = runner.index("names=(platform_tests)")
+    # `PRIORITIES`: the platform tests step back only while the other lanes run beside them, never on a push
+    assert runner[names - 1 : names + 4] == [
+        "platform_nice=()",
+        "names=(platform_tests)",
         'if [ "$GITHUB_EVENT_NAME" != push ]; then',
-        "  names+=(web_static web_build)",
+        "  names+=(web_static web_build launcher)",
+        "  platform_nice=(nice -n 10)",
     ]
     assert step["run"].count("nice -n ") == len(PRIORITIES)
     assert '  cp -a "$GITHUB_WORKSPACE/." "$tree/"' in runner[names:]
@@ -7182,52 +7188,78 @@ def test_without_the_web_static_step_the_pin_fails() -> None:
         _web_static_step(workflows)
 
 
+LAUNCHER_START = '  ( cd "$tree" && part launcher ) &'
+"""The line of the parts step that starts the launcher check: in the copy of the checkout, in a lane of its own."""
+
+
 def _launcher_starts(run: str) -> list[str]:
-    """The three lines of the step's script around the start of the part `launcher`, after the parts."""
+    """The lines of the step's script from the condition that keeps a push out to the end of that condition, which
+    hold the start of the part `launcher`."""
     runner = run.partition(PARTS_END)[2].split("\n")
-    start = runner.index("part launcher &")
-    return runner[start - 1 : start + 2]
+    start = runner.index(LAUNCHER_START)
+    return runner[start - 2 : start + 2]
 
 
-def test_the_required_light_job_runs_the_launcher_check_beside_the_platform_tests() -> None:
-    """The check of the launcher is a part of the parts step, so its time no longer adds to the job's: the same
-    command as the step it replaces, with no condition, at the normal priority, in the checkout (not in the copy the
-    web parts enter) and on every event, a push too. It has to run: the step names it among the parts whose result
-    it requires. No other step of the job runs it."""
+def test_no_push_runs_the_launcher_check_and_a_feature_run_runs_it_as_a_part() -> None:
+    """ADR-1998, amendment of 2026-12-24: the push run of `check` on develop, staging and main no longer runs the
+    check of the launcher, as it runs no web part: no step of the job runs it outside the parts step, and the parts
+    step names and starts the part only inside the condition that keeps a push out. A feature run and the merge
+    queue keep it there, as the same command as the step it replaces, with no condition of its own and at the
+    normal priority, in a lane of its own beside the web lane and in the copy of the checkout, so its build never
+    appears in the checkout while the platform tests run. The release head gets it in the release suites
+    (tests/platform/test_release_gate.py)."""
     steps = _pr_check_steps()
     step = _web_check_step()
     assert _part(step["run"], "launcher") == f"{LAUNCHER_STEP_RUN}\n"
     assert [other for other in steps if "launcher-check" in str(other.get("run"))] == [step]
     assert not any("launcher" in str(other.get("name", "")).lower() for other in steps)
-    # started right after the platform tests and before the condition that keeps the web parts from a push
+    # the launcher needs no setup step of its own: scripts/launcher/go.sh fetches its pinned Go
+    assert not any("setup-go" in str(other.get("uses", "")) for other in steps)
     assert _launcher_starts(step["run"]) == [
-        "part platform_tests &",
-        "part launcher &",
         'if [ "$GITHUB_EVENT_NAME" != push ]; then',
+        '  ( cd "$tree" && { part web_static; part web_build; } ) &',
+        LAUNCHER_START,
+        "fi",
     ]
+    assert step["run"].count("part launcher") == 1
     runner = step["run"].partition(PARTS_END)[2].split("\n")
-    assert "names=(platform_tests launcher)" in runner
-    # the guard that reads the launcher's build waits for this part's result (tests/platform/launcher/source.py)
-    export = runner.index('export LAUNCHER_CHECK_RESULT="$logs/launcher.result"')
-    assert runner.index('mkdir "$logs"') < export < runner.index("part platform_tests &")
+    # required only where it runs: named among the parts inside the same condition, never for a push
+    names = runner.index("  names+=(web_static web_build launcher)")
+    assert runner[names - 1] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
+    assert step["run"].count("launcher)") == 2  # that line and the part's title
+    # The guard of tests/platform/launcher that reads the launcher's build: in a feature run the build of the copy,
+    # once the part left its result; on a push it is told that there is no launcher check.
+    between = runner[names : runner.index("trap 'show; exit 1' INT TERM")]
+    copy = between.index('  cp -a "$GITHUB_WORKSPACE/." "$tree/"')
+    assert between[copy + 1 :] == [
+        "  # the guard of the platform tests that reads the launcher's build: the build of the copy, once the",
+        "  # launcher part left its result",
+        '  export LAUNCHER_CHECK_RESULT="$logs/launcher.result"',
+        '  export LAUNCHER_BINARY="$tree/launcher/build/agent-launcher-darwin-arm64"',
+        "else",
+        "  # a push runs no launcher check (ADR-1998), so that guard has no build to read and is skipped",
+        "  export LAUNCHER_CHECK=skipped",
+        "fi",
+    ]
     assert 'logs="$RUNNER_TEMP/check-parts"' in runner
-    # the copy for the web parts is taken before the launcher check writes its build into the checkout
-    assert runner.index('  cp -a "$GITHUB_WORKSPACE/." "$tree/"') < runner.index("part launcher &")
     recipe = (ROOT / "Makefile").read_text(encoding="utf-8").split("\nlauncher-check:\n")[1].split("\n")[0]
     assert recipe == "\tscripts/launcher/check.sh"
     assert not HEAVY_COMMAND.search(LAUNCHER_STEP_RUN)
 
 
 def test_without_the_launcher_part_the_pin_fails() -> None:
-    """Mutation: a parts step that neither holds nor starts the launcher check is refused by the test above."""
+    """Mutation: a parts step that neither holds nor starts the launcher check, or that starts it on every event (a
+    push too), is refused by the test above."""
     run = _web_check_step()["run"]
     body = f"launcher() {{\n  {LAUNCHER_STEP_RUN}\n}}\n"
     assert run.count(body) == 1
     with pytest.raises(AssertionError):
         _part(run.replace(body, ""), "launcher")
-    assert run.count("part launcher &\n") == 1
+    assert run.count(LAUNCHER_START + "\n") == 1
     with pytest.raises(ValueError, match="is not in list"):
-        _launcher_starts(run.replace("part launcher &\n", ""))
+        _launcher_starts(run.replace(LAUNCHER_START + "\n", ""))
+    with pytest.raises(ValueError, match="is not in list"):
+        _launcher_starts(run.replace(LAUNCHER_START + "\nfi\n", "fi\npart launcher &\n"))
 
 
 def _git(cwd: Path, *args: str) -> None:

@@ -64,6 +64,8 @@ def test_the_source_starts_no_program_that_asks_the_directory_service() -> None:
 
 
 def test_the_built_binary_imports_no_directory_function() -> None:
+    if source.check_skipped():
+        pytest.skip("a push runs no launcher check (ADR-1998): the release suites build and check it")
     symbols = [name.removeprefix("_") for name in imported_symbols(built_binary().read_bytes())]
     assert symbols, "the binary imports nothing - no Mach-O file of the launcher"
     found = [name for name in symbols if name.startswith(DIRECTORY_FUNCTIONS)]
@@ -118,6 +120,21 @@ def test_without_a_check_beside_the_tests_the_build_is_read_at_once(
     result.write_text("0 1\n", encoding="utf-8")
     monkeypatch.setenv(source.CHECK_RESULT, str(result))
     assert built_binary() == binary
+
+
+def test_a_run_without_a_launcher_check_skips_the_guard_of_the_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A push run of the job `check` runs no launcher check (ADR-1998) and says so: the guard of the built binary is
+    skipped there instead of building one, which would fetch the Go toolchain. Any other value skips nothing."""
+    name, value = source.CHECK_SKIPPED
+    monkeypatch.setenv(name, value)
+    assert source.check_skipped()
+    with pytest.raises(pytest.skip.Exception, match="a push runs no launcher check"):
+        test_the_built_binary_imports_no_directory_function()
+    for other in ("", "run", value.upper()):
+        monkeypatch.setenv(name, other)
+        assert not source.check_skipped()
+    monkeypatch.delenv(name)
+    assert not source.check_skipped()
 
 
 SERVICE_PROGRAMS = ("launchctl", "pkill", "pgrep", "ps")

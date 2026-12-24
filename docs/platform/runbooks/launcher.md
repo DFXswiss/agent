@@ -78,7 +78,7 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 
 ## 3. Checks
 
-- Light check of every pull request: `make launcher-check` (job `check` of `platform-pr-check.yml`): `gofmt`, `go vet` for Linux and darwin, the Go tests, `TestDropAsRoot` as root where sudo needs no password, and the darwin/arm64 build at `launcher/build/agent-launcher-darwin-arm64`.
+- Light check of every pull request: `make launcher-check` (job `check` of `platform-pr-check.yml` on a feature pull request and in the merge queue, never on a push; on the release head the job `e2e static` of `platform-web.yml`, ADR-1998 as amended 2026-12-24): `gofmt`, `go vet` for Linux and darwin, the Go tests, `TestDropAsRoot` as root where sudo needs no password, and the darwin/arm64 build at `launcher/build/agent-launcher-darwin-arm64`.
 - The guards of `tests/platform/launcher/` read the source, the plist, the installation and the build (L1 to L8) and the order vectors the hub's own code signs (`test_order_vectors.py`).
 - After a change of the hub's signing or of `contracts/launcher/objects.json`: `python3 -I tests/platform/launcher/test_order_vectors.py` writes `launcher/internal/orders/testdata/vectors.json` anew; the Go tests then show whether the launcher still reads every order.
 - The Go tests run on Linux; everything the darwin system calls answer is read by untagged code (`launcher/internal/host/parse.go`) that they test on synthetic buffers.

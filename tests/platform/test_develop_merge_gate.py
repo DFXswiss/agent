@@ -268,16 +268,16 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     tmp_path: Path, branch: str, event: str, ref: str
 ) -> None:
     pushed = _checks_of("push", f"refs/heads/{branch}", tmp_path)
-    # the launcher check is a part of the parts step and runs on a push as on every other event
-    assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform", "launcher-check"} <= pushed
+    assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform"} <= pushed
     # Only light checks run automatically (ADR-1998): the web and E2E static checks, the web consistency and UI tests
-    # and the release build check of the web client left the push run; the release suites run them on the release head
-    # (tests/platform/test_release_gate.py).
+    # and the release build check of the web client left the push run, and so did the check of the launcher (amendment
+    # of 2026-12-24); the release suites run them on the release head (tests/platform/test_release_gate.py).
     moved = {
         "platform-static-web",
         "scripts/light_consistency.py web",
         "scripts/light_consistency.py ui",
         "platform-web-check",
+        "launcher-check",
     }
     assert pushed & moved == set()
     dispatched = _checks_of(event, ref, tmp_path)

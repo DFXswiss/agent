@@ -87,3 +87,45 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - Raise the limit of `static` on `develop` and `staging` to 5 minutes: the budget of 10 runner-minutes per push would not hold, and the owner kept it.
 - Give `static` a minute of `check`: `check` already reached 234 s of 300 s on `develop` and 229 s of 240 s on `staging`.
 - Cache `npm ci`: `npm ci` and the web consistency tests together took about 12 s on GitHub's runner (run 50851134882), so a cache saves seconds, not the 30 s the limit lacked.
+
+## Amendment of 2026-12-24: the check of the launcher leaves the push run of `check`
+
+### Context
+
+- Pull request #2230 added the check of the launcher of [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (`make launcher-check`: `gofmt`, `go vet` for Linux and darwin, the Go tests and the darwin build) to the job `check` as a step of its own before the consistency tests, on every event.
+- That step took 68 to 87 s, alone, before the parts that run side by side.
+- The push run of `check` then ran into its limit without a red test: run 51534931486 on `main` was cancelled at 5 minutes with the platform consistency tests at 83 %, and run 51534817605 on `staging` at 4 minutes with them at 99 %.
+- Decision 5 above had left the push run on `staging` a margin of about 35 s; the step used more than that.
+
+### Owner decision of 2026-12-24
+
+- In the owner's words: „die 10 minuten regel darf nicht verletzt werden“.
+- In English: "the 10 minute rule must not be broken".
+- So no limit is raised on any branch and no job is added to a push: the budget of 10 runner-minutes per push is fully used (decision 6).
+
+### Decision
+
+1. No push run of `check` on `develop`, `staging` or `main` runs the check of the launcher any more, as it runs no web part.
+   The job needs no setup step for it either way: `scripts/launcher/go.sh` fetches the pinned Go itself.
+2. A feature pull request and the merge queue of `develop` keep the check in the job `check`, with the same command, as a part of the step that runs the parts side by side: its result is required there, its output has a group of its own, and a part that fails, is cancelled or never started fails the step.
+   It runs in a lane of its own beside the web lane, in the copy of the checkout the web parts use, so its build never appears in the checkout while the platform tests run there.
+   It keeps the normal priority like the Vitest runs, since its Go tests bound their calls by a second or two; the platform tests step back behind both.
+3. One guard of `tests/platform/launcher` reads the build of the launcher.
+   In a feature run the step names it the build of the copy and the result of the launcher part, which the guard waits for; on a push the step says that there is no launcher check, and the guard is skipped instead of fetching the Go toolchain and building inside a push run.
+4. The release head gets the check in the release suites: the job `e2e static` of `platform-web.yml` runs `make launcher-check`, and the release gate requires that job by name (`REQUIRED_JOBS`) at exactly the release head before `main`.
+   The suites start by hand only, so the step costs no second of a push.
+   The platform suite (`platform-runner`) runs every test of `tests/platform/launcher` on the release head as before, the guard of the built binary included.
+5. The limits and the budget sums stay as decision 6 names them.
+
+### Consequences
+
+- The push run of `check` is again what decision 5 describes: the JSON and Markdown checks and the platform consistency tests, without the 68 to 87 s of the launcher step.
+- A launcher that is not formatted, fails `go vet` or a Go test, or does not build shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`; each pull request still gets the check before its merge.
+- The release suites cost 68 to 87 s more in the job `e2e static`, whose limit is 9 minutes.
+- `tests/platform/test_ci_start_rule.py` and `tests/platform/test_light_consistency.py` pin that no push runs the launcher check and that a feature run requires it, `tests/platform/test_develop_merge_gate.py` that a dispatch and a queue run still run it, `tests/platform/test_release_gate.py` the step of `e2e static`, and `tests/platform/test_ci_budget.py` the unchanged sums.
+
+### Alternatives
+
+- Run the launcher check beside the platform tests on a push as well: it needs the processor the tests use, and a push that is already near its limit gains nothing certain.
+- A job of its own for the launcher check on a push: one more automatic job, which the budget of 10 runner-minutes has no room for.
+- A higher limit of `check` on `staging` or `main`: the budget would not hold, and the owner kept it.
