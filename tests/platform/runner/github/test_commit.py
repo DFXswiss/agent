@@ -22,6 +22,7 @@ import httpx
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner import bulkio
 from agent_runner.contexts import gittree
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import client as github_client
@@ -1272,6 +1273,33 @@ def test_a_client_keeps_only_an_answer_named_by_its_sha_with_a_token() -> None:
             anonymous.keep(KEPT_PATH, merge_base.LISTING_QUERY, b"{}")
             assert anonymous.kept(KEPT_PATH, merge_base.LISTING_QUERY) is None
             assert anonymous.cache.entries == {}
+
+    asyncio.run(body())
+
+
+def test_only_a_large_kept_answer_is_parsed_in_the_bulkio_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #2452: a kept answer of `client.LARGE_ANSWER_BYTES` and more (a whole repository's listing) is parsed
+    in the `bulkio` pool; a small one is parsed in place as before, without a step in the pool."""
+    real_run = bulkio.run
+    pooled: list[Callable[..., Any]] = []
+
+    async def run(work: Callable[..., Any], *args: Any, **keywords: Any) -> Any:
+        pooled.append(work)
+        return await real_run(work, *args, **keywords)
+
+    monkeypatch.setattr(bulkio, "run", run)
+    padding = "a" * github_client.LARGE_ANSWER_BYTES
+    large = f'{{"sha":"x","padding":"{padding}"}}'.encode()
+
+    async def body() -> None:
+        async with mock_client(httpx.MockTransport(no_request)) as client:
+            client.keep(KEPT_PATH, merge_base.LISTING_QUERY, b'{"sha":"x"}')
+            assert (await client.request("GET", KEPT_PATH, params=merge_base.LISTING_QUERY)).data == {"sha": "x"}
+            assert pooled == []
+            client.keep(KEPT_PATH, merge_base.LISTING_QUERY, large)
+            answer = await client.request("GET", KEPT_PATH, params=merge_base.LISTING_QUERY)
+            assert answer.data == {"sha": "x", "padding": padding}
+            assert len(pooled) == 1
 
     asyncio.run(body())
 

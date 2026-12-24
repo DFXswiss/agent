@@ -99,6 +99,10 @@ MAX_REFUSAL_BYTES = 64 * 1024
 """How much of a refused Git fetch's body is read for its classification (`upload_pack`)."""
 MAX_BODY_BYTES = 16 * 1024 * 1024
 """Upper bound of a JSON answer (pages of at most 100 items; pull-request patches are bounded by GitHub)."""
+LARGE_ANSWER_BYTES = 1024 * 1024
+"""A kept answer of an object named by its SHA of at least this many bytes - the size of one piece of the pool's file
+work (`bulkio.PIECE_BYTES`) - is parsed in the `bulkio` pool (`request`): the recursive tree listing of a whole
+repository (about 9 MB for 36 000 entries). Ordinary answers of a few KiB are parsed in place, without the pool."""
 RATE_WAIT_MAX_S = 60.0
 DEFAULT_RETRY_AFTER_S = quota.DEFAULT_WAIT_S
 RETRY_AFTER_MAX_S = 3600.0
@@ -825,8 +829,10 @@ class GitHubClient:
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
             self.count(resource, endpoint, "cached")
-            # parsed in the `bulkio` pool, never in the event loop's thread: such an answer may be the recursive tree
-            # listing of a whole repository (`commit.own_listing`)
+            if len(cached.raw) < LARGE_ANSWER_BYTES:
+                return _from_cache(cached)
+            # the recursive tree listing of a whole repository (`commit.own_listing`): parsed in the `bulkio` pool,
+            # never in the event loop's thread
             return await bulkio.run(_from_cache, cached)
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
