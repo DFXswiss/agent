@@ -133,7 +133,7 @@ from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.append import AGENT_APPENDER
 from agent_hub.orgs.routes import parse_id, user_id
-from agent_hub.requests.store import authorizes_write, bind_record
+from agent_hub.requests.store import authorizes_write, bind_record, login_record
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
@@ -484,6 +484,11 @@ async def put_device_credential(
         records.lock_owner(connection, owner_id, owner_kind)
         if not writer(connection, owner_kind, share=True) or not allowed(connection, owner_kind):
             raise HubError("forbidden")
+        slot = None if body.request_id is None else login_record(connection, UUID(body.request_id))
+        if slot is not None and slot != records.primary_id(connection, owner_id, kind, owner_kind):
+            # a `program.login` that names a subscription (ADR-1882 amendment of 2026-12-24) never writes another one:
+            # a further one is written by its ID (`PUT /v1/device/subscriptions/{id}`)
+            raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
             telegram.require_stored(connection, owner_id, body.bot_id)
