@@ -5,8 +5,8 @@ replaced stays in `hub.row_history` (E-66). This module puts the versions of the
 each one whether the hub merging every finished pull request into the default branch by itself would have merged that
 head: the decision is of exactly the pull request's head, and no rule fails but the ones that rule lifts (`LIFTED`: a
 finished draft leaves draft by itself; where Review 2 follows the merge, `selfmerge.REVIEW2_AFTER`, a missing Review 2
-holds nothing, whatever the switch says now). A head whose decision only waited for a person's order (`person`) has no
-failing rule, so its class of ADR-1276 holds nothing back here.
+and its merge blockers hold nothing, whatever the switch says now). A head whose decision only waited for a
+person's order (`person`) has no failing rule, so its class of ADR-1276 holds nothing back here.
 
 It compares each such head with what happened and with the review records of that head:
 

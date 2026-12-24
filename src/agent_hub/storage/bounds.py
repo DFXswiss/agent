@@ -940,6 +940,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per GitHub Actions run, attempt and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
         ),
+        "gh_review": (
+            "latest",
+            "one row per GitHub pull request review and bound owner, replaced by its newer fact (ADR-2032 S3b)",
+        ),
+        "gh_review_thread": (
+            "latest",
+            "one row per GitHub review thread and bound owner, each delivery's fact merged into it (ADR-2032 S3b)",
+        ),
         "gh_pull_event": (
             "record",
             "one row per action of a pull request GitHub delivered, appended only (ADR-2032; the timeline of the"

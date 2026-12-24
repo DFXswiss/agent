@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-22).
 It amends [ADR-902](902-no-ci-before-review-1.md) (the gate posts a status before each dispatch; the last step of each light job runs after a failure, pinned whole).
 It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (the jobs of the release suites show in no pull request's checks; each suite shows as a commit status).
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the release suites are removed, so a heavy suite's status shows on the commit it tested and on no release pull request; `platform-heavy-results-check.yml` posts the status `heavy results check`, which the ruleset of `staging` requires.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -52,9 +53,11 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
    `platform-web.yml` has three independent jobs and no aggregator, so each has its own context `platform-web / <job> (workflow_dispatch)`.
 5. Every job that posts holds `statuses: write` besides `contents: read`.
    A called workflow gets no more rights than its calling job (GitHub's reusable workflows), so each call of a suite in `platform-release-suites.yml` and the call of `platform-guest-linux.yml` in `platform-runner.yml` grant both; the workflow-level `contents: read` stays.
+   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): `heavy-results.yml` calls the suites now.
 6. No context is the name of a check run, a required check or a release gate status, and none starts with a required check's name and ` / `, which the hub would count for that check.
    A push or merge queue run posts no status: its check runs already show on the pull request.
    The one exception is the status `release source branch` of the release source check that the release automation dispatches ([ADR-943](943-release-pull-request-within-seconds.md), addendum): its context is that required check on purpose, because GitHub does not evaluate the check run of a dispatched run for a required check; its step is the pinned final step of point 1.
+   Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the status `heavy results check` is the second one, for the same reason; its job is named `heavy results check run`.
 7. `tests/platform/dispatch_status.py` pins every status step, and `tests/platform/test_dispatch_status.py` checks the steps, their order, conditions, rights and contexts and runs the script with a fake `gh`.
    `tests/platform/test_ci_start_rule.py` pins the gate's new script and lets the last step of a light job run after a failure only exactly as pinned.
 
@@ -73,6 +76,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11 (th
   Changed by the amendment of 2026-12-23 (below): a suite with an aggregator ends that `pending` itself, in its own run and in the run the release suites call.
 - The release pull requests `develop` -> `staging` and `staging` -> `main` keep showing the light checks of their head's push run.
 - Until now the heavy suites of the release suites showed on the release pull request only through the status `release gate`; now each suite also shows its own status.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): they show there no more; the gate's item `heavy results` stands for them.
 - Until now only the release gate held `statuses: write`; now the gate `ci-after-review-1.yml` and every job that posts a status of this decision hold it too, each job with exactly `contents: read` and `statuses: write`, and `tests/platform/test_release_gate.py` allows no other.
   Changed by the amendment of 2026-12-23 (below) only in that a suite with an aggregator gains one job of that kind, `cancelled`.
 - A job that runs the head's code now runs with a token that may write any status of the repository, `release gate` included.

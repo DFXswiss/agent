@@ -822,6 +822,13 @@ The comparison drafts #2250, #2251, #2253 and #2254 are deferred as they are; S3
   S3c: the import of section 4.6 with the timeline of every open pull request and `gh_table_scope`, paced in the background lane and counted by S0's counter.
   Amended on 2026-12-23 (#2243): S3b is built in two pull requests; the binding is the precondition of every later reader.
   S3b (#2243): the binding of section 4.1 and the owner mapping of section 4.5 with its routes, behind the switch `github_owner_map`; S3b-2: the tables of reviews, review comments, review threads and issues, each written bound to its owner like every other row.
+  Amended on 2026-12-24 (#2258): S3b-2 keeps only what a reader of the hub reads of today, behind `github_mirror`: `gh_review`, an ordinary review with its author, state, commit and submission time, and `gh_review_thread`, a review thread by the ID of its first comment with its resolution.
+  A review comment is kept only as the thread it names; its text, its line and issues are left out until a package names a reader of them.
+  A review's facts follow the order rules of S3a by the submission time, and a dismissal is final, as a deletion is.
+  A thread payload carries no time of its resolution, so a thread's facts are merged in one statement that ends in the same row in every order: no resolution while no thread event named one, the one state every thread event named, `conflict` once two named different states.
+  Only `resolved` tells a resolved thread; no row, no resolution, `unresolved` and `conflict` block, and a thread's reason is never closed by a later fact.
+  The hooks the hub creates do not subscribe `pull_request_review_thread` (`agent_hub.webhooks.deliveries.EVENTS`); until a package adds it, the threads hold a resolution only from the deliveries of a hook that sends it.
+  While the switch `records_decide` is on, the comparison skips the review records of a listed and coordinated repository, whose reviews come from the records; an old result of such a row and its share of the running totals stay as they were.
 - Amended on 2026-12-22 (S3a, #2110): the anchor's query does not exist before S7, so S3a compares with the rows the pull reader of today writes from its reconciliation and its reads after deliveries; their `written_by` says which.
   The causes of S3a are `repository_unknown`, `not_projected` (no delivery of the object since the hook; the import of S3c brings them), `mirror_behind`, `core_behind`, `projection` and, for a review record, `ended`.
   Amended on 2026-12-23 (#2110): a difference of a row whose object has an open reason `tie` has the cause `tie` of its own, so a known tie is not counted as a defect of a projection.

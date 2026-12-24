@@ -240,7 +240,8 @@ class Source:
     base: str
     state: str
     mergeable: str | None
-    """GitHub's answer on a conflict with the base as it is now; None while a move of the base made it old."""
+    """GitHub's answer on a conflict of this head with the base as it is now; None while the hub has none: after a move
+    of the head or of the base until GitHub answered again."""
     now: datetime
     pull_read_at: datetime
     rules: Mapping[str, Any] | None = None

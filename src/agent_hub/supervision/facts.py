@@ -26,9 +26,9 @@
   invalid, never
   an older one in its place (`review2_of`); a
   head that counts none while a valid Review 2 record's model was never read leaves the pull request unread.
-- For a task in the working mode `coordinator` only the pull requests the mode handed back to it count, each marked
-  `Pull.handed` (`agent_hub.coordinator.store.handed_back`, ADR-1417 addendum "The hand-back"): the mode runs every
-  other one, which is then neither a case nor unread.
+- For a task in the working mode `coordinator` only the pull requests the mode gives no job count - handed back to the
+  task, or with a head that adds nothing to its base -, each marked `Pull.handed`
+  (`agent_hub.coordinator.store.left_to_task`): the mode runs every other one, which is then neither a case nor unread.
 - A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
   only when the reader or a `pull_request` webhook rewrites the row, never by the write of a check or of a push of the
   base, `agent_hub.pulls.handoff`) or a reconciliation of its repository that started since then
@@ -65,7 +65,7 @@ import psycopg
 from agent_hub.attention.derive import RUNNING_OPERATION_STATES, derive
 from agent_hub.attention.store import person_input, read_inputs_all
 from agent_hub.coordinator import texts
-from agent_hub.coordinator.store import handed_back, review2_unread, reviews_of
+from agent_hub.coordinator.store import left_to_task, review2_unread, reviews_of
 from agent_hub.pulls import review_source
 from agent_hub.sessions import failover
 
@@ -109,7 +109,7 @@ _PULLS_OF = (
     + ", p.base, (%s AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = p.repo_id"
     " AND o.number = p.number AND o.head_sha = p.head_sha AND o.kind IN ('notice', 'start'))),"
     " (p.mergeable = 'conflict' AND p.mergeable_head_sha = p.head_sha), "
-    + handed_back(task="ct.task_id", repo="r.full_name", repo_id="p.repo_id", number="p.number")
+    + left_to_task(task="ct.task_id", repo="r.full_name", repo_id="p.repo_id", number="p.number")
     + " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = %s AND ct.role = ANY(%s) AND ct.at > %s AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"

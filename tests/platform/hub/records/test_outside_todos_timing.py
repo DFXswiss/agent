@@ -36,6 +36,17 @@ from agent_hub.http import timing
 from agent_hub.operations import limits, review_records
 from agent_hub.records import review, store
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.conftest import (
+    checkpoints,
+    desk,
+    fleet,
+    fresh_chains,
+    fresh_state,
+    outbox,
+    published,
+    task_signals,
+    world,
+)
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
 from tests.platform.hub.device.support import Fleet
@@ -57,6 +68,19 @@ ROUND_TODO = (
     " WHERE t.task_id = %s AND r.head_sha = %s AND r.kind = 'review' AND r.run = 1"
 )
 """The to-do the round's Review 1 record opened (not measured)."""
+__all__ = [
+    "checkpoints",
+    "desk",
+    "fleet",
+    "fresh_chains",
+    "fresh_state",
+    "outbox",
+    "published",
+    "task_signals",
+    "world",
+]
+"""The fixtures of the contexts suites (`tests/platform/hub/contexts/conftest.py`), taken as
+`tests/platform/hub/records/test_outside_hub_timing.py` takes them: for this module alone."""
 
 
 @pytest.fixture(autouse=True)
