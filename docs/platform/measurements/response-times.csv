@@ -580,7 +580,7 @@ PUT /v1/subscriptions/{id},120.2,2026-12-19T04:00:54.091Z
 PUT /v1/subscriptions/{id}/addresses,4.2,2026-12-24T21:10:34.670Z
 GET /v1/subscriptions/{id}/limits,2.9,2026-12-24T20:40:02.499Z
 GET /v1/support/releases,0,0
-POST /v1/tasks,1084.6,2026-12-24T08:57:32.813Z
+POST /v1/tasks,7.9,2026-12-24T22:25:22.027Z
 POST /v1/tasks/rank,0,0
 GET /v1/tasks/{task},285.4,2026-12-24T08:58:09.290Z
 PUT /v1/tasks/{task}/agent-profile,0,0

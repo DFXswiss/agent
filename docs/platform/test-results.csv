@@ -10,7 +10,7 @@ hostchrome/isolation,2026-12-24T20:50:39Z,217.695,1,pass
 hub volume/automation and boards,2026-12-24T13:32:14Z,187.823,4,fail
 hub volume/calls,2026-12-24T13:32:14Z,2289.544,4,fail
 hub volume/tasks and topics,2026-12-24T13:32:14Z,2213.124,4,fail
-hub/agents,2026-12-24T13:41:48Z,480.448,4,fail
+hub/agents,2026-12-24T22:50:13Z,117.949,2,pass
 hub/analysis and attachments,2026-12-24T20:54:30Z,85.124,1,pass
 hub/attention,2026-12-24T14:29:04Z,397.616,4,fail
 hub/audit,2026-12-24T21:14:58Z,161.169,4,pass
@@ -98,7 +98,7 @@ hub/requests,2026-12-24T13:34:43Z,151.296,4,pass
 hub/scheduler,2026-12-24T13:40:12Z,155.284,4,fail
 hub/scheduler: occupancy,2026-12-24T14:27:25Z,138.125,4,fail
 hub/scheduler: placement and reach,2026-12-24T13:49:48Z,230.101,4,fail
-hub/sessions,0,0,,
+hub/sessions,2026-12-24T22:30:19Z,48.416,2,pass
 hub/sessions: device state and recovery,2026-12-24T13:40:37Z,224.754,4,fail
 hub/sessions: routing,2026-12-24T13:34:17Z,376.495,4,pass
 hub/sprints,2026-12-24T13:40:10Z,173.951,4,fail
@@ -107,7 +107,7 @@ hub/stream,2026-12-24T13:40:37Z,313.663,4,fail
 hub/stream: terminal,2026-12-24T14:42:43Z,22.872,4,fail
 hub/subscriptions,2026-12-24T13:34:27Z,374.587,4,fail
 hub/supervision,2026-12-24T14:04:40Z,254.508,4,fail
-hub/tasks,2026-12-24T13:45:26Z,557.571,4,fail
+hub/tasks,2026-12-24T22:31:54Z,221.447,2,pass
 hub/tasks: creation and prompts,2026-12-24T13:45:13Z,261.120,4,fail
 hub/tasks: query,2026-12-24T13:54:23Z,343.275,4,fail
 hub/telegram and telemetry,2026-12-24T13:50:17Z,215.552,4,fail

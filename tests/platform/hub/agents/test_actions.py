@@ -73,7 +73,7 @@ def test_the_agent_reads_and_changes_the_account_like_its_user(browser: FakeBrow
     settings = {"model_access": "auto", "model_id": None, "locale": "de"}
     # `theme` and `work_notifications` (every preference on by default): the hub of the tests has work management
     # switched on (WM-04, WM-16a, `due` of WM-09), and `conflict_fixes` with the feature `auto_fix_conflicts` (ADR-1088
-    # section 8)
+    # section 8), `offer` and `rule` of automation (WM-14)
     stored = {
         **settings,
         "fallback": {"own_to_dfx": False, "operator_to_platform": True},
@@ -84,6 +84,8 @@ def test_the_agent_reads_and_changes_the_account_like_its_user(browser: FakeBrow
             "conflict_fixes": True,
             "due": True,
             "mentioned": True,
+            "offer": True,
+            "rule": True,
             "sprint": True,
             "status": True,
         },
