@@ -827,7 +827,8 @@ WORK_THROUGH = [
     "- a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;",
     "- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next"
     " job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends"
-    " are treated like those of any other task;",
+    " are treated like those of any other task, and so they are while each of its open pull requests has no change yet"
+    " or is driven for another task;",
     "- an instruction of a person that asks only for an answer, a plan or a stop;",
     "a task of `person.request` that is not closed",
     "a turn that failed or was cut, a turn after which an instruction already waits",
@@ -1042,15 +1043,16 @@ SWITCHED = {
     "hub_self_merge": [
         "Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class:",
         "The hub also takes a finished draft out of draft once both reviews are recorded at its head",
-        "Into `develop` of DFXswiss/agent, where records decide, the hub merges on a clean Review 1 record and green"
-        " checks alone",
+        "Into `develop` of DFXswiss/agent the hub takes a draft out of draft on a clean Review 1 and green checks"
+        " alone, also while your session still works, and where records decide it merges on a clean Review 1 record",
         'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
         " sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone;",
         "The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every"
         " condition holds on exactly its current head:",
-        "While the hub merges by itself, every finished pull request into `develop` is one the platform merges by"
-        " itself.",
-        "While the hub merges by itself, a pull request into `develop` needs no such request:",
+        "While the hub merges by itself, every finished pull request into `develop` of a listed, coordinated core"
+        " repository is one the platform merges by itself, except those that stay with a person below.",
+        "While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository needs"
+        " no such request:",
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""
@@ -1220,30 +1222,42 @@ def test_every_replaced_sentence_stands_in_the_rules_while_its_switch_is_off() -
 
 
 SELF_MERGE_REVIEWS = (
-    "Into `develop` of DFXswiss/agent the hub's merge and Ready need Review 1 alone without an open merge blocker"
+    "Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone without an open merge blocker"
 )
-"""The finding classes' exception for the hub's own merge: it holds where the records decide and the hub merges by
-itself, beside the general sentence of `finding_classes` on merge and Ready."""
+"""The finding classes' exception for the hub's own merge: its Ready reads the switch alone
+(`agent_hub.operations.readying.refusal_of`), its merge the records as well, beside the general sentence of
+`finding_classes` on merge and Ready."""
+LATER_HEADS = "Into `develop` of DFXswiss/agent the Review 2 record of a later head follows Ready and the merge as well"
+"""The records' exception for a later head while the hub merges by itself (review to-do of #2676)."""
+SELF_MERGE_STATES = [
+    frozenset({"finding_classes"}),
+    frozenset({"hub_self_merge"}),
+    frozenset({"records_decide"}),
+    frozenset({"finding_classes", "hub_self_merge"}),
+    frozenset({"hub_self_merge", "records_decide"}),
+    harness.RULE_SWITCHES,
+]
+SELF_MERGE_STATE_IDS = ["finding_classes", "hub_self_merge", "records_decide", "classes", "records", "all"]
 
 
-@pytest.mark.parametrize(
-    "switches",
-    [
-        frozenset({"finding_classes"}),
-        frozenset({"hub_self_merge"}),
-        frozenset({"finding_classes", "hub_self_merge"}),
-        frozenset({"finding_classes", "hub_self_merge", "records_decide"}),
-        harness.RULE_SWITCHES,
-    ],
-    ids=["finding_classes", "hub_self_merge", "without-records", "together", "all"],
-)
+@pytest.mark.parametrize("switches", SELF_MERGE_STATES, ids=SELF_MERGE_STATE_IDS)
 def test_the_finding_classes_name_review_2_after_the_merge_only_with_the_hub_s_own_merge(
     switches: frozenset[str],
 ) -> None:
-    """Review 2 of #2662: the sentence on merge and Ready of the finding classes names the exception of `develop` of
-    DFXswiss/agent exactly while the classes, the hub's own merge and the records are on."""
-    on = {"finding_classes", "hub_self_merge", "records_decide"} <= switches
+    """Review 2 of #2662 and the reviews of #2676: the sentence on merge and Ready of the finding classes names the
+    exception of `develop` of DFXswiss/agent exactly while the classes and the hub's own merge are on."""
+    on = {"finding_classes", "hub_self_merge"} <= switches
     assert (SELF_MERGE_REVIEWS in flat_of(switches)) is on
+
+
+@pytest.mark.parametrize("switches", SELF_MERGE_STATES, ids=SELF_MERGE_STATE_IDS)
+def test_a_later_head_s_review_2_follows_the_merge_only_with_the_hub_s_own_merge_and_the_records(
+    switches: frozenset[str],
+) -> None:
+    """The reviews of #2676: the records' rule on a later head names the exception of `develop` of DFXswiss/agent
+    exactly while the hub's own merge and the records are on."""
+    on = {"hub_self_merge", "records_decide"} <= switches
+    assert (LATER_HEADS in flat_of(switches)) is on
 
 
 STATES = [frozenset(), *(frozenset({name}) for name in sorted(harness.RULE_SWITCHES)), harness.RULE_SWITCHES]

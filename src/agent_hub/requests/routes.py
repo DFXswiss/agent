@@ -46,7 +46,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.features import ORG_SUBSCRIPTIONS
+from agent_hub.features import ORG_PROGRAM_SUBSCRIPTIONS, ORG_SUBSCRIPTIONS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import Notification, publish_rows_async
@@ -94,7 +94,8 @@ class EmptyBody(BaseModel):
 
 class RequestBody(EnvelopeBody):
     """Body of `POST /v1/device-requests`: the envelope, for a company identity the organization, and the slot of a
-    root (KOR-73: the subscription a `claude.login` fills; roots of different slots run side by side)."""
+    root (KOR-73: the subscription a `claude.login` or a `program.login` fills; roots of different slots run side by
+    side)."""
 
     org_id: Annotated[str, Field(pattern=UUID_PATTERN)] | None = None
     slot: Annotated[str, Field(pattern=UUID_PATTERN)] | None = None
@@ -233,6 +234,7 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
             root_key=context.config.platform_root_key,
             kinds=store.request_kinds(context.config.features),
             org_subscriptions=context.config.features.enabled(ORG_SUBSCRIPTIONS),
+            org_program_subscriptions=context.config.features.enabled(ORG_PROGRAM_SUBSCRIPTIONS),
         )
         if created.replayed:
             return created, []

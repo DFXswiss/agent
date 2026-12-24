@@ -530,6 +530,30 @@ def hold(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool = Fa
     return held
 
 
+_REPAIRING = (
+    "SELECT EXISTS (SELECT 1 FROM hub.pr_fix WHERE pull_id = %s AND head_sha = %s AND state = ANY(%s)"
+    " AND cleared_at IS NULL)"
+)
+"""An order of the pull request's head stands: ordered, handed or taken, and no clean read cleared it (`repairing`)."""
+
+
+def repairing(connection: Connection, pull_id: UUID, head: str, *, conflict: bool) -> bool:
+    """Whether an order of auto-fix for the head stands, which the coordinator that leads the pull request waits for
+    instead of ordering the same conflict again (`agent_hub.coordinator.machine.Facts.fix_open`). For a `conflict` the
+    pull request's advisory lock (`PULL_LOCK`) is tried first and kept until the coordinator's decision is committed: so
+    auto-fix, which reads that decision under the same lock (`hold`, `_led`), never orders beside it; a lock another
+    transaction holds counts as an order that stands, and the next pass reads again."""
+    if conflict:
+        tried = connection.execute(
+            "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id))
+        ).fetchone()
+        if not cast(tuple[bool], tried)[0]:
+            return True
+    # a statement of its own after the lock, so it reads what the holder before committed
+    row = connection.execute(_REPAIRING, (pull_id, head, [*OPEN, TAKEN])).fetchone()
+    return bool(cast(tuple[bool], row)[0])
+
+
 def _row(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool) -> bool:
     """Create the decision row when missing and take it; with `wait`, the pull request's advisory lock is taken first,
     in the same statement (the subquery is evaluated before the row is inserted)."""

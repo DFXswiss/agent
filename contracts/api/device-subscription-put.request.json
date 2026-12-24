@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-subscription-put.request.json",
   "title": "PUT /v1/device/subscriptions/{id} request",
-  "description": "A user's further subscription record written by a device while answering a claude.login request of that user (request_id), or without request_id re-sealed under the owner's current CK epoch when the stored version is under an older one (ADR-090 sections 1 and 2).",
+  "description": "A user's further subscription record written by a device while answering a claude.login request of that user (request_id), or without request_id re-sealed under the owner's current CK epoch when the stored version is under an older one (ADR-090 sections 1 and 2). Also an organization's further openai_subscription record (ADR-1882, amendment of 2026-12-24): with request_id of a program.login whose slot is this ID, a new one only while the switch org_program_subscriptions is on; the primary one is written through PUT /v1/device/credentials/{owner}/openai_subscription.",
   "type": "object",
   "properties": {
     "owner_id": {
