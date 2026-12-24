@@ -1397,9 +1397,7 @@ async def _purge_one(
         await _withdraw_marked(env, now, "credential_deleted")
 
 
-async def _other_held(
-    env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str], record: str
-) -> bool:
+async def _other_held(env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str], record: str) -> bool:
     """The gateway of `session` holds another record of `owner` than the purged `record`, by its installed stamp or -
     after a restart of the daemon - by the holder its row keeps, and this device still caches that one. A holder that
     names no record counts as the purged one."""

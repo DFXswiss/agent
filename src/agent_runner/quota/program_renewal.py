@@ -504,9 +504,7 @@ class ProgramRenewer:
             merged = {name: value for name, value in now_body.items() if name != "relogin"}
             merged.update({name: new[name] for name in TOKEN_FIELDS if name in new})
             version = int(current["header"]["version"])
-            sealed = await cache.seal(
-                self.context, slot.owner, KIND, _record_id(current), version=version, body=merged
-            )
+            sealed = await cache.seal(self.context, slot.owner, KIND, _record_id(current), version=version, body=merged)
             merged.clear()
             rebased = Pending(slot, version, current, sealed)
             await _keep(self.context, rebased, item.id)
