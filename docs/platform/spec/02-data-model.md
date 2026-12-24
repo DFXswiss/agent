@@ -2127,6 +2127,11 @@ audit row.
 - Table: `subscription_address` [AO]
   - Columns: `id` PK (identity), `record_id` (the `credential` it belongs to, no foreign key), `org_id`, `epoch` NULL (at least 1), `sealed` NULL (exactly 496 characters), `reason` CHECK in (`written`,`login`), `author_id` NULL, `written_at`; `sealed`, `epoch` and `author_id` are set exactly when `reason = 'written'`; index (`record_id`, `org_id`, `id` DESC)
   - Notes: the e-mail address of a subscription sealed for the members of one organization (ADR-1892 §6c, 04-crypto.md §4.4d, hub migration `20261223200000_subscription_address`); the current address of a record in an organization is its row with the highest `id`; a person's login with a new account appends a row without `sealed` (`reason` `login`); never changed or deleted
+  - Notes: migration `20261224090137_subscription_address_head` adds `record_version` NULL (at least 1: the record version the writer opened) and the reason `absent` (the opened version names no address: a row without `sealed`), and the trigger `subscription_address_head` (after insert, enabled always) that keeps `subscription_address_head`
+- Table: `subscription_address_head`
+  - Columns: `record_id`, `org_id`, `history_id` (the `subscription_address` row it holds), `epoch` NULL, `sealed` NULL (exactly 496 characters), `reason` CHECK in (`written`,`login`,`absent`), `record_version` NULL, `written_at`; PK (`record_id`, `org_id`); `sealed` and `epoch` are set exactly when `reason = 'written'`
+  - Notes: the current row of `subscription_address` per record and organization (ADR-1892 §6c, hub migration `20261224090137_subscription_address_head`), written only by the insert trigger of that table, which replaces a row only with a newer one (`history_id`)
+  - Notes: every read of the current addresses and the clear of a login probe its primary key; no export carries it, a restore fills it again from the restored rows
 - Table: `quota_limit`
   - Columns: `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at`
   - Notes: the latest observed limit of an owner's own subscription (`quota.limited`, ADR-081 §6, KOR-50)

@@ -5671,6 +5671,7 @@
    "/properties/version/maximum": "integer"
   },
   "contracts/api/subscription-addresses.response.json": {
+   "/properties/unchanged/maximum": "answer",
    "/properties/written/maximum": "answer"
   },
   "contracts/api/org-pull-todos.response.json": {

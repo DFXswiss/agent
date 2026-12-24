@@ -241,12 +241,20 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   A body that does not pass is never written, so it never ends a stored address.
   The hub takes the write under the share locks of the organizations' rows and of the record's row, so a write and a login, an upload or a change of an organization's members or epochs never interleave.
   A writer whose verified record names no address writes the organization with `sealed` null, which ends the stored address with a cleared row; a record that does not verify or open is never written.
+  That cleared row names the reason `absent` and the record version it ends, so the address is not due again before a later version.
+  A request names at most 50 addresses; a writer whose record is due in more organizations writes it in several requests, and a refused record never stops the others.
+  A stored address the write names again unchanged is not appended again (`unchanged` of the answer).
+  Unchanged means the same sealed text of the same record version under the same epoch; a new sealing of the same version and epoch is written, because the hub cannot read whether the stored text opens or names the record's address.
+  A refused later request of a record keeps the organizations the earlier requests stored: the agent tool names them in `written` and the refusal with the other organizations in `skipped`.
+  An organization whose current key or verified log the web lost between choosing the organizations and sending them is named `unwritable` with the record, as one the web never held a key of.
+  The deletion of a record, the creation of one under a retired ID and a login with a new account also clear a row that ended an address as `absent`, so a record created again under the same ID and version is due again.
 - Limit 1 - a person's login with a new account: the login (`claude.login` with `request_id`) runs on a platform device (`src/agent_hub/subscriptions/routes.py:520-525`), which holds no member key.
   A device reads an organization's scope only while a workgroup of it is assigned to it (`src/agent_hub/log/state.py:287-288`), and from P7 of ADR-538 a runner of the platform holds no organization scope at all (`docs/platform/key-model.md:383`).
   So the device cannot seal the new address.
   The hub clears the stored addresses of that record in the same transaction as the record's write (`addresses.clear_for_login`, `src/agent_hub/subscriptions/routes.py:541-544`), and the owner's client - an admin's for an organization's record - writes the new ones, one per organization, in one request with its next visit.
   The same clear runs when a device stores a login of the primary record of a subscription kind - a person's or an organization's `claude_subscription` or `openai_subscription` - while it answers a request (`PUT /v1/device/credentials/{owner}/{kind}`, `src/agent_hub/credentials/routes.py:474-477`); its renewal keeps the addresses.
   Until then the row says why with its ID and the repair (`admins_login`, `owner_login`), never the former account's address.
+  The clear runs only when the login stored a new version: a repeat of a login already stored clears nothing.
   The owner's own upload of the primary record (`PUT /v1/me/credentials/{kind}`) clears the same way when it names another account than the stored version, or none, and keeps the addresses for the same account.
   The second program's record (`openai_subscription`) names no account (`account_ref`), so every new version the owner uploads clears its addresses; a repeat of the stored bytes keeps them.
 - Limit 2 - the operator's pool in an organization without an operator member: such an organization's scope key is wrapped only for its members, so nobody who opens the record can seal for it; the row stays without an address and says so with its ID and the step that works (`outside`: an admin of the organization adds a platform operator as a member, whose next visit stores it).
@@ -255,6 +263,11 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
 - The reasons a row names, each with the subscription's ID and a repair that works, in German, English and the agent tool (`subscriptions.address.missing.*`, `agent_platform/subaddresses.MISSING`): the hub's `admins`, `owner`, `admins_login`, `owner_login`, `outside`.
   The reader adds `unopened` (a sealed address that does not open with the key), `unloaded` (an answer without the address, or a key of the organization the reader does not hold), `none`, `unverifiable`, `program`, `file` (a token file) and `gone` (no longer in the reader's list).
   The agent tool names its own command where the page names a visit or a reload.
+  The hub also names `absent`: the record's verified login names no address, for example a setup token, and the owner's next login with the account's login stores one.
+  The hub decides the reason over the organizations the record's owner may write for: an address stored while a pool's owner was a member of an organization the owner left is never shown there, and the row says `outside`, also while another operator is a member.
+  Such a row's step is a support request naming the ID, so that the owning operator becomes a member, because only that operator opens the record.
+  A row never names both an address and a reason: `subscription_address` holds exactly one of `sealed` and `missing`.
+  The summary rows of the agent tool and of its history carry the reason as `address_missing` beside `title`.
 - Visible ID, a justified deviation from C9 of [ADR-796](796-calm-pages.md) (also on its sub-pages of C4): a row without an address shows its subscription's ID in the sentence, because the ID is the one fact that tells two such rows apart and the repair (an admin's or the owner's command, a support request) names it; the copy control stays beside the title.
   `web/tests/core/names-class.test.ts` lists each of these sentences in `ID_MESSAGES`.
 - Removed: the event kind `subscription.address` and everything around it - the hub's writer check and bound (`agent_hub.events.addresses`), the paged reads and the address book of the web (`web/src/ui/subscriptions/addressBook.ts`) and of the agent tool (`Account.subscription_addresses`).
@@ -267,6 +280,8 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   `tests/platform/hub/subscriptions/test_subscription_address.py` measures `GET /v1/me/subscriptions`, `GET /v1/orgs/{org}/subscriptions?records=sealed` and `PUT /v1/subscriptions/{id}/addresses` as routes, every single request within 100 ms.
   It measures `PUT /v1/device/subscriptions/{id}`, `PUT /v1/device/credentials/{owner}/{kind}` and `GET /v1/sessions/{id}` statement by statement only: the clear of a login (`addresses.clear_for_login`) and the three statements of `annotate` for the most entries one session serves, each within 100 ms.
   The figures come from the timing job of `platform-runner`, which a person starts.
+  The current address of a record and organization is read from `hub.subscription_address_head` (migration `20261224090137_subscription_address_head`), one row per pair kept by an insert trigger of the history, on its primary key; no read scans the history of a pair.
+  The write takes the organizations' rows and the record's row on their primary keys, then one insert; the clear of a login one insert from the head on its primary key.
 
 ### 7. Performance
 
