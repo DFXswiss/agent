@@ -58,6 +58,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "subagent_max_total": 0,
         "subagent_max_runtime_seconds": 0,
         "subagent_max_task_live": 20,  # no 0: the sessions of a task while a first child waits (#2046)
+        "subagent_max_device_waiting": 100,  # no 0: the waiting first children of a device (#2046)
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)
@@ -176,6 +177,7 @@ def test_the_limits_section_carries_the_subagent_settings(fleet: Fleet) -> None:
         "subagent_max_total": 100,
         "subagent_max_runtime_seconds": 3600,
         "subagent_max_task_live": 20,  # the default of `SubagentLimits` (#2046)
+        "subagent_max_device_waiting": 100,  # the default of `SubagentLimits` (#2046)
         "release_bases": ["staging", "main"],
         "release_heads": ["develop", "staging", "main"],
         "pull_page_link": True,  # PR-2279: the switch of the tests' hub (every feature on)

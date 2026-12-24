@@ -2,11 +2,11 @@
 extension point `<area>/device_state.py:SECTION`).
 
 - `limits`: `{"api": 13, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
-  "subagent_max_runtime_seconds", "subagent_max_task_live" (optional), "release_bases", "release_heads"}` - the
-  release branches the runner measures a `github.merge` and an auto-merge candidate against
-  (`agent_hub.operations.releases`) and the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, as
-  `agent_hub.config.SubagentLimits` defines and publishes them: 0 = no limit, except `subagent_max_task_live`, which
-  has no 0). The limits are the one source of the runner: its pre-check of
+  "subagent_max_runtime_seconds", "subagent_max_task_live" (optional), "subagent_max_device_waiting" (optional),
+  "release_bases", "release_heads"}` - the release branches the runner measures a `github.merge` and an auto-merge
+  candidate against (`agent_hub.operations.releases`) and the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, as
+  `agent_hub.config.SubagentLimits` defines and publishes them: 0 = no limit, except `subagent_max_task_live` and
+  `subagent_max_device_waiting`, which have no 0). The limits are the one source of the runner: its pre-check of
   `subagent.request`, the runtime end of children, `get_context.limits` and the harness context. `pull_page_link`
   (PR-2279) is the hub's switch of that name, which the device's rule of pull request texts takes
   (`agent_runner.github.pull_page.publish`); `finding_classes` (ADR-2294) is the hub's switch of that name, with

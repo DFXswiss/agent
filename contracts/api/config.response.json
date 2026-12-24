@@ -89,6 +89,10 @@
         "subagent_max_task_live": {
           "$ref": "../common.json#/$defs/positive",
           "description": "E-92-V5: subagent limit of the hub's settings (ADR-088 section 2, AGENT_HUB_SUBAGENT_MAX_TASK_LIVE): while the hub switch child_anywhere is on, a first child waits for a device only while its task has fewer sessions that have not ended; no 0. Absent from an older hub"
+        },
+        "subagent_max_device_waiting": {
+          "$ref": "../common.json#/$defs/positive",
+          "description": "E-92-V5: subagent limit of the hub's settings (ADR-088 section 2, AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING): while the hub switch child_anywhere is on, a first child waits for a device only while fewer first children of the sessions of its parent's device wait without a device; no 0. Absent from an older hub"
         }
       },
       "required": [

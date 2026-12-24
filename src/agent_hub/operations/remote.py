@@ -152,7 +152,11 @@ WAITS_SQL = (
     " WHERE t.session_id = c.id AND t.seq = 1) END"
 )
 """The eleventh column of `listing` while the hub switch `child_anywhere` is on: the typed reason of a first child that
-waits since its registration (`agent_hub.operations.placement.Waits`, rule E-92), from its first transition."""
+waits since its registration (`agent_hub.operations.placement.Waits`, rule E-92), from its first transition. The
+registration admits such a child only while fewer of them wait for the sessions of its parent's device than the hub
+setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` (`agent_hub.operations.placement.device_full`), so `listing` holds at
+most that many of them, at most a tenth of its contract's entries (`agent_hub.config.MAX_SUBAGENT_DEVICE_WAITING`),
+and never cuts the list."""
 
 
 def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:

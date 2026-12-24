@@ -254,7 +254,7 @@ ADRs exist in both repositories and are cited by number only.
   - Handling: as built
 - §: §4.1 `GET /v1/config`
   - As built: `limits` = `request_body_bytes`, `event_batch_bytes`, `events_per_request`, `event_ct_bytes`, `terminal_ct_bytes`, `whiteboard_text_bytes`, `session_certificate_seconds`, `invite_user_seconds`, `invite_device_seconds`, `invite_max_seconds`, `device_request_seconds`, `subagent_max_depth`, `subagent_max_running`, `subagent_max_total`,
-    `subagent_max_runtime_seconds` and the optional `subagent_max_task_live` (the subagent values are hub settings, 0 = no limit except `subagent_max_task_live`, which has no 0, ADR-088 §2; `contracts/api/config.response.json`).
+    `subagent_max_runtime_seconds` and the optional `subagent_max_task_live` and `subagent_max_device_waiting` (the subagent values are hub settings, 0 = no limit except those two, which have no 0, ADR-088 §2; `contracts/api/config.response.json`).
   - Source: agent-core: decisions/CTR-01.md #13; ADR-088
   - Handling: as built
 - §: §4.1 `GET /v1/health`

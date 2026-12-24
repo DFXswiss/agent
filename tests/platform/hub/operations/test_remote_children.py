@@ -16,19 +16,21 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub import config
 from agent_hub.audit.chain import AUDIT_LOCK, try_audit_lock
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import AGENT_CODEX, CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
-from agent_hub.operations.register import CHILD_VERSION_REFUSAL, TASK_LIVE_REFUSAL
+from agent_hub.operations.register import CHILD_VERSION_REFUSAL, DEVICE_WAITING_REFUSAL, TASK_LIVE_REFUSAL
 from agent_hub.scheduler import jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
@@ -1812,16 +1814,54 @@ def test_with_the_switch_on_choosing_a_task_device_never_waits_for_a_row_and_the
     def choose() -> None:
         answers.append(browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None}).status_code)
 
-    with psycopg.connect(migrated_db.writer_url) as holder:
-        with holder.transaction():
-            holder.execute(_HOLD[held], (waiting,))
-            request = threading.Thread(target=choose)
-            request.start()
-            request.join(timeout=30)
-            assert not request.is_alive()  # it answered while the row is held: it waited for no row
-            assert answers == [200]
+    with psycopg.connect(migrated_db.writer_url) as holder, holder.transaction():
+        holder.execute(_HOLD[held], (waiting,))
+        request = threading.Thread(target=choose)
+        request.start()
+        request.join(timeout=30)
+        assert not request.is_alive()  # it answered while the row is held: it waited for no row
+        assert answers == [200]
     scheduler_signals.wait()
     assert waiting in turned
+
+
+def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_per_workgroup(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2046 at eb162196, finding 3: while the one worker thread runs a pass of the task's workgroup that
+    does not end, repeated `PUT /v1/tasks/{task}/placement` requests and signals of another workgroup leave one pending
+    entry per workgroup (each request adds one entry under the lock and walks no backlog). Once the pass ends, the
+    workgroup whose requests came while its own pass ran gets one more pass, and the other workgroup gets its pass."""
+    assert load.child_anywhere()
+    task, _parent = ops.session()
+    scheduler_signals.wait()
+    wg, other = UUID(ops.desk.wg), UUID(new_id())
+    started, release = threading.Event(), threading.Event()
+    passes: list[tuple[str, tuple[Any, ...]]] = []
+
+    def blocked(where: str, params: tuple[Any, ...]) -> None:
+        passes.append((where, params))
+        started.set()
+        release.wait(timeout=30)
+
+    monkeypatch.setattr(scheduler_signals, "run", blocked)
+    scheduler_signals.on_workgroup(wg)
+    assert started.wait(timeout=30)  # the worker runs the pass of the task's workgroup and does not end it
+    browser = ops.scene.writer.browser
+    for _ in range(20):
+        response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
+        assert response.status_code == 200, response.text
+        scheduler_signals.on_workgroup(other)
+    by_wg = [entry[1:] for entry in scheduler_signals._pending if entry[1] == scheduler_reschedule.BY_WG]
+    assert by_wg == [(scheduler_reschedule.BY_WG, (wg,)), (scheduler_reschedule.BY_WG, (other,))]
+    release.set()
+    scheduler_signals.wait()
+    assert [item for item in passes if item[0] == scheduler_reschedule.BY_WG] == [
+        (scheduler_reschedule.BY_WG, (wg,)),
+        (scheduler_reschedule.BY_WG, (wg,)),
+        (scheduler_reschedule.BY_WG, (other,)),
+    ]
+    assert not scheduler_signals._pending
 
 
 def test_with_the_switch_off_choosing_a_task_device_runs_the_pass_of_develop_inside_the_request(
@@ -1839,7 +1879,7 @@ def test_with_the_switch_off_choosing_a_task_device_runs_the_pass_of_develop_ins
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text
     assert waiting in turned
-    assert [args for args in queued if args[0] == scheduler_reschedule.BY_WG] == []
+    assert [args for args in queued if args[1] == scheduler_reschedule.BY_WG] == []
 
 
 class _Counted:
@@ -2295,6 +2335,87 @@ def test_a_first_child_waits_only_while_its_task_is_below_the_setting_and_the_co
         ops.device.id,
     )
     assert read <= 2 * int(own), (read, own)
+
+
+def _waiting_of_device(ops: Ops, device: Actor, count: int) -> None:
+    """`count` first children that wait without a device for a working main session of `device`, each of another task,
+    as the registration writes them (`agent_hub.operations.children.create_child`: with `parent_device_id`)."""
+    for _ in range(count):
+        task, parent, now = new_id(), new_id(), ops.hub.clock()
+        values = (task, ops.desk.org, ops.desk.wg, ops.desk.scene.writer.id)
+        ops.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",
+            parent,
+            *values,
+            device.id,
+            now,
+        )
+        ops.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, parent_device_id, depth,"
+            " state, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'requested', %s)",
+            new_id(),
+            *values,
+            parent,
+            device.id,
+            now,
+        )
+
+
+def test_the_waiting_first_children_of_a_device_stay_below_the_setting_across_its_tasks(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #2046 at eb162196, finding 2 (the hub setting `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING`, 3 here, the
+    bound per task far above): three tasks on the parent's device - two with one waiting first child and a third whose
+    first child brings the device to its bound - each below its own bound per task; the next request of any of them is
+    denied `limit_exceeded` (`register.DEVICE_WAITING_REFUSAL`, the code of the subagent limits of ADR-088 section 2)
+    and makes no child, and the device state still lists every waiting child (nothing is cut). Two first children that
+    wait for sessions of the other device count for that device alone: it stays below the bound, and they do not count
+    for the parent's device. The count (`placement.WAITING_OF_DEVICE_SQL`) reads the partial index
+    `session_waiting_parent_device` alone and examines at most the bound's entries, whatever other devices hold."""
+    monkeypatch.setattr(binding, "task_live_max", lambda: 20)
+    monkeypatch.setattr(binding, "device_waiting_max", lambda: 3)
+    parents = [_leftover_parent(ops) for _ in range(3)]
+    children = _requested(ops, parents[0], 1, monkeypatch)
+    # after the first `_requested` no re-run of the scheduler takes them: two first children of the other device that
+    # wait while the parent's device admits its second and third
+    _waiting_of_device(ops, ops.scene.other_device, 2)
+    children += [child for parent in parents[1:] for child in _requested(ops, parent, 1, monkeypatch)]
+    assert _states(ops, children) == ["requested", "requested", "requested"]
+    for parent in parents:
+        _denied(ops, parent, DEVICE_WAITING_REFUSAL)
+    listed = {item["session_id"]: item for item in _state(ops, ops.device)["remote_children"]}
+    assert [listed[child]["state"] for child in children] == ["requested", "requested", "requested"]
+    device, other = UUID(ops.device.id), UUID(ops.scene.other_device.id)
+    with ops.hub.pool.connection() as connection:
+        assert placement.device_full(connection, device, 3)
+        assert not placement.device_full(connection, other, 3)
+        assert placement.waiting_full(connection, UUID(new_id()), device) == placement.DEVICE_WAITING
+        assert placement.waiting_full(connection, UUID(new_id()), other) is None
+    indexes, examined = _examined(ops, placement.WAITING_OF_DEVICE_SQL, (device, 3))
+    assert indexes == {"session_waiting_parent_device"}, indexes
+    assert examined <= 3, examined
+    indexes, examined = _examined(ops, placement.WAITING_OF_DEVICE_SQL, (other, 3))
+    assert indexes == {"session_waiting_parent_device"}, indexes
+    assert examined <= 2, examined
+
+
+def test_the_waiting_bound_of_a_device_keeps_its_listing_within_the_contract() -> None:
+    """Review 2 of #2046 at eb162196, finding 2: the waiting first children the device state lists
+    (`remote_children`, at most `maxItems` of `contracts/api/device-state.response.json`) are bounded per device by
+    `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING`, at most `config.MAX_SUBAGENT_DEVICE_WAITING` (1000): a tenth of the 10000
+    entries, the rest stays for the children placed elsewhere, the attempts and the children ended within the hour that
+    the listing held before #2046."""
+    path = Path(__file__).resolve().parents[4] / "contracts" / "api" / "device-state.response.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    [most] = [
+        form["properties"]["remote_children"]["maxItems"]
+        for form in document["oneOf"]
+        if "remote_children" in form.get("properties", {})
+    ]
+    assert most == 10_000
+    assert config.MAX_SUBAGENT_DEVICE_WAITING * 10 == most
+    assert config.DEFAULT_SUBAGENT_MAX_DEVICE_WAITING <= config.MAX_SUBAGENT_DEVICE_WAITING
 
 
 @pytest.mark.parametrize("anywhere", [True, False], ids=["on", "off"])

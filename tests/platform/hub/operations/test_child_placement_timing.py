@@ -27,7 +27,9 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
   `remote_children` (`remote.listing`, whose statement then reads the reason of a waiting child), the registration's
   count of the sessions of a task that have not ended (`placement.task_full`, `_task_counts`) with `OTHERS` waiting
   first children of other tasks on other devices beside it - for the parent's task at its bound (the worst case) and
-  for a task below it (the common case) -, the parent's `GET /v1/device/state`
+  for a task below it (the common case) -, the registration's count of the first children that wait for the sessions
+  of a device (`placement.device_full`, `_device_counts`) beside the same `OTHERS` - for the parent's device at its
+  bound and for another device below it -, the parent's `GET /v1/device/state`
   and `PUT /v1/tasks/{task}/placement` while `TRIES` children wait, with the switch on (it queues the re-run of the
   workgroup on the scheduler's signal thread, `signals.on_workgroup`) and then rolled off (it re-runs the scheduler for
   the workgroup inside the request, whose read of the waiting sessions leaves the children out in its SQL,
@@ -55,6 +57,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub import config
 from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.operations import placement, remote
 from agent_hub.scheduler import load, reschedule
@@ -322,14 +325,40 @@ WITH d AS (SELECT array_agg(id) AS a FROM hub.device WHERE id <> %(device)s),
     INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)
     SELECT {v7}, t.a[1 + i %% cardinality(t.a)], %(org)s, %(wg)s, %(owner)s, d.a[1 + i %% cardinality(d.a)], 0,
       'working', %(now)s
-    FROM d, t, generate_series(1, %(count)s) i RETURNING id, task_id)
-INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)
-SELECT {v7}, p.task_id, %(org)s, %(wg)s, %(owner)s, p.id, 1, 'requested', %(now)s FROM parents p
-RETURNING id, parent_session_id, task_id
+    FROM d, t, generate_series(1, %(count)s) i RETURNING id, task_id, device_id)
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, parent_device_id, depth, state,
+  created_at)
+SELECT {v7}, p.task_id, %(org)s, %(wg)s, %(owner)s, p.id, p.device_id, 1, 'requested', %(now)s FROM parents p
+RETURNING id, parent_session_id, task_id, parent_device_id
 """.replace("{v7}", V7)
 """`OTHERS` other tasks, each with a working main session on a device other than the parent's and one first child that
-waits without a device (the rows of a registration, without their transitions): the waiting first children of other
-tasks and devices beside the parent's task while the registration's count of a task's sessions is measured."""
+waits without a device (the rows of a registration, without their transitions, with the device of its parent as
+`agent_hub.operations.children.create_child` writes it): the waiting first children of other tasks and devices beside
+the parent's task and device while the registration's counts of a task's sessions and of a device's waiting first
+children are measured."""
+
+
+def _device_counts(ops: Ops, other: UUID, *, figures: dict[str, list[float]]) -> None:
+    """The registration's count of the first children that wait for the sessions of a device (`placement.device_full`,
+    Review 2 of #2046 at eb162196, finding 2) with `_OTHERS_WAITING` beside it: for the parent's device at its bound -
+    the bound set to the `TRIES` children of its parent that wait - and for another device of the estate below the
+    upper bound of the setting (`config.MAX_SUBAGENT_DEVICE_WAITING`) with its share of the `OTHERS`."""
+    device = UUID(ops.device.id)
+    [(waiting,)] = ops.desk.rows(
+        "SELECT count(*) FROM hub.session WHERE parent_device_id = %s AND device_id IS NULL AND state = 'requested'",
+        ops.device.id,
+    )
+    assert int(waiting) >= TRIES, waiting  # the `TRIES` children of the parent that wait (`_made`)
+    bound = int(waiting)
+    with ops.hub.pool.connection() as connection:
+        assert placement.device_full(connection, device, bound)
+        figures[f"placement.device_full (at its bound of {bound}, {OTHERS} other first children waiting)"] = _slowest(
+            lambda: placement.device_full(connection, device, bound)
+        )
+        assert not placement.device_full(connection, other, config.MAX_SUBAGENT_DEVICE_WAITING)
+        figures[f"placement.device_full (another device below its bound, {OTHERS} waiting)"] = _slowest(
+            lambda: placement.device_full(connection, other, config.MAX_SUBAGENT_DEVICE_WAITING)
+        )
 
 
 def _task_counts(ops: Ops, owner: psycopg.Connection[Any], task: str, *, figures: dict[str, list[float]]) -> None:
@@ -366,6 +395,7 @@ def _task_counts(ops: Ops, owner: psycopg.Connection[Any], task: str, *, figures
         figures[f"placement.task_full (a task below its bound, {OTHERS} other tasks waiting)"] = _slowest(
             lambda: placement.task_full(connection, below, bound)
         )
+    _device_counts(ops, UUID(str(made[0][3])), figures=figures)
     ended = [row[0] for row in made] + [row[1] for row in made]
     with owner.transaction():
         owner.execute(

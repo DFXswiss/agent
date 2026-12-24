@@ -72,7 +72,8 @@
     ["requested_by_role", "boolean"],
     ["subagent_setting_model", "text"],
     ["retry_of", "uuid"],
-    ["active_at", "timestamp with time zone"]
+    ["active_at", "timestamp with time zone"],
+    ["parent_device_id", "uuid"]
   ],
   "unique": [
     "task_id, agent_path",
@@ -88,7 +89,8 @@
     "(created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND (parent_session_id IS NOT NULL) AND (retry_of IS NULL))",
     "(wg_id, created_at, id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND ((parent_session_id IS NULL) OR (retry_of IS NOT NULL)))",
     "(task_id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))",
-    "(task_id) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"
+    "(task_id) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))",
+    "(parent_device_id) WHERE ((device_id IS NULL) AND (state = 'requested'::text) AND (parent_session_id IS NOT NULL) AND (retry_of IS NULL))"
   ],
   "closed": [
     ["model_access", ["subscription", "api_key", "platform"]],
@@ -138,7 +140,8 @@
       "ADR-1032 section 2, migration 20261212110636_subagent_model: the model a child took from the owner's setting",
       "migration 20261215151500_session_retry_of (#1310): for the hub's next attempt of a child a device refused",
       "with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session",
-      "V57, migration 20261222182519_session_active_order: the newest transition's received_at, else created_at"
+      "V57, migration 20261222182519_session_active_order: the newest transition's received_at, else created_at",
+      "ADR-1191, #2046, migration 20261224093003_session_parent_device: the device of a child's parent at its request"
     ],
     "plaintext_allowed": [
       "ordinals joined by dots, a subagent's place below its main agent (ADR-095)"
@@ -155,7 +158,8 @@
       "ADR-1191, #2046, migration 20261223212858_session_waiting_first: the first children left waiting, oldest first",
       "ADR-1191, #2046, migration 20261223230756_session_waiting_ordinary: the waiting sessions but the first children",
       "ADR-1191, #2046, migration 20261224093000_session_task_live: the sessions of a task that have not ended",
-      "ADR-1191, #2046, migration 20261224093001_session_release_open_task: the open release marks of a task"
+      "ADR-1191, #2046, migration 20261224093001_session_release_open_task: the open release marks of a task",
+      "ADR-1191, #2046, migration 20261224093004_session_waiting_parent_device: the waiting first children by device"
     ],
     "closed": [
       "ADR-631, migration 0103_task_move_marks",

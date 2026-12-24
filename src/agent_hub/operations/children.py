@@ -175,12 +175,15 @@ def create_child(
     elsewhere = target != parent.device_id
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
     from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
+    # `parent_device_id`: the device the parent runs on, kept with every child it requests (a session's device never
+    # changes once it is set); the partial index `session_waiting_parent_device` holds the waiting first children by it,
+    # the bound of `placement.device_full`
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
-        " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model, requested_by_role, subagent_setting_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-        " 'requested', %s, %s, %s, COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s,"
-        " %s, %s, %s)",
+        " parent_device_id, origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity,"
+        " agent_profile, requested_model, requested_by_role, subagent_setting_model) VALUES (%s, %s, %s, %s, %s, %s,"
+        " %s, %s, %s, %s, %s, 'requested', %s, %s, %s, COALESCE(%s::uuid, (SELECT github_identity FROM hub.session"
+        " WHERE id = %s)), %s, %s, %s, %s)",
         (
             child,
             task.id,
@@ -190,6 +193,7 @@ def create_child(
             target,
             None if elsewhere else parent.vm_id,
             parent.id,
+            parent.device_id,
             operation_id,
             parent.depth + 1,
             AGENT_KIND,

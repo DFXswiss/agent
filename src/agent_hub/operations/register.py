@@ -223,6 +223,7 @@ child, its `session`/`task` frames and the `session.start` hint).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -309,6 +310,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task, lock_tasks
 from agent_hub.tasks import requests
 
+log = logging.getLogger(__name__)
 Connection = psycopg.Connection[Any]
 OperationType = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$", max_length=64)]
 Epoch = Annotated[int, Field(ge=1, le=2**31 - 1)]
@@ -361,6 +363,11 @@ task holds as many sessions that have not ended as the hub setting `AGENT_HUB_SU
 subagent limit of the hub (ADR-088 section 2, check H4, `agent_hub.operations.limits.subagent_limit`), which every
 runner answers with the sentence that names the subagent limits and their settings
 (`agent_runner.subagents.limits.denied_message`) and the task's attention shows as `limit_reached`."""
+DEVICE_WAITING_REFUSAL = "limit_exceeded"
+"""The error code of a `subagent.request` denied because no usable eligible device has room for the child now and as
+many first children of the sessions of its parent's device wait without a device as the hub setting
+`AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows (`agent_hub.operations.placement.Waits.full` naming that setting, only
+while the hub switch `child_anywhere` is on): the code of every subagent limit, as `TASK_LIVE_REFUSAL`."""
 
 
 class DedupeRequest(Strict):
@@ -1607,8 +1614,12 @@ def _child_placement(
         old = placement.below_minimum(connection, parent.device_id)
         if old:
             return "denied", CHILD_VERSION_REFUSAL, None
-        if isinstance(device, placement.Waits) and device.full:
-            return "denied", TASK_LIVE_REFUSAL, None  # a subagent limit of the hub's settings (ADR-088 section 2)
+        if isinstance(device, placement.Waits) and device.full is not None:
+            # a subagent limit of the hub's settings (ADR-088 section 2): the runners know the one code, the hub's log
+            # names the setting reached
+            log.info("subagent.request %s denied limit_exceeded: %s reached", request.operation_id, device.full)
+            by_task = device.full == placement.TASK_LIVE
+            return "denied", TASK_LIVE_REFUSAL if by_task else DEVICE_WAITING_REFUSAL, None
         # rule E-92: no full or ineligible device is named for want of one, and this parent cannot wait elsewhere
         return "denied", CHILD_MODEL_REFUSAL if device is None else CHILD_CAPACITY_REFUSAL, None
     return state, error_code, device

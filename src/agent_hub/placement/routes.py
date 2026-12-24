@@ -117,7 +117,8 @@ def _put_task(context: HubContext, user: UUID, task_id: UUID, device: UUID | Non
     # Review 2 of #2046 at 0420519e, finding 4): the request runs no pass of the workgroup, which waits for the rows of
     # other tasks and sessions and for the occupancy lock and grows with the workgroup's waiting sessions (ADR-1191);
     # it queues the workgroup on the scheduler's background thread (`scheduler_signals.on_workgroup`, the path of the
-    # presence and capacity signals), which places the waiting sessions, the task's own among them, right after it.
+    # presence and capacity signals), which places the waiting sessions, the task's own among them; the request does not
+    # wait for that pass, which may run before the task is read below or after the answer (Review 2 at eb162196).
     if load.child_anywhere():
         scheduler_signals.on_workgroup(wg)
     else:

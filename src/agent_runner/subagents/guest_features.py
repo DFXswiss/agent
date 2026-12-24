@@ -313,6 +313,11 @@ SUBAGENT_RETRY = Change("SUBAGENT-RETRY")
 """The guest change that knows `reason` and `cause` in the failed and the running answer of `get_subagent_result`
 (`subagents.retries`): a guest without it gets these answers without the fields."""
 
+WAITING_LIMITS = Change("E-92-V5-WAITING-LIMITS")
+"""The guest change that knows the optional `subagent_max_task_live` and `subagent_max_device_waiting` in
+`get_context.limits` (E-92-V5, ADR-088 section 2): a guest without it gets the limits without them
+(`agent_runner.subagents.limits.context_limits`), as its contract allows no further field."""
+
 
 def move_code(code: Any) -> Any:
     """The code a guest without `MOVES` knows; any other value as it is."""
