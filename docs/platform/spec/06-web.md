@@ -5890,11 +5890,14 @@ Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads 
   When the settings of "Name and mode" are stored and the name fails, the dialog says that the settings are saved and the name is not and keeps the typed name: it holds the board as the hub answered it, so saving again writes only the name, and a later change of the settings is sent at the version the hub answered.
   Closed then, the dialog reads the section again; a name refused there as not readable in this browser is said with the settings saved as well.
   A save that sends nothing while an earlier change of the dialog got no answer says that the earlier save may have arrived, with "Reload", never that the board is saved.
+  "Name and mode" closed with "Cancel" after a `PUT` whose answer was lost reads the section again as well, so the list never shows a board the hub may no longer hold.
   A name, column names and quick filters are written over the newest profile read at the save: a name or quick filters the newest profile already holds are not sealed again, so a write whose answer was lost is sealed once.
   Only the column names and quick filters changed in the dialog replace the newest ones, so another writer's since the dialog opened stay; quick filters of both that would pass ten are refused as a board changed meanwhile.
   A save of the columns that changed no column name neither reads nor seals the profile.
   "Name and mode" and the quick filters close without a notice when there is nothing to write; the columns' dialog sends its `PUT` with every save and says the columns saved.
   The column names and quick filters a dialog offers follow the profile as it opened, the same its save writes over.
+  The name of "Name and mode" counts as changed only against the name the dialog opened with, so a name another writer gave the board since stays when the field was kept.
+  Its notice names the board as the hub holds it: the typed name only when the dialog sealed it or found it sealed, else the newest name read at the notice, never a typed name the save did not seal.
   A name is counted in characters (code points), as the contract of `board.profile` counts them.
   While a save of "Name and mode" runs, its name, mode, swimlanes and unit take no change.
 - **The reads.**
