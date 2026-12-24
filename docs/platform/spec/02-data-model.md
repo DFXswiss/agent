@@ -2678,6 +2678,9 @@ wipe never changes the identity (legacy rule).
   - Notes: `withdrawn`: final, never handed to a guest (ADR-083 §3)
 - Table: `operation`
   - Columns: `id` PK, `session_id`, `task_id`, `wg_id`, `type`, `state`, `params` jsonb (plaintext, local only), `result` jsonb (only the reference keys of its type, `operations.records.REFERENCES`), `result_ct`/`answer_ct` bytea (the whole result and answer sealed with the task's key, migration `0083_sealed_results`, ADR-776 §2a), `error_code`, `dedupe_tag`, `attempt`, `created_at`, `updated_at`
+  - Keys (runner migration `20261224090004_operation_pull_state`, #2439): partial index `operation_pull_state` (`type`,`lower(params->>'repo')`,`params->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` IN (`github.update_issue`,`github.get_pull_request`,`github.get_issue`).
+    Partial index `operation_pull_created` (`lower(params->>'repo')`,`result->>'number'`,`created_at`) WHERE `state` = `succeeded` AND `type` = `github.create_pull_request`.
+    They serve the newest observed state of each candidate pull request of a reused branch (`contexts.store.OPEN_NOW`); `result` of `github.get_pull_request` keeps `state`, and of `github.get_issue` `state` and `pull_request`, in plaintext for it.
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
 - Table: `credential_cache`

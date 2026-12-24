@@ -801,26 +801,56 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
     return [Touch(**row) for row in await cursor.fetchall()]
 
 
-CLOSED_PULLS = (
-    "SELECT number FROM (SELECT DISTINCT ON (number) number, shut FROM ("
-    "SELECT (params->>'number')::bigint AS number, params->>'state' = 'closed' AS shut, created_at AS stated_at"
-    " FROM runner.operation WHERE type = 'github.update_issue' AND state = 'succeeded'"
-    " AND lower(params->>'repo') = lower(%(repo)s) AND params->>'state' IN ('open', 'closed')"
-    " AND jsonb_typeof(params->'number') = 'number'"
-    " UNION ALL SELECT (params->>'number')::bigint, result->>'state' = 'closed', created_at FROM runner.operation"
-    " WHERE type = 'github.get_pull_request' AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
-    " AND result->>'state' IN ('open', 'closed') AND jsonb_typeof(params->'number') = 'number'"
-    " UNION ALL SELECT (o.result->>'number')::bigint, true, p.outcome_at FROM runner.operation o"
-    " JOIN runner.pr_outcome p ON p.operation_id = o.id WHERE o.type = 'github.create_pull_request'"
-    " AND o.state = 'succeeded' AND lower(o.params->>'repo') = lower(%(repo)s) AND p.outcome IN ('merged', 'closed')"
-    " AND p.outcome_at IS NOT NULL AND jsonb_typeof(o.result->'number') = 'number'"
-    ") stated WHERE stated_at <= %(at)s ORDER BY number, stated_at DESC) newest WHERE shut"
+_STATED = (
+    "(SELECT {shut} AS shut, created_at AS stated_at FROM runner.operation WHERE type = '{type}'"
+    " AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s) AND params->>'number' = found.number::text"
+    " AND jsonb_typeof(params->'number') = 'number' AND {seen} AND created_at <= %(at)s"
+    " ORDER BY created_at DESC LIMIT 1)"
 )
-"""The pull requests of `repo` this device's store knows closed at `at` (`pull_of_branch` with `open_only`), from facts
-it keeps already, never a read of GitHub (KONZEPT E-93): per pull request the newest state stated at or before `at` -
-a `github.update_issue` that closed or reopened it, a `github.get_pull_request` that read it closed or open, and the
-outcome `merged` or `closed` of a pull request this device opened (`runner.pr_outcome`, `contexts.outcomes`) at its
-time - is `closed`."""
+_CREATED = (
+    "(SELECT {shut} AS shut, {stated} AS stated_at FROM runner.operation o{join}"
+    " WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded'"
+    " AND lower(o.params->>'repo') = lower(%(repo)s) AND o.result->>'number' = found.number::text"
+    " AND jsonb_typeof(o.result->'number') = 'number'"
+    " AND {stated} <= %(at)s{seen} ORDER BY {stated} DESC LIMIT 1)"
+)
+OBSERVED = (
+    _STATED.format(
+        type="github.update_issue", shut="params->>'state' = 'closed'", seen="params->>'state' IN ('open', 'closed')"
+    ),
+    _STATED.format(
+        type="github.get_pull_request",
+        shut="result->>'state' = 'closed'",
+        seen="result->>'state' IN ('open', 'closed')",
+    ),
+    _STATED.format(
+        type="github.get_issue",
+        shut="result->>'state' = 'closed'",
+        seen="result->>'state' IN ('open', 'closed') AND result->>'pull_request' = 'true'",
+    ),
+    _CREATED.format(shut="false", stated="o.created_at", join="", seen=""),
+    _CREATED.format(
+        shut="true",
+        stated="p.outcome_at",
+        join=" JOIN runner.pr_outcome p ON p.operation_id = o.id",
+        seen=" AND p.outcome IN ('merged', 'closed')",
+    ),
+)
+"""The newest observation of the state of the candidate pull request `found.number` of `repo` of each kind this
+device's store keeps, stated at or before `at`, each one probe of an index of runner migration
+`20261224090004_operation_pull_state` (`operation_pull_state`, `operation_pull_created`): a `github.update_issue` that
+closed or reopened it, a `github.get_pull_request` that read it closed or open, a `github.get_issue` that read it as a
+pull request closed or open (its plain `state` and `pull_request`, `operations.records.REFERENCES`), a
+`github.create_pull_request` that opened it or found it open (open at its time), and the outcome `merged` or `closed` of
+a pull request this device opened (`runner.pr_outcome`, `contexts.outcomes`) at its time."""
+OPEN_NOW = (
+    "NOT COALESCE((SELECT shut FROM ("
+    + " UNION ALL ".join(OBSERVED)
+    + ") stated ORDER BY stated_at DESC LIMIT 1), false)"
+)
+"""A candidate of `pull_of_branch` with `open_only` the store does not know closed at `at`: the newest of its
+observations (`OBSERVED`) is not `closed`, or there is none. Facts the store keeps already, never a read of GitHub
+(KONZEPT E-93), and only for the candidates the branch names, each by index."""
 
 
 async def pull_of_branch(
@@ -842,7 +872,7 @@ async def pull_of_branch(
     branch later, and only without one the earliest after `at` (a first push before the pull request is opened). With
     `others` only those of other tasks, the one nearest in time to `at`, so a branch name reused later or earlier names
     the pull request of its own time. With `open_only` (the same rows as `timed`) a pull request the store knows closed
-    at or before `at` counts for none (`CLOSED_PULLS`), so a branch name reused after its pull request was closed never
+    at or before `at` counts for none (`OPEN_NOW`), so a branch name reused after its pull request was closed never
     gives the closed one the new head; the statement of every other call stays as it was."""
     named = (
         "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
@@ -865,7 +895,7 @@ async def pull_of_branch(
     else:
         where, order = "task_id = %(task)s", "created_at DESC"
     if open_only:
-        where += f" AND number NOT IN ({CLOSED_PULLS})"
+        where += f" AND {OPEN_NOW}"
     cur = await conn.execute(
         f"SELECT number FROM ({union}) found WHERE {where} ORDER BY {order} LIMIT 1",
         {"branch": branch, "repo": repo, "task": task_id, "at": at},
