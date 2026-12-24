@@ -209,6 +209,22 @@ _OWN_CONTROLS = (
 )
 """The measured sessions' own control rows (`OWN_ROWS` each): suspensions, and interrupts before `before`, a time before
 each one's newest turn began - none of them holds the session."""
+OWN_STEPS = 20_000
+"""The measured task's own audit rows, every second one a `task.mode_driver` of the hub's steps and every tenth of
+those a job a device handed, all of them before the measured turn began (`store._HANDED_JOB`)."""
+_OWN_STEPS = (
+    "WITH head AS (SELECT COALESCE(max(seq), 0) AS seq FROM hub.audit)"
+    " INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, target_kind,"
+    " target_id, detail, prev_hash, hash)"
+    " SELECT head.seq + g, date_trunc('milliseconds', %(now)s - interval '1 hour'),"
+    " CASE WHEN g %% 20 = 0 THEN %(device)s::uuid END, CASE WHEN g %% 20 = 0 THEN 'device' ELSE 'hub' END,"
+    " CASE WHEN g %% 2 = 0 THEN 'task.mode_driver' ELSE 'task.state' END, 'ok', %(org)s::uuid, %(wg)s::uuid,"
+    " md5('mt0')::uuid, 'task', md5('mt0')::uuid::text,"
+    " CASE WHEN g %% 2 = 0 THEN jsonb_build_object('mode', 'coordinator', 'step', 'review_1') ELSE '{}'::jsonb END,"
+    " CASE WHEN head.seq + g > 1 THEN md5('p' || (head.seq + g)) || md5('q' || (head.seq + g)) END,"
+    " md5('h' || (head.seq + g)) || md5('j' || (head.seq + g))"
+    " FROM head, generate_series(1, %(steps)s) g"
+)
 
 
 def seed_holds_and_controls(
@@ -293,11 +309,12 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
         [(session, task, case, asking)] = admin.execute(
             "SELECT md5('ms0')::uuid, md5('mt0')::uuid, md5('mc0')::uuid, md5('t3')::uuid"
         ).fetchall()
+        admin.execute(_OWN_STEPS, {**values, "steps": OWN_STEPS})
     assert events >= 600_000, events
     assert tasks >= TASKS + REQUESTED, tasks
     print(f"\nseeded {events} early_stop_event rows, {tasks} tasks")
     quiet(database, *_SEEDED)
-    return {"device": device, "session": session, "task": task, "case": case, "asking": asking}
+    return {"device": device, "session": session, "task": task, "case": case, "asking": asking, "org": org}
 
 
 def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]]:
@@ -333,6 +350,12 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
         "store._ORDERED": (store._ORDERED, (session, now - timedelta(days=1))),
         "store._PROGRESS": (store._PROGRESS, (session, now - timedelta(days=1), list(store.REFUSED))),
         "failover.HELD_SQL": (failover.HELD_SQL, (session, session, session)),
+        # the newest rows of the task hold no delivered job since the turn began: all of them are read
+        "store._HANDED_JOB": (
+            store._HANDED_JOB,
+            (ids["org"], str(task), store.JOB_SCAN_LIMIT, now - timedelta(minutes=10), turns.MODE),
+        ),
+        "store._PENDING": (store._PENDING, {"session": session, "since": now - store.PENDING_MAX}),
     }
 
 
@@ -348,11 +371,14 @@ INDEXES = {
     "store._ORDERED": ("early_stop_event_session",),
     "store._SESSION": ("urgency_hold_open",),
     "failover.HELD_SQL": ("audit_session_action",),
+    "store._HANDED_JOB": ("audit_org_target_action_newest",),
+    "store._PENDING": ("early_stop_event_turn", "early_stop_event_decided"),
 }
 """The indexes the generic plan of a statement must name - for the listing also its custom plan (`CUSTOM`): the
 person's stop and interrupt by `audit_session_action` (`session_id`, `action`, `at`, partial on the literal action
 `session.control`), the open urgency hold by `urgency_hold_open` (`session_id`, partial on `released_at IS NULL`), the
-reported turn end by `session_transition_idle` (`session_id`, `at`, partial on `state = 'idle'`; #2335)."""
+reported turn end by `session_transition_idle` (`session_id`, `at`, partial on `state = 'idle'`; #2335), and a task's
+newest rows of a handed job by `audit_org_target_action_newest`, whose order `(- seq)` no other index returns."""
 CUSTOM = ("notices._LISTED",)
 """The statements whose custom plan for the measured values must name `INDEXES` as well (Review 1 at 0d43cda)."""
 INSERTS = {"notices._DELIVER": early_stop._DELIVER, "store._DECISION": store._DECISION, "store._FOUND": store._FOUND}

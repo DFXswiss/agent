@@ -26,8 +26,10 @@ turn).
    (`agent_hub.notices.early_stop`). A session of a hosted orchestrator (`orchestrator`), of a process analysis
    (`analysis`) or of a task with the working mode `monitor` on (`monitor`) is never continued: each has its own
    rules of when it rests. A task whose mode answers no turn end (the coordinator mode, `answer_turn_end` false of
-   `agent_hub.coordinator.turns`, read as the moved-target check reads it) is `final` `unanswered`: counted and
-   audited, and the mode's next job continues the session.
+   `agent_hub.coordinator.turns`, read as the moved-target check reads it) is `final` `unanswered` once the hub gave it
+   a job since the last instruction of a person (`handed_job`): counted and audited, and the mode's next job continues
+   the session. Before the first job the turn was the person's own instruction, which no job of the hub finishes, so
+   the case goes on as for every task (ADR-1417 addendum "An early stop no job continues").
 2. **Not paused or stopped**: a session that is `suspended`, held by urgency (`hub.urgency_hold` open) or whose turn
    ended with a reason (a credit, budget or quota pause, a cut of the device: the guest's `Stop` ends a turn without
    one) is `final` `paused`; a session a person stopped or whose last turn a person interrupted
@@ -57,6 +59,9 @@ Every decision is audited `session.early_stop {case_id, step, reason, answers}` 
 (`audit`; for `ordered` the reason is the cause), the delivery with the device as actor, so the people of the workgroup
 see each case's outcome and the effect can be counted per reason.
 
+While a case of a resting session may still be continued, the coordinator's machine orders its task no next job
+(`pending`, read by `agent_hub.coordinator.store.continuing`).
+
 Every statement reads by an index - the case's session and task, the session's transitions from its newest backwards,
 the session's operations from its newest backwards - and takes no row lock; the decision is one insert that the unique
 index keeps single, with its audit row (ADR-1191). The job decides each case in a transaction of its own, under the
@@ -82,7 +87,7 @@ from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.movedtarget import store as moved
 from agent_hub.sessions import failover, prompts
-from agent_hub.supervision.rules import MAX_WAKES
+from agent_hub.supervision.rules import DELIVERY_BOUND, MAX_WAKES
 
 Connection = psycopg.Connection[Any]
 AUDIT = "session.early_stop"
@@ -92,6 +97,9 @@ CAUSES = ("question", "announced", "open")
 MAX_CONTINUATIONS = MAX_WAKES
 """Continuations per instruction of a person (step 4): the bound of the supervision's wakes under one input of a
 person, the same job - prompts of the platform that continue a task without a person in between."""
+PENDING_MAX = DELIVERY_BOUND
+"""How long after its report a case holds the coordinator's next job at most (`pending`): the delivery bound of the
+supervision, after which a job may no longer hold the coordinator's machine silently either."""
 SCAN_WINDOW = moved.SCAN_WINDOW
 """How far back the scan of a pass reads undecided cases, the moved-target check's window of the same job: a case is
 decided by the first pass that sees it, unless another decision of its session holds the session's lock
@@ -240,7 +248,7 @@ _SESSION = (
     "SELECT s.state, s.device_id, s.depth, t.state, (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id"
     " AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1), EXISTS (SELECT 1 FROM hub.task_mode m"
     " WHERE m.task_id = s.task_id AND m.mode = ANY(%s) AND m.state = 'on'"
-    " AND NOT (m.mode = %s AND " + coordinator.normal_turns("m.task_id", "m.driver_state") + ")),"
+    " AND NOT (m.mode = %s AND " + coordinator.normal_turns("m.task_id") + ")),"
     " EXISTS (SELECT 1 FROM hub.task_mode o WHERE o.task_id = s.task_id AND o.mode = %s AND o.state = 'on'),"
     f" EXISTS (SELECT 1 FROM {HOSTED_ROWS} h WHERE h.task_id = s.task_id), t.analysis IS NOT NULL,"
     " EXISTS (SELECT 1 FROM hub.urgency_hold u WHERE u.session_id = s.id AND u.released_at IS NULL)"
@@ -294,6 +302,26 @@ _PROGRESS = (
 """An operation the session started after the newest continuation (step 4), the newest first in the order of the index
 `operation_session` (as `_RUNNING`): without the order the planner scanned `hub.operation` for a session with a long
 history (`tests/platform/hub/earlystop/test_earlystop_timing.py`)."""
+JOB_SCAN_LIMIT = 200
+"""The newest rows `task.mode_driver` of a task among which `_HANDED_JOB` looks for a delivered job: a job is followed
+by a few rows of the hub's own steps, so one further back is one the machine went on from long ago."""
+_HANDED_JOB = (
+    "SELECT 1 FROM (SELECT a.actor_kind, a.at, a.detail FROM hub.audit a WHERE a.org_id = %s AND a.target_id = %s"
+    " AND a.action = 'task.mode_driver' ORDER BY (- a.seq) LIMIT %s) n WHERE n.actor_kind = 'device' AND n.at >= %s"
+    " AND n.detail ->> 'mode' = %s LIMIT 1"
+)
+"""A job of the coordinator a device reported as handed to the task's session (`agent_hub.modes.store.keep_hub_driver`,
+`delivered`) since a time: read among the task's newest rows of that action, in the order `(- seq)` of the index
+`audit_org_target_action_newest`, so a task's long audit history is never walked (ADR-1191)."""
+_PENDING = (
+    "SELECT 1 FROM hub.early_stop_event f WHERE f.session_id = %(session)s AND f.event = 'found'"
+    " AND f.turn_seq > COALESCE((SELECT t.seq FROM hub.session_transition t WHERE t.session_id = %(session)s"
+    " AND t.state = 'working' ORDER BY t.seq DESC LIMIT 1), 0) AND f.at > %(since)s AND NOT EXISTS (SELECT 1"
+    " FROM hub.early_stop_event d WHERE d.case_id = f.id AND d.event IN ('final', 'ordered') AND d.event = 'final')"
+    " LIMIT 1"
+)
+"""A case of the turn end the session rests at (above its newest `working` transition) that may still be continued: not
+decided, or ordered (`pending`); by the unique indexes `early_stop_event_turn` and `early_stop_event_decided`."""
 
 
 def record(connection: Connection, report: Report, now: datetime) -> str | None:
@@ -454,7 +482,7 @@ def _session_reason(connection: Connection, case: Case) -> _Session:  # noqa: PL
     for found, reason in ((hosted, "orchestrator"), (analysis, "analysis"), (monitor, MONITOR)):
         if found:
             return _Session(reason, device)
-    if unanswered:
+    if unanswered and handed_job(connection, case):
         return _Session(UNANSWERED, device)
     ended = connection.execute(_TURN_REASON, (case.session_id, case.turn_seq)).fetchone()
     if state != "idle" or held or (ended is not None and ended[0] is not None):
@@ -470,6 +498,25 @@ def person_at(connection: Connection, case: Case) -> datetime | None:
     one."""
     found = connection.execute(_PERSON_AT, (case.session_id, TYPED_TURN, case.turn_seq)).fetchone()
     return None if found is None else found[0]
+
+
+def handed_job(connection: Connection, case: Case) -> bool:
+    """Whether the coordinator gave the case's task a job since the person's last instruction (step 1), so its next job
+    continues the session; without an instruction of a person every turn is a job's."""
+    person = person_at(connection, case)
+    if person is None:
+        return True
+    params = (case.org_id, str(case.task_id), JOB_SCAN_LIMIT, person, turns.MODE)
+    return connection.execute(_HANDED_JOB, params).fetchone() is not None
+
+
+def pending(connection: Connection, session_id: UUID, now: datetime) -> bool:
+    """Whether the session rests at a turn end this check may still continue: its case is undecided, or its
+    continuation is ordered and no turn of the session began since (`_PENDING`). At most `PENDING_MAX` after the
+    report, so a case nobody decides or a continuation that starts no turn holds the coordinator's next job no
+    longer."""
+    params = {"session": session_id, "since": now - PENDING_MAX}
+    return connection.execute(_PENDING, params).fetchone() is not None
 
 
 def legitimate(connection: Connection, case: Case, now: datetime, person: datetime | None = None) -> bool:

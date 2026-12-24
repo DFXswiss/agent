@@ -26,6 +26,7 @@ from pydantic import ValidationError
 from agent_hub import features
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.autofix.delivery import prompt_id
+from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -39,6 +40,7 @@ from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.outbox import bodies
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.coordinator import test_coordinator as coordinated
 from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -360,11 +362,12 @@ def test_a_subagent_at_work_is_legitimate_and_a_subagents_report_is_refused(ops:
 
 @pytest.mark.parametrize(
     ("mode", "reason"),
-    [("coordinator", store.UNANSWERED), ("monitor", "monitor"), ("auto_merge", None)],
+    [("coordinator", None), ("monitor", "monitor"), ("auto_merge", None)],
 )
 def test_a_mode_with_its_own_continuation_is_left_alone(ops: Ops, mode: str, reason: str | None) -> None:
-    """The coordinator mode's jobs continue the session (its turn rule `answer_turn_end` false: counted, never
-    answered); a monitor rests until its check wakes it; another mode changes nothing."""
+    """A monitor rests until its check wakes it; another mode changes nothing - also the coordinator mode of a task
+    without a pull request, which no job of the hub continues (ADR-1417 addendum "An early stop no job continues";
+    before it, such a case was `unanswered` and the task lay still)."""
     task, session, _ended = _case(ops)
     _mode(ops, task, mode)
     assert _decide(ops, _now(ops)) == ({reason: 1} if reason else {"ordered": 1})
@@ -1068,6 +1071,131 @@ def test_a_legitimate_wait_counts_also_without_a_turn_start_the_hub_holds(ops: O
     assert _decide(ops, now) == {"legitimate": 1}
 
 
+def _handed(ops: Ops, task: str, at: datetime, *, mode: str = "coordinator", kind: str = "device") -> None:
+    """The audit row of a job of the mode `mode` at `at`: by the device that handed it to the session
+    (`agent_hub.modes.store.keep_hub_driver`, `delivered`), or the hub's own row of a step (`kind` `hub`)."""
+    device = UUID(str(ops.device.id)) if kind == "device" else None
+    with transaction(ops.hub.pool) as connection:
+        append_audit(
+            connection,
+            AuditRow(
+                at=at,
+                actor_kind=kind,
+                actor_id=device,
+                action="task.mode_driver",
+                result="ok",
+                org_id=UUID(str(ops.desk.org)),
+                wg_id=UUID(str(ops.desk.wg)),
+                task_id=UUID(task),
+                session_id=None,
+                device_id=device,
+                target_kind="task",
+                target_id=task,
+                detail={"mode": mode, "step": "review_1"},
+            ),
+        )
+
+
+@pytest.mark.parametrize(
+    ("row", "outcome"),
+    [
+        (None, "ordered"),
+        ({"at": 30}, "ordered"),
+        ({"at": -30, "kind": "hub"}, "ordered"),
+        ({"at": -30, "mode": "test"}, "ordered"),
+        ({"at": -30}, store.UNANSWERED),
+    ],
+    ids=["no-job", "job-before-the-instruction", "only-the-hubs-step", "another-modes-driver", "job-since"],
+)
+def test_a_changed_draft_is_left_to_the_hub_only_after_a_job_since_the_instruction(
+    ops: Ops, row: dict[str, Any] | None, outcome: str
+) -> None:
+    """ADR-1417 addendum "An early stop no job continues": a task whose draft has changes already and whose session
+    stops early while it carries out a person's instruction is continued like any other, for no job of the hub finishes
+    that instruction; once the hub handed the session a job since, its next job continues it. `at`: seconds the row lies
+    before (else after) the start of the turn, which the person's prompt began."""
+    task, session, ended = _case(ops)
+    _pull(ops, task)
+    _mode(ops, task, "coordinator")
+    if row is not None:
+        _handed(ops, task, ended - timedelta(seconds=60 + row.pop("at")), **row)
+    assert _decide(ops, _now(ops)) == {outcome: 1}
+    assert _events(ops, session)[-1][0] == ("ordered" if outcome == "ordered" else "final")
+    assert len(_notices(ops)) == (1 if outcome == "ordered" else 0)
+
+
+def test_a_changed_draft_without_an_instruction_of_a_person_is_left_to_the_hub(ops: Ops) -> None:
+    """Without an instruction of a person every turn of the session is the platform's own: the hub's jobs lead it."""
+    now = _now(ops)
+    task, session = ops.session()
+    _turn(ops, session, now - timedelta(minutes=2), "platform_prompt")
+    _report(ops, session, now - timedelta(minutes=1))
+    _pull(ops, task)
+    _mode(ops, task, "coordinator")
+    assert _decide(ops, now) == {store.UNANSWERED: 1}
+
+
+def _pending(ops: Ops, session: str, now: datetime) -> bool:
+    with transaction(ops.hub.pool) as connection:
+        return store.pending(connection, UUID(session), now)
+
+
+def test_a_case_is_pending_until_its_end_its_next_turn_or_the_bound(ops: Ops) -> None:
+    now = _now(ops)
+    _task, session, _ended = _case(ops)
+    assert _pending(ops, session, now)  # not decided yet
+    assert not _pending(ops, session, now + store.PENDING_MAX + timedelta(minutes=1))
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    assert _pending(ops, session, now)  # ordered, the continuation's turn has not begun
+    [notice] = _notices(ops)
+    assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
+    assert _pending(ops, session, now)  # delivered, its turn still unknown to the hub
+    _session(ops, session, "working", now, "platform_prompt")
+    assert not _pending(ops, session, now)
+    # a case ended without a continuation
+    task, resting, _ended = _case(ops)
+    _mode(ops, task, "monitor")
+    assert _decide(ops, _now(ops)) == {"monitor": 1}
+    assert not _pending(ops, resting, now)
+    # a session that never stopped early
+    _task, other = ops.session()
+    assert not _pending(ops, other, now)
+
+
+def test_the_hubs_next_job_waits_for_the_continuation_of_an_early_stop(ops: Ops) -> None:
+    """The device takes a job before a continuation, and either one makes the other obsolete: without the wait the
+    review of a half-finished head was ordered before the session finished it. Without a case, with the switch off or
+    after the continuation's turn the job is ordered as before."""
+    task, session, _ended = _case(ops)
+    coordinated._pull(ops, task)
+    _mode(ops, task, "coordinator")
+    now = _now(ops)
+    assert coordinated._sweep(ops, now) == 0
+    assert coordinated._jobs(ops) == []
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    assert coordinated._sweep(ops, now) == 0  # ordered: the continuation comes first
+    _continued(ops, session, now)
+    assert coordinated._sweep(ops, now + timedelta(minutes=1)) == 1
+    assert len(coordinated._jobs(ops)) == 1
+
+
+def test_only_a_resting_session_under_the_switch_holds_the_next_job(ops: Ops) -> None:
+    now = _now(ops)
+    task, session, _ended = _case(ops)
+    with transaction(ops.hub.pool) as connection:
+        newest = coordinator.newest_main(connection, UUID(task))
+        assert newest is not None
+        assert str(newest[0]) == session
+        assert coordinator.continuing(connection, newest, ON, now)
+        for other, switches in (
+            (None, ON),
+            ((newest[0], "suspended", *newest[2:]), ON),
+            (newest, OFF),
+            (newest, None),
+        ):
+            assert not coordinator.continuing(connection, cast(Any, other), switches, now)
+
+
 @pytest.mark.parametrize(
     ("handed", "outcome"),
     [
@@ -1083,9 +1211,10 @@ def test_a_coordinator_task_is_left_to_its_jobs_only_while_the_hub_drives_its_pu
     request of the task (its next job continues the session); after a hand-back with no open pull request driven the
     task gets the turn rules of a task without the mode (`coordinator.store.normal_turns`), as for the moved-target
     answer, and its early stop is continued like any other (images/harness/RULES.md says exactly that)."""
-    task, _session, _ended = _case(ops)
+    task, _session, ended = _case(ops)
     _pull(ops, task)
     _mode(ops, task, "coordinator")
+    _handed(ops, task, ended - timedelta(seconds=30))
     ops.desk.execute(
         "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = 'coordinator'",
         Jsonb({"others": {"link:1:" + "h" * 43: handed}}),

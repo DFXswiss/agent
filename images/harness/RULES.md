@@ -1229,7 +1229,7 @@ with this rule.
 In the working mode `coordinator` such a turn is counted and shown but not answered: the hub's next job continues your
 work (section "Working mode: coordinator").
 After a job `hand_back`, while the hub drives no other pull request of your task, such a turn is answered as without the
-mode (section "Working mode: coordinator", point 4).
+mode (section "Working mode: coordinator", point 4), and so is one while the hub drives no pull request with a change.
 
 ## Migrations and references in parallel branches
 
@@ -1369,7 +1369,7 @@ When it finds one, the platform continues the session with an instruction of the
 That never applies to:
 
 - a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;
-- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends are treated like those of any other task;
+- a session of the working mode `coordinator` that got a job of the hub since the person's last instruction, while the hub drives an open pull request with a change for its task: the hub's next job continues it; before that job, and while the hub drives no such pull request (also after a hand-back), its turn ends are treated like those of any other task;
 - an instruction of a person that asks only for an answer, a plan or a stop;
 - a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `human.question`, `human.approval` or `person.request` since the person's
   instruction, a task of `person.request` that is not closed, or a `task.complete` or `review.verdict` booked in that turn;
@@ -1577,7 +1577,10 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    `subagent.stop`, `workvm.release`, `browser.close` or `mac.release` nor the end of a subagent you stopped wakes you;
    you see them with your next prompt.
    After a job `hand_back` (point 4), while the hub drives no other pull request of this task, the platform answers
-   your turn ends and wakes you on those ends again, as for a task without this mode.
+   your turn ends and wakes you on those ends again, as for a task without this mode; the same holds while the task has
+   no open pull request with a change.
+   Finish the instruction before you end your turn: until the first job after it, a turn that stops early is continued
+   as in section "Work your task through to the end".
 3. Never close or replace the pull request, never open a second one for the same change, and request no
    `github.merge` unless a job names it: in this mode the hub decides the merge.
 4. A job `hand_back` hands one pull request back to you: the hub gives no job for it and names why (for example

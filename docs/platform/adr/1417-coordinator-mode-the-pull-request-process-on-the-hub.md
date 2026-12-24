@@ -9,6 +9,7 @@ Amended by the addendum of 2026-12-21 ("Every silent wait names its reason"): a 
 Amended 2026-12-21 (section "Addendum 2026-12-21: the model of Review 2 and every verdict"): the job `review_2` names its model, only a Review 2 of that model counts, and `github.list_reviews` lists the task's verdicts of every device.
 Amended by the addendum of 2026-12-21 ("Every open pull request"): the driver keeps every open pull request of the task, not only the newest.
 Amended by the addendum of 2026-12-22 ("No job for a head without change"): a head that adds nothing to its base gets no review or check job; `observe` names `no_change_yet`.
+Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task the machine drives no open pull request with a change for has the turn rules of a task without the mode, and an early stop before the first job since a person's instruction is continued.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2), [E-89](../KONZEPT.md#e-89), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -406,6 +407,7 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   While the task keeps a hand-back and the machine drives no open pull request of it, no job of the hub continues the task.
   So the hub sends it the turn rules of a task without the mode: its entry of the section `task_modes` carries `turns` null (`store.normal_turns`, `turns.of`), and the device answers an early turn end and wakes the session on the end of every operation as for every task.
   While the machine also drives an open pull request of the task, its next job continues the task, and the mode's turn rules stay.
+  Extended by the addendum "An early stop no job continues": a task without any pull request gets them as well.
 - **Limits.**
   A row that carries no pull request in the clear (a person's row, a row of an older device) is tied through another row of the same place where one carries it.
   A pull request of a workgroup gets a new place with a new epoch, and with it a hand-back of its own.
@@ -539,6 +541,25 @@ When that session stopped before its first push, no job came, and the early-stop
   This amends the addenda "The hand-back" and "No job for a head without change", which left such a task to the mode.
 - **A conflict the machine gives no job for** is ordered by auto-fix (ADR-1088) as before the hub led: a pull request held by its label `waits-for:<login>`, and a head on which the machine asked the person with `no_push` or `rounds` (`store.leading`, `machine.asks_on`).
 - None of it reads the switch `hub_leads_pulls` but the last point, so it also holds for the modes that stay on after the switch goes off.
+
+## Addendum 2026-12-24: An early stop no job continues
+
+Review 1 of DFXswiss/agent#2645 found it: the early-stop check of [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) decided a case of a task in the mode `unanswered`, although no job of the hub continued it.
+That held for a task without a pull request, and for a draft with changes whose session stopped before it had carried out the person's instruction: the hub's next job is then a review of a half-finished head.
+
+- **The turn rules follow what the machine drives.**
+  A task gets the turn rules of a task without the mode while the machine drives no open pull request with a change for it (`store.normal_turns`): it has no pull request yet, handed its pull requests back, has only closed ones, or its draft has no change.
+  The moved-target decision, the early-stop decision and the device state read this one condition; it extends the addenda "The hand-back" and "A draft without a change stands still for nobody".
+- **A draft with changes.**
+  An early stop is `unanswered` only once a device handed the session a job of the mode since the last instruction of a person (`agent_hub.earlystop.store.handed_job`, read from the audit rows `task.mode_driver` of the task).
+  Before that job the turn was the person's own instruction, so the case is decided like that of any other task, with the same legitimate waits and the same bound of continuations.
+  The moved-target answer stays with the mode here: a moved base is the machine's own step.
+- **The next job waits for the continuation.**
+  While a case of the resting session is undecided, or its continuation is ordered and its turn has not begun, the machine counts the turn as not ended (`store.continuing`, `agent_hub.earlystop.store.pending`), for at most `DELIVERY_BOUND` after the report.
+  A device takes a job before a continuation, so without this wait the review of an unfinished head came first.
+- No new switch: the continuation and the wait are behind `work_through`, as the early-stop check is.
+- Rejected: continuing every early stop of a driven draft.
+  After a job the hub's next job is the continuation, and a second prompt would only hold it back.
 
 ## Later
 
