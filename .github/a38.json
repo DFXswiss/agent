@@ -136,6 +136,11 @@
       "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run and a run on the newest staging head of the release suites a person starts (ADR-1065 sections 9 and 11) select everything): a selection step, no test itself; not part of the author report."
     },
     {
+      "workflow": ".github/workflows/platform-runner.yml",
+      "job": "cancelled",
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
+    },
+    {
       "workflow": ".github/workflows/platform-guest-linux.yml",
       "job": "guest-linux",
       "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from a run of platform-runner.yml (by hand, or on the newest staging head by the release suites a person starts, ADR-1065 sections 9 and 11) and by manual workflow_dispatch, never by a pull_request event (ADR-863)."
@@ -246,6 +251,11 @@
       "reason": "After the shards of the Playwright suite: proves that every test of the whole suite ran exactly once and runs the merged browser coverage gate and the volume gate over every shard's data; part of a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); not a pull-request test."
     },
     {
+      "workflow": ".github/workflows/platform-web-e2e.yml",
+      "job": "cancelled",
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
+    },
+    {
       "workflow": ".github/workflows/test.yml",
       "job": "shard",
       "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552), only in a manual run (workflow_dispatch, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11); the job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
@@ -254,6 +264,11 @@
       "workflow": ".github/workflows/test.yml",
       "job": "timing",
       "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863); on the newest staging head a person starts it through the release suites (ADR-1065 sections 9 and 11)."
+    },
+    {
+      "workflow": ".github/workflows/test.yml",
+      "job": "cancelled",
+      "reason": "The suite's commit status after a run cancelled before its aggregator ended (ADR-2111, amendment of 2026-12-23): posts error (cancelled) only when the aggregator ended skipped or cancelled, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/ci-after-review-1.yml",
