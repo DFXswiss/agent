@@ -94,6 +94,8 @@ TEST_DIRS = (
 TEST_SKIP = frozenset(
     {
         "tests/platform/hub/deploy/conftest.py",
+        "tests/platform/hub/deploy/test_attention.py",
+        "tests/platform/hub/deploy/test_deploy_attention_timing.py",
         "tests/platform/hub/deploy/support.py",
         "tests/platform/hub/deploy/test_deploy_timing.py",
         "tests/platform/hub/deploy/test_mailbox_api.py",
