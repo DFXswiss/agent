@@ -22,8 +22,10 @@ Measured (each of `TRIES` calls on its own, the slowest held to the bound):
 - then with every device full (`_full_phase`, rule E-92: no device is named, the child waits): `device_for`, its
   statement of whether such a child could ever start (`placement.other_mover`, `load.other_structural_sql`, measured on
   its own as well), the registration of a waiting child, the sweep's read and filter of a waiting child
-  (`child_retry.waiting`, then `child_retry.waiting_candidates`), the statement the sweep adds while the switch is off
-  (`child_retry.leftovers`, one batch of the oldest waiting first children), the parent's `remote_children`
+  (`child_retry.waiting`, then `child_retry.waiting_candidates`), the statement the sweep adds (`child_retry.leftovers`,
+  one batch of the oldest waiting first children: off for the leftovers, on for the overdue ones), the
+  registration's count of the waiting first children of the parent's device at its bound (`placement.waiting_full`,
+  `placement.WAITING_MAX` of them waiting), the parent's `remote_children`
   (`remote.listing`, whose statement then reads the reason of a waiting child), the parent's `GET /v1/device/state`
   and `PUT /v1/tasks/{task}/placement`, which re-runs the scheduler for the workgroup inside the request while
   `TRIES` children wait, with the switch on and then rolled off (the read of the waiting sessions leaves the children
@@ -297,6 +299,12 @@ def _waiting_reads(ops: Ops, children: list[str], *, head: bool, figures: dict[s
             assert len(batch) == min(TRIES, limit), batch
             figures[f"child_retry.leftovers ({len(batch)} of {TRIES} first children waiting)"] = _slowest(
                 lambda: child_retry.leftovers(connection, start, limit)
+            )
+            # the registration's count of the waiting first children of the parent's device, at its bound
+            # (`placement.WAITING_MAX`: the registrations above made `TRIES` of them)
+            assert placement.waiting_full(connection, UUID(ops.device.id))
+            figures[f"placement.waiting_full ({TRIES} first children waiting)"] = _slowest(
+                lambda: placement.waiting_full(connection, UUID(ops.device.id))
             )
         listed = remote.listing(connection, UUID(ops.device.id), now)
         # the parent's device lists the waiting children on the head (children elsewhere); on the base they are on it

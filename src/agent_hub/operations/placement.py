@@ -25,12 +25,16 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   a remote child - no device is named (`Waits`, with the scheduler's typed reason): never a full or ineligible device,
   and never the parent's device for want of another. When the parent's runner announced `capacity.move` and another
   device of the workgroup did as well that the scheduler's conditions on a candidate that do not depend on the moment
-  let through (`other_mover`, `agent_hub.scheduler.load.other_structural`: one that could ever start the child) it is
-  created without a device, the registration answers `child_elsewhere` (its device is not its parent's), the parent's
-  device lists it `requested` (with `reason` to a runner of `subagent.retry`, `agent_hub.operations.remote.listing`)
-  and the sweep places it on the first fitting device once one has room (`agent_hub.scheduler.reschedule`,
-  `agent_hub.sessions.child_retry.waiting_candidates`). Otherwise - that runner cannot follow a child elsewhere, or no
-  device but the parent's could ever take it - the request is denied with `workvm_unavailable`
+  let through and that runs the program the task is pinned to (`other_mover`,
+  `agent_hub.scheduler.load.other_structural`: one that could ever start the child), and while fewer than
+  `WAITING_MAX` first children of the parent's device wait (`waiting_full`), it is created without a device, the
+  registration answers `child_elsewhere` (its device is not its parent's), the parent's device lists it `requested`
+  (with `reason` to a runner of `subagent.retry`, `agent_hub.operations.remote.listing`) and the sweep places it on
+  the first fitting device once one has room (`agent_hub.scheduler.reschedule`,
+  `agent_hub.sessions.child_retry.waiting_candidates`), or ends it `stopped` once it waited longer than
+  `agent_hub.sessions.child_retry.OVERDUE` (`agent_hub.scheduler.reschedule.end_leftovers`). Otherwise - that runner
+  cannot follow a child elsewhere, no device but the parent's could ever take it, or `WAITING_MAX` children of the
+  parent's device wait already - the request is denied with `workvm_unavailable`
   (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`), so a parent never waits for a child that cannot start.
   A child of its own program never waits (ADR-1882: `other_mover` does not ask whether another device runs that
   program): with no device of that program with room now, the registration takes the reviewer's fallback model
@@ -238,8 +242,8 @@ def outdated_for_setting(connection: Connection, device: UUID) -> bool:
 
 def below_minimum(connection: Connection, device: UUID) -> bool:
     """The device's running runner is below the minimum runner version or named none (KONZEPT E-89,
-    `agent_hub.device.runner_version`): no child starts there; `device_for` places it on another device or answers
-    None."""
+    `agent_hub.device.runner_version`): no child starts there; whether `device_for` then names another device, a
+    waiting decision (`Waits`) or None is the decision of the switch `child_anywhere` (module docstring)."""
     return runner_version.device_below(connection, device)
 
 
@@ -336,33 +340,72 @@ def _by_order(
         return UUID(chosen.device_id)
     # no usable eligible device with room: never a full or ineligible device, and never the parent's for want of one.
     # The child waits only where a device could ever start it: another device of the workgroup that takes a remote
-    # child and that the scheduler could ever take for it (`other_mover`; the parent's own device never takes a child
-    # placed later, gap V5 (a)), and only a child of its
-    # task's program (`other_mover` does not ask whether that device runs a child's own program, ADR-1882); else the
-    # request is denied
-    routable = moving and runtime is None and other_mover(connection, task.wg_id, parent_device)
+    # child, runs the program the task is pinned to and that the scheduler could ever take for it (`other_mover`; the
+    # parent's own device never takes a child placed later, gap V5 (a)), only a child of its task's program
+    # (`other_mover` does not ask whether that device runs a child's own program, ADR-1882), and only while fewer than
+    # `WAITING_MAX` first children of the parent's device wait (`waiting_full`); else the request is denied
+    routable = (
+        moving
+        and runtime is None
+        and other_mover(connection, task.wg_id, parent_device, task.id)
+        and not waiting_full(connection, parent_device)
+    )
     return Waits(waiting_reason(candidates, eligible, ordered, now), routable=routable)
 
 
-def other_mover(connection: Connection, wg_id: UUID, parent_device: UUID) -> bool:
+def other_mover(connection: Connection, wg_id: UUID, parent_device: UUID, task_id: UUID | None = None) -> bool:
     """Whether a child that waits could ever be placed (`Waits.routable`): another device of the workgroup that
     announced `capacity.move` and that the scheduler's conditions on a candidate that do not depend on the moment let
     through (`agent_hub.scheduler.load.other_structural`: active, assigned, an active member of the organization, not
     named by a central certificate, not self-joined without platform access, of a class that offers the workgroup's
-    session VM size) - online or not, fresh or not, with room or not: the sweep places the child once it can. With none
-    (a workgroup of one device, no other current runner, or only devices the sweep's candidates never hold, such as an
-    M5 for a session VM of 12 cores) the child would wait for good while its parent's `subagent.request` waits for it,
-    so the request is denied instead (Review 2 of #1845, and of #2046 at 99402563)."""
-    return load.other_structural(connection, wg_id, parent_device, CAPACITY_MOVE)
+    session VM size) and that runs the program the task `task_id` is pinned to (`agent_hub.scheduler.load.runtime_of`,
+    the announcement `load.with_runtime` asks; none for a task without a pin) - online or not, fresh or not, with room
+    or not: the sweep places the child once it can. With none (a workgroup of one device, no other current runner, only
+    devices the sweep's candidates never hold, such as an M5 for a session VM of 12 cores, or only devices the sweep
+    removes for the task's program) the child would wait for good while its parent's `subagent.request` waits for it,
+    so the request is denied instead (Review 2 of #1845, and of #2046 at 99402563 and at 76f27565)."""
+    runtime = load.runtime_of(connection, task_id)
+    return load.other_structural(connection, wg_id, parent_device, CAPACITY_MOVE, runtime=runtime)
+
+
+WAITING_MAX = 20
+"""At most this many first children of the parent sessions on one device wait without a device at once (rule E-92,
+the switch `child_anywhere` on): a further one is denied as without a device that could ever take it (`waiting_full`,
+`Waits.routable` False, `agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`). Each waiting first child is a row of
+its parent's device state (`agent_hub.operations.remote.listing`, `remote_children`, the contract's `maxItems` 10000)
+and a lookup of its reason there (`remote.WAITS_SQL`), and it holds no placement of its own; the figure is the number
+of waiting children the timing scene measures that device state with (`TRIES` of
+`tests/platform/hub/operations/test_child_placement_timing.py`), a figure for the owner's decision."""
+WAITING_OF_DEVICE_SQL = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.session c WHERE c.device_id IS NULL AND c.state = 'requested'"
+    " AND c.parent_session_id IS NOT NULL AND c.retry_of IS NULL AND (SELECT p.device_id FROM hub.session p"
+    " WHERE p.id = c.parent_session_id) = %s ORDER BY c.created_at, c.id LIMIT %s) w"
+)
+"""The first children that wait without a device whose parent runs on a device, counted up to a limit
+(`waiting_full`): the partial index `session_waiting_first` (hub migration `20261223212858_session_waiting_first`)
+holds exactly the waiting first children, in this order, and each one's parent's device is read by its primary key in
+a subquery per entry (no join the planner could turn into a read of every session of the device); the scan stops at
+the limit, so it reads at most the waiting first children of every device until the limit of this one is found - each
+device holds at most `WAITING_MAX` of them - never a session of another kind, an ended one or one with a device
+(ADR-1191)."""
+
+
+def waiting_full(connection: Connection, parent_device: UUID) -> bool:
+    """`WAITING_MAX` first children of parents on `parent_device` wait without a device already (one statement,
+    `WAITING_OF_DEVICE_SQL`)."""
+    row = connection.execute(WAITING_OF_DEVICE_SQL, (parent_device, WAITING_MAX)).fetchone()
+    return int(cast(tuple[int], row)[0]) >= WAITING_MAX
 
 
 @dataclass(frozen=True)
 class Waits:
     """No usable eligible device has room for the child now (module docstring, "No room"): with `routable` the child is
     created without a device and waits, listed to its parent's device with `reason`, until the sweep places it
-    (`agent_hub.scheduler.reschedule`, `agent_hub.sessions.child_retry.waiting_candidates`); without (the parent's
-    runner has not announced `capacity.move` and cannot follow a child elsewhere, or no other device of the workgroup
-    the scheduler could ever take announced it, `other_mover`) the registration denies the request
+    (`agent_hub.scheduler.reschedule`, `agent_hub.sessions.child_retry.waiting_candidates`) or ends it after
+    `agent_hub.sessions.child_retry.OVERDUE`; without (the parent's runner has not announced `capacity.move` and cannot
+    follow a child elsewhere, no other device of the workgroup the scheduler could ever take for the task announced it,
+    `other_mover`, or `WAITING_MAX` children of the parent's device wait already, `waiting_full`) the registration
+    denies the request
     (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`); a child of its own program (ADR-1882) is never routable
     and takes its fallback (`agent_hub.operations.register._review_fallback`)."""
 

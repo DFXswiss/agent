@@ -430,27 +430,31 @@ def structural_sql(*, run: bool = False) -> str:
 
 
 def other_structural_sql() -> str:
-    """The statement of `other_structural`: named parameters `wg`, `device` and `feature`. One probe of the workgroup's
-    assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`, `structural_sql`), stopped at the first
-    device found (`EXISTS`)."""
+    """The statement of `other_structural`: named parameters `wg`, `device`, `feature` and `runtime`. One probe of the
+    workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`, `structural_sql`), stopped
+    at the first device found (`EXISTS`); a `runtime` other than NULL asks the announcement `with_runtime` asks."""
     return (
         "SELECT EXISTS (SELECT 1"
         + ASSIGNED
         + " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id <> %(device)s"
-        " AND %(feature)s = ANY(d.features)"
+        " AND %(feature)s = ANY(d.features) AND (%(runtime)s::text IS NULL OR %(runtime)s::text = ANY(d.features))"
         + structural_sql()
         + ")"
     )
 
 
-def other_structural(connection: Connection, wg_id: UUID | str, device_id: UUID | str, feature: str) -> bool:
-    """Whether the workgroup has a device other than `device_id` that announced `feature` and that the conditions of
-    `candidates` that do not depend on the moment let through (`structural_sql`): it may be offline, stale, below the
-    minimum runner version, without keys or full now and still take work once that passes, while a device those
-    conditions leave out never does (a class that does not offer the workgroup's session VM size, a central
-    certificate, a self-joined device without platform access). One statement (`other_structural_sql`)."""
-    found = connection.execute(other_structural_sql(), {"wg": wg_id, "device": device_id, "feature": feature})
-    row = found.fetchone()
+def other_structural(
+    connection: Connection, wg_id: UUID | str, device_id: UUID | str, feature: str, *, runtime: str | None = None
+) -> bool:
+    """Whether the workgroup has a device other than `device_id` that announced `feature` - and `runtime`, the device
+    feature of the program a task is pinned to (`runtime_of`), as `with_runtime` and `inputs` ask it - and that the
+    conditions of `candidates` that do not depend on the moment let through (`structural_sql`): it may be offline,
+    stale, below the minimum runner version, without keys or full now and still take work once that passes, while a
+    device those conditions leave out never does (a class that does not offer the workgroup's session VM size, a
+    central certificate, a self-joined device without platform access, a device that does not run the task's program).
+    One statement (`other_structural_sql`)."""
+    params = {"wg": wg_id, "device": device_id, "feature": feature, "runtime": runtime}
+    row = connection.execute(other_structural_sql(), params).fetchone()
     return bool(row is not None and row[0])
 
 

@@ -56,15 +56,18 @@ eligible device had room, and no full or ineligible device is named instead) is 
 `fitting`, with one difference of protocol: it is no attempt, so its device needs `capacity.move` (it takes a remote
 child), not `subagent.retry`. It is placed only while its `subagent.request` lives (`accepted` or `executing`): the
 parent's device waits for it in that operation (`agent_runner.subagents.remote.Remote.start`); once the operation ended
-nothing starts it, and the sweep ends it `stopped` (`orphaned`). It too never goes to its parent's device (above).
+nothing starts it, and the sweep ends it `stopped` (`orphaned`); one that waited longer than `OVERDUE` it ends
+`stopped` with `REASON`, before the parent's runner drops the request's parameters. It too never goes to its parent's
+device (above).
 Such a child is created only while the hub switch `child_anywhere` is on (`src/agent_hub/features.json`), and only then
 does the sweep read every waiting child through `waiting` and `waiting_candidates`; while it is off, the sweep takes a
 waiting attempt through `candidates` and `parent_device` with the lookups of before the switch (`fitting` reads the
 bookings and features of all candidates at once, on and off). A first child left
 waiting from a time the switch was on is then never placed and read by no request: the background job reads at most a
-batch of them per pass from where its last pass stopped, oldest first (`leftovers`, one bounded statement while it is
-off, `agent_hub.scheduler.reschedule.end_leftovers`), and ends each `stopped`, as `orphaned` once its request ended,
-else with the reason `SWITCHED_OFF`. Whether a request lives is read only after the global audit lock, which every
+batch of them per pass from where its last pass stopped, oldest first (`leftovers`, one bounded statement, which it
+also sends while the switch is on for the children older than `OVERDUE`,
+`agent_hub.scheduler.reschedule.end_leftovers`), and ends each `stopped`, as `orphaned` once its request ended, else
+with the reason `SWITCHED_OFF`. Whether a request lives is read only after the global audit lock, which every
 writer of an operation's state takes first (`agent_hub.scheduler.reschedule`), so no state change falls between that
 read and the decision; the sweep only tries that lock and leaves a child for a later pass while another transaction
 holds it. It only tries a leftover's task and session rows as well (`agent_hub.sessions.taskstate.try_lock_task`,
@@ -403,9 +406,10 @@ LEFTOVER_SQL = (
 )
 """The next first children without a device after a position (`leftovers`), at most the limit, of every workgroup:
 only the hub switch `child_anywhere` creates such a child (`agent_hub.operations.placement.Waits`), so while it is off
-each one is left from a time it was on. Read only by the background job (`agent_hub.scheduler.reschedule.end_leftovers`)
-while the switch is off, in the order of the partial index `session_waiting_first` (`created_at`, `id` of the first
-children that wait without a device, hub migration `20261223212858_session_waiting_first`), which holds nothing else:
+each one is left from a time it was on. Read only by the background job (`agent_hub.scheduler.reschedule.end_leftovers`:
+while the switch is off for every such child, while it is on for the ones older than `OVERDUE`), in the order of the
+partial index `session_waiting_first` (`created_at`, `id` of the first children that wait without a device, hub
+migration `20261223212858_session_waiting_first`), which holds nothing else:
 the position is the index's own condition and nothing filters after it - no workgroup and no task state, which the
 caller's transaction checks per child (`reschedule._turn`) -, so the statement reads at most the limit of entries
 whatever the number of children left and of other sessions."""
@@ -417,6 +421,14 @@ SWITCHED_OFF = "child_anywhere_off"
 still lives (`agent_hub.scheduler.reschedule`): its parent's runner follows it as a child on another device and starts
 no child it did not request itself (`subagent_not_requested`, ADR-1774 gap V5 (a)), so it cannot start beside its
 parent, and with the switch off nothing places a child after its registration but an attempt."""
+
+OVERDUE = timedelta(hours=12)
+"""How long a first child waits for a device at most while the switch `child_anywhere` is on (rule E-92, Review 2 of
+#2046 at 76f27565, finding 2): the job ends an older one `stopped` with `REASON`
+(`agent_hub.scheduler.reschedule.end_leftovers`), so its parent's request fails before the parent's runner drops the
+request's parameters (`agent_runner.subagents.remote.KEEP_PARAMS`, 24 h) - with room for the wait of the device it
+would start on (`agent_runner.subagents.remote.PARAMS_CEILING_S`, 1 h), as a test ties them. 12 h: a figure for the
+owner's decision."""
 
 
 def leftovers(connection: Connection, after: tuple[datetime, UUID], limit: int) -> list[tuple[UUID, UUID, datetime]]:

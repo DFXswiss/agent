@@ -4,7 +4,8 @@
 the scheduler settings (`agent_hub.scheduler.settings`), and
 sweeps every waiting session: a safety net for signals that arrived before a context was bound or in another hub
 process. Every 15 s (the heartbeat interval of 03-api.md section 6.2). Before the waiting sessions, while the hub
-switch `child_anywhere` is off, it ends the next batch of first children left waiting from a time it was on
+switch `child_anywhere` is off, it ends the next batch of first children left waiting from a time it was on, and while
+it is on those that waited longer than `agent_hub.sessions.child_retry.OVERDUE`
 (`agent_hub.scheduler.reschedule.end_leftovers`): a pass of its own that logs and passes over a leftover that fails, so
 neither that pass nor a failure of the placement after it keeps the other from running.
 """

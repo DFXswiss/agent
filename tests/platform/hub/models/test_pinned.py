@@ -1016,8 +1016,10 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
             assert pinned_task is not None
             return child_placement.device_for(connection, pinned_task, parent, now, 60)
 
-    # the other device does not run the program, the parent's has no room: nothing is named
-    assert child_device() == child_placement.Waits("capacity_exhausted", routable=True)
+    # the other device does not run the program, the parent's has no room: nothing is named, and the child cannot wait
+    # (Review 2 of #2046 at 76f27565, finding 1): the only other device never runs the task's program, so no device
+    # could ever start it (`placement.other_mover` asks the pinned runtime) - not routable, its request is denied
+    assert child_device() == child_placement.Waits("capacity_exhausted", routable=False)
     # while the switch is off no device is asked for the runtime: the child goes to the device with room
     hub = keys.hub
     settings.bind(dataclasses.replace(hub.config, features=Switches("stg")))

@@ -28,23 +28,26 @@ the same task. So they only try it (`audit.chain.try_audit_lock`, ADR-1191: no w
 holds): while another transaction holds it, the session's transaction is rolled back (`AuditHeld`), logged
 `reschedule.held` and left for a later pass. With the switch on that holds for every waiting child (`_waiting` reads
 each before its placement); a main session, and every session while the switch is off, is placed after the lock as
-`develop` takes it (`_one`: task row, session row, then a wait for the lock - the order `develop` has). While the
-switch is off such a child is one left from a time it was on: the reads of the waiting sessions and of their
-workgroups leave every first child out in their SQL (`FIRSTS_OUT`), so it is never placed and no request reads it.
-Only the background job ends them (`end_leftovers`): at most `LEFTOVERS_PER_PASS` per pass, from where its last pass
-stopped (`child_retry.leftovers`, one statement on the partial index `session_waiting_first` that reads at most that
-many entries), each `stopped` - with the reason `child_retry.SWITCHED_OFF` while its request lives. A leftover whose
-transaction fails is logged and passed over, and the next pass goes on after it, so none holds up the others or the
-waiting sessions; one left for the lock ends the pass, and the next pass begins with it again. Its task and session
-rows are only tried as well (`_locked` with `tried`: `try_lock_task`, `try_lock_session`, `NOWAIT`): a leftover whose
-row another transaction holds is rolled back, logged `reschedule.leftover_held` and passed over like a failed one, so
-the pass never waits for a row and the placement of the waiting sessions behind it runs; the pass after the batch comes
-back to the oldest takes it again. A request's read of
-the waiting sessions of its workgroup reads a partial index that holds no first child that waits (`MAINS`:
-`session_waiting_main`, `FIRSTS_OUT`: `session_waiting_ordinary`), so a backlog of such children adds no row to the
-rows it examines (ADR-1191). Each session is handled in its own short transaction under the lock order of the tasks
-area (task row, then session row, `_turn`); a session that got a device or ended meanwhile is skipped. The effects go
-out after each commit.
+`develop` takes it (`_one`: task row, session row, then a wait for the lock - the order `develop` has). With the switch
+on a first child's task and session rows are only tried as well (`FIRST`; one another transaction holds is rolled back,
+logged `reschedule.child_held` and left for a later pass), and the job ends a first child that waits longer than
+`child_retry.OVERDUE` (`end_leftovers`, with the reason `child_retry.REASON`), before its parent's runner drops the
+request's parameters (`agent_runner.subagents.remote.KEEP_PARAMS`). While the switch is off such a child is one left
+from a time it was on: the reads of the waiting sessions and of their workgroups leave every first child out in their
+SQL (`FIRSTS_OUT`), so it is never placed and no request reads it. Only the background job ends them
+(`end_leftovers`): at most `LEFTOVERS_PER_PASS` per pass, from where its last pass stopped (`child_retry.leftovers`,
+one statement on the partial index `session_waiting_first` that reads at most that many entries), each `stopped` -
+with the reason `child_retry.SWITCHED_OFF` while its request lives. A leftover whose transaction fails is logged and
+passed over, and the next pass goes on after it, so none holds up the others or the waiting sessions; one left for
+the lock ends the pass, and the next pass begins with it again. Its task and session rows are only tried as well
+(`_locked` with `tried`: `try_lock_task`, `try_lock_session`, `NOWAIT`): a leftover whose row another transaction
+holds is rolled back, logged `reschedule.leftover_held` and passed over like a failed one, so the pass never waits for
+a row and the placement of the waiting sessions behind it runs; the pass after the batch comes back to the oldest
+takes it again. A request's read of the waiting sessions of its workgroup reads a partial index that holds no first
+child that waits (`MAINS`: `session_waiting_main`, `FIRSTS_OUT`: `session_waiting_ordinary`), so a backlog of such
+children adds no row to the rows it examines (ADR-1191). Each session is handled in its own short transaction under
+the lock order of the tasks area (task row, then session row, `_turn`); a session that got a device or ended meanwhile
+is skipped. The effects go out after each commit.
 """
 
 from __future__ import annotations
@@ -91,6 +94,10 @@ after a refusal, never a first child that waits since its registration - only th
 leftover of a time it was on, which no request reads and the job ends (`end_leftovers`). Read through the partial index
 `session_waiting_ordinary` (hub migration `20261223230756_session_waiting_ordinary`), which holds exactly the waiting
 sessions this restriction lets through."""
+FIRST = ", s.parent_session_id IS NOT NULL AND s.retry_of IS NULL"
+"""The column `reschedule` reads while the switch `child_anywhere` is on: whether a waiting session is a first child
+that waits since its registration, whose task and session rows its pass only tries (`_turn` with `tried`, Review 2 of
+#2046 at 76f27565, finding 3); a main session and an attempt after a refusal are placed with the waits of `develop`."""
 
 
 def wgs_sql(where: str) -> str:
@@ -116,7 +123,8 @@ def booked(found: list[Candidate], device_id: str) -> list[Candidate]:
 
 
 LEFTOVERS_PER_PASS = sessions_jobs.BATCH
-"""The leftovers (`child_retry.leftovers`, the switch `child_anywhere` off) one pass of the job reads and ends at most,
+"""The leftovers (`child_retry.leftovers`, the switch `child_anywhere` off; on, the children older than
+`child_retry.OVERDUE`) one pass of the job reads and ends at most,
 each in a transaction of its own (`end_leftovers`); the others wait for its next pass (15 s), never placed. The bound
 of the sessions area's own pass (`agent_hub.sessions.jobs.BATCH`, 20)."""
 _AFTER: dict[str, tuple[Any, datetime, UUID]] = {}
@@ -147,9 +155,12 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
     if not groups:
         return 0
     anywhere = load.child_anywhere()
+    # with the switch on also whether a child is a first child (`FIRST`); off the statement of before
+    first = FIRST if anywhere else ""
     with transaction(context.pool) as connection:
         waiting = connection.execute(
             "SELECT s.id, s.task_id, s.wg_id, s.parent_session_id IS NOT NULL"
+            + first
             + _WAITING_FROM
             + _restriction(children=children, anywhere=anywhere)
             + " AND s.wg_id = ANY(%s::uuid[]) ORDER BY s.created_at, s.id",
@@ -157,12 +168,17 @@ def reschedule(context: Any, wg_ids: Iterable[UUID], *, children: bool = True) -
         ).fetchall()
     online_seconds = context.config.device_online_seconds
     placed = 0
-    for session_id, task_id, wg, of_parent in waiting:
+    for session_id, task_id, wg, of_parent, *first_child in waiting:
         act = partial(_waiting, wg=wg, read=anywhere and bool(of_parent), online_seconds=online_seconds)
+        tried = bool(first_child) and bool(first_child[0])  # a first child, the switch on (`FIRST`)
         try:
-            placed += _turn(context, task_id, session_id, act)
+            placed += _turn(context, task_id, session_id, act, tried=tried)
         except AuditHeld:
             LOG.info("reschedule.held session=%s", session_id)  # rolled back, left for a later pass
+        except psycopg.errors.LockNotAvailable:
+            # a first child whose task or session row another transaction holds: rolled back, never waited for, left
+            # for a later pass; the sessions behind it are placed in this one
+            LOG.info("reschedule.child_held session=%s", session_id)
     return placed
 
 
@@ -183,16 +199,22 @@ def end_leftovers(context: Any) -> int:
     oldest again, so a leftover that fails every time or whose row stays held holds up no later one. A leftover whose
     transaction finds the audit lock
     held (`AuditHeld`) is rolled back and ends the pass before the position moves past it, so the next pass begins with
-    it again. Nothing while the switch is on: a waiting first child is then a waiting session that `reschedule`
-    places."""
-    if load.child_anywhere():
-        return 0
+    it again. While the switch is on a waiting first child is a waiting session that `reschedule` places, and this pass
+    ends only one that waits longer than `child_retry.OVERDUE` (Review 2 of #2046 at 76f27565, finding 2) the same way,
+    with the reason `child_retry.REASON`: the same statement and batch, and the first younger child ends the pass (the
+    rest are younger still), so the next pass begins with the oldest again."""
+    anywhere = load.child_anywhere()
+    cutoff = context.clock() - child_retry.OVERDUE if anywhere else None
+    act: Turn = partial(_leftover, reason=child_retry.REASON) if anywhere else _leftover
     with transaction(context.pool) as connection:
         left = child_retry.leftovers(connection, _position(context), LEFTOVERS_PER_PASS)
     handled = 0
     for session_id, task_id, created_at in left:
+        if cutoff is not None and created_at > cutoff:
+            _AFTER.pop("last", None)
+            return handled
         try:
-            _turn(context, task_id, session_id, _leftover, tried=True)
+            _turn(context, task_id, session_id, act, tried=True)
         except AuditHeld:
             LOG.info("reschedule.held session=%s", session_id)  # rolled back; the next pass begins with it
             return handled
@@ -213,7 +235,8 @@ def end_leftovers(context: Any) -> int:
 def _turn(context: Any, task_id: UUID, session_id: UUID, act: Turn, *, tried: bool = False) -> int:
     """`act` for one waiting session in its own short transaction, under the lock order of the tasks area (task row,
     then session row, `_locked`); 0 without `act` for a session that got a device or ended meanwhile, and with `tried`
-    for a task or session that does not exist. `tried`: the rows are only tried (`end_leftovers`), so
+    for a task or session that does not exist. `tried`: the rows are only tried (`end_leftovers`, and a first child in
+    `reschedule` while the switch `child_anywhere` is on), so
     `psycopg.errors.LockNotAvailable` while another transaction holds either, which rolls the transaction back. The
     effects go out after the commit."""
     effects = Effects()
@@ -241,13 +264,22 @@ def _locked(connection: Any, task_id: UUID, session_id: UUID, *, tried: bool) ->
     return None if task is None or session is None else (task, session)
 
 
-def _leftover(connection: Any, task: TaskRow, session: SessionRow, now: datetime, effects: Effects) -> int:
+def _leftover(
+    connection: Any,
+    task: TaskRow,
+    session: SessionRow,
+    now: datetime,
+    effects: Effects,
+    *,
+    reason: str = child_retry.SWITCHED_OFF,
+) -> int:
     """End a first child left from a time the switch `child_anywhere` was on (`child_retry.leftovers`), never placed:
     without a reason once its `subagent.request` ended (`Waiting.orphaned`); while it lives with its reason
     (`child_retry.SWITCHED_OFF`), which fails the parent's request - its parent's runner follows it as a child elsewhere
-    and starts no child it did not request itself, so it cannot start beside its parent either. Whether the request
-    lives is read after the global audit lock, only tried (`AuditHeld` while another transaction holds it, module
-    docstring). 0: nothing placed."""
+    and starts no child it did not request itself, so it cannot start beside its parent either. With the switch on the
+    same for a first child that waited longer than `child_retry.OVERDUE`, with the `reason` `child_retry.REASON`
+    (`end_leftovers`). Whether the request lives is read after the global audit lock, only tried (`AuditHeld` while
+    another transaction holds it, module docstring). 0: nothing placed."""
     try_audit_lock(connection)
     child = child_retry.waiting(connection, session.id)
     if child is None or child.orphaned:
@@ -258,7 +290,7 @@ def _leftover(connection: Any, task: TaskRow, session: SessionRow, now: datetime
             task,
             session,
             STOPPED,
-            child_retry.SWITCHED_OFF,
+            reason,
             at=now,
             received_at=now,
             actor=HUB,
