@@ -50,6 +50,19 @@ root=${LAUNCHER_TEST_ROOT:-}
 # rehearsal on a device always observes a freeze
 case $minutes in "" | *[!0-9]*) echo "stall-rehearsal: the minutes are no whole number" >&2; exit 2 ;; esac
 [ "$minutes" -gt 0 ] || [ -n "$root" ] || { echo "stall-rehearsal: a freeze of 0 minutes is no rehearsal" >&2; exit 2; }
+# USR1 ends a watcher of `bounded` before its bound. A signal ignored on entry stays ignored in a non-interactive shell
+# and in every watcher, which can neither trap nor reset it: each bound would hold its full time and a late kill -9 could
+# hit a process ID that is free again. So the script sends USR1 to itself before any step; its trap runs before the next
+# command unless USR1 is ignored
+usr1=0
+trap 'usr1=1' USR1
+kill -USR1 $$
+trap - USR1
+if [ "$usr1" != 1 ]; then
+	echo "stall-rehearsal: USR1 is ignored, so no bound of a call could end early;" \
+		"start it from a shell that does not ignore USR1" >&2
+	exit 2
+fi
 label=system/swiss.dfx.agent-launcher
 home=$root/var/db/dfx-agent-launcher
 log=$home/launcher.log
@@ -77,13 +90,15 @@ bounded() {
 	"$@" &
 	pid=$!
 	# the watcher writes nowhere, so a command substitution around `bounded` ends with the command, not the watcher;
-	# it ends with 0 only after its kill -9 reached the command
-	( sleep "$limit"; kill -9 "$pid" ) > /dev/null 2>&1 &
+	# it ends with 0 only after its kill -9 reached the command. Once its bound passed it ignores USR1, so the end below
+	# can no longer turn a kill it sent into no bound: a watcher that has fired still ends with 0, however late it runs
+	( sleep "$limit"; trap '' USR1; kill -9 "$pid" ) > /dev/null 2>&1 &
 	watcher=$!
 	wait "$pid"
 	status=$?
-	# kill -9: an ignored INT or TERM (resume) must not keep the watcher, which would then kill an ID that is free again
-	kill -9 "$watcher" 2>/dev/null
+	# USR1 ends a watcher that is still waiting for its bound, which would then kill an ID that is free again; not INT or
+	# TERM, which the resume ignores and the watcher would inherit
+	kill -USR1 "$watcher" 2>/dev/null
 	wait "$watcher"
 	fired=$?
 	if [ "$fired" = 0 ] && [ "$status" = 137 ]; then

@@ -202,6 +202,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " kept by decision (E-66); written once by the metrics handler, read by its key (the fleet, the rollup)"
             " and by the rollup pass through the index test_vm_recorded",
         ),
+        "workvm_assignment": (
+            "entity",
+            "one row per work VM and session whose samples named an assignment (20261221090000_workvm_assignment),"
+            " kept by decision (E-66); replaced only by a newer sample of the metrics handler, read by its key for the"
+            " work VMs the fleet lists",
+        ),
         "subscription_sample": (
             "retention",
             "one reading per subscription and 5-minute bucket, 90 days, the newest of each record whatever its age"
@@ -281,7 +287,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row: how far the one-time fill of the membership spans reached, and the orgs it could not fill yet"
             " (at most the orgs of the hub)",
         ),
+        "subscription_step_fill": (
+            "latest",
+            "one row: how far the one-time backfill of the step tables reached (20261224093006_subscription_step_fill)",
+        ),
         "audit_verify": ("latest", "one row: how far the job verified the audit chain"),
+        "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
         "scope_head": ("latest", "one row per scope: its newest seq"),
         "device_stream": ("latest", "one row per device: its outbox position"),
@@ -498,8 +509,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "issue_type": ("entity", "one per own issue type of an organization, at most 100 (ADR-906 section 2)"),
         "topic_type": ("entity", "one per type a topic lists, at most 105 per topic (ADR-906 section 2)"),
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
+        "topic_type_list": ("latest", "one row per organization and topic with a stored list: the list's version"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
         "task_follow": ("entity", "one per task whose sub-tasks followed its move to another topic (V39); overwritten"),
+        "topic_move": ("entity", "one per topic whose tasks a change of its workflow moved (V-PR2190-b); overwritten"),
         "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
         "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
         "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
@@ -673,6 +686,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "the changes of the outcome comparison's kinds per UTC day and kind, at most five rows a day (ADR-1316 P8)",
         ),
+        "pr_link_outcome_booking": ("entity", "at most one per pull-request link (cascade, ADR-1316 P8)"),
+        "pr_link_outcome_report_day": (
+            "record",
+            "the device's items for links the hub booked per UTC day and kind, at most two rows a day (ADR-1316 P8)",
+        ),
         "pr_link_auto_merge": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "auto_merge_state": ("entity", "at most one per pull-request link (cascade, ADR-695)"),
         "pr_fix_setting": ("entity", "at most one per pull request of the central state (ADR-1088)"),
@@ -759,7 +777,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
         ),
-        "release_approval": ("record", "at most two per release request, append-only (ADR-1821)"),
+        "release_approval": ("record", "one per release request, append-only (ADR-1821)"),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "pr_involvement": (
             "entity",
@@ -1080,12 +1098,40 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " live per ticket; readers load one ticket's placements or the live ones of one target (indexes"
             " work_placement_live, work_placement_target)",
         ),
+        "vm_image_build": (
+            "record",
+            "one per build of an image of the VMs an operator ordered (ADR-2020 D-2020-8, ML-05,"
+            " 20261223114500_vm_images), a few per release; ended once (published, failed or superseded) and never"
+            " deleted (E-66); at most 8 live per device and per executor (the placement's admission); readers load"
+            " the waiting builds tried longest ago (index vm_image_build_waiting), the live builds checked longest ago"
+            " (vm_image_build_live), a device's or an executor's live ones (vm_image_build_device, which the placement"
+            " and, while central_images is on, occupancy.IMAGE_BUILDS read as well, and vm_image_build_executor), the"
+            " newest for the operator (vm_image_build_newest) and an order the newest of its kind"
+            " (vm_image_build_ordinal), each with a fixed bound",
+        ),
+        "vm_image": (
+            "record",
+            "one per published image of the VMs by its SHA-256 (ML-05, 20261223114500_vm_images), the image itself"
+            " kept by a central executor, never here; retired once and never deleted (E-66), at most two of a kind not"
+            " retired; readers load the newest of a kind, the newest retired ones, the newest of all and one image"
+            " by its key for a launcher's report (indexes vm_image_current, vm_image_retired, vm_image_newest, the"
+            " primary key)",
+        ),
+        "vm_image_executor": (
+            "latest",
+            "one per central executor the job images.loop verified as a keeper of images in its last pass (ML-05,"
+            " 20261223114500_vm_images), at most images.store.EXECUTORS_MAX: each pass replaces the time of every"
+            " executor it verified and deletes the others (derived, exempt from row_history); readers load the newest"
+            " verified within the freshness bound (index vm_image_executor_verified) or one executor by its key",
+        ),
         "launcher_order": (
             "record",
             "one per order of the minimal VM launcher to a device (start, stop, delete; ADR-2020 section 4, ML-03,"
             " 20261222201830_launcher_orders), ended once (done, failed or expired by the job launcher.expire) and"
             " never deleted (E-66); grows with the orders, the boot data of a start cleared when it ends; readers load"
-            " the queued orders of one device (index launcher_order_queued)",
+            " the queued orders of one device (index launcher_order_queued) and, for the job images.loop, whether a"
+            " delete of one image of one device ended since a report (index launcher_order_image_delete) and whether"
+            " a start naming that image is queued or ended since (index launcher_order_image_start)",
         ),
         "launcher_report": (
             "latest",

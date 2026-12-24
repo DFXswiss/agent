@@ -4,7 +4,8 @@ images/launcher/install.sh, uninstall.sh and stall-rehearsal.sh run here on Linu
 programs of macOS they call (dscl, id, install, chown, launchctl, pkill, pgrep, ps, find, sleep, date and limactl).
 Each stand-in records its call (date excepted) and answers from a state directory the test writes, so a test can make
 the directory service fail, an ID collide, a process stay alive or a file be left; sleep and date share a scene clock,
-so a rehearsal's waiting is counted without waiting that long. LAUNCHER_TEST_ROOT puts every path the scripts write
+so a rehearsal's waiting is counted without waiting that long, and no outcome depends on how loaded the machine is: a
+bound of the rehearsal passes only on a command that hangs. LAUNCHER_TEST_ROOT puts every path the scripts write
 below the test's directory, where the scene builds the directories of macOS the scripts write into but never create.
 """
 
@@ -141,14 +142,12 @@ print)
 kickstart)
   [ -f "$state/interrupt" ] && kill -TERM "$PPID"
   # driver-dies: the VM's driver alone ends with the restart; its parent reaps it, so no zombie answers kill -0 after
-  # the wait
+  # the wait, however long a loaded machine takes for it
   if [ -f "$state/driver-dies" ]; then
     driver=$(cat "$state/driver-dies")
     kill -KILL "$driver"
-    tries=0
-    while kill -0 "$driver" 2> /dev/null && [ "$tries" -lt 50 ]; do
+    while kill -0 "$driver" 2> /dev/null; do
       "$STANDIN_SLEEP" 0.1
-      tries=$((tries + 1))
     done
   fi
   kill "$(cat "$state/launcher")"
@@ -196,7 +195,10 @@ case "$1" in
   # the daemon is stopped from now on (ps answers T), unless thawed: launchd ran it again at once
   [ -f "$state/thawed" ] || : > "$state/frozen"
   # stop-hangs: the signal went out, but pkill does not return within its bound
-  [ -f "$state/stop-hangs" ] && exec "$STANDIN_SLEEP" 300
+  if [ -f "$state/stop-hangs" ]; then
+    echo $$ > "$state/hangs"
+    exec "$STANDIN_SLEEP" 300
+  fi
   exit 0 ;;
 -CONT)
   # interrupt-cont: an interrupt of the rehearsal while its SIGCONT goes out; cont-fails: every SIGCONT fails,
@@ -253,12 +255,31 @@ case "$1" in
   exec "$STANDIN_SLEEP" 0.1 ;;
 0 | 2) exit 0 ;;
 esac
-exec "$STANDIN_SLEEP" 5
+# the bound of `bounded`'s watcher: it passes only while a command hangs (a stand-in that hangs writes its process ID
+# to `hangs` first; the mark stays and counts only while that process lives, so no other watcher can take it away),
+# never by how long a loaded machine takes. It ends without passing when its watcher ended (the rehearsal's USR1),
+# and ends its watcher when the shell that runs `bounded` is gone (an interrupted rehearsal). Its watcher is a subshell
+# of the rehearsal: a parent that is none (the watcher ended before this stand-in started and handed it to another
+# process), or a parent that is no longer the watcher, ends the wait, so no ID that is free again keeps it waiting
+watcher=$PPID
+case $(command -p ps -o args= -p "$watcher") in *stall-rehearsal.sh*) ;; *) exit 0 ;; esac
+caller=$(command -p ps -o ppid= -p "$watcher" | tr -d ' ')
+while :; do
+  hanging=$(cat "$STANDIN_STATE/hangs" 2> /dev/null)
+  [ -n "$hanging" ] && kill -0 "$hanging" 2> /dev/null && exit 0
+  kill -0 "$watcher" 2> /dev/null || exit 0
+  [ "$(command -p ps -o ppid= -p $$ | tr -d ' ')" = "$watcher" ] || exit 0
+  if ! kill -0 "$caller" 2> /dev/null; then
+    kill -KILL "$watcher"
+    exit 0
+  fi
+  "$STANDIN_SLEEP" 0.05
+done
 """,
     "date": r"""
-# the clock of the rehearsal: the real epoch second plus the seconds the stand-ins let pass, for `+%s` and for every
-# time written in UTC (the log's records and the rehearsal's own times)
-now=$(( $(command -p date +%s) + $(cat "$STANDIN_STATE/clock" 2> /dev/null || echo 0) ))
+# the clock of the rehearsal: the epoch second the scene began plus the seconds the stand-ins let pass, for `+%s` and
+# for every time written in UTC (the log's records and the rehearsal's own times), so no real time counts
+now=$(( $(cat "$STANDIN_STATE/epoch") + $(cat "$STANDIN_STATE/clock" 2> /dev/null || echo 0) ))
 if [ "$*" = +%s ]; then
   echo "$now"
   exit 0
@@ -272,9 +293,9 @@ command -p date "$@"
 """,
 }
 """The stand-ins by name. `sleep 1` and `sleep 30` sleep a tenth and let one or 30 seconds of the clock pass, `sleep 2`
-(the way back) sleeps none, any other one (the watcher of `bounded`, `sleep 20` and the time left of a deadline) 5 s;
-`date +%s` and every `date -u` tell the real time plus the seconds of that clock, every other `date` the real one.
-`date` records no call."""
+(the way back) sleeps none, any other one (the watcher of `bounded`, `sleep 20` and the time left of a deadline) until
+the watched command hangs; `date +%s` and every `date -u` tell the second the scene began plus the seconds of that
+clock, every other `date` the real time. `date` records no call."""
 
 
 @dataclass
@@ -296,8 +317,12 @@ class Device:
         path = self.state / "calls"
         return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
-    def run(self, script: str, *args: str, test_root: bool = True) -> subprocess.CompletedProcess[str]:
-        """The script over the stand-ins; without test_root it runs without the harness's switch, as on a device."""
+    def run(
+        self, script: str, *args: str, test_root: bool = True, usr1_ignored: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        """The script over the stand-ins; without test_root it runs without the harness's switch, as on a device. With
+        usr1_ignored a shell that ignores USR1 starts it, so USR1 is ignored on the script's entry (an ignored signal
+        stays ignored across exec)."""
         env = {
             **os.environ,
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -309,8 +334,14 @@ class Device:
         }
         if not test_root:
             del env["LAUNCHER_TEST_ROOT"]
+        ignoring = [shell(), "-c", "trap '' USR1; exec \"$@\"", shell()] if usr1_ignored else []
         return subprocess.run(
-            [shell(), str(IMAGES / script), *args], env=env, capture_output=True, text=True, timeout=120, check=False
+            [*ignoring, shell(), str(IMAGES / script), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
         )
 
     def spawn(self) -> int:
@@ -329,7 +360,8 @@ class Device:
         inner = f'"{sleep()}" 300 & echo $! > "{written}"; wait'
         line = f"{shlex.quote(shell())} -c {shlex.quote(inner)} > /dev/null 2>&1 < /dev/null &"
         subprocess.run([shell(), "-c", line], check=True)
-        deadline = time.monotonic() + 5
+        # far beyond a start on a loaded machine; a process that started ends the wait at once
+        deadline = time.monotonic() + 60
         while not (written.exists() and written.read_text(encoding="utf-8").endswith("\n")):
             assert time.monotonic() < deadline, "the reaped process did not start"
             time.sleep(0.02)
@@ -358,6 +390,7 @@ def device(tmp_path: Path) -> Iterator[Device]:
         path.mkdir()
     for system in SYSTEM_DIRS:
         (found.root / system).mkdir(parents=True)
+    found.flag("epoch", f"{int(time.time())}\n")
     for name, body in STANDINS.items():
         script = found.bin / name
         record = "" if name == "date" else RECORD + "\n"
@@ -779,11 +812,12 @@ def rehearsal(device: Device, *, limactl_answers: bool = True, limactl_script: s
     """A device with an installed, reporting launcher and a VM whose host agent lives.
 
     The pinned limactl answers at once, or hangs like one that looks up its user until `bounded` kills it (the
-    rehearsal runs it with an empty environment, so the stand-in names the real sleep itself); `limactl_script`
-    replaces it, an empty text leaves it out of the disk.
+    rehearsal runs it with an empty environment, so the stand-in names its mark of a hang and the real sleep itself);
+    `limactl_script` replaces it, an empty text leaves it out of the disk.
     """
     limactl = device.bin / "limactl-pinned"
-    script = "#!/bin/sh\nexit 0\n" if limactl_answers else f'#!/bin/sh\nexec "{sleep()}" 300\n'
+    hangs = f'#!/bin/sh\necho $$ > "{device.state / "hangs"}"\nexec "{sleep()}" 300\n'
+    script = "#!/bin/sh\nexit 0\n" if limactl_answers else hangs
     if limactl_script != "":
         limactl.write_text(script if limactl_script is None else limactl_script, encoding="utf-8")
         limactl.chmod(0o755)
@@ -971,6 +1005,20 @@ def test_the_rehearsal_refuses_a_freeze_without_whole_minutes(
     assert result.returncode == 2, result.stdout + result.stderr
     assert message in result.stderr
     assert device.calls() == []
+
+
+def test_the_rehearsal_refuses_a_start_with_usr1_ignored(device: Device) -> None:
+    """USR1 ignored on entry stays ignored in every watcher of `bounded`, so no bound could end early and a late kill -9
+    could hit a free process ID: the rehearsal refuses before it calls any program or freezes anything."""
+    rehearsal(device)
+    for name, text in DONE.items():
+        device.flag(name, text)
+    result = device.run("stall-rehearsal.sh", "vm-0000abcd", ORDER, "0", usr1_ignored=True)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "stall-rehearsal: USR1 is ignored, so no bound of a call could end early" in result.stderr
+    assert result.stdout == ""
+    assert device.calls() == []
+    assert not (device.state / "frozen").exists()
 
 
 def test_an_interrupt_while_the_resume_runs_is_ignored_until_it_is_verified(device: Device) -> None:

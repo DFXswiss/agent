@@ -356,7 +356,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
   },
-  // ADR-1821 section 2: the person's two approval keys, set up inline where the release is approved
+  // ADR-1821 section 2: the person's approval key, set up inline where the release is approved
   ApprovalKeys: {
     modules: [
       'src/ui/release/ReleaseCard.tsx',
@@ -364,9 +364,10 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/deploy/DeployApprovalScreen.tsx',
     ],
     reason:
-      "the two key steps of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
+      "the key step of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
-      'action of the release pull request while the person has fewer than two registered keys - one component, the ' +
+      'action of the release pull request, open without a registered key and closed for a further one after that - ' +
+      'one component, the ' +
       'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
       'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
   },
@@ -838,6 +839,16 @@ const SUB_PAGES: Readonly<
   '/o/:org/topics/:topic/timeline/all': {
     landing: '/o/:org/topics/:topic',
     module: 'src/ui/screens/timeline/TimelineAllScreen.tsx',
+  },
+  // every card of one column of a topic's status board, and every lane of its swimlane (WM-20): the board - the view
+  // `board` of the topic's shell (`screens/board/topic-views.ts`), a child of this route - shows the first ten of each
+  '/o/:org/topics/:topic/board/columns/:column': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/board/BoardColumnScreen.tsx',
+  },
+  '/o/:org/topics/:topic/board/lanes': {
+    landing: '/o/:org/topics/:topic',
+    module: 'src/ui/screens/board/BoardLanesScreen.tsx',
   },
   // every type a topic's list names, the hidden ones too (WM-19b): the settings - the view `settings` of the topic's
   // shell (`screens/topic-settings/topic-views.ts`), a child of this route - show the first ten

@@ -21,7 +21,8 @@ JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the
 `jsonb` as its JSON value, `real` as a JSON number, `numeric` as a JSON string of its exact decimal digits
 (`-?[0-9]+(.[0-9]+)?`, never an exponent, so no digit is lost), `text[]` as a JSON array of strings, `uuid[]` as a JSON
 array of `uuid` strings (read back as `uuid[]`; a file written before kept such a column only when it was empty, `[]`),
-`int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range).
+`int8[]` and `int4[]` as JSON arrays of integers (an `int4[]` read back only within the signed 32-bit range),
+`timestamptz[]` as a JSON array of `timestamptz` strings in the form above.
 An array column is known by its element type (`Column.data_type` `<element>[]`, from the catalog's `udt_name`). A column
 of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
@@ -175,7 +176,8 @@ class TableRule:
     where: str
     append_only: bool = False
     seeded: bool = False
-    """The migration inserts a row (an empty database holds it; restore replaces it by the exported row)."""
+    """The migration inserts a row (an empty database holds it), or a trigger of a table restored before it does while
+    the restore inserts that table's rows; the restore replaces them by the exported rows."""
     columns: Mapping[str, str] = field(default_factory=dict)
     """SQL expressions that replace stored columns in the export (a value that must not leave the hub as it is);
     `%(now)s` is the export time."""
@@ -273,6 +275,11 @@ RULES: tuple[TableRule, ...] = (
     # own type refers to them
     TableRule("issue_type", ORG_ROWS),
     TableRule("topic_type", ORG_ROWS),
+    # the version of each list (migration 20261223132236_topic_type_list_version), after the lists: the trigger of
+    # topic_type counts each restored list at 1, and those rows give way to the exported versions (`seeded`), so a
+    # restored list keeps the version a caller read before and none is handed out again for another list; `xact`, the
+    # source's transaction that counted last, is exported as 0, which no transaction has, so the next write counts
+    TableRule("topic_type_list", ORG_ROWS, seeded=True, columns={"xact": "0::bigint"}),
     # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
     # to the workflow's status; before the task rows, because a task's sprint refers to a sprint of a board
     TableRule("board", ORG_ROWS),
@@ -365,6 +372,9 @@ RULES: tuple[TableRule, ...] = (
     # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
     # key); a restored running follow is finished by the job of the restored hub
     TableRule("task_follow", ORG_ROWS),
+    # the move of a topic's tasks after a change of its workflow or an archive (V-PR2190-b): after the topic's workflow
+    # it names (foreign key); a restored running move is finished by the job of the restored hub
+    TableRule("topic_move", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).
@@ -504,8 +514,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
-    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request
-    TableRule("request_binding", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
+    # the binding of a login request to its record (migration 20261224005232_request_binding), with its request;
+    # append-only: the writer may select and insert, never update or delete
+    TableRule(
+        "request_binding",
+        "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))",
+        append_only=True,
+    ),
     # the load measurements of the org's devices (ADR-819 section 3): the append-only history behind the load score
     TableRule("device_load", DEVICE_ROWS, append_only=True),
     # the orders of the minimal VM launcher and its newest report (ADR-2020 section 4, ML-03, migration
@@ -520,6 +535,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
+    # what each work VM carries now (migration 20261221090000_workvm_assignment), kept like the newest samples
+    TableRule("workvm_assignment", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h), kept like them
     TableRule("metric_rollup_2h", DEVICE_ROWS),
@@ -664,6 +681,14 @@ RULES: tuple[TableRule, ...] = (
     # the build rules, every row kept (E-66), the writer may only insert
     TableRule("central_build", ALL_ROWS, append_only=True),
     TableRule("central_build_read", ALL_ROWS, append_only=True),
+    # the builds and the published images of the VMs (ADR-2020 D-2020-8, ML-05, migration 20261223114500_vm_images):
+    # hub-wide like the central builds (no foreign key to a task or a device), never deleted (E-66); a build ends once,
+    # an image is retired once; an image after its build (foreign key)
+    TableRule("vm_image_build", ALL_ROWS),
+    TableRule("vm_image", ALL_ROWS),
+    # the executors the job images.loop last verified as keepers of images (ML-05): hub-wide like the certificates it
+    # is derived from (no foreign key), replaced by every pass
+    TableRule("vm_image_executor", ALL_ROWS),
     # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
     # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
     # row is kept, its confirmation is set once (E-66).
@@ -685,6 +710,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_link_notice", WG_ROWS),
     # the hub's own outcome of a link beside the booked one (ADR-1316 P8, `tasks.hub_outcomes`): after its link
     TableRule("pr_link_outcome_compare", WG_ROWS),
+    # the hub's booking of a link's outcome from its own state (ADR-1316 P8, `tasks.hub_booking`): after its link; a
+    # restored hub keeps the device's report off the links it booked
+    TableRule("pr_link_outcome_booking", WG_ROWS),
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),
@@ -715,6 +743,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("ui_health_slot", ALL_ROWS),
     # the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8), hub-wide counts of kinds and kept (E-66)
     TableRule("pr_link_outcome_compare_day", ALL_ROWS),
+    # the device's items for links the hub booked per UTC day (ADR-1316 P8), hub-wide counts, kept like the above
+    TableRule("pr_link_outcome_report_day", ALL_ROWS),
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
@@ -839,6 +869,12 @@ EXCLUDED: Mapping[str, str] = {
         "the sessions that spent a read of their own of the platform's GitHub budget per window (neither background"
         " work nor writes count), for the fair share: no org's export, and a past window counts for nothing"
     ),
+    "subscription_step_fill": (
+        "the hub-wide cursor of the one-time backfill of the step tables (migration"
+        " 20261224093006_subscription_step_fill): no org's data; the migration seeds its row (`EXCLUDED_SEEDED`), so a"
+        " restore target holds it at the start and the hub fills again, which writes the step rows the restore holds"
+        " already"
+    ),
     "org_member_span_fill": (
         "the hub-wide cursor of the one-time fill of the membership spans (migration 20261215074814_org_member_span),"
         " with the IDs of other orgs it could not fill yet: no org's data; the job's first pass writes its row (no row:"
@@ -873,6 +909,11 @@ EXCLUDED: Mapping[str, str] = {
         "the projections of the reports and their cursor (migration 20261219174310_reports, WM-12), derived from"
         " hub.audit: a restored hub has no row (the job has not projected), and its job projects the restored audit"
         " again from the first row",
+    ),
+    "topic_move_scan": (
+        "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"
+        " position of the hub's job: no org's data; no row starts the round at the first topic, so a restored hub"
+        " goes round every topic again"
     ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
@@ -940,12 +981,13 @@ EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset(
 """The tables of `EXCLUDED` the writer may only append to (no UPDATE or DELETE grant, E-66): like an append-only rule's
 table they cannot change, so `rebuild` neither locks nor digests them."""
 
-EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position"})
+EXCLUDED_SEEDED: frozenset[str] = frozenset({"github_delivery_relay", "gh_position", "subscription_step_fill"})
 """The tables of `EXCLUDED` a migration seeds (`20261221213000_github_delivery_raw`: the relay's position at 0;
-`20261222201947_github_mirror`: the positions of the mirror's projector and comparison): a
+`20261222201947_github_mirror`: the positions of the mirror's projector and comparison;
+`20261224093006_subscription_step_fill`: the backfill's cursor at its start): a
 restore target holds that row from its migration, so the restore's emptiness check passes them over, and the row stays
 as seeded - no export carries `github_delivery_raw` either, so a restored hub's relay starts at 0 against an empty
-table."""
+table, and a restored hub's backfill runs again."""
 
 RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
@@ -1063,6 +1105,10 @@ def _is_ints(value: object) -> bool:
     return isinstance(value, list) and all(_is_int(item) for item in value)
 
 
+def _is_moments(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, datetime) for item in value)
+
+
 Encoder = tuple[Callable[[object], bool], Callable[[Any], object]]
 _ENCODERS: Mapping[str, Encoder] = {
     "uuid": (lambda value: isinstance(value, UUID), str),
@@ -1096,6 +1142,8 @@ _ENCODERS: Mapping[str, Encoder] = {
     # the exits, durations and time limits of the jobs of a local CI record (20261223200500_pull_record_local_ci), the
     # numbers of the pull requests a workflow run of the mirror names (20261223164829_github_mirror_checks)
     "int4[]": (_is_ints, _same),
+    # the moments the devices of a central image build refused it, next to their IDs (20261223114500_vm_images)
+    "timestamptz[]": (_is_moments, lambda value: [format_timestamp(item) for item in value]),
 }
 
 
@@ -1197,6 +1245,12 @@ def _int4s(value: object) -> list[int]:
     return found
 
 
+def _timestamps(value: object) -> list[datetime]:
+    if not isinstance(value, list):
+        raise _Invalid()
+    return [_timestamp(item) for item in value]
+
+
 _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid": _uuid,
     "text": _text,
@@ -1216,6 +1270,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "uuid[]": _uuids,
     "int8[]": _integers,
     "int4[]": _int4s,
+    "timestamptz[]": _timestamps,
 }
 
 

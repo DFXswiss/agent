@@ -164,7 +164,7 @@ from agent_runner.ci import starts as ci_starts
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
 from agent_runner.ci.build import command as build_command
-from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
+from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MIN
 from agent_runner.ci.github import ARCHIVE_MAX, REF
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
@@ -187,6 +187,12 @@ POLL_S = 5.0
 LOST_S = LOST_SECONDS
 """A check ends `error` (`vm_lost`) only when its VM gave no answer at all for this long (HOT-45, like a test run)."""
 KEEP_S = 3600.0
+ORDER_TIMEOUT_MAX = 21600
+"""The longest `timeout_seconds` a check or build order may carry into the area (`spec_of`, `Area.build`): the bound
+from before the addendum of 2026-12-24 to ADR-1849, kept as the transport bound: a check order an older controller
+placed from a `.agent/ci.json` it read with the former bound still runs, and the VM's life cuts it
+(`lifetime.Lifetime.work_until`). New definitions and build rules ask for at most `definition.TIMEOUT_MAX`; the central
+executor refuses a stored rule above it before it orders a build."""
 NUMBER_MAX = 2**31 - 1
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
 FETCH_SCRIPT = (
@@ -392,7 +398,7 @@ def spec_of(value: object, vm_class: str | None = None) -> Spec:
         or (cwd != "." and (CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/")))
         or not isinstance(timeout, int)
         or isinstance(timeout, bool)
-        or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
+        or not TIMEOUT_MIN <= timeout <= ORDER_TIMEOUT_MAX
     ):
         raise LinkRefused("request_invalid")
     return Spec(name, command, cwd, cpus, timeout)
@@ -567,6 +573,15 @@ class Check:
         if self.image_max is not None:  # a build: the answer of a check stays as it is
             answer["image"] = self.image if final else None
         return answer
+
+
+def assignment_of(found: Check) -> dict[str, str]:
+    """What a CI VM carries for the samples (`WorkVms.ci_checks`, contracts/changes/FLEET-ASSIGNMENT.md): the check's
+    `check_id` and name, and the head commit when the controller named the head (`head_env`). No repository, number,
+    command or output leaves the device this way: the hub names the repository and pull request from its own records
+    of the head (`hub.core_pull`, E-93), never from the device's word."""
+    head = dict(found.env).get("AGENT_CI_HEAD_SHA")
+    return {"check_id": found.check_id, "check": found.spec.name, **({} if head is None else {"sha": head})}
 
 
 @dataclass
@@ -843,7 +858,7 @@ class Area:
             or BUILD_SHA.fullmatch(sha) is None
             or not isinstance(timeout, int)
             or isinstance(timeout, bool)
-            or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
+            or not TIMEOUT_MIN <= timeout <= ORDER_TIMEOUT_MAX
             or not isinstance(limit, int)
             or isinstance(limit, bool)
             or not BUILD_MAX_BYTES[0] <= limit <= BUILD_MAX_BYTES[1]
@@ -1154,6 +1169,8 @@ class Area:
         found.workvm_id, found.ready_ms, found.state = vm.id, int((got - begun) * 1000), "running"
         life = lifetime.lifetime_for(policy, self.workvms.allocated_at(vm.id), now=got, wall=self.workvms.deps.now())
         self.log(f"runner.ci vm_ready check_id={found.check_id} workvm_id={vm.id} ready_ms={found.ready_ms}")
+        # the check the VM carries for the samples (`WorkVms.ci_checks`); removed again in `_finish`
+        self.workvms.ci_checks[vm.id] = assignment_of(found)
 
         async def work() -> None:
             await self._execute(vm, found, life)
@@ -1380,6 +1397,7 @@ class Area:
             with contextlib.suppress(OSError):
                 await bulkio.run(found.image_target.unlink, missing_ok=True)
         ended = self.workvms.deps.now()  # the job's end, before the summary is read
+        self.workvms.ci_checks.pop(vm.id, None)  # the check ended: the VM carries none any more
         try:
             if found.job_id is not None and life is None:
                 await self._collect(vm, found, found.job_id, ended)

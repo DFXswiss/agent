@@ -1,7 +1,8 @@
 """Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-390).
 
 A work VM has exactly 1 CPU core, 2 GiB RAM and 15 GiB disk by the owner's rule (owner decision of 2026-12-22, KONZEPT
-E-97, ADR-2054; `work_vm` of the catalogue): no larger work VM is offered. The parser below still reads every size of a
+E-97, ADR-2054; `work_vm` of the catalogue): no larger work VM is offered. The test VM of `test.run` is none and takes
+the sizes of the class table (corrected on 2026-12-24). The parser below reads every size of a
 device class's table, so a declaration of a repository is judged and refused by the hub's cap (`work_cap`) with a
 sentence that names the rule, and a declaration that names more is never silently rounded. The script a job runs may
 state its size itself - for the implicit start of `workvm_exec`, for `workvm.request` with a `command` and for
@@ -966,13 +967,19 @@ async def declared(command: str, cwd: str, read: Read) -> Need | None:
 
 
 def choose(
-    need: Need | None, requested: int | None, *, max_cpus: int, vm_class: str | None = vm_size.DEFAULT_CLASS
+    need: Need | None,
+    requested: int | None,
+    *,
+    max_cpus: int,
+    vm_class: str | None = vm_size.DEFAULT_CLASS,
+    test_vm: bool = False,
 ) -> Choice | None:
     """The cores for `need` and the cores a request names (`requested`, already checked as a size of some class): the
     larger of both, `declared` when the declaration chose them (also when both name the same), else `requested`; None
     when neither names any. The VM's RAM is the one of those cores on the device's class (`vm_class`).
     `vm_size.VmSizeInvalid` for cores, or a declared RAM or disk, that the table of the device's class does not hold;
-    `TooLarge` above `max_cpus`, the largest work VM of the device (of any class for a placed run)."""
+    `TooLarge` above `max_cpus`, the largest work VM of the device (of any class for a placed run); its sentence names
+    that size for a `test_vm`, the test VM of a `test.run`."""
     if need is None and requested is None:
         return None
     cpus = max(need.cpus if need is not None else 0, requested or 0)
@@ -996,9 +1003,10 @@ def choose(
     if cpus > max_cpus:
         asked = f"The resource declaration {', '.join(need.sources)} ({need.text()})" if need is not None else "It"
         # ADR-2054: the sentence names no larger work VM as one to get, only the rule of the work VMs
+        given = f"test VM: at most {max_cpus} CPU cores." if test_vm else f"work VM. {vm_size.WORK_SENTENCE}"
         raise TooLarge(
             f"{asked} needs {vm_size.label(cpus, vm_size.memory_mib(cpus, vm_class))}, more than this device gives one"
-            f" work VM. {vm_size.WORK_SENTENCE}"
+            f" {given}"
         )
     reason = DECLARED if need is not None and need.cpus == cpus else REQUESTED
     return Choice(cpus, reason, need, vm_size.memory_mib(cpus, vm_class))

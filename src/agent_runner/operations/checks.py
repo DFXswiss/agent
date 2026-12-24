@@ -6,7 +6,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
 
 0. the size of a VM `workvm.request` and `test.run` start (`SIZED`, `_size_check`): a size name `size` or `cpus`
    that is no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5) is `vm_size_invalid` with the fixed
-   sentence of `agent_runner.vm_size` and the reason;
+   sentence of `agent_runner.vm_size` and the reason; then a `test.run` whose `timeout_seconds` is above the work
+   time of its VM (`_timeout_check`) is `params_invalid` with the fixed sentence of `agent_guest.run_timeout`, which
+   names the limit (ADR-1849);
 1. type known (`unknown_type`), parameters (`params_invalid` with every JSON pointer, at most 32): required and
    unknown keys, types, lengths in code points, `repo`, branch rules (`refs/heads/` removed first), `ref` (branch or
    tag name or 7-64 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
@@ -70,6 +72,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_guest import questions as question_rule
+from agent_guest import run_timeout
 from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
@@ -753,7 +756,8 @@ TYPES: Mapping[str, TypeRules] = {
             "kind": _one_of("lint", "format", "unit", "integration", "security", "custom"),
             "command": _text(1, 65536),
             "cwd": lambda value: isinstance(value, str) and _CWD_RE.fullmatch(value) is not None,
-            "timeout_seconds": _range(1, 86400),
+            # at most the work time of the run's VM (`_timeout_check` refuses more with the sentence first, ADR-1849)
+            "timeout_seconds": _range(1, run_timeout.MAX_SECONDS),
             "cpus": _cpus,
             # vault items of the run (ADR-904 stage S1c, `vaultuse.vm`)
             "vault": _vault_items,
@@ -1045,17 +1049,26 @@ SIZED = frozenset({"workvm.request", "test.run"})
 """The operation types that start a VM of the size they name (`cpus`, `agent_runner.vm_size`)."""
 
 
-def _size_check(params: Mapping[str, Any]) -> None:
+def _size_check(kind: str, params: Mapping[str, Any]) -> None:
     """A size name (`size`) or cores (`cpus`) that are no size of a class table (1, 2, 4, 8, 12 on M6; 1, 2, 4, 8, 16
     on M5) are `vm_size_invalid` with the fixed sentence of `vm_size` and the reason, before every other check (the
     device's class decides when the VM is sized). A request that names no `cpus` passes here: its command's
     resource declaration may name them, and without both the executor takes the default the hub names (`default_cpus`,
-    1 core, KONZEPT E-84 point 2)."""
+    1 core, KONZEPT E-84 point 2). The sentence of a `test.run` names the sizes, the one of a work VM only its 1 core
+    (ADR-2054)."""
     try:
         vm_size.requested(params)
     except vm_size.VmSizeInvalid as error:
         name = "size" if "size" in params else "cpus"
-        raise CheckFailed(error.code, pointers=[_pointer(name)], message=error.work_message) from None
+        message = error.message if kind == "test.run" else error.work_message
+        raise CheckFailed(error.code, pointers=[_pointer(name)], message=message) from None
+
+
+def _timeout_check(params: Mapping[str, Any]) -> None:
+    """`test.run`: a `timeout_seconds` above the work time of the run's VM is `params_invalid` with the fixed sentence
+    that names the limit (`agent_guest.run_timeout`, ADR-1849), before the schema's general message; never cut."""
+    if run_timeout.too_long(params):
+        raise CheckFailed(run_timeout.CODE, pointers=[run_timeout.POINTER], message=run_timeout.SENTENCE)
 
 
 def _paths_check(params: Mapping[str, Any]) -> None:
@@ -1248,7 +1261,9 @@ def check(request: CheckRequest) -> dict[str, Any]:
     """The effective parameters of a request that passes every formal check; `CheckFailed` otherwise."""
     op_type, params, settings = request.op_type, request.params, request.settings
     if op_type in SIZED:
-        _size_check(params)
+        _size_check(op_type, params)
+    if op_type == "test.run":
+        _timeout_check(params)
     _schema(op_type, params)
     contract.check(op_type, params)
     if op_type == "github.commit":

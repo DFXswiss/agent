@@ -180,6 +180,8 @@ DEVICE_WATCHED = (
     "placement_paused_at",
     "placement_paused_by",
     "placement_pause_reason",
+    "placement_paused_release",
+    "runner_commit",
 )
 """Every column of `device` but its key, `updated_at`/`enrolled_at` and `load_score`/`load_measured_at`/`free_milli`/
 `free_binding` (a copy of the newest row of the append-only `device_load`, written with it on every heartbeat: the
@@ -247,6 +249,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "operator_sample": (Kept(DEVICE, ("device_id", "label", "bucket")),),
         "device_vm_queue": (Kept(DEVICE, ("device_id",), watched=("counts", "entries")),),
+        # FLEET-ASSIGNMENT: what a work VM carries, kept when it changes (a newer `ts` alone keeps nothing)
+        "workvm_assignment": (
+            Kept(
+                DEVICE,
+                ("vm_id", "session_id"),
+                watched=("role", "image", "executing", "check_id", "check_name", "head_sha"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # the former device settings the hub decides (ADR-820, 20261221211500_device_decision): every value kept
         # updates only: the writer deletes no row, and the restore's replacement of the seeded defaults keeps nothing
         "device_decision": (Kept(DEVICE, ("id",), watched=("value",), events="UPDATE"),),
@@ -439,6 +451,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the images of the VMs (ADR-2020 D-2020-8, ML-05, 20261223114500_vm_images): hub-wide like the central builds;
+        # the tables are the only record of a build and an image (no audit row of their own, audit/generic_routes.py),
+        # so every change of a build's state and placement and an image's retirement is kept; the hub deletes no row
+        "vm_image_build": (
+            Kept(
+                HUB,
+                ("id",),
+                watched=("state", "reason", "device_id", "executor_id", "sha256"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
+        "vm_image": (Kept(HUB, ("sha256",), watched=("retired_at",), events="UPDATE", changed=True),),
         # the CI checks the hub placed on a device with room (ML-20, 20261222190103_ci_placement): the table is the only
         # record of where a check ran, so a changed target, state or cancel is kept; the hub deletes no row; the claim's
         # time a refusal or cancel after it clears and the placement's time and VM size a placement anew overwrites
@@ -562,6 +587,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the follow of a parent's sub-tasks after its move to another topic (V39, 20261222125420_task_follow): a new
         # move, a failed step and the end overwrite it; every overwrite is kept
         "task_follow": (Kept(ORG, ("task_id",)),),
+        # the move of a topic's tasks after a change of its workflow or an archive (V-PR2190-b,
+        # 20261223205700_topic_move): a change, a step, a failed step, the end and a retry overwrite it; every overwrite
+        # is kept
+        "topic_move": (Kept(ORG, ("topic_id",)),),
         # --- the boards of a topic (ADR-906 section 3): a board and a column are archived, a status leaves a column by
         # an ended row - never deleted ---
         "board": (Kept(ORG, ("id",)),),
@@ -696,6 +725,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # the hub's booking of a link's outcome from its own state (ADR-1316 P8, 20261223171153_pr_outcome_booking):
+        # every rebooking and the removal with its link
+        "pr_link_outcome_booking": (
+            Kept(WG, ("wg_id", "epoch", "tag"), watched=("outcome", "outcome_at", "booked_at")),
+        ),
         # auto-merge (ADR-695 section 10, 20261211124936_auto_merge): the workgroup switch, the setting of a link and
         # the hub's decision state; each is overwritten by its next change (automerge/store.py)
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
@@ -777,8 +811,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         # the pull requests outside the core repositories (docs/platform/pull-request-records.md, last step,
         # 20261223213000_pull_record_pull): overwritten by the next registration and by a stored review record, never
-        # deleted; a change of `updated_at` alone keeps nothing
-        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at",)),),
+        # deleted; a change of `updated_at` alone keeps nothing, nor one of the time of the hub's own read
+        # (`read_at`, 20261224101011_pull_record_pull_hub)
+        "pull_record_pull": (Kept(ORG, ("id",), bumped=("updated_at", "read_at")),),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
         # nothing but its times keeps nothing
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
@@ -988,6 +1023,13 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the kept counts of the closed tasks per dimension, value and quarter hour, written only by the job "
             "tasks.counts (20261223162335_task_counts_by)",
         ),
+        "vm_image_executor": (
+            "3c",
+            "the central executors the job images.loop last verified as keepers of VM images, with the time of that"
+            " verification, replaced by each pass, which deletes the rows of the executors it no longer verifies;"
+            " derived from hub.central_certificate, the verified platform log and hub.device, which keep every change"
+            " (ML-05, 20261223114500_vm_images)",
+        ),
         "session_open_count": (
             "3c",
             "the folded number of open sessions per workgroup and VM, summed from session_open_delta by the job"
@@ -1144,10 +1186,22 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
             " starts without a row and the hub's first start fills again",
         ),
+        "subscription_step_fill": (
+            "cursor",
+            "one row, the cursor of the one-time backfill of the step tables, seeded by its migration and moved by"
+            " each step (subscriptions.fill_steps, 20261224093006_subscription_step_fill); not exported, so a restore"
+            " keeps the seeded row and the hub fills again",
+        ),
         "audit_verify": (
             "cursor",
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
             " moved by its steps; derived from hub.audit; not exported, so a restored hub verifies its chain again",
+        ),
+        "topic_move_scan": (
+            "cursor",
+            "one row, the place of the round of the job workflows.moves over every topic (V-PR2190-b), written by its"
+            " first pass and moved by its passes; no row: the round starts at the first topic; not exported, so a"
+            " restored hub starts the round again",
         ),
         "market_price": ("seeded", "append-only by grant; restore replaces the seeded rows"),
         "event_audit_cover": ("cursor", "how far the audit job summarised a scope"),
@@ -1155,6 +1209,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "device_stream": ("cursor", "a device's outbox position"),
         "task_counter": ("cursor", "the next task number of an org"),
         "topic_key_counter": ("cursor", "the next key number of a topic and the start of its keys (ADR-906 section 2)"),
+        "topic_type_list": ("cursor", "the version of a topic's list of types, counted up (ADR-906 section 2)"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
@@ -1294,6 +1349,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "additive",
             "an update only adds: the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8,"
             " 20261223040233_pr_outcome_compare)",
+        ),
+        "pr_link_outcome_report_day": (
+            "additive",
+            "an update only adds: the device's items for links the hub booked, agreeing or differing, per UTC day"
+            " (ADR-1316 P8, 20261223171153_pr_outcome_booking)",
         ),
         "github_hook_delivered": (
             "additive",

@@ -52,7 +52,8 @@ CATEGORIES: dict[str, str] = {
     "the mode of a pairing and its nonce (ADR-067)",
     "internal": "Hub bookkeeping without user data (applied schema migrations)",
     "placement": "Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device "
-    "for new sessions, which operator, and the reason the operator wrote",
+    "for new sessions, which operator, and the reason the operator wrote; or for which release request the platform "
+    "closed it (addendum 12)",
     "billing": "Usage charges and prepaid credit (ADR-062, AUD-04 A4): amounts, token and runtime quantities, model, "
     "access origin and VM size of each charge, balances, credit history, the price list versions, the USD/CHF rates "
     "and the CHF equivalent of each booking (books); per-device DFX keys (ADR-081): request, key reference, issuer, "
@@ -164,7 +165,8 @@ device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid 
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
   placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
-  load_score:number@metrics load_measured_at:time@metrics
+  load_score:number@metrics load_measured_at:time@metrics placement_paused_release:code@placement
+  runner_commit:code@metrics
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
 device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory_use_pct:number score:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
@@ -290,6 +292,8 @@ operator_sample: metrics | device_id:uuid label:operator bucket:time at:time ent
 subscription_step: metrics | credential_id:uuid step:number ts:time owner_id:uuid at:time general:number fable:number
 operator_step: metrics | device_id:uuid label:operator step:number ts:time at:time read:flag general:number
   fable:number
+subscription_step_fill: metrics | id:number record_id:uuid record_bucket:time records_done:flag device_id:uuid
+  label:operator file_bucket:time file_read:time done:flag
 dfx_issuer: billing | device_id:uuid announced_at:time
 dfx_key: billing | request_id:uuid org_id:uuid device_id:uuid requested_at:time issuer_device_id:uuid key_ref:code
   envelope:code@ciphertext issued_at:time booked_micro_usd:number booked_at:time revoked_at:time closed_at:time

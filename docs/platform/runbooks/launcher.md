@@ -16,9 +16,9 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - A `429` or `503` of the hub ends no result: the result waits, and with the answer's `Retry-After` (1 to 3600 seconds, as the runner's client keeps it) no round starts before that pause ends (`hub_paced` in the log).
 - Only an order that ended asks for the next round at once; an order the hub hands out again is answered with its recorded result in the next round, and results wait in the order they ended, at most 5 a round.
 - Two rounds never start less than one second apart.
-- A start order's image has exactly `sha256` and `size_bytes` (`$defs/image` of this revision's contract); an image with any other field, also an `address`, is refused `schema`.
-- Pull request #2231 of package ML-05 (part 2) adds the image's address to the contract and to the launcher together; until then the launcher names no address, and a start of an image it does not hold fails `image_fetch`.
-- The image store already holds the fetch #2231 connects: https only, to the host of the address, with no redirect followed, within its deadline and bounded by `size_bytes`, signed with the device key like a request to the hub.
+- A start order's image has exactly `sha256` and `size_bytes`, or these and an `address` (`$defs/start_image`, ML-05 from #2231); an image with any other field, or an address that is not `https://` with the contract's characters and at most 2,048 bytes, is refused `schema`.
+- The launcher fetches an image it does not hold from the order's address; a start without an address of an image it does not hold fails `image_fetch`.
+- The fetch goes https only, to the host of the address, with no redirect followed, within its deadline and bounded by `size_bytes`, signed with the device key like a request to the hub.
 - The hub serves no image bytes and the launcher has no lookup route for an address.
 - One fetch per digest runs at a time, into a temporary file of its own that is synced and hashed again from the disk before it takes the image's name; every image is checked by its size and SHA-256 before use, also one the launcher holds already.
 - A fetch is admitted only when the volume keeps the start order's `reserve_gib` free beyond it and the fetches in flight; the hub names that reserve in every start order (`RESERVE_GIB` of `src/agent_hub/launcher/orders.py`), and the launcher has none of its own.
@@ -78,7 +78,12 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 
 ## 3. Checks
 
-- Light check of every pull request: `make launcher-check` (job `check` of `platform-pr-check.yml`): `gofmt`, `go vet` for Linux and darwin, the Go tests, `TestDropAsRoot` as root where sudo needs no password, and the darwin/arm64 build at `launcher/build/agent-launcher-darwin-arm64`.
+- Light check of every pull request: `make launcher-check`.
+  The job `check` of `platform-pr-check.yml` runs it in the merge queue and on a feature pull request that changes what it reads (`launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or the workflow file), never on a push.
+  A feature pull request that changes none of them gets the line "no launcher check needed" in the group of the part instead.
+  On the release head the job `e2e static` of `platform-web.yml` runs it (ADR-1998 as amended 2026-12-24).
+  After the check, the part runs the guard of `tests/platform/launcher` that reads the build (`python3 -I scripts/light_consistency.py launcher`).
+  It runs `gofmt`, `go vet` for Linux and darwin, the Go tests, `TestDropAsRoot` as root where sudo needs no password, and the darwin/arm64 build at `launcher/build/agent-launcher-darwin-arm64`.
 - The guards of `tests/platform/launcher/` read the source, the plist, the installation and the build (L1 to L8) and the order vectors the hub's own code signs (`test_order_vectors.py`).
 - After a change of the hub's signing or of `contracts/launcher/objects.json`: `python3 -I tests/platform/launcher/test_order_vectors.py` writes `launcher/internal/orders/testdata/vectors.json` anew; the Go tests then show whether the launcher still reads every order.
 - The Go tests run on Linux; everything the darwin system calls answer is read by untagged code (`launcher/internal/host/parse.go`) that they test on synthetic buffers.
@@ -113,7 +118,7 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - Before it changes anything it reads every account and group with its numeric IDs and stops (exit 3) when the directory cannot be read or answers no listing that names ID 0, when UID or GID 470 is held by anything else, or when an account or group `_agentlauncher` exists with other IDs.
   Every holder is examined, and an account whose primary group ID is 470 holds the GID also without a group record.
 - It creates the one account `_agentlauncher` (UID and GID 470), the program at `/opt/dfx-agent-launcher/bin/agent-launcher`, the home `/var/db/dfx-agent-launcher` (0700, the account's), the configuration, the pinned roots `hub-roots.pem` beside it as the configuration's `ca_file`, and the LaunchDaemon `swiss.dfx.agent-launcher`.
-- The pinned roots: with `ca_file` (required by the launcher's configuration) Go verifies the certificates of the hub (and, once #2231 names them, of the image addresses) itself, so no system service (Security.framework, `trustd`) takes part in a request.
+- The pinned roots: with `ca_file` (required by the launcher's configuration) Go verifies the certificates of the hub and of the image addresses itself, so no system service (Security.framework, `trustd`) takes part in a request.
 - The binary still links `SecTrustEvaluateWithError` of Security.framework, because Go's `crypto/x509` keeps the system verifier for a configuration without roots; by Go's source it is not called while `RootCAs` is set, and no run on a Mac has observed that yet.
 - `images/launcher/hub-roots.pem` holds ISRG Root X1 and ISRG Root X2, the roots the hub's chain ended in on 2026-12-23; it must also hold the root of the central executor's archive channel once that has another one.
 - Renewal: a pull request replaces the roots in `images/launcher/hub-roots.pem` before the hub's chain moves to a root not listed (or before a listed root expires, X1 in 2035); the next release signs the file with the binary, and the release's device step installs it with the binary and restarts the launcher.

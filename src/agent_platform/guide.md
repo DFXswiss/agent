@@ -684,6 +684,13 @@ agent-platform task subtasks-follow --task <task_id> [--wait 60]   # after a mov
 agent-platform task subtasks-follow-retry --task <task_id> [--wait 60]   # a failed follow taken up again by the hub's
 # job, under you (the right to move the task); refused follow_not_failed while it runs or once it is done; a follow
 # failed keys_exhausted fails again until the topic has key numbers for them
+agent-platform topic move --org <org_id> --topic <topic_id> [--wait 60]   # after topic workflow or an archived status:
+# the hub's job moves the topic's tasks to their new statuses - running (moved and pending), done, or failed with its
+# reason (a new change takes it up again); outcome reconciling: nothing it names is left, but the job's round over
+# every topic has not looked at the topic since the change (reconciled false); --wait asks again every second while
+# it runs (at most 600 s); only an admin of the organization reads a move, a member gets none
+agent-platform topic move-retry --org <org_id> --topic <topic_id> [--wait 60]   # a failed move taken up again by the
+# hub's job, under you (admins); refused move_not_failed while it runs or once it is done
 agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
 agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
 agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
@@ -738,7 +745,8 @@ agent-platform topic work --org <org_id> --topic <topic_id>           # the work
 agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
 # --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
 # names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
-# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
+# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; `topic move --wait`
+# shows when that move is done (measured: 5,000 tasks in 26-47 s, 100,000 in 9-18 minutes), then run it again
 ```
 
 Issue types, the hierarchy and keys (ADR-906 §2, behind the same switch).
@@ -755,6 +763,7 @@ agent-platform type save --org <org_id> --level standard --icon feature --name F
 agent-platform type archive --org <org_id> --type <type_id>           # stays on the tasks that hold it
 agent-platform type unarchive --org <org_id> --type <type_id>
 agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task   # admins; - hides one; own types by name
+agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug --expected-version 3   # the version you read; a newer one: version_conflict
 agent-platform topic key --org <org_id> --topic <topic_id> --set SEC  # admins; the old prefix keeps resolving
 agent-platform topic keys-start --org <org_id> --topic <topic_id>     # admins, once; --adopt <field> [--apply]
 agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --parent none, --color purple (an epic)
@@ -828,6 +837,12 @@ the whole organization, run by the hub with the rights of the admin who saved th
 Admins save and archive rules; every member reads them and their runs.
 A rule offers an agent but starts none: the person it offers it to answers the offer and starts the agent with a prompt.
 Names and descriptions of rules are encrypted here.
+A save replaces the version it names (`--expected-version`, the one `automation show` answered; without it the version
+read right before the save): a rule saved since is refused with hub_refused/version_conflict and nothing is written;
+read it again.
+`topic types --offer` takes `--expected-version` the same way.
+`automation switch --state on|off` changes the switch alone and checks no person the rule names again, so a rule that
+names a person who left the organization is switched like any other; the rule keeps the admin who saved it last.
 
 ```sh
 agent-platform automation catalog --org <org_id>              # triggers, actions and the three ready rules
@@ -835,7 +850,9 @@ agent-platform automation save --org <org_id> --template <template> --name "Done
 agent-platform automation save --org <org_id> --topic <topic_id> --trigger status_changed --action '{"kind":"notify","to":"watchers"}' --name "Tell the watchers"
 agent-platform automation list --org <org_id> --topic <topic_id>   # --archived: the archived rules; figures: on, off, archived, live (not archived; null from an older hub); full_reason: live or stored
 agent-platform automation show --org <org_id> --rule <rule_id>
+agent-platform automation save --org <org_id> --rule <rule_id> --expected-version 2 --trigger task_created --action '{"kind":"offer"}'   # the version show answered
 agent-platform automation runs --org <org_id> --rule <rule_id> --workgroup <wg_id>   # the runs on one workgroup's tasks; total: the hub's count (10001: more than 10000; null from an older hub)
+agent-platform automation switch --org <org_id> --rule <rule_id> --state off   # the switch alone; also a rule naming a person who left
 agent-platform automation archive --org <org_id> --rule <rule_id>
 agent-platform task rule-runs --task SEC-12                   # the runs of rules on a task and their outcomes
 agent-platform task offers --task SEC-12                      # the offers to start an agent on a task
@@ -1216,6 +1233,8 @@ There, `python3 scripts/check_markdown.py` names every line that breaks the rule
 Sessions run lint, formatting and tests of public and private repositories as test runs (operation `test.run`, each in a
 fresh VM), never in the work VM; the required checks of a public repository's pull request run on GitHub Actions
 (ADR-552).
+A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
+While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
 The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a head) runs only after Review 1 of that head without a merge blocker; the platform holds it until then, and before it a session runs only targeted tests of the changed files (ADR-655).
 In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
@@ -2537,7 +2556,8 @@ window.
 
 Deploy approvals (ADR-849): a deploy target holds only public keys and a record sealed under the workgroup key, never
 a credential or any access to the receiving device; the device itself proposes each production deploy into the
-target's sealed mailbox and deploys once two keys of its own allowed-signers list signed.
+target's sealed mailbox and deploys once as many keys of its own allowed-signers list signed as its own
+configuration asks for: one for the one-step release (ADR-1821), two by default.
 `deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
 before your user relies on the target, and give the device the reader line for its `reader.pub`.
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
@@ -2569,7 +2589,7 @@ an hour before `complete_from` and an hour not begun by the hub clock (the end o
 window) have null figures.
 `platform fleet` gives each VM its
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
-since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
+since when, which operator or production release and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 
@@ -2692,9 +2712,14 @@ measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.
-A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM, the test VM of a test run included, has
-exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97); a record keeps the size its
-VM really had, also one from before that rule.
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: a work VM has
+exactly 1 and no larger work VM is offered (owner decision of 2026-12-22, KONZEPT E-97).
+The test VM of a test run may have more: counting it in was a wrong reading of the owner's words, corrected on
+2026-12-24.
+A test run without a named number always gets exactly 1 core; it gets more only by an explicit number, in the request
+(`cpus`) or in the repository's resource declaration of the command (`agent-resources`).
+The platform never chooses more on its own, never rounds and never falls back to another number.
+A record keeps the size its VM really had, also one from before that rule.
 A run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
 one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
 the hub's `sizes`.

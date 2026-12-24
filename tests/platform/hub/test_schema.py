@@ -278,7 +278,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261223200001_transfer_login_replay_order)
             ("subscription_transfer_item_done_seq",),
             # the mark of a transfer item of a further subscription (ADR-1882 amendment, migration
-            # 20261223172212_subscription_transfer_item_further)
+            # 20261223172212_subscription_transfer_item_further; of either program since
+            # 20261224093007_org_program_subscriptions)
             ("subscription_transfer_item_further",),
             # no move of a login while its former owner has an open login request (Review 2 of #2325, migration
             # 20261223200001_transfer_login_replay_order; bound or not since 20261223233051_transfer_login_open_any)
@@ -310,7 +311,13 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
+            # ADR-906 section 2, migration 20261223132236_topic_type_list_version: a list's version counted once per
+            # transaction that wrote it, also by the previous hub code
+            ("topic_type_list_version",),
             ("vault_send_subject",),
+            # the note of an archive by a writer that records no move (migration 20261223205700_topic_move: the
+            # trigger `workflow_status_archive_noted`)
+            ("workflow_status_archive_noted",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
             *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),
@@ -523,7 +530,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
     # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types); the follow of a
     # parent's sub-tasks is overwritten by the next move and its end, every version kept by hub.keep_row()
-    # (E-66; inventory V39, migration 20261222125420_task_follow);
+    # (E-66; inventory V39, migration 20261222125420_task_follow); the move of a topic's tasks likewise by the
+    # next change, the job's steps and a retry (E-66; inventory V-PR2190-b, migration 20261223205700_topic_move);
     # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
     # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
     # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
@@ -556,7 +564,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
     # - the relay's position in the stored GitHub deliveries is only moved forward, never deleted
     # (ADR-1937 section 4.5, migration 20261221213000_github_delivery_raw) - and the totals of an
     # organization's accounts and access are replaced by the job's steps, never deleted (ADR-1811, migration
-    # 20261219165512_org_access_totals)
+    # 20261219165512_org_access_totals), as is the place of the round of the job workflows.moves over every topic
+    # (inventory V-PR2190-b, migration 20261223205700_topic_move)
     # the migrations' own record carries no flag: the writer reads it, nothing else
     assert WRITER["schema_version"] == {"SELECT"}
     for table in EXPECTED:
@@ -621,6 +630,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_changed",
         "core_pull_changed_by",
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
+        "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

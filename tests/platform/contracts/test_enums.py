@@ -341,6 +341,8 @@ WM09_AUDIT = "task.due"
 # ADR-906 section 8 (contracts/changes/WM-14.md): an admin saved or archived a rule, a rule's action offered to start
 # an agent on a task, a person answered the offer; the reads come from INDEX.json.
 WM14_AUDIT = "rule.put rule.archive task.offer task.offer_answer"
+# contracts/changes/work-put-versions.md: an admin switched a rule on or off alone
+RULE_SWITCH_AUDIT = "rule.switch"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -700,6 +702,8 @@ ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
 FOLLOW_RETRY_AUDIT = "task.follow_retry"
 """A person took a task's failed sub-task follow up again (ADR-906 section 2, contracts/changes/FOLLOW-RETRY.md)."""
+TOPIC_MOVE_AUDIT = "topic.move_retry"
+"""An admin took a topic's failed move of its tasks up again (ADR-906 section 1, contracts/changes/TOPIC-MOVE.md)."""
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""

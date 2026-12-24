@@ -742,6 +742,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.central_secrets",
       "group": "read"
     },
@@ -1167,6 +1171,10 @@
     },
     {
       "action": "read.device.guest_links",
+      "group": "read"
+    },
+    {
+      "action": "read.device.images",
       "group": "read"
     },
     {
@@ -2258,6 +2266,14 @@
       "group": "task"
     },
     {
+      "action": "read.org.topic.move",
+      "group": "read"
+    },
+    {
+      "action": "topic.move_retry",
+      "group": "settings"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },
@@ -2367,6 +2383,10 @@
     },
     {
       "action": "rule.archive",
+      "group": "settings"
+    },
+    {
+      "action": "rule.switch",
       "group": "settings"
     },
     {

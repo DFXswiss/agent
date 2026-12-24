@@ -151,7 +151,8 @@ describe('the subscriptions of every session', () => {
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('now on no subscription (API key)'));
     expect(line(MAIN)).not.toHaveTextContent('in use now');
     expect(line(CHILD)).toHaveTextContent('Subscriptions: not reported by the hub');
-    expect(line(MAIN)).toHaveTextContent('other-team@example.com');
+    // the address came sealed with the entry and is opened after the answer
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com'));
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
   });
 
