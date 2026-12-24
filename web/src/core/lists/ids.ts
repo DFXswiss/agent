@@ -74,6 +74,8 @@ export const LIST_IDS = [
   // tasks of one workgroup (work management, WM-15a; ADR-796 C4)
   'work.rules',
   'work.rule-runs',
+  // every run of the rules on one task, 200 a page from the hub (work management, WM-15b; ADR-796 C4)
+  'task.rule-runs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',
@@ -126,6 +128,9 @@ export const LIST_IDS = [
   'subscriptions.org-waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // the organizations whose KAS login the user manages (ADR-418 as amended on 2026-12-23; one per organization the
+  // user is an active admin of, `/v1/me` names at most 1000)
+  'settings.kas',
   // the full list of the page "Monitors" (ADR-940 P4, at most 100)
   'monitors',
   // the cost monitoring (ADR-1010): every person of the period, the tasks of one person, every task of the period

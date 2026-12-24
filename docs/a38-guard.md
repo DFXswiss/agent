@@ -55,7 +55,7 @@ an older pin must move at least to that revision first.
 If a person re-runs the event signal by hand, the guard may name it in its informational comment about manually started CI.
 
 **No CI before Review 1** ([ADR-902](platform/adr/902-no-ci-before-review-1.md), the owner's rule for every repository of the organization): on a pull request no run that takes a runner starts before a Review 1 comment names its current head, the guard's and the signal's included.
-The one narrow exception is [ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md): a task of agent.dfx.swiss in the working mode `coordinator` starts the light workflows of its own pull request's branch on push, in parallel with Review 1, while the platform has that switched on; the guard's and the signal's runs are not part of it.
+A task of agent.dfx.swiss in the working mode `coordinator` is no exception ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 The examples follow it, and an adopter installs them so:
 
 - **The signal only for the release pull requests.** [examples/a38-pr-event.yml](../examples/a38-pr-event.yml) triggers only on pull requests into the release bases (`staging`, `main`) and its job runs only for a release pull request from the repository's own branch (`develop` -> `staging`, `staging` -> `main`);
@@ -1103,6 +1103,7 @@ With no defects the only sentence under each title is `No defects.` / `Keine Mä
 `Nothing in this review blocks the merge.` and `Nichts aus diesem Review blockiert den Merge.` are not that text, including inside the details.
 Defects that do not block the merge use one sentence, `There are defects that do not block the merge.` / `Es gibt Mängel, die den Merge nicht blockieren.`, with `blocks_merge` false and `defects` an integer >= 1.
 Where [ADR-1153](platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) applies, such defects still keep the pull request from merging: a merge needs a Review 2 of the merged head with `defects` 0; the sentence and `blocks_merge` keep their meaning for Draft and Ready only.
+The exception for `develop` of `DFXswiss/agent` is named in [Review records](a38.md#review-records), "Ready and the merge".
 Defects that must be fixed use one sentence, `There are defects that must be fixed.` / `Es gibt Mängel, die behoben werden müssen.`,
 with `blocks_merge` true and `defects` an integer >= 1.
 `blocks_merge` is a JSON boolean on schema `a38-review/v2` and only on the second run.

@@ -130,14 +130,55 @@ def quota_used_up(
     from agent_hub.subscriptions.store import family_reading  # noqa: PLC0415 - the same
 
     held = [limit for found in limits.active(connection, keys, now).values() for limit in found]
-    if any(
-        limit.kind in (limits.EXHAUSTED, limits.BLOCKED)
-        or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
-        for limit in held
-    ):
+    if _limited(held, model):
         return True
     reading = family_reading(connection, owner_ref, family)
     return reading is not None and quotas.subscription_state(reading["windows"], now) is not None
+
+
+def _limited(held: Iterable[Any], model: str) -> bool:
+    """One of the limits `held` of a subscription makes it unusable for `model` (`quota_used_up`)."""
+    from agent_hub.models import limits  # noqa: PLC0415 - the models package imports the agents package
+
+    return any(
+        limit.kind in (limits.EXHAUSTED, limits.BLOCKED)
+        or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
+        for limit in held
+    )
+
+
+def judged(
+    connection: Connection,
+    records: Sequence[UUID],
+    primary: UUID | None,
+    primary_key: str,
+    *,
+    model: str,
+    now: datetime,
+) -> tuple[set[UUID], bool]:
+    """The usable ones among the records `records` of one organization that holds further ones (ADR-1882), and whether
+    another one is used up: each by `quota_used_up`'s rule over its own limits - the `primary` one also over those of
+    the family's key `primary_key` - and its own newest reading. One that needs a login (`access.NEEDS_LOGIN`) is
+    neither usable nor used up. Three statements for all of them, never one per record (ADR-1191)."""
+    from agent_hub.models import access, limits, quotas  # noqa: PLC0415 - as in `quota_used_up`
+    from agent_hub.subscriptions.store import readings_of  # noqa: PLC0415 - the same
+
+    active = limits.active(connection, [*(str(record) for record in records), primary_key], now)
+    needing = access.needing_login(connection, records)
+    readings = readings_of(connection, records)
+    usable: set[UUID] = set()
+    used_up = False
+    for record in records:
+        if str(record) in needing:
+            continue
+        held = [*active.get(str(record), []), *(active.get(primary_key, []) if record == primary else [])]
+        reading = readings.get(record)
+        spent = reading is not None and quotas.subscription_state(reading["windows"], now) is not None
+        if spent or _limited(held, model):
+            used_up = True
+        else:
+            usable.add(record)
+    return usable, used_up
 
 
 def record(
@@ -204,13 +245,14 @@ def models_of_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -
 
 NO_ACCESS = (
     " NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.org_id AND c.kind = %(org_kind)s"
-    " AND c.owner_kind = 'org' AND c.is_primary)"
+    " AND c.owner_kind = 'org')"
     " AND NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.owner_id"
     " AND c.kind = ANY(%(owner_kinds)s::text[]) AND c.is_primary)"
 )
 """A task `t` whose organization holds no record of the family's subscription and whose owner holds no own record of
 the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of `review_child._access`, read live.
-Each probe is one lookup of the unique index `credential_owner_primary` (owner, kind)."""
+The organization's records - its primary one or a further one - are one probe of the index `credential_owner_kinds`,
+the owner's one of the unique index `credential_owner_primary`, each stopping at its first row."""
 NO_ACCESS_OF_TASKS = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY(%(tasks)s::uuid[]) AND" + NO_ACCESS
 """The tasks of a set that cannot start a reviewer of the preferred model (`NO_ACCESS`): each task by its primary key,
 then at most three index probes."""
@@ -271,8 +313,8 @@ OF_TASKS_LIVE = (
 """`OF_TASKS` and `NO_ACCESS_OF_TASKS` of a set of tasks in one statement (`of_tasks_and_models`): per task its primary
 key (the tasks of the set by the index of `hub.task`, never a scan of the table), one probe of the index
 `review2_fallback_task` that stops at its first row, and per preferred model in effect the records of `NO_ACCESS` as
-two outer joins `{joins}` (`_access_joins`: the organization's record, unique per owner and kind, and the owner's first
-record of the family) and one column `{flags}` that neither was found."""
+two outer joins `{joins}` (`_access_joins`: the organization's first record of the kind and the owner's first record of
+the family, each a lateral join of at most one row) and one column `{flags}` that neither was found."""
 
 
 def _access_joins(index: int) -> tuple[str, str]:
@@ -280,12 +322,12 @@ def _access_joins(index: int) -> tuple[str, str]:
     parameters (`OF_TASKS_LIVE`)."""
     org, own = f"co{index}", f"cu{index}"
     joins = (
-        f" LEFT JOIN hub.credential {org} ON {org}.owner_id = t.org_id AND {org}.kind = %(org_kind_{index})s"
-        f" AND {org}.owner_kind = 'org' AND {org}.is_primary"
+        f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.org_id"
+        f" AND c.kind = %(org_kind_{index})s AND c.owner_kind = 'org' LIMIT 1) {org} ON true"
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.owner_id"
         f" AND c.kind = ANY(%(owner_kinds_{index})s::text[]) AND c.is_primary LIMIT 1) {own} ON true"
     )
-    return f", ({org}.id IS NULL AND {own}.found IS NULL)", joins
+    return f", ({org}.found IS NULL AND {own}.found IS NULL)", joins
 
 
 def of_tasks_and_models(

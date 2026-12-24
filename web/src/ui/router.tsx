@@ -31,14 +31,26 @@ const everyFeature: FeatureCheck = () => true;
  * `routes` without the routes of a feature that is off, at every level. A route names its feature in its `handle`
  * (`handle: WORK_ROUTE`, `core/work/features.ts`); a route without one always stays. A route that is left out does
  * not exist for the router: its address falls through to the not-found screen (route `*`) and its lazy chunk is never
- * requested.
+ * requested. A page behind two switches is a route of the first whose one child (`index`) names the second (the full
+ * list of the organizations' KAS logins, `org_subscriptions` and `org_kas`): a route without an element of its own
+ * whose children were all left out goes too, so its address is the not-found screen, never an empty page. A route
+ * with an element of its own stays with the children that remain (also none), and so does a route registered with an
+ * empty list of children. The full list of the KAS logins is the one registered route without an element of its own
+ * (the router test pins this), so the rule changes no other route.
  */
 export function servedRoutes(routes: readonly RouteObject[], enabled: FeatureCheck): RouteObject[] {
   const served: RouteObject[] = [];
   for (const route of routes) {
     const feature = routeFeature(route.handle);
     if (feature !== null && !enabled(feature)) continue;
-    served.push(route.children === undefined ? route : { ...route, children: servedRoutes(route.children, enabled) });
+    if (route.children === undefined) {
+      served.push(route);
+      continue;
+    }
+    const children = servedRoutes(route.children, enabled);
+    const own = route.element != null || route.Component != null || route.lazy !== undefined;
+    if (children.length === 0 && route.children.length > 0 && !own) continue;
+    served.push({ ...route, children });
   }
   return served;
 }

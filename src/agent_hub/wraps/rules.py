@@ -63,7 +63,9 @@ def cred_epoch(connection: Connection, owner: str) -> int | None:
 
 class _Logs:
     """Verified logs loaded once per request; an org's row is read `FOR SHARE` (a writer of data that depends on the
-    log waits for a running append), or with `share` off without a lock, for a check that is repeated under a lock."""
+    log waits for a running append), or with `share` off without a lock: for a check that is repeated under a lock, or
+    for a read in a `REPEATABLE READ` snapshot that writes nothing (a lock there fails once an append updated the row
+    after the snapshot began)."""
 
     def __init__(
         self, connection: Connection, root_key: bytes, known: Mapping[UUID, VerifiedLog], *, share: bool = True
@@ -123,11 +125,22 @@ def org_cred_readers(
     workgroup of it, decertified platform devices left out (KM-35), and - with `admins` (ADR-1892) - also its active
     admins and their agents that are not revoked; without `admins` the devices alone. The switch `org_subscriptions`
     is not read here: like the wraps of admins (`store_wraps`), the readers are the same whatever the switch. With
-    `share` off the org's row is read without a lock (`_Logs`): only for a check repeated under the org's lock."""
+    `share` off the org's row is read without a lock (`_Logs`): only for a check repeated under the org's lock, or for
+    a read in a `REPEATABLE READ` snapshot that writes nothing (`orgowned.rotation_due`)."""
+    devices, persons = org_cred_reader_sets(connection, org_id, root_key, share=share)
+    return devices | persons if admins else devices
+
+
+def org_cred_reader_sets(
+    connection: Connection, org_id: UUID, root_key: bytes, *, share: bool = True
+) -> tuple[frozenset[str], frozenset[str]]:
+    """The readers of `org_cred_readers` from one read of the verified log, split: `(devices, persons)` - the org's
+    reader devices, and its active admins and their agents that are not revoked (ADR-1892); `share` as there."""
     loaded = _Logs(connection, root_key, {}, share=share)
     log = loaded.of(org_id)
     readers = cred_readers([log.state], str(org_id), loaded.excluded(log))
-    return readers if admins else frozenset(reader for reader in readers if _is_device(log, reader))
+    devices = frozenset(reader for reader in readers if _is_device(log, reader))
+    return devices, readers - devices
 
 
 def _is_device(log: VerifiedLog, principal: str) -> bool:

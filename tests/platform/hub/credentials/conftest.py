@@ -1,5 +1,7 @@
 """Fixtures of the credentials suite (U-HUB-credentials): the desk, recorded frames, fresh caches and the bound
-configuration of the access decisions."""
+configuration of the access decisions; and the estates of the login scenes of the occupancy
+(`tests/platform/hub/credentials/occupancy_logins.py`) with the fixtures of V48's and M54's own measurements they build
+on (`volume` and `first`)."""
 
 from __future__ import annotations
 
@@ -13,8 +15,24 @@ from agent_hub.orgs import logs
 from agent_hub.scheduler import settings
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.credentials.occupancy_logins import device_estate, owner_estate
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.credentials.test_own_login_store_timing import volume
+from tests.platform.hub.credentials.test_program_login_store_timing import first
+from tests.platform.hub.images.occupancy_switch import central_images
 from tests.platform.hub.orgs.support import World
+
+__all__ = [
+    "bound",
+    "central_images",
+    "desk",
+    "device_estate",
+    "first",
+    "fresh_state",
+    "owner_estate",
+    "published",
+    "volume",
+]
 
 
 @pytest.fixture(autouse=True)
