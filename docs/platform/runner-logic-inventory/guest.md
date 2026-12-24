@@ -377,6 +377,7 @@
 - names: `agent_guest.delivery:deliverable`, `agent_guest.delivery:WITHDRAWN_SECONDS`, `agent_guest.delivery:INTERRUPT_SETTLE_SECONDS`, `agent_guest.delivery:Delivery._drop`, `agent_guest.delivery:Delivery._again`
 - kind: retry-policy, threshold, policy-check, fallback
 - decides: the terminal mechanics of a delivery: that text starting with `!` or `/name` or holding control characters cannot be typed into the agent program, the settle time after an interrupt, and that a prompt held for a session that was suspended meanwhile is withdrawn so the runner hands it over again.
+  A held continuation of an early stop is refused instead, so the hub's next listing hands it over anew (#2335).
   The waits, the retry count and the refusal after them are GU-34.
 - inputs: the session state, the screen of the pane, the journal; the 1.5 s settle time is tuned to the runner's pause-then-suspend (`agent_runner.billing.pause`, `agent_runner.model.fallback`).
 - hub knows today: the outcome (`prompt_accepted`, `prompt_refused delivery_failed`).

@@ -17,9 +17,11 @@ Delivery of one registered prompt (``POST /v1/sessions/{id}/prompts`` after ``Pr
    the next prompt of a working main session over at once (2026-12-02, ``agent_guest.waiting`` tells the agent):
    after an ``interrupt`` ended that turn the prompt waits ``INTERRUPT_SETTLE_SECONDS`` once more, and when the
    session was suspended meanwhile (a credit or model pause interrupts and suspends it) and is still suspended at
-   the end of the wait, the unused registration is withdrawn without a refusal (``_drop``): the runner hands it over
-   again with the resume. Such a prompt waits for a resume that is starting (``sandbox_ready``, ``agent_starting``)
-   without limit, as for ``working``: the resumed agent gets it once it is ready.
+   the end of the wait, the unused registration is withdrawn (``_drop``): a prompt without a turn without a refusal,
+   and the runner hands it over again with the resume; a continuation (a row that holds a turn) is refused
+   ``delivery_failed``, settled ``held`` by the runner and handed over anew by the hub's next listing. Such a prompt
+   waits for a resume that is starting (``sandbox_ready``, ``agent_starting``) without limit, as for ``working``: the
+   resumed agent gets it once it is ready.
 2. Empty the input: capture the pane and send ``C-e C-u`` (three times per round; each removes one visual line of the
    input) until the input box reads empty, at most ``CLEAR_ROUNDS`` rounds (text that two rounds do not change is no
    input, for example a hint, and is left to the check of step 3). Claude Code puts an interrupted prompt and
