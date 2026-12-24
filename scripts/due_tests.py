@@ -134,7 +134,8 @@ def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
 
 def renewed(root: Path, start: str) -> dict[str, Any]:
     """The newest row the branch itself entered since `start` of each run, committed or not. A row of a commit is one of
-    the branch when none of the commit's parents holds it, so a merge brings none of develop's rows."""
+    the branch when none of the commit's parents holds it or a newer one, because a run only ever replaces an older row,
+    and when it is not the row of `start`: that one is develop's, also when a commit takes it over by hand."""
     name = results.RESULTS.relative_to(results.ROOT).as_posix()
     listed = git(root, "rev-list", "--full-history", f"{start}..HEAD", "--", name).splitlines()
     changes = [(results.held(root / name), [rows_at(root, "HEAD")])]
@@ -142,9 +143,11 @@ def renewed(root: Path, start: str) -> dict[str, Any]:
         parents = git(root, "rev-parse", f"{commit}^@").split()
         changes.append((rows_at(root, commit), [rows_at(root, parent) for parent in parents]))
     own: dict[str, Any] = {}
+    first = rows_at(root, start)
     for rows, before in changes:
         for run, row in rows.items():
-            if all(row != old.get(run, results.EMPTY) for old in before):
+            held = [old.get(run, results.EMPTY) for old in before]
+            if row not in (first.get(run), *held) and all(row.last_run >= old.last_run for old in held):
                 own[run] = max(own.get(run, results.EMPTY), row)
     return own
 
