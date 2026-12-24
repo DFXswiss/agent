@@ -37,8 +37,12 @@ REPO = "invented-org/invented-core"
 HEAD = "a" * 40
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 ORG, WG, TASK, SESSION, REPO_ID, RECORD_ID = (UUID(int=index) for index in range(1, 7))
-IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
-"""`pull_records` on, `records_decide` off: the review record is stored beside its comment."""
+IN_ADDITION = Switches(
+    "dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE, features.PULL_RECORDS_ALL_REPOSITORIES}
+)
+"""`pull_records` on, `records_decide` off: the review record of a core repository is stored beside its comment;
+`pull_records_all_repositories` off, so the decision probes the core repository alone (`review_records.REPO`), not
+the listing of the path outside the core list (`REPO_LISTED`)."""
 CLASS_HUB = {"limits": {"api": review_record.HUB_CLASS}}
 OLDER_HUB = {"limits": {"api": review_record.HUB_CLASS - 1}}
 
