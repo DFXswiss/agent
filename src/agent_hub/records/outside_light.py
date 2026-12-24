@@ -14,15 +14,17 @@ Outside them the hub keeps no row of `hub.core_pull`, so the record marks its ro
    names another head, `no_branch` when the head branch is not one of the repository (a fork) or does not read,
    `no_light_workflows` when the trusted `.github/pr-guard.json` names none (`lifecycle.light_workflows`) and
    `platform_ci` for a repository whose light checks the platform runs itself (`light.PLATFORM`). It waits, with no
-   outcome, while the hub's read of that head is older than `outside_ready.FRESH` or the provider cannot write for the
-   row's organization. Otherwise the outcome `claimed` is committed before the call, so a start is sent at most once.
+   outcome, while the hub has not read the row yet or its read of that head is older than `outside_ready.FRESH`, while
+   the provider cannot write for the row's organization, and while GitHub has not named the installation's
+   repositories (`github_access.Scope.known`). Otherwise the outcome `claimed` is committed before the call, so a start
+   is sent at most once; a claim a stopped hub left behind is `unsettled` after `outside_write.STUCK` (`SETTLE`).
 3. Outside every transaction, the light workflows are dispatched on the head branch with the inputs `head` and `pr`
    (`live.GitHubWriter`, kind `ci_dispatch`) through the provider's role `coordinator` and its existing operation
    `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents` read), only in a repository the
    installation reaches (`github_access.Scope.reaches`); the outcome is `done`, `refused:<code>` or `failed`.
 
 No device and no request reads or writes GitHub for it (KONZEPT E-88, E-93). Statements: `MARK` in the record's
-transaction; `PENDING`, `HELD`, `outside.LISTED` and `OUTCOME` in the job, none while GitHub is called.
+transaction; `SETTLE`, `PENDING`, `HELD`, `outside.LISTED` and `OUTCOME` in the job, none while GitHub is called.
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.jobs import Job
 from agent_hub.prflow import dispatch, live, store
-from agent_hub.records import outside, outside_read, outside_ready
+from agent_hub.records import outside, outside_read, outside_ready, outside_write
 
 LOG = logging.getLogger("agent_hub.records")
 INTERVAL_SECONDS = 10.0
@@ -69,6 +71,16 @@ OUTCOME: LiteralString = (
     "UPDATE hub.pull_record_pull SET light_outcome = %s, updated_at = %s WHERE id = %s AND light_head = %s"
 )
 """The outcome of exactly the start the pass read, on the row by its primary key."""
+UNSETTLED = "unsettled"
+"""The outcome of a start a stopped hub left `claimed` (`SETTLE`): it may have been sent, so it is never sent again."""
+SETTLE: LiteralString = (
+    "UPDATE hub.pull_record_pull SET light_outcome = 'unsettled', updated_at = %(now)s WHERE id IN (SELECT id"
+    " FROM hub.pull_record_pull WHERE light_outcome = 'claimed' AND updated_at < %(before)s ORDER BY updated_at, id"
+    " LIMIT %(limit)s FOR NO KEY UPDATE SKIP LOCKED) RETURNING id"
+)
+"""At most `LIMIT` starts left `claimed` for longer than `outside_write.STUCK` after the row's last change (one range of
+`pull_record_pull_light_claimed`): a stopped hub never recorded their outcome, so they are `UNSETTLED` and the row is no
+longer busy for the reader (Review 2 of #2549)."""
 _BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 """The form of a head branch the hub dispatches on."""
 
@@ -99,7 +111,12 @@ class Dispatches:
         self._source = shared.current if source is None else source
 
     def available(self, org: UUID) -> bool:
-        """The provider is ready and acts for `org`, from memory only."""
+        """The provider is ready and acts for `org`, and GitHub has named the installation's repositories
+        (`github_access.Scope.known`), from memory only: right after a start of the hub nothing is refused on an empty
+        scope (as `outside_write._ours`)."""
+        found = self._scope()
+        if found is None or not found.known:
+            return False
         provider = self._source()
         return provider is not None and provider.ready() and str(provider.tenant).lower() == str(org).lower()
 
@@ -119,11 +136,13 @@ class Dispatches:
 
 
 def _gone(connection: Any, row: Any, now: datetime) -> str | None:
-    """`EXPIRED` or `STALE` for a held row whose start no longer applies (step 2), None while it does."""
+    """`EXPIRED` or `STALE` for a held row whose start no longer applies (step 2), None while it does. A row the hub
+    has not read yet (no state) is not stale: it waits for its first read (Review 2 of #2549)."""
     if row[9] is None or row[9] <= now - store.LIVE_WINDOW:
         return EXPIRED
     listed = outside.listed(connection, UUID(str(row[1])), str(row[2])) is not None
-    return STALE if listed or row[5] != "open" or row[4] != row[8] else None
+    closed = row[5] is not None and row[5] != "open"
+    return STALE if listed or closed or row[4] != row[8] else None
 
 
 def _unstartable(repo: str, facts: Mapping[str, Any]) -> str | None:
@@ -191,10 +210,13 @@ def _one(pool: Any, pending: Any, now: datetime, writer: Dispatches) -> str:
 
 
 def run_pass(pool: Any, now: datetime, writer: Dispatches) -> dict[str, int]:
-    """One pass (module docstring); the count of each outcome."""
+    """One pass (module docstring): the stuck claims (`SETTLE`), then the waiting starts; the count of each outcome."""
+    with transaction(pool) as connection:
+        settled = connection.execute(SETTLE, {"now": now, "before": now - outside_write.STUCK, "limit": LIMIT})
+        unsettled = len(settled.fetchall())
     with transaction(pool) as connection:
         rows = connection.execute(PENDING, (LIMIT,)).fetchall()
-    counted: dict[str, int] = {}
+    counted: dict[str, int] = {UNSETTLED: unsettled} if unsettled else {}
     for pending in rows:
         name = _one(pool, pending, now, writer)
         counted[name] = counted.get(name, 0) + 1

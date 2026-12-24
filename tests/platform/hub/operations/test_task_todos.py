@@ -174,7 +174,9 @@ def test_a_refused_work_writes_nothing_and_names_its_reason(ops: Ops) -> None:
     task, session = ops.session()
     _ours(ops, _repo(ops), task)
     todo = _added(ops, session)
-    assert _done(ops, session, todo["id"], repo="example-org/unlisted") == {"error": "not_found", "reason": "repo"}
+    # a repository the organization does not list may have a row of its own (`pull_records_all_repositories` on):
+    # without one the pull request is unknown (contracts/changes/PULL-RECORDS-ALL-REPOSITORIES.md)
+    assert _done(ops, session, todo["id"], repo="example-org/unlisted") == {"error": "not_found", "reason": "pull"}
     assert _done(ops, session, new_id()) == {"error": "not_found"}
     _done(ops, session, todo["id"])
     assert _done(ops, session, todo["id"]) == {"error": "params_invalid", "reason": "todo_state"}
@@ -457,7 +459,8 @@ def test_a_reader_lists_and_may_not_write_and_a_stranger_sees_nothing(ops: Ops) 
 def test_a_body_out_of_form_is_refused(ops: Ops, path: str, body: Json) -> None:
     task, session = ops.session()
     todo = _added(ops, session)
-    response = ops.scene.writer.browser.post(f"/v1/tasks/{task}/todos" + path.format(todo=todo["id"]), json=body)
+    target = f"/v1/tasks/{task}/todos" + path.format(todo=todo["id"])
+    response = ops.scene.writer.browser.post(target, json=body, extensions={"contract": False})
     assert response.status_code == 400, response.text
 
 
@@ -597,6 +600,9 @@ def test_an_open_todo_holds_the_booking_of_a_merged_pull_request(ops: Ops) -> No
     assert reported.status_code == 200, reported.text
     assert reported.json()["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "todos_open"}
     assert _state(ops, task) != "closed"
+    # the job takes no task with a working session, so the turn ends first: from here the open to-do alone holds it
+    _end_turn(ops, session)
+    assert _state(ops, task) == "idle"
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 0
     _done(ops, session, todo["id"])
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 1
@@ -732,9 +738,9 @@ def test_an_unchanged_repetition_after_the_facts_changed_is_no_conflict(ops: Ops
     assert again.json()["todo"] == {"error": "params_invalid", "reason": "first_refused"}
     assert _open(ops, task) == 1
     assert _actions(ops, task) == ["task.todo_add"]
-    for changed in ({**fields, "head_sha": HEAD}, None):
-        body["task_todo"] = changed
-        other = ops.register(body)
+    without = {name: value for name, value in body.items() if name != "task_todo"}
+    for changed in ({**body, "task_todo": {**fields, "head_sha": HEAD}}, without):
+        other = ops.register(changed)
         assert (other.status_code, other.json()["error"]) == (409, "id_conflict"), changed
 
 

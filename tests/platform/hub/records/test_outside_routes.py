@@ -354,12 +354,15 @@ def test_the_device_reads_of_the_review_facts_outside_read_by_key_or_one_index_r
     )
     owner.execute("ANALYZE hub.pull_record_pull")
     name = REPO.lower()
-    expected: dict[str, tuple[tuple[Any, ...], tuple[str, ...]]] = {
+    expected: dict[str, tuple[Any, tuple[str, ...]]] = {
         outside.LISTED: ((pull.org, name), ("core_repo_listed_name",)),
         outside.BY_NUMBER: ((pull.org, name, 3), ("pull_record_pull_key",)),
         outside.BY_HEAD: ((pull.org, name, SHA_A, 2), ("pull_record_pull_head",)),
         outside.REVIEWS: ((pull.id, SHA_A), HEAD_INDEXES),
     }
+    several = {"orgs": [pull.org, UUID(uuid7())], "name": name, "number": 3, "head": SHA_A, "same": 2}
+    expected[outside.SEVERAL_BY_NUMBER] = (several, ("pull_record_pull_key",))  # the listing by its key as well
+    expected[outside.SEVERAL_BY_HEAD] = (several, ("pull_record_pull_head",))
     with desk.hub.pool.connection() as connection, connection.transaction():
         for setting in ("enable_seqscan", "enable_bitmapscan"):
             connection.execute(f"SET LOCAL {setting} = off")
@@ -378,8 +381,8 @@ def test_the_row_of_another_organization_never_decides_for_the_asking_one(
     """The device's review facts outside the core list (`agent_hub.pulls.device_reviews`, #2433) read only the rows of
     the asking task's organization: organization A lists `REPO` for the overview only, organization B keeps a row of
     the same pull request with a clean Review 1 record. A device of A alone keeps the comments (A lists it), a device of
-    A and B cannot tell the asking task's organization and keeps the comments as well, a device of B alone reads B's
-    row."""
+    A and B keeps the comments as well (one of its organizations lists it, and a task of A may ask), a device of B alone
+    reads B's row."""
     listing, keeping = UUID(str(desk.scene.org)), UUID(uuid7())
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, coordinated) VALUES (%s, %s, %s, now(), false)",
@@ -405,6 +408,37 @@ def test_the_row_of_another_organization_never_decides_for_the_asking_one(
     found = _reviews(desk, (keeping,), 3, switches)
     assert found["pull"] == {"number": 3, "head_sha": SHA_A}
     assert found["review1"]["clean"] is True
+
+
+def test_a_device_of_several_organizations_reads_the_record_of_the_one_that_keeps_the_pull_request(
+    desk: Desk, seed: Seed, owner: psycopg.Connection[Any]
+) -> None:
+    """The case replayed: the pool device of the CI controller serves two organizations and asks for the pull request,
+    not for a task; the records decide outside the core list, the organization of the pull request's task keeps its
+    row with a clean Review 1 record at its head, the other one neither lists the repository nor keeps a row. The
+    device reads the clean record, with and without the number, so the controller starts the held checks; a pull
+    request without a row, a device of no workgroup and rows of the same pull request in both organizations keep the
+    comments."""
+    pull = Outside(desk, seed)
+    pull.review(1)
+    switches = features.Switches("local", frozenset(features.FEATURES))
+    comments = {"records": False, "reason": "not_core"}
+    other = UUID(uuid7())
+    for number in (3, None):
+        found = _reviews(desk, (pull.org, other), number, switches)
+        assert (found["records"], found["pull"]) == (True, {"number": 3, "head_sha": SHA_A}), number
+        assert (found["review1"]["clean"], found["review1"]["defects"], found["review2"]) == (True, 0, None), number
+    assert _reviews(desk, (pull.org, other), 4, switches) == comments
+    assert _reviews(desk, (), 3, switches) == comments
+    task = seed.task(str(desk.scene.wg), str(desk.scene.writer.id), session=None)
+    owner.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at) VALUES (%s, %s, %s, %s, 3, %s, %s, now(), now(), now())",
+        (uuid7(), other, uuid7(), REPO.lower(), SHA_A, task),
+    )
+    for number in (3, None):
+        assert _reviews(desk, (pull.org, other), number, switches) == comments, number
+    assert _reviews(desk, (pull.org,), 3, switches)["review1"]["clean"] is True  # one organization reads its own
 
 
 def _reviews(desk: Desk, orgs: tuple[UUID, ...], number: int | None, switches: features.Switches) -> Json:

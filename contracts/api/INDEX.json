@@ -1317,6 +1317,25 @@
       "owner": "PR-AGE-RESPONSIBLE"
     },
     {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/pr-links/pulls",
+      "name": "workgroup-pr-link-pulls-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-link-pulls-post.request.json",
+      "response": "api/workgroup-pr-link-pulls-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PR-LINK-PULLS"
+    },
+    {
       "method": "GET",
       "path": "/v1/tasks/{task}/operations",
       "name": "task-operations",
@@ -9549,6 +9568,106 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/sprints/{sprint}/reports/burndown",
+      "name": "org-sprint-burndown",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-sprint-burndown.request.json",
+      "response": "api/org-sprint-burndown.response.json",
+      "read_resource": "org.sprint.burndown",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/sprints/{sprint}/reports/burnup",
+      "name": "org-sprint-burnup",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "sprint": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-sprint-burnup.request.json",
+      "response": "api/org-sprint-burnup.response.json",
+      "read_resource": "org.sprint.burnup",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/boards/{board}/reports/velocity",
+      "name": "org-board-velocity",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "board": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-board-velocity.request.json",
+      "response": "api/org-board-velocity.response.json",
+      "read_resource": "org.board.velocity",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/reports/cumulative-flow",
+      "name": "org-topic-cumulative-flow",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-cumulative-flow.request.json",
+      "response": "api/org-topic-cumulative-flow.response.json",
+      "read_resource": "org.topic.cumulative_flow",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/reports/created-resolved",
+      "name": "org-topic-created-resolved",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-created-resolved.request.json",
+      "response": "api/org-topic-created-resolved.response.json",
+      "read_resource": "org.topic.created_resolved",
+      "streaming": false,
+      "owner": "WM-12"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/rule-catalog",
       "name": "org-rule-catalog",
       "section": "4.6",
@@ -9793,6 +9912,25 @@
       "request": "api/deploy-targets-create.request.json",
       "response": "api/deploy-targets-create.response.json",
       "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/deploy-attention",
+      "name": "orgs-deploy-attention",
+      "section": "4.21",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-deploy-attention.request.json",
+      "response": "api/orgs-deploy-attention.response.json",
+      "read_resource": "org.deploy_attention",
       "streaming": false,
       "owner": "ADR-849"
     },

@@ -20,13 +20,18 @@ Every statement is one row by key: `LISTED` by `core_repo_listed_name`, `NOTE` a
 task, the row of this table (`agent_hub.operations.review_records` holds the row the same way after the task's row).
 
 The device's read of the review facts of a head (`agent_hub.pulls.device_reviews`, while `records_decide` is on as
-well) reads only for a device of exactly one organization, the one its asking task works in: `LISTED` (one probe of
+well) reads for a device of exactly one organization, the one its asking task works in: `LISTED` (one probe of
 `core_repo_listed_name`), `BY_NUMBER` (one probe of `pull_record_pull_key`) or `BY_HEAD` (one range of
-`pull_record_pull_head`), then `REVIEWS` (at most two rows of `pull_record_outside_review`). Nothing is written.
+`pull_record_pull_head`), then `REVIEWS` (at most two rows of `pull_record_outside_review`). A device of several
+organizations - a pool device, whose CI controller asks for the pull request, not for a task - reads in one statement
+the rows of all of them (`SEVERAL_BY_NUMBER`, `SEVERAL_BY_HEAD`, `kept_by_one`): they decide only while they all belong
+to one organization and none of the device's organizations lists the repository; else the comments decide, as before.
+Nothing is written.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
@@ -79,6 +84,23 @@ REVIEWS: LiteralString = (
 )
 """The review records of the row at a head: at most one per run (unique index `pull_record_outside_review`), so at most
 two rows."""
+_UNLISTED: LiteralString = (
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = ANY(%(orgs)s) AND r.full_name = %(name)s"
+    " AND r.unlisted_at IS NULL) LIMIT %(same)s"
+)
+SEVERAL_BY_NUMBER: LiteralString = (
+    "SELECT p.id, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p WHERE p.org_id = ANY(%(orgs)s)"
+    " AND p.repo = %(name)s AND p.number = %(number)s" + _UNLISTED
+)
+"""`BY_NUMBER` for a device of several organizations, in one statement: the rows of the pull request of those
+organizations (probes of the key `pull_record_pull_key`, one per organization), none while one of them lists the
+repository (probes of `core_repo_listed_name`), cut at the given number of rows."""
+SEVERAL_BY_HEAD: LiteralString = (
+    "SELECT p.id, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p WHERE p.org_id = ANY(%(orgs)s)"
+    " AND p.repo = %(name)s AND p.head_sha = %(head)s" + _UNLISTED
+)
+"""`BY_HEAD` for a device of several organizations, as `SEVERAL_BY_NUMBER` (one range of `pull_record_pull_head` per
+organization)."""
 
 
 def on(switches: Any) -> bool:
@@ -119,6 +141,20 @@ def note(
         "now": now,
     }
     return connection.execute(NOTE, params).fetchone() is not None
+
+
+def kept_by_one(
+    connection: Any, orgs: Sequence[UUID], full_name: str, asked: tuple[str, int | None], same: int
+) -> list[tuple[Any, Any, Any]] | None:
+    """`(id, number, head)` of the rows of the pull request `asked` (`head`, number or None) of the repository
+    `full_name` for a device of the organizations `orgs` (`SEVERAL_BY_NUMBER`, `SEVERAL_BY_HEAD`, at most `same`):
+    only when they all belong to one of them and none of them lists the repository, else None - the comments decide."""
+    head, number = asked
+    values = {"orgs": list(orgs), "name": full_name.lower(), "head": head, "number": number, "same": same}
+    rows = connection.execute(SEVERAL_BY_HEAD if number is None else SEVERAL_BY_NUMBER, values).fetchall()
+    if not rows or len({row[3] for row in rows}) != 1:
+        return None
+    return [(row[0], row[1], row[2]) for row in rows]
 
 
 def held(connection: Any, org: UUID, full_name: str, number: int) -> tuple[UUID, str, UUID] | None:

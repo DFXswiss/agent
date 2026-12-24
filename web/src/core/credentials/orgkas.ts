@@ -1,12 +1,15 @@
-// The organization's KAS login of the mail provider (ADR-418 and ADR-1892 as amended on 2026-12-23, behind the hub's
-// switch `org_kas`; 03-api.md section 4.8; twin of `agent_hub.credentials.orgkas`). The login belongs to the company:
+// The organization's KAS login of the mail provider (ADR-418 and ADR-1892 as amended on 2026-12-23, on while the hub
+// has both `org_kas` and `org_subscriptions` on, `orgKasOn`; 03-api.md section 4.8; twin of
+// `agent_hub.credentials.orgkas`). The login belongs to the company:
 // an organization owns at most one `kas` record, sealed under the organization's credential key (`orgkeys.ts`), and
 // every active admin stores, replaces, reads, reveals and deletes it. A user stores no new `kas` record while the switch
 // is on; a user's record from before stays readable and deletable and its owner moves it to an organization.
 //
+// - `orgKasOn`: the organization's KAS login is on exactly while both switches `org_kas` and `org_subscriptions` are
+//   on (as at the hub and in the agent tool); "the switch" in this module means both.
 // - `kasAdminOrgs`: the organizations whose KAS login the signed-in user manages - those it is an active admin of
-//   (`adminOrgIds`, which needs the switch `org_subscriptions`) while `org_kas` is on; none otherwise, so with the
-//   switch off nothing of this module is shown or called.
+//   (`adminOrgIds`) while `orgKasOn`; none otherwise, so with either switch off nothing of this module is shown or
+//   called.
 // - `loadOrgKas`: `GET /v1/orgs/{org}/kas`, opened with the organization's key: the login, version and time of the last
 //   change - never the password, which this function drops. `none` without a record, `unverifiable` with its code
 //   when it does not open here (its delete stays possible); a failed request of the hub (`HubError`: the wraps or the
@@ -46,7 +49,7 @@ import { isRecord } from '../registry';
 import { RequestError, requestErrorCode, type RequestsContext } from '../requests/client';
 import type { StoreState } from '../store';
 import { meOrgs } from '../account/session';
-import { adminOrgIds } from '../subscriptions/orgs';
+import { adminOrgIds, orgSubscriptionsOn } from '../subscriptions/orgs';
 import { featureOn } from '../work/features';
 import {
   ensureOrgKey,
@@ -84,8 +87,11 @@ function refuse(code: string): never {
   throw new RequestError(code);
 }
 
-/** Whether the hub has the organization's KAS login switched on. */
-export const orgKasOn = (state: StoreState): boolean => featureOn(state.config.config, ORG_KAS);
+/** Whether the hub has the organization's KAS login switched on: exactly while both switches `org_kas` and
+ *  `org_subscriptions` are on, the one rule of the hub (`routes.org_kas_on`) and the agent tool (`orgkas.org_kas_on`);
+ *  with either off everything is as with `org_kas` off. */
+export const orgKasOn = (state: StoreState): boolean =>
+  featureOn(state.config.config, ORG_KAS) && orgSubscriptionsOn(state);
 
 /** The organizations whose KAS login the user manages (module comment), sorted. */
 export function kasAdminOrgs(state: StoreState): string[] {

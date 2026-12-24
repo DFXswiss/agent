@@ -533,7 +533,7 @@ Steps (each idempotent):
 6. Prompts: deliver `pending_prompts` (§6.2) after verifying the prompt event (E1–E6, author `wg:write` at `lh` and,
    when the inbox received it, in the verified head); carry out each `interrupt_at` of a working session once (§6.3, CONTROL-DELIVERY).
 7. Requests, pings, credential changes, rotation hints (devices never rotate; they only re-wrap per W2).
-8. Telegram (ADR-706, §17.8; order 75, after `model` of the same order: steps of one order run by name): on the device of the newest main session of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
+8. Telegram (ADR-706, §17.8; order 75, after `model` of the same order: steps of one order run by name): on the device of the newest main session with a device of a user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed), start, keep or stop the
    bridge of its owner's `telegram_bot` record; the polling itself runs outside the reconcile run.
 9. Catch-up (§2.5; order 80).
 
@@ -2838,7 +2838,7 @@ Deltas of different subscriptions are not merged.
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, the one nearest in time to the push.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
-  round with due rows first reads `GET /v1/device/core-repos` (the core organization and its repositories), and a
+  round with due rows first reads `GET /v1/device/core-repos` (the core organization, its core repositories and, since ADR-1316 D-2, every repository its installation reaches), and a
   row of an operation of that organization and of a repository on that list (compared in lower case) also carries
   `pull {repo, number}` in the clear; the hub names both, the device decides nothing (E-76).
   A row of another organization never carries `pull`, also for a listed repository: its tag stays opaque (ADR-650).
@@ -2867,9 +2867,11 @@ Deltas of different subscriptions are not merged.
   `POST /v1/device/pr-outcomes`; the hub's answer per
   task (`runner.pr_outcome.task_state`) ends the reports of a completed or closed task.
   With the hub's switch `rounds_from_hub` on (ADR-2032), a due pull request whose merge (with GitHub's time) or open state the hub served to this daemon's conflict watch is taken from there until the hub's `served_until` instead of being read; a close is always read at GitHub.
-  With the hub's switch `pr_outcomes_book` on, a pull request whose link the hub covers (`covered` in the watch's assignment, kept after the link leaves it) is never read at GitHub: a merge at GitHub's time the hub named, a close at GitHub's time and the open state only until `served_until`, a reopen as the open state again.
+  With the hub's switch `pr_outcomes_book` on, a pull request whose link the hub covers (`covered` in the watch's newest assignment) is never read at GitHub: a merge at GitHub's time the hub named, a close at GitHub's time and the open state only until `served_until`, a reopen as the open state again.
   With nothing current of such a link the round logs `pr_outcome_unread` with the reason `hub_not_current` and asks again next round.
   A covered link whose assignment names no state of it any more (its reader's state is no longer served) is read as before, unless the hub named its merge: the hub books nothing for it then and takes the device's report again.
+  A covered link the assignment no longer names at all is read as before too, unless the hub named its merge: the hub books its end without the watch's report then.
+  The round logs `pr_outcome_uncovered` with the reason `hub_not_assigned`, `hub_not_serving` or `hub_not_covering` once when such a coverage ends; an assignment that cannot be asked ends none.
   The first round after a start waits for the watch's first assignment, at most one round, and the review facts of a covered merge take its head and base from the hub; the head, base and rule of the base are read once per merged head.
   A merged one carries its A38 review facts at the merged head (`reviews`, ADR-1153): `unread` until the hub's answer
   asked for them (`read_reviews`) and the device read them with the same identity after that report, both `none` for a
@@ -4762,10 +4764,12 @@ The states go back with `POST /v1/device/pr-watch`; notices the hub relays for a
 **The state from the hub's reader** (ADR-1316 P3, 2026-12-21): a link of the core organization of a repository the assignment's `core_repos` lists is covered by the hub's reader of ADR-1137.
 Its report names the pull request in the clear (`pull {repo, number}`);
 once the hub's own records tie that pull request to the link's task (`hub.core_pull_task`), its item carries the hub's state of the link (`pull`) - `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean` for exactly that head and base tip, derived by the hub from its reader's row -,
-which the watch reports as it is, with no read of the pull request for its state, no base tip read and no batch query.
+which the watch reports as it is, with no read of the pull request for its state, no base tip read and no batch query for its state.
 A `conflict` of such a link needs no confirmation and no read at all: it is told on exactly the head and base tip the hub names (ADR-1316 P9a).
 The device reads GitHub with the task's identity only while the hub's `text_due` holds (its head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement): the pull request for its title and text, the base tip, the rule on a new tip and the changed files when the text changed;
 that judgement goes back with the hub's `text_mark`, and a failure of that read changes no state.
+Once the identity is picked and its client exists, that read is named to the round's GraphQL query of that client's key alone (`BackgroundPulls`, ADR-809 §3; `pullbatch.want`), and a link whose identity is ruled out names nothing.
+The pull request is taken from that query only when the query holds it, GitHub had settled its merge state, the answer holds the title, the text and the changed file count, and its author is a user or a bot (`pullbatch.pull` with `text`), else read with REST as before; the base tip comes from the query where it names the base branch.
 A covered link whose item carries no `pull` is `checking` and read nowhere (ADR-1316 section 5, no device fallback), also one whose named pull request the hub's records do not tie to the link's task (the hub names `untied` past the bound; an `unbound` of an older hub is ignored).
 A link the reader does not cover (another organization, a repository it does not read, an older hub without `core_repos`) is read as above.
 A conflict the hub reports as told (`told_key`) is not told again.
@@ -5255,6 +5259,8 @@ Pipeline for every `request_operation`:
   - Steps: pre-check: `GET /repos/{r}/pulls/{n}` (open, head in the same repository or on the task's own branch of its identity's fork, whose writes go to that fork) → base tip `GET /git/ref/heads/{base}` → merge base `GET /compare/{tip}...{head}` (`up_to_date` when equal) → workspace protection (one export, compared with the head's tree and the stored digest;
     `workspace_dirty`) · executor: the trees of merge base, head and tip (`GET /git/trees/{commit}?recursive=1` each, ADR-2032) → `merge3.merge_entries` → contents from the base's, then the head's tarball, each member checked against its blob SHA (`GET /git/blobs/{sha}` for the rest,
     ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention`
+    - A head in the repository itself with an identity that may only read it: the pre-check runs once more with the identity that writes the repository (`identity.WriterNeeded`, ADR-078 addendum of 2026-12-24), else `repo_read_only`; the merge commit and its push act with the identity of the preparation (`merge_prep.acted`).
+    - The merge commit of such a head and its push never go to a fork (`commit._merge_here`, `push._merge_here`): when the preparation's identity does not act, their pre-checks ask for the writing identity the same way, before `fork.route`.
     - The contents come from the pre-check's export first, when there is one (`merge_base.fill`).
     - The tarballs are read only while more than 20 contents are missing (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.
 - Type: name rule (ADR-657; `github.vendor_names`)
@@ -6624,7 +6630,7 @@ nothing (the residual of ADR-320 §4).
 
 ### 17.8 The hosted orchestrator over Telegram (ADR-706)
 
-The runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
+The runner of the device that runs the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) carries the orchestrator's
 conversation to and from its owner's own Telegram bot.
 It holds the owner's `telegram_bot` record
 (`04-crypto.md` §4.4, read like every credential record, §2.6) and opens the token only in memory.
@@ -6679,7 +6685,7 @@ are closed after it, `telegram.questions`; 02-data-model.md §4), aligned by the
 reconcile step 8 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
 
-1. Which owners: an owner is served on the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (a
+1. Which owners: an owner is served on the device that runs the newest main session with a device of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) (a
    main session whose effective profile is the built-in `orchestrator` in the owner's private organization).
    The
    runner holds no order of the owner's hosted orchestrators: the hub names the session.
@@ -6784,14 +6790,16 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      (5) such answers in a row (a failed download between them keeps the count) settle it with "not delivered" ("may not have arrived" after an unknown outcome) - the
      owner's later texts wait behind it -, or `MAX_HOLDS` passes in all after a restart forgot the count; this hold, a refusal
      that keeps the update and an outcome nobody can tell of a voice message are neither downloaded nor handed over
-     again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long for that update), still within `MAX_HOLDS`;
+     again before `inbound.VOICE_HOLD_S` (30 s; the poller waits that long for that update; a kept one ever more
+     rarely, `inbound._space`); after `MAX_HOLDS` passes it is kept with a word to its chat;
      `state_conflict` with the cause `voice_in_progress` (a former hand-over of it still runs in the guest) keeps the
      update with an unknown outcome, the cause `transcriber_busy` (the guest transcribes another voice message; one
      at a time) without one, and neither downloads nor hands it over again for `inbound.VOICE_HOLD_S` (30 s; the
      poller waits that long), for `inbound.VOICE_HOLD_MAX_S` from the first such refusal since its last hand-over with
      another outcome or since a restart (the guest link's
      `VOICE_TIMEOUT_S` and one more wait) - not ended by `MAX_HOLDS`, though these passes count in the stored
-     `attempts` -, then "may not have arrived", or "not delivered" when no hand-over of it had an unknown outcome; the
+     `attempts` -, then the message is kept like any other the orchestrator cannot take, its chat told so
+     (`texts.KEPT`), and handed over again until it is 23 hours old (`inbound._park`); the
      waits live in the daemon's memory and start anew after a restart, but the update's stored passes end the hold
      after `inbound.MAX_VOICE_HOLDS` (81) passes in all, so a restart never makes it endless; every fixed text of a
      voice message after its download or hand-over that is kept for the bot's pause is owed and goes after the pause
@@ -6883,11 +6891,27 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      whatever the record says by then.
      The notice is recorded (`telegram_notice`) only after Telegram took
      it.
-   - A text of a linked account, by the state of the served session: ended, stopping, no longer known on this device
-     or running with its orchestrator revoked (`runner.orchestrator` `ended`) → the fixed "not running" text (the
+   - **Kept** (ADR-706 §4, amendment of 2026-12-24): a message the orchestrator cannot take is never dropped for it.
+     Its offset stays unconfirmed, so Telegram holds it and the row (`held`, `kept_at`, `told`) names no text; it is
+     offered again every `bridge.IDLE_S` (30 s) and handed over as soon as the orchestrator can take it, also by a new
+     session of it, in order and with the same event ID.
+     The chat is told once per message and reason (`inbound._tell`): the reason's text with the page's link
+     (`texts.VISIT`, `texts.with_page`), `texts.RECONNECTING`, or `texts.KEPT`; logged `kept ... reason=` once per
+     reason.
+     The messages behind it are kept as well (`bridge._behind_kept`, `inbound._keep_behind`); what the bridge answers
+     itself is answered at once.
+     Bounds: the message's age (`inbound.KEPT_MAX_S`, 23 h, by its Telegram `date`; then `texts.NOT_KEPT`, or "may not
+     have arrived" after an unknown outcome) and `client.UPDATE_LIMIT` (20) messages told at a time (the last one
+     `texts.KEPT_LAST`).
+     A kept voice message or file is downloaded again only after about the time it was kept so far (30 s to
+     `VOICE_HOLD_MAX_S`).
+     In the following, a fixed text "at once" means kept with that text.
+   - A text of a linked account, by the state of the served session: ended, stopping or no longer known on this device
+     → the "not running" text; running with its orchestrator revoked (`runner.orchestrator` `ended`) →
+     `texts.NOT_CONNECTED` (the
      bridge never restarts the orchestrator and never pairs an agent); paused (`suspended`, or `resuming` while the
      resumer counts a failed attempt for it, `Resumer.attempts`: a `retry` of any path after the `resuming` transition;
-     after a restart of the daemon that count is gone, and such a text gets "not delivered" after `MAX_HOLDS` passes) → resumed by the existing path (`prompts.resume` under the delivery's
+     after a restart of the daemon that count is gone, and such a text is kept until a prompt delivery resumes the session) → resumed by the existing path (`prompts.resume` under the delivery's
      lock, with the session read again under that lock: resumed only while it is still resumable there
      (`deliver.RESUMABLE`), never a second time after a delivery or a wake resumed it, never while its backoff after a
      `retry` runs (`Deliverer.backoff`, as a prompt delivery backs off), and never while `billing.pause.deferred` holds
@@ -6902,7 +6926,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `pairing` with its ID and state) - only the owner's browser connects an orchestrator (the page "Orchestrator",
      ADR-082 §6), so a main session started without that page has none.
      Where waiting cannot connect it, the chat gets
-     its fixed text at once ("may not have arrived" after an unknown outcome) and the session is not resumed for it
+     its fixed text at once and the session is not resumed for it
      (production 2026-12-11: such a session was woken for every text and each text ended "not delivered" after 60
      silent passes), and `/status` says the same (`inbound._judge`): the hub names neither a request nor a live pairing
      → `texts.NOT_CONNECTED` (reason `orchestrator_not_connected` without a row; `pairing_expired` with one: its
@@ -6921,9 +6945,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      When the
      hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
      came meanwhile writes it only then.
-     Each such text is logged once settled (`not_connected`, `not_approved`,
-     `first_message`, `reconnecting`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
-     as its owed text, which logs that line once it went).
+     A final text of a voice message or a file kept for the bot's pause goes at a later pass
+     as its owed text, which logs its line once it went.
      A session waiting in its terminal (`prompt_delivering` without a prompt on
      its way, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
      `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
@@ -6947,7 +6970,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      `starting` and `waiting` are `orchestrator_starting` (`409 state_conflict` with that
      `detail.cause`): the runner keeps the update (`held`), as for any other `state_conflict`; any other phase is
      `not_orchestrator`: the guest answers `409 state_conflict` with `detail.cause` `not_orchestrator`, and the runner
-     answers the chat with the fixed "not running" text.
+     keeps the text and tells the chat the fixed "not running" text.
      A device
      never authors a prompt (`E3_prompt_by_device`).
    - The guest's answers: the prompt's `{event_id, ...}` → `accepted`; `409 id_conflict` with `detail.cause`
@@ -6959,26 +6982,24 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      asked as above (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or
      a live pairing that is not the row's - the fixed text goes at once; where the hub names the row's pairing `active`
      with its claim `missing` (`pairing.claim` of the device view: the hub's own measurement that the session's VM lost
-     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`, logged
-     `reconnecting`);
+     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`);
      an `active` pairing without that measurement (the first connection while the guest still claims, a claim that
      failed in the guest, a hub before the field), any other answer of the hub and any other `409 state_conflict` →
-     `held` and offered again up to the hold limit - the device does not decide that the VM was switched (ADR-820); `400 request_invalid` (no prompt was sent
+     `held` and offered again - the device does not decide that the VM was switched (ADR-820); `400 request_invalid` (no prompt was sent
      and this text never will be) → the fixed text that the message was not delivered; anything else - a timeout, an
      unreachable guest, `503 unavailable` - → `held` and handed over again at the next pass with the same event ID
      (the hub refuses a repeat: `prompt_taken` → `accepted`, so the text arrives at most once but for the residual risk of ADR-706 §4).
      An
      update found `delivering` after a restart of the daemon is handed over again the same way.
      Once any hand-over of an update had
-     an unknown outcome (`unknown` on its row, also one found `delivering`), it is never answered "not running" or
-     "not delivered": an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain`
+     an unknown outcome (`unknown` on its row, also one found `delivering`), it never ends "not delivered" or
+     "not passed on": `request_invalid` and its age settle it `uncertain`
      with the fixed "may not have arrived" text and nothing else; an account no longer linked settles it `uncertain`
      with no text, never counted `refused`.
      An update `held` for 60 passes (`inbound.MAX_HOLDS` x `bridge.HOLD_S`,
-     about five minutes) gets the fixed "not delivered" text, or, once any hand-over had an unknown outcome,
-     `uncertain` with the fixed text that the message may not have arrived and should be checked in the web.
+     about five minutes, without a word) is kept with `texts.KEPT`.
      The hold
-     is the serving device's: while the newest main session has no device, no device serves the owner, nothing polls
+     is the serving device's: while no main session of the orchestrator has a device (`hosted.channel`), nothing polls
      and Telegram keeps the update (at most 24 hours, Telegram's own limit) until a device serves it again.
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
@@ -7137,18 +7158,23 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    mirror's backoff.
 
 The fixed texts (`telegram.texts`) are the only texts the platform itself sends to a chat, each in English, then
-German, in one message, without personal data, a host name or an address: only text and voice messages, pictures and
-files the user sends, and the text of messages the user forwards, reach the orchestrator (edited ones do not;
-`TEXT_ONLY`); the three texts of ADR-908
-for a picture or a file - too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not passed on
-(`ATTACHMENT_REFUSED`); the orchestrator is not running - open the page "Orchestrator" in the web client; the
-orchestrator is not connected yet, so the message was not passed on - open the page "Orchestrator" once to connect it
-and send the message again (`NOT_CONNECTED`, §17.8 item 3); the orchestrator's connection waits for the owner's
-approval, so the message was not passed on - open the page "Orchestrator" to approve it and send the message again
-(`NOT_APPROVED`); the orchestrator has started but waits for its first message in the web client - write to it there
-once, open the page "Orchestrator" to connect it and send the message again (`FIRST_MESSAGE`); the end-to-end notice;
-the message
-may not have arrived - check the conversation in the web client; the message was not delivered - send it again later;
+German, in one message, without personal data.
+Only the texts that ask for a visit carry an address: they end with the link of the page "Orchestrator" at the hub's
+address (`VISIT`, `with_page`).
+What reaches the orchestrator: only text and voice messages, pictures and files the user sends, and the text of messages
+the user forwards (edited ones do not; `TEXT_ONLY`).
+Of a picture or a file (ADR-908): too large (`ATTACHMENT_TOO_LARGE`), not fetched (`ATTACHMENT_NOT_FETCHED`), not
+passed on (`ATTACHMENT_REFUSED`).
+Of a message the orchestrator cannot take now (item 3): each says that it is kept for up to 23 hours and passed on by
+itself, none asks to send it again.
+With the link: the orchestrator is not running (`NOT_RUNNING`), is not connected (`NOT_CONNECTED`), its connection waits
+for the owner's approval (`NOT_APPROVED`), or it waits for its first message in the web client (`FIRST_MESSAGE`).
+Without a link: it reconnects after a change of its machine (`RECONNECTING`), it cannot take the message right now
+(`KEPT`), or the same and that later messages are kept without an answer (`KEPT_LAST`).
+After 23 hours: the message was not passed on, with the link (`NOT_KEPT`).
+The others: the end-to-end notice; the message may not have arrived - check the conversation in the web client
+(`MAY_NOT_HAVE_ARRIVED`); the orchestrator cannot process the message in this form - write it as a new text message
+(`NOT_DELIVERED`);
 the gap text of item 4 - some answers could not be delivered here and are in the web client; the link failed -
 request a new code (to the sender of the right code when the record could not be written); and the five texts of
 ADR-835: files and pictures are not accepted yet (`FILES_NOT_YET`, since ADR-908 only from a guest without its

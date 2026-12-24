@@ -287,7 +287,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the filter "Responsible person" (default "All") of the calm filter bar on both pages, the choice in the address (`?person=`), its counts the hub's for that person (ADR-1516 section 6)
   - Chart: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
   - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one complete page of the pull requests instead (ADR-1516 section 9, ADR-796 section 11, `OnePullsPage.tsx`), a page that shows everything (`data-calm-page="full-list"`)
-    - top to bottom: the heading; the filter "Responsible person" of the whole page, its choices with each person's open and old pull requests (`#people`) and one sentence what it filters; the chart; the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
+    - top to bottom: the heading; the filter "Responsible person" of the whole page, while no person is chosen each person's open and old pull requests (`#people`), and one sentence what it filters; the chart; the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
     - then every repository of the setting with "Open on GitHub, repositories of the setting" and one sentence why it may differ from the workgroup's "Open, linked to tasks"
     - then "Every open pull request" (`#open`, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenPull.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`), the feature pull requests and below them the release pull requests, each list with the hub's total
     - each row: repository and number (a link to the pull request on GitHub), title, author, responsible task and person or "No task", age, last change, the state in plain words, what blocks it and who acts next
@@ -3214,10 +3214,16 @@ creator is the one the hub names for the task (the session that captured it with
 its first `task.meta` written by a person or an agent): a creator's session the user reads (the asking session,
 labelled "Session that asked a person", or an orchestrator, labelled "Orchestrator") is itself a node and the tasks it created hang below it; otherwise the agent or the person is a node at
 the top, named as everywhere (§7.1, ADR-073: "Agent of <name>", "Name not known yet", the ID never as the main line), or "Creator not recorded".
-Each session shows exactly its short ID (the first two groups
-of the ID), its model (the name in a badge whose colour follows the model family – colour and name, never colour
-alone), its start time (§12.4) and how many sessions or tasks it started; a task's main session also its title (a link
-to the task) and the pin.
+In a cycle of creators (tasks that created each other) each orchestrator no top node reaches heads a card of its own
+tasks, every session a node once.
+Each session shows exactly its model (the name as a plain word, wrapping; the family stays a data attribute), its start
+time (§12.4, the shared `TimeLabel`: the exact time behind its button, by keyboard and touch) and, in a read the hub did
+not cut, how many sessions or tasks it started; a task's main session also its title (a link to the task) and, in the
+row's menu, the pin ("Pin" / "Remove the pin") and its session page.
+The page shows no ID, not even in a tooltip (§12.3c C7, C9): a subagent's row, and a creator's session at the top while
+its task is listed (the hub names `creator.session` apart from the capped `sessions`), link to the session page, which
+shows it; a creator's session without that link (the read does not say its organization) and a person or agent without
+a known name keep their ID behind the copy control of `NameWithId`.
 The header names the time of the data and the number of sessions, in total and per model.
 Structure only: no prompt, answer, brief or tool call.
 
@@ -3230,13 +3236,47 @@ holds in every browser; the top nodes follow the best placed task each holds, al
 The page shows
 the read as it is, with the hub's figures of the head (`totals`, also over sessions a cut answer leaves out; owner rule
 2026-12-10: no live session is merged into the tree, nothing is counted in the browser).
-Live: a session the read does
-not show that reached the browser after the read was sent (a new session, also of a task created since) or a changed
-model of a shown one reads the tree again at most once per window of the
-monitoring overview after the last read (§9.1, `RELOAD_MS`, 15 seconds), also after a read that failed.
+Live, by one rule for the first read and every later one (`readAgain` of `core/sessions/starts.ts`): each attempt takes
+a snapshot of the browser's store as it is sent (the sessions with their models, the version of each attention record
+including its state); the page reads again for what the store holds now that was not in that snapshot in that form and
+that the shown tree does not show (a session, also of a task created since, a changed model, a record of a listed
+task), and once after a failed attempt; a second failure in a row ends the retries until a new change, a new connection
+round or "Reload".
+It reads at most once per window of the monitoring overview after the last attempt (§9.1, `RELOAD_MS`, 15 seconds);
+starting any read ("Reload", a new connection round, a pin) cancels that timer, which only the attempt that ended last
+sets again.
+What the person may no longer read is not shown: the page starts anew for another organization (keyed by it); a read or
+the live channel of the organization ended by a final refusal (the channel's `FATAL_CODES` but `session_expired`, after
+which the person signs in again on the page) drops the tree for the neutral page.
+The page watches two sets of workgroups of the verified organization state, kept apart: those the person reads (the hub
+lists tasks only by this access) and those released to support (through which the hub may name a creator's session);
+a workgroup lost from either set drops the tree at once and reads again, also while it stays in the other set, and one
+gained in either set reads again and keeps the tree; an answer still on its way then writes nothing, not even its task
+rows into the shared store.
+The first arrival of that state is checked once: the tree on the page and an answer sent before it that lists a task of
+a workgroup the person does not read (a release does not count) drop the tree and read again; a later answer is not
+checked (the hub may know a newer grant).
+Any other failure keeps the last tree with the note of the failure.
 The rows are a windowed list
 `starts.tree` (100 rows at first, 50 per move, at most 200), indented by depth up to four levels (deeper rows name their
 level).
+Below a creator at the top (a person, an agent, an orchestrator or asking session, or "Creator not recorded") its tasks stand in up to four groups, in this order: "Waiting", "Running", "No agent", "Finished".
+A group without a task is not shown, and within a group the read's order stays (pinned first, the newest pin first and a repeated pin keeping its time, then the newest activity), so a pinned task stands first in its group (in the card's one list while the card is ungrouped).
+The card at the top that holds it comes first - its creator's card, or, for a creator inside another task's tree, that tree.
+The hub names each task's group in the read (`group` of `start_task`, 03-api.md §4.6) from the `work_state` of its attention record: waiting for merge and waiting are "Waiting", working is "Running", no agent is "No agent" (also a paused or stuck task and one with a result: the words of the row's ring), finished is "Finished".
+The ring and word of a task's row come from the same read (the `attention` of its `task_row`), never from a record another page left in the browser's store, and the read's records are not put into that store.
+While a task of a creator has no group (no record, or a state the hub does not group, also from an older hub that sends none), that creator's tasks stand ungrouped as one list: no task is shown in a group it may not belong to.
+Every main session stays a row: a task with several main sessions has each of them in its group.
+The subagents below a task, and the tasks an orchestrator inside the tree created, stay in their tree as before.
+A group is a row of the same windowed list with the shared toggle of a list row (`DisclosureTrigger` of `ui/calm/Disclosure.tsx`): its label at the card's content edge, its count in the quiet mono style and the chevron after it, one button of at least 44 px with `aria-expanded`, a thin divider between two groups.
+It has no `aria-controls`: the windowed list has no container per group, and a closed group renders no row it could name.
+Open at first: the person's own card (without one the first card), in a card "Waiting" and "Running" (with neither, its first group); "No agent", "Finished" and what a session started are closed.
+What the person opens or closes holds by the row's key over every new read of the tree.
+The figures of a card are the hub's (`creators` of the read): the distinct tasks of the creator, never its main sessions, and its tasks per group; the browser counts none of them.
+While a card is open its head reads "started 15 tasks" and each group row carries its count; while it is closed its head reads "started 15 tasks · 5 waiting · 2 running", a part with zero left out; a line breaks only after a separator, never before one.
+A cut read (`more` or `sessions_cut`) and an older hub send no figures, and the page then shows none; a card whose tasks have no group shows only how many tasks it started.
+An `attention` frame of a listed task whose record the read does not show in that version reads the tree again by the same rule, so group, ring and figures change together; every new connection round of the live channel reads it again (`useLiveReload`), as missed frames are not replayed.
+On a phone a task's row is its title line with the row menu at its right end, then one or two lines of facts.
 The tree of one task is its tab "Sessions" (§5.3, the same view at the scope of the task); a task's title links
 to the task.
 View type of the UI health report: `starts`.
@@ -4095,7 +4135,7 @@ all still shown, in these places:
   per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU as a bar of the hub's share.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
-  No tile counts the rows by presence: the select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
+  No tile counts the rows by presence: the select "State" among the filters below the head of the devices card shows only the listed devices online, limited or offline, without a number.
   Below the figure online stands the hub's `summary.paused` as "n paused for new sessions"; the figure online takes the warning tone while it is below the figure devices.
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
   A figure an older hub does not send (active sessions) reads "–", never zero.
@@ -4521,7 +4561,8 @@ German addresses the person as "du" and says "Session".
   heading); a settings page opened with the anchor of a section scrolls that section into view once it is on the page,
   and again while the page's lazy sections render, until the user scrolls, touches, clicks or types
   (`settings/useHashScroll.ts`).
-- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has `org_kas` on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+- A user's own `kas` record from before ([ADR-418](../adr/418-subscription-mailboxes-from-kas.md) as amended on 2026-12-23), while the hub has the organization's KAS login on: its row says "Login {login} (the agent tool takes subscription mailboxes over with it)" and that it must move (`KasMove` of `OrgKas.tsx`).
+  - The organization's KAS login is on exactly while both `org_kas` and `org_subscriptions` are on (`orgKasOn`, the one rule of hub, agent tool and web); with either off the row is the one of before, without a notice or a move.
   - The notice (catalog `credentials.list.kas.*`): `move-needed` while the user is an active admin of an organization ("This KAS login belongs to the organization now: move it there.", and that until then only the user reads and deletes it).
   - `no-admin` without such an organization: only an admin of the organization moves it, after storing it for the organization; the user then deletes the own one.
   - A record that does not open here cannot be moved from here, because the move opens it with the user's key; deleting it is never the only step named.
@@ -5347,7 +5388,13 @@ off (`core/work/features.ts`).
 While the hub has a feature off the client shows none of its entry points: a route
 that names the feature in its `handle` (`handle: WORK_ROUTE`) is left out when the app builds its router
 (`servedRoutes` of `ui/router.tsx`), so its address shows the not-found screen (§2.4, route `*`) and its chunk is
-never requested; a navigation entry of it is hidden through its own `hidden` (`workManagementOff`; `NavEntry.hidden`
+never requested.
+A route without an element of its own whose children were all left out is left out too, so its address is the
+not-found screen rather than an empty page; a route with an element of its own stays with the children that remain
+(also none), and so does a route registered with an empty list of children.
+The one registered route without an element of its own is the full list of the KAS logins (`/subscriptions/access/kas`,
+"The organization's KAS login" above), so this rule changes no other route; the router test pins the list.
+A navigation entry of a switched-off feature is hidden through its own `hidden` (`workManagementOff`; `NavEntry.hidden`
 of `ui/nav.ts`); a header action or another control asks `workManagementOn`.
 Work management is the first such
 feature; this package adds no route and no entry of it yet.
@@ -5839,7 +5886,16 @@ Its part is `web/src/ui/screens/topic-settings/BoardsSection.tsx` and its reads 
   The hub refuses a stale version with `409 version_conflict`, and a write at an archived board's own version with `409 conflict` (`archived`), said in words of its own.
   The dialog says calmly that nothing was saved, with "Reload", which closes it and reads the section again; nothing is overwritten.
   A change repeated after its first `PUT` got no answer is refused for its version as well; the dialog then says that the earlier save may have arrived or the board was changed meanwhile, with "Reload", never that nothing was saved.
-  When the row is stored and the names fail, the line says that the columns (or the board's settings) are saved and their names (or its name) are not, and the dialog closes, so no later save of it sends the version it read before.
+  When the columns are stored and their names fail, the line says that the columns are saved and their names are not, and the dialog closes, so no later save of it sends the version it read before.
+  When the settings of "Name and mode" are stored and the name fails, the dialog says that the settings are saved and the name is not and keeps the typed name: it holds the board as the hub answered it, so saving again writes only the name, and a later change of the settings is sent at the version the hub answered.
+  Closed then, the dialog reads the section again; a name refused there as not readable in this browser is said with the settings saved as well.
+  A save that sends nothing while an earlier change of the dialog got no answer says that the earlier save may have arrived, with "Reload", never that the board is saved.
+  A name, column names and quick filters are written over the newest profile read at the save: a name or quick filters the newest profile already holds are not sealed again, so a write whose answer was lost is sealed once.
+  Only the column names and quick filters changed in the dialog replace the newest ones, so another writer's since the dialog opened stay; quick filters of both that would pass ten are refused as a board changed meanwhile.
+  A save of the columns that changed no column name neither reads nor seals the profile.
+  "Name and mode" and the quick filters close without a notice when there is nothing to write; the columns' dialog sends its `PUT` with every save and says the columns saved.
+  The column names and quick filters a dialog offers follow the profile as it opened, the same its save writes over.
+  A name is counted in characters (code points), as the contract of `board.profile` counts them.
   While a save of "Name and mode" runs, its name, mode, swimlanes and unit take no change.
 - **The reads.**
   The topic's boards (`GET /v1/orgs/{org}/topics/{topic}/boards`, one request) and every `board.profile` of the organization read to the start, at every visit once the view's own read answered and after every write, with a read of their own: a failed read is said in the section with "Reload" and the rest of the view stays; nothing is read after the view is left.
@@ -6033,6 +6089,40 @@ The board is the hub's (`core/work/board.ts`): the client counts nothing of its 
 - **The list of the lanes** `/o/:org/topics/:topic/board/lanes` (list id `topic.board.lanes`, the sub-page shell): every lane of the board's swimlane in the hub's order with its count, read in pages of 50 (`GET …/lanes`), each leading to its lane on the board.
 - **The situation board.**
   While the feature is on, the third mode of the task overview (§5.1a) is named "Situation board" ("Situationsboard"), so that "Board" names one thing; its mode and its code in saved views stay `board`.
+
+### 12.1i The rules on the task page (WM-15b; [ADR-906](../adr/906-work-management.md) §§8, 10)
+
+The section "Automation" of the detail column of the task page (`DETAIL_SECTIONS`, after the dates), the full list of the runs on a task `/o/:org/t/:task/rule-runs`, a route of the feature `work_management`, and the rule of a change a rule made in the tab "History".
+The parts are `web/src/ui/screens/task/work/AutomationField.tsx` and `RuleRunsScreen.tsx`, their reads and the answer `web/src/core/work/task-automation.ts`.
+
+- **What the section shows.**
+  The newest offer of a rule to start an agent on the task (`GET /v1/tasks/{task}/offers?limit=1`): an open offer is always the newest, since a rule makes an offer only while none is open.
+  An open offer names its rule by its sealed name and whom it was made to: one person, or whoever may write the task when it was made to nobody.
+  A taken or dismissed offer is one line with the person who answered it, a lapsed one says that its person may no longer write the task; each with its time.
+  The newest five runs of every rule on the task (`GET /v1/tasks/{task}/rule-runs?limit=5`), newest first, each with its rule by name as the link to the rule's page (§12.1g), its outcome in words, its step in a chain of rules and its time.
+  "Show all runs on this task" leads to the full list when the hub names a further page; the hub names no total of a task's runs, so the link carries no number and no page counts one.
+  Without any run the section says that no rule has run on the task yet.
+  The earlier, answered offers of a task are not shown; the agent tool lists them (`task offers`).
+- **What a person does.**
+  The person an open offer was made to - for an offer made to nobody, whoever may write the task - gets "Start an agent" and "Dismiss"; everybody else reads the offer only, and the hub judges every answer again.
+  "Start an agent" opens the start form of the task page's "Start agent", its prompt preset with the task's title and description and editable; "Start agent" starts the agent first and answers the offer `taken` only after that (`POST /v1/tasks/{task}/offers/{offer}/answer`), so no offer reads as taken without an agent started there.
+  A start that fails leaves the offer open and the form as it was, with the reason in words; an answer that fails after the start offers "Answer as taken again" and never a second start.
+  Where the hub does not offer `start_agent` on the task, only "Dismiss" is offered and the section says that no agent can be started on the task now.
+  "Dismiss" answers `dismissed` at once, without a confirmation: the offer is the rule's suggestion, and nothing on the task changes with it.
+  A refusal is said in words - answered or lapsed meanwhile, not this reader's to answer, no longer there, or the reason of a failure - and the section is read again, since the offer changed meanwhile.
+- **The reads.**
+  The offer and the runs are read side by side at every visit, after every answer and with every live change of the task, since a rule acts after the change that triggered it.
+  What was read stays while it is read again; a failed read is said with its reason and "Read again" above it, never as nothing there.
+  The names of the rules are read to the start (`rule.profile`) once the section or the full list shows a rule; a failed read of them is said once, and the rules then read "Rule without a name".
+  The full list reads the runs in pages of 200 ("Load more"), with a search over the rules' names and the outcomes; a failed first page is said instead of the list, a failed further page above it, each with "Try again".
+- **The history.**
+  A change a rule made is the hub's own audit row, which names the rule and its run (`detail.rule_id`, `detail.run_id`): while the switch is on, the tab "History" names that rule by its sealed name as the one who made the change, and "A rule" where the name cannot be read here.
+  Off, and on a hub from before it, such a change reads "The platform" as before, and no name is read.
+- **Focus and announcements.**
+  What an answer did is said in a live region of the offer; the focus goes from the form to the field of the prompt, back to "Start an agent" on "Cancel", and to the section where an answer removes the buttons, never to the page's body.
+- **The switch** (invariants 10 and 11).
+  Off, and on a hub from before it, the section is not shown, the address of the full list is the not-found page and nothing of them is read.
+  Only the people of the task's workgroup read the section: a support person and a reader outside the organization get no section and no read (invariant 16).
 
 ### 12.2 Performance budget
 

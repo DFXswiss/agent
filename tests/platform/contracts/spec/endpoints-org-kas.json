@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by ORG-KAS (ADR-418 and ADR-1892 as amended on 2026-12-23): the organization's KAS login - read, store, remove, the audit of a shown password and the move of a user's record from before to the organization, for its active admins (03-api.md section 4.8; only while the feature org_kas is on).",
+  "description": "Endpoints added by ORG-KAS (ADR-418 and ADR-1892 as amended on 2026-12-23): the organization's KAS login - read, store, remove, the audit of a shown password and the move of a user's record from before to the organization, for its active admins (03-api.md section 4.8; only while the features org_kas and org_subscriptions are both on).",
   "rights": [
     "org:admin"
   ],

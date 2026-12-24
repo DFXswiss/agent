@@ -3,6 +3,8 @@
 - `candidates`: the pull requests a pass plans - the open pull requests of listed, coordinated core repositories in the
   order of their repository and number after a position, and at the start of a cycle those closed or merged within
   `ENDED_WINDOW` (their runs are cancelled once).
+- `unstarted`: the open pull requests whose head has a clean Review 1 and no planned start of the light checks, which
+  every pass plans first while the review records decide (`start`).
 - `read_pull`: the view of one pull request (`events.View`) as the hub's reader keeps it (ADR-1137): the reader folds
   GitHub's deliveries and its reconciliation into `hub.core_pull`, so the row is the reconciled state, and the view is
   never `tied`. `conflict` is GitHub's `conflict` for exactly the current head and base (`mergeable_current`). `fork`
@@ -65,7 +67,7 @@ from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 
 from .events import LEFT_LIMIT, View
-from .plan import RECORDS, Done, Intent, hub_starts
+from .plan import RECORDS, TIME_LIMIT, Done, Intent, hub_starts
 
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
@@ -94,6 +96,16 @@ _ENDED = (
     " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " ORDER BY p.closed_at, p.repo_id, p.number LIMIT %s"
 )
+_UNSTARTED = (
+    "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect'"
+    " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
+    "   AND i.head_sha = p.head_sha AND i.kind = 'ci_dispatch' AND (i.detail ->> 'records') = 'true')"
+    " ORDER BY p.changed_at DESC, p.repo_id, p.number LIMIT %s"
+)
+"""The open pull requests whose head has a clean Review 1 and no planned start of the light checks, the newest change
+first (`unstarted`)."""
 _PULL = (
     "SELECT p.org_id, r.full_name, r.alias, p.head_sha, p.base, p.head, p.state, p.draft, p.labels, p.updated_at,"
     " p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha,"
@@ -172,6 +184,12 @@ def candidates(
     return found, ended
 
 
+def unstarted(connection: Connection[Any], limit: int) -> list[tuple[UUID, int]]:
+    """At most `limit` open pull requests whose head has a clean Review 1 and no planned start of the light checks while
+    the records decide (`_UNSTARTED`): every pass plans them, so a start never waits for the position of a cycle."""
+    return [(cast(UUID, row[0]), int(row[1])) for row in connection.execute(_UNSTARTED, (limit,)).fetchall()]
+
+
 def _previous(left: tuple[str, ...], row: Sequence[Any]) -> str | None:
     """The head the view left last (module docstring): the reader's newest head change, when the move came after the
     job's first record of the pull request or the job recorded an intent of the head left - a head left before the job
@@ -225,11 +243,19 @@ def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:
     return bool(row is not None and row[0])
 
 
-def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = None, *, records: bool = False) -> Done:
+def read_done(
+    connection: Connection[Any],
+    pull: Pull,
+    now: datetime | None = None,
+    *,
+    records: bool = False,
+    leads: bool = False,
+) -> Done:
     """What the hub recorded for the head and the head it left (module docstring); without `now` a `live` intent that
     has not run counts as not carried out. `records` (switch `records_decide`): the dispatches and the recovery count
     only with the mark `plan.RECORDS`, off only without it, so the start before the switch and after it never stand for
-    each other (`plan.hub_starts`)."""
+    each other (`plan.hub_starts`). `leads` (switch `hub_leads_pulls`) is passed on (`plan.Done.leads`); the second
+    start of a run that only its time limit ended is no recovery and has its own time (`plan.Done.restarted_at`)."""
     view = pull.view
     expired = None if now is None else now - LIVE_WINDOW
     heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
@@ -254,6 +280,7 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
         and str(row[3].get("cycle", "0")) == cycle
         and (row[3].get(RECORDS) == "true") == records
     ]
+    restarts = [row for row in ci if row[1] == "ci_recover" and row[3].get("reason") == TIME_LIMIT]
     dispatched = sorted(row[5] for row in ci if row[5] is not None)
     reruns = sorted(row[5] for row in own if row[1] == "ci_rerun" and row[5] is not None)
     transitions = [row for row in own if row[1] in ("ready", "draft_hold")]
@@ -264,7 +291,7 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
     return Done(
         keys=keys,
         dispatched_at=dispatched[-1] if dispatched else None,
-        recovered=any(row[1] == "ci_recover" and row[5] is not None for row in ci),
+        recovered=any(row[1] == "ci_recover" and row[5] is not None and row not in restarts for row in ci),
         light_seen=pull.light_seen,
         rerun_at=reruns[-1] if reruns else None,
         transitions=len(transitions),
@@ -273,6 +300,8 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
         status=None if status is None else str(status),
         status_writes=len(statuses),
         records=records,
+        leads=leads,
+        restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
     )
 
 

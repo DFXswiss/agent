@@ -789,6 +789,23 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: failing-hub }
 
+  # Late facts of an open head (follow-up of #2576): late-hub's oldest change waits 30 s for 5 minutes, then 150 s, so
+  # the rule fires at once; prompt-hub's waits stay at 120 s and below and never fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_pull_facts_wait_seconds{server="late-hub"}'
+        values: '30x20 150x20'
+      - series: 'agent_hub_pull_facts_wait_seconds{server="prompt-hub"}'
+        values: '0x20 120x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-pull-facts-late
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: agent-hub-pull-facts-late
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: late-hub }
+
   # Hub database growth (task 01a2699c): 3.456 GB a day (600 kB per 15 s) is above 2 GiB from minute 1440, the first
   # evaluation with a sample 24 h earlier, and fires an hour later; 0.576 GB a day never fires.
   - interval: 15s

@@ -312,6 +312,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
   // the task page in two columns (work management, WM-08)
+  // WM-15b: the full list of the runs on a task is the WindowedList task.rule-runs
+  'src/ui/screens/task/work/AutomationField.tsx': {
+    count: 1,
+    reason: 'the newest five runs of the rules on a task (calm pages C3); every run is on its sub-page',
+  },
   'src/ui/screens/task/work/ChoiceMenu.tsx': {
     count: 1,
     reason: 'the types a topic offers (at most 105, the hub bound of a topic list: five built-in and own types)',
@@ -738,6 +743,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+  },
+  'src/ui/release/RolloutSteps.tsx': {
+    count: 1,
+    reason: 'the folds of the earlier rollout steps, ten steps each (at most 9: MAX_N = 99 steps, ADR-1821 section 11)',
   },
   'src/ui/records/TodoList.tsx': {
     count: 1,

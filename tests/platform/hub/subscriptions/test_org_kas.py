@@ -1,10 +1,10 @@
 """U-HUB-credentials, ADR-418 and ADR-1892 as amended on 2026-12-23: the organization's KAS login
-(`agent_hub.credentials.orgkas`, switch `org_kas`). Every active admin reads, stores, replaces, reveals and removes the
-organization's one `kas` record - a second admin who did not store it as well as the first -, a member that is no
-admin, a former admin and an admin of another organization get `404 not_found`; a user's own record from before moves
-to the organization in one statement and is never lost; the organization's key rotation seals it again; the password
-reaches no table, audit row or log of the hub in clear. Switched off, none of it exists and a user stores a `kas`
-record as before."""
+(`agent_hub.credentials.orgkas`, switches `org_kas` and `org_subscriptions`). Every active admin reads, stores,
+replaces, reveals and removes the organization's one `kas` record - a second admin who did not store it as well as the
+first -, a member that is no admin, a former admin and an admin of another organization get `404 not_found`; a user's
+own record from before moves to the organization in one statement and is never lost; the organization's key rotation
+seals it again; the password reaches no table, audit row or log of the hub in clear. Switched off, none of it exists
+and a user stores a `kas` record as before."""
 
 from __future__ import annotations
 
@@ -911,3 +911,20 @@ def test_without_the_organizations_subscriptions_no_admin_holds_its_key_and_noth
     record = studio.desk.record(studio.org_actor, KAS, epoch=1, author=admin, key=studio.org_key(1), body=_body())
     assert _put(admin, studio, record, 0).status_code == 404
     assert studio.rows("SELECT count(*) FROM hub.credential WHERE kind = 'kas'") == [(0,)]
+
+
+@pytest.mark.parametrize("switches", [without("org_subscriptions")], ids=["org-subscriptions-off"])
+def test_with_org_kas_on_and_org_subscriptions_off_a_user_stores_a_kas_record_as_before(desk: Any) -> None:
+    """The organization's KAS login is on exactly while both switches are on (`routes.org_kas_on`): with
+    `org_subscriptions` off a user stores and replaces the own `kas` record as with `org_kas` off, never `org_owned`
+    (both on: `test_switched_on_a_user_stores_no_kas_record_and_keeps_the_one_from_before`)."""
+    studio = Studio(desk)
+    writer = studio.scene.writer
+    stored = desk.put(writer, desk.record(writer, KAS, body=_body()), 0)
+    assert (stored.status_code, stored.json()) == (200, {"version": 1})
+    own = writer.browser.get("/v1/me/credentials/kas").json()["record"]
+    replaced = desk.put(writer, desk.record(writer, KAS, record_id=own["header"]["id"], version=2, body=_body()), 1)
+    assert (replaced.status_code, replaced.json()) == (200, {"version": 2})
+    assert studio.rows("SELECT owner_kind, version FROM hub.credential WHERE kind = 'kas'") == [("user", 2)]
+    # the organization's routes stay closed
+    assert studio.scene.admin.browser.get(_url(studio)).status_code == 404

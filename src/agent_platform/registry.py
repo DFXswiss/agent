@@ -56,12 +56,14 @@ from agent_platform import (
     ownmac,
     prassign,
     prmerge,
+    prname,
     procprofile,
     profiles,
     prsame,
     prwho,
     pulls,
     release_rollout,
+    reports,
     repos,
     rules,
     security,
@@ -139,6 +141,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,
     prwho.register,
+    prname.register,  # after `pulls`: `pr name` joins its group
     prsame.register,
     milestones.register,
     todos.register,
@@ -179,6 +182,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     watchers.register,
     worklogs.register,
     sprints.register,
+    reports.register,
     dates.register,
     automation.register,
 )

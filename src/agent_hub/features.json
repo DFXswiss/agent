@@ -315,9 +315,9 @@
     },
     "test_run_files": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": false
       }
     },
@@ -641,6 +641,14 @@
         "local": true
       }
     },
+    "hub_self_merge": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
     "pr_outcomes_book": {
       "environments": {
         "dev": false,
@@ -662,6 +670,14 @@
         "dev": true,
         "stg": false,
         "prd": false,
+        "local": true
+      }
+    },
+    "hub_leads_pulls": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     }

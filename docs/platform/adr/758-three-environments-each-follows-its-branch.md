@@ -17,7 +17,7 @@ Corrected again on 2026-12-21 (decision of the owner, [Correction](#correction-2
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12, decision of the owner): before every merge of
 the release pull request `staging` -> `main`, every heavy suite (started by hand, ADR-1065 section 11), a release review and the Cloudflare
 security review have passed on its head.
-In `DFXswiss/agent` a person starts those heavy suites as one run of `release suites` on `staging`; no push and no gate starts them ([ADR-1065](1065-a38-test-and-review-protocol.md) sections 9 and 11).
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` no heavy suite runs on that head; both releases need every heavy test to have passed within the last 72 hours in `docs/platform/test-results.csv`.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -360,6 +360,7 @@ Everything else of the correction of 2026-12-14 holds, as the points below resta
 - An operator releases a commit of `main` to production by hand, with the steps of section 5, and starts only after the approval of that commit.
 - Open: no tool for the approval exists yet.
   Until it does, a production release is a manual step of an operator after the approval.
+  Amended by [ADR-2207](2207-one-approved-release-publishes-the-hub-and-its-runner-package.md) (proposed 2026-12-23): the tool is the approval page of agent.dfx.swiss with the device's deploy gate ([production-release-without-ssh.md](../runbooks/production-release-without-ssh.md)); until it is switched on on the device, the manual step stays.
 - Two approvals are to return later, by a new decision of the owner; until then one is enough.
 - The one-step release of this repository ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md)) needs one approval as well (amended on 2026-12-24).
 - The other proposed designs keep their two approval keys ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.

@@ -49,6 +49,7 @@ SPA_ROUTES = (
     "/o/{org}",
     "/o/{org}/situation",
     "/o/{org}/people",
+    "/o/{org}/deploys",
     "/o/{org}/tasks",
     "/o/{org}/tasks/all",
     "/o/{org}/w/{wg}",
@@ -60,6 +61,12 @@ SPA_ROUTES = (
     # off
     "/o/{org}/t/{task}/watchers",
     "/o/{org}/t/{task}/worklogs",
+    # the full to-do list of a task (docs/platform/pull-request-records.md); the web client hides it while the feature
+    # is off
+    "/o/{org}/t/{task}/todos",
+    # the full list of the runs of the rules on a task (ADR-906 section 10, WM-15b); the web client hides it while the
+    # feature is off
+    "/o/{org}/t/{task}/rule-runs",
     # the navigation of work management (ADR-906 section 10, WM-18): the topics, their full list and one open topic
     "/o/{org}/topics",
     "/o/{org}/topics/all",
@@ -178,6 +185,8 @@ SPA_ROUTES = (
     "/subscriptions/manage",
     "/subscriptions/manage/all",
     "/subscriptions/access",
+    # the full list of the organizations' KAS logins (ADR-418); the web client hides it while the feature is off
+    "/subscriptions/access/kas",
     "/platform/invites",
     "/platform/fleet",
     "/platform/fleet/all",

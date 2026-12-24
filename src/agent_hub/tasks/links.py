@@ -39,7 +39,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit, lock_tasks
 
 Connection = psycopg.Connection[Any]
 KINDS = ("relates", "blocks", "duplicates")
@@ -165,12 +165,10 @@ def create(
 def _lock_tasks(connection: Connection, tasks: tuple[UUID, UUID]) -> set[UUID]:
     """Locks both task rows until the commit, in the order of their IDs: concurrent links of the same task are decided
     one after the other (the stored link and the bound of `_check_room` read after the one before committed). Returns
-    the IDs of the rows locked: a task deleted meanwhile is absent. `FOR NO KEY UPDATE`, as `taskstate.lock_tasks`: the
+    the IDs of the rows locked: a task deleted meanwhile is absent. `taskstate.lock_tasks`: the global audit lock first,
+    as every writer of a task takes it (its audit rows on both tasks follow), then the rows `FOR NO KEY UPDATE` - the
     insert of a link holds both rows `FOR KEY SHARE` by its foreign keys, which never waits for a writer's lock."""
-    rows = connection.execute(
-        "SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (sorted(tasks),)
-    ).fetchall()
-    return {row[0] for row in rows}
+    return set(lock_tasks(connection, sorted(tasks)))
 
 
 def _pair_taken(connection: Connection, source: UUID, target: UUID, kind: str) -> bool:

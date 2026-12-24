@@ -464,18 +464,26 @@ def test_a_report_starts_a_bounded_number_and_the_next_report_the_rest(checkpoin
     assert placed == [(count,)]
 
 
+REFUSED_AHEAD = 5
+"""The refused tasks ahead of a startable one in the two scenes below, one of each kind they build (a person's stop,
+three failures a person must change, a closing; three told conflicts and two held task rows): at least
+`STARTS_PER_REPORT`, so they would fill the bound if they took places of it."""
+
+
 def test_refused_tasks_ahead_take_no_place_of_the_bound(checkpoints: Checkpoints) -> None:
-    """Defect 1 of Review 1 at 03edd84 (ADR-2431 decision 7): `STARTS_PER_REPORT` tasks the conditions of a start
-    refuse, ahead of a task that may start in the order of the items - a session a person stopped, failures a person
-    must change, a session the closing of its task ended - take no place of the bound: the startable task starts in the
-    same report, and the refused tasks' notices wait for their next session in this report and the next one."""
+    """Defect 1 of Review 1 at 03edd84 (ADR-2431 decision 7): `REFUSED_AHEAD` tasks the conditions of a start refuse,
+    at least `STARTS_PER_REPORT`, ahead of a task that may start in the order of the items - a session a person
+    stopped, failures a person must change, a session the closing of its task ended - take no place of the bound: the
+    startable task starts in the same report, and the refused tasks' notices wait for their next session in this report
+    and the next one."""
+    assert REFUSED_AHEAD >= hub_watch.STARTS_PER_REPORT
     desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
     checkpoints_wg[0] = str(desk.wg)
     # the new session lands on the reporting device, whose next report names it
     desk.offline(desk.scene.other_device)
     key = context.pr_link_key(WK)
     linked = []
-    for number in range(600, 601 + hub_watch.STARTS_PER_REPORT):
+    for number in range(600, 601 + REFUSED_AHEAD):
         task, session = checkpoints.outbox.session()
         tag = context.pr_link_tag(key, "example-org/example-repo", number)
         assert device_link(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200
@@ -515,15 +523,17 @@ def test_told_conflicts_and_held_task_rows_ahead_take_no_place_of_the_bound(chec
     """Gap of Review 1 at 3c4e9bf (ADR-2431 decision 7): `_conflict` starts nothing for a notice whose conflict a
     session of the task was told of (the notice is dropped and answered `told`) nor for a task whose row another
     transaction holds (`_task_free`, answered `waits`), so `_startable` refuses both before the report's locks.
-    `STARTS_PER_REPORT` such tasks ahead of a startable one take no place of the bound: the startable task starts in the
-    same report, the others start nothing, and the probe of the held rows never waits for them."""
+    `REFUSED_AHEAD` such tasks, at least `STARTS_PER_REPORT`, ahead of a startable one take no place of the bound: the
+    startable task starts in the same report, the others start nothing, and the probe of the held rows never waits for
+    them."""
+    assert REFUSED_AHEAD >= hub_watch.STARTS_PER_REPORT
     desk = checkpoints.outbox.desk
     checkpoints_wg[0] = str(desk.wg)
     # the new session lands on the reporting device
     desk.offline(desk.scene.other_device)
     key = context.pr_link_key(WK)
     linked = []
-    for number in range(700, 701 + hub_watch.STARTS_PER_REPORT):
+    for number in range(700, 701 + REFUSED_AHEAD):
         task, session = checkpoints.outbox.session()
         tag = context.pr_link_tag(key, "example-org/example-repo", number)
         assert device_link(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200

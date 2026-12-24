@@ -3,7 +3,8 @@
 Status: Accepted (2026-11-21); amended by [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)
 (2026-12-04): the hub keeps the merge state of each link and a sealed conflict notice (amendment below); superseded
 for the core repositories' pull requests by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)
-(the owner's decision of 2026-12-14, amendment below)
+(the owner's decision of 2026-12-14, amendment below); amended by ADR-1316 D-2 (2026-12-22): `hub.pr_link_pull`
+names the repository and number of a linked pull request of any repository (amendment below)
 
 - [KONZEPT](../KONZEPT.md): §11, §14.7
 - Deviates from DESIGN.md: no
@@ -72,8 +73,19 @@ amendment 1 (`hub.core_pull_ignore`, a person's ignored core pull requests, #111
 and a listed core repository, `hub.core_pull_ignore` through its row of `hub.core_pull`.
 Everything else of this ADR stays: no other pull request table at the hub or in the runner store, and for every other
 repository the hub holds no plaintext pull request data (the link tables above keep only opaque tags, sealed bodies
-and states).
+and states); amended for `hub.pr_link_pull` below.
 `tests/platform/hub/operations/test_register.py::test_no_pull_request_table` pins both.
+
+## Amendment (2026-12-22, ADR-1316 D-2)
+Decision D-2 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) has the hub store the repository and number of every
+linked pull request in the clear.
+Its first part (contracts/changes/PR-LINK-PULLS.md) adds one named exception for every other repository:
+`hub.pr_link_pull` keeps, per opaque tag of a link, the repository (`owner/name` in lower case) and the number, and
+the hub's own read of whether that pull request is open, merged or closed.
+No title, branch, head, path, URL or text of a pull request is kept there.
+The same part keeps the names of the repositories the installation reaches in `hub.installation_reach` (no pull request
+data; it is no pull request table).
+Everything else stays as above; `test_no_pull_request_table` names the table and allows exactly these two columns.
 
 ## Alternatives considered
 Plaintext PR table at the hub (violates §5); encrypted PR index events now (scope creep against the explicit deferral).
