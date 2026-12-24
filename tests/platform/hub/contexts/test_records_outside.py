@@ -205,7 +205,7 @@ def todo_record() -> review_records.RecordFacts:
 
 
 def test_the_task_of_the_row_is_read_by_keys(ops: Ops) -> None:
-    """`review_records.REPO_LISTED` and `review.RESPONSIBLE_OUTSIDE` (ADR-1191, #2434): with scans off the listing is
+    """`review.RESPONSIBLE_LISTED` and `review.RESPONSIBLE_OUTSIDE` (ADR-1191, #2434): with scans off the listing is
     read by `core_repo_listed_name`, the row by `pull_record_pull_key` and its task by its primary key - no sequential
     scan, no sort; a repository the organization lists for the overview only reads no task of a row."""
     task, session = ops.session()
@@ -216,8 +216,8 @@ def test_the_task_of_the_row_is_read_by_keys(ops: Ops) -> None:
             connection.execute(f"SET LOCAL {setting} = off")
         explaining: Any = Explaining(connection)
         held = review_records.responsible(explaining, review_records.TYPE, todo_record(), **named)
-    assert held == review_records.Held(None, UUID(task))
-    assert [query for query, _plan in explaining.plans] == [review_records.REPO_LISTED, review.RESPONSIBLE_OUTSIDE]
+    assert held == UUID(task)
+    assert [query for query, _plan in explaining.plans] == [review.RESPONSIBLE_LISTED, review.RESPONSIBLE_OUTSIDE]
     indexes = (("core_repo_listed_name",), ("pull_record_pull_key", "task_pkey"))
     for (_query, plan), used in zip(explaining.plans, indexes, strict=True):
         assert "Seq Scan" not in plan, plan
@@ -226,11 +226,10 @@ def test_the_task_of_the_row_is_read_by_keys(ops: Ops) -> None:
             assert index in plan, (index, plan)
     overview(ops)
     with ops.hub.pool.connection() as connection:
-        found = review_records.responsible(connection, review_records.TYPE, todo_record(), **named)
-    assert found is not None
-    assert found.task is None
-    assert found.listing is not None
-    assert found.listing[1] is False
+        listed: Any = Explaining(connection)
+        found = review_records.responsible(listed, review_records.TYPE, todo_record(), **named)
+    assert found is None
+    assert [query for query, _plan in listed.plans] == [review.RESPONSIBLE_LISTED]
 
 
 def added(ops: Ops, session: str) -> str:

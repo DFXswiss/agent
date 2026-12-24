@@ -34,7 +34,9 @@ No body, code or field of an existing answer changes while the switch is off.
 - Migration `20261223213000_pull_record_pull` adds `hub.pull_record_pull`, `pull_record.pull_id`, `task_todo_item.pull_id` and `task_todo_item.done_pull_id`, with their checks, indexes and history triggers.
 - Check H3f decides a review of such a pull request against its row (`not_core` without a row or for another task, `stale_head`, `review_recorded`) and stores an accepted record with the row's counts in the same transaction.
 - While `finding_classes` and `task_todos` are on, a `task_todo` finding of such a record opens or reopens a to-do of the row's task, on the path of a core repository (#2434): the row's task read by keys without a lock, held with the session's task in the order of their IDs, its facts read before the row, and a row that names another task when it is held is `503 unavailable` with `Retry-After`.
-- Check H3f reads the repository with its listing in one statement in every state of the switch (#2434), so a listed repository sends the same statements on and off; the row's task is read only for a repository the organization does not list at all.
+- With the switch off, check H3f sends exactly the statements it sent before, in the same order (#2434).
+  With the switch on, H3f reads the repository with its listing in one statement in the place of each statement that read it before (`REPO_LISTED` for `REPO`, `RESPONSIBLE_LISTED` for `RESPONSIBLE_OF`).
+  A listed repository so sends as many statements, in the same order, on the same index, and no statement of the outside path; the row's task is read only for a repository the organization does not list at all.
 - Such a record decides nothing of Ready, CI or merge, and no frame `pulls` goes out.
 - A repository the organization lists for the overview only keeps its review comments (`not_core`) and gets no row.
 - All routes stay members only, also for a public repository.

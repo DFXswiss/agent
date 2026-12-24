@@ -6482,9 +6482,10 @@ comment); another head than the row's is `stale_head`, and the session rules bou
 While `finding_classes` and `task_todos` are on as well, a `task_todo` finding of such a record opens a to-do of the
 row's task, read by keys without a lock (`agent_hub.records.review.RESPONSIBLE_OUTSIDE`) and held with the session's
 task, as for a core repository; a row that names another task when it is held is `503 unavailable` with `Retry-After`.
-H3f reads the repository's listing in one statement (`agent_hub.operations.review_records.REPO_LISTED`) and reads the
-row's task only when it names no repository, so a listed repository sends the same statements with the switch on and
-off.
+With `pull_records_all_repositories` off H3f sends exactly the statements of before, in the same order.
+On, it reads the repository's listing in the place of each statement that read the repository before
+(`agent_hub.records.review.RESPONSIBLE_LISTED`, `agent_hub.operations.review_records.REPO_LISTED`) and the row's task
+only when the listing names no repository, so a listed repository sends as many statements in the same order.
 H3f refuses after the dedupe slot (H5/H6): the same verdict repeated under a new operation ID (the runner's tag of
 repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
 An accepted one with a record stores the record and its findings in the accepting transaction (the hub counts the

@@ -12,8 +12,8 @@ While `pull_records` is off the hub ignores the field: every registration is dec
 on, `decide` checks the field of a registration that passed the local checks, in this order, before anything is
 written (ADR-1191: one statement by key or one bounded index range each, no call to GitHub):
 
-- the repository is no listed, coordinated core repository of the task's organization (`REPO_LISTED`,
-  `core_repo_listed_name`): `not_core`;
+- the repository is no listed, coordinated core repository of the task's organization (`REPO`, while
+  `pull_records_all_repositories` is on `REPO_LISTED` in its place; `core_repo_listed_name`): `not_core`;
 - the facts break the closed lists and limits (`agent_hub.records.store.check`): `review_facts` (run, passes, models),
   `findings_limit` (more than `MAX_FINDINGS`), `harm_missing` (a merge blocker without a harm of the closed list),
   `finding` (any other broken finding);
@@ -42,18 +42,16 @@ While both are on (`review.classes`), a `task_todo` finding of an accepted revie
 the task responsible for the pull request (`hub.core_pull.responsible_task`; outside the core repositories the task of
 its row, below), or opens the done to-do it names (`reopens`) again. The decision reads what the storage would check
 before anything is written, so an accepted registration never meets a refusal of the storage. When a finding could
-open a to-do (`review.opens`), the registration reads the repository's listing (`REPO_LISTED`, which the decision then
-reads no more) and the responsible task by keys without a lock (`responsible`) and holds its row with the session's
-task, both in
-one statement in the order of their IDs (`review.held_tasks`, at the place the registration holds the session's task,
-`agent_hub.operations.register`); the decision then reads that task's count of open to-dos and the named to-dos that
-are done to-dos of it (`review.todo_facts`), before the pull request's row. The held row names the responsible task
-again (`PULL_RESPONSIBLE_HELD`, only then; every other path holds it with `PULL_HELD` as before): when it is no
-longer the task read and held, the registration is `503 unavailable` with `Retry-After` (`errors.busy`), nothing is
-stored, and the runner sends it again. After `review_recorded` it refuses with
-`finding` a to-do to open again without a responsible task, of another task or not done, and with `open_todos_limit` a
-list that would pass 200 open to-dos (`review.todo_refusal`). A pull request without a responsible task keeps its
-`task_todo` findings in the record and opens nothing. With either switch off
+open a to-do (`review.opens`), the registration reads the responsible task by keys without a lock (`responsible`) and
+holds its row with the session's task, both in one statement in the order of their IDs (`review.held_tasks`, at the
+place the registration holds the session's task, `agent_hub.operations.register`); the decision then reads that
+task's count of open to-dos and the named to-dos that are done to-dos of it (`review.todo_facts`), before the pull
+request's row. The held row names the responsible task again (`PULL_RESPONSIBLE_HELD`, only then; every other path
+holds it with `PULL_HELD` as before): when it is no longer the task read and held, the registration is
+`503 unavailable` with `Retry-After` (`errors.busy`), nothing is stored, and the runner sends it again. After
+`review_recorded` it refuses with `finding` a to-do to open again without a responsible task, of another task or not
+done, and with `open_todos_limit` a list that would pass 200 open to-dos (`review.todo_refusal`). A pull request
+without a responsible task keeps its `task_todo` findings in the record and opens nothing. With either switch off
 the findings are stored without their `reopens`, nothing is read for them, and the statements are those of before the
 switch. A repetition stores nothing again: the same
 operation ID answers from its audit row, the same verdict under a new ID is the dedupe slot's `duplicate`, and a second
@@ -106,11 +104,10 @@ and only the row's task gives records); another head than the row's (`stale_head
 head is newer, and the session rules bound how often it is given again); a review record of the run at the head
 (`store.review_recorded_outside`, `review_recorded`). While findings open to-dos (`review.classes`) a `task_todo`
 finding opens a to-do of the row's task by the path of "To-dos from findings": `responsible` reads the row's task
-(`review.RESPONSIBLE_OUTSIDE`, only when the listing it read first names no repository; a core pull request reads
-what it reads with the switch off), the registration holds it with the
-session's task, the decision reads its facts before the row and a row that names another task is `errors.busy`. An
-accepted record names the row (`NewRecord.outside`), and its counts go into the row in the same transaction
-(`store.insert_record`). The record decides nothing of Ready, CI or merge there: `record` calls no
+(`review.RESPONSIBLE_OUTSIDE`, only after `review.RESPONSIBLE_LISTED` named no repository), the registration holds it
+with the session's task, the decision reads its facts before the row and a row that names another task is
+`errors.busy`. An accepted record names the row (`NewRecord.outside`), and its counts go into the row in the same
+transaction (`store.insert_record`). The record decides nothing of Ready, CI or merge there: `record` calls no
 `store.decide_review` and sends no frame `pulls`, which carries the core pull requests only. This step lands in two
 pull requests: the switch stays off until the second, #2399 (the prompts of the sessions), is merged and the owner has
 decided the hub's access to those repositories or that the step goes without it, so until then a review stays a
@@ -201,9 +198,9 @@ REPO_LISTED = (
     " AND unlisted_at IS NULL"
 )
 """The listing of a repository of the organization by its name (`core_repo_listed_name`, the probe of `REPO`): its ID
-and whether it is coordinated, no row when the organization does not list it. A review record reads it instead of
-`REPO` (`decide`, `responsible`): in every state of the switches, so one statement tells a coordinated core repository,
-one read only for the overview and one the organization does not list at all apart."""
+and whether it is coordinated, no row when the organization does not list it. `decide` reads it in the place of `REPO`
+only while `pull_records_all_repositories` is on, so one statement tells a coordinated core repository, one read only
+for the overview and one the organization does not list at all apart; while the switch is off `REPO` is read."""
 PULL = (
     "SELECT p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id"
     " AND ct.number = p.number AND ct.task_id = %(task)s)"
@@ -393,47 +390,22 @@ def visual_decides(switches: Switches) -> bool:
     return kinds.ends(switches, VISUAL_KIND)
 
 
-@dataclass(frozen=True)
-class Held:
-    """What the registration of a review record read before it held any task row (`responsible`): the repository's
-    listing (`listing`, `REPO_LISTED`: its ID and whether the organization coordinates it; None when the organization
-    does not list it) and the task responsible for the pull request, held beside the session's (`task`, None: none)."""
-
-    listing: tuple[UUID, bool] | None
-    task: UUID | None = None
-
-
-def _listing(connection: Connection, org: UUID, repo: str) -> tuple[UUID, bool] | None:
-    """The repository's listing of the organization (`REPO_LISTED`): its ID and whether it is coordinated, None when the
-    organization does not list it."""
-    row = connection.execute(REPO_LISTED, {"org": org, "repo": repo}).fetchone()
-    return None if row is None else (row[0], bool(row[1]))
-
-
 def responsible(
     connection: Connection, operation_type: str, facts: RecordFacts | None, *, switches: Switches, org: UUID
-) -> Held | None:
-    """The repository's listing and the task responsible for the reviewed pull request, whose row the registration
-    holds together with the session's task, both in the order of their IDs (`review.held_tasks`; module docstring,
-    "To-dos from findings"): only for a review record H3f takes (`taken`) whose findings open to-dos (`review.opens`),
-    else None without a statement, and `decide` reads the listing itself. The listing is read first (`REPO_LISTED`, in
-    every state of the switches, so a core pull request sends the same statements with
-    `pull_records_all_repositories` on and off); a coordinated repository then reads the responsible task
-    (`review.RESPONSIBLE_OF`), one the organization does not list at all the task of the row while
-    `pull_records_all_repositories` is on (`review.RESPONSIBLE_OUTSIDE`), any other none."""
+) -> UUID | None:
+    """The task responsible for the reviewed pull request, whose row the registration holds together with the
+    session's task, both in the order of their IDs (`review.held_tasks`; module docstring, "To-dos from findings"): only
+    for a review record H3f takes (`taken`) whose findings open to-dos there (`review.responsible_of`, one statement by
+    keys, no lock; while `pull_records_all_repositories` is on `review.RESPONSIBLE_LISTED` in its place, and after it
+    `review.RESPONSIBLE_OUTSIDE` only for a repository the organization does not list at all); None without a statement
+    otherwise."""
     if operation_type != TYPE or facts is None or not taken(switches):
         return None
     given = facts.given_findings()
-    if not review.classes(switches) or not review.opens(given):
-        return None
-    listing = _listing(connection, org, facts.repo)
-    coordinated = listing is not None and listing[1]
-    if not coordinated and (listing is not None or not outside.on(switches)):
-        return Held(listing)
-    task = review.responsible_of(
-        connection, given, switches=switches, org=org, repo=facts.repo, number=facts.number, outside=not coordinated
+    beyond = outside.on(switches)
+    return review.responsible_of(
+        connection, given, switches=switches, org=org, repo=facts.repo, number=facts.number, beyond=beyond
     )
-    return Held(listing, task)
 
 
 def decide(
@@ -447,24 +419,25 @@ def decide(
     task: UUID,
     session: UUID,
     now: datetime,
-    held: Held | None = None,
+    held: UUID | None = None,
 ) -> Decision | None:
     """The decision of check H3f (module docstring), None for every other type, for a registration without
-    `review_record` and while `pull_records` is off. `held` is what the registration read before it held the task rows
-    (`responsible`): the listing and the responsible task it holds; without it the listing is read here."""
+    `review_record` and while `pull_records` is off. `held` is the responsible task the registration holds
+    (`responsible`), None when it holds none. While `pull_records_all_repositories` is on `REPO_LISTED` is read in the
+    place of `REPO`, so a repository the organization lists but does not coordinate needs no read more."""
     if operation_type != TYPE or facts is None or not taken(switches):
         return None
-    listing = _listing(connection, org, facts.repo) if held is None else held.listing
-    kept = None if held is None else held.task
+    beyond = outside.on(switches)
+    repo = connection.execute(REPO_LISTED if beyond else REPO, {"org": org, "repo": facts.repo}).fetchone()
     todos = review.classes(switches)
-    if listing is None and outside.on(switches):
+    if repo is None and beyond:
         return _decide_outside(
-            connection, facts, org=org, wg=wg, task=task, session=session, now=now, todos=todos, held=kept
+            connection, facts, org=org, wg=wg, task=task, session=session, now=now, todos=todos, held=held
         )
-    if listing is None or not listing[1]:
+    if repo is None or (beyond and not repo[1]):
         return Decision(reason="not_core")  # also one read only for the overview: its workflows read review comments
     return _decide(
-        connection, facts, repo=listing[0], org=org, wg=wg, task=task, session=session, now=now, todos=todos, held=kept
+        connection, facts, repo=repo[0], org=org, wg=wg, task=task, session=session, now=now, todos=todos, held=held
     )
 
 

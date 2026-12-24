@@ -180,12 +180,11 @@ def test_findings_open_todos_only_while_both_switches_are_on(named: frozenset[st
     )
     assert (record.findings[0].reopens is not None) is opens
     # with either switch off nothing is read for the to-dos, and no task beside the session's is held
-    connection = Connection({review_records.REPO_LISTED: (REPO, True), review.RESPONSIBLE_OF: (RESPONSIBLE,)})
+    connection = Connection({review.RESPONSIBLE_OF: (RESPONSIBLE,)})
     found = review_records.responsible(
         cast(Any, connection), review_records.TYPE, facts(REOPEN, TODO), switches=switches, org=ORG
     )
-    read = [review_records.REPO_LISTED, review.RESPONSIBLE_OF]
-    assert (found, connection.sent) == ((review_records.Held((REPO, True), RESPONSIBLE), read) if opens else (None, []))
+    assert (found, connection.sent) == ((RESPONSIBLE, [review.RESPONSIBLE_OF]) if opens else (None, []))
 
 
 # ------------------------------------------------------------------------------------------------ the lock order
@@ -208,7 +207,6 @@ def test_the_task_rows_are_locked_in_one_statement_in_the_order_of_their_ids() -
 
 def test_the_responsible_task_is_read_without_a_lock() -> None:
     assert "FOR " not in review.RESPONSIBLE_OF
-    assert "FOR " not in review_records.REPO_LISTED
     assert "FOR " not in review.OPEN_TODOS
     assert "FOR " not in review.DONE
     connection = Connection({review.RESPONSIBLE_OF: (RESPONSIBLE,)})
@@ -218,10 +216,9 @@ def test_the_responsible_task_is_read_without_a_lock() -> None:
         review_records.responsible(cast(Any, connection), "github.comment", facts(TODO), switches=ON, org=ORG) is None
     )
     assert connection.sent == []  # no finding that opens a to-do, or no review record: no statement
-    alone = Connection()  # a repository the organization does not list, while the hub keeps no row outside
-    found = review_records.responsible(cast(Any, alone), review_records.TYPE, facts(TODO), switches=ON, org=ORG)
-    assert found == review_records.Held(None)
-    assert alone.sent == [review_records.REPO_LISTED]
+    alone = Connection()
+    assert review_records.responsible(cast(Any, alone), review_records.TYPE, facts(TODO), switches=ON, org=ORG) is None
+    assert alone.sent == [review.RESPONSIBLE_OF]
 
 
 # ------------------------------------------------------------------------------- the statements of the decision
@@ -453,57 +450,72 @@ OUTSIDE_ON = Switches(
 )
 
 
-@pytest.mark.parametrize(("switches", "found"), [(OUTSIDE_ON, TASK), (ON, None)])
+@pytest.mark.parametrize(
+    ("switches", "row", "found"), [(OUTSIDE_ON, (TASK,), TASK), (OUTSIDE_ON, None, None), (ON, (TASK,), None)]
+)
 def test_the_task_of_the_row_is_read_only_for_a_repository_the_organization_does_not_list(
-    switches: Switches, found: UUID | None
+    switches: Switches, row: Any, found: UUID | None
 ) -> None:
-    """#2434, D5: for a repository the organization does not list at all (`REPO_LISTED` finds none) the task of the
-    row is read by keys without a lock (`RESPONSIBLE_OUTSIDE`) - only while `pull_records_all_repositories` is on;
-    off nothing more is read."""
+    """#2434, D5: for a repository the organization does not list at all (`RESPONSIBLE_LISTED` finds none) the task of
+    the row is read by keys without a lock (`RESPONSIBLE_OUTSIDE`) - only while `pull_records_all_repositories` is on;
+    off the registration reads `RESPONSIBLE_OF` alone, as on develop."""
     assert "FOR " not in review.RESPONSIBLE_OUTSIDE
-    connection = Connection({review.RESPONSIBLE_OUTSIDE: (TASK,)})
-    assert _responsible(connection, switches) == review_records.Held(None, found)
-    outside_read = [review.RESPONSIBLE_OUTSIDE] if found else []
-    assert connection.sent == [review_records.REPO_LISTED, *outside_read]
-    core = Connection({review_records.REPO_LISTED: (REPO, True), review.RESPONSIBLE_OF: (RESPONSIBLE,)})
-    assert _responsible(core, switches) == review_records.Held((REPO, True), RESPONSIBLE)
-    assert core.sent == [review_records.REPO_LISTED, review.RESPONSIBLE_OF]
+    assert "FOR " not in review.RESPONSIBLE_LISTED
+    beyond = switches == OUTSIDE_ON
+    connection = Connection({review.RESPONSIBLE_OUTSIDE: row})
+    assert _responsible(connection, switches) == found
+    assert connection.sent == (
+        [review.RESPONSIBLE_LISTED, review.RESPONSIBLE_OUTSIDE] if beyond else [review.RESPONSIBLE_OF]
+    )
+    core = Connection({review.RESPONSIBLE_LISTED: (True, RESPONSIBLE), review.RESPONSIBLE_OF: (RESPONSIBLE,)})
+    assert _responsible(core, switches) == RESPONSIBLE
+    assert core.sent == [review.RESPONSIBLE_LISTED if beyond else review.RESPONSIBLE_OF]
 
 
-def _responsible(connection: Connection, switches: Switches) -> review_records.Held | None:
+def _responsible(connection: Connection, switches: Switches) -> UUID | None:
     return review_records.responsible(
         cast(Any, connection), review_records.TYPE, facts(TODO), switches=switches, org=ORG
     )
 
 
+OF, CORE = review.RESPONSIBLE_OF, review_records.REPO
+TODOS_HELD, HELD, RECORDED = review_records.PULL_RESPONSIBLE_HELD, review_records.PULL_HELD, store.REVIEW_RECORDED
+SWAPPED = {OF: review.RESPONSIBLE_LISTED, CORE: review_records.REPO_LISTED}
+"""The statements `pull_records_all_repositories` replaces on a listed repository, each at its place."""
+
+
 @pytest.mark.parametrize(
-    ("listing", "pull"),
+    ("coordinated", "pull", "given", "develop"),
     [
-        ((REPO, True), (HEAD, True, None)),  # a core pull request without a responsible task
-        ((REPO, True), None),  # a core pull request without a row of `hub.core_pull`
-        ((REPO, False), None),  # a repository listed only for the overview, not coordinated
+        (True, (HEAD, True, None), TODO, [OF, CORE, TODOS_HELD, RECORDED]),  # a core pull request, no responsible task
+        (True, (HEAD, True, None), HINT, [CORE, HELD, RECORDED]),
+        (True, None, TODO, [OF, CORE, TODOS_HELD]),  # a core pull request without a row of `hub.core_pull`
+        (True, None, HINT, [CORE, HELD]),
+        (False, None, TODO, [OF, CORE]),  # a repository listed only for the overview, not coordinated
+        (False, None, HINT, [CORE]),
     ],
 )
-@pytest.mark.parametrize("given", [TODO, HINT])
-def test_a_listed_repository_sends_the_same_statements_with_the_switch_on_and_off(
-    listing: tuple[UUID, bool], pull: Any, given: dict[str, Any]
+def test_a_listed_repository_sends_develop_s_statements_with_the_switch_off(
+    coordinated: bool, pull: Any, given: dict[str, Any], develop: list[str]
 ) -> None:
-    """#2434, Review 1: nothing changes for a repository the organization lists - its registration reads the listing
-    once (`REPO_LISTED`, before the task rows when a finding opens a to-do, else in the decision) and sends exactly
-    the statements with `pull_records_all_repositories` on that it sends off, never a statement of the outside path."""
-    switched_on = _sent(listing, pull, facts(given), OUTSIDE_ON)
-    assert switched_on == _sent(listing, pull, facts(given), ON)
-    assert switched_on[0] == review_records.REPO_LISTED
-    assert switched_on.count(review_records.REPO_LISTED) == 1
+    """#2434, Review 2: with `pull_records_all_repositories` off a listed repository sends exactly develop's statements
+    in develop's order (`REPO`, before it `RESPONSIBLE_OF` when a finding opens a to-do); on, the same count in the same
+    order, `REPO_LISTED` and `RESPONSIBLE_LISTED` each in the place of the statement it replaces, and no statement of
+    the outside path."""
+    assert _sent(coordinated, pull, facts(given), ON) == develop
+    switched_on = _sent(coordinated, pull, facts(given), OUTSIDE_ON)
+    assert switched_on == [SWAPPED.get(statement, statement) for statement in develop]
     assert {review.RESPONSIBLE_OUTSIDE, outside.LISTED, outside.HELD}.isdisjoint(switched_on)
 
 
-def _sent(listing: tuple[UUID, bool], pull: Any, record: review_records.RecordFacts, switches: Switches) -> list[str]:
+def _sent(coordinated: bool, pull: Any, record: review_records.RecordFacts, switches: Switches) -> list[str]:
     """The statements of one registration of `record` through `responsible` and `decide`, the order of `register`."""
-    answers = {
-        review_records.REPO_LISTED: listing,
-        review_records.PULL_RESPONSIBLE_HELD: pull,
-        review_records.PULL_HELD: pull,
+    answers: dict[str, Any] = {
+        CORE: (REPO,) if coordinated else None,
+        review_records.REPO_LISTED: (REPO, coordinated),
+        review.RESPONSIBLE_LISTED: (coordinated, None),
+        TODOS_HELD: pull,
+        HELD: pull,
     }
     connection = Connection(answers)
     held = review_records.responsible(cast(Any, connection), review_records.TYPE, record, switches=switches, org=ORG)

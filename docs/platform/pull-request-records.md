@@ -500,7 +500,8 @@ When it is no longer the task read and held, the registration answers `503 unava
 H3f refuses before anything is written what the storage would refuse: a to-do to open again without a responsible task, of another task or not done (`finding`), and a list that would pass 200 open to-dos (`open_todos_limit`).
 A pull request without a responsible task keeps its `task_todo` findings in the record and gets no to-do.
 Outside the core repositories, while `pull_records_all_repositories` is on, the task responsible is the task of the pull request's row in `hub.pull_record_pull`, and its to-dos are opened and opened again by the same path and lock order.
-Check H3f reads the repository's listing first (`agent_hub.operations.review_records.REPO_LISTED`, in every state of the switches, so a listed repository sends the same statements with the switch on and off).
+With the switch off, check H3f sends exactly the statements it sent before, in the same order.
+With it on, check H3f reads the repository's listing in the place of the statements that read the repository before (`agent_hub.records.review.RESPONSIBLE_LISTED` for `RESPONSIBLE_OF`, `agent_hub.operations.review_records.REPO_LISTED` for `REPO`), so a listed repository sends as many statements in the same order.
 Only for a repository the organization does not list at all it reads that task by the row's key without a lock (`agent_hub.records.review.RESPONSIBLE_OUTSIDE`), the registration holds it with the session's task, and the held row names it again; another task there is `503 unavailable` as above.
 The reviewer cannot forget it, and the finding and the to-do cannot differ.
 

@@ -2,8 +2,7 @@
 every Agent API endpoint, ADR-1191 section 6; docs/platform/pull-request-records.md, "How a review is recorded").
 
 The registration of a `review.verdict` with `review_record` adds the statements of check H3f
-(`agent_hub.operations.review_records`): the repository by its name (`REPO_LISTED`, #2434: before the task rows when a
-`task_todo` finding could open a to-do), the pull request's row held with the link
+(`agent_hub.operations.review_records`): the repository by its name (`REPO`), the pull request's row held with the link
 of the session's task (`PULL_HELD`), the probe of a review record of the run at the head (`store.review_recorded`), and
 for an accepted one the record, its findings and the pull request's counts (`store.insert_record`), the decision of the
 record while `records_decide` is on (`store.decide_review`: the repository's scope `COORDINATED`, the record's row of
