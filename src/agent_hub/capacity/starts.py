@@ -295,7 +295,7 @@ def _admit(
             return "waiting", REFUSED
         if turn:
             return "waiting", TURN
-        if not _beside(db, caller, source.capacity, need, local, now, local_reserved()):
+        if not _beside(db, caller, source.capacity, need=need, local=local, now=now, reserved=local_reserved()):
             return "waiting", BUSY  # the grants open there hold the room this start needs
         return (GRANT_YIELD if local == disk.YIELD else "grant"), None
 
@@ -791,6 +791,7 @@ def _beside(
     db: room.Connection,
     device: str,
     capacity: Capacity,
+    *,
     need: int,
     local: disk.Fit,
     now: datetime,
