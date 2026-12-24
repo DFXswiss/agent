@@ -790,6 +790,66 @@ def test_a_workgroup_whose_writes_outpace_its_catch_up_holds_no_other_up(
     _same(scene, monkeypatch, used, kept_used=True)
 
 
+_APPEND = (
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number, status,"
+    " urgency, assignee_id, topic_id, closed_at, model_consent) SELECT n.id, t.org_id, t.wg_id, t.owner_id, t.state,"
+    " t.created_at, t.state_at, t.last_activity_at, n.number, t.status, t.urgency, t.assignee_id, t.topic_id,"
+    " t.closed_at, t.model_consent FROM unnest(%s::uuid[], %s::bigint[]) AS n(id, number) CROSS JOIN LATERAL"
+    " (SELECT * FROM hub.task WHERE wg_id = %s ORDER BY id LIMIT 1) t"
+)
+"""New tasks of a workgroup with the given IDs and numbers, each a copy of its task with the lowest ID."""
+
+
+def test_a_catch_up_round_ends_while_new_tasks_keep_coming(
+    scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
+) -> None:
+    """Review 2 of #2239 at b4948d6, finding 2: a catch-up round walks the workgroup's marked tasks in the order of
+    their IDs. New tasks get ever higher IDs, so a round with no upper bound fixed at its start takes the tasks created
+    after each of its steps as well and never ends while more than one step's worth keeps coming - it never counts a
+    round in `catch_rounds` and never gives an idle building workgroup with a higher ID its turn. Here the scene's
+    workgroup counts again while five new tasks are created before every step, more than one step of its catch-up takes
+    (`FOLD_BATCH` 4); the idle workgroup with a higher ID becomes `ready` within a bounded number of steps, the busy one
+    counts its rounds, and once the tasks stop coming both are exact."""
+    _settle(scene)
+    monkeypatch.setattr(kept, "BUILD_STEP", 50)
+    monkeypatch.setattr(kept, "FOLD_BATCH", 4)
+    context = _context(scene)
+    idle = new_id()
+    assert UUID(idle) > UUID(scene.wg)
+    scene.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", idle, scene.org)
+    with transaction(context.pool) as connection:
+        connection.execute(kept.WRITER_SQL)
+        connection.execute(
+            f"UPDATE hub.task_count_wg SET {kept._NEW_GENERATION} WHERE wg_id = %s",
+            (kept.BUILDING, context.clock(), scene.wg),
+        )
+        kept.register(connection, context.clock())
+    state = "SELECT state FROM hub.task_count_wg WHERE wg_id = %s"
+    created = [0]
+
+    def append() -> None:
+        ids = [new_id() for _ in range(5)]
+        numbers = [700000 + created[0] + n for n in range(5)]
+        created[0] += 5
+        scene.execute(_APPEND, ids, numbers, scene.wg)
+
+    steps = 0
+    while scene.rows(state, idle) != [("ready",)]:
+        append()
+        with transaction(context.pool) as connection:
+            assert kept.build_step(connection, context.clock())
+        steps += 1
+        assert steps < 300, "a catch-up round of the busy workgroup took every new task and never ended"
+    assert scene.rows(state, scene.wg) == [("building",)]
+    with context.pool.connection() as connection:
+        rounds = {row["wg_id"]: row["catch_rounds"] for row in kept.status(connection, [UUID(scene.wg)])["workgroups"]}
+    assert rounds[scene.wg] > 0
+    _same(scene, monkeypatch, used, kept_used=False)
+    _settle(scene)
+    _exact(scene)
+    _same(scene, monkeypatch, used, kept_used=True)
+
+
 def test_a_step_of_the_job_folds_or_counts_never_both(
     scene: Desk, monkeypatch: pytest.MonkeyPatch, used: list[bool]
 ) -> None:
