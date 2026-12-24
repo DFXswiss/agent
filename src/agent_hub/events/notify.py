@@ -75,7 +75,7 @@ HINTED_KINDS = frozenset(
 """The kinds the device hint `events` announces: the kinds of the runner's consumers
 (`agent_runner/<area>/consumers.py`, discovered by `agent_runner.inbox.dispatch.consumers`). Every other kind only
 moves a device's cursor, so its hint would wake a pull nobody needs (ADR-1191). A new consumer kind of the runner is
-added here in the same change (`tests/platform/hub/events/test_notify.py` fails without it); a kind leaves only once
+added here in the same change (`tests/platform/hub/events/test_hinted_kinds.py` fails without it); a kind leaves only once
 no supported runner consumes it."""
 
 
