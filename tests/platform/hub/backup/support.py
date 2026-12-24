@@ -305,7 +305,7 @@ class Estate:
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
         outside_pull, outside_record = new_id(), new_id()
-        merge_obligation, release_id = new_id(), new_id()
+        merge_obligation, release_id, approval_id = new_id(), new_id(), new_id()
         automation_rule, automation_run = new_id(), new_id()
         workflow, statuses, moved_topic = new_id(), (new_id(), new_id()), new_id()
         own_type, keyed_topic = new_id(), new_id()
@@ -1115,7 +1115,23 @@ class Estate:
                 "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id,"
                 " fingerprint, signature, at) VALUES (%s, %s, %s, %s, %s, '\\x01'::bytea,"
                 " 'SHA256:' || repeat('A', 43), 'sig', %s)",
-                (new_id(), release_id, org, wg, writer.id, now),
+                (approval_id, release_id, org, wg, writer.id, now),
+            ),
+            (
+                # the exception of that approval for one red check and what the release brings (ADR-1821 section 12,
+                # migration 20261224111936_release_page)
+                "INSERT INTO hub.release_exception (id, approval_id, release_id, org_id, wg_id, person_id, number,"
+                " head, checks, role, rules_read_at, at) VALUES (%s, %s, %s, %s, %s, %s, 1830, repeat('c', 40),"
+                ' \'[{"name": "unit", "state": "failed"}]\'::jsonb, \'admin\', %s, %s)',
+                (new_id(), approval_id, release_id, org, wg, writer.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
+                " migrations, switches, read_at, read_error, error_at, required, rules_read_at, rules_error,"
+                " rules_error_at) VALUES (%s, 1830, repeat('c', 40), repeat('b', 40),"
+                ' ARRAY[1829], 1, \'{"hub": ["20261224111936_release_page"], "runner": []}\'::jsonb,'
+                " ARRAY['merge_requests'], %s, 'moved', %s, ARRAY['static'], %s, 'forbidden', %s)",
+                (org, now, now, now, now),
             ),
             (
                 # the GitHub approval a release approval ordered (ADR-1821 section 7)

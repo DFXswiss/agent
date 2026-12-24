@@ -762,6 +762,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # time alone keeps nothing (`release_approval` and `release_approval_again` are append-only)
         "release_request": (Kept(WG, ("id",)),),
         "release_fact": (Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at")),),
+        # what a release pull request brings (20261224111936_release_page): overwritten by the job `release.overview`,
+        # whose times alone keep nothing (`release_exception` is append-only)
+        "release_overview": (
+            Kept(ORG, ("org_id", "number"), bumped=("read_at", "error_at", "rules_read_at", "rules_error_at")),
+        ),
         # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once,
         # `written_at` with every write the hub lets the central executor make
         "release_review": (Kept(WG, ("release_id",)),),

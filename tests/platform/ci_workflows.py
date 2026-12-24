@@ -78,8 +78,10 @@ NONE = "—"
 # runs are manual starts, not the runs inside its callers, so the mean is no limit and no estimate of one run.
 # A sample shows the work and the limits of its day. The two of platform-static.yml above 120 s (127 s and 129 s) were
 # measured before ADR-1998 (2026-12-22) and before its limit was 2 minutes on every event (the amendment of 2026-12-24),
-# so they are no evidence about that limit. Those of platform-release-gate.yml (mean 00:27) are older than its checkout
-# and its heavy results check (ADR-2559): to be measured again after its first runs with them.
+# so they are no evidence about that limit; since the amendment on runners of their own the limit of every light job is
+# 10 minutes, a safety net against a hung job, and tests/platform/test_ci_budget.py holds the budget by measurement.
+# Those of platform-release-gate.yml (mean 00:27) are older than its checkout and its heavy results check (ADR-2559):
+# to be measured again after its first runs with them.
 CUTOFF = "2026-12-17T22:14:17Z"
 SAMPLES: dict[str, tuple[tuple[int, str, int], ...]] = {
     "auto-release-pr.yaml": (
@@ -353,7 +355,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "platform-heavy-results-check.yml": {**OFF, "digest": "ebae5afee27fc93c"},
     # the volume run of the hub (ADR-1191 section 7): by hand only
     "platform-hub-volume.yml": {**OFF, "digest": "ecba9412e5040103"},
-    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "a6a2301f7c9c8db2"},
+    "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "2824c69bfa3a2391"},
     "platform-release-gate.yml": {
         **_cells("release PR", NONE, "schedule + comment + CI run"),
         "digest": "f108ef764b671dc8",

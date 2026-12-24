@@ -40,6 +40,9 @@ ADR-030 (receipts, handler chains).
    Their handler is the only writer of its rows (`metric_sample`, `metric_latest`, `device_vm_queue`, `test_vm`, `workvm_assignment`) and keeps only the samples of entities the pushing device owns, so no other push writes a row it writes; it takes no org row, scope head, audit lock, task or session row, so the lock order stays and no cycle arises.
    A `runtime` item stays after the call: its `cost_hour` row has no device in its key and is written by the `runtime` items of every device, also by those that must follow the audit lock (the charges of a platform device, the Mac bookings), so an early one would wait for a scope head while holding a row its holder writes.
    A reseal before an early item rolls the early items and the call back together, and the push then runs as before: events first.
+   Amended by #2706 (ADR-1191): what the `runtime` items of a push read of their sessions, of the device's class and of the market prices is read once per push before this call (`agent_hub.outbox.runtime.prepare`).
+   Their rows of `reservation_counter`, `cost_hour` and `unheld_cost_hour` are written once per push, summed per key and in key order, after the receipts and the audit rows of refused items (`ItemContext.together`), so a push that needs the audit lock has it before it writes a consumption row.
+   When the database refuses one of these rows as data, the push is rolled back and runs once more with every item writing its own rows in its savepoint, so only the item at fault is rejected (decision 8).
 8. **Content refusal vs. server failure.**
    A `HubError` with a status below 500 (including `401 signature_invalid` of a
    bad event signature), a body that breaks its contract (`request_invalid`) and a value the database refuses as data
