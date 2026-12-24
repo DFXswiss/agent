@@ -909,6 +909,67 @@ def test_a_head_the_refresh_advances_itself_reopens_the_slot(rig: Rig) -> None:
     asyncio.run(body())
 
 
+def state_unavailable(env: Env) -> None:
+    """`GET /v1/device/state` answers 503: a reconcile run ends in its first step, before the step `wraps`."""
+
+    def state() -> tuple[int, dict[str, Any]]:
+        return 503, {"error": "unavailable"}
+
+    env.hub.state_answer = state  # type: ignore[method-assign]
+
+
+def test_a_reconcile_hint_reopens_a_kept_slot(rig: Rig) -> None:
+    """Review 2 of #2462 at 061fa45: the hub replaces hints a device missed (a full socket buffer, a gap of its bus) by
+    a `reconcile` hint. A `wraps` hint lost that way must not leave the slot kept while the reconcile run fails before
+    its step `wraps`: the next pull asks again and hands the held event over; the pull after it asks no more."""
+
+    async def body() -> None:
+        world, spec = held_world()
+        async with rig.env(world) as env:
+            recorder = Recorder()
+            inbox = await ready(env, recorder)
+            before = asked(env)
+            assert await inbox.pull_all() == 0
+            assert generations(inbox) == {("wg", spec.default_wg, 2): 0}
+            world.wraps.append(wrap_for("alice", "wg", spec.default_wg, 2))  # its `wraps` hint was lost
+            state_unavailable(env)
+            await reconcile_hints.HANDLERS["reconcile"](env.context, {"type": "reconcile"})
+            assert env.context.reconcile_engine.trigger.is_set()
+            await env.context.reconcile_engine.run_once()
+            assert asked(env) - before == 1  # the run ended before its step `wraps`
+            assert await inbox.pull_all() == 1
+            assert asked(env) - before == 2
+            assert [e.scope_seq for e in recorder.seen] == [1]
+            assert await inbox.pull_all() == 0
+            assert asked(env) - before == 2
+
+    asyncio.run(body())
+
+
+def test_a_reconnect_reopens_a_kept_slot(rig: Rig) -> None:
+    """Review 2 of #2462 at 061fa45: a `wraps` hint the hub sent while the device was not connected is lost; the pull
+    after the (re)connect asks for the wraps of a kept slot again, also when the connect's reconcile run fails before
+    its step `wraps`."""
+
+    async def body() -> None:
+        world, spec = held_world()
+        async with rig.env(world) as env:
+            recorder = Recorder()
+            inbox = await ready(env, recorder)
+            before = asked(env)
+            assert await inbox.pull_all() == 0
+            assert await inbox.pull_all() == 0
+            assert asked(env) - before == 1
+            world.wraps.append(wrap_for("alice", "wg", spec.default_wg, 2))
+            state_unavailable(env)
+            await env.context.reconcile_engine.run_once()  # the `reconcile` connect hook
+            await connect.pull_now(env.context)  # the `pull` connect hook
+            assert asked(env) - before == 2
+            assert [e.scope_seq for e in recorder.seen] == [1]
+
+    asyncio.run(body())
+
+
 def test_the_missing_slots_are_bounded_and_signals_need_an_inbox(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body() -> None:
         async with rig.env() as env:

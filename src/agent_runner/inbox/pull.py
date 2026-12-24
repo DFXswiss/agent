@@ -33,10 +33,12 @@ taken right before the refresh, and later pulls do not ask `GET /v1/device/wraps
 is checked again at the next, `reconcile.wraps`). The heads before the refresh are a lower bound of every state a wrap
 of it was judged at (they only advance; the refresh may advance them itself, between two wraps of its answer), so a
 refresh that moved a head reopens its slots for the next pull. Only the hub's signal moves the generation: its
-`wraps` hint, which it sends whenever it stores a wrap for the device (`wraps_hinted`), and a key the reconcile step
-`wraps` stored (`keys_stored`, which also wakes the inbox, so a held scope goes on at once). The reconcile runs
-fetch the wraps themselves, so a hint lost with the connection costs no key. Without this, a scope held for a wrap the
-hub does not have asked for the wraps on every pull, and the device pulls on every `events` hint.
+`wraps` hint, which it sends whenever it stores a wrap for the device, and its `reconcile` hint (`wraps_hinted`),
+every (re)connect (`inbox.connect`), and a key the reconcile step `wraps` stored (`keys_stored`, which also wakes the
+inbox, so a held scope goes on at once). A lost hint is not lost to the inbox: the hub replaces the hints a device
+missed by a `reconcile` hint (a full socket buffer, a gap of its bus) or the device reconnects, and either reopens the
+kept slots, also when the reconcile run that follows fails before its step `wraps`. Without this, a scope held for a
+wrap the hub does not have asked for the wraps on every pull, and the device pulls on every `events` hint.
 
 A refused event is ignored, audited (`runner.inbound_rejected`, source `event`), counted, and its cursor advances.
 A verified event is handed to the consumers of its kind (`inbox.dispatch`) in the transaction that advances the
@@ -248,7 +250,8 @@ class Inbox:
         moment that drained a scope has every event of the scope up to that moment (`subagents.remote`: a child waits
         for its request only then)."""
         self.generation = 0
-        """Moved by the hub's signal that a new wrap may exist (`wraps_hinted`, `keys_stored`; module docstring)."""
+        """Moved by the hub's signal that a new wrap may exist (`wraps_hinted`, `inbox.connect`, `keys_stored`; module
+        docstring)."""
         self.asked: tuple[int, Heads] | None = None
         """The `generation` and the verified log heads the inbox's newest wraps refresh began at, once it returned: a
         lower bound of every log state a wrap of it was judged at, also when the refresh advanced the heads itself
@@ -266,7 +269,8 @@ class Inbox:
         self.trigger.set()
 
     def new_wraps(self) -> None:
-        """The hub said that it stored a wrap for this device: every missing slot is asked for again."""
+        """The hub said that it stored a wrap for this device, or that the device may have missed what it said (a
+        `reconcile` hint, a (re)connect): every missing slot is asked for again."""
         self.generation += 1
 
     def key_arrived(self) -> None:
@@ -756,8 +760,8 @@ class Inbox:
 
 
 def wraps_hinted(context: Any) -> None:
-    """The hub's `wraps` hint (`reconcile.hints`): the inbox of this daemon, if it has one, asks for the wraps of a
-    missing slot again (module docstring)."""
+    """The hub's `wraps` or `reconcile` hint (`reconcile.hints`): the inbox of this daemon, if it has one, asks for the
+    wraps of a missing slot again (module docstring)."""
     inbox = getattr(context, ATTRIBUTE, None)
     if isinstance(inbox, Inbox):
         inbox.new_wraps()
