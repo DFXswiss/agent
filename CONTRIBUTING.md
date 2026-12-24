@@ -727,7 +727,8 @@ The order of the steps:
    With `-f commit=<full SHA>` it tests that commit; whatever branch it was started on, it refuses a commit that is not on develop.
    At most 12 hosted jobs of one run go at the same time, so the light checks of every repository keep the others of the organization's 20: every matrix has a `max-parallel` and the suites go in turn, which `tests/platform/test_results_workflow.py` computes from the workflow files.
    One suite started alone takes up to 11 (`platform-runner`, `platform-web-e2e`), 5 (`test`), 3 (`platform-web`), 2 (`platform-guest-linux`) or 1 (`platform-hub-volume`).
-2. The run opens one draft pull request into develop that changes only `docs/platform/test-results.csv` and names the commit and the run, and it closes an older open one of its kind.
+2. The run opens one draft pull request into develop that changes only `docs/platform/test-results.csv` and names the commit and the run, and it closes an older open one this workflow opened and deletes its branch.
+   The job `enter` runs code of the tested commit and has no write right; the job `open` runs none of it, checks the file and opens the pull request.
    A failed test is entered as failed; a test without a report, for example because its job ran into its limit, is entered without a result and never keeps an older pass.
    A failed suite stops no other one, only one run goes at a time, and a second one waits.
 3. A person merges that pull request.
@@ -963,6 +964,8 @@ A pull request that changes any other file must not claim `none — docs only`.
 Details go in `<details>`.
 
 The language of the title, the details and every other text of a pull request follows the one language rule of this file ("Public repository" at the top); the `DE:` block above is one of its named exceptions.
+
+The pull request of `heavy-results.yml` has no session and carries the first eight characters of the tested commit in the place of the session id; every other rule of this section holds for it.
 
 Exempt: the release pull requests of the release automation (`develop` -> `staging` and `staging` -> `main`, from this repository's own branch, opened by the release bot).
 
