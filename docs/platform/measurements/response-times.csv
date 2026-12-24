@@ -94,6 +94,9 @@ GET /o/{org}/topics/all,0,0
 GET /o/{org}/topics/{topic},0,0
 GET /o/{org}/topics/{topic}/automation,0,0
 GET /o/{org}/topics/{topic}/automation/all,0,0
+GET /o/{org}/topics/{topic}/backlog,0,0
+GET /o/{org}/topics/{topic}/backlog/sprints/{sprint},0,0
+GET /o/{org}/topics/{topic}/backlog/tasks,0,0
 GET /o/{org}/topics/{topic}/board,0,0
 GET /o/{org}/topics/{topic}/board/columns/{column},0,0
 GET /o/{org}/topics/{topic}/board/lanes,0,0
