@@ -252,6 +252,7 @@ The hub is operated as exactly one process
     `coordinator_review1_scope` is the switch of the scoped Review 1 of a later round in the working mode `coordinator` (ADR-1476); no route of the hub is behind it.
     `coordinator_base_merge` is the switch of the prepared base merge in the working mode `coordinator` (ADR-1469); no route of the hub is behind it.
     `coordinator_light_on_push` is the switch of the light checks on push in the working mode `coordinator` (ADR-1478); no route of the hub is behind it.
+    `hub_leads_pulls` is the switch of the hub that leads every open pull request of a task (ADR-1417, addendum "The hub leads every pull request"); no route of the hub is behind it.
     `pull_supervision` is the switch of the hub's supervision of unfinished pull request work (ADR-1490): while it is off the job `supervision.sweep` reads and writes nothing; the notices of the kind `supervision` it ordered before are still listed.
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
@@ -699,7 +700,8 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     Audit `pr.ci_start {event, state, reason, checks}`; read audit `read.workgroup.ci_starts`; while the switch is off the routes do not exist (`404`)
 - Endpoint: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` / `POST …/release-approvals` **(ADR-1821, only while the switch `merge_requests` is on)**
   - Right: wg:read / wg:write, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
-  - Request → Response: → `{requests:[release_approval_request]}` / `{target, seq, text, proposal_sig, credential_id, signature, exception?}` → `release_approval_request`: one approval of the release text `dfx-agent-release-v1` the device of deploy target `target` proposed as mailbox entry `seq` (`hub.release_request`, `hub.release_approval`).
+  - Request → Response: → `{requests:[release_approval_request], target}` / `{target, seq, text, proposal_sig, credential_id, signature, exception?}` → `release_approval_request`: one approval of the release text `dfx-agent-release-v1` the device of deploy target `target` proposed as mailbox entry `seq` (`hub.release_request`, `hub.release_approval`).
+    `target` of the first answer is the production target an operator bound when it is live in this workgroup with its configured device key, else null.
     The caller holds a live release grant of `dfxswiss/agent` into `main` (`403 forbidden` reason `no_grant`); the text parses strictly (`400 request_invalid` at `/text`); the proposal entry exists in the workgroup (`409 conflict` reason `proposal_unknown`), names the text's SHA-256 and `not_after`, and `proposal_sig` is the device's SSHSIG over it (`proposal_mismatch`).
     The trusted configuration of the hub's host holds (`trust_unavailable`) and `target` is its one bound production target with its configured device key (`target_untrusted`); an approval key counts only when the device allowlists it (`403 forbidden` reason `key_not_allowlisted`; [release-gate-trust.md](../runbooks/release-gate-trust.md)).
     The hub's own facts hold (`expired`, `not_open`, `stale_head`, `facts_missing`, `stale_base`, `stale_tree`; a moved or expired request becomes void and answers `request_void` after), the organization is not frozen (`frozen`) and the request is not ordered yet (`request_ordered`).
@@ -813,6 +815,14 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     While the feature `pulls_stale_by_person` is on the answer adds `person_id`, the link's responsible person now by the hub's rule (PR-STALE-BY-PERSON).
     The person is an active user member of the organization, as for a task (`400 request_invalid` at `/assignee_id` otherwise); the same value changes nothing.
     Audit `pr.assignee {epoch, assignee_id}` with the tag as target; an unknown or malformed link `404`
+- Endpoint: `POST /v1/workgroups/{wg}/pr-links/pulls` **(PR-LINK-PULLS, ADR-1316 D-2)**
+  - Right: wg:write
+  - Request → Response: `{items:[{epoch,tag,repo,number}]}` (1–50) → `{named,unchanged,kept,no_link}`: a member who opened the workgroup's links with the workgroup key (`agent-platform pr name`) names their pull requests in the clear (`hub.pr_link_pull`, source `member`, `linked.named_by_member`);
+    the hub then settles a closed task's link by its own read once the pull request ended (ADR-608 §4 amendment of 2026-12-22).
+    A tag of no link of the workgroup is `no_link`; a device's other name of the tag stays (`kept`); a member's earlier name is replaced and read afresh; the same name again is `unchanged`.
+    Nothing is deleted.
+    The request locks its links in key order, then takes the audit lock and the names lock (`linked.NAMES_LOCK`) before any naming row.
+    Audit `pr.named {epoch}` per name stored, the tag as target
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links` **(KOR-48)**
   - Right: wg:write
   - Request → Response: `{epoch,tag,sealed,task_id}` → `201 {created:true,link}` or, for a tag linked already under that epoch (by anybody, for any task), `200 {created:false,link}`: a person links a pull request to a task by its address; the task must be in the workgroup (`400` at `/task_id`), the epoch the workgroup's current one (`400 epoch_stale`); audit `pr.linked {epoch, replaced:false}`
@@ -1052,10 +1062,13 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Request → Response: `?owner=&before=&limit=` (KOR-52, ADR-095 §5) → `{items:[{task:task_row,attention:attention_row|null}],next_before}`: the open main agents (tasks not `closed`) of `owner` (required), `last_activity_at DESC, task_id DESC`; `limit` default 50, max 100
 - Endpoint: `GET /v1/orgs/{org}/session-starts` **(new, ADR-715)**
   - Right: org:member (tasks and sessions of readable workgroups only)
-  - Request → Response: `?task=` → `{generated_at,tasks:[{task:task_row,pinned_at,creator}],more,sessions:[{session_id,task_id,parent_session_id,model_id,created_at}],sessions_cut,totals:{sessions,models:[{model,count}]}}` (`totals`: the head's figures, counted by the hub over every session of the listed tasks, also the cut ones; owner rule 2026-12-10): who started whom in one read.
+  - Request → Response: `?task=` → `{generated_at,tasks:[{task:task_row,pinned_at,creator,group}],more,sessions:[{session_id,task_id,parent_session_id,model_id,created_at}],sessions_cut,totals:{sessions,models:[{model,count}]},creators}` (`totals`: the head's figures, counted by the hub over every session of the listed tasks, also the cut ones; owner rule 2026-12-10): who started whom in one read.
     The tasks that have a session – open, closed within 24 hours, or pinned by the caller; with `task` only that task (`404 not_found` when the caller cannot read it or it has no session) – pinned first (newest pin first), then `last_activity_at DESC, task_id DESC`, at most 200 (`more` counts the rest);
     `creator` (`{kind: user|agent, id, session}`) of a task a session captured with `person.request` is the person it acted for (the task's owner, `user`) with the asking session, else the author of the task's first `task.meta` written by a user or an agent with, for an agent, the orchestrator session it is bound to; `session` only when the caller reads its workgroup, else null;
     null without either, looked up for the listed tasks only; the sessions of the listed tasks oldest first, at most 5000, taken task by task in the list's order, so a cut (`sessions_cut`) leaves out the last tasks' sessions.
+    Each `task_row` carries the task's `attention` record as in the rows of `GET /v1/workgroups/{wg}/tasks` (the same serializer, one read for the answer, null without a record; only listed tasks, so only of workgroups the caller reads), and each task its `group` on the page (`waiting` for merge and waiting, `running` for working, `noagent`, `finished` for done; null without a record or state).
+    `creators` (`[{creator, tasks, groups}]`, in the order of each creator's first task) are the figures of each creator's card: its distinct listed tasks, never main sessions, and its tasks per group (`groups` null while a task of the creator has no group); null in a cut read (`more` above 0 or `sessions_cut`).
+    An older hub leaves `attention`, `group` and `creators` out.
     Structure only, no content; read log `read.org.session_starts`
 - Endpoint: `PUT /v1/tasks/{task}/watch` / `DELETE /v1/tasks/{task}/watch` **(new, ADR-906 §9, WM-16a; feature `work_management`)**
   - Right: task:read
@@ -1533,9 +1546,11 @@ The job `capacity.rebalance` also moves idle main sessions where that makes the 
 its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
 (above); (2) **keys** - it holds the wraps it needs; (2a) **a subscription it opens** (task 01a29cae,
 `agent_hub.scheduler.reach`, `load.with_reach`): for a session whose access preference may reach a subscription
-(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family), a device that opens
+(`auto` or `subscription`, also as the access kind of a pinned combination of the Claude family; for a session of an
+admin's private organization also a pin to the second program's subscription, below), a device that opens
 none of the subscriptions the session may run on - the organization's released ones and the owner's own, for `auto`
-also the owner's own API key - is no candidate while another candidate that is online, holds the keys, meets the
+also the owner's own API key; for a session of an admin's private organization also those of the admin organizations
+served on that device, below - is no candidate while another candidate that is online, holds the keys, meets the
 minimum runner version, is paid and runs the task's model opens one (the session then waits for room there rather than
 fail on a device that opens none); a device opens a record when it holds its owner's key by the rule of the access
 decision (`eligibility.eligible_owners`) and its runner has not refused it since the device's current connection and
@@ -1546,6 +1561,24 @@ since the record's current version - in an order for a reason of the device (`ru
 record in the last 15 minutes (`runner.inbound_rejected` with the source `credential` and the target of the record:
 its ID, or `<owner>:<kind>` for the owner's own subscription or API key; e.g. `wrap_unauthorized`); a platform device
 that reports token files counts as one that opens one; when no candidate opens one, all stay as they are.
+For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.admin_subscriptions`), while the
+switch `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
+access decision reads it) and the workgroup's organization is private, the placement judges each candidate by device, by the one rule of the access decision: `shared.admin_orgs_by_device`
+(`ON_DEVICE` over all candidates in one statement) with the volume bound over each device's set
+(`shared.withheld_sets`, fail closed: a withheld set leaves the device with the private organization's own accesses).
+Each candidate then opens what the decision there may take: for a walk of the first program the releases of the
+private organization and of the admin organizations served on that device, and the owner's own records as above; for
+a task pinned to the second program's subscription the private organization's own record of the pinned kind, the
+record of each admin organization served on that device (`shared.admin_records`) and the owner's own record, without
+the operator's token files.
+The served records are read once over the private organization and the union of the organizations served on any
+candidate, with the volume bound over that union: when each device's set is under `shared.ADMIN_PRIVATE_LIMIT` but the
+union is over it, the placement falls back to the private organization's own releases (fail closed, the former
+placement).
+When the rule serves no organization on any candidate, the session is judged as one of any organization (the second
+program not at all).
+Only while the switch is off are the statements the ones before (`load.ORG_OF`); while it is on, every session reads
+its workgroup's organization with whether it is private (`load.PRIVATE_ORG_OF`) instead.
 A new main session and the rescheduling of a waiting one (`load.decide`, `scheduler.reschedule`) ask only the device
 the choice without this point falls on (`load.choose_reaching`): only when it opens none are all candidates judged and
 the choice made again, so a device that opens none can stand among the eligible devices of a decision that chose
@@ -2409,6 +2442,9 @@ names its own in `combination_detail` (below).
   record's ID, released by the one rule of the organization's first-program subscriptions (ADR-1882 as amended on
   2026-12-23, `access.released_owners`): the session's device holds that key, and its runner opens the record.
   An organization that holds further `openai_subscription` records (ADR-1882 as amended on 2026-12-24) has its sessions on a device that announced `model.program_records` placed on the usable one with the highest selection figure; every other device gets the primary record alone.
+  A session keeps the usable record it runs on, unless it waits on it or got a `429` there; a record that is deferred, on probation or refused the session lately serves only while no other one is free.
+  Equal figures go to the record with the fewest placements, then to the lower ID.
+  A reviewer of ADR-1882 starts on a further record only on such a device, also after a refusal for lack of capacity.
   A session of an admin's private organization, while the switch `admin_private_accesses` is on, then takes the record of each organization its owner is an active admin of in which its device acts (`access.admin_served`), the first free one, judged and released exactly as for a session of that organization (ADR-1907).
   Its fallback - and the access of the API key kind - is the owner's own record of the pinned kind,
   `openai_api_key` or `openai_subscription`, an owner record under `CK` exactly like `anthropic_api_key` and
@@ -2515,8 +2551,11 @@ once the task is moved and its follow recorded, and the hub's job `workitems.fol
 topic; each then gets an audit row `task.fields` with `cause` `parent_moved` under the person who moved the task - or,
 when an automation rule's action moved it, under the hub with the rule's `rule_id` and `run_id` (ADR-906 section 8) -, the
 topic and every other value the move changed on it - `status`, `status_id` and `resolution_id` (the workflow of the
-new topic), `key_number` (its key in the new topic, null for none) and `sprint_id`; the moved task's own row names
-`key_number` likewise, and a status the workflow set without the request naming it.
+new topic), `key_number` (its key in the new topic, null for none) and `sprint_id`, and an own `status_id` the move
+kept, with its unchanged value and `status_kept` true; the moved task's own row names `key_number` likewise, a status the workflow set
+without the request naming it, and an own `status_id` the move kept, with `status_kept` true, so the audit alone tells the
+status after the move and a reader tells a kept status from one the move changed (no rule sees a status change
+in it, §4.6.15).
 A move whose sub-tasks find too few key numbers in the new topic is `409 conflict` with `detail.reason`
 `keys_exhausted`, as before.
 While the follow runs, a request that would change a sub-task's topic - its `issue_type`, `type_id` or `parent_id` -
@@ -3091,6 +3130,79 @@ The notification kinds are `task.agent_offer` and `automation.notice` (§4.9).
 `rule.profile` (org scope, an admin's, `ref` the rule ID) holds `{name, description?}`: a name of 1-100 characters on
 one line and a description of 1-2000 characters; the hub never reads it.
 
+#### 4.6.16 Reports (WM-12, ADR-906 §7)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not exist
+(`404 not_found`).
+Every figure comes from the hub's projections of the audit rows (02-data-model.md §2.4.13), which the job
+`reports.project` keeps (`agent_hub.reports.projection`); no route reads the tasks, and of the audit a route reads only
+the one oldest row after the job's cursor, by key, for `current` (`agent_hub.reports.view.projection_state`), so a
+route's cost is a probe per day and workgroup, whatever the number of tasks of the topic and the length of the history.
+Every figure counts only the tasks of the workgroups the caller reads (ADR-906 §12 invariant 2), as sprint health does.
+The days are calendar days of the zone `tz` names (UTC without it, ADR-906 §12 invariant 15): the value of a day is the
+state at its end, to the quarter hour; a day that has not begun is null.
+Every answer is read from one snapshot (one `REPEATABLE READ` transaction), so a step of the job is in all of its
+figures or in none.
+Every answer names `projected_at`, the time of the job's last step (null before the job first stood at the head of the
+audit chain, and after `agent-hub reports-reset` until it stands there again), and `current`, whether the oldest audit
+row the job has not applied is younger than 60 seconds (false while it catches up: such figures are incomplete); both
+are the same for every reader and do not move with the activity of a workgroup, and a change shows once the job
+applied it, within seconds.
+Every answer names `rebuilding`: true while the projection is being built - before the job first stood at the head of
+the audit chain, and from the first transaction of `agent-hub reports-reset` until the job stands there again -,
+false otherwise.
+While it is true the route reads none of the projection's six tables and answers at once with no figures: no `days`,
+`figures` null, `from`, `to` and `next_from` null, and for the velocity no `sprints`, `average` and `next_before`
+null; `projected_at` is null and `current` false.
+That answer depends on the projection's cursor alone, so it is the same for every reader of the scope, whichever of its
+workgroups the reader reads (ADR-906 §12 invariant 2); the right, the scope's existence and a malformed parameter are
+judged before it as always.
+The reason (ADR-906 §7): the rows a reset deletes stay in the tables' indexes until a vacuum, and a probe of the newest
+row before an instant would step over all of them - over 100 ms for a page - while the days of a page the job has not
+re-projected yet would be partial; once the job stands at the head every probed row is live again.
+A client shows the report as being rebuilt and asks again later (the web client's report pages of WM-13 show that state
+instead of a chart; the agent tool answers `rebuilding` true, `complete` false and the same command to run again).
+A page holds at most 4,000 probes of a row of the series (`report_topic`, `report_sprint_series`), an instant (each
+day's end, and the first day's start or the state now) times a workgroup of the scope the caller reads.
+Besides them a page reads, by key, one row of the scope (`report_scope_wg`) per workgroup the caller reads in the
+organization, one more probe for a workgroup the caller cannot read, and for a sprint one row of its figures
+(`report_sprint`) per workgroup the caller reads; these grow with the workgroups the caller reads, not with the days,
+the tasks or the history.
+A caller of many workgroups of the scope gets fewer days per page (92
+days up to 43 workgroups, 39 at 100, 9 at 400, 3 at 1,000, 1 at 2,000); `next_from` names the next page's first day in
+the topic routes as in the sprint routes, the velocity pages by `next_before`.
+A caller who reads more than 2,000 workgroups of the sprint or topic is answered `413 quota_exceeded` with
+`detail.quota` `{scope: sprint|topic, limit: 2000, used}` (`used` counts the workgroups of the scope the caller reads).
+Unknown, malformed and foreign IDs answer `404 not_found` alike; a malformed parameter is `400 request_invalid` at its
+pointer.
+
+- Endpoint: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown`
+  - Right: org:member
+  - Body / response: `?tz=&from=` → `{report}`: `{sprint_id, state, unit, days:[{day, remaining, ideal}], figures:{committed, completed, remaining}, from, to, next_from, projected_at, current, rebuilding}` in the unit of the sprint's board.
+    `remaining` is the estimate of the sprint's tasks that are not done at the end of the day; `ideal` the estimate the sprint held at its start falling evenly to nothing at its last day (null for a planned sprint).
+    A page holds at most 92 days of the sprint, from `from` (a day of the sprint, `400` at `/from` otherwise; by default its first day) to `to`; `next_from` names the next page's first day, null at the last; a sprint without days answers no days.
+    `committed` is the estimate the sprint held at its start (null for a planned sprint), `completed` that of its done tasks at its completion (now for a sprint that is not closed), `remaining` that of its tasks not done now
+- Endpoint: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup`
+  - Right: org:member
+  - Body / response: `?tz=&from=` → `{report}`: as the burndown with `days:[{day, scope, completed, logged?}]` and `figures:{scope, completed, logged?}`: the estimate of all the sprint's tasks and of its done ones.
+    In the unit `time` also the seconds of work logged on its tasks while they stood in the sprint, less those logs voided or replaced since (taken back from that sprint on the day of the void or the edit, also after its completion)
+- Endpoint: `GET /v1/orgs/{org}/boards/{board}/reports/velocity`
+  - Right: org:member
+  - Body / response: `?before=&limit=` → `{report}`: `{board_id, unit, sprints:[{sprint_id, number, started_at, completed_at, committed, completed}], average, next_before, projected_at, current, rebuilding}`.
+    The closed sprints of a stored board, newest number first, `limit` 1 to 20 (default 7) with a number below `before` (1 to 2001); a page probes a sprint's figures per workgroup the caller reads, so it holds at most 4,000 divided by those workgroups (one at least; `next_before` names the rest), and a caller of more than 4,000 workgroups is answered `413 quota_exceeded` (`quota.scope` `board`).
+    `committed` is what a sprint held at its start, `completed` its done tasks at its completion, in the board's unit; `average` the mean of `completed` over the page (null for none).
+    The computed default board has no sprints (`404`)
+- Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow`
+  - Right: org:member
+  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, bands:[{category, status_id, count}]}], figures:{open}, from, to, next_from, projected_at, current, rebuilding}`: per day the number of the topic's tasks per status - the default status of a category with `status_id` null -, the same bands on every day of the page.
+    A page holds at most 33 statuses, the 30 live statuses of one workflow and the 3 default statuses.
+    Where more of them hold tasks within the page (statuses archived, or the topic given another workflow), it keeps the 33 with the most of the reader's tasks summed over its days, ties in the order of the bands, and one more band, last, with `category` `other` and `status_id` null sums the rest, so a day holds at most 34 bands.
+    `from` and `to` are given together, at most 92 days (`400` at `/from` or `/to`); without both the reader's day and the 29 before it
+- Endpoint: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved`
+  - Right: org:member
+  - Body / response: `?tz=&from=&to=` → `{report}`: `{topic_id, days:[{day, created, resolved, created_sum, resolved_sum}], figures:{created, resolved, net}, from, to, next_from, projected_at, current, rebuilding}`.
+    Per day the tasks that entered the topic (created in it or moved into it) and those that reached the category `completed` in it (or entered it completed), both summed from the first day of the page; a task that is reopened and completed again counts in `resolved` each time it reaches `completed`, so `resolved` counts completions, not tasks; the window as for the cumulative flow
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -3176,6 +3288,8 @@ one answer carries up to 5000 within the 8 MiB of the signed clients, a caller a
 `mine` per running window (as `five_hour`/`week` of the usage overview) `{since,until,measured,requests,tokens,sessions,token_share,estimated_percent}` of the caller alone (zero without use); `tasks` the caller's tasks with their sessions on it in the running week, newest use first (`last_used_at` the end of the newest five-minute slot, as `last_at` of `by_session`;
 only tasks whose workgroup the caller reads, as `readable` of `by_session`; `tasks_truncated` true when the bound of 100 sessions left some out) (at most 100 sessions).
 The subscriptions the sessions of an admin's private organization may use through the organizations its owner is an active admin of (ADR-1907, while the switch `admin_private_accesses` is on) are in this list already, through those organizations, since the owner is an active member of each: nothing is added.
+`shared` also names every subscription of the second program an organization of the caller holds (ADR-1882), its owner the organization.
+A further one of them that no device of the organization opens yet (none announced `model.program_records`) has, with a reading, the states `{usable:false,binding,release:null}`, as a refused subscription has, and is not usable in the summary.
 Each row of `shared` also carries `address` (ADR-1892 §6c, `subscription_address`): the e-mail address sealed for the members of one of the caller's organizations through which the caller sees it, or `missing` with the reason (`admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent`), exactly one of the two; never a plain address.
 `own_addresses:[{id,kind,version,sealed,due}]` names the addresses stored for each of the caller's own records, the record version they belong to and the organizations where one is due (`own_subscription_address`).
 Of the owner only `owner_id` of an organization share; no name, no address, nothing of other people but the measured percentage |
@@ -3800,7 +3914,7 @@ row a reader does not see.
   - Request → Response: `{paused:true,reason}` or `{paused:false}` → `{device_id,changed,pause:{at,by,reason}|null}`: closes the device for new sessions (`reason`: one line of 1-200 characters without control characters and not only spaces U+0020; the agent tool checks the same rule) or opens it again (ADR-075 addendum 11, §4.6.2; `agent_hub.platform.pause`).
     Idempotent: a device closed or open already is left as it is (`changed: false`; a closed one keeps its first time, operator and reason).
     A device the platform closed for a production release is taken over by the operator who closes it (`changed: true`; the time stays), so the end of that rollout does not open it (ADR-075 addendum 12).
-    Each change writes an audit row, `device.pause` (empty detail; the reason stays on the device row) or `device.resume {since}` (actor: the operator, target: the device); an opening re-runs the scheduler for the waiting sessions of the device's workgroups.
+    Each change writes an audit row, `device.pause` (empty detail, or `{replaced}` with the ID of the release request whose pause the operator took over; the reason stays on the device row) or `device.resume {since}` (actor: the operator, target: the device); an opening re-runs the scheduler for the waiting sessions of the device's workgroups.
     `400 request_invalid` (pointer `/reason`) for a reason without `paused: true` or none with it, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
     Neither stops nor moves anything that runs (no drain; the evacuation is the runbook's, `runbooks/device-certification.md` §5).
     CLI: `agent-platform device pause --device <id> --reason <text>`, `agent-platform device resume --device <id>`
@@ -5467,6 +5581,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Only while the feature `placed_test_runs` is on; off, a ticket of the kind `run` is `400 request_invalid` but its `close`, and no device state names `run_placements`, so runners run their test runs as before.
     Its answer is `{state: placed, placement_id, device_id, placement_state, duplicate, reason, outcome}` or `{state: unplaced, reason}` (`pending`, `turn`, `busy`, `disk`, `refused`, `ineligible`); it is never granted on its caller, and the run's order, workspace and result pass between the devices on their sockets (§6.2).
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
+    **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
+    It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.
     A signed device polls a session-owned ticket, refuses its grant or closes it.
     The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
     The answer `impossible` of WORK-DISK is `{state, reason, need_mib, max_mib, message}`.
@@ -5922,7 +6038,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
     for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a repository the hub lists (`core_repo`, not unlisted) the hub writes, with a new row and in its transaction, the task link `core_pull_task` (the row's ID, task, session, operation, role and time, `source` `operation`; `agent_hub.pulls.tasks.link_operation`; a replay writes none);
     a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
-    a `pull` of a repository not or no longer listed is stored nowhere and changes nothing else.
+    a `pull` of a repository not or no longer listed writes no `core_pull_task`.
+    **PR-LINK-PULLS (ADR-1316 D-2):** with a new row the hub keeps every `pull` of a session of that organization, also of such a repository, with the row's tag (`hub.pr_link_pull`, source `device`; a tag named already keeps its first name; `agent_hub.pulls.linked.name`).
     **Pull request records, last step (switch `pull_records_all_repositories` with `pull_records`, contracts/changes/PULL-RECORDS-ALL-REPOSITORIES.md):** `pull` may carry `head_sha` (40 or 64 lower-case hex);
     a device sends it only while `GET /v1/device/core-repos` answers `all_repositories` and only for the roles `created`, `adopted`, `pushed` and `rebased` (another role `400 request_invalid` at `/pull/head_sha`), also for a pull request outside that list and of any organization;
     for a repository the session's organization does not list at all the hub then writes, with a new row and in its transaction, the row of `hub.pull_record_pull` (`agent_hub.records.outside.note`): organization, `owner/name` in lower case, number, head and task.
@@ -5934,6 +6051,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device:wg
   - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
     The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
+    **PR-LINK-PULLS (ADR-1316 D-2):** the list also names every repository the organization's installation reaches as the hub's synchronizer last kept it (`hub.installation_reach`, the job `pulls.linked`; at most 1000 names in all, the core repositories first), so a device names those pull requests too.
+    While that list is older than an hour (`agent_hub.pulls.tasks.INSTALLED_FRESH_S`) or missing, the answer names the core repositories alone; the route answers from the database only (E-93).
+    Those of the list that are no core repository the answer names again in `reached` (absent while there is none), so a device names their head as outside the core repositories while the answer adds `all_repositories`.
     While the switches `pull_records` and `pull_records_all_repositories` are on the answer adds `all_repositories: true` for every device: the device then names `pull` with `head_sha` for a creation, push or rebase of a pull request outside the list as well; off, and from an older hub, the field is absent.
     Read audit `read.device.core_repos`
 - Endpoint: `GET /v1/device/core-local-ci/{owner}/{name}/{number}?head=<sha>` **(pull request records, the local CI record)**
@@ -6285,7 +6405,7 @@ JSON bodies except tar streams.
     `fs_key` (ADR-776 section 4; guests with the change `GUEST-FSCRYPT`): the session folder's fscrypt key, 64 bytes as 86 base64url characters, derived by the runner from the task key and sent with every start and resume; the guest encrypts the new session directory with it and adds it to the file system again on a resume (a refusal of the kernel is `sandbox_failed`).
     `profile` (KOR-51, ADR-094 §3; guest 0.4.0 and later): the session's effective rights profile - the guest does not offer the work VM and browser tools whose type it does not allow and records an operation of another type as locally rejected (`rights_denied`).
     `harness.personal_rules` (ADR-344; guest 0.17.0 and later): the task owner's personal rules verbatim, rendered as the last block of the harness file; an older guest gets them quoted at the end of `context_markdown` instead.
-    `harness.rule_switches` (`docs/platform/pull-request-records.md`; guests with the change `RECORDS-RULES`): the hub's switches of the review records that are on (`pull_records`, `finding_classes`, `task_todos`, `records_decide`, each once; `pull_records_all_repositories` only to guests with the change `RECORDS-ALL-RULES`).
+    `harness.rule_switches` (`docs/platform/pull-request-records.md`; guests with the change `RECORDS-RULES`): the hub's switches of the review records that are on (`pull_records`, `finding_classes`, `task_todos`, `records_decide`, each once; `pull_records_all_repositories` only to guests with the change `RECORDS-ALL-RULES`, `hub_self_merge` only to guests with the change `SELF-MERGE-RULES`).
     The guest renders the rules file with the blocks of these switches (`agent_guest.harness.switched`); absent, every switch is off, so the session reads the rules as before the records.
     `harness.skills` (ADR-433 §4; guests with the change `ADR-433-skills`): the organization's skill set of this start, `[{name, files: [{path, content_b64u}]}]`, installed root-owned and read-only at `$CLAUDE_CONFIG_DIR/skills/<name>/` (files and directories;
     `.claude` itself belongs to the session user, so the model reads the skills from the harness block, not the directory), replacing any earlier set; absent: no skills directory.
@@ -6775,6 +6895,7 @@ The switches of the session rules (`docs/platform/pull-request-records.md`): the
 With `limits.finding_classes` the runner names those that are exactly true in `harness.rule_switches` of every session start (`agent_runner.rules.switches`); absent (an older hub) each is off.
 The flags of a kind of record (docs/platform/pull-request-records.md, `agent_hub.records.kinds`): the device state names `limits.local_ci_record`, true exactly while `pull_records` and `pull_records_local_ci` are on, and `limits.local_ci_decides`, true exactly while `records_decide` is on as well, read from the hub's switches without a statement.
 It names `limits.release_record` the same way, true exactly while `pull_records` and `pull_records_release` are on (`agent_hub.operations.device_state`).
+It names `limits.hub_self_merge`, the hub's switch of that name, and `limits.review2_after`, the repositories and bases whose Review 2 follows the hub's merge, a pair only while that switch is on (false and empty while it is off); the runner's approval gate then holds no merge of such a pull request on its Review 2 (`agent_runner.github.review_records.follows`, contract change M-PR2550).
 The runner names `local_ci_record` only while the first is true, and its approval gate reads `GET /v1/device/core-local-ci` only while the second is true (`agent_runner.operations.record_kinds`); absent (an older hub) both are off and the runner works as before.
 GitHub identities (KOR-47, ADR-078 §6): `triggered_by` is the human whose instruction the operation follows and
 `github_identity` the identity a `github.*` operation acts with (for `subagent.request`: the child session's
@@ -6934,6 +7055,8 @@ writes of a task's branch (`github.commit`, `github.push`, `github.rebase`, `git
 GitHub signs its commits, ADR-681 section 4) and may write the repository itself (not only through its fork) while the own primary identity does not sign (FIX-03), the own primary identity of the task owner while the owner released it to the workgroup (ADR-636, E-72 point 1B), the operator's account – among
 the identities that human (the task owner, whoever instructs) may use (own records,
 company records of the task's organization, the operator's account for members of its organization).
+A `github.commit` with `merge: true` and the `github.push` of that merge commit act, right after their own parameter, with the identity the session's `github.merge_base` was made with, while that human may still use it (ADR-078, addendum of 2026-12-24).
+The merge commit of a head in the repository itself and its push never go to a fork: when another identity is resolved for them and may only read the repository, they take one that signs and writes it, or are `repo_read_only`.
 An explicit
 choice (parameter, session, task) the human may not use is `identity_forbidden` (not held); one whose record is gone or
 does not open is `github_not_connected` and held below; without any usable identity the operation is held for the
@@ -7036,7 +7159,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     links (`120000`) and submodules stay as they are; the secret scan runs on the snapshot; the executor commits exactly that snapshot via the Git Data API and verifies that GitHub's tree SHA equals the local one (`tree_mismatch` otherwise); a snapshot without a change against the parent (`files_changed` 0) is rejected at the check with `no_changes` (not retryable;
     registered as locally rejected without a dedupe slot, nothing reaches GitHub) unless `allow_empty` is `true` (const): then the commit keeps the parent's tree, no tree is posted, `files_changed` is 0 - the signed initial commit a task opens its draft pull request with before it writes code (DRAFT-PR); **no ref update**;
     the commit carries author and committer as `<login> <<id>+<login>@users.noreply.github.com>` with one runner time (UTC, seconds; committer default the acting identity, author default the committer), the co-authors as `Co-authored-by:` trailers after a blank line, and with `signing:"key"` the SSH signature (namespace `git`) of the committer identity over exactly that commit object (`signature`;
-    KOR-47) - except a GitHub App's commit, which names neither author, committer nor signature and is signed by GitHub (ADR-681); **merge commit** (`merge: true`, KOR-48, ADR-084 §4): never with `paths`; needs the session's pending preparation (`github.merge_base`) of the repository for this branch whose head is still the branch head (`merge_outdated`);
+    KOR-47) - except a GitHub App's commit, which names neither author, committer nor signature and is signed by GitHub (ADR-681); **merge commit** (`merge: true`, KOR-48, ADR-084 §4): never with `paths`; needs the session's pending preparation (`github.merge_base`) of the repository for this branch whose head is still the branch head
+    (`merge_outdated`, with one message for a preparation that is missing here and another for a branch that is not at the prepared head where the commit goes);
     two parents `[head, base tip]`, result `merge_parent`; the tree is the head's tree changed by the snapshot, the merged modes (where the directory holds git's modes the workspace's mode of a merged file stands, HOT-62; a file decided `base` takes the base's entry) and the merge result of the entries the workspace never holds (protected names, links, submodules;
     for a `protected` conflict the decided side); every cleanly merged path must hold its merge result and every conflict without markers needs a matching `decisions` entry `{path, choice: head|base|deleted|edited}` (`conflicts_unresolved`); conflict markers (`<<<<<<<`, `|||||||`, `>>>>>>>`, exactly `=======` in a conflict file;
     a `<<<<<<< `/`>>>>>>> ` pair in other new content) that the head's and base's versions do not already contain refuse it (`conflict_markers`); limits, secret scan and upload only for new content; an unchanged tree is allowed; a normal commit while a merge of the repository is pending or committed but not pushed in the session is `merge_pending`
@@ -7254,7 +7378,9 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{repo,number,branch,base,head_sha,base_sha,merge_base_sha,up_to_date,conflicts:[{path,kind}],conflicts_total,dir,files,bytes}`: pre-check: write access; the pull request open with its head in the same repository or on the task's own branch of the fork its writes go to (a head the task created, as for `github.rebase`;
-    the merge commit and the push then go to that fork branch), else `merge_unsupported`; the base **tip** from its ref, the merge base from compare; `up_to_date` when the merge base is the tip (nothing else happens); the workspace directory must equal the head's tree or what the runner last put into or read from it (build artefacts the compared tree does not track left out, tracked ones count;
+    the merge commit and the push then go to that fork branch), else `merge_unsupported`;
+    a head in the repository itself needs an identity that writes the repository: one that may only read it is replaced by an identity that signs and writes it, or refused `repo_read_only` when it was chosen or a default, or when there is no other (ADR-078, addendum of 2026-12-24);
+    the base **tip** from its ref, the merge base from compare; `up_to_date` when the merge base is the tip (nothing else happens); the workspace directory must equal the head's tree or what the runner last put into or read from it (build artefacts the compared tree does not track left out, tracked ones count;
     HOT-43), else `workspace_dirty` (`discard: true` replaces it on purpose; where the directory holds git's modes a file whose mode alone differs from the head's is a change as well, HOT-62).
     Executor: the three-way merge of the trees (merge base, head, base tip; Trees API; contents first from the pre-check's export of the workspace, then - while more than a few are missing - from the base's and the head's archives, downloaded once per commit and kept, HOT-52, checked against their blob SHAs,
     single blobs otherwise) imported into `repos/<owner>/<name>` like `github.checkout` (a merged `100755` file keeps its execute bit); everything before the import within 10 minutes, else `timeout` (the workspace unchanged, the session calls it again; a started import is never cut off, HOT-43);
@@ -7635,6 +7761,7 @@ A pull request from the task's own fork branch is brought up to date on
 that branch: `github.merge_base`, `github.commit` with `merge: true` and `github.push` write the merge commit to the
 fork; the conflict notice of such a pull request names the same steps (05-runner.md, "The central conflict watch"),
 never a rebase.
+A pull request whose head is a branch of the repository itself is never prepared by an identity whose writes go to its fork (`github.merge_base` above).
 `repo_not_accessible` stays for a repository the connection does not reach at all.
 
 Compatibility while the parts are rolled out one by one (KOR-25): a type the hub does not know is `rejected` with

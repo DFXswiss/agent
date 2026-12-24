@@ -325,7 +325,8 @@ WM03_AUDIT = "issue_type.put issue_type.archive issue_type.unarchive topic.types
 # ADR-906 section 3 (contracts/changes/WM-05.md): an admin wrote, archived or restored a board, a board's map followed a
 # status that goes, a task's rank changed by a move of many or a spread; the reads come from INDEX.json.
 WM05_AUDIT = "board.put board.archive board.unarchive board.remap task.rank"
-# ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
+# ADR-715 (contracts/changes/ADR-715.md): a person pinned a task in "Who started whom" (listed first there), or
+# removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
 # ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
 # an event of a task; the read comes from INDEX.json.
@@ -647,6 +648,8 @@ ADR1516_AUDIT = "org.pull_overview"
 overview."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
+PR_LINK_PULLS_AUDIT = "pr.named"
+"""contracts/changes/PR-LINK-PULLS.md: a member named the pull request of a link to the hub (ADR-1316 D-2)."""
 PR_LINK_SAME_AUDIT = "pr.same"
 """contracts/changes/PR-LINK-SAME.md: a device or a member named the tags of one pull request under several epochs, and
 the hub marked a link with the oldest link of that pull request."""

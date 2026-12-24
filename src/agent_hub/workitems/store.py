@@ -106,16 +106,19 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
    sprint's row and the rows of the tasks it moves); a board write that settles its board's sprints takes it after the
    configuration lock (`CONFIG_LOCK`) and before the board's row; no insert of a task takes it;
 3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR SHARE`), the creation lock of
-   a task, `scope_head` rows; then the rows of tasks (`taskstate.ROW_LOCK`, the task first, the sub-tasks the trigger
-   `task_subtask_topic` moves after it);
-4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), always last: `append_audit` takes it for every audit row.
+   a task, `scope_head` rows;
+4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`): `append_audit` takes it for every audit row, and
+   `taskstate.lock_tasks` takes it right before the rows of tasks; then the rows of tasks (`taskstate.ROW_LOCK`, the
+   task first, the sub-tasks the trigger `task_subtask_topic` moves after it) - the one order of audit lock and task
+   rows of `agent_hub.sessions.taskstate` (module docstring), so no writer waits for the audit lock while it holds a
+   task's row.
 
 A path takes 1, 2, 2b and 2c first in its transaction, before anything of 3 and 4 (a sprint act's own rows - the
 sprint, then the tasks it moves, in the order of their IDs - are rows of 3): the fields route (`lock_fields`, before
 the task's row), the create of a task with a topic (`lock_create`, before `append_events`), a start of keys
 (`lock_keys`, before its reads and its audit row), a move of many tasks (`agent_hub.boards.ranks.move_many`, before
 the rows it moves) and a step of the job `workitems.follow` (`agent_hub.workitems.follow.step`: 1 and 2, then the
-parent's row of `hub.task_follow` and the sub-tasks' rows in the order of their IDs, then the audit lock; the fields
+parent's row of `hub.task_follow`, then the audit lock and the sub-tasks' rows in the order of their IDs; the fields
 route that moved the parent wrote that row after the parent's row, under 1, so the two never wait in a circle), and a
 retry of a failed follow (`agent_hub.workitems.follow.retry`: 1, then the follow's row, then the audit lock). The
 triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a path
@@ -126,13 +129,15 @@ topic offers and boards take only the configuration lock (`CONFIG_LOCK`), the ro
 lock, never 1, 2 or 2b. The dates (ADR-906 section 5) add no lock: their write is a field of the fields route (its
 task's row, 3), and the due-day job (`agent_hub.dates.due`) locks no task row - it inserts the keys of its own table
 `hub.task_due_day` (a second run waits there for the first one's commit) and its notifications, then takes the audit
-lock (4). A run of an automation rule (`agent_hub.automation.engine`, ADR-906 section 8) takes the row of
+lock (4). The projection job of the reports (`agent_hub.reports.projection`, ADR-906 section 7) takes none of these
+locks: it reads the audit rows after their commit and writes only its own tables under its own advisory lock, which it
+only tries. A run of an automation rule (`agent_hub.automation.engine`, ADR-906 section 8) takes the row of
 `hub.automation_cursor` first, before every lock of this order - no request takes that row, so it closes no circle -,
 then carries out its actions through the write of the fields route (`agent_hub.tasks.fields.write_checked`: 1, 2, 2b
 and 2c, the task's row, 4). So the advisory locks of this order never close a circle between two writers of this release
-(`test_lock_order.py` records the order of every path); rows of tasks still can: a spread of ranks
-(`agent_hub.boards.ranks`) locks the rows of neighbours after the moved task's row, and a write that holds such a row
-and waits for the moved one meets the database's deadlock detection. The previous hub code, during a rollout or after
+(`test_lock_order.py` records the order of every path); a spread of ranks (`agent_hub.boards.ranks`) locks the rows of
+neighbours after the moved task's row, under the audit lock and without waiting (`taskstate.KEY_ROWS`), so it waits
+for no row there and answers a held one `409 conflict`. The previous hub code, during a rollout or after
 a rollback, takes `TREE_LOCK` and `KEY_LOCK` in the triggers after its own audit row or its task's row. No path
 relies on the order alone: a deadlock or a serialization failure is `409 conflict`, never a failure - `rank` for a
 move (`agent_hub.boards.ranks.concurrent`: the fields route for a request that names `rank` and no field of the

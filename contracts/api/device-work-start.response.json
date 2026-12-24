@@ -10,7 +10,6 @@
         "state": {
           "type": "string",
           "enum": [
-            "waiting",
             "moving",
             "grant",
             "grant_yield",
@@ -239,6 +238,131 @@
         "cpus",
         "max_cpus",
         "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "ML-16 (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer waiting of a judgement of a start of the kind work or ci names why it has no grant, with the figures of disk, memory and cores the hub holds of the caller's device; an older runner ignores the field. The answer waiting has this branch alone: a poll before the ticket's retry time, the answers of a placed start and an older hub answer it without held_back.",
+      "properties": {
+        "state": {
+          "const": "waiting"
+        },
+        "held_back": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$",
+              "description": "the hub's reason of the ticket (hub.work_start.reason): turn, busy, disk or refused today; a runner takes an unknown one as it is"
+            },
+            "short": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "disk",
+                  "memory",
+                  "cores"
+                ]
+              },
+              "uniqueItems": true,
+              "description": "the resources whose figure on the caller's device is below the start's need; disk also whenever the reason is disk"
+            },
+            "disk": {
+              "type": "object",
+              "properties": {
+                "need_mib": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "free_mib": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "need_mib",
+                "free_mib"
+              ],
+              "additionalProperties": false
+            },
+            "memory": {
+              "type": "object",
+              "properties": {
+                "need_mib": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "free_mib": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "need_mib",
+                "free_mib"
+              ],
+              "additionalProperties": false
+            },
+            "cores": {
+              "type": "object",
+              "properties": {
+                "need": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "device": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "need",
+                "device"
+              ],
+              "additionalProperties": false
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 400
+            }
+          },
+          "required": [
+            "reason",
+            "short",
+            "disk",
+            "memory",
+            "cores",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "state"
       ],
       "additionalProperties": false
     }

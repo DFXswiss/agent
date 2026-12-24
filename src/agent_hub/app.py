@@ -34,7 +34,7 @@ from starlette.routing import BaseRoute
 
 from agent_hub import __version__, signals, static_routes
 from agent_hub.auth.keys import KeyResolver, check_resolvers
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import review_columns, selfmerge
 from agent_hub.clock import Clock, system_clock
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import open_served_pool
@@ -58,6 +58,7 @@ from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import policy as merging_policy
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
+from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
 from agent_hub.prflow import ready_writer
 from agent_hub.registry import (
@@ -133,18 +134,23 @@ def _configure_registries(config: HubConfig) -> None:
     # auto-merge's decision takes the reviews of the review columns only while `records_decide` is on (its report path
     # has no switches at hand)
     review_columns.bind(config.features)
+    # the hub merges every finished pull request by itself only while `hub_self_merge` is on (KONZEPT E-60)
+    selfmerge.bind(config.features)
     # an open to-do keeps a task open only while the switch `task_todos` is on (pull-request-records.md)
     completion.bind(config.features)
     # the live builds of the images of the VMs count in the occupancy only while the switch is on (ML-05)
     scheduler_occupancy.bind(config.features)
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
     event_store.configure(config.features.off_kinds())
-    # the sections of `GET /v1/device/state` and the fields of its `decisions` and of its sessions (ADR-820): the first
-    # device state of a process discovered the last two by walking every area, about 3 ms on one core of its cold
-    # first request (V1 of docs/platform/hub-call-inventory/V1.md, ADR-1191)
+    # the sections of `GET /v1/device/state` (30 modules, about 9.4 ms on one CPU), the fields of its `decisions` and of
+    # its sessions (ADR-820, about 3 ms) and the budget check of the operation protocol (about 1.4 ms) are read by the
+    # device calls: discovered here, so that the first device calls of a process discover none of them (V1 of
+    # docs/platform/hub-call-inventory/V1.md, ADR-1191); the outbox chains are discovered with the routers
+    # (`agent_hub.outbox.routes`)
     device_state.configure()
     device_decisions.configure(DECISION_FIELDS)
     device_decisions.configure(SESSION_DECISION_FIELDS)
+    operation_limits.configure()
 
 
 def freeze_start_heap() -> None:
@@ -198,7 +204,7 @@ def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool
     )
     # the Ready-only writer of the installation's organization, while the hub acts outside the core repositories
     # (switch `pull_records_outside_hub`); off, no writer is registered, as before
-    ready_writer.register(config)
+    ready_writer.register(config, wanted=ready_writer.wanted)
     return run_jobs and merge_engine.install(context)
 
 

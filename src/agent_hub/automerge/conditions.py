@@ -27,7 +27,8 @@ the condition's reason.
 - `review2`: only `clean` passes - a counted second run whose block names exactly this head with the integer defects 0
   (a second run of an older head the guard lets cover it is `missing`, owner decision of 2026-12-15, DFXswiss/app#1983);
   `defects`, `missing` and `waived` (the word of an older runner for an opener of `one_review_authors` without a second
-  run) do not - `one_review_authors` waives no Review 2 for a merge (ADR-1153).
+  run) do not - `one_review_authors` waives no Review 2 for a merge (ADR-1153). Where Review 2 follows the merge
+  (`Conditions.review2_after`, ADR-1153 amendment of 2026-12-24) it holds nothing, whatever it says.
 - `checks`: only `success` passes - every check of the head and of GitHub's merge commit ran and concluded `success`
   and every workflow and check the trusted lifecycle requires ran on them and passed; `none` (nothing ran but the
   documented skips and the verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not
@@ -61,6 +62,12 @@ pull request of a person in a repository into an allowed base. A link it covers 
 class - in the owner's words of 2026-12-16, "der hub hat keine inteligenz, der kann nicht die art von einem pr
 erkennen" - and merges once every mechanical condition after `not_eligible` holds: both reviews clean at the head, the
 checks green, no conflict, no protected path, no release, no draft, not set off.
+
+With the switch `hub_self_merge` (`agent_hub.automerge.selfmerge`) no head needs a class (`Conditions.self_merge`): the
+hub merges every finished pull request into an allowed base once every condition after `not_eligible` holds, as under a
+merge order; the class stays recorded information. In a repository and base of `selfmerge.REVIEW2_AFTER` Review 2 then
+follows the merge (`Conditions.review2_after`): Review 1 and the checks decide, and a draft leaves draft only once its
+checks passed (`ready_wanted`), since nothing but them is left to wait for.
 
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
@@ -254,11 +261,19 @@ class Conditions:
     """A person's merge order covers the link (ADR-1433, `agent_hub.automerge.orders`): the head needs no class - the
     hub never judges the kind of a pull request - and every other condition holds as for any link. Never stored with
     the link's conditions (`store.conditions_json`); the hub sets it from the orders when it reads the link."""
+    self_merge: bool = False
+    """The hub merges every finished pull request by itself (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`):
+    the head needs no class, every other condition holds. Never stored with the link's conditions; the hub sets it from
+    the switch when it reads the link or the request."""
+    review2_after: bool = False
+    """Review 2 follows the merge of this pull request and does not hold it (`selfmerge.review2_after`, ADR-1153
+    amendment of 2026-12-24). Never stored with the link's conditions, as `self_merge`."""
 
 
 def _unclassed(facts: Facts, conditions: Conditions) -> bool:
-    """`not_eligible` (module docstring): the head is in no class and no merge order covers the link."""
-    return conditions.merge_order is not True and not classed(facts)
+    """`not_eligible` (module docstring): the head is in no class, no merge order covers the link and the hub does not
+    merge every finished pull request by itself."""
+    return conditions.merge_order is not True and conditions.self_merge is not True and not classed(facts)
 
 
 def _release(facts: Facts) -> bool:
@@ -295,7 +310,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("draft_hold", lambda facts, _conditions, _now: facts.draft_hold != "none"),
     ("guard", lambda facts, _conditions, _now: _guard(facts)),
     ("review1", lambda facts, _conditions, _now: facts.review1 != "clean"),
-    ("review2", lambda facts, _conditions, _now: facts.review2 != "clean"),
+    ("review2", lambda facts, conditions, _now: facts.review2 != "clean" and conditions.review2_after is not True),
     ("checks", lambda facts, _conditions, _now: facts.checks != "success"),
     ("migrations", lambda facts, _conditions, _now: _migrations(facts)),
     ("not_mergeable", lambda facts, _conditions, _now: facts.mergeable is not True),
@@ -355,8 +370,11 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     """The draft of the head should be marked ready for review (`store`, "Ready"): it is the first missing condition,
     no person holds it (`draft_hold` `none`), Review 1 of the head is clean, no check failed but the verdicts on A38
     (`red_checks` exactly `False`), and every condition outside `READY_WAITS` holds - Review 2, no fork, no release, an
-    allowed base, no change requested, the text, no protected path, a merge method."""
+    allowed base, no change requested, the text, no protected path, a merge method. Where Review 2 follows the merge
+    (`Conditions.review2_after`) the checks passed as well."""
     if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.red_checks is not False:
+        return False
+    if conditions.review2_after is True and facts.checks != "success":
         return False
     return not any(test(facts, conditions, now) for reason, test in CHECKS if reason not in READY_WAITS)
 

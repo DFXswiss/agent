@@ -76,9 +76,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
   every pass; a pull request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go
   by `_RANK`, the least recently built first within a rank: a live merge request, then a pull request that may be
-  finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, any
-  other change (no build yet, a moved head, a change since the build), and only then the rebuilds of facts that merely
-  aged, a finished pull request's first. At the start of each pass the reader builds the changes, up to
+  finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
+  without facts (no build yet, a moved head), any other change since the build, and only then the rebuilds of facts that
+  merely aged, a finished pull request's first. At the start of each pass the reader builds the changes, up to
   `URGENT_PER_PASS` (`urgent`), then, after its own reads, up to `PER_PASS` of all; `CONCURRENT` builds read at once,
   and each takes the next due pull request when it starts, so a change written meanwhile is the next build (incident of
   2026-12-22: least recently built first alone, about two builds a minute for 360 open pull requests that nearly all
@@ -201,6 +201,11 @@ class Unbuilt(Exception):
 # ---------------------------------------------------------------------------------------------- the read
 
 
+LIGHT_UNREAD = "light_unread"
+"""The kept fact, only ever `True`, of a build that could not read whether the light checks of the head ran: the checks
+of the head or the merge commit, or the workflow runs while the lifecycle requires workflows. `light_missing` is false
+then as well, so the start of the light checks (`agent_hub.prflow.start`) tells unknown from not missing by this fact.
+No part of auto-merge's facts key or decision (`facts_of`)."""
 MEMO_S = 30
 """How long `AppRead` gives an answer again without asking GitHub, in seconds of the reader's clock (module docstring,
 "Read"): far shorter than any rebuild (`REBUILD_S`) and than the age of facts the decision takes (`MAX_AGE_S`), long
@@ -485,9 +490,9 @@ async def _check_facts(
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `red_checks`, `migrations`, what the lifecycle still waits for by name
     (`checks.LIFECYCLE_OPEN`, only when something is open) and what the link's named checks need (`Checked`:
-    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), and the hub's own `check_details` (the module of that
-    name); with `triage` (the pull request of a task in the
-    working mode `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
+    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`), the hub's own `check_details` (the module of that
+    name), and `LIGHT_UNREAD` where they did not read; with `triage` (the pull request of a task in the working mode
+    `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
@@ -503,7 +508,7 @@ async def _check_facts(
     except GitHubAppError as error:
         _swallow(error)
         migrations = "failure"
-    checks_fact, light_missing = "failure", False
+    checks_fact, light_missing, unread = "failure", False, both is None
     ignored: frozenset[int] | None = frozenset()
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
@@ -524,7 +529,7 @@ async def _check_facts(
         required = "success"
         if workflows:
             if runs is None:
-                required = required_workflows = "failure"
+                unread, required, required_workflows = True, "failure", "failure"
             else:
                 light_missing = any(all(run["path"] != path for run in runs) for path in workflows)
                 required_workflows = checks.workflows_state(workflows, runs)
@@ -550,9 +555,11 @@ async def _check_facts(
         "light_missing": light_missing,
         "red_checks": True if both is None else checks.red_checks(*both, verdicts),
         "migrations": migrations,
+        # named for the release page (ADR-1821 section 12)
+        **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
     }
-    if still_open is not None:
-        facts[checks.LIFECYCLE_OPEN] = still_open  # named for the release page (ADR-1821 section 12)
+    if unread:
+        facts[LIGHT_UNREAD] = True
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
@@ -1005,21 +1012,24 @@ _UNMERGEABLE = (
 )
 """The pull request cannot be merged as it is by the reader's own rows: a draft without clean reviews, a conflict of
 its current state, or a failed check."""
+_MOVED = "(f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha)"
+"""The pull request has no kept facts of its current head at all, so nothing can be decided on it."""
 _RANK = (
-    f"(CASE WHEN {_FAILED} THEN 5 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
-    f" WHEN {_CHANGED} THEN 2 WHEN {_FINISHED} THEN 3 WHEN {_UNMERGEABLE} THEN 5 ELSE 4 END)"
+    f"(CASE WHEN {_FAILED} THEN 6 WHEN {_REQUESTED} THEN 0 WHEN ({_FINISHED} OR {_READIED}) AND {_CHANGED} THEN 1"
+    f" WHEN {_MOVED} THEN 2 WHEN {_CHANGED} THEN 3 WHEN {_FINISHED} THEN 4 WHEN {_UNMERGEABLE} THEN 6 ELSE 5 END)"
 )
 """The order of the builds (module docstring, "Due"): 0 a live merge request; 1 a pull request that may be finished
-(`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 any other change - no build
-yet, a moved head, a change of the row, its checks or its review comments since the build (`_CHANGED`); 3 one that
-may be finished whose facts merely aged; 4 facts that merely aged; 5 the aged facts of a pull request that cannot be
-merged anyway (`_UNMERGEABLE`) and a build that failed since the last change (`_FAILED`). Every change comes before
-every rebuild of facts that merely aged (incident of 2026-12-24: with ranks 2 and 3 the other way round, the five-minute
-rebuilds of the finished pull requests filled every pass and the heads that changed waited behind them for an hour or
-had no facts at all - backend#7173 and #7174, front-api#108 and #109, agent#2550, #2561, #2567, #2569). Ranks up to
-`URGENT_RANK` are the changes: they are built first in every pass of the reader, before its queued reads (`build_due`
-with `urgent`)."""
-URGENT_RANK = 2
+(`_FINISHED`) or was taken out of draft (`_READIED`) whose kept facts are not current; 2 a head without facts - no build
+yet or a moved head (`_MOVED`); 3 any other change of the row, its checks or its review comments since the build
+(`_CHANGED`): a push to the base changes every open pull request at once, and a new head never waits behind those; 4 one
+that may be finished whose facts merely aged; 5 facts that merely aged; 6 the aged facts of a pull request that cannot
+be merged anyway (`_UNMERGEABLE`) and a build that failed since the last change (`_FAILED`). Every change comes before
+every rebuild of facts that merely aged (incident of 2026-12-24: with the finished ones' rebuilds before the other
+changes, the five-minute rebuilds of the finished pull requests filled every pass and the heads that changed waited
+behind them for an hour or had no facts at all - backend#7173 and #7174, front-api#108 and #109, agent#2550, #2561,
+#2567, #2569). Ranks up to `URGENT_RANK` are the changes: they are built first in every pass of the reader, before its
+queued reads (`build_due` with `urgent`)."""
+URGENT_RANK = 3
 URGENT_PER_PASS = 24
 """The most builds of a change (ranks up to `URGENT_RANK`) at the start of each reader pass (`agent_hub.pulls.reader`):
 more than the changes of a pass, so none waits for the next (module docstring, "Due")."""
@@ -1618,8 +1628,9 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
-    for name in (REVIEW2_MODEL_READ, READY_HOLD, check_details.KEY, checks.LIFECYCLE_OPEN, UNSTABLE):
-        # the Ready rule's, the tree's and the release page's alone: never part of auto-merge's key or decision
+    for name in (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, check_details.KEY, checks.LIFECYCLE_OPEN, UNSTABLE):
+        # the Ready rule's, the light start's, the tree's or the release page's alone: never part of auto-merge's key or
+        # decision
         facts.pop(name, None)
     if records:
         reviewed = review_columns.words(found.reviews) if found.reviews is not None else ("missing", "missing")

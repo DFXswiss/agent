@@ -21,7 +21,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import starts
 from agent_hub.sessions import taskstate
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH, request
+from tests.platform.hub.capacity.test_work_start import PATH, request, waits
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
@@ -114,7 +114,7 @@ def test_polls_that_judge_nothing_never_wait_for_the_audit_lock(scene: Moves) ->
     waiting_task, waiting = scene.task(state="working")
     scene.desk.offline(scene.room)
     assert _post(scene, request(granted)).json() == {"state": "grant"}
-    assert _post(scene, request(waiting, 2)).json() == {"state": "waiting"}
+    assert waits(_post(scene, request(waiting, 2)).json()) == ("waiting", "busy")
     with ThreadPoolExecutor(max_workers=1) as worker, scene.desk.hub.pool.connection() as writer:
         with writer.transaction():
             writer.execute("SET LOCAL lock_timeout = '5s'")
@@ -135,7 +135,7 @@ def test_polls_that_judge_nothing_never_wait_for_the_audit_lock(scene: Moves) ->
             assert locked is not None
         answer = due.result(timeout=20)
     assert answer.status_code == 200, answer.text
-    assert answer.json() == {"state": "waiting"}  # the device's one grant is still the first session's
+    assert waits(answer.json()) == ("waiting", "busy")  # the device's one grant is still the first session's
 
 
 def test_a_held_poll_answers_moving_and_ends_at_the_backstop_without_the_audit_lock(scene: Moves) -> None:
@@ -145,7 +145,7 @@ def test_a_held_poll_answers_moving_and_ends_at_the_backstop_without_the_audit_l
     scene.desk.offline(scene.room)
     scene.desk.online(scene.short, {**ROOM, "memory_free_mib": 1})
     assert _post(scene, request(session)).json() == {"state": "grant"}
-    assert _post(scene, request(session, action="refuse")).json() == {"state": "waiting"}
+    assert waits(_post(scene, request(session, action="refuse")).json()) == ("waiting", "refused")
     scene.desk.hub.clock.advance(4)
     scene.desk.online(scene.room, ROOM)
     assert _post(scene, request(session)).json() == {"state": "moving"}
@@ -217,7 +217,7 @@ def test_a_refusal_is_judged_and_meets_the_checks_of_the_judged_path(scene: Move
     _, other = scene.task(state="working")
     scene.desk.offline(scene.room)
     assert _post(scene, request(session)).json() == {"state": "grant"}
-    assert _post(scene, request(other, 2)).json() == {"state": "waiting"}
+    assert waits(_post(scene, request(other, 2)).json()) == ("waiting", "busy")
     scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", other)
     assert _post(scene, request(other, 2, action="refuse")).json() == {"state": "closed"}  # no longer live
     assert _post(scene, {**request(session, action="refuse"), "cpus": 4}).is_error  # not the ticket's size
@@ -301,7 +301,7 @@ def test_a_due_poll_answers_what_a_judgement_made_meanwhile_decided(scene: Moves
     _, session = scene.task(state="working")
     scene.desk.offline(scene.room)
     assert _post(scene, request(granted)).json() == {"state": "grant"}
-    assert _post(scene, request(session, 2)).json() == {"state": "waiting"}
+    assert waits(_post(scene, request(session, 2)).json()) == ("waiting", "busy")
     scene.desk.hub.clock.advance(3)  # due
     values = {"device": scene.short.id, "now": scene.now()}
     with ThreadPoolExecutor(max_workers=1) as worker, scene.desk.hub.pool.connection() as writer:

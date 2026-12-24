@@ -31,7 +31,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -136,4 +136,6 @@ def apply_report(connection: Connection, body: VmStateBody) -> None:
             (new, old),
         )
         connection.execute("UPDATE hub.wg_placement SET vm_id = %s WHERE vm_id = %s", (new, old))
+        # the rows of tasks after the global audit lock, the one order of `agent_hub.sessions.taskstate`
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         connection.execute("UPDATE hub.task SET placement_vm_id = %s WHERE placement_vm_id = %s", (new, old))

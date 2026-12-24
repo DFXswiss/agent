@@ -1,13 +1,17 @@
 // The rollout of the pull request's ordered release as the target reports it (ADR-1821 section 11,
 // `core/release/rollout.ts`), below the approval on the page of the release pull request. Nothing is shown before a
-// request is ordered. Then one sentence says how the flow stands - also that nothing is reported yet, that it stopped,
-// that it is incomplete or that a record is not readable -, with the time of the target's last report, and each step stands with its state,
-// device, times and cause. While the page is visible and the rollout has not finished, it is read again every
-// `FRESH_MS`; the steps shown stay while it reads. At most ten steps are shown, the newest, the earlier ones folded.
+// request is ordered. Then one sentence says how the flow stands - also that no target is bound, what the target says
+// without a step, that it stopped, that it is incomplete, that a record is not readable or that the report is too old -,
+// with the target's own reason, the time of its last report, and each step with its state, device, times and cause.
+// While the page is visible and the target has not said its last word (`isOver`), it is read again every `FRESH_MS`;
+// the steps shown stay while it reads. The newest ten steps are shown; the earlier ones are folded, ten to a fold, so
+// no list of this landing page holds more than ten rows (ADR-796).
 import { useEffect, useRef, useState } from 'react';
 import {
   type FlowState,
   isIncomplete,
+  isOver,
+  knownCause,
   readRollout,
   type Rollout,
   type Row,
@@ -73,7 +77,7 @@ export function RolloutSteps({
   useFreshReload(
     app.store,
     () => {
-      if (last.current?.flow.kind !== 'finished') setRound((value) => value + 1);
+      if (last.current === null || !isOver(last.current)) setRound((value) => value + 1);
     },
     FRESH_MS,
   );
@@ -93,14 +97,29 @@ export function RolloutSteps({
 
 const rowKey = (row: Row): string => String(row.n);
 
+/** The rows before the newest ten, ten to a fold. */
+function foldsOf(rows: readonly Row[]): (readonly Row[])[] {
+  const earlier = rows.slice(0, -OVERVIEW_LIMIT);
+  return Array.from({ length: Math.ceil(earlier.length / OVERVIEW_LIMIT) }, (_, index) =>
+    earlier.slice(index * OVERVIEW_LIMIT, (index + 1) * OVERVIEW_LIMIT),
+  );
+}
+
+const rangeOf = (fold: readonly Row[]): string =>
+  fold.length === 1 ? String(fold[0]!.n) : `${fold[0]!.n}–${fold.at(-1)!.n}`;
+
 function Reported({ rollout }: { readonly rollout: Rollout }) {
   const { t } = useI18n();
   const { status, records, flow, cut } = rollout;
-  const earlier = records.rows.slice(0, -OVERVIEW_LIMIT);
   return (
     <>
       <FlowLine flow={flow} />
-      {status !== null && flow.kind !== 'unreported' && (
+      {flow.why !== null && (
+        <p className="m-0 text-sm text-gray-800 [overflow-wrap:anywhere]" data-testid="release.rollout.why">
+          {t('release.rollout.why', { why: flow.why })}
+        </p>
+      )}
+      {status !== null && (
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-gray-600">
           {t('release.rollout.reported')}
           <TimeLabel at={status.status.time} testId="release.rollout.reported" />
@@ -116,18 +135,21 @@ function Reported({ rollout }: { readonly rollout: Rollout }) {
           {t('release.rollout.lost', { count: records.lost })}
         </p>
       )}
-      {earlier.length > 0 && (
-        <Disclosure summary={t('release.rollout.earlier', { count: earlier.length })} testId="release.rollout.earlier">
+      {foldsOf(records.rows).map((fold) => (
+        <Disclosure
+          key={fold[0]!.n}
+          summary={t('release.rollout.earlier', { range: rangeOf(fold) })}
+          testId="release.rollout.earlier"
+        >
           <OverviewList
-            items={earlier}
+            items={fold}
             getKey={rowKey}
             Row={StepRow}
             label={t('release.rollout.steps')}
-            limit={earlier.length}
             testId="release.rollout.earlier.steps"
           />
         </Disclosure>
-      )}
+      ))}
       {records.rows.length > 0 && (
         <OverviewList
           items={records.rows.slice(-OVERVIEW_LIMIT)}
@@ -141,7 +163,16 @@ function Reported({ rollout }: { readonly rollout: Rollout }) {
   );
 }
 
-const FAULTY: readonly FlowState['kind'][] = ['refused', 'stopped', 'incomplete', 'ended_faulty', 'running_faulty'];
+const FAULTY: readonly FlowState['kind'][] = [
+  'refused',
+  'stopped',
+  'incomplete',
+  'ended_faulty',
+  'running_faulty',
+  'failed',
+  'rejected',
+  'stale',
+];
 
 function FlowLine({ flow }: { readonly flow: FlowState }) {
   const { t } = useI18n();
@@ -190,6 +221,7 @@ function StepRow({ item }: RowProps<Row>) {
 
 function Known({ step }: { readonly step: Step }) {
   const { t } = useI18n();
+  const known = knownCause(step);
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
@@ -224,7 +256,7 @@ function Known({ step }: { readonly step: Step }) {
       </div>
       {step.cause !== null && (
         <p className="m-0 text-sm text-gray-800 [overflow-wrap:anywhere]" data-testid="release.rollout.step.cause">
-          {step.cause}
+          {known === null ? step.cause : t(`release.rollout.cause.${known.kind}`, { cause: known.rest })}
         </p>
       )}
     </>

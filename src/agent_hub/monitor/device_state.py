@@ -32,7 +32,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device import runner_version
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.monitor.store import ACTIVE, LIVE_SESSION
 from agent_hub.monitorops import notices
@@ -46,7 +45,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     # KONZEPT E-89: a device below the minimum runner version gets no wake (new work); a run already
     # ordered for it was handed before (`agent_hub.monitor.store` orders no new one there) and stays listed, as do the
     # turns it reports
-    below = runner_version.device_below(request.connection, request.device_id)
+    below = request.runner_below()
     given = [] if below else wgs
     runs = request.connection.execute(
         "SELECT r.task_id, r.id, r.session_id, r.check_version, r.timeout_s, r.ordered_at, ok.id, m.last_ok_at"

@@ -60,6 +60,8 @@ export class TargetsHub {
   readonly approvals: unknown[] = [];
   /** What `GET release-overview` answers (`releaseOverview`; set by a test). */
   overview: () => unknown = () => releaseOverview();
+  /** The target an operator bound, as `GET release-approvals` names it; undefined: the newest target in use. */
+  bound: string | null | undefined = undefined;
   /** The requests that created a target, by ID (a repeat with the same bytes answers the same ID). */
   readonly created = new Map<string, string>();
   /** What `POST release-approvals` answers to each body (set by a test). */
@@ -107,7 +109,10 @@ export class TargetsHub {
       this.serve(id);
       return { id };
     });
-    client.on(`GET /v1/workgroups/${wg}/release-approvals`, () => ({ requests: this.approvals }));
+    client.on(`GET /v1/workgroups/${wg}/release-approvals`, () => ({
+      requests: this.approvals,
+      target: this.bound === undefined ? (this.rows.find((row) => row.retired_at === null)?.id ?? null) : this.bound,
+    }));
     client.on(`GET /v1/workgroups/${wg}/release-overview`, () => this.overview());
     client.on(`POST /v1/workgroups/${wg}/release-approvals`, (body) => this.approve(body as Record<string, unknown>));
   }

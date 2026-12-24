@@ -188,10 +188,10 @@ SELECT {V7}, {V7}, (ARRAY['github', 'openai_subscription', 'openai_api_key', 'cl
   '\\x00', decode(repeat('00', 64), 'hex'), now(), now(), true
 FROM generate_series(1, %(count)s) i
 """
-PREFERRED_READ = "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, ("
+PREFERRED_READ = "SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, t.org_id::text, CASE WHEN"
 """The start of `review2_fallback.OF_TASKS_LIVE` with the column of the preferred model in effect: the measurement
 asserts that it ran, in place of the statement of the fallbacks alone."""
-SEPARATE_READ = "SELECT t.id::text FROM hub.task t WHERE t.id = ANY"
+SEPARATE_READ = "SELECT t.id::text, t.org_id::text, EXISTS ("
 """The start of `review2_fallback.NO_ACCESS_OF_TASKS`, which the route never runs (no statement more, ADR-1191)."""
 
 REPOS = 50

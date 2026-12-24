@@ -89,9 +89,9 @@ export interface DeployRequest {
   readonly nonce: string;
 }
 
-/** `parse_time`: `YYYY-MM-DDTHH:MM:SSZ` of a date that exists (`strptime` refuses February 30th or hour 24). */
+/** `parse_time`: `YYYY-MM-DDTHH:MM:SSZ` of a date that exists (`strptime` refuses February 30th, hour 24 or the year 0). */
 function parseTime(value: string, reason: RequestReason = 'time'): number {
-  if (!TIME.test(value)) refuse(reason);
+  if (!TIME.test(value) || value.startsWith('0000')) refuse(reason);
   const at = Date.parse(value);
   if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 19) !== value.slice(0, 19)) refuse(reason);
   return at;

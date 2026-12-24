@@ -65,7 +65,7 @@ LIVE = ("queued", "running")
 ENDED = ("merged", "refused", "failed", "cancelled")
 STATES = (*LIVE, *ENDED)
 ACTORS = ("user", "hub")
-ORIGINS = ("api", "auto_merge", "merge_order", "coordinator")
+ORIGINS = ("api", "auto_merge", "merge_order", "coordinator", "records_outside")
 FOLLOW_SECONDS = 5.0
 FOLLOW_DEFAULT = 600
 FOLLOW_MAX = 3600
@@ -626,7 +626,7 @@ def register(tree: Tree) -> None:
         group,
         "request",
         command(_request),
-        "ask the hub to merge exactly one head of a pull request; a release base needs --release",
+        "have the hub merge exactly one head it does not merge by itself; a release base needs --release",
         writes=True,
         example="agent-platform merge request <owner>/<name>#<n> --wg <wg_id> --base develop --head <sha>",
         words="mergeanfrage anfragen mergen zusammenführen merge request ask hub",
@@ -677,7 +677,7 @@ def register(tree: Tree) -> None:
         group,
         "grants",
         command(_grants_cmd),
-        "the merge grants of a workgroup: who may ask the hub to merge which repository into which base",
+        "the merge grants of a workgroup: under whose name the hub merges which repository into which base",
         example="agent-platform merge grants --wg <wg_id>",
         words="mergerechte berechtigung freigabe merge grants rights",
         then="agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop",

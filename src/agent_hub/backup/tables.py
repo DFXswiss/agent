@@ -322,7 +322,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("monitor_message", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
-    # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
+    # the tasks a person pinned in "Who started whom" (ADR-715; listed first there), open and ended ones: the org's
+    # rows
     TableRule("task_pin", ORG_ROWS),
     # the central repository overview (ADR-1035): the watched list of the org and what its reader reported
     TableRule("repo_watch", ORG_ROWS),
@@ -332,6 +333,7 @@ RULES: tuple[TableRule, ...] = (
     # the pull requests of the core repositories the hub reads itself (ADR-1137 section 4): the repository first, its
     # branches, pull requests, checks, review comments, changes and task links after it (foreign keys)
     TableRule("core_repo", ORG_ROWS),
+    TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
@@ -711,6 +713,8 @@ RULES: tuple[TableRule, ...] = (
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
+    # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
+    TableRule("pr_link_pull", WG_ROWS),
     # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
     TableRule("pr_link_watch", WG_ROWS),
     TableRule("pr_link_notice", WG_ROWS),
@@ -901,6 +905,20 @@ EXCLUDED: Mapping[str, str] = {
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
+    ),
+    **dict.fromkeys(
+        (
+            "report_task",
+            "report_topic",
+            "report_sprint_series",
+            "report_sprint",
+            "report_scope_wg",
+            "report_worklog",
+            "report_cursor",
+        ),
+        "the projections of the reports and their cursor (migration 20261219174310_reports, WM-12), derived from"
+        " hub.audit: a restored hub has no row (the job has not projected), and its job projects the restored audit"
+        " again from the first row",
     ),
     "topic_move_scan": (
         "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"
