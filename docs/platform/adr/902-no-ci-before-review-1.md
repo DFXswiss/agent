@@ -462,11 +462,14 @@ itself are byte-identical to the tip of develop, where the gate's pull requests 
 does not succeed runs them (fail closed).
 A dispatch on develop, staging or main always runs them: on develop the comparison would compare the tip with itself
 (the ref is compared with case, as in the job's first step, so a branch `Develop` is compared like any feature branch).
+Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md), its amendment "a manual run of `check` on `staging` runs what its push run runs": a dispatch on exactly `refs/heads/staging` runs what the push run of staging runs, the platform consistency tests alone, with no web part, no release build part and no launcher part.
+A dispatch on develop or main still always runs them.
 Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
 together.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the owner's correction of ADR-1921).
 Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push runs them no more; the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` of the release suites, which the release gate requires, and every release build runs `build-check.mjs` itself and refuses a failing build.
+Changed by the amendment of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): a dispatch compares with the merge base, not with the tip of develop, so it skips them when the branch changes none of these paths.
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.

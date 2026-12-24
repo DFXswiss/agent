@@ -12,9 +12,12 @@ ADR-075 addendum 12, 03-api.md sections 4.6.2, 4.11 and 6.2, 02-data-model.md se
 - `PUT /v1/platform/devices/{device}/pause` with `paused: true` on a device a release closed takes it over for the operator (`changed: true`, the time stays), so the end of that rollout does not open it.
 - `audit/device.pause.json` and `audit/device.resume.json`: optional `release` and `commit`, written with `actor_kind` `hub` by the operator commands `agent-hub release pause` and `agent-hub release reopen`.
   A newer release request that takes over the pause of an older one writes `device.pause` as well; a device of an organization is never closed for a release.
+  Optional `replaced` in `audit/device.pause.json`: the ID of the release request whose pause a platform operator took over (`actor_kind` `user`).
 - No new route, error code or waiting reason: a device closed for a release counts as offline for every new placement, like every closed device.
-- Fixtures: `fixtures/audit/device.pause/{valid/release.json,invalid/short-commit.json}`, `fixtures/audit/device.resume/valid/release.json`, `fixtures/api/platform-device-pause.response/valid/release.json`, `fixtures/api/platform-fleet.response/valid/figures.json`.
+- Fixtures: `fixtures/audit/device.pause/{valid/release.json,valid/replaced.json,invalid/short-commit.json,invalid/short-replaced.json}`, `fixtures/audit/device.resume/valid/release.json`, `fixtures/api/platform-device-pause.response/valid/release.json`, `fixtures/api/platform-fleet.response/valid/figures.json`.
 
-Rollout: hub migration `20261224111851_device_release_pause`, then the hub, then the runners, whose raise file is `runner_raises/PR-2498.json` (kind `rule`, the hub's minimum stays).
+Rollout: hub migration `20261224111851_device_release_pause` before the hub; hub and runners in either order, as a rule the hub first.
+An older hub ignores the header, and a new hub stores the commit when the runner connects to it.
+The raise file of the runners is `runner_raises/PR-2498.json` (kind `rule`, the hub's minimum stays).
 A runner from before this change names no commit, so `agent-hub release runs` cannot prove its release.
 The guest is not changed.

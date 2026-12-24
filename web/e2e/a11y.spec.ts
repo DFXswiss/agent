@@ -1,31 +1,12 @@
-// Keyboard and assistive-technology behaviour of 06-web.md section 12.3 on the desktop and both phone projects:
-// the skip link is the first tab stop and moves the focus to the screen, the focus is always visible, the "More"
-// sheet traps the focus and gives it back on Escape, `prefers-reduced-motion` stops transitions, and the connection
-// state is announced in a polite live region. The axe-core checks of every route are part of the route sweeps
-// (`responsive.spec.ts`, `devices/responsive.spec.ts`).
+// Keyboard and assistive-technology behaviour of the signed-in pages (06-web.md section 12.3) on the desktop and both phone
+// projects: the "More" sheet traps the focus and gives it back on Escape, the connection state is announced in a polite
+// live region, and an open on-screen keyboard keeps the composer in view. The sign-in page is in `shared/a11y.spec.ts`;
+// the axe-core checks of every route are part of the route sweeps (`shared/responsive.spec.ts`,
+// `devices/responsive.spec.ts`).
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { NARROW } from './helpers/layout-checks.ts';
 import { onboard } from './helpers/onboard.ts';
-
-test('the skip link is the first tab stop, visible when focused, and moves the focus to the screen', async ({
-  page,
-}) => {
-  await page.goto('/login');
-  await expect(page.getByTestId('login.submit')).toBeEnabled();
-  await page.keyboard.press('Tab');
-  const skip = page.getByTestId('shell.skip');
-  await expect(skip).toBeFocused();
-  const box = (await skip.boundingBox())!;
-  expect(box.height).toBeGreaterThanOrEqual(44);
-  await page.keyboard.press('Enter');
-  await expect(page.locator('#content')).toBeFocused();
-  // the next tab stop is inside the screen, and its focus is visible
-  await page.keyboard.press('Tab');
-  const focused = page.locator(':focus');
-  expect(await focused.evaluate((element) => element.closest('#content') !== null)).toBe(true);
-  expect(await focused.evaluate((element) => getComputedStyle(element).outlineStyle)).toBe('solid');
-});
 
 test('the More sheet traps the focus and returns it on Escape; the connection is announced', async ({
   page,
@@ -79,15 +60,4 @@ test('an open on-screen keyboard hides the bottom navigation and keeps the compo
   await expect(page.getByTestId('shell.bottom')).toHaveCount(0);
   await expect(page.getByTestId('composer.prompt')).toBeFocused();
   await expect(page.getByTestId('composer.prompt')).toBeInViewport();
-});
-
-test('prefers-reduced-motion stops transitions and animations', async ({ newContext }) => {
-  const still = await (await newContext({ reducedMotion: 'reduce' })).newPage();
-  await still.goto('/login');
-  await expect(still.getByTestId('login.page')).toBeVisible();
-  expect(await still.evaluate(() => getComputedStyle(document.body).transitionDuration)).toBe('1e-05s');
-  const moving = await (await newContext({ reducedMotion: 'no-preference' })).newPage();
-  await moving.goto('/login');
-  await expect(moving.getByTestId('login.page')).toBeVisible();
-  expect(await moving.evaluate(() => getComputedStyle(document.body).transitionDuration)).toBe('0s');
 });

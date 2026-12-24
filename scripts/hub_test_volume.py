@@ -1604,7 +1604,9 @@ class Seeder:
         every tenth of the first topic -, each live one named by its sealed `rule.profile`, so the landing pages show
         ten of many and the full lists read the archived ones page by page; and `rule_runs` runs of the newest rule on
         the tasks of the organization's workgroup in every outcome, more than the rule's page shows (ten) and than one
-        page of its full list. Rows inserted directly like the tasks themselves. Returns the newest rule."""
+        page of its full list, the first half of them on the big task with an open offer of its newest run (WM-15b: the
+        task page shows five runs and the offer, the task's full list reads more than one page of 200). Rows inserted
+        directly like the tasks themselves. Returns the newest rule."""
         start = now() - timedelta(days=2)
         live = counts["rules_live"]
         rules = [str(uuid7()) for _ in range(counts["rules"])]
@@ -1640,7 +1642,8 @@ class Seeder:
                 newest,
                 org.id,
                 org.wg,
-                tasks[2 + index % 400],
+                # the first half on the big task, more than one page of its full list (WM-15b: 200 a page)
+                tasks[0] if index < counts["rule_runs"] // 2 else tasks[2 + index % 400],
                 f"task:{index}",
                 str(uuid7()),
                 index % 3,
@@ -1662,6 +1665,13 @@ class Seeder:
                 " event_key, chain_id, depth, outcome, acted_as, at)"
                 " VALUES (%s, %s, 1, %s, %s, %s, 'children_done', 1, %s, %s, %s, %s, %s, %s)",
                 runs,
+            )
+            # the open offer of the newest run on the big task, to any writer (WM-15b: its task page shows it)
+            offered = runs[counts["rule_runs"] // 2 - 1]
+            cursor.execute(
+                "INSERT INTO hub.automation_offer (id, rule_id, run_id, org_id, wg_id, task_id, offered_to, created_at,"
+                " state) VALUES (%s, %s, %s, %s, %s, %s, NULL, %s, 'open')",
+                (str(uuid7()), newest, offered[0], org.id, org.wg, tasks[0], offered[-1]),
             )
         # the newest rule - the one whose page is measured - has the longest description the contract takes in the most
         # lines (1,000 lines of one character, 1,999 characters), so the calm guard measures its preview (ADR-796 C2)

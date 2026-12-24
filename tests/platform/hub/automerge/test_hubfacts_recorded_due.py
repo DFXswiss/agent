@@ -95,7 +95,7 @@ def test_the_record_s_probe_reads_its_unique_index(scene: Scene, owner: psycopg.
         plan = "\n".join(
             str(row[0])
             for row in connection.execute(
-                f"EXPLAIN {query}", {"stale": scene.desk.hub.clock(), "limit": hubfacts.PER_PASS}
+                f"EXPLAIN {query}", {**hubfacts._params(scene.desk.hub.clock()), "limit": hubfacts.PER_PASS}
             ).fetchall()
         )
     lines = plan.splitlines()

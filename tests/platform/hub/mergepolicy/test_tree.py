@@ -225,6 +225,29 @@ def test_a_blocker_is_an_entry_of_the_review_that_names_it_and_never_of_the_othe
     assert named["children"][-1]["found"]["values"] == {"count": 3}
 
 
+@pytest.mark.parametrize(
+    ("word", "blockers", "given", "named"),
+    [("missing", None, "review_follows", "review_follows"), ("defects", 2, "review_found", "blockers_after")],
+)
+def test_a_review_that_follows_the_merge_needs_nothing_before_it_and_says_so(
+    word: str, blockers: int | None, given: str, named: str
+) -> None:
+    second = () if blockers is None else (tree.Review(2, blockers, NOW),)
+    rules = rules_of(tree.FEATURE, review2=("not_applicable", word))
+    found = answer(source(rules=rules, reviews=(tree.Review(1, 0, NOW), *second)))
+    assert_shape(found)
+    for kind, code in (("review2_given", given), ("review2_blockers", named)):
+        node = path_of(found, kind)[-1]
+        assert (node["state"], node["found"]["code"]) == (tree.NOT_NEEDED, code)
+    assert found["done"] == len(found["points"])
+
+
+def test_a_class_that_holds_nothing_any_more_is_still_told() -> None:
+    found = answer(source(rules=rules_of(tree.FEATURE, not_eligible=("not_applicable", "unknown_reason"))))
+    node = path_of(found, tree.PLACES["not_eligible"])[-1]
+    assert (node["state"], node["found"]["code"]) == (tree.NOT_NEEDED, "class_unproven")
+
+
 def test_the_switch_that_leaves_the_blockers_out_leaves_their_entries_out() -> None:
     rules = rules_of(tree.FEATURE)
     rules["rules"] = [rule for rule in rules["rules"] if rule[0] != "merge_blockers"]
