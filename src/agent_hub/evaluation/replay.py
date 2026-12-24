@@ -108,8 +108,9 @@ class Pull:
 
     @property
     def lifted(self) -> frozenset[str]:
-        """The failing rules that hold nothing back here (module docstring)."""
-        return LIFTED | {"review2"} if self.review2_after else LIFTED
+        """The failing rules that hold nothing back here (module docstring). Where Review 2 follows the merge, that is
+        also `merge_blockers`, which counts both reviews: a blocker of Review 1 fails `review1` as well."""
+        return LIFTED | {"review2", "merge_blockers"} if self.review2_after else LIFTED
 
 
 @dataclass

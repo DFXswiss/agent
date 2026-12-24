@@ -240,6 +240,7 @@ class Source:
     base: str
     state: str
     mergeable: str | None
+    """GitHub's answer on a conflict with the base as it is now; None while a move of the base made it old."""
     now: datetime
     pull_read_at: datetime
     rules: Mapping[str, Any] | None = None
