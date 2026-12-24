@@ -286,7 +286,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
     assert writer.execute(projector.RECORDED, recorded["many"]).fetchone() is not None
     assert writer.execute(projector.RECORDED, recorded["many_absent"]).fetchone() is None
     # the index holds `seq` after the commit's columns, so the lookup is bound by its delivery, not by the commit's
-    # records (hub migration `20261224090002_github_mirror_reason_head_seq`)
+    # records (hub migration `20261224090004_github_mirror_reason_head_seq`)
     indexed = writer.execute("SELECT indexdef FROM pg_indexes WHERE indexname = 'gh_sync_reason_head'").fetchone()
     assert indexed is not None
     assert "(repository_id, head_sha, seq)" in indexed[0]
