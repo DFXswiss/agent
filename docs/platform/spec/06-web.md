@@ -2617,10 +2617,11 @@ The task list links here
   `session_id`, whose operation is the to-do; of that writer's events the earliest counts, and when they carry
   different words the to-do has none; one that is not found or does not open reads "This to-do cannot be opened
   here.".
-  A to-do of origin `order` is read like a person's: the event `task.todo` whose `ref` is the to-do and whose author is its `created_by`, the author who signed the task's creation (the person, or the person's agent with its own identity), the earliest of them, which is the event the hub keeps as its `text_event_id`.
-  A session's to-do is named by its operation, so the event found is its text; a person's or an order's to-do names no
-  event in the list answer, so its text opens only after the walk over the task's events reached their start (bounded;
-  at the bound or on a failure it stays unopened).
+  A to-do of origin `order` is read only from the event its creation stored, the `text_event_id` of its row (added to the answer by DFXswiss/agent#2412): a `task.todo` whose `ref` is the to-do and whose author is its `created_by` (the person, or the person's agent with its own identity).
+  When that event does not open, or the row names no `text_event_id`, the to-do has no text; a later event of the same author never takes its place.
+  A session's to-do is named by its operation and an order's by its event, so the event found is its text; a person's
+  to-do names no event, so its text opens only after the walk over the task's events reached their start (bounded; at
+  the bound or on a failure it stays unopened).
   The card is the compact overview of the list (calm pages C3): the first ten of the hub's first page, then "Show all
   {n}" (`todos.overview.show-all`) - or, while the hub has a further page, "Show all to-dos"
   (`todos.overview.remainder`) - to the task's full list.
