@@ -1,7 +1,8 @@
 """U-HUB-contexts (ADR-1316 work package P8, second slice): while the switch `pr_outcomes_book` is on, the comparison's
 pass books the hub's own outcome of a covered link (`agent_hub.tasks.hub_booking`), and the device's report of a link
-the hub booked is counted per day as agreeing or differing instead of written (`agent_hub.tasks.completion.report`).
-While it is off, the device's report books as before.
+the hub booked is counted per day as agreeing or differing instead of written (`agent_hub.tasks.completion.report`)
+while the link stays covered, and taken again once it left coverage, except over a merge the hub booked. While it is
+off, the device's report books as before.
 
 Red on the first slice: the hub booked nothing from its own state - every outcome of a session's link came from the
 device's report or the watch's booking of a merge at its own time of the read - and a device's report always overwrote

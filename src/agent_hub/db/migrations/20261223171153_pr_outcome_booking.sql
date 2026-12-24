@@ -1,4 +1,4 @@
--- 20261223171153_pr_outcome_booking: the hub's booking of covered links' outcomes from its own state and the day's counts of device items it leaves alone (ADR-1316 P8, second slice)
+-- 20261223171153_pr_outcome_booking: the hub's booking of covered links' outcomes from its own state and the day's counts of device items for the links whose outcome it holds (ADR-1316 P8, second slice)
 -- requires: 0019_session_context
 -- requires: 20261210092540_row_history
 -- requires: 20261223040233_pr_outcome_compare
@@ -10,14 +10,15 @@
 -- actor when the outcome changes.
 --
 -- `pr_link_outcome_booking`: one row per link the hub booked, written by each of its bookings. While the switch is on,
--- `POST /v1/device/pr-outcomes` leaves a link with a row alone; while it is off the device's report books every link as
--- before (the fallback) and the rows stay. Every change of a watched column and the removal with its link (`ON DELETE
--- CASCADE`, as `pr_link_outcome_compare`) are kept in `hub.row_history` by the trigger `pr_link_outcome_booking_history`
--- (E-66); the hub never deletes.
+-- `POST /v1/device/pr-outcomes` leaves a link with a row alone until the comparison's pass wrote that the link left
+-- coverage (`pr_link_outcome_compare.covered` false), and a booked merge for good; while it is off the device's report
+-- books every link as before (the fallback) and the rows stay. Every change of a watched column and the removal with
+-- its link (`ON DELETE CASCADE`, as `pr_link_outcome_compare`) are kept in `hub.row_history` by the trigger
+-- `pr_link_outcome_booking_history` (E-66); the hub never deletes.
 --
--- `pr_link_outcome_report_day`: per UTC day, how many items of devices' reports for links the hub booked had the hub's
--- outcome at the same second (`agrees`) or not (`differs`): a device that disagrees is counted, never silently taken. An
--- update only adds (the pattern of `pr_link_outcome_compare_day`).
+-- `pr_link_outcome_report_day`: per UTC day, how many items of devices' reports for links whose outcome the hub holds
+-- had the hub's outcome at the same second (`agrees`) or not (`differs`): a device that disagrees there is counted, not
+-- silently taken. An update only adds (the pattern of `pr_link_outcome_compare_day`).
 
 CREATE TABLE hub.pr_link_outcome_booking (
   wg_id      uuid        NOT NULL,

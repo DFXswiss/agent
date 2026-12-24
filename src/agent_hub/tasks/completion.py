@@ -808,7 +808,7 @@ def report(
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-outcomes` in one transaction (module docstring); `root_key` lets a central executor report
     for sessions on platform devices (none: only the device's own sessions); `booking` (the switch `pr_outcomes_book`)
-    leaves the links the hub has booked from its own state alone and counts their items (`_record`,
+    leaves the links whose outcome the hub holds from its own state alone and counts their items (`_record`, `_HELD`,
     `agent_hub.tasks.hub_booking`). The statements go out in pipeline mode: a statement whose answer the request does
     not read (a kept row, an audit row, a notice) costs no wait of its own (ADR-1191: a page of `MAX_ITEMS` items
     within 100 ms)."""
