@@ -157,6 +157,20 @@ MARKED_SQL = (
 source database may lie above every transaction of the restored one, and it counts as a mark only once this database's
 transactions pass it - the backfill of every restored workgroup counts its tasks anyway."""
 
+MARKED_IN_SQL = (
+    "SELECT m.id FROM ((SELECT t.id FROM hub.task t WHERE t.wg_id = ANY({wgs}) AND t.count_xid >= {w}"
+    " AND t.count_xid < " + XMAX_SQL + " LIMIT {n}) UNION (SELECT a.task_id FROM hub.task_attention a"
+    " WHERE a.wg_id = ANY({wgs}) AND a.count_xid >= {w} AND a.count_xid < " + XMAX_SQL + " LIMIT {n})) m(id)"
+)
+"""The tasks of the workgroups `{wgs}` marked at or above a watermark `{w}`, for a request: each table's ranges of the
+indexes `task_count_wg_xid` and `task_attention_count_wg_xid` (migration `20261224090001_task_counts_wg_xid_index`),
+read only for the requested workgroups and cut at `{n}` (`READ_PENDING_MAX + 1`) before the two are de-duplicated - the
+marks of other workgroups are never read, and no request reads more than `2 * {n}` marks (Review 2 of #2239 at 3168418,
+finding 1). The answer is exact while neither part reached `{n}`; when one did, the request holds more than
+`READ_PENDING_MAX` marked tasks and takes no correction (`read_kept`, `counted_people`, `status`). A task never changes
+its workgroup (no write of `hub.task.wg_id` after its insert), and its attention record carries the task's workgroup,
+so a mark of either table is found by the workgroup it counts in. The job's fold reads every mark (`MARKED_SQL`)."""
+
 Key = tuple[str, str, str, str, str]
 """`(state, status, urgency, category, reason)`; `''` for a task without an attention record."""
 ClosedKey = tuple[datetime, str, str, str]
@@ -401,7 +415,7 @@ def _read_sql(source: str | None, *, slots: bool) -> str:
         ),
         pending,
     ]
-    ctes = ["p AS (" + MARKED_SQL.format(w="%(w)s") + ")"]
+    ctes = ["p AS (" + MARKED_IN_SQL.format(wgs="%(wgs)s", w="%(w)s", n="%(pending)s") + ")"]
     if source in _MINE_SOURCES:
         ctes.append(_MINE_SET)
         parts.append(_part(4, "FROM s", aux="s.v"))
@@ -415,7 +429,8 @@ seeded scene of inventory M-PR2196, 33 ms of a 40 ms statement at 100,000 tasks)
 
 Each is the read of the kept counts in one statement, so in one snapshot (module docstring): part 0 the counted
 workgroups that are `ready`, part 1 the kept counts per key (of the selection), part 2 the closed tasks at or after
-`since`, part 3 the tasks marked at or above the watermark `w` with their key now, whether the key last counted belongs
+`since`, part 3 the tasks of the workgroups marked at or above the watermark `w` (`MARKED_IN_SQL`: each table's marks
+cut at `pending` before they are de-duplicated) with their key now, whether the key last counted belongs
 to their workgroup's generation, and that key; part 4, for `mine=1`, the caller and the caller's agents. The watermark
 is a value of the statement, read just before it (`read_kept`): as a sub-select its value is unknown to the planner
 when it plans the ranges of the marks, which it then estimates with the default share of a range instead of the
@@ -702,7 +717,8 @@ def counted_people(
     sums = "".join(f", sum(c.tasks) FILTER (WHERE {condition}) AS c{i}" for i, (condition, _) in enumerate(per_state))
     totals = "".join(f", sum(s.c{i})::bigint" for i in range(len(WORK_STATES)))
     statement = (
-        "WITH p AS (" + MARKED_SQL.format(w="%s") + "), c AS (SELECT c.value, c.state, c.status, c.urgency,"
+        "WITH p AS (" + MARKED_IN_SQL.format(wgs="%s", w="%s", n="%s") + "), c AS (SELECT c.value, c.state, c.status,"
+        " c.urgency,"
         " NULLIF(c.category, '') AS category, NULLIF(c.reason, '') AS reason, c.tasks FROM hub.task_count_by c"
         " WHERE c.wg_id = ANY(%s) AND c.dim = 'subject' AND c.tasks > 0)"
         f" SELECT 0, NULL::uuid, count(*) FILTER (WHERE {_BY_READY}), NULL::bigint, "
@@ -721,8 +737,12 @@ def counted_people(
         + _PEOPLE_PENDING
     )
     params = [
+        wanted,
         watermark,
+        READ_PENDING_MAX + 1,
+        wanted,
         watermark,
+        READ_PENDING_MAX + 1,
         wanted,
         wanted,
         list(ACTIVE_STATES),
@@ -1570,13 +1590,12 @@ def status(connection: Connection, wgs: Iterable[UUID]) -> dict[str, Any]:
     fact of the hub's code that names no tenant -, never a figure every tenant's writes move (a count of rounds, the
     time of the last change, the marks of other workgroups): the route needs only `org:member` (Review 2 of #2196)."""
     wanted = sorted(set(wgs))[:WORKGROUPS_MAX]
+    # the marks of `wanted` alone, each table's cut before they are de-duplicated (`MARKED_IN_SQL`)
+    marks = MARKED_IN_SQL.format(wgs="%s", w="j.watermark", n="%s")
     job = connection.execute(
-        "SELECT attempts, failed_at, error, (SELECT count(*) FROM (SELECT t.id FROM hub.task t"
-        f" WHERE t.count_xid >= j.watermark AND t.count_xid < {XMAX_SQL} AND t.wg_id = ANY(%s)"
-        " UNION SELECT a.task_id FROM hub.task_attention a"
-        f" WHERE a.count_xid >= j.watermark AND a.count_xid < {XMAX_SQL} AND a.wg_id = ANY(%s) LIMIT %s) m)"
+        f"SELECT attempts, failed_at, error, (SELECT count(*) FROM (SELECT p.id FROM ({marks}) p LIMIT %s) m)"
         " FROM hub.task_count_job j WHERE j.id = 1",
-        (wanted, wanted, READ_PENDING_MAX + 1),
+        (wanted, READ_PENDING_MAX + 1, wanted, READ_PENDING_MAX + 1, READ_PENDING_MAX + 1),
     ).fetchone()
     # before the job's first pass it has no row: nothing failed, nothing marked since
     attempts, failed_at, error, marked = job or (0, None, None, 0)

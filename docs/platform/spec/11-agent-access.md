@@ -1115,7 +1115,10 @@ name of the zone) –, and the client part is evaluated over the rows the hub an
 the same zone.
 The answer names the zone (`tz`), what went to the hub (`plan.hub`) and whether a part was evaluated
 here; `count` is the hub's count (`source: hub`, with `--group-by` its `groups`) for a query without a client part
-and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `locked`, `complete`); `locked` is
+and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `locked`, `complete`); while the hub
+counts the tasks again (contracts/changes/KEPT-COUNTS.md: an empty or order-only query, also with `--state`), `count`
+is `{"source": "hub", "counting": {"reason": "building"|"marked"}}` without `total`, the rows read stay the answer's
+`tasks`, and no figure is made up (Review 2 of #2239 at 3168418, finding 3); `locked` is
 the number of scanned rows the search passed over because a field the query reads is locked for the reader - rows
 whose answer the readable fields do not fix, so each may belong to the result.
 A text that is no query,

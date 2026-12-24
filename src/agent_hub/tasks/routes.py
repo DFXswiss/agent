@@ -425,7 +425,9 @@ def _with_people(
     rows = kept.counted_people(connection, wgs, state=state, ticket=ticket) if alone else None
     if rows is not None:
         return {**body, "people": people.answer([(r.person, r.open, r.active, r.by_work_state) for r in rows])}
-    if alone and not kept.present_fits(connection, wgs):
+    # a grouped request reads every task for its counters and groups (`read.count_tasks`): `counting` would drop the
+    # groups it has, so its `people` take the present read beside them (Review 2 of #2239 at 3168418, finding 2)
+    if alone and more.get("group") is None and not kept.present_fits(connection, wgs):
         return {"counting": kept.counting(connection, wgs, by=True)}
     found = people.count_people(connection, wgs, state=state, clauses=ticket.clauses(), where=where)
     return {**body, "people": found}

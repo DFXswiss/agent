@@ -20,8 +20,10 @@ The new route shows the state of that job and of each workgroup; it belongs to n
 
 - `api/objects.json` `task_counts` (the answer of both counter routes): either the figures as before, or `{counting: {reason}}` alone (`task_counts_counting`, part 2 of #2239, Review 2 at b4948d6, finding 1).
   The hub answers it for a request the kept counts would answer (no query, grouping or second selection; with `people=1` also no person, topic or "My tasks") while they cannot answer exactly and the counted workgroups hold more than 5,000 tasks, whose present read takes longer than the 100 ms of a request (inventory V67).
+  A request with a grouping never answers it, also not for its `people`: it reads every task for its groups, and its `people` are read beside them (Review 2 at 3168418, finding 2).
   `reason` is `building` while a counted workgroup's counts are built or start again (also its people counts), and `marked` while more tasks were written since the job's last round than one request folds.
-  The web client shows that the tasks are being counted and asks again after five seconds, the tool passes `counts: {counting: {reason}}` on; neither shows a figure for it.
+  The web client shows that the tasks are being counted and asks again after five seconds while its tab is shown (a hidden tab asks nothing and asks once when shown again), the tool passes `counts: {counting: {reason}}` on; neither shows a figure for it.
+  `task search` of the tool answers an empty or order-only query then with its rows and `count: {source: "hub", counting: {reason}}` without `total` (Review 2 at 3168418, finding 3).
   A client of before this change reads the answer as one of another form and shows the counters as failed, never a wrong figure.
   Part 1 (#2196) read every task in the same states; the counters of both parts now answer by this one rule.
 

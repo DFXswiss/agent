@@ -14,6 +14,7 @@ import { awaitedOpeners, loadPeopleCounts, type PeopleCounts, pullOpeners } from
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { useLiveReload } from '../../hooks/useLiveReload';
+import { usePageShown } from '../../hooks/usePageShown';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 
@@ -85,9 +86,12 @@ export function usePeopleCounts(
   const [round, setRound] = useState(0);
   const [loaded, setLoaded] = useState<LoadedPeople>(NONE);
   useLiveReload(app.store, () => setRound((value) => value + 1));
+  // a hidden tab reads nothing - no retry while the hub counts either; shown again, it reads once at once
+  // (`core/net/visibility.ts`, as `useTaskCounts`)
+  const shown = usePageShown();
   const pending = !enabled || key === '' || countsPending(orgs, excluded, picked);
   useEffect(() => {
-    if (pending) return;
+    if (pending || !shown) return;
     let current = true;
     const chosen = pickedKey === '' ? [] : pickedKey.split(',');
     const left = excludedKey === '' ? [] : excludedKey.split(',');
@@ -113,6 +117,6 @@ export function usePeopleCounts(
       current = false;
       if (retry !== undefined) clearTimeout(retry);
     };
-  }, [app, pending, key, excludedKey, pickedKey, filter, signature, attention, round]);
+  }, [app, pending, shown, key, excludedKey, pickedKey, filter, signature, attention, round]);
   return pending ? NONE : loaded;
 }

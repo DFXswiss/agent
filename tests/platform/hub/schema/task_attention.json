@@ -21,7 +21,8 @@
     "(org_id, category, since DESC, task_id DESC)",
     "(wg_id, category, since)",
     "(owner_id, category, wg_id)",
-    "(count_xid) WHERE (count_xid IS NOT NULL)"
+    "(count_xid) WHERE (count_xid IS NOT NULL)",
+    "(wg_id, count_xid) WHERE (count_xid IS NOT NULL)"
   ],
   "closed": [
     ["category", ["needs_decision", "blocked", "working", "done"]],
