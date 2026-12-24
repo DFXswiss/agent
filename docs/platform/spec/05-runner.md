@@ -4380,6 +4380,7 @@ side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; a
 `MAX_SLOTS`, the subscriptions a user may hold -, a further root is `busy`).
 
 `github.release_review` (`agent_runner.github.release_review`, ADR-1821 section 7) gives the GitHub approval of a release of DFXswiss/agent for the person who approved it.
+On a runner device this is an open deviation from E-62, E-78 and E-93 (KONZEPT part D): it ends when the central executor takes the request, at the latest with P6 of ADR-538 (devices of an organization: D-538-1).
 The device refuses a request that an agent or a session signed, parses the release text strictly (`github.release_text`), verifies the passkey SSHSIG over exactly this text for the RP ID and origin of its own `hub_url` (`crypto.deploysig.sshsig`, a checked copy of the hub's module) and checks the expiry.
 It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
 It reads at GitHub, never from a kept answer: the account, its right to write the repository, the pull request (open, `staging` into `main`, at the text's head), the head of `main` (the text's base) and the account's newest review.

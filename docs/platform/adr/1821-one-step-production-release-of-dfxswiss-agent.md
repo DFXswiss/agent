@@ -123,9 +123,11 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 
 **Amendment of 2026-12-24, the owner's decision:** the approval GitHub requires for `main` is part of the one release button.
 The act of the person who approves the release with their approval passkey also gives that person's GitHub approval of exactly the released commit; it replaces for this one review the rule that the platform submits none.
+The decision covers the approval as part of the button, in that person's own name through their connected account, only after their verified passkey approval and only for that commit; it names no device.
+That a device submits the review is how this amendment builds it, and where that is a runner device it is an open deviation from E-62, E-78 and E-93 ([KONZEPT part D](../KONZEPT.md#d-offen)): it ends when the central executor takes the request, at the latest with P6 of [ADR-538](538-a-runner-is-only-hardware.md), for devices of an organization with D-538-1.
 
 - The browser seals a device request `github.release_review` with the release text, the approval's signature and the approval key to a device that may read the person's credentials, and hands it in with the approval (`review` of `POST /v1/workgroups/{wg}/release-approvals`).
-- That device is the one the hub prefers for every request that needs a credential: an online device of the person's organization keeps its place, else a central executor takes the request in place of a platform device; only when none is online the page seals it to one that is not.
+- That device is the one the hub prefers for every request that needs a credential: an online device of the person's organization keeps its place until D-538-1 is decided, else a central executor takes the request in place of a platform device; only when none is online the page seals it to one that is not.
 - The hub stores it, and thereby releases it, only in the transaction in which that approval was verified and ordered the merge; a refused approval and an approval that does not order the merge release nothing, and no other route takes the kind.
 - The device trusts nothing of the hub or the body.
   It refuses a request that the person's own identity did not sign (an agent, a session), parses the text strictly, verifies the passkey signature over exactly this text for the RP ID and origin of its own configured hub, and checks the expiry.
@@ -209,7 +211,7 @@ A target a workgroup member created through the Agent API never authorizes itsel
 - **The hub's own GitHub review on the release pull request:** a review that no person gave, which the owner excludes.
   The review of section 7 (amendment of 2026-12-24) is not that: the person gives it with their verified passkey approval, through their own account, for exactly that commit, and it replaces no check.
 - **A second step at GitHub for the person:** the state before 2026-12-24; the owner wants one button.
-- **Sending the person's GitHub token to the hub:** the hub never holds it; a device that may read the credential writes the review.
+- **Sending the person's GitHub token to the hub:** the hub never holds it; the central executor, or until it takes the request a device that may read the credential, writes the review.
 - **A ruleset bypass for the App:** excluded by the owner.
 - **Counting the signatures at the hub only:** the target would trust the hub; it verifies the original signatures itself.
 

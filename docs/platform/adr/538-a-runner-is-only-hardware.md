@@ -252,6 +252,9 @@ sentence names devices of an organization itself, that sentence holds.
   - Central executor: The bridge with its token and `telegram.link` (the orchestrator's decision of 2026-12-15 under the owner's mandate of that day, reversible by the owner, Q5, variant A; P4); until then it is a named open deviation in [KONZEPT part D](../KONZEPT.md#d-offen), at the latest until P6.
     Moving the live bot token is left out of P4 (a live credential).
     ADR-1316 P12 counts the bridge (WP-34) among the coordination to move; whether a part that holds the token goes to the hub is its D-3, and until it is decided the token stays with the central executor (rule E-62).
+- Function today on the runner: The device request `github.release_review` ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7): the runner opens the `github` record of the person who approved a release and submits that person's GitHub approval of exactly the released commit
+  - Central executor: The request with its reads and its one write (P4); until then it is a named open deviation in [KONZEPT part D](../KONZEPT.md#d-offen), at the latest until P6.
+    The hub already prefers a central executor that announces it to a platform device; devices of an organization follow with D-538-1.
 - Function today on the runner: The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3)
   - Central executor: The login VMs move with the login: the central executor keeps `LOGIN_SANDBOX=vm` and starts each login's VM on its own host - one VM per login, holding no key of the central executor, isolated from its home, store and keys as today from the runner's - so the browser a person drives through the screen of ADR-106 never runs as a process on the host that holds the keys;
     `vnc.open {kind: "login"}` is routed to the central executor, which serves the VM's `x11vnc` through the tunnel as the runner does today.
@@ -538,7 +541,7 @@ changes.
 - The hub routes every operation type whose execution needs a credential (`github.*`, `mail.find`, `dfx.debug`, and
   `web.request` of ADR-904 S1b) and
   every device request of that kind (`claude.login`, `credential.check`, `mailbox.check`, `github.connect`,
-  `github.pull_status`, and `vnc.open` of `kind` `login`, ADR-106) to a central executor - for sessions on platform devices; devices of an organization are the
+  `github.pull_status`, `github.release_review` of ADR-1821, and `vnc.open` of `kind` `login`, ADR-106) to a central executor - for sessions on platform devices; devices of an organization are the
   recorded exception of section 6 until D-538-1.
   Registration, rights and dedupe at the hub do not change.
 - The runner keeps the operations that act on VMs (`workvm.*`, `test.run`, `browser.*`, `subagent.*`, `mac.*` - whose
@@ -1492,6 +1495,7 @@ path is removed only after every running session moved over by itself.
    boot key keeps the old path until its VM moves to a golden of P3 or later.
    By the orchestrator's decisions of 2026-12-15 under the owner's mandate of that day, reversible by the owner, P4 also contains: the GitHub reads with a credential of Q2 (section 2), the CI controller's loop with its GitHub and registry calls (Q3, an amendment of its own within P4), `rules.set` of the level `personal` (Q4) and the Telegram bridge with `telegram.link` (Q5, variant A).
    For Q5 there was no recommendation; the orchestrator chose variant A under the same mandate, as [KONZEPT part D](../KONZEPT.md#d-offen) records.
+   P4 also contains the device request `github.release_review` ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 7), added on 2026-12-24 as an open deviation of [KONZEPT part D](../KONZEPT.md#d-offen) (section 2).
    Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
    By the proposal of pull request #1448 of 2026-12-16, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule (section 2), P4 also contains the container mode of `LOGIN_SANDBOX` for the logins of the central executor on the hub host; pull request #1860 builds it as an opt-in setting.
    The container mode comes before the first certification of the hub host in production: it is confirmed by the orchestrator on 2026-12-19, and until a person has approved its activation the hub host is neither enrolled nor certified.

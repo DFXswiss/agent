@@ -3573,6 +3573,7 @@ DFXswiss/agent, given through the approving person's own connected account.
 `POST /v1/device-requests` never takes it (`400 header_invalid`, as an unknown kind): it comes only as `review` of
 `POST /v1/workgroups/{wg}/release-approvals`, and only the approval that orders the merge stores it, in the same
 transaction; the client seals it to a device of the purpose `release_review`, the preferred one, else an online one.
+A central executor that serves the purpose is preferred to a platform device; that a runner device takes the request is an open deviation (KONZEPT part D, at the latest until P6 of ADR-538).
 The hub stores it only for a device whose runner announced `github.release_review` (`409 peer_outdated` with
 `detail.devices` otherwise).
 The device answers once, `done` with the `outcome` and `final`, and posts the same outcome beside the sealed response
