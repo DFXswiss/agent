@@ -1383,6 +1383,7 @@
   "src/agent_runner/github/push.py": {
    "MAX_BROUGHT": "answer",
    "MAX_COMPARE_FILES": "external",
+   "MAX_DIRECTORY_FILES": "external",
    "MAX_PULL_COMMITS": "external"
   },
   "src/agent_runner/github/review_records.py": {
