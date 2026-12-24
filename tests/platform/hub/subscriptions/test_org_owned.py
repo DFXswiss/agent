@@ -1082,8 +1082,9 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
     studio = _studio(desk)
     admin = studio.scene.admin
     _first_key(studio)
-    record_id = uuid7()
+    record_id, other_id = uuid7(), uuid7()
     assert _put(admin, desk.record(admin, KIND, record_id=record_id, body=_body()), 0).status_code == 200
+    assert _put(admin, desk.record(admin, KIND, record_id=other_id, body=_body()), 0).status_code == 200
     job = uuid7()
     start = {"id": job, "direction": "to_org", "filter": "", "subscriptions": [record_id]}
     assert admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=start).status_code == 200
@@ -1098,7 +1099,8 @@ def test_a_transfer_never_takes_the_new_owner_beyond_its_bound(desk: Any) -> Non
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
     refused = admin.browser.put(url, json={"record": _org_record(studio, record_id, 2, admin), "expected_version": 1})
     assert refused.json()["error"] == "size_exceeded"
-    second = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [record_id]}
+    # a job of another record beyond the bound (the pending record itself is reserved by its job: `duplicate`)
+    second = {"id": uuid7(), "direction": "to_org", "filter": "", "subscriptions": [other_id]}
     over = admin.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=second)
     assert over.json()["error"] == "size_exceeded"
     assert studio.rows("SELECT owner_kind FROM hub.credential WHERE id = %s", record_id) == [("user",)]

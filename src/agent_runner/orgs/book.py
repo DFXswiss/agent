@@ -408,6 +408,14 @@ def user_member(book: OrgBook, org: str, user: str) -> bool:
     return found is not None and found.kind == USER
 
 
+def admin_member(book: OrgBook, org: str, user: str) -> bool:
+    """`user` is an active user member of the acting org `org` with the role `admin` in its verified log (ADR-1907:
+    the test of an admin's private organization, `model.hosted.admin_orgs`)."""
+    log = book.log(org)
+    found = None if log is None else log.state.member(user)
+    return found is not None and found.kind == USER and log is not None and log.state.is_admin(user)
+
+
 def private_refusal(book: OrgBook, org: str, owner: str | None) -> str | None:
     """Why `org` is not the private organization of `owner` in the verified log this device acts in (None when it
     is): `org_not_acting`, `not_private`, `owner_unknown` (no active user member `owner`) or `not_sole_user` (another

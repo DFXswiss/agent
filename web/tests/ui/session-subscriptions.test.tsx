@@ -8,7 +8,7 @@ import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
-import { addresses } from './addresses-world';
+import { missingAddress, sealedAddress } from './addresses-world';
 import { MAIN, mount, TASK } from './chat-world';
 
 const SUB = '0190f000-0000-7000-8000-000000000801';
@@ -29,17 +29,28 @@ const served = {
   token_share: 1,
 };
 
+/** The session's `subscriptions` block, its served entries with the address the hub returns with each (`address`):
+ *  `SUB` sealed for the organization's members by its owner, any other one not stored yet (`owner`). */
 async function page(subscriptions: unknown): Promise<TaskWorld> {
   const t = await taskWorld();
   putTasks(t.store, [taskRow(t) as TaskRow]);
+  const sealed = await sealedAddress(t.store, t.org, SUB, 'team-801@example.com');
+  const withAddress = (block: unknown): unknown =>
+    block !== null && typeof block === 'object' && Array.isArray((block as { served?: unknown }).served)
+      ? {
+          ...block,
+          served: (block as { served: Record<string, unknown>[] }).served.map((entry) => ({
+            ...entry,
+            address: entry.subscription_id === SUB ? sealed : missingAddress('owner'),
+          })),
+        }
+      : block;
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
   t.client.on(`GET /v1/sessions/${MAIN}`, () => ({
     session: sessionRow(t, { session_id: MAIN, state: 'working' }),
-    ...(subscriptions === undefined ? {} : { subscriptions }),
+    ...(subscriptions === undefined ? {} : { subscriptions: withAddress(subscriptions) }),
   }));
-  // the owner of the shared subscription sealed its address for the organization's members
-  addresses(t.store, t.org, { [SUB]: ['team-801@example.com', OWNER] });
   mount(t, [{ path: '/o/:org/s/:session', element: <SessionScreen /> }], `/o/${t.org}/s/${MAIN}`);
   return t;
 }
@@ -85,7 +96,7 @@ describe('the subscriptions of a session', () => {
     const own = { ...served, primary: true };
     await page({ access: 'subscription', current: null, served: [own], unattributed_tokens: 0 });
     const line = await screen.findByTestId('session.subscriptions');
-    // the owner sealed it where its row is visible (decision of 2026-12-23)
+    // its owner sealed it for the organizations the owner is a member of (ADR-1892 section 6c)
     await waitFor(() => expect(line).toHaveTextContent('team-801@example.com'));
     cleanup();
     const PRIVATE = '0190f000-0000-7000-8000-000000000802';
