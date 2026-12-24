@@ -12,7 +12,14 @@ import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { tab } from '../../src/ui/task-tabs/history';
 import { HistoryTab } from '../../src/ui/task-tabs/history/HistoryTab';
 import { actor } from '../core/log/world';
-import { names, putSealed, setSwitch, STATUS as WORK_STATUS, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
+import {
+  names,
+  putSealed,
+  sealed as orgSealed,
+  setSwitch,
+  STATUS as WORK_STATUS,
+  TOPIC as WORK_TOPIC,
+} from '../core/work/fixtures';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { defs, entry, label, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld, TOPIC } from './ticketing-kit';
 
@@ -546,5 +553,61 @@ describe('the history tab names an own status by its name', () => {
     expect(await moved(true, false)).toEqual(categories);
     expect(await moved(false, true)).toEqual(categories);
     expect(await moved(null, true)).toEqual(categories);
+  });
+});
+
+// WM-15b (ADR-906 sections 8 and 10): a change a rule made - the hub's own row that names the rule and its run - reads as
+// made by that rule, by its sealed name; "A rule" where the name cannot be read; "The platform" as before while the
+// switch is off and on an older hub, and the names are read only while it is on.
+describe('the history tab names the rule of a change a rule made', () => {
+  const RULE = '0190f000-0000-7000-8000-0000000e0001';
+  const RUN = '0190f000-0000-7000-8000-0000000b0001';
+
+  async function ruled(on: boolean | null, named: boolean) {
+    cleanup();
+    const t = await world();
+    setSwitch(t.store, on);
+    if (named)
+      putSealed(t.store, t.org, [orgSealed(t.org, 50, 'rule.profile', RULE, { name: 'Close finished epics' })]);
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    const rows = [
+      row(t, 1, 'task.create', { captured: true }),
+      row(
+        t,
+        2,
+        'task.fields',
+        { status: 'completed', rule_id: RULE, run_id: RUN },
+        { actor_id: null, actor_kind: 'hub' },
+      ),
+      row(t, 3, 'task.close', {}, { actor_id: null, actor_kind: 'platform' }),
+    ].reverse(); // the hub answers the newest first
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
+    return { t, who: who() };
+  }
+
+  it('by its sealed name while the switch is on, and reads the names once', async () => {
+    const { t, who: shown } = await ruled(true, true);
+    expect(shown).toContain('Rule “Close finished epics”');
+    // the close without a rule stays the platform's
+    expect(shown).toContain('The platform');
+    await waitFor(() =>
+      expect(
+        t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('kinds=rule.profile')),
+      ).toBe(true),
+    );
+  });
+
+  it('as "A rule" without its name, and as the platform while the switch is off and on an older hub', async () => {
+    expect((await ruled(true, false)).who).toContain('A rule');
+    for (const on of [false, null]) {
+      const { t, who: shown } = await ruled(on, true);
+      expect(shown).not.toContain('Rule “Close finished epics”');
+      expect(shown.filter((text) => text === 'The platform')).toHaveLength(2);
+      expect(
+        t.client.of(`GET /v1/scopes/${t.org}/events`).filter((call) => call.target.includes('kinds=rule.profile')),
+      ).toEqual([]);
+    }
   });
 });
