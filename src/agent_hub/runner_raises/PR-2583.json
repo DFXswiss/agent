@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "A device keeps the sealed state of an ended hosted orchestrator for 30 days instead of one (TAKEOVER_SECONDS), so the next main session of its task takes it over without the owner."}
