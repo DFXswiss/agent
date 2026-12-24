@@ -688,6 +688,45 @@ def test_a_heartbeat_without_measured_figures_after_an_image_placement_grants_no
     assert ticket(scene, session) == [(UUID(scene.short.id), None, 15 * GIB, False)]
 
 
+@pytest.mark.parametrize(
+    "figures",
+    [
+        dict(ROOM),
+        {**ROOM, disk.ROOM: 150 * GIB},
+        {**ROOM, disk.CONTAINER_FREE: 40 * GIB},
+        {**UNBASED, disk.CONTAINER_FREE: 40 * GIB, disk.WORK_FREE: 40 * GIB},
+    ],
+    ids=["no_disk_figure", "legacy_room", "container_without_growth", "work_without_growth"],
+)
+def test_a_measurement_time_without_complete_figures_keeps_a_started_builds_promise(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, figures: dict[str, int]
+) -> None:
+    """Review 2 of #2231 at 0c4c085: a started image build's promise was released by any capacity whose measurement
+    time (`disk_measured_s`) lies after the start, also one without measured disk figures. A heartbeat measured beyond
+    `SKEW` after the start that carries no measured figure (none, or only the legacy room) or a cut pair (a volume's
+    free space without its growth) cannot hold the build VM's disk, so `IMAGE_RESERVED_SQL` keeps the promise whole
+    (`Reserved.image_mib`) and the work start waits for the disk, where the legacy judgement would admit with the
+    promise dropped. The next complete measurement after the start releases it, and the start is granted."""
+    monkeypatch.setitem(occupancy._bound, "central_images", True)
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    _settled(scene, session)
+    measured_free(scene, 40 * GIB)
+    now = scene.now()
+    scene.desk.execute(IMAGE_BUILD, new_id(), "c" * 40, new_id(), scene.short.id, new_id(), now, now, 10 * GIB, now)
+    scene.desk.hub.clock.advance(int(diskroom.SKEW.total_seconds()) + 2)
+    _measured(scene, figures)  # measured beyond `SKEW` after the start, received now
+    assert _reserved(scene).image_mib == 10 * GIB
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "waiting"}
+    assert ticket(scene, session) == [(None, "disk", 15 * GIB, False)]
+    scene.desk.hub.clock.advance(4)
+    measured_free(scene, 40 * GIB)  # complete: it holds the build VM's disk
+    assert _reserved(scene).image_mib == 0
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "grant"}
+    assert ticket(scene, session) == [(UUID(scene.short.id), None, 15 * GIB, False)]
+
+
 def test_a_grant_reserves_the_clone_base_its_vm_really_takes(scene: Moves) -> None:
     """Release review of #1895: the hub admitted a 1-core start on the 50 GiB clone base but stored 15 GiB, so after
     the grant 55 GiB looked free and a second 50 GiB clone was granted on the same figures. The grant now stores the

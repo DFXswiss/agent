@@ -235,13 +235,15 @@ def _listed_retired(placing: Placing, device: Actor) -> list[str]:
     return [image["sha256"] for image in seen if image["state"] == "retired"]
 
 
-def _other_executor(placing: Placing, channel: str = CHANNEL) -> Actor:
-    """A second certified central executor that serves images on `channel`."""
+def _other_executor(placing: Placing, channel: str | None = CHANNEL) -> Actor:
+    """A second certified central executor, online, that announced images and serves them on `channel` (None: it
+    reported no channel, so it serves none)."""
     executor: Actor = placing.central.fleet.platform_device()[0]
     post(placing.central, certificate(placing.central, executor))
     features(placing.central, executor, store.EXECUTOR_FEATURE)
     online(placing.central, executor)
-    placing.world.rows(CHANNEL_ROW, executor.id, channel, placing.hub.clock())
+    if channel is not None:
+        placing.world.rows(CHANNEL_ROW, executor.id, channel, placing.hub.clock())
     return executor
 
 
@@ -1569,6 +1571,35 @@ def test_a_build_whose_executor_channel_becomes_unusable_waits_again_as_its_exec
     assert placing.row(build_id) == ("waiting", store.EXECUTOR_LOST, None, None, 1)
     assert placing.place() == 0
     assert placing.row(build_id) == ("waiting", store.EXECUTOR_LOST, None, None, 1)
+
+
+def test_an_executor_that_reported_no_channel_takes_no_build_until_it_reports_one(
+    placing: Placing, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #2231 at 0c4c085: a certified, announced and online executor that never reported its archive channel
+    (no row of `hub.central_channel`; `store._carries` with no channel) is no serving executor: as the only one it
+    takes no build - the build waits, no attempt is consumed - and its `stored` report of a build placed with it before
+    publishes nothing, without a warning, since no channel was reported to judge. Once it reports a usable channel, the
+    placement takes it and its report publishes."""
+    caplog.set_level(logging.WARNING, logger="agent_hub.images")
+    features(placing.central, placing.executor)  # it announces no images: the bare executor is the only candidate
+    bare = _other_executor(placing, None)
+    device = placing.devices[0]
+    earlier = _row(placing, states.PLACED, device=device.id, executor=bare.id)
+    build_id = placing.order()["build"]["id"]
+    assert placing.place() == 0
+    assert placing.row(build_id) == ("waiting", None, None, None, 0)
+    assert placing.place() == 0  # tried again: still no attempt
+    assert placing.row(build_id)[4] == 0
+    assert placing.report(device, earlier, "built", sha256=SHA, size_bytes=SIZE).json() == {"state": "built"}
+    assert placing.report(bare, earlier, "stored", sha256=SHA, size_bytes=SIZE).json() == {"state": "built"}
+    assert placing.world.rows("SELECT count(*) FROM hub.vm_image") == [(0,)]
+    assert [record.getMessage() for record in caplog.records if record.name == "agent_hub.images"] == []
+    placing.world.rows(CHANNEL_ROW, bare.id, CHANNEL, placing.hub.clock())
+    assert placing.place() == 1
+    assert placing.row(build_id)[3:] == (bare.id, 1)
+    stored = placing.report(bare, earlier, "stored", sha256=SHA, size_bytes=SIZE)
+    assert stored.json() == {"state": "published"}
 
 
 def _awake(placing: Placing) -> None:

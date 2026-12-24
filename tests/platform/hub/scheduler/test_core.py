@@ -21,6 +21,7 @@ from agent_hub.scheduler.core import (
     CAPACITY_REASONS,
     CATEGORIES,
     DEVICE_OUTDATED,
+    DISK_SIZE,
     LOAD_FRESH_SECONDS,
     LOAD_FULL_PCT,
     LOAD_KEYS,
@@ -35,6 +36,7 @@ from agent_hub.scheduler.core import (
     Placement,
     Vm,
     choose,
+    free_share,
     judge,
     measurement,
     score,
@@ -162,9 +164,10 @@ def test_a_reported_counter_is_read_once_for_the_scheduler_and_the_disk_stamp(va
 def test_a_reservation_judged_against_other_figures_gives_no_room() -> None:
     """`Reserved.measured`: the disk of the live image builds in a reservation counts only beside the figures it was
     judged against (`Reserved.image_figures`, a `diskroom.stamp`); beside other ones - a heartbeat between the two
-    reads - neither a session VM's room (`diskroom.session_room_mib`: -1, never read as room) nor a work VM's disk
-    (`capacity.disk.judge`: `LATER`) is judged. Without an image build counted (None, the switch off) the figures are
-    judged as before; the stamp is no part of the comparison of two reservations."""
+    reads - neither a session VM's room (`diskroom.session_room_mib`: `REFUSED`, never read as room; the free figure's
+    disk share 0) nor a work VM's disk (`capacity.disk.judge`: `LATER`) is judged. Without an image build counted
+    (None, the switch off) the figures are judged as before; the stamp is no part of the comparison of two
+    reservations."""
     figures = {diskroom.CONTAINER_FREE: 40 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 100}
     same = diskroom.Reserved(work_mib=10 * 1024, image_figures=diskroom.stamp(figures))
     other = replace(same, image_figures=diskroom.stamp({**figures, diskroom.MEASURED_AT: 99}))
@@ -172,10 +175,57 @@ def test_a_reservation_judged_against_other_figures_gives_no_room() -> None:
     assert same == other == unstamped
     assert (same.measured(figures), other.measured(figures), unstamped.measured(figures)) == (True, False, True)
     rooms = [diskroom.session_room_mib(figures, found) for found in (same, other, unstamped)]
-    assert rooms == [30 * 1024, -1, 30 * 1024]
+    assert rooms == [30 * 1024, diskroom.REFUSED, 30 * 1024]
     capacity = Capacity.of(figures)
     judged = [disk.judge(capacity, 20 * 1024, reserved=found) for found in (same, other, unstamped)]
     assert judged == [disk.FITS, disk.LATER, disk.FITS]
+    sized = {**figures, DISK_SIZE: 120 * 1024}
+    shares = [free_share(0, 0, sized, found).disk_milli for found in (same, other, unstamped)]
+    assert shares == [250, 0, 250]
+
+
+POOL_TWO = {"pool_ready": 2, "vm_pool_cpus": 1}
+"""Two ready one-core pool VMs: with another workgroup's pending one-core VM, a one-core placement's need is negative
+(`Candidate.disk_fits`: the pool serves both, and the other workgroup's reserved clone comes back)."""
+
+
+@pytest.mark.parametrize(
+    ("figures", "judged_against", "admitted"),
+    [
+        (  # a heartbeat between the two reads: the stamps differ
+            {**POOL_TWO, diskroom.CONTAINER_FREE: 10 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 100},
+            {diskroom.CONTAINER_FREE: 10 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 99},
+            False,
+        ),
+        ({**POOL_TWO, "disk_free_mib": 1024 * 1024}, None, False),  # the promise beside no measured figure
+        (  # the control: the figures the reservation was judged against, measured - a negative room, compared
+            {**POOL_TWO, diskroom.CONTAINER_FREE: 10 * 1024, diskroom.CONTAINER_GROWTH: 0, diskroom.MEASURED_AT: 100},
+            None,
+            True,
+        ),
+    ],
+    ids=["other_stamp", "no_measured_figure", "measured"],
+)
+def test_a_refused_room_admits_no_negative_need(
+    figures: dict[str, int], judged_against: dict[str, int] | None, *, admitted: bool
+) -> None:
+    """Review 2 of #2231 at 0c4c085: a refusal was the room -1, and a placement's need may be negative - here -15 GiB,
+    where two ready pool VMs serve this session and another workgroup's pending one-core VM, whose reserved clone
+    comes back -, so `need <= room` admitted beside figures that may not be judged at all. The refusal is no number
+    now (`diskroom.REFUSED`) and `Candidate.disk_fits` answers it first; a genuinely measured negative room (the
+    control: 10 GiB free less the image build's 10 GiB and the other workgroup's 15 GiB) is still compared as before."""
+    promise = diskroom.Reserved(
+        work_mib=10 * 1024,
+        pending=(("other-wg", 15 * 1024),),
+        claims=(("other-wg", 1, 1),),
+        image_figures=diskroom.stamp(figures if judged_against is None else judged_against),
+        image_mib=10 * 1024,
+    )
+    room = diskroom.session_room_mib(figures, promise)
+    assert (room == -15 * 1024) is admitted
+    assert (room is diskroom.REFUSED) is not admitted
+    candidate = replace(dev(A), capacity=Capacity.of(figures), reserved=promise, session_cpus=1)
+    assert replace(candidate, session_disk_mib=15 * 1024).disk_fits(1) is admitted
 
 
 @pytest.mark.parametrize(
@@ -187,9 +237,10 @@ def test_an_image_builds_promise_beside_no_measured_figures_admits_nothing(unmea
     """`Reserved.measured` with an outstanding promise to an image build (`Reserved.image_mib`): a heartbeat after the
     measured placement that carries no measured disk figure - none, or only the legacy room - cannot account for the
     promise, so neither a work VM's disk (`capacity.disk.judge`: `LATER`, never the legacy `FITS`) nor a session VM's
-    room (`diskroom.session_room_mib`: -1) nor the session's fallback to the free disk (`Candidate.disk_fits`) admits,
-    although both reads saw the same figures; a measured heartbeat admits again. Without a promise (`image_mib` 0) the
-    same figures are judged as before, and with the switch off (`image_figures` None) nothing is compared."""
+    room (`diskroom.session_room_mib`: `REFUSED`) nor the session's fallback to the free disk (`Candidate.disk_fits`)
+    admits, although both reads saw the same figures; a measured heartbeat admits again. Without a promise
+    (`image_mib` 0) the same figures are judged as before, and with the switch off (`image_figures` None) nothing is
+    compared."""
     promise = diskroom.Reserved(work_mib=10 * 1024, image_figures=diskroom.stamp(unmeasured), image_mib=10 * 1024)
     without = replace(promise, image_mib=0)
     off = replace(promise, image_figures=None)
@@ -197,7 +248,7 @@ def test_an_image_builds_promise_beside_no_measured_figures_admits_nothing(unmea
     assert [item.measured(unmeasured) for item in found] == [False, True, True]
     capacity = Capacity.of(unmeasured)
     assert [disk.judge(capacity, 20 * 1024, reserved=item) for item in found] == [disk.LATER, disk.FITS, disk.FITS]
-    assert [diskroom.session_room_mib(unmeasured, item) for item in found] == [-1, None, None]
+    assert [diskroom.session_room_mib(unmeasured, item) for item in found] == [diskroom.REFUSED, None, None]
     held = [replace(dev(A), capacity=capacity, reserved=item).disk_fits(1) for item in found]
     assert held == [False, True, True]
     measured_again = {**unmeasured, diskroom.CONTAINER_FREE: 100 * 1024, diskroom.CONTAINER_GROWTH: 0}

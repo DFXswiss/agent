@@ -48,6 +48,7 @@ from agent_hub.scheduler.diskroom import (
     Reads,
     Reserved,
     binding_room_mib,
+    complete,
     incomplete,
     reservations,
     volume_rooms,
@@ -112,7 +113,7 @@ def judge_measured(
     `LATER`. `LATER` as well for incomplete figures (`incomplete`: a missing growth is never read as 0). None for a
     device that reports none of the measured figures (`judge` then decides as before). Never `NEVER` from these figures
     alone: what ends on a device frees its disk, so only `MAX` can say that a size never fits."""
-    if any(key in figures for key in MEASURED) and (CONTAINER_FREE not in figures or incomplete(figures)):
+    if any(key in figures for key in MEASURED) and not complete(figures):
         return LATER
     rooms = volume_rooms(
         figures, work=work, reserved_container_mib=reserved_container_mib, reserved_work_mib=reserved_work_mib

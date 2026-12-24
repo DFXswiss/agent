@@ -14,7 +14,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Any
+from enum import Enum
+from typing import Any, Final
 
 from agent_hub import vm_size
 from agent_hub.images.states import LIVE_SQL as IMAGE_LIVE_SQL
@@ -69,12 +70,19 @@ VOLUMES = ((CONTAINER_FREE, CONTAINER_GROWTH), (WORK_FREE, WORK_GROWTH))
 """Each volume's free space and its growth, which come together or not at all."""
 
 
+def complete(figures: Mapping[str, Any]) -> bool:
+    """Measured disk figures a judgement may read a room from: the container's free space with its growth, and no
+    volume's pair cut (`incomplete`). The one definition, also of the statement that releases an image build's promise
+    (`IMAGE_RESERVED_SQL`, which renders it from the same names, `_COMPLETE_SQL`)."""
+    return CONTAINER_FREE in figures and not incomplete(figures)
+
+
 def volume_rooms(
     figures: Mapping[str, int], *, work: bool, reserved_container_mib: int = 0, reserved_work_mib: int = 0
 ) -> dict[str, int] | None:
     """The room of every volume a new VM's disk lands on (`binding_room_mib`): `container`, and `work` for a VM on
     the work volume while it has a limit of its own; None without measured figures."""
-    if CONTAINER_FREE not in figures or incomplete(figures):
+    if not complete(figures):
         return None
     rooms = {"container": figures[CONTAINER_FREE] - figures[CONTAINER_GROWTH] - reserved_container_mib - HEADROOM_MIB}
     if work and WORK_FREE in figures:
@@ -121,7 +129,7 @@ class Reserved:
         optional figures): always while it counts no image build (`image_figures` None, the switch `central_images`
         off: as before, no statement more), else only when they are the figures the image builds' disk was judged
         against (`stamp`) and, while an image build's promise is outstanding (`image_mib`), only when they are measured
-        and complete (`CONTAINER_FREE`, `incomplete`): a heartbeat without measured figures would let the legacy
+        and complete (`complete`): a heartbeat without measured figures would let the legacy
         judgement (`workvm_disk_room_mib`, or none at all) admit without the promise. A device without such a promise
         is judged as before. `capacity.disk.judge` answers `LATER` and `session_room_mib` no room otherwise; the next
         judgement reads both again."""
@@ -129,7 +137,7 @@ class Reserved:
             return True
         if self.image_figures != stamp(figures):
             return False
-        return self.image_mib == 0 or (CONTAINER_FREE in figures and not incomplete(figures))
+        return self.image_mib == 0 or complete(figures)
 
     @property
     def expected_sessions(self) -> int:
@@ -246,9 +254,17 @@ index probes."""
 WINDOW = timedelta(minutes=10)
 """How long a grant or a new session VM counts at most (`RESERVED_SQL`): a device reports every 15 seconds, so a VM's
 disk is in its measured growth within a minute; a grant whose VM never came (refused, lapsed) frees its disk then."""
+_COMPLETE_SQL = " AND ".join(
+    [
+        f"d.capacity ? '{CONTAINER_FREE}'",
+        *(f"(d.capacity ? '{free}') = (d.capacity ? '{growth}')" for free, growth in VOLUMES),
+    ]
+)
+"""`complete` of the stored capacity `d.capacity`, rendered from the same names."""
 IMAGE_RESERVED_SQL = (
     "SELECT d.id::text, (SELECT coalesce(sum(b.disk_mib), 0) FROM hub.vm_image_build b WHERE b.device_id = d.id"
-    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND (b.started_at IS NULL OR NOT d.capacity ? '{MEASURED_AT}'"
+    f" AND b.state IN ({IMAGE_LIVE_SQL}) AND (b.started_at IS NULL"
+    f" OR NOT coalesce(d.capacity ? '{MEASURED_AT}' AND {_COMPLETE_SQL}, false)"
     f" OR b.started_at > {_SINCE})), d.capacity"
     " FROM hub.device d WHERE d.id = ANY(%(ids)s::uuid[])"
 )
@@ -259,9 +275,12 @@ whole, however many measurements came since its placement - its VM does not exis
 until it starts or its placement ends (it leaves the live states); a started one until the device's measurement after
 the start holds it (`started_at` before the measurement's time `MEASURED_AT` less `SKEW`, and before the hub received
 it), however long that takes - no floor (`WINDOW`) ends it, since the build VM exists and holds its disk until a
-measurement says so. Only a measurement that says when it was taken releases a started build: a device whose capacity
-has no `MEASURED_AT` keeps it whole, since `hub.device.updated_at` moves with every changed capacity - a counter that
-is no disk figure as well - and says nothing about what its disk figures hold. A build VM lands on the work volume
+measurement says so. Only a complete measurement that says when it was taken releases a started build (`MEASURED_AT`
+beside measured figures that are `complete`, `_COMPLETE_SQL`): a device whose capacity has no `MEASURED_AT` keeps it
+whole, since `hub.device.updated_at` moves with every changed capacity - a counter that is no disk figure as well -
+and says nothing about what its disk figures hold; so does a heartbeat whose time lies after the start but whose disk
+figures are missing (none, or only the legacy room) or cut (a free space without its growth or the other way round),
+since no room can hold the build's disk on them. A build VM lands on the work volume
 and in the container, as a placed work VM. Read only while the hub counts the image builds
 (`agent_hub.scheduler.occupancy.counting_images`, the switch `central_images`), as a statement of its own, so the
 statements of the switch off are those of before, byte for byte; one row per asked device, its live builds by the
@@ -389,12 +408,24 @@ def _claims(found: Iterable[str], vm_class: object, per_vm: int) -> tuple[tuple[
     return tuple(found_claims)
 
 
-def session_room_mib(figures: Mapping[str, int], reserved: Reserved = NONE) -> int | None:
+class Refusal(Enum):
+    """The answer of `session_room_mib` that is no room: the figures may not be judged at all. Kept apart from every
+    room, also a genuinely negative one - a placement's need may be negative where a ready pool VM serves another
+    workgroup's claim (`Candidate.disk_fits`), so no number can stand for a refusal."""
+
+    REFUSED = "refused"
+
+
+REFUSED: Final = Refusal.REFUSED
+
+
+def session_room_mib(figures: Mapping[str, int], reserved: Reserved = NONE) -> int | Refusal | None:
     """The disk a new session VM may still be promised on the device: the container's room less every reservation - a
     session disk lands in the container alone, and the work image's clone base never applies to it. None without
-    measured figures; -1 for incomplete ones and beside figures the reservation was not judged against
+    measured figures; `REFUSED` for incomplete ones and beside figures the reservation was not judged against
     (`Reserved.measured`: a heartbeat between the two reads, or an image build's promise beside no measured figures,
-    which the caller's fallback to the free disk would otherwise admit without), both never read as room."""
+    which the caller's fallback to the free disk would otherwise admit without): every caller answers it before it
+    compares anything, and no need, however small, fits it."""
     if (any(key in figures for key in MEASURED) and incomplete(figures)) or not reserved.measured(figures):
-        return -1
+        return REFUSED
     return binding_room_mib(figures, work=False, reserved_container_mib=reserved.container_mib)
