@@ -22,7 +22,13 @@ import {
   type SubscriptionRow,
   syncOwnAddresses,
 } from '../../core/subscriptions/subscriptions';
-import { historyRange, loadSummary, type Summary, type VariantName } from '../../core/subscriptions/summary';
+import {
+  courseIncomplete,
+  historyRange,
+  loadSummary,
+  type Summary,
+  type VariantName,
+} from '../../core/subscriptions/summary';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 
@@ -127,6 +133,7 @@ const merged = (shown: Summary, other: Summary): Summary => ({
   general: shown.general ?? other.general,
   fable: shown.fable ?? other.fable,
   urgencyHolds: shown.urgencyHolds ?? other.urgencyHolds,
+  coursePage: shown.coursePage,
 });
 
 /** The hub's figures of the user's subscriptions, with the course of the range `rangeId` of the chart (null: none, the
@@ -167,13 +174,26 @@ export function useSummary(
     // (the switch then reads it), never an answer of an earlier cycle
     const read = () => {
       const cycle = {};
-      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
+      // the pages of the course one after the other (SUB-COURSE-PAGED): each shown at once and named incomplete
+      // (`courseIncomplete`) until the last one is there - unless a complete course of the same range is shown, which
+      // stays until the new one is complete
+      const onPage = (partial: Summary) => {
+        if (!live) return;
+        setFound((known) =>
+          known !== null && known.range === rangeId && !courseIncomplete(known.summary)
+            ? known
+            : { summary: partial, range: rangeId, cycle },
+        );
+        setError(null);
+      };
+      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live).then(
         (summary) => {
           if (!live) return;
           setFound({ summary, range: rangeId, cycle });
           setError(null);
           if (only === null) return;
-          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only === 'fable' ? 'general' : 'fable').then(
+          const rest = only === 'fable' ? 'general' : 'fable';
+          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live).then(
             (other) =>
               live &&
               setFound((known) =>
