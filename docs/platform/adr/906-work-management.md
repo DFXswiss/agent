@@ -4197,7 +4197,7 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `OFFER_STATES`, `OfferState`, `OfferAnswer`, `TASK_RUNS_SHOWN`, `TASK_RUNS_PAGE`, `Offer`, `parseOffer`, `parseOffers`, `parseTaskRuns` (`web/src/core/work/task-automation.ts:23`, `:24`, `:27`, `:30`, `:33`, `:36`, `:61`, `:80`, `:85`)
 - Added: `readTaskRuns`, `readNewestOffer`, `answerOffer`, `OfferRefusal`, `offerRefusal`, `mayAnswer`, `ruleOfDetail` (`web/src/core/work/task-automation.ts:94`, `:108`, `:116`, `:132`, `:134`, `:144`, `:151`)
   - For: the runs and the newest offer of a task read and checked against their contracts, an answer counted only as the hub confirms it, a refusal in words, who answers an offer, and the rule of a change of the history
-- Added: `TaskAutomation`, `AutomationRead`, `rulePagePath`, `taskRunsPath`, `useTaskAutomation`, `useRuleNames`, `AutomationSection`, `RunLine` (`web/src/ui/screens/task/work/AutomationField.tsx:57`, `:63`, `:70`, `:74`, `:81`, `:104`, `:123`, `:245`)
+- Added: `TaskAutomation`, `AutomationRead`, `rulePagePath`, `taskRunsPath`, `useTaskAutomation`, `useRuleNames`, `AutomationSection`, `RunLine` (`web/src/ui/screens/task/work/AutomationField.tsx:57`, `:63`, `:70`, `:74`, `:81`, `:123`, `:143`, `:265`)
 - Added: `RuleRunsScreen` (`web/src/ui/screens/task/work/RuleRunsScreen.tsx:136`) and its route (`web/src/ui/screens/task/routes.tsx:26`)
 - Changed: `HistoryEntry` with `rule` (`web/src/core/tasks/history.ts:123`), set from the audit row (`:165`), and the history's actor (`web/src/ui/task-tabs/history/HistoryTab.tsx:84`, `:185`)
   - For: the rule named as the one who made a change while the switch is on, the platform as before while it is off

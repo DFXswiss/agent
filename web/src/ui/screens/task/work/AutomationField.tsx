@@ -80,20 +80,39 @@ export const taskRunsPath = (org: string, task: string): string =>
  */
 export function useTaskAutomation(task: string, live: string, enabled: boolean) {
   const { app } = useAppEnv();
-  const [read, setRead] = useState<AutomationRead>({ data: null, status: 'loading', code: null });
   const [round, setRound] = useState(0);
+  // the key names the request; the read is on its way while the last answer is of another key (as `useVisitRead`)
+  const key = `${task}\n${live}\n${round}`;
+  const [answer, setAnswer] = useState<{
+    readonly task: string;
+    readonly key: string;
+    readonly data: TaskAutomation | null;
+    readonly code: string | null;
+  } | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let current = true;
-    setRead((was) => ({ ...was, status: 'loading', code: null }));
     Promise.all([readNewestOffer(app.tasks, task), readTaskRuns(app.tasks, task, TASK_RUNS_SHOWN)]).then(
-      ([offer, runs]) => current && setRead({ data: { offer, runs }, status: 'ready', code: null }),
-      (failure: unknown) => current && setRead((was) => ({ ...was, status: 'error', code: sendErrorCode(failure) })),
+      ([offer, runs]) => current && setAnswer({ task, key, data: { offer, runs }, code: null }),
+      (failure: unknown) =>
+        current &&
+        setAnswer((was) => ({
+          task,
+          key,
+          data: was?.task === task ? was.data : null,
+          code: sendErrorCode(failure),
+        })),
     );
     return () => {
       current = false;
     };
-  }, [app, task, live, round, enabled]);
+  }, [app, task, key, enabled]);
+  // an answer of another task is never shown, also not as the earlier answer
+  const mine = answer?.task === task ? answer : null;
+  let read: AutomationRead;
+  if (mine === null || mine.key !== key) read = { data: mine?.data ?? null, status: 'loading', code: null };
+  else if (mine.code !== null) read = { data: mine.data, status: 'error', code: mine.code };
+  else read = { data: mine.data, status: 'ready', code: null };
   return { read, again: () => setRound((was) => was + 1) };
 }
 
@@ -105,16 +124,17 @@ export function useRuleNames(org: string, rules: readonly string[], member: bool
   const { app } = useAppEnv();
   const { t } = useI18n();
   const any = rules.length > 0;
-  const [failed, setFailed] = useState<string | null>(null);
+  // the failure is kept with the organization it was of, so another organization's read starts without it
+  const [failure, setFailure] = useState<{ readonly org: string; readonly code: string } | null>(null);
   useEffect(() => {
     if (!any || !member) return;
     let current = true;
-    setFailed(null);
-    readRuleNames(app.tasks, org).catch((failure: unknown) => current && setFailed(sendErrorCode(failure)));
+    readRuleNames(app.tasks, org).catch((error: unknown) => current && setFailure({ org, code: sendErrorCode(error) }));
     return () => {
       current = false;
     };
   }, [app, org, any, member]);
+  const failed = any && member && failure?.org === org ? failure.code : null;
   const scope = useStore((state) => state.events[org], app.store);
   const label = (rule: string): string => ruleLabel(t, member ? ruleProfile(scope, rule) : undefined);
   return { label, failed };
