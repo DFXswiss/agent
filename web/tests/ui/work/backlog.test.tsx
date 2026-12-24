@@ -220,8 +220,12 @@ describe('the backlog of a topic', () => {
     expect(within(part('backlog')).getByTestId('backlog.part.figures')).toHaveTextContent('2 tasks, 6 story points');
     expect(within(item(A)).getByTestId('backlog.task.points')).toHaveTextContent('5 story points');
     expect(within(item(A)).getByTestId('backlog.task.link')).toHaveAttribute('href', `/o/${w.t.org}/t/${A}`);
-    // the active sprint and the first planned one stand open
-    expect(within(part(S2)).getByTestId('backlog.sprint.toggle')).toHaveAttribute('aria-expanded', 'true');
+    // the active sprint stands open, a planned one closed until asked for (C6)
+    expect(within(part(S1)).getByTestId('backlog.sprint.toggle')).toHaveAttribute('aria-expanded', 'true');
+    const toggle = within(part(S2)).getByTestId('backlog.sprint.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
   });
 
   it("leads to a part's full list where it holds more than it shows, and the list reads it page by page", async () => {
@@ -260,6 +264,8 @@ describe('the backlog of a topic', () => {
     await opened(w);
     const reads = w.t.client.of(BACKLOG(w)).length;
     fireEvent.click(within(item(B)).getByTestId('backlog.task.menu'));
+    // the button stands at the right end of the task's line: the menu opens towards the page, not past its edge
+    expect(screen.getByTestId('backlog.task.menu.list')).toHaveClass('right-0');
     fireEvent.click(
       within(screen.getByTestId('backlog.task.menu.list'))
         .getAllByTestId('backlog.task.menu.item')
