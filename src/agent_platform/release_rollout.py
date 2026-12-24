@@ -211,9 +211,9 @@ def _result_of(text: str, request_id: str) -> tuple[str, str | None]:
     found: dict[str, str | None] = {}
     for line in _tail(text):
         kind, _, rest = line.partition(" ")
-        ident, _, why = rest.partition(" ")
+        ident, _, reason = rest.partition(" ")
         if ident == request_id:
-            found.setdefault(kind, why or None)
+            found.setdefault(kind, reason or None)
     if text.split("\n")[len(HEAD)] == f"request {request_id}":
         return "deployed", None
     if "failed" in found:

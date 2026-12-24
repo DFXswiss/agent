@@ -241,7 +241,12 @@ def test_only_the_bound_target_reports_a_rollout(tool: Tool, hub: HubFake, accou
     # an older hub names none, and a name of another form is refused
     state_of(hub).answers["approvals"] = (200, {"requests": []})
     assert rollout(tool, gate)["flow"] == "not_ordered"
-    for bad in ({"requests": [], "target": "x"}, {"requests": [], "target": None, "x": 1}, {"target": None}):
+    refusals: tuple[dict[str, Any], ...] = (
+        {"requests": [], "target": "x"},
+        {"requests": [], "target": None, "x": 1},
+        {"target": None},
+    )
+    for bad in refusals:
         state_of(hub).answers["approvals"] = (200, bad)
         code, refused = tool.run("release", "rollout", f"--wg={gate.wg}", f"--pull={PULL}")
         assert (code != 0, refused["reason"]) == (True, "response_invalid")
