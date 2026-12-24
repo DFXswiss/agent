@@ -122,11 +122,10 @@ def _push(ops: Ops, session: str, head: str) -> None:
 def _records(ops: Ops, clock: Clock, sessions: tuple[str, str], head: str) -> None:
     """The three review verdicts of a round (module docstring)."""
     session, stranger = sessions
-    facts = {"repo": REPO, "number": 1, "head_sha": head}
     cases = (
-        ("record opens a to-do", verdict(ops, session, **facts), ACCEPTED),
-        ("record of another task", verdict(ops, stranger, **facts), stored_none("not_core")),
-        ("record without a row", verdict(ops, session, **{**facts, "number": 2}), stored_none("not_core")),
+        ("record opens a to-do", verdict(ops, session, repo=REPO, number=1, head_sha=head), ACCEPTED),
+        ("record of another task", verdict(ops, stranger, repo=REPO, number=1, head_sha=head), stored_none("not_core")),
+        ("record without a row", verdict(ops, session, repo=REPO, number=2, head_sha=head), stored_none("not_core")),
     )
     for case, body, expected in cases:
         assert told(clock(case, partial(_answer, ops, body))) == expected, case
@@ -137,7 +136,7 @@ def _todos(ops: Ops, clock: Clock, session: str, todo: str, head: str) -> None:
     listing = _registration(ops, session, "task.todo_list", {})
     listed = clock("task.todo_list", partial(_answer, ops, listing))
     assert all(item["pull"]["repo"] is not None for item in listed["todo"]["todos"]), listed  # every one names a row
-    fields = {"todo_id": todo, "repo": REPO, "number": 1, "head_sha": head}
+    fields: dict[str, Any] = {"todo_id": todo, "repo": REPO, "number": 1, "head_sha": head}
     doing = _registration(ops, session, "task.todo_done", fields)
     marked = clock("task.todo_done outside", partial(_answer, ops, doing))
     assert marked["todo"]["todo"]["state"] == "done", marked
