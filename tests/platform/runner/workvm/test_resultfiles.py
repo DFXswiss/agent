@@ -668,10 +668,26 @@ def test_what_is_left_out_counts_for_the_limit_and_the_names_have_one(
 )
 def test_an_archive_of_another_device_is_held_to_what_this_run_asked(tmp_path: Path, ask: Ask) -> None:
     run = built(tmp_path, {"out/a": b"1"})
-    resultfiles._admit(run, ASK)
+    resultfiles._verify(run, ASK)
     asked = {**run, "asked": list(ask.paths)} if ask.paths[0] == "other" else run
     with pytest.raises(RunnerError):
-        resultfiles._admit(asked, ask)
+        resultfiles._verify(asked, ask)
+
+
+def test_the_names_of_an_archive_of_another_device_are_bounded_before_they_are_held(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = built(tmp_path, {"out/a": b"1"})
+    with pytest.raises(RunnerError):  # one file and 20 entries left out
+        resultfiles._verify({**run, "missing": [f"out/{n}" for n in range(20)]}, ASK)
+    with pytest.raises(RunnerError):
+        resultfiles._verify({**run, "missing": [1]}, ASK)
+    monkeypatch.setattr(resultfiles, "LIST_BYTES", 6)
+    with pytest.raises(RunnerError):
+        resultfiles._verify(run, ASK)
+    monkeypatch.setattr(resultfiles, "ROW_BYTES", 1)
+    with pytest.raises(RunnerError):  # `run.json` itself, before it is read
+        resultfiles.read(tmp_path / "out.tar")
 
 
 def test_the_count_of_what_the_workspace_left_out_stays(tmp_path: Path) -> None:

@@ -50,7 +50,7 @@ A gate that needs the files of all parts of a split suite - the `combine` job wi
 
 ## Activation, compatibility and rollback
 
-- Activation: once every device of the environment runs a runner of this release and has built the work image with helper version 8, one line of the switch for the environment.
+- Activation: once every device of the environment runs a runner of this release and has built the work image with helper version 9 (#2561), one line of the switch for the environment.
 - An older runner ignores the policy; an older hub names none, and the runner refuses the run.
   An older work image ends such a run `error` with the reason `start_failed` and a sentence that says so.
   An older guest gets the result without both fields (`guest_features.RUN_FILES`).
@@ -60,7 +60,7 @@ A gate that needs the files of all parts of a split suite - the `combine` job wi
 
 - The files of a run are on the device of its session.
   A run of another session of the task on another device, or of the session after a move, does not find them and names the part as absent.
-  This departs from E-78 and E-92, by which one device or two makes no difference.
-  It is accepted for this step because the parts of one session are together whichever devices ran them, and an absent part is always named.
-  Follow-up in a later pull request: the archive goes sealed from device to device, on the stream that placed runs use, when a run names a run of another device.
+  This is an open gap against E-78 and E-92, by which one device or two makes no difference, and no exception from them.
+  Until it is closed, the parts of one session are together whichever devices ran them, and an absent part is always named.
+  A later pull request of the same task closes it: the archive goes sealed from device to device, on the stream that placed runs use, when a run names a run of another device.
 - With a lifetime, the tail and the files share 60 seconds; files that do not fit are `not_collected`.

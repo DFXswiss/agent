@@ -567,9 +567,9 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   `0644`; HOT-62): the mirror of `workvm_sync` (§3, formats in `agent_runner.workvm.sync`).
   A refusal ends with exit
   code 2; `pack` beyond its entries or bytes with exit code 3 (`jobs.PACK_TOO_LARGE`, helper version 3, ADR-524).
-- `collect FILES BYTES` (helper version 8, ADR-2488; a JSON list of paths relative to `/workspace` on stdin): the pack tar of exactly the named files and folders, also git-ignored ones.
+- `collect FILES BYTES` (helper version 9, ADR-2488; a JSON list of paths relative to `/workspace` on stdin): the pack tar of exactly the named files and folders, also git-ignored ones.
   No link is followed, neither at the end nor on the way of a path; a link, a special file and a protected name are in `excluded`, a path with nothing there as well.
-  Beyond `FILES` files or `BYTES` bytes it ends with exit code 3 like `pack`.
+  Beyond `FILES` files and excluded entries together, or `BYTES` bytes, it ends with exit code 3 like `pack`.
 - `memory ID` (helper version 5) (JOB-TIMELINE, ADR-059 addendum 8): `_run` starts a sampler beside the command that writes, every
   `MEMORY_INTERVAL` = 5 s from the start of the command to its end, one JSON line to `/var/lib/workvm/jobs/ID/
   memory.jsonl`: the job's cgroup `memory.current` and `cpu.stat usage_usec`, the VM's `MemAvailable` and its memory
@@ -1621,7 +1621,7 @@ it runs on the device whose controller holds its head archive.
   The run's state never depends on its files.
 - The result's `files`: `count`, `bytes`, the first 100 `entries` (`path`, `bytes`, `sha256`), the first 100 `missing` paths with `missing_count`, `reason` (`limit`, `task_limit`, `not_collected`, `not_kept` or null) and `kept_until`.
   A named path with nothing there is always in `missing`, and so is every entry that was left out.
-  A name with a control character, a backslash or invalid UTF-8 is listed there with these bytes as `%XX`, an entry whose path is too long as its folder.
+  A name with a control character, a backslash or invalid UTF-8 is listed there with these bytes, and `%`, as `%XX`, an entry whose path is too long as its folder.
   Of the result the hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.
   The paths a run names in `files` stay in the operation's stored parameters, like its `cwd`.
 - Kept: one archive per run on the device of the run's session, `<runner home>/run-files/<task>.<run>.tar`, sealed with the task's key; `runner.test_run_files` holds its size and times.

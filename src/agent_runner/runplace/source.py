@@ -206,7 +206,7 @@ class Source:
                 continue
             raise OperationFailed("upstream_error", retryable=True, message="The run's start was closed.")
 
-    async def _step(  # noqa: PLR0911 - each state of the attempt answers apart
+    async def _step(
         self,
         run_id: str,
         order: Order,
@@ -438,11 +438,12 @@ class Source:
         return dict(result)
 
     async def _files(self, socket: stream.Socket, transfer: object, fields: Mapping[str, object], order: Order) -> None:
-        """Take the archive of the run's result files after its result (ADR-2488) and write it to `files_to`. An archive that
-        does not open, is not whole or cannot be written here (a full disk) is dropped and the result still counts (the
-        caller finds no archive and says so); its parts are read to the end, so the target gets its `T`. `StreamBroken`
-        begins the phase again. An archive larger than what the run may hand over is not read at all: the target's word
-        never fills this disk."""
+        """Take the archive of the run's result files after its result (ADR-2488) and write it to `files_to`.
+
+        One that does not open, is not whole or cannot be written here (a full disk) is dropped and the result still
+        counts (the caller finds no archive and says so); its parts are read to the end, so the target gets its `T`.
+        `StreamBroken` begins the phase again. An archive larger than what the run may hand over is not read at all: the
+        target's word never fills this disk."""
         out, ask = order.files_to, resultfiles.ask_of(order.files)
         assert out is not None
         assert ask is not None

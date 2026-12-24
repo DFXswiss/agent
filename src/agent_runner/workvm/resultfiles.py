@@ -7,8 +7,8 @@ VM. So the parts of a split suite run apart and one last run combines their cove
 
 **Policy** (`of`). The hub names the limits and the time in the device state (`test_run_files`,
 `agent_hub.sessions.run_files`) while its switch is on: files and bytes of one run, bytes of one task and of
-all tasks on this device, seconds until they go. The runner has none of its own (rule E-76): without the field no run takes files, a value in
-another form is `PolicyMissing` and the run is refused visibly.
+all tasks on this device, seconds until they go. The runner has none of its own (rule E-76): without the field no run
+takes files, a value in another form is `PolicyMissing` and the run is refused visibly.
 
 **Out of the VM** (`collect`). `workvm-job collect` packs exactly the named paths (also git-ignored ones, never through
 a link). The VM's root is the session, so its answer is untrusted: `build` checks the pack (`sync.read_pack`), refuses a
@@ -40,7 +40,7 @@ import contextlib
 import json
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -80,6 +80,8 @@ LISTED_BYTES = 16 * 1024
 """A result lists at most this many entries and bytes of paths per list; the counts and `run.json` are complete."""
 LIST_BYTES = 2 * 1024 * 1024
 """The most the names of an archive may take in `run.json`: a later run reads up to 32 of them at once."""
+ROW_BYTES = 256
+"""What a file may take in `run.json` beside its name."""
 PATH_MAX = 4000
 """The longest path taken: below `FOLDER` it is still a path the workspace mirror accepts (`sync.MAX_PATH`)."""
 PLAIN_MODE = "100644"
@@ -184,21 +186,25 @@ async def collect(shell: jobs.Shell, ask: Ask, packed: Path) -> str | None:
     return None if result.returncode == 0 else NOT_COLLECTED
 
 
+def _hold(ask: Ask, files: Collection[str], size: int, left_out: Collection[str]) -> None:
+    """Hold what a VM or another device handed over to what the run asked for and the hub's limits (`RunnerError`):
+    `files` with `size` bytes together, and the entries that were left out."""
+    if any(not any(_covers(asked, path) for asked in ask.paths) for path in files):
+        raise RunnerError(sync.INVALID, "path_invalid")
+    if len(files) + len(left_out) > ask.max_files or size > ask.max_bytes:
+        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
+    if sum(len(json.dumps(path)) for path in (*files, *left_out)) > LIST_BYTES:
+        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
+
+
 def _checked(packed: Path, ask: Ask) -> tuple[dict[str, tuple[int, str, int]], list[str]]:
     """The files of a pack and what is missing; `RunnerError` for a pack that breaks the form or the limits."""
     pack = sync.read_pack(packed)
-    if any(not any(_covers(asked, path) for asked in ask.paths) for path in pack.files):
-        raise RunnerError(sync.INVALID, "path_invalid")
-    if len(pack.files) > ask.max_files or sum(size for size, _sha, _at in pack.files.values()) > ask.max_bytes:
-        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
     long = [path for path in pack.files if len(path) > PATH_MAX]
     files = {path: found for path, found in pack.files.items() if path not in long}
     absent = [asked for asked in ask.paths if not any(_covers(asked, path) for path in files)]
     left_out = sorted({*(path.removesuffix("/") for path in pack.left_out), *long} - set(absent))
-    if len(files) + len(left_out) > ask.max_files:
-        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
-    if sum(len(json.dumps(path)) for path in (*files, *left_out)) > LIST_BYTES:
-        raise RunnerError(sync.TOO_LARGE, "size_exceeded")
+    _hold(ask, pack.files, sum(size for size, _sha, _at in pack.files.values()), set(left_out) - set(long))
     return files, absent + left_out
 
 
@@ -235,7 +241,7 @@ def read(archive: Path) -> dict[str, Any]:
     """The `run.json` of an archive, whose every member is checked (`RunnerError` for one that breaks the form)."""
     export = sync.read_export(archive)
     entry = export.manifest.get(RUN_FILE)
-    if entry is None:
+    if entry is None or entry.size > 2 * LIST_BYTES + len(export.manifest) * ROW_BYTES:
         raise RunnerError(sync.INVALID, "manifest_invalid")
     try:
         run = json.loads(sync.read_files(archive, [RUN_FILE], entry.size)[RUN_FILE])
@@ -255,14 +261,13 @@ def archive_bytes(ask: Ask) -> int:
     return ask.max_bytes + (ask.max_files + 64) * ENTRY_BYTES + 2 * LIST_BYTES
 
 
-def _admit(run: Mapping[str, Any], ask: Ask) -> None:
-    """Hold an archive, which another device may have made, to what this run asked for and the hub's limits
-    (`RunnerError`)."""
-    paths = [str(item["path"]) for item in run["files"]]
+def _verify(run: Mapping[str, Any], ask: Ask) -> None:
+    """Hold an archive, which another device may have made, to what this run asked for and the hub's limits, as the
+    device that made it did (`_hold`)."""
+    if run.get("asked") != list(ask.paths) or not all(isinstance(path, str) for path in run["missing"]):
+        raise RunnerError(sync.INVALID, "manifest_invalid")
     size = sum(int(item["bytes"]) for item in run["files"])
-    named = all(any(_covers(asked, path) for asked in ask.paths) for path in paths)
-    if run.get("asked") != list(ask.paths) or not named or len(paths) > ask.max_files or size > ask.max_bytes:
-        raise RunnerError(sync.INVALID, "path_invalid")
+    _hold(ask, [str(item["path"]) for item in run["files"]], size, set(run["missing"]) - set(ask.paths))
 
 
 # -- the result of the operation -------------------------------------------------------------------------------------
@@ -393,7 +398,7 @@ class Kept:
         try:
             try:
                 run = await bulkio.run(read, archive)
-                _admit(run, ask)
+                _verify(run, ask)
             except (RunnerError, CryptoError, OSError):
                 run = await empty(NOT_COLLECTED)
             try:
@@ -423,8 +428,8 @@ class Kept:
             until = now + timedelta(seconds=policy.keep_seconds)
             async with self.db.connection() as conn:
                 cursor = await conn.execute(
-                    "SELECT coalesce(sum(bytes) FILTER (WHERE task_id = %s), 0)::bigint, coalesce(sum(bytes), 0)::bigint"
-                    " FROM runner.test_run_files",
+                    "SELECT coalesce(sum(bytes) FILTER (WHERE task_id = %s), 0)::bigint,"
+                    " coalesce(sum(bytes), 0)::bigint FROM runner.test_run_files",
                     (task_id,),
                 )
                 of_task, of_device = await cursor.fetchone()
