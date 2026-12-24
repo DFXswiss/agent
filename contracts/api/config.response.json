@@ -327,6 +327,10 @@
           "type": "boolean",
           "description": "ADR-1849 (contracts/changes/ADR-1849.md): a test or CI VM lives at most 90 minutes from its allocation - the device state names run_vm_lifetime (the bound of 5400 s and its windows) and the runner ends setup and job by then, bounds the collection of the output and deletes the VM at once; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
+        "test_run_files": {
+          "type": "boolean",
+          "description": "ADR-2488 (contracts/changes/ADR-2488.md): a test.run hands over named result files and takes those of earlier runs of its task - the device state names test_run_files (the limits and the time they are kept); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
         "fleet_device_hardware": {
           "type": "boolean",
           "description": "contracts/changes/FLEET-HARDWARE.md: the table of the platform overview shows the physical RAM in use, the disk with its free space and the disk sums of the total row; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
@@ -478,6 +482,10 @@
         "guest_hub_link": {
           "type": "boolean",
           "description": "ML-06, first part (contracts/changes/ML-06.md, ADR-2020 D-2020-7 and D-2020-9): the guest of a work VM speaks to the hub itself - the routes POST and GET /v1/device/guest-links, POST /v1/device/guest-links/end, POST /v1/guest/enroll and POST /v1/guest/health; a device takes a link the hub reads live as the VM's answer instead of asking the VM itself; off, the routes do not exist and every device asks its work VMs itself as before; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pr_outcomes_book": {
+          "type": "boolean",
+          "description": "ADR-1316 P8, second slice: the comparison's pass books the hub's own outcome of each covered link of an open task whose kind differs, and the device's report of a link the hub booked is counted per day as agreeing or differing instead of written while the link stays covered, and taken again once it left coverage, except over a merge the hub booked; off, every device report books as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

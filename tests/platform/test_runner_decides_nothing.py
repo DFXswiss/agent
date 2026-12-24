@@ -167,6 +167,7 @@ ALLOWED: dict[str, str] = {
     "crypto/log/vectors.py::build_log": "test vectors of the organization log with sorted members",
     "crypto/log/wraps.py::unconfirmed": "the key wraps the hub has not confirmed, in a stable order",
     "dfxkeys/issuer.py::Issuer.sweep": "the DFX keys the issuer no longer lists, kept in key order for removal",
+    "workvm/resultfiles.py::build": "the result files of a test run in path order",
     "github/commit.py::finish": "the changed paths of a commit in path order",
     "github/events.py::fallback_s": "how long a wait for GitHub checks waits for an event before it reads again",
     "github/quota.py::Meter.fallback": "counts the reads of the GitHub API that an event did not spare, per endpoint",

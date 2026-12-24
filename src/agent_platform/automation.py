@@ -1,5 +1,6 @@
 """Automation rules in the agent tool (ADR-906 section 8; work package WM-14): `automation catalog`, `automation list`,
-`automation show`, `automation save`, `automation archive`, `automation runs`, and on a task `task rule-runs`,
+`automation show`, `automation save`, `automation switch`, `automation archive`, `automation runs`, and on a task
+`task rule-runs`,
 `task offers` and `task offer-answer`.
 
 Every command belongs to work management and asks the hub's switch first (`agent_platform.work`). The hub holds a
@@ -19,7 +20,12 @@ sealed `rule.profile` of the organization, which this tool seals and opens on it
   `--trigger` (with `--field` for `field_changed`), `--where` (the hub part of a query as JSON, `query_node`),
   `--actor`, and `--action` once per action as JSON (`{"kind": "status", "status": "completed"}`); `--topic`,
   `--disabled`, `--name` and `--description` (sealed). The rule acts with your rights; the hub checks them at every
-  run.
+  run. `--expected-version` names the version you read (`automation show`): a save over a newer one is the hub's
+  `version_conflict` (409, `detail.expected` the stored version) and writes nothing; without it the tool sends 0 for
+  a new rule and the version it reads right before the save for `--rule`.
+- **`automation switch`** switches a rule alone, `--state on|off` (`POST …/switch`): nothing else of the rule is
+  sent or checked again, so a rule naming a person who is no longer a member is switched like any other, and the rule
+  keeps its saver. `--expected-version` as for a save; without it the version read right before the switch.
 - **`automation archive`** archives a rule; it runs no more.
 - **`automation runs`** the runs of a rule on the tasks of one workgroup you read (`--workgroup`), newest first, with
   the hub's `total` of them (10001: more than 10000; null from a hub of before it or out of form);
@@ -63,6 +69,10 @@ TRIGGERS = (
     "due_reached",
 )
 """The triggers of a rule (`agent_hub.automation.catalog.TRIGGERS`; a test compares them)."""
+VERSION_MAX = 1_000_000
+"""The highest version of a rule (`agent_hub.automation.store.VERSION_MAX`, the CHECK `automation_rule_version` and
+`expected_version` of `org-rule-put` and `org-rule-switch`; a test compares them). A topic's list of types has its own
+bound (`agent_platform.issuetypes.VERSION_MAX`)."""
 FULL_REASONS = ("live", "stored")
 """The bounds the hub names as `full_reason` of the rules list (`org-rules.response.json`); another value is none."""
 FIGURES = ("enabled", "disabled", "archived", "live")
@@ -185,6 +195,15 @@ def rule_show(account: Account, org: str, rule: str) -> dict[str, Any]:
     return {"org_id": org, "rule": named(found, profiles(account, org))}
 
 
+def _version(account: Account, org: str, rule: str) -> int:
+    """The stored version of a rule, for a save or switch without `--expected-version`: a stored rule holds 1 to
+    `VERSION_MAX`, so any other answer is `response_invalid`."""
+    found = _object(account.call("GET", _path(org, "rules", segment(rule))).get("rule")).get("version")
+    if not isinstance(found, int) or isinstance(found, bool) or not 1 <= found <= VERSION_MAX:
+        raise unverified("response_invalid")
+    return found
+
+
 def _json(text: str, option: str) -> Any:
     try:
         return json.loads(text)
@@ -257,18 +276,41 @@ def rule_save(
     disabled: bool = False,
     name: str | None = None,
     description: str | None = None,
+    expected_version: int | None = None,
 ) -> dict[str, Any]:
-    """`automation save` (module docstring): a new rule needs a name."""
+    """`automation save` (module docstring): a new rule needs a name. The save names the version it replaces
+    (`expected_version`): the given one, else 0 for a new rule, else the rule's version read right before the save;
+    another stored version is the hub's `version_conflict` and nothing is written."""
     if rule is None and name is None:
         raise invalid("rule_name_required")
+    if expected_version is not None and not 0 <= expected_version <= VERSION_MAX:
+        raise invalid("expected_version")
     ref = uuid_argument(rule) if rule is not None else uuid7()
     body = _spec(
         account, org, template=template, trigger=trigger, field=field, where=where, actor=actor, actions=actions
     )
     body["topic_id"] = None if topic is None else uuid_argument(topic)
     body["enabled"] = not disabled
+    if expected_version is None:
+        expected_version = 0 if rule is None else _version(account, org, ref)
+    body["expected_version"] = expected_version
     found = _object(account.call("PUT", _path(org, "rules", segment(ref)), body).get("rule"))
     _profile(account, org, ref, name, description)
+    return {"org_id": org, "rule": named(found, profiles(account, org))}
+
+
+def rule_switch(
+    account: Account, org: str, rule: str, *, enabled: bool, expected_version: int | None = None
+) -> dict[str, Any]:
+    """`automation switch` (module docstring): the rule's switch alone, under the version given or read right before
+    the switch; nothing else of the rule is sent, so a rule naming a person who left is switched like any other."""
+    if expected_version is not None and not 1 <= expected_version <= VERSION_MAX:
+        raise invalid("expected_version")
+    ref = uuid_argument(rule)
+    if expected_version is None:
+        expected_version = _version(account, org, ref)
+    body = {"enabled": enabled, "expected_version": expected_version}
+    found = _object(account.call("POST", _path(org, "rules", segment(ref), "switch"), body).get("rule"))
     return {"org_id": org, "rule": named(found, profiles(account, org))}
 
 
@@ -401,6 +443,7 @@ def register(tree: Tree) -> None:
             disabled=args.disabled,
             name=args.name,
             description=args.description,
+            expected_version=args.expected_version,
         ),
         "create or replace a rule (an admin); it acts with your rights",
         writes=True,
@@ -423,6 +466,34 @@ def register(tree: Tree) -> None:
     sub.add_argument("--disabled", action="store_true", help="save it without running it")
     sub.add_argument("--name", help="1-100 characters, sealed")
     sub.add_argument("--description", help="1-2000 characters, sealed")
+    sub.add_argument(
+        "--expected-version",
+        type=int,
+        help="the version of the rule you read (automation show); a newer one refuses the save (version_conflict);"
+        " without it the version read right before the save",
+    )
+    sub = _command(
+        tree,
+        group,
+        "switch",
+        lambda account, args, _context: rule_switch(
+            account, args.org, args.rule, enabled=args.state == "on", expected_version=args.expected_version
+        ),
+        "switch a rule on or off alone (an admin); its people are not checked again",
+        writes=True,
+        example="agent-platform automation switch --org <org_id> --rule <rule_id> --state off",
+        words="automation switch rule regel einschalten ausschalten on off",
+        then="agent-platform automation show --org <org_id> --rule <rule_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--rule", required=True)
+    sub.add_argument("--state", required=True, choices=("on", "off"))
+    sub.add_argument(
+        "--expected-version",
+        type=int,
+        help="the version of the rule you read (automation show); a newer one refuses the switch (version_conflict);"
+        " without it the version read right before the switch",
+    )
     sub = _command(
         tree,
         group,

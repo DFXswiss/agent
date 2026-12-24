@@ -100,7 +100,7 @@ class SimVm:
             return 0, b'{"ok": true}\n'
         command, args = argv[3], argv[4:]
         if command == "version":
-            return 0, b"7\n"
+            return 0, b"%d\n" % jobs.HELPER_VERSION
         if command == "apply":
             assert data is not None
             with tarfile.open(fileobj=io.BytesIO(data)) as archive:
@@ -444,7 +444,7 @@ def test_a_dropped_or_replayed_record_counts_the_stream_as_broken(tmp_path: Path
         pushed = await shell(["sudo", "-n", jobs.HELPER, "apply", "."], stdin=tar_of(BIG), timeout=60.0, limit=64)
         version = jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
         await shell.close()
-        assert (pushed.returncode, version) == (0, 7), name
+        assert (pushed.returncode, version) == (0, jobs.HELPER_VERSION), name
         assert [call[3] for call in vm.calls] == ["apply", "version"], name
         assert (vm.root / "big.bin").read_bytes() == BIG["big.bin"][1], name
         assert hub.streams == 2, name
@@ -494,7 +494,7 @@ def test_a_broken_send_fails_a_long_wait_at_once(tmp_path: Path) -> None:
         await asyncio.sleep(0.2)
         hub.break_at["source"] = hub.sent["source"] + 1  # the next record of the source breaks the stream
         version = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
-        assert jobs.helper_version(version) == 7
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
         view = jobs.parse_wait(await asyncio.wait_for(waiting, 15.0), job_id=JOBS[0], command="sleep 2", limit=4096)
         assert view.state == "exited"
         assert time.monotonic() - begun < 10.0
@@ -600,7 +600,7 @@ def test_calls_run_side_by_side_over_one_stream(tmp_path: Path) -> None:
         )
         await asyncio.sleep(0.1)
         version = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
-        assert jobs.helper_version(version) == 7
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
         assert time.monotonic() - begun < 1.5
         assert not waiting.done()
         assert jobs.parse_wait(await waiting, job_id=JOBS[0], command="sleep 2", limit=4096).state == "exited"

@@ -107,7 +107,8 @@ platform-web-check:
 
 # The static checks of the web client and of the E2E harness (lint, format, types) without the rest of platform-web and
 # platform-e2e: no build, test, service or browser, so the required light job `check` of platform-pr-check runs them for
-# every pull request (ADR-902, addendum of #1489). It needs the installed web/node_modules (`npm ci --prefix web`).
+# a pull request that changes what they read, and platform-static-e2e-py alone for every other (ADR-902, addendum of
+# #1489, amended by ADR-2546). It needs the installed web/node_modules (`npm ci --prefix web`).
 # Keep ESLint and Prettier independent so make -j4 can schedule both immediately.
 platform-static-web: platform-static-web-lint platform-static-web-format platform-static-web-types platform-static-e2e-js platform-static-e2e-py
 
