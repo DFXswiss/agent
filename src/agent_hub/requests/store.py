@@ -413,14 +413,17 @@ def fail_request(connection: Connection, request_id: UUID, now: datetime) -> int
     """Fail a request whose device no longer serves it (`device_not_assigned`), decided before (`serves`); only what is
     still active - a request that expired or ended since keeps its state; the number failed. A root fails with its
     active follow-ups at once (`end_chain`: every row of the chain locked, root first, before the first audit row), so
-    no follow-up outlives its failed root, as when a single transaction failed them all (Review 2 of #2419). A
-    follow-up is locked after its root (the lock order of `end_chain`, as `_addressed`) and fails alone: its root's
-    device still served the root when the job decided."""
+    no follow-up outlives its failed root, as when a single transaction failed them all (Review 2 of #2419). The root
+    is locked first in a statement of its own and the chain read in the next one: a statement that waited on the root
+    keeps its snapshot, so a follow-up whose creator held the root (`_check_follows`) and committed meanwhile would be
+    missed, and none can be admitted once the root is held. A follow-up is locked after its root (the lock order of
+    `end_chain`, as `_addressed`) and fails alone: its root's device still served the root when the job decided."""
     found = load(connection, request_id)
-    if found is not None and not found.follows:
+    if found is None:
+        return 0
+    load(connection, found.root, lock=True)
+    if not found.follows:
         return len(end_chain(connection, found.id, FAILED, now=now, actor=HUB, error_code="device_not_assigned"))
-    if found is not None:
-        load(connection, found.root, lock=True)
     row = load(connection, request_id, lock=True)
     if row is None or row.state not in ACTIVE:
         return 0

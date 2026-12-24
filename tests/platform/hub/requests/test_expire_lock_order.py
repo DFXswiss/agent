@@ -257,6 +257,35 @@ def test_a_roots_failure_locks_its_whole_chain_before_its_first_audit_row(desk: 
     assert (desk.state(root), desk.state(follow_up)) == ("failed", "failed")
 
 
+def test_a_follow_up_admitted_while_the_root_waits_fails_with_it(desk: Desk) -> None:
+    """Review 2 of #2419 at 18d2357: a follow-up is being created while the root fails - its creator holds the root
+    (`_check_follows`) and inserts the follow-up -, and commits once the failure waits on the root. The failure locks
+    the root in a statement of its own and reads the chain in the next one, so it sees the follow-up and fails both: a
+    single statement that waited on the root would keep its snapshot and leave the follow-up `pending`. The follow-up's
+    row is made by the route, kept and removed, and inserted again by the creator's transaction."""
+    studio = Studio(desk)
+    root, follow_up = _chain_without_device(desk)
+    [(stored,)] = studio.rows("SELECT to_jsonb(r)::text FROM hub.device_request r WHERE id = %s", follow_up)
+    studio.execute("DELETE FROM hub.device_request WHERE id = %s", follow_up)
+
+    def fail() -> int:
+        with transaction(studio.hub.pool) as connection:
+            return requests_store.fail_request(connection, UUID(root), studio.hub.clock())
+
+    waited, ended = _raced(
+        studio,
+        lambda connection: connection.execute("SELECT 1 FROM hub.device_request WHERE id = %s FOR UPDATE", (root,)),
+        lambda connection: connection.execute(
+            "INSERT INTO hub.device_request SELECT (jsonb_populate_record(NULL::hub.device_request, %s::jsonb)).*",
+            (stored,),
+        ),
+        fail,
+    )
+    assert waited[1] == {"hub.device_request"}
+    assert ended == [2]
+    assert (desk.state(root), desk.state(follow_up)) == ("failed", "failed")
+
+
 def test_fail_ineligible_fails_in_the_callers_transaction(desk: Desk) -> None:
     """`fail_ineligible` takes the job's steps in the caller's transaction: an active request whose device no longer
     serves it is failed there (`device_not_assigned`, the hub as actor), and the count is returned."""
