@@ -885,6 +885,12 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     `github_identity` (KOR-47, ADR-078 §3, ADR-113): an own record of the caller, or a company record of the task's own organization that is enabled for the task's workgroup (`github_enablement`) while the caller is an active member of that organization and the organization is not private, else `403 identity_forbidden`;
     `409 peer_outdated` while an active device of the organization has not announced `github.identities`; `analysis {scope:"org"|"wg",since?,until?}` (KOR-53, ADR-097 §1): a task of the kind analysis – `until` default now (at most one minute ahead), `since` default 7 days before, at most 92 days (`400 request_invalid` with the pointer), stored as `task.analysis`;
     the task gets the snapshot of the built-in profile `analysis` (reach `all` for scope `org`, `workgroup` for `wg`) in the creating transaction; `409 peer_outdated` while a device of the organization has not announced `agent.profiles` and `platform.analysis`; a repetition must name the same scope and explicit times (`409 id_conflict`); audit `task.create` with `analysis`
+    `todos?` (while the feature `task_todos` is on, pull-request-records.md "How the to-do list is built", contracts/changes/TASK-TODOS.md): 1 to 20 sealed `task.todo` events of the new task, each with its to-do's ID as `ref` (a UUIDv7, once in the list), stored as the task's first to-dos with the origin `order` in the creating transaction, positions 1 to n.
+    Each has as `created_by` the signing author of the creation (the person, or the person's agent with its own identity; the person owns the task) and as `text_event_id` the ID of its text's event.
+    The answer carries their results as `todos` after `events`, and the audit `task.create` their number as `todos`; the hub reads only the clear headers, never a text or the prompt.
+    While the feature is on, the header `id` of every event and every text is a UUIDv7, checked before any lookup (`400 request_invalid` at `/events/<i>/header/id` or `/todos/<i>/header/id`); a repetition names the same to-dos with the same event IDs in the same order, the events the creation stored, else `409 id_conflict`.
+    A list out of form is `400 request_invalid` with its pointer, a to-do ID that exists already `409 conflict` (`todo_exists`) with nothing written, and a repetition names the same list (`409 id_conflict`).
+    While the feature is off the field is refused like every unknown field (`400 request_invalid` at the body), as before.
 - Endpoint: `GET /v1/workgroups/{wg}/tasks`
   - Right: wg:read
   - Request → Response: `?state=&before=&order=` → tasks newest first (`order=created`, default) or by latest activity (`order=activity`, KOR-32) `{task_id,owner_id,state,created_at,last_activity_at,main_session_id,title_event_id,number,name_event_id}` (`number`: the task's number in its organization, the handle `#<number>` of its main agent;
@@ -3685,6 +3691,7 @@ row a reader does not see.
     per model the guest contract change a VM's golden must hold for that program to know the model, the catalog's `requires_guest_change` (the two 5.6 models: `CLI-355-default-models`), computed once from the catalog (no statement), always sent and empty when no model names one;
     the runner passes such a model to no guest without the change - a required model fails the start visibly, a role model as well because the hub binds it with the session's first order, and only an unbound preference is left out - and refuses a start of that program on a credential access without the field (`decision_missing model_guest_changes`).
     The release that brings `model_guest_changes` ships with the former `claude-opus-5-5` in `first_program_defaults.opus`; `claude-opus-5-6` becomes it with a later change, once every runner device is updated (decision 9, rollout amendment of 2026-12-23).
+    Since the rollout was carried out on 2026-12-24 (#2367) `first_program_defaults.opus` is `claude-opus-5-6`.
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
@@ -4124,6 +4131,7 @@ The task row always carries it (`task_row.handling`).
   - Answer: `{settings: {orchestrator_model, executor_model, session_model, default_handling}, defaults: {the same four}, stored, set_at}` (read resource `org.task_handling`); `defaults` are DFX's (`claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5-5`, `session`), `settings` the organization's row or the defaults, `stored` whether a row exists, `set_at` its time or null.
     Since the ADR-1012 amendment of 2026-12-23 these `defaults` are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
     The release that brings that amendment ships with the former `defaults` `claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5-5`, `session`; the 5.6 values follow with a later change, once every runner device is updated (ADR-1012, rollout amendment of 2026-12-23).
+    Since the rollout was carried out on 2026-12-24 (#2367) these `defaults` are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
     Feature route
 - Method and path: `PUT /v1/orgs/{org}/task-handling`
   - Auth, right: browser, `org:admin`

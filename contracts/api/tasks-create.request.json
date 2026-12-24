@@ -120,6 +120,15 @@
     "access_kind": {
       "$ref": "objects.json#/$defs/access_kind",
       "description": "ADR-1027: the access kind of the task's combination (see agent_program)"
+    },
+    "todos": {
+      "type": "array",
+      "description": "the task's first to-dos, origin order (pull-request-records.md, 'How the to-do list is built'; feature switch task_todos: while it is off the field is refused as every unknown field, 400 request_invalid): each item the sealed event task.todo of the task in its workgroup scope, its header ref the to-do's ID (a UUIDv7, once in the list; 400 request_invalid at /todos/<i>/header/ref otherwise); stored with the task's events and as its to-dos at positions 1 to n in the creating transaction; an ID of an existing to-do is 409 conflict with reason todo_exists; a repetition names the same list (409 id_conflict otherwise); optional",
+      "items": {
+        "$ref": "../common.json#/$defs/event"
+      },
+      "minItems": 1,
+      "maxItems": 20
     }
   },
   "required": [

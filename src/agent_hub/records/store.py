@@ -65,6 +65,12 @@ Writes
   `add_todo` takes the to-do's ID from its caller when it names one (`todo_id`: the operation of a session's
   `task.todo_add`, or the ID a person's client chose for the sealed text); an ID that exists already is `conflict`
   (reason `todo_exists`) and nothing is written.
+- `add_order_todos`: the to-dos of origin `order` of a task its creation writes, in the transaction of `POST /v1/tasks`
+  (switch `task_todos`, `agent_hub.tasks.service.create_task`): at most `MAX_ORDER_TODOS`, positions 1 to n, three
+  statements (the task's organization, its count, the to-dos in one statement of several rows), each with the ID of
+  its text's event (`text_event_id`) and the creation's signing author as `created_by`; an ID that exists already is
+  `conflict` (reason `todo_exists`). `order_todos` reads them back by position with their text's event for a
+  repetition of the creation (one range of `task_todo_item_position`).
 
 Reads (`PAGE` rows a page, keyset pagination)
 - `record` by its ID; `records_of_pull` newest first; `head_records` the review record of each run and the newest
@@ -297,6 +303,21 @@ INSERT_TODO: LiteralString = (
     " %(now)s, 'open', %(now)s) ON CONFLICT (id) DO NOTHING RETURNING " + TODO_COLUMNS
 )
 """The new to-do; nothing for an ID that exists already (primary key), which the caller refuses (`todo_exists`)."""
+INSERT_ORDER_TODOS: LiteralString = (
+    "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, created_by, created_at, state,"
+    " state_at, text_event_id) SELECT u.id, %(org)s, %(wg)s, %(task)s, u.position, 'order', %(by)s, %(now)s, 'open',"
+    " %(now)s, u.event FROM unnest(%(ids)s::uuid[], %(positions)s::integer[], %(events)s::uuid[])"
+    " AS u(id, position, event) ON CONFLICT (id) DO NOTHING RETURNING id"
+)
+"""The to-dos of origin `order` of a task the caller creates, positions 1 to n, each with the ID of its text's event
+(`add_order_todos`; at most `lists.MAX_ORDER_TODOS` rows, each one probe of the primary key and of
+`task_todo_item_position`); nothing for an ID that exists already, which the caller refuses (`todo_exists`)."""
+ORDER_TODOS: LiteralString = (
+    "SELECT id, text_event_id FROM hub.task_todo_item WHERE task_id = %s AND position <= %s AND origin = 'order'"
+    " ORDER BY position"
+)
+"""The to-dos of origin `order` of a task by position with their text's event (`order_todos`): written only by its
+creation at positions 1 to n, so one range of `task_todo_item_position` of at most `lists.MAX_ORDER_TODOS` rows."""
 FINISH: LiteralString = (
     "UPDATE hub.task_todo_item SET state = 'done', state_at = %(now)s, done_repo_id = %(repo)s,"
     " done_pull_id = %(pull)s, done_number = %(number)s, done_head_sha = %(head)s, done_session_id = %(session)s,"
@@ -1185,6 +1206,42 @@ def add_todo(
         if row is None:
             raise _refuse("conflict", "todo_exists")
     return _todo(row)
+
+
+def add_order_todos(
+    connection: Any, org: UUID, task: UUID, todos: Sequence[tuple[UUID, UUID]], *, by: UUID, now: datetime
+) -> None:
+    """The to-dos of origin `order` of the task `task` of the organization, which the caller creates in its transaction
+    (`POST /v1/tasks`, `agent_hub.tasks.service.create_task`): positions 1 to n in the order of `todos`, each pair the
+    to-do's ID and the ID of the event `task.todo` the creation stored as its text (`text_event_id`), written by `by`,
+    the signing author of the creation and of every one of its events (the person, or the person's agent with its own
+    identity), and the task's count, in three statements (the task's organization, its count, the to-dos). The task
+    has no to-do yet, so the positions start at 1 without a read of the highest one. At most `MAX_ORDER_TODOS`
+    (`params_invalid` with the reason `order_todos_limit` beyond, before anything is written); an ID that exists already
+    is `conflict` (reason `todo_exists`) and nothing stays written."""
+    if not todos or len(todos) > lists.MAX_ORDER_TODOS:
+        raise _refuse("params_invalid", "order_todos_limit")
+    with connection.transaction():
+        wg = _count_open(connection, org, task, len(todos))
+        params = {
+            "org": org,
+            "wg": wg,
+            "task": task,
+            "by": by,
+            "now": now,
+            "ids": [todo for todo, _ in todos],
+            "positions": list(range(1, len(todos) + 1)),
+            "events": [event for _, event in todos],
+        }
+        if len(connection.execute(INSERT_ORDER_TODOS, params).fetchall()) != len(todos):
+            raise _refuse("conflict", "todo_exists")
+
+
+def order_todos(connection: Any, task: UUID) -> list[tuple[UUID, UUID]]:
+    """The to-dos of origin `order` of a task by position, each with the ID of its text's event (`ORDER_TODOS`, at most
+    `MAX_ORDER_TODOS` rows): what a repetition of its creation is compared with."""
+    rows = connection.execute(ORDER_TODOS, (task, lists.MAX_ORDER_TODOS)).fetchall()
+    return [(row[0], row[1]) for row in rows]
 
 
 def _todo_of(connection: Any, org: UUID, task: UUID, todo: UUID) -> None:
