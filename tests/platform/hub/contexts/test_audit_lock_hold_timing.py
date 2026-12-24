@@ -10,10 +10,10 @@ and an operation's result - and every job of the hub that takes the lock meanwhi
 
 The measure is taken with the hub's own code, on every connection: a statement that takes the audit lock
 (`WAIT_AUDIT_LOCK`, `append_audit`'s own, or a try that got it) starts a hold and its time is the wait; the end of the
-outermost transaction (commit or rollback) ends it. Each grant is named by the outermost frame of the hub's code that asked for it
-(the route's module and function). In a pipeline the wait is not seen and the hold counts from the statement's send (a
-bound from above). The figures are printed (`audit-lock`, `flow`); every hold and every wait must stay below `BOUND_MS`
-- no average or percentile excuses one."""
+outermost transaction (commit or rollback) ends it. Each grant is named by the outermost frame of the hub's code that
+asked for it (the route's module and function). In a pipeline the wait is not seen and the hold counts from the
+statement's send (a bound from above). The figures are printed (`audit-lock`, `flow`); every hold and every wait must
+stay below `BOUND_MS` - no average or percentile excuses one."""
 
 from __future__ import annotations
 
