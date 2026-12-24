@@ -61,6 +61,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/connect
   - Command: `pair`
   - State: done
+- Action: reports
+  - Screen: – (agent only until the report pages of work package WM-13: the burndown and burnup of a sprint, the velocity of a board, the cumulative flow and created against resolved of a topic, each the hub's figures over the tasks the caller reads, for the days of the caller's time zone; behind the feature `work_management`; ADR-906 §7, work package WM-12)
+  - Command: `report burndown --org --sprint --from`, `report burnup --org --sprint --from`, `report velocity --org --board --limit --before`, `report flow --org --topic --from --to`, `report created --org --topic --from --to`
+  - State: done
 - Action: request-message-agent
   - Screen: screens/connect, screens/invite (the agent's personal message on the page of the approval, rule E-28)
   - Command: `pair --message`, `register --message` (an agent never approves a pairing, 11-agent-access.md §6)
@@ -1840,6 +1844,16 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: sprints
 - Route: `GET /v1/orgs/{org}/boards/{board}/backlog/tasks`
   - Actions: sprints
+- Route: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown`
+  - Actions: reports
+- Route: `GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup`
+  - Actions: reports
+- Route: `GET /v1/orgs/{org}/boards/{board}/reports/velocity`
+  - Actions: reports
+- Route: `GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow`
+  - Actions: reports
+- Route: `GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved`
+  - Actions: reports
 - Route: `GET /v1/orgs/{org}/topics/{topic}/timeline`
   - Actions: topic-timeline
 - Route: `GET /v1/orgs/{org}/rule-catalog`

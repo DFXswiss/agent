@@ -3416,6 +3416,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.rules": {"properties": {}, "required": []},
     "read.org.session_starts": {"properties": {}, "required": []},
     "read.org.sprint.health": {"properties": {}, "required": []},
+    "read.org.sprint.burndown": {"properties": {}, "required": []},
+    "read.org.sprint.burnup": {"properties": {}, "required": []},
+    "read.org.board.velocity": {"properties": {}, "required": []},
+    "read.org.topic.cumulative_flow": {"properties": {}, "required": []},
+    "read.org.topic.created_resolved": {"properties": {}, "required": []},
     "read.org.sprint": {"properties": {}, "required": []},
     "read.org.subscription_transfer": {"properties": {}, "required": []},
     "read.org.subscription_transfers": {"properties": {}, "required": []},
@@ -4672,6 +4677,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "from_status_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
+            "status_kept": [{"type": "boolean", "enum": [True]}],
             "cause": [
                 {
                     "type": "string",
