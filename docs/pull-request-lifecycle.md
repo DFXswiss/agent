@@ -83,7 +83,6 @@ What a pull request tests and measures says [`images/harness/RULES.md`](https://
 This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss): on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists; the label `ci` does not lift that gate, and a new commit voids it.
 That holds for a task in the working mode `coordinator` as well ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
 The start on push ADR-1478 built for that mode is no exception any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
-While the records decide, the hub starts the light checks once on the clean Review 1 record, and a session starts none itself.
 Only the light checks start automatically.
 The gate `ci after review 1` requires the label `ci` on a draft, reuses matching dispatches for the exact branch and current head, and dispatches only the missing light checks.
 A new feature branch commit cancels older runs subject to the exceptions in ADR-902.

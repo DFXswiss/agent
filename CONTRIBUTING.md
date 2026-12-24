@@ -311,7 +311,6 @@ The review does not change files.
   The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
   The start on push that ADR-1478 built for that mode is no exception to this rule any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
   While that switch is off, and for a task without the mode always, the platform refuses a session's dispatch of a light check (`light_not_coordinated`).
-  While the records decide, the hub starts the light checks once on the clean Review 1 record, and a session starts none itself: no coordinator job names them, and the platform refuses a session's dispatch of a light workflow that already has a queued, running or passed run on the head.
   GitHub lists no check run of a dispatched run in a pull request's checks, so every dispatched light check and every heavy suite except `platform-hub-volume` posts a commit status `... (workflow_dispatch)` on its head, `pending` first and its result last ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
   The gate posts that `pending` of a light check right before its dispatch, and `error` when GitHub refuses the dispatch.
   It posts neither for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.

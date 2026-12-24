@@ -2187,10 +2187,6 @@ def test_the_light_checks_are_those_of_the_repository_for_an_own_branch_with_the
     assert store.light_of(None, "DFXswiss/agent", on) == agent
     assert store.light_of(own, "DFXswiss/agent", features.Switches("prd")) == ()
     assert store.light_of(own, "DFXswiss/agent", None) == ()
-    # while the records decide the hub starts them once on the clean Review 1 record: no job names them as well
-    both = features.Switches("dev", frozenset({features.COORDINATOR_LIGHT_ON_PUSH, features.RECORDS_DECIDE}))
-    assert store.light_of(own, "DFXswiss/agent", both) == ()
-    assert store.light_of(None, "dfxswiss/APP", both) == ()
 
 
 def test_the_hub_s_light_checks_are_those_of_the_operation_s_contract() -> None:
