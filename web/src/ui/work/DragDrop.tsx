@@ -607,6 +607,7 @@ export function MoveMenu({
   notice,
   onReach,
   onOpenChange,
+  align = 'start',
 }: {
   readonly drag: DragDrop;
   readonly item: string;
@@ -622,6 +623,9 @@ export function MoveMenu({
   readonly onReach?: (opening: boolean) => void;
   /** The menu opened or closed. */
   readonly onOpenChange?: (open: boolean) => void;
+  /** The edge the open menu keeps with its button: `end` for a button at the right end of a line, so the menu opens
+   *  towards the page and not past the screen's edge (as `ActionGroup` and the account menu); default `start`. */
+  readonly align?: 'start' | 'end';
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -694,7 +698,7 @@ export function MoveMenu({
           onClose={close}
           focusKey={notice?.key}
           busy={notice?.busy}
-          className="absolute left-0 top-full z-40 mt-1 flex min-w-[12rem] flex-col rounded-lg border border-theme-border bg-theme-surface py-1 shadow-lg"
+          className={`absolute ${align === 'end' ? 'right-0' : 'left-0'} top-full z-40 mt-1 flex min-w-[12rem] flex-col rounded-lg border border-theme-border bg-theme-surface py-1 shadow-lg`}
           testId={`${testId}.list`}
         >
           {notice !== undefined

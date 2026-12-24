@@ -7,8 +7,10 @@
 // - **The board** - the topic's boards as the hub orders them; with several a choice (`?board=`, the board's own,
 //   `board/parts.tsx`). "Board" leads back to the board of the same address.
 // - **The sprints** - each by its name (its sealed `sprint.profile`, else its number), its state and days, the hub's
-//   count and estimate in the board's unit, and its goal. The active sprint and the first planned one stand open, the
-//   others closed until opened (C6; at most 20, the hub's bound). Its health is the board's (its one place).
+//   count and estimate in the board's unit, and its goal. The active sprint stands open (without one the first planned
+//   one), the others closed until opened or until a task is moved into one (C6; at most 20, the hub's bound). Its health
+//   is the board's (its one place). A task is one line where the page is wide enough, and a sprint's goal and acts share
+//   its heading line (C2).
 // - **Planning** (a member of the organization, D-906-2) - "Create sprint" (a name and a goal, both optional: the hub
 //   numbers the sprint, the name is sealed), "Start sprint" (its days) while the board has no active sprint, "Complete
 //   sprint" (its open tasks to a planned sprint or the backlog; the page says how many the hub moved) and "Archive" of a
@@ -222,7 +224,7 @@ function BacklogBody({ board, boards }: { readonly board: Board; readonly boards
   };
   return (
     <div
-      className="flex min-w-0 flex-col gap-4"
+      className="flex min-w-0 flex-col gap-3"
       data-testid="backlog.body"
       data-read={String(main.read.status === 'ready')}
     >
@@ -346,12 +348,21 @@ function Planning({
     const sprint = backlog.sprints.find((item) => item.sprint.id === target);
     return sprint === undefined ? target : names.name(sprint.sprint);
   };
+  // the sprints that stand open: the active one (else the first planned one) and every sprint a task was moved into,
+  // so the task shows at its drop place; every other sprint stays closed until asked for (C6); a person's toggle wins
+  const firstOpen =
+    backlog.sprints.find((item) => item.sprint.state === 'active')?.sprint.id ?? backlog.sprints[0]?.sprint.id ?? null;
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const isOpen = (sprint: string): boolean => toggled.get(sprint) ?? sprint === firstOpen;
+  const toggle = (sprint: string) =>
+    setToggled((was) => new Map(was).set(sprint, !(was.get(sprint) ?? sprint === firstOpen)));
   const drag = useDragDrop({
     targets,
     itemName: words,
     targetName,
     place: `backlog ${org} ${board.id}`,
     onMove: async (task, to) => {
+      if (!isRankTarget(to) && to !== BACKLOG) setToggled((was) => new Map(was).set(to, true));
       try {
         if (isRankTarget(to)) {
           await rankTask(app.tasks, task, rankOf(to));
@@ -394,7 +405,6 @@ function Planning({
   const step = drag.state;
   const standing = step.phase === 'refused' ? step.item : null;
   const shown = standing !== null && parts.some((part) => part.ids.includes(standing));
-  const firstPlanned = backlog.sprints.find((item) => item.sprint.state === 'planned')?.sprint.id ?? null;
   return (
     <div
       ref={box}
@@ -415,7 +425,8 @@ function Planning({
           drag={drag}
           planner={planner}
           hasActive={hasActive}
-          opened={item.sprint.state === 'active' || item.sprint.id === firstPlanned}
+          open={isOpen(item.sprint.id)}
+          onToggle={() => toggle(item.sprint.id)}
           onAct={onAct}
         />
       ))}
@@ -478,7 +489,8 @@ function SprintPart({
   drag,
   planner,
   hasActive,
-  opened,
+  open,
+  onToggle,
   onAct,
 }: {
   readonly board: Board;
@@ -489,13 +501,13 @@ function SprintPart({
   readonly drag: DragDrop;
   readonly planner: boolean;
   readonly hasActive: boolean;
-  readonly opened: boolean;
+  /** Whether its tasks show; a closed sprint is still a drop target, with its head alone. */
+  readonly open: boolean;
+  readonly onToggle: () => void;
   readonly onAct: (dialog: Dialog) => void;
 }) {
   const { t } = useI18n();
   const { sprint } = item;
-  // a closed sprint is still a drop target, with its head alone
-  const [open, setOpen] = useState(opened);
   const days =
     sprint.start === null || sprint.end === null
       ? t('backlog.days.none')
@@ -531,7 +543,7 @@ function SprintPart({
               type="button"
               className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded px-1 text-left font-semibold text-theme-text hover:bg-theme-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus md:min-h-9"
               aria-expanded={open}
-              onClick={() => setOpen((was) => !was)}
+              onClick={onToggle}
               data-testid="backlog.sprint.toggle"
             >
               <span className="[overflow-wrap:anywhere]" data-testid="backlog.sprint.name">
@@ -545,22 +557,22 @@ function SprintPart({
               {days}
             </span>
             <PartFigures board={board} count={item.count} estimate={item.estimate} more={false} />
+            {goal !== null && (
+              <span
+                className="min-w-0 text-sm font-normal text-theme-text-muted [overflow-wrap:anywhere]"
+                data-testid="backlog.sprint.goal"
+              >
+                {t('backlog.health.goal', { goal })}
+              </span>
+            )}
+            {planner && (
+              <span className="ml-auto flex min-w-0 flex-wrap items-center gap-2" data-testid="backlog.sprint.acts">
+                {sprint.state === 'planned' && act('start', hasActive ? t('backlog.sprint.start.active') : null)}
+                {sprint.state === 'active' && act('complete')}
+                {sprint.state === 'planned' && act('archive')}
+              </span>
+            )}
           </span>
-          {goal !== null && (
-            <span
-              className="text-sm font-normal text-theme-text-muted [overflow-wrap:anywhere]"
-              data-testid="backlog.sprint.goal"
-            >
-              {t('backlog.health.goal', { goal })}
-            </span>
-          )}
-          {planner && (
-            <span className="flex min-w-0 flex-wrap items-center gap-2" data-testid="backlog.sprint.acts">
-              {sprint.state === 'planned' && act('start', hasActive ? t('backlog.sprint.start.active') : null)}
-              {sprint.state === 'active' && act('complete')}
-              {sprint.state === 'planned' && act('archive')}
-            </span>
-          )}
         </span>
       }
     />
@@ -627,7 +639,7 @@ function Part({
               : t(sprint === null ? 'backlog.part.backlog.empty' : 'backlog.part.sprint.empty')}
           </p>
         ) : (
-          <ol className="flex min-w-0 flex-col gap-1.5" data-testid="backlog.tasks">
+          <ol className="flex min-w-0 flex-col gap-1" data-testid="backlog.tasks">
             {rows.map((row, at) => (
               <Item
                 key={row.task_id}
@@ -733,12 +745,12 @@ function Item({
   );
   return (
     <li
-      className={`flex min-w-0 flex-col gap-1 rounded border border-theme-border bg-theme-surface p-2 ${lifted ? 'outline outline-2 outline-theme-accent-border-strong' : ''}`}
+      className={`flex min-w-0 flex-col gap-1 rounded border border-theme-border bg-theme-surface px-2 py-0.5 ${lifted ? 'outline outline-2 outline-theme-accent-border-strong' : ''}`}
       data-testid="backlog.task"
       data-task={task}
       data-pending={pending}
     >
-      <div className="flex min-w-0 flex-wrap items-start gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
         {writer && scrum && <DragHandle drag={drag} item={task} from={part} testId="backlog.task.handle" />}
         <Link
           className="flex min-h-11 min-w-0 flex-1 basis-24 items-center text-sm text-theme-accent-text underline [overflow-wrap:anywhere] md:min-h-9"
@@ -750,27 +762,40 @@ function Item({
             {title.status === 'verified' ? title.text : t('tasks.title.loading')}
           </span>
         </Link>
-        {(writer || pending) && (
-          <div className="ml-auto flex shrink-0 items-center gap-1" data-testid="backlog.task.controls">
-            {writer && (
-              <>
-                {arrow('up', above)}
-                {arrow('down', below)}
-                {scrum && <MoveMenu drag={drag} item={task} from={part} face={MOVE_FACE} testId="backlog.task.menu" />}
-              </>
+        {/* the ticket parts, points and controls in the link's line where it is wide enough, else together in one line
+            below it, so ten tasks keep the page calm (C2) */}
+        <div className="flex min-w-0 flex-1 basis-full flex-wrap items-center gap-x-2 gap-y-1 md:flex-none md:basis-auto">
+          <span className="flex min-h-11 min-w-0 flex-1 basis-32 flex-wrap items-center gap-x-2 gap-y-1 md:min-h-9 md:flex-none">
+            <TicketParts row={row} person={person} testId="backlog.task.ticket" />
+            {points !== null && (
+              <span className="text-xs tabular-nums text-theme-text-muted" data-testid="backlog.task.points">
+                {unitFigure(t, locale, 'points', points)}
+              </span>
             )}
-            {pending && <PendingMark testId="backlog.task.pending" />}
-          </div>
-        )}
-      </div>
-      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <TicketParts row={row} person={person} testId="backlog.task.ticket" />
-        {points !== null && (
-          <span className="text-xs tabular-nums text-theme-text-muted" data-testid="backlog.task.points">
-            {unitFigure(t, locale, 'points', points)}
           </span>
-        )}
-      </span>
+          {(writer || pending) && (
+            <div className="ml-auto flex shrink-0 items-center gap-1" data-testid="backlog.task.controls">
+              {writer && (
+                <>
+                  {arrow('up', above)}
+                  {arrow('down', below)}
+                  {scrum && (
+                    <MoveMenu
+                      drag={drag}
+                      item={task}
+                      from={part}
+                      face={MOVE_FACE}
+                      align="end"
+                      testId="backlog.task.menu"
+                    />
+                  )}
+                </>
+              )}
+              {pending && <PendingMark testId="backlog.task.pending" />}
+            </div>
+          )}
+        </div>
+      </div>
       {drag.state.phase === 'refused' && drag.state.item === task && (
         <Refusal drag={drag} testId="backlog.task.refused" />
       )}
