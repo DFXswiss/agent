@@ -19,6 +19,10 @@ alone holds more than `SHARD_SECONDS` (`PYTEST_SHARD_SPLIT`), and a run that nee
 entry in `tests/platform/shard_seconds/` or a file with a test marked `timing` none in `tests/platform/timing_seconds/`
 (`affected_tests.unmeasured`). The web client runs by the path filter of `platform-web.yml`.
 
+`STORAGE_COMPARISON` (the input `storage_comparison` of a manual run) names test files with a test marked `timing`,
+separated by spaces: then `platform` plans only two parts of the job `timing`, both with exactly these files, one per
+storage of the test database (`COMPARED`), and no shard, realhub part or guest test. It fails for any other name.
+
 `ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined
 coverage data (`.coverage`) and fails, naming them, when a changed module of `COVER` (the `cover` output) is not in it.
 `coverage report --include` reports only the files its data names, so without this step a changed module the data
@@ -56,6 +60,9 @@ def _sibling(name: str) -> ModuleType:
 affected_tests = _sibling("affected_tests")
 
 REPO_ROOT = affected_tests.REPO_ROOT
+COMPARED = {"disk": "/mnt/pgdata", "tmpfs": "/dev/shm/pgdata"}
+"""The parts of a storage comparison: the directory of the runner that holds the test database's data and write-ahead
+log, on the disk every run uses and on the runner's tmpfs."""
 
 
 def changed_paths(env: Mapping[str, str], root: Path = REPO_ROOT) -> list[str] | None:
@@ -95,6 +102,23 @@ def outputs(plan: Mapping[str, object], full: bool, root: Path = REPO_ROOT) -> d
     }
 
 
+def comparison(files: Sequence[str]) -> dict[str, str]:
+    """The outputs of a storage comparison of the timing test files `files` (module docstring)."""
+    targets = " ".join(files)
+    parts = [{"part": name, "targets": targets, "pgdata": pgdata} for name, pgdata in COMPARED.items()]
+    return {
+        "targets": targets,
+        "shards": "0",
+        "shard_list": "[]",
+        "cover": "",
+        "guest_linux": "false",
+        "timing_count": str(len(parts)),
+        "timing_parts": json.dumps(parts, separators=(",", ":")),
+        "realhub_count": "0",
+        "realhub_parts": "[]",
+    }
+
+
 def unmeasured(cover: str, measured: Iterable[str]) -> list[str]:
     """The changed modules of `cover` (the `--include` patterns `outputs` writes, `*/<path>`) that no file of the
     coverage data `measured` is (module docstring); none for the whole gate (`""`) or nothing to gate (`none`)."""
@@ -125,6 +149,18 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
     if args != ["platform"]:
         sys.stderr.write("usage: ci_plan.py platform|measured\n")
         return 2
+    compared = env.get("STORAGE_COMPARISON", "").split()
+    if compared:
+        tests = affected_tests.TESTS
+        timing = {f"{tests}/{name}" for name in affected_tests.timing_files(root, [tests])}
+        unknown = [name for name in compared if name not in timing]
+        for name in unknown:
+            sys.stderr.write(f"{name!r}: no test file with a test marked timing\n")
+        if unknown:
+            return 1
+        for name, value in comparison(compared).items():
+            print(f"{name}={value}")
+        return 0
     paths = changed_paths(env, root)
     plan = affected_tests.plan(paths, root)
     # no file is dealt out on a guessed figure: a file without measured seconds fails the plan, naming its table

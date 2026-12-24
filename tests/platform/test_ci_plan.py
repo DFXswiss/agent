@@ -14,6 +14,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 from coverage import CoverageData
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -224,6 +225,63 @@ def test_the_plan_fails_for_a_test_file_without_measured_seconds(
     write(root / "timing_seconds", {"hub/test_slow.py": 30})
     assert PLAN.main(["platform"], push, tmp_path) == 0
     assert "timing_count=1\n" in capsys.readouterr().out
+
+
+def test_a_storage_comparison_runs_the_named_timing_files_on_both_storages_and_nothing_else(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    hub = tmp_path / "tests/platform/hub"
+    hub.mkdir(parents=True)
+    for name in ("test_a.py", "test_b.py"):
+        (hub / name).write_text("@pytest.mark.timing\ndef test_x(): ...\n")
+    (hub / "test_plain.py").write_text("def test_y(): ...\n")
+    files = "tests/platform/hub/test_b.py tests/platform/hub/test_a.py"
+    env = {"EVENT": "workflow_dispatch", "BASE_REF": "", "STORAGE_COMPARISON": f" {files} "}
+    assert PLAN.main(["platform"], env, tmp_path) == 0
+    out, err = capsys.readouterr()
+    found = dict(line.split("=", 1) for line in out.splitlines())
+    assert err == ""
+    assert set(found) == set(PLAN.outputs(FULL, True, tmp_path))  # every output the workflow reads
+    assert json.loads(found["timing_parts"]) == [
+        {"part": "disk", "targets": files, "pgdata": "/mnt/pgdata"},
+        {"part": "tmpfs", "targets": files, "pgdata": "/dev/shm/pgdata"},
+    ]
+    assert found["timing_count"] == "2"
+    assert (found["shards"], found["shard_list"], found["realhub_count"], found["guest_linux"]) == (
+        "0",
+        "[]",
+        "0",
+        "false",
+    )
+    # a file without a timing test, an unknown one and an option of pytest are refused, before anything is planned
+    for wrong in ("tests/platform/hub/test_plain.py", "tests/platform/hub/test_no.py", "--maxfail=1"):
+        assert PLAN.main(["platform"], {**env, "STORAGE_COMPARISON": f"{files} {wrong}"}, tmp_path) == 1
+        out, err = capsys.readouterr()
+        assert (out, err) == ("", f"{wrong!r}: no test file with a test marked timing\n")
+
+
+def test_only_a_storage_comparison_moves_the_test_database_from_the_disk() -> None:
+    """The workflow's side: every other run keeps the timing tests' database on `/mnt`, no caller can set the input, and
+    a comparison never passes as the suite, because `combine` fails without the shards."""
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/platform-runner.yml").read_text(encoding="utf-8"))
+    on, jobs = workflow[True], workflow["jobs"]  # YAML 1.1 reads the key `on` as True
+    given = on["workflow_dispatch"]["inputs"]["storage_comparison"]
+    assert (given["required"], given["default"]) == (False, "")
+    assert "storage_comparison" not in on["workflow_call"]["inputs"]
+    [plan] = [step for step in jobs["plan"]["steps"] if step.get("id") == "plan"]
+    assert plan["env"]["STORAGE_COMPARISON"] == "${{ inputs.storage_comparison }}"
+    disk = PLAN.COMPARED["disk"]
+    data = "/var/lib/postgresql/data"
+    volumes = {name: jobs[name]["services"]["postgres"]["volumes"] for name in ("runner", "realhub", "timing")}
+    assert volumes == {
+        "runner": [f"{disk}:{data}"],
+        "realhub": [f"{disk}:{data}"],
+        "timing": [f"${{{{ matrix.pgdata || '{disk}' }}}}:{data}"],
+    }
+    assert "pgdata" not in PLAN.outputs(FULL, True, REPO_ROOT)["timing_parts"]
+    assert jobs["runner"]["if"] == "${{ needs.plan.outputs.shards != '0' }}"
+    assert "needs.runner.result != 'success'" in jobs["combine"]["steps"][0]["if"]
+    assert jobs["combine"]["steps"][0]["run"].rstrip().endswith("exit 1")
 
 
 def test_the_committed_tables_name_every_test_file_of_the_plan() -> None:

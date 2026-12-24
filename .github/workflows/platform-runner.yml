@@ -15,10 +15,21 @@
 #
 # A manual run is no pull request event, so `plan` (scripts/ci_plan.py over scripts/affected_tests.py) selects
 # everything: the shards the whole suite needs, the Linux guest tests and the whole coverage gate.
+#
+# The input `storage_comparison` turns a manual run into a measurement: the timing test files it names run twice at the
+# same time on the same commit, once with the test database on the runner's disk `/mnt` as always and once in memory
+# (the runner's tmpfs `/dev/shm`), and nothing else runs. Every limit holds in both. Such a run is no result of the
+# suite: `combine` fails in it, because the shards did not run.
 name: platform-runner
 
 on:
   workflow_dispatch:
+    inputs:
+      storage_comparison:
+        description: Timing test files to run once with the database on disk and once in memory (empty - the whole suite)
+        required: false
+        default: ""
+        type: string
   # the release suites (platform-release-suites.yml) call it when a person starts them (ADR-1065 section 11)
   workflow_call:
     inputs:
@@ -102,6 +113,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
+          STORAGE_COMPARISON: ${{ inputs.storage_comparison }}
         run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
       # a cancelled run leaves no pending status where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
@@ -155,6 +167,8 @@ jobs:
     # The image is pinned like guest-linux: on 8 December ubuntu-latest gave the shards Ubuntu 26.04, where
     # `playwright install --with-deps` spent a whole shard's 9 minutes fetching its packages.
     needs: [plan]
+    # no shard only in a storage comparison
+    if: ${{ needs.plan.outputs.shards != '0' }}
     name: platform tests ${{ matrix.shard }}/${{ needs.plan.outputs.shards }}
     runs-on: ubuntu-24.04
     permissions:
@@ -527,8 +541,9 @@ jobs:
         # images/ubuntu/scripts/build/configure-environment.sh); a VM without one leaves `/mnt` on the OS disk, as
         # before. Every durability setting stays as it is (fsync, synchronous_commit, full_page_writes, wal_level): the
         # step "The disks of the test database" prints which disk holds the data and the sync latency of both.
+        # Only the parts of a storage comparison name a `pgdata` of their own (scripts/ci_plan.py COMPARED).
         volumes:
-          - /mnt/pgdata:/var/lib/postgresql/data
+          - ${{ matrix.pgdata || '/mnt/pgdata' }}:/var/lib/postgresql/data
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s
@@ -604,6 +619,17 @@ jobs:
           code=$?
           if [ "$code" -eq 5 ]; then exit 0; fi
           exit "$code"
+      # observability of a storage comparison only: the file system that held the data, and every statement of 100 ms or
+      # more as the server itself timed it, to set beside the hub's `hub.statement` lines of the step above
+      - name: The storage and the server's slow statements
+        if: ${{ always() && matrix.pgdata }}
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES" df -hT /var/lib/postgresql/data || true
+          docker logs "$POSTGRES" > postgres.log 2>&1
+          awk '/ LOG:  duration: / { split($0, part, "duration: "); if (part[2] + 0 >= 100) { n++; print substr($0, 1, 200) } }
+            END { printf "%d statement(s) of 100 ms or more at the server\n", n }' postgres.log
       # whether the runner swapped during the tests (its swap file shares `/mnt` with the service's data directory):
       # the counters against those of the step "The disks of the test database"
       - name: Swap during the tests

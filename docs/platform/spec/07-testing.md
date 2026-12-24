@@ -1034,6 +1034,9 @@ The order changes no test selection, including the individual node IDs in the li
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
+The one exception is a storage comparison, a manual run with the input `storage_comparison`: `plan` then selects only the timing test files it names, twice at the same time on the same commit, in the part `disk` (the test database on `/mnt`, as in every run) and the part `tmpfs` (the test database in the runner's memory).
+Every limit holds in both parts, each prints the server's own statements of 100 ms or more, and the run never counts as a result of the suite, because `combine` fails without the shards.
+The part `tmpfs` does not measure the flush of a `COMMIT` to a disk; the hub's own measurement in operation does ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
 The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 180 measured worker-seconds of
 `tests/platform/shard_seconds/` for the two workers of a shard, `SHARD_WORKERS`: 90 per worker, as each of the four
 workers held when a shard of 360 took at most about 360 s of tests on the slowest GitHub runner seen, about 1.0 s per
