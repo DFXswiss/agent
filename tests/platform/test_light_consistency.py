@@ -432,21 +432,33 @@ def run_parts(
 
 
 def cancel_parts(
-    tmp_path: Path, number: signal.Signals, *, block: str, ended: str, run: str | None = None
+    tmp_path: Path,
+    number: signal.Signals,
+    *,
+    ended: str,
+    block: str = "",
+    run: str | None = None,
+    stand_ins: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Runs the parts step of a dispatch with a command that blocks (the one whose call holds `block`) and sends the
-    step's bash the signal `number`, as a cancelled run does, once that command blocks and the part `ended` left its
-    result, so the step waits for its parts by then. A step that does not get there in time is killed instead."""
+    """Runs the parts step of a dispatch with a command that blocks (the one whose call holds `block`, or one of
+    `stand_ins` that writes the file `BLOCKED` itself) and sends the step's bash the signal `number`, as a cancelled
+    run does. It signals once that command blocks and the step's output holds the whole line `<title>: ended with
+    exit code ...` of the part `ended` (a key of `TITLES`), the last thing the other lane does: nothing is written
+    after it that could land inside a group, and the step waits for its parts by then. A step that does not get
+    there in time is killed instead."""
     blocked = tmp_path / "blocked"
     proc, output = start_parts(
-        tmp_path, event="workflow_dispatch", run=run, env={"BLOCK": block, "BLOCKED": str(blocked)}
+        tmp_path,
+        event="workflow_dispatch",
+        run=run,
+        env={"BLOCK": block, "BLOCKED": str(blocked)},
+        stand_ins=stand_ins,
     )
-    result = tmp_path / "temp" / "check-parts" / f"{ended}.result"
+    last = re.compile(rf"^{re.escape(TITLES[ended])}: ended with exit code \d+ after \d+ s\n", re.M)
     deadline = time.monotonic() + WAIT
     ready = False
     while not ready and proc.poll() is None and time.monotonic() < deadline:
-        # the result counts once it holds its line: the file exists empty for a moment before
-        ready = blocked.exists() and result.exists() and result.stat().st_size > 0
+        ready = blocked.exists() and last.search(output.read_text(encoding="utf-8")) is not None
         if not ready:
             time.sleep(0.05)
     proc.send_signal(number if ready else signal.SIGKILL)
@@ -548,14 +560,14 @@ def no_result(part: str) -> str:
         (
             signal.SIGTERM,
             "light_consistency.py platform",
-            "web_build",
+            "build",
             {"platform": ("none", PLATFORM_OUTPUT), "web": ("0", WEB_OUTPUT), "build": ("0", BUILD_OUTPUT)},
         ),
         # `npm ci` blocks, so the web part has no result and the release build part, which never started, no output
         (
             signal.SIGINT,
             "npm ci",
-            "platform_tests",
+            "platform",
             {"platform": ("0", PLATFORM_OUTPUT), "web": ("none", "npm ci --prefix web\n"), "build": ("none", "")},
         ),
     ],
@@ -578,10 +590,59 @@ def test_without_the_trap_a_cancelled_step_shows_nothing(tmp_path: Path) -> None
     run = parts_run()
     assert run.count(old) == 1
     done = cancel_parts(
-        tmp_path, signal.SIGTERM, block="light_consistency.py platform", ended="web_build", run=run.replace(old, "")
+        tmp_path, signal.SIGTERM, block="light_consistency.py platform", ended="build", run=run.replace(old, "")
     )
     assert done.returncode == -signal.SIGTERM, done.stdout
     assert "::group::" not in done.stdout
+
+
+EMPTY_RESULT = """#!/bin/sh
+echo "python3 $*"
+case "$*" in
+  *"light_consistency.py platform")
+    : > "$RUNNER_TEMP/check-parts/platform_tests.result"
+    : > "$BLOCKED"
+    exec sleep 600
+    ;;
+esac
+"""
+"""A `python3` that, called for the platform tests, leaves the part's result file empty, as a part cancelled while
+it writes its result does, writes the file `BLOCKED` and blocks; every other call only prints itself."""
+READ_OR_TRUE = '< "$logs/$name.result" || true; fi'
+"""The end of the line of `show` that reads a result and goes on when the file holds no line."""
+
+
+def test_a_cancelled_step_takes_an_empty_result_as_none(tmp_path: Path) -> None:
+    """A result file without its line is a part without a result: the step shows the part's output so far, names it
+    and fails, and the other parts keep their groups."""
+    done = cancel_parts(tmp_path, signal.SIGTERM, ended="build", stand_ins={"python3": EMPTY_RESULT})
+    assert done.returncode == 1, done.stdout
+    assert groups_of(done.stdout) == {
+        TITLES["platform"]: ("none", PLATFORM_OUTPUT),
+        TITLES["web"]: ("0", WEB_OUTPUT),
+        TITLES["build"]: ("0", BUILD_OUTPUT),
+    }
+    assert errors_of(done.stdout) == [no_result("platform")]
+
+
+def test_without_the_fallback_an_empty_result_ends_the_step_before_any_group(tmp_path: Path) -> None:
+    """Mutation: without `|| true` the failed read ends the step under `bash -e` before it prints the first group,
+    which the test above refuses."""
+    run = parts_run()
+    assert run.count(READ_OR_TRUE) == 1
+    mutated = run.replace(READ_OR_TRUE, '< "$logs/$name.result"; fi')
+    done = cancel_parts(tmp_path, signal.SIGTERM, ended="build", run=mutated, stand_ins={"python3": EMPTY_RESULT})
+    assert "::group::" not in done.stdout
+
+
+def test_a_copy_that_fails_ends_the_step_before_any_part(tmp_path: Path) -> None:
+    """A step that cannot copy the checkout ends with the code of `cp` and starts no part, not even the platform
+    tests, whose checkout the web parts would otherwise have to share."""
+    proc, output = start_parts(tmp_path, event="workflow_dispatch", stand_ins={"cp": "#!/bin/sh\nexit 3\n"})
+    done = end_parts(proc, output)
+    assert done.returncode == 3, done.stdout
+    assert "::group::" not in done.stdout
+    assert list((tmp_path / "temp" / "check-parts").iterdir()) == []
 
 
 def test_web_parts_that_cannot_enter_the_copy_fail_the_step(tmp_path: Path) -> None:
