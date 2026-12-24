@@ -1,0 +1,116 @@
+# The hub calls at a volume like production's (ADR-1191 section 7, `make platform-volume`, tests/platform/hub/volume)
+# on GitHub's hosted runner, by hand only: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>`, or
+# Actions -> platform-hub-volume -> Run workflow; never on a pull request, a push or a schedule (ADR-889), so neither the
+# start rule nor the ten-minute limit of an automatic run is touched. It checks out the input `ref` (default develop),
+# starts PostgreSQL 16 as platform-web-e2e.yml does and keeps the JSON report of the run (AGENT_HUB_VOLUME_REPORT) as
+# an artifact, also when the test fails.
+#
+# What it is not: a hosted runner is shared with other work, so a red run names the code or the machine (the report's
+# machine baseline helps to tell which), and it is not the dedicated runner ADR-1191 section 7 asks for (CONTRIBUTING,
+# "Heavy test suites").
+name: platform-hub-volume
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: The branch, tag or commit to check out and measure
+        required: false
+        default: develop
+        type: string
+  # heavy-results.yml, which a person starts
+  workflow_call:
+    inputs:
+      commit:
+        description: The commit to test (heavy-results.yml); empty - the commit the run stands on
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # the name is written out: in a called run `github.workflow` is the caller's name
+  group: platform-hub-volume-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  volume:
+    name: hub volume
+    runs-on: ubuntu-latest
+    # the longest a job of GitHub's hosted runner may run; every test of tests/platform/hub/volume holds its own limit
+    # (pytest-timeout) inside it
+    timeout-minutes: 360
+    env:
+      AGENT_HUB_TEST_POSTGRES: postgresql://postgres:postgres@127.0.0.1:55432/postgres
+      AGENT_HUB_VOLUME_REPORT: volume-report.json
+      AGENT_HUB_V39_REPORT: v39-report.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit || inputs.ref }}
+          persist-credentials: false
+      # Throwaway test server; the password is a constant of this container only. In the host network, listening on
+      # 127.0.0.1:55432 only, as in platform-web-e2e.yml: a service container's published port is served by Docker's
+      # userland proxy, which copies every round trip of the hub and the volume seed.
+      - name: Start PostgreSQL 16
+        run: |
+          docker run --detach --name postgres --network host --env POSTGRES_PASSWORD=postgres postgres:16 \
+            -c port=55432 -c listen_addresses=127.0.0.1
+          for _ in $(seq 100); do
+            docker exec postgres pg_isready -h 127.0.0.1 -p 55432 -U postgres && exit 0
+            sleep 1
+          done
+          docker logs postgres
+          exit 1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # Observability only, no durability option (scripts/ci_postgres_observe.sql): the service records its I/O and
+      # WAL flush times, lock waits and statements of 50 ms or more.
+      - name: Observe the test database's I/O
+        run: psql "$AGENT_HUB_TEST_POSTGRES" -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql
+      - run: pip install -e ".[platform,platform-test]"
+      # The repository's own OPAQUE binding (native/opaque), which the hub imports, as platform-runner.yml builds it: the
+      # wheel is cached under the hash of native/opaque, a miss compiles it with the runner image's Rust toolchain.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .opaque-wheel
+          key: opaque-wheel-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/opaque/**') }}
+      - name: OPAQUE binding
+        run: |
+          if ! ls .opaque-wheel/agent_opaque-*.whl > /dev/null 2>&1; then
+            python -m pip wheel --no-deps --wheel-dir .opaque-wheel ./native/opaque
+          fi
+          pip install --no-index --no-deps .opaque-wheel/agent_opaque-*.whl
+      # The report names the measured commit from GITHUB_SHA (`head()` of test_hub_calls_at_volume.py). In a dispatched
+      # run that is the newest commit of the branch the run was dispatched from, not the checked-out `ref`, so the step
+      # sets it to the commit it checked out.
+      - name: The volume tests
+        env:
+          PYTEST_ADDOPTS: --junitxml=results.xml
+        run: GITHUB_SHA="$(git rev-parse HEAD)" make platform-volume
+      # the report for heavy-results.yml, also of failed tests
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-hub-volume
+          path: results.xml
+          if-no-files-found: warn
+      # also after a failed or timed-out test: the reports name every call's figures and the machine baseline
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: hub-volume-report
+          path: |
+            volume-report.json
+            v39-report.json
+          if-no-files-found: warn
+      # The test database's log, with what scripts/ci_postgres_observe.sql made it record (flush times, lock waits,
+      # statements of 50 ms or more); the container runs outside GitHub's service handling, so nothing prints it else.
+      - name: The log of the test database
+        if: always()
+        run: docker logs postgres 2>&1 | tail -n 5000

@@ -37,6 +37,10 @@ the second agent program is a row as well (`program_rows`, source `program`): by
 family, category `workspace`, the newest reading the hub keeps of it and the hub's state and block under the family's
 own key (`own:<family>:<owner>`), its need in `program`. The totals, the preview and the course group the rows by
 category and provider (`groups`, a line per category and provider), so its figure never mixes into the line of Claude.
+The organization's login of that family (ADR-1882 as amended on 2026-12-23: held like the organization's first-program
+subscriptions, also after a person moved the own login there) is a row of the organization's subscriptions for every
+member (`shared.usable_by` names it, `shared_rows` shows it with source `shared` and its family as the provider),
+never a row of the person's own.
 
 **One figure per subscription** (`account_free`): what is left is the product of the shares left of its counted
 windows (the 5 hours and the week; a token file its fullest window; with "Fable" also the week of Fable, of the week and
@@ -112,7 +116,7 @@ from agent_hub.models.quotas import further_state, is_fable, operator_subscripti
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history, orgowned
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Shared, released_in, usable_by
+from agent_hub.subscriptions.shared import Shared, admin_orgs_of, released_in, usable_by
 from agent_hub.subscriptions.store import (
     blocked_since,
     family_records,
@@ -614,7 +618,22 @@ def _free(
 ) -> float | None:
     """`variant_free` of `row` with the reading, the state of the variant and the windows for Fable given apart, so a
     record's sample needs no copy of the row (`_Figures.at`)."""
-    if unverifiable(row) or reading is None or reading.unreadable:
+    if unverifiable(row):
+        return None
+    return reading_free(reading, usage, fable_windows=fable_windows, now=now, fable=fable)
+
+
+def reading_free(
+    reading: Reading | None,
+    usage: Usage | None,
+    *,
+    fable_windows: tuple[Window, ...] | None,
+    now: int,
+    fable: bool,
+) -> float | None:
+    """`_free` before the row's verdict: what a reading and the state of the variant give at `now`, whatever row shows
+    them (the steps of the course keep it per sample, `agent_hub.subscriptions.steps`)."""
+    if reading is None or reading.unreadable:
         return None
     state = None if usage is None else usage.state
     if state == "exhausted":
@@ -1049,6 +1068,28 @@ def measured(row: Row, sample: Sample | None, at: int) -> Row:
     )
 
 
+def sample_free(sample: Sample, at: int, fable: bool) -> float | None:
+    """The figure `sample` gives its subscription at `at` with the switch "Fable" off or on, before the verdict of the
+    row that shows it (`unverifiable` leaves a row out at the read): `_Figures.at` of a row that verifies - a record's
+    reading with its state at `at` (`state_at`), a token file's entry at `at` (`entry_at`, `file_row`). The steps of the
+    course keep it per sample and step end (`agent_hub.subscriptions.steps`)."""
+    if isinstance(sample, RecordSample):
+        usage = state_at(sample.fable_usage if fable else sample.usage, at)
+        return reading_free(sample.reading, usage, fable_windows=None, now=at, fable=fable)
+    file = file_row(entry_at(sample, at))
+    usage = file.fable_usage if fable else file.usage
+    return reading_free(file.reading, usage, fable_windows=file.fable_windows, now=at, fable=fable)
+
+
+def file_sample_of(at: int, value: dict[str, Any]) -> FileSample:
+    """One sample of a token file from `history.file_sample` (its entry and the later ones), as the course reads it."""
+    later = sorted(
+        ((ms_of(parse_time(found["from"])), found["entry"]) for found in value.get("later", [])),
+        key=lambda pair: pair[0],
+    )
+    return FileSample(at, value["entry"], tuple(later))
+
+
 def _measurement(sample: Sample | None) -> Sample | None:
     """A token file's sample of a device that never read it is no measurement."""
     if isinstance(sample, FileSample) and sample.entry["fetched_at"] is None:
@@ -1180,11 +1221,11 @@ def _record_rows(rows: Iterable[tuple[Any, ...]]) -> dict[str, list[RecordSample
     never formatted and parsed again."""
     found: dict[str, list[RecordSample]] = {}
     for record, at, reading, state, fable in rows:
-        found.setdefault(str(record), []).append(_record_sample(ms_of(at), reading, state, fable))
+        found.setdefault(str(record), []).append(record_sample(ms_of(at), reading, state, fable))
     return found
 
 
-def _record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable: dict[str, Any]) -> RecordSample:
+def record_sample(at: int, reading: dict[str, Any], state: dict[str, Any], fable: dict[str, Any]) -> RecordSample:
     """One sample of a record: its reading and both states as the hub stores them."""
     return RecordSample(
         at,
@@ -1207,11 +1248,7 @@ def _file_samples(per_org: Iterable[list[dict[str, Any]]], since: int, step: int
         for item in items:
             steps = newest.setdefault(item["label"], {})
             for value in item["samples"]:
-                later = sorted(
-                    ((ms_of(parse_time(found["from"])), found["entry"]) for found in value.get("later", [])),
-                    key=lambda pair: pair[0],
-                )
-                sample = FileSample(ms_of(parse_time(value["at"])), value["entry"], tuple(later))
+                sample = file_sample_of(ms_of(parse_time(value["at"])), value)
                 index = (sample.at - since) // step
                 known = steps.get(index)
                 if known is None or _read_order(sample) > _read_order(known):
@@ -1346,10 +1383,17 @@ def shared_rows(
     state): a record that does not verify is in no figure, here as there. `held` and `readings`: the limits
     (`limits.states` of the records' IDs at `now`) and the newest readings (`readings_of`) of exactly these records when
     the caller read them already in its transaction - the access decision needs them besides the rows
-    (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here."""
+    (`agent_hub.models.access._org_reads`, ADR-1191: no second read of the same rows); None reads them here. The
+    organization's subscription login of a further program's family (`Shared.family`, ADR-1882 as amended on
+    2026-12-23) is such a row with that family as its provider, verified by the rule of both programs' subscription
+    kinds (`verdict_rule.KINDS`)."""
     if held is None:
         held = limits.states(connection, [str(shared.id) for shared in usable], now)
-    verdicts = verdict_rule.of_records(connection, [(shared.id, shared.owner) for shared in usable], platform)
+    pairs = [(shared.id, shared.owner) for shared in usable]
+    if any(shared.family is not None for shared in usable):
+        verdicts = verdict_rule.of_records(connection, pairs, platform, kinds=verdict_rule.KINDS)
+    else:
+        verdicts = verdict_rule.of_records(connection, pairs, platform)
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
@@ -1372,6 +1416,7 @@ def shared_rows(
                 name=None,
                 entry=None,
                 blocked=_blocked(limit),
+                provider=shared.family or PROVIDER,
             )
         )
     return rows
@@ -1625,6 +1670,8 @@ def org_rows(
     now: datetime,
     platform: PlatformState | None,
     devices: Sequence[UUID | str] | None = None,
+    *,
+    admin: bool = False,
 ) -> list[Row]:
     """The rows of the subscriptions the sessions of `org` may use (module docstring): the token files while the
     verified platform log grants it the operator's subscriptions, then the further subscriptions the one rule releases
@@ -1632,8 +1679,13 @@ def org_rows(
     `devices`: only the further subscriptions whose owner's records one of these devices opens
     (`agent_hub.credentials.eligibility.eligible_owners_of`: the rule of `eligible_owners`, which the decision of a
     session's access applies, `agent_hub.models.access._shared`, in one statement for every device) - the
-    subscriptions the sessions on these devices may actually run on; None: all of them."""
-    releases = released_in(connection, [str(org)], platform)
+    subscriptions the sessions on these devices may actually run on; None: all of them. For an admin's private
+    organization while the switch `admin_private_accesses` is on (`admin`, ADR-1907) also those of the organizations
+    its sessions are served for (`shared.admin_orgs_of`), as they are placed on them; never the other way."""
+    served = [org, *(UUID(found) for found in admin_orgs_of(connection, [str(org)], on=admin))]
+    # the read holds the volume bound itself for an admin's private organization (ADR-1907 section 7a)
+    private = str(org) if len(served) > 1 else None
+    releases = released_in(connection, [str(found) for found in served], platform, private=private)
     if devices is not None:
         # imported here: only the urgency figure asks for it, and the summary's import graph stays as it was
         from agent_hub.credentials.eligibility import eligible_owners_of  # noqa: PLC0415
@@ -1643,7 +1695,7 @@ def org_rows(
     usable = [
         Shared(release.id, release.owner, bool(release.pooled), release.named, release.pooled) for release in releases
     ]
-    granted = [org] if platform is not None and platform.operator_subscribed(str(org)) else []
+    granted = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
     files = [file_row(entry) for entry in _files(connection, granted, now)]
     return [*files, *shared_rows(connection, usable, now, platform)]
 

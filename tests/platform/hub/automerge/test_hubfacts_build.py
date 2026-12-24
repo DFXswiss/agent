@@ -7,14 +7,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 from agent_hub.automerge import declared, hubfacts
+from agent_hub.automerge.conditions import Conditions
 from agent_hub.prflow import plan as prflow_plan
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -241,6 +243,7 @@ EXPECTED = {
     "red_checks": False,
     "ready_hold": {"state": "none", "holder": None, "else": "none"},
     "review2_model_read": True,
+    "check_details": {"not_started": [], "helpers": [], "time_limit": []},
 }
 
 
@@ -478,6 +481,70 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
     assert {name: found[name] for name in facts} == facts
 
 
+def _workflow(path: str, status: str, suite: int) -> dict[str, Any]:
+    return {"id": suite, "path": f".github/workflows/{path}", "status": status, "conclusion": None,
+            "created_at": "2026-12-15T10:00:00Z", "check_suite_id": suite, "pull_requests": []}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("workflows", "runs", "expected"),
+    [
+        # the workflow never ran; another required one names no check and stands under its file name
+        ([], [], [["check", False], ["plain.yml", False]]),
+        # its run is going and has not reached the check
+        ([_workflow("check.yml", "queued", 1), _workflow("plain.yml", "queued", 2)], [], [["check", True]]),
+        # the check runs, a job of a called workflow counts as it
+        ([_workflow("check.yml", "in_progress", 1), _workflow("plain.yml", "completed", 2)],
+         [run_("check / unit", status="in_progress")], []),
+    ],
+    ids=["never", "waits", "ran"],
+)  # fmt: skip
+def test_the_details_name_the_required_checks_without_a_run(
+    rules: Rules, workflows: list[Any], runs: list[Any], expected: list[Any]
+) -> None:
+    lifecycle = {
+        "required_workflows": [".github/workflows/check.yml", ".github/workflows/plain.yml"],
+        "ignored_workflows": [],
+        "required_checks": {".github/workflows/check.yml": ["check"]},
+    }
+    rules.config = {**CONFIG, "lifecycle": lifecycle}
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"] = {"workflow_runs": workflows}
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {"check_runs": runs}
+    assert build(read).facts["check_details"]["not_started"] == expected
+
+
+def test_the_details_name_the_helper_jobs_and_the_runs_the_time_limit_stopped(rules: Rules) -> None:
+    read = world()
+    canceller = "cancel older runs (check) / nothing to run"
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [
+            run_("check", "cancelled", ident=21),
+            run_("unit", "cancelled", ident=22),
+            run_("types", "failure", ident=23),
+            run_(canceller, "skipped", suite=9, ident=24),
+            run_("lint", "skipped", suite=9, ident=25),  # the merge commit has a check of this name
+            run_("${{ matrix.name }}", "skipped", ident=26),
+        ]
+    }
+    limit = "The job has exceeded the maximum execution time of 3m0s"
+    for ident, message in ((21, limit), (22, "The run was canceled by @someone."), (24, limit)):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    read.answers[f"/repos/{REPO}/check-runs/23/annotations"] = GitHubAppError("unavailable", 502)
+    assert build(read).facts["check_details"] == {
+        "not_started": [],
+        "helpers": ["${{ matrix.name }}", canceller],
+        "time_limit": [21],
+    }
+
+
+def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:
+    facts = build(world()).facts
+    kept = hubfacts.Kept(UUID(int=1), NUMBER, HEAD, facts, True)
+    changed = replace(kept, facts={**facts, "check_details": {"not_started": [["x", False]]}})
+    assert hubfacts.facts_of(kept, Conditions()) == hubfacts.facts_of(changed, Conditions())
+
+
 @pytest.mark.parametrize(
     ("answers", "readable"),
     [
@@ -694,6 +761,49 @@ def test_the_kept_fact_of_a_persons_hold_for_ready(rules: Rules, hold: dict[str,
     lifecycle = cast(dict[str, Any], CONFIG["lifecycle"])
     rules.config = {**CONFIG, "lifecycle": {**lifecycle, "enabled": True, "auto_ready": True}}
     assert build(world()).facts[hubfacts.READY_HOLD] == hold
+
+
+def test_a_pull_request_whose_task_fell_back_asks_the_guard_to_count_the_base_model(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882 amendment of 2026-12-23: `build` with `fell_back` asks the guard to count a Review 2 of the base's
+    model as well (`rules.guard.guarded`, `fell_back`), the facts of the merge executor, auto-merge and Ready; without
+    it the guard is asked as before, so the facts of every other pull request are unchanged."""
+    asked: list[dict[str, Any]] = []
+
+    async def guarded(*_: Any, **named: Any) -> Any:
+        asked.append(named)
+        return SimpleNamespace(
+            draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+        )
+
+    modules = rules.modules()
+    monkeypatch.setattr(hubfacts, "_rules", lambda: {**modules, "guard": SimpleNamespace(guarded=guarded)})
+    asyncio.run(hubfacts.build(world(), REPO, NUMBER, protected=(".github/workflows/**",), now=NOW, fell_back=True))
+    build(world())
+    assert asked == [{"fell_back": True}, {}]
+
+
+def test_the_switch_finding_classes_asks_the_guard_to_read_merge_blockers(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #2294 (D3): `build` with `classes` (the switch `finding_classes` on) asks the guard to read a v2
+    Review 2 by its `merge_blockers` (`rules.guard.guarded`, `classes`); without it the guard is asked as before."""
+    asked: list[dict[str, Any]] = []
+
+    async def guarded(*_: Any, **named: Any) -> Any:
+        asked.append(named)
+        return SimpleNamespace(
+            draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+        )
+
+    modules = rules.modules()
+    monkeypatch.setattr(hubfacts, "_rules", lambda: {**modules, "guard": SimpleNamespace(guarded=guarded)})
+    protected = (".github/workflows/**",)
+    asyncio.run(hubfacts.build(world(), REPO, NUMBER, protected=protected, now=NOW, classes=True))
+    asyncio.run(hubfacts.build(world(), REPO, NUMBER, protected=protected, now=NOW, fell_back=True, classes=True))
+    build(world())
+    assert asked == [{"classes": True}, {"fell_back": True, "classes": True}, {}]
 
 
 def test_the_kept_fact_whether_the_review_2_model_was_decided(rules: Rules) -> None:

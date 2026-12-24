@@ -159,18 +159,22 @@ from agent_guest import (
     antigravity_runtime,
     codex_runtime,
     contexts,
+    early_stop,
     fscrypt,
     harness,
     journalseal,
     moved_target,
     orchestrator,
     profiles,
+    prompts,
+    questions,
     registry,
     relay,
     screenshots,
     skills,
     tmux,
     toolsready,
+    turn_rules,
 )
 from agent_guest.clock import iso_ms
 from agent_guest.codex_stdio import CodexStdioSession, FailureCode, ThreadConfig
@@ -782,6 +786,7 @@ class SessionManager:
             data["harness"]["context_markdown"],
             data["harness"].get("personal_rules"),
             skills.texts(skills.check(data["harness"].get("skills"))),
+            switches=frozenset(data["harness"].get("rule_switches", ())),
         )
         model, prompt = data["model"], data.get("initial_prompt")
         agent = _agent(data)
@@ -859,6 +864,10 @@ class SessionManager:
                 "profile": data.get("profile"),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
+                # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
+                questions.FIELD: data.get(questions.FIELD),
+                # the hub's early-stop rule of this start (#2194), applied to each accepted prompt and turn end
+                early_stop.FIELD: data.get(early_stop.FIELD),
                 "stopped_at": None,
                 **keys,
             }
@@ -881,7 +890,7 @@ class SessionManager:
             claude_session_id=start.resume,
             created_at=iso_ms(now),
         )
-        self._ready(session, start)
+        self._ready(session, start, data)
 
     def _layout(
         self, base: str, uid: int, start: _Start, data: Mapping[str, Any], staged: contexts.Staged | None
@@ -1039,6 +1048,10 @@ class SessionManager:
                 "profile": data.get("profile"),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
+                # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
+                questions.FIELD: data.get(questions.FIELD),
+                # the hub's early-stop rule of this start (#2194), applied to each accepted prompt and turn end
+                early_stop.FIELD: data.get(early_stop.FIELD),
                 "stopped_at": None,
                 **keys,
             }
@@ -1054,13 +1067,35 @@ class SessionManager:
             claude_session_id=resume,
             created_at=existing.created_at,
         )
-        self._ready(session, start)
+        self._ready(session, start, data)
 
-    def _ready(self, session: Session, start: _Start) -> None:
+    def _ready(self, session: Session, start: _Start, data: Mapping[str, Any]) -> None:
+        """The accepted start: the session saved and journaled `sandbox_ready`. For a main session the record names the
+        question rule this very start handed (`question_rule`, null for none; guest change `WORK-THROUGH-ACCEPTED`),
+        so the runner checks the session by the start its guest accepted, not by the start it prepared last (#2310).
+        The repositories with an open pull request of the task the start names (`pull_repos`, guest change
+        `PULL-REPOS`) become known pull requests of the task in the same transaction (`draftpr.seed`)."""
+        from agent_guest import draftpr  # noqa: PLC0415 - draftpr imports this module
+
+        repos = list(data.get("pull_repos") or ())
         with self.context.journal.transaction() as db:
             self.context.state.save_session(session, db)
-            body = {"state": "sandbox_ready", "harness_version": start.harness_version, "at": self._at()}
+            body: dict[str, Any] = {
+                "state": "sandbox_ready",
+                "harness_version": start.harness_version,
+                "at": self._at(),
+            }
+            if data["depth"] == 0:
+                body[questions.FIELD] = data.get(questions.FIELD)
+                if questions.ATTEMPT in data:
+                    body[questions.ATTEMPT] = data[questions.ATTEMPT]
+            if type(data.get(prompts.TURNS)) is int:
+                prompts.started(db, session.id, data[prompts.TURNS])
             self.context.journal.insert(db, "session.state", body, session.id)
+            if repos:
+                draftpr.seed(db, data["task_id"], repos)
+        if repos:
+            draftpr.known(self.context, data["task_id"], repos)
         self._starts[session.id] = start
         self._emit("sandbox_ready", session.id)
 
@@ -1399,12 +1434,16 @@ class SessionManager:
                 self._hand_over(session_id, prompt, running)
                 return
             try:
-                accepted, speaker = PromptRegistry(self.context.journal, self.context.state).decide(session_id, text)
+                # exactly its own unused registration, never typed text: a row a newer turn withdrew does not run
+                registry = PromptRegistry(self.context.journal, self.context.state)
+                accepted, speaker = registry.decide(session_id, text, prompt_id=prompt_id)
             except StateError:
                 return
         if not accepted:
             return
         submitted = normalise(text)
+        # the scope of a person's instruction for the early-stop rule, as the first program's hook sets it (#2194)
+        turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
         if speaker is not None:
             submitted = f"{submitted}\n\n{speaker}"
         if running is not None and running.start.resume is not None and not running.noticed:
@@ -1420,7 +1459,14 @@ class SessionManager:
             if session is not None and session.state not in ENDED_STATES:
                 self._fail(session, "agent_exited")
             raise OSError("Codex turn failed")
-        self._codex_idle(session_id)
+        if result.failure is not None:
+            self._codex_idle(session_id)  # an interrupted turn: no final text to read
+            return
+        # a successful turn's final text against the hub's rules, as the first program's `Stop` reads it, only for a
+        # session whose start carried the early-stop rule: without it the turn ends as before #2194
+        final = _final_text(result)
+        meta = self._meta(session_id)
+        self._codex_idle(session_id, *turn_rules.piped_turn_ended(self.context, meta, session_id, final))
 
     def _hand_over(self, session_id: str, prompt: tuple[str, str], running: _CodexRunning) -> None:
         """(Under the lock.) A registered prompt that the stopped worker ``running`` had taken but did not run: in
@@ -1436,13 +1482,21 @@ class SessionManager:
             current.queued.add(prompt[0])
             _put_first(current.prompts, prompt)
 
-    def _codex_idle(self, session_id: str) -> None:
+    def _codex_idle(self, session_id: str, moved: int | None = None, early: dict[str, Any] | None = None) -> None:
+        """``working`` -> ``idle`` after a turn of a piped program, with the version of the moved-target rule its final
+        text matched (``moved_target``) and the early stop it ended with (``early_stop``), as ``control.mark_idle``
+        names them for the first program."""
         with self.context.journal.transaction() as db:
             session = self.context.state.session(session_id)
             if session is None or session.state != "working":
                 return
             self.context.state.save_session(_with_state(session, "idle"), db)
-            self.context.journal.insert(db, "session.state", self._codex_state_body(session, "idle"), session_id)
+            body = self._codex_state_body(session, "idle")
+            if moved is not None:
+                body["moved_target"] = moved
+            if early is not None:
+                body["early_stop"] = early
+            self.context.journal.insert(db, "session.state", body, session_id)
 
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
         """Queue one already-registered prompt for the selected Codex session."""
@@ -2215,6 +2269,7 @@ class SessionManager:
             for table in ("journal", "pending", "prompt_registry", "ping"):
                 db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
             screenshots.forget(db, session_id)
+            prompts.forget(db, session_id)
             if task_id is not None:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)
@@ -2366,6 +2421,11 @@ class SessionManager:
         identity = self._meta(session_id).get("identity")
         depth = identity.get("depth") if isinstance(identity, dict) else None
         return depth if type(depth) is int else None
+
+    def meta_of(self, session_id: str) -> dict[str, Any]:
+        """The meta of the session's current start (empty when unknown): the rules of that start the control process
+        applies (``agent_guest.questions``)."""
+        return self._meta(session_id)
 
     def _meta(self, session_id: str) -> dict[str, Any]:
         try:
@@ -2531,6 +2591,16 @@ def _with_state(session: Session, state: str) -> Session:
         claude_session_id=session.claude_session_id,
         created_at=session.created_at,
     )
+
+
+def _final_text(result: Any) -> str | None:
+    """The final text of a successful turn of a piped program: the text of its ``session.output`` record (the answer
+    the program streamed, ``codex_stdio``, ``antigravity_runtime``); None without one."""
+    record = result.record
+    if record is None or record.kind != "session.output":
+        return None
+    text = record.body.get("text")
+    return text if isinstance(text, str) else None
 
 
 # -- extension points and process-wide access -----------------------------------------------------------------

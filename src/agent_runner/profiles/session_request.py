@@ -8,8 +8,9 @@ section 3): every session start carries the session's effective rights profile.
   `ADR-1012-tools` (`PROFILE_TOOLS`) or to a new VM; an older guest gets the profile without them and decides by the
   name as before (a guest with `ADR-1012-guest` withholds the file tools of `task_orchestrator` and gives its brief, one
   before it does neither - the hub and the runner still refuse every type outside the profile).
-- one line of the harness context for every guest: the profile, its types and reach, and the rule to ask instead of
-  looking for another way. Without a profile nothing is added.
+- one line of the harness context for every guest: the profile, its types and reach, and what the session does after a
+  refusal instead of looking for another way - a subagent reports to the session that started it, a main session asks
+  the person last (`queries.rights.refused_next`, #2310). Without a profile nothing is added.
 - the amender runs for every start of the agent, also for a resume on the session's own VM (`on_resume`, ADR-320 §3):
   before, such a resume sent no profile and the guest forgot it - the hosted orchestrator, kept across every pause
   (ADR-320 section 4), then wrote files again after its first pause.
@@ -22,6 +23,7 @@ from typing import Any
 from agent_runner.orgs.db import session as store_session
 from agent_runner.profiles import state
 from agent_runner.profiles.model import RIGHTS, Profile
+from agent_runner.queries.rights import refused_next
 from agent_runner.sessions.extensions import RequestAmender
 from agent_runner.sessions.records import LocalSession
 from agent_runner.subagents import guest_features
@@ -40,14 +42,15 @@ def knows_profiles(guest_version: str | None) -> bool:
 def harness_line(profile: Profile, depth: int) -> str:
     """The harness line of the profile; a right (`browser.input`, ADR-912) is named apart from the requestable types,
     since no session requests it."""
-    who = "the session that started you" if depth > 0 else "the person who gave the instruction"
+    # ADR-2194, #2310: a refusal of the profile is a missing right (reason `missing_access`); the work that needs none
+    # of it comes first, then a subagent reports to the session that started it and a main session asks the person
     rights = sorted(item for item in profile.operations if item in RIGHTS)
     types = ", ".join(sorted(item for item in profile.operations if item not in RIGHTS)) or "none"
     named = f" Rights (used by tools, never requested): {', '.join(rights)}." if rights else ""
     return (
         f"Rights profile: {profile.name}. Operation types this session may request: {types}.{named}"
-        f" Reads: {profile.reads}. Anything else is refused by the platform; ask {who} instead of looking for another"
-        " way."
+        f" Reads: {profile.reads}. Anything else is refused by the platform: {refused_next(depth)}, instead of looking"
+        " for another way."
     )
 
 

@@ -110,6 +110,25 @@ def test_the_state_of_a_subscription_for_a_model_family() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("model", "family", "week", "other"),
+    [
+        ("claude-opus-5-6", "opus", "weekly:Opus", "weekly:Sonnet"),
+        ("claude-sonnet-5-6", "sonnet", "weekly:Sonnet", "weekly:Opus"),
+    ],
+)
+def test_the_two_5_6_models_count_for_the_week_of_their_family(model: str, family: str, week: str, other: str) -> None:
+    """The models of 2026-12-22 belong to the families of their names, as the 5.5 models do: with the family derived
+    from the model's ID (`quotas.model_family`), a used-up week of that family holds the model until the week resets,
+    and a used-up week of another family does not (`quotas.subscription_state`)."""
+    now = parse_time("2026-12-04T12:00:00.000Z")
+    later = format_time(now + timedelta(days=2))
+    derived = quotas.model_family(model)
+    assert derived == family
+    assert quotas.subscription_state([window(week, 100, later)], now, family=derived) == parse_time(later)
+    assert quotas.subscription_state([window(other, 100, later)], now, family=derived) is None
+
+
 def test_the_list_without_any_access(keys: Keys) -> None:
     found = _models(keys)
     assert found["default"] == {"model_access": "auto", "model_id": None}

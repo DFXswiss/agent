@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-rule-switch.request.json",
+  "title": "POST /v1/orgs/{org}/rules/{rule}/switch request",
+  "description": "Body of POST /v1/orgs/{org}/rules/{rule}/switch: the rule's switch alone (enabled true: on) under the version the caller read (expected_version, required); another stored version is 409 version_conflict with detail.expected, the stored one, and nothing is written; a rule at the highest version (1000000, the CHECK automation_rule_version) is changed no more: a switch that would change it is 409 conflict with detail.reason version_exhausted, nothing audited or written. Nothing else of the rule is sent or checked again, its people neither.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "expected_version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000
+    }
+  },
+  "required": [
+    "enabled",
+    "expected_version"
+  ],
+  "additionalProperties": false
+}

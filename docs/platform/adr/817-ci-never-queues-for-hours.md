@@ -258,6 +258,7 @@ Switching on narrows [E-54](../KONZEPT.md#e-54) („Bei öffentlichen Repos lauf
 Tests und CI-Prüfungen von PRs immer auf den Runnern von GitHub … nie auf Arbeits-VMs der Plattform") for this
 repository: its suites then run in CI VMs of the platform (not in work VMs of sessions; `test.run` and `agent a38 run`
 stay refused for public repositories as ADR-552 builds it).
+The addendum of ADR-552 of 2026-12-23 withdraws that refusal.
 E-54 gave the waste of the platform's capacity as its
 reason; the owner's rule of 2026-12-01 says that capacity is not scarce and the order of 2026-12-08 says that GitHub's
 limit must not be a problem.

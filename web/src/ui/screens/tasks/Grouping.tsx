@@ -61,16 +61,26 @@ export function PeopleStatus({
   people,
   failed,
   narrowed = false,
+  counting = false,
 }: {
   readonly people: PeopleCounts | null;
   readonly failed: boolean;
   readonly narrowed?: boolean;
+  /** The hub is counting the figures (KEPT-COUNTS): no figure yet, said calmly. */
+  readonly counting?: boolean;
 }) {
   const { t, locale } = useI18n();
   if (failed) {
     return (
       <p role="alert" className="text-sm text-red-800" data-testid="tasks.group.person.failed">
         {t('ticketing.group.person.failed')}
+      </p>
+    );
+  }
+  if (counting) {
+    return (
+      <p role="status" className="text-sm text-gray-700" data-testid="tasks.group.person.counting">
+        {t('ticketing.group.person.counting')}
       </p>
     );
   }

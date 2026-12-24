@@ -58,6 +58,45 @@
               "minimum": 1,
               "maximum": 2147483647
             },
+            "early_stop": {
+              "description": "pull request #2194, only with state idle after a Stop of a main session whose last instruction of a person asked for more than an answer, a plan or a stop: the version of the hub's early-stop rule (sessions-create early_stop_rule) the turn's final text matched and the kind of the early stop; the text itself stays in the guest",
+              "type": "object",
+              "properties": {
+                "rule": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "cause": {
+                  "type": "string",
+                  "enum": [
+                    "question",
+                    "announced",
+                    "open"
+                  ]
+                }
+              },
+              "required": [
+                "rule",
+                "cause"
+              ],
+              "additionalProperties": false
+            },
+            "question_rule": {
+              "description": "pull request #2310 (guest change WORK-THROUGH-ACCEPTED, contracts/changes/QUESTION-RULE.md), only with state sandbox_ready of a main session: the question rule the start this record accepts handed the guest (sessions-create question_rule), null when that start handed none. A guest of WORK-THROUGH-HANDOVER names it together with question_attempt when its start named one, and alone otherwise. The runner never takes this rule as such: with question_attempt it takes the rule it stored with that attempt; without question_attempt it takes the rule of the newest outstanding attempt it prepared for a guest of WORK-THROUGH-ACCEPTED without WORK-THROUGH-HANDOVER that handed exactly this rule, and none of an attempt prepared for another guest. A record that matches no outstanding attempt in its form changes nothing and is logged. A guest before the change names none",
+              "anyOf": [
+                {
+                  "$ref": "../objects.json#/$defs/question_rule"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "question_attempt": {
+              "description": "#2335 (guest change WORK-THROUGH-HANDOVER, contracts/changes/WORK-THROUGH-HANDOVER.md), only with state sandbox_ready of a main session whose start named one: the runner's question_attempt of the start this record accepts (sessions-create question_attempt), always together with question_rule; the runner takes the question rule it stored with that attempt and never the one question_rule names, and only for an attempt it prepared with question_attempt. A record of a main session that names neither field counts only while the newest outstanding attempt was prepared for a guest that names neither; every other record that matches no outstanding attempt in its form changes nothing and is logged. A guest before the change names none",
+              "$ref": "../../common.json#/$defs/uuid"
+            },
             "at": {
               "$ref": "../../common.json#/$defs/time"
             }
@@ -134,6 +173,10 @@
             "prompt_id": {
               "$ref": "../../common.json#/$defs/uuid"
             },
+            "attempt": {
+              "description": "#2335 (guest change WORK-THROUGH-HANDOVER, contracts/changes/WORK-THROUGH-HANDOVER.md): the runner's attempt of the newest registration of this prompt the guest took (session-prompts.request attempt), only for a row registered with one. The runner counts the acceptance whatever attempt it names. A guest before the change names none",
+              "$ref": "../../common.json#/$defs/uuid"
+            },
             "at": {
               "$ref": "../../common.json#/$defs/time"
             }
@@ -161,6 +204,10 @@
                 "unregistered",
                 "delivery_failed"
               ]
+            },
+            "attempt": {
+              "description": "#2335 (guest change WORK-THROUGH-HANDOVER, contracts/changes/WORK-THROUGH-HANDOVER.md, Review 2 of #2335 at 25f020d finding 3): the runner's attempt of the newest registration of this prompt the guest took (session-prompts.request attempt), only for a row registered with one. The runner lets the refusal settle the continuation held only when it names the attempt bound with it, or names none; the refusal of an earlier attempt marks nothing. A guest before the change names none",
+              "$ref": "../../common.json#/$defs/uuid"
             },
             "at": {
               "$ref": "../../common.json#/$defs/time"

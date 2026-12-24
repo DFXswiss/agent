@@ -11,25 +11,56 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    `failing`): one statement by the pull request's key reads the reader's row (`hub.core_pull`, `hub.core_repo`) and
    the kept facts of its head (`hub.core_pull_facts`), which are taken only while they are fresh
    (`agent_hub.automerge.hubfacts.fresh`); missing, stale or failed facts are blockers of the decision and never
-   trigger a read (point 4). Nothing here reads GitHub. The hub-wide gates of the executor's assessor that refuse every
-   request (`gates`: `assessment_unavailable` without `merge_executor`, `merge_criteria` without `merge_criteria_hub`
-   or the hub's kept-constraints check) come first among the blockers and turn `merge` and `person` into `blocked`.
-   What the decision does not cover: the conditions of one merge request - its origin (a person's request, a merge
-   order, the hub's own paths), the workgroup's own kept constraints (ADR-1316 D-7, `engine.HubAssessor.criteria`) and
-   the grant, freeze and pin checks of the executor. So `merge` means "the pull request's own rules pass and no hub-wide
-   gate is closed", never "a request would be merged"; no consumer may treat a stored `merge` as mergeable before
-   these are added (ADR-1869 sections 3 and 4);
+   trigger a read (point 4). While the switch `records_decide` is on, Review 1 and Review 2 are those of the pull
+   request's review columns, which only review records set then (`agent_hub.automerge.review_columns`), never those
+   the kept facts carry from the comments; the rest of the facts stays as built. Nothing here reads GitHub. The
+   hub-wide gates of the executor's assessor that refuse every request (`gates`: `assessment_unavailable` without
+   `merge_executor`, `merge_criteria` without `merge_criteria_hub` or the hub's kept-constraints check) come first
+   among the blockers and turn `merge` and `person` into `blocked`.
+   While the switch `finding_classes` is on, an open merge blocker of a review record at the head the statement reads
+   (`engine.HEAD_BLOCKERS`, counted in the same statement, the executor's own count) is the blocker `merge_blockers`,
+   as the executor's assessor asks it, and a head without a review record is an unknown count, which blocks as well
+   (ADR-2294). While the switch `records_decide` is on, the same statement also reads the organization's merge freeze
+   by its key (`hub.merge_freeze`; no row is no freeze): a frozen organization is the gate `frozen`, the first blocker
+   before the hub-wide gates, and turns `merge` and `person` into `blocked` as they do (ADR-2363); and the revision of
+   the repository's row (`r.decision_revision`), which orders the write. Each state of the
+   two switches has its one statement (`row_statement`); with both off it is exactly the one from before both, and so
+   is the decision. Every decision goes through `decided` (its verdict through `decide_switched`), the one function
+   that reads the switches for it: the source of the review facts and the freeze is the switch `records_decide`'s, what
+   blocks a merge the switch `finding_classes`'s.
+   So the decision covers Review 1 and Review 2 of the newest head, the open merge blockers, the checks, the
+   mergeability and, with `records_decide`, the freeze; open to-dos are no condition. What it does not cover: the
+   conditions of one merge request - its origin (a person's request, a merge order, the hub's own paths), the
+   workgroup's own kept constraints (ADR-1316 D-7, `engine.HubAssessor.criteria`) and the grant, scope and pin checks
+   of the executor. So `merge` means "the pull request's own rules pass and no hub-wide gate is closed", never "a
+   request would be merged"; the one consumer, the merge executor, adds these checks itself (ADR-1869 sections 3 and
+   4, ADR-2363);
 3. writes the decision by the key into `hub.core_pull_decision` (migration `20261222132748_e93_pull_decision`): the
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
-   the executor pins (`engine.VERSION`) and the times it read. A verdict `merge` that does not name exactly the head
-   or names a blocker is contradictory: it is stored as `unknown` with `decision_contradictory` first (fail closed);
+   the executor pins (`engine.VERSION`), the times it read and the outcome of every rule (`rules`, codes only,
+   `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions). A
+   verdict `merge` that does not name exactly the head
+   or names a blocker is contradictory: it is stored as `unknown` with `decision_contradictory` first (fail closed).
+   While the switch `records_decide` is off, the write has no guard (`_WRITE`) and the decision is always
+   stored. While it is on - the only state in which the merge executor writes decisions too - the write, also the first
+   one, stores the decision only while the head, `p.changed_at`, `f.built_at`, the freeze's revision (`z.revision`,
+   which every change of the freeze moves forward) and the repository's revision (`r.decision_revision`, which every
+   change of the reader's state, errors, default branch, name, organization or scope moves forward) it read are still
+   current and not older than those of the stored decision, and of the same inputs only at a time not before the
+   stored one's (`_WRITE_GUARDED`), so under concurrent writes a computation of older inputs, also of an older freeze
+   or repository state, never replaces a newer one's and is answered `superseded`, and neither the freeze route nor
+   the reader waits for it. A write with the switch off (`_WRITE`) leaves `freeze_revision` and `repo_revision` of the
+   row as they are, so they do not describe such a decision;
 4. ends, in one statement, at most `ENDED_BATCH` decisions whose pull request is no longer open or whose repository is
    no longer listed or coordinated (`verdict` `ended`, through the partial index `core_pull_decision_live`).
 
 Every statement is a point read or write by a key, or bounded by `LIMIT` on an index, and runs in a transaction of its
-own pull request (ADR-1191). The decision is a record: no consumer reads it yet, and the executor still assesses every
-request itself right before its write (ADR-1688); the consumers move onto the Agent DB with the work packages of
-ADR-2032 (ADR-1869 section 4). Off, the job reads and writes nothing.
+own pull request (ADR-1191). While the switches `records_decide` and `e93_agent_db_authority` are on, the merge executor
+reads the decision instead of assessing on its own: right before its write it decides the request's pull request
+through `decided` in its own transaction, stores that decision as the pass does and passes on it (ADR-2363,
+`engine.HubAssessor`); otherwise the executor assesses every request itself right before its write (ADR-1688), and the
+other consumers move onto the Agent DB with the work packages of ADR-2032 (ADR-1869 section 4). Off, the job reads and
+writes nothing.
 """
 
 from __future__ import annotations
@@ -37,15 +68,27 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
+from itertools import dropwhile
 from typing import Any, cast
 from uuid import UUID
 
+from psycopg.types.json import Jsonb
+
+from agent_hub.automerge import review_columns
 from agent_hub.db.pool import transaction
-from agent_hub.features import E93_AGENT_DB_AUTHORITY, MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
-from agent_hub.mergepolicy import contract, engine
+from agent_hub.features import (
+    E93_AGENT_DB_AUTHORITY,
+    FINDING_CLASSES,
+    MERGE_CRITERIA_HUB,
+    MERGE_EXECUTOR,
+    RECORDS_DECIDE,
+    Switches,
+)
+from agent_hub.mergepolicy import contract, engine, tree
 from agent_hub.mergepolicy.assess import assess
+from agent_hub.merging import policy
 from agent_hub.merging.policy import Pinned
 
 LOG = logging.getLogger("agent_hub.evaluation")
@@ -60,12 +103,20 @@ FIRST = (UUID(int=0), 0)
 ORIGIN = "evaluation"
 """The origin the assessment is given: no merge order, no person's request (`engine.inputs_of`)."""
 ENDED = "ended"
+SUPERSEDED = "superseded"
+"""The outcome of a computation whose write stored nothing: its inputs moved on, or a decision of newer inputs is stored
+(`_WRITE_GUARDED` while the switch `records_decide` is on, `decide_switched`)."""
 VERDICTS = frozenset((*contract.VERDICTS, ENDED))
 CONTRADICTORY = "decision_contradictory"
 FAILED = "assessment_failed"
 UNASSESSED = "assessment_unavailable"
 """The reason of the fail-closed assessor `agent_hub.merging.policy.Unassessed`, in place while `merge_executor` is
 off (`gates`)."""
+FROZEN = policy.FROZEN
+"""The gate of an organization whose merges are frozen (`agent_hub.merging.freeze`), the executor's own word for it
+(`agent_hub.merging.executor.REQUEUED`); read only while the switch `records_decide` is on (`decision_of`)."""
+GATES = frozenset((FROZEN, UNASSESSED, engine.CRITERIA))
+"""The codes that come before the pull request's own rules among the blockers (`gates`, `FROZEN`)."""
 MAX_BLOCKERS = 64
 """The most blockers a decision keeps (the table's CHECK)."""
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -77,25 +128,159 @@ _OPEN = (
     " ORDER BY p.repo_id, p.number LIMIT %s"
 )
 """Step 1: the next open pull requests after the position, on `core_pull_open_number`."""
-_ROW = (
+_COLUMNS = (
     "SELECT r.default_branch, p.head, p.head_sha, f.head_sha, f.facts, f.checks_read, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, r.id, p.number,"
     " r.org_id, r.full_name, p.base, p.state, (r.unlisted_at IS NULL AND r.coordinated)"
+)
+_FROM = (
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
+_ROW = _COLUMNS + _FROM
 """Step 2: the pull request, its repository and the kept facts of its head, by the pull request's key; the first 15
-columns are those of `engine._ROW` after its origin."""
+columns are those of `engine._ROW` after its origin. The statement while the switches `records_decide` and
+`finding_classes` are off, exactly the one from before both."""
+_FREEZE = ", z.frozen, COALESCE(z.revision, 0)"
+"""The organization's freeze (`frozen_at`) and its revision (`revision_at`, 0 without a freeze row; ADR-2363)."""
+_REPO_REVISION = ", r.decision_revision"
+"""The revision of the repository's row the decision reads (`repo_revision_at`, migration
+`20261223230115_core_repo_decision_revision`): the database moves it forward with every change of a column of
+`hub.core_repo` that the decision reads - the reader's state and errors, the default branch, the name, the organization
+and the scope -, none of which moves `p.changed_at` or `f.built_at` (#2383)."""
+_FROM_FROZEN = _FROM.replace(" WHERE ", " LEFT JOIN hub.merge_freeze z ON z.org_id = r.org_id WHERE ", 1)
+"""`_FROM` with the organization's merge freeze, a read by its key (`hub.merge_freeze`, primary key `org_id`)."""
+_ROW_RECORDED = _COLUMNS + ", " + review_columns.COLUMNS + _FREEZE + _REPO_REVISION + _FROM_FROZEN
+"""`_ROW` with the review columns of the pull request from position `REVIEWS` on (`review_columns.COLUMNS`), the
+organization's freeze and its revision (`frozen_at`, `revision_at`) and the repository's revision as its last column
+(`repo_revision_at`), read only while the switch `records_decide` is on and `finding_classes` off."""
+_ROW_BLOCKERS = _COLUMNS + ", " + engine.HEAD_BLOCKERS + _FROM
+"""`_ROW` with the merge blockers of the review records at the pull request's head (`engine.HEAD_BLOCKERS`, the
+executor's own count) at `OPEN_BLOCKERS`, read only while the switch `finding_classes` is on and `records_decide` off
+(ADR-2294)."""
+_ROW_RECORDED_BLOCKERS = (
+    _COLUMNS + ", " + engine.HEAD_BLOCKERS + ", " + review_columns.COLUMNS + _FREEZE + _REPO_REVISION + _FROM_FROZEN
+)
+"""`_ROW` with the merge blockers of the head, then the review columns, the organization's freeze and its revision and
+the repository's revision, read only while both switches are on."""
+OPEN_BLOCKERS = 20
+"""The index of the merge blockers of the head (`engine.HEAD_BLOCKERS`) in the statements of the switch
+`finding_classes`; NULL (no review record of the head) is unknown, which holds the merge."""
+REVIEWS = 20
+"""The position of the review columns while `finding_classes` is off; one further on while it is on (`reviews_at`)."""
+
+
+def row_statement(*, classes: bool, records: bool) -> str:
+    """Step 2's one statement for the two switches (`classes`: `finding_classes`, `records`: `records_decide`): both
+    off, exactly the one from before both."""
+    if records:
+        return _ROW_RECORDED_BLOCKERS if classes else _ROW_RECORDED
+    return _ROW_BLOCKERS if classes else _ROW
+
+
+def reviews_at(classes: bool) -> int:
+    """The position of the first review column in the statement of the switches (`row_statement`)."""
+    return REVIEWS + 1 if classes else REVIEWS
+
+
+def frozen_at(classes: bool) -> int:
+    """The position of `z.frozen` in the statements of the switch `records_decide`, after the review columns
+    (`row_statement`)."""
+    return reviews_at(classes) + review_columns.COUNT
+
+
+def revision_at(classes: bool) -> int:
+    """The position of the freeze's revision in the statements of the switch `records_decide`, right after `z.frozen`
+    (`row_statement`)."""
+    return frozen_at(classes) + 1
+
+
+def repo_revision_at(classes: bool) -> int:
+    """The position of the repository's revision (`_REPO_REVISION`), the last column of the statements of the switch
+    `records_decide`, right after the freeze's revision (`row_statement`)."""
+    return revision_at(classes) + 1
+
+
 _WRITE = (
     "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-    " rule_version, assessed_at, facts_built_at, source_changed_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " rule_version, assessed_at, facts_built_at, source_changed_at, rules)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (repo_id, number) DO UPDATE SET org_id = EXCLUDED.org_id, head_sha = EXCLUDED.head_sha,"
     " assessed_sha = EXCLUDED.assessed_sha, verdict = EXCLUDED.verdict, blockers = EXCLUDED.blockers,"
     " rule_version = EXCLUDED.rule_version, assessed_at = EXCLUDED.assessed_at,"
-    " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at"
+    " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at,"
+    " rules = EXCLUDED.rules"
 )
-"""Step 3: the decision, by the pull request's key."""
+"""Step 3: the decision, by the pull request's key, while the switch `records_decide` is off: the write without guards,
+which always stores the decision (`decided`)."""
+_STORED_ORDER = (
+    "(COALESCE(EXCLUDED.source_changed_at, '-infinity'), COALESCE(EXCLUDED.facts_built_at, '-infinity'),"
+    " COALESCE(EXCLUDED.freeze_revision, -1), COALESCE(EXCLUDED.repo_revision, -1), EXCLUDED.assessed_at)"
+    " >= (COALESCE(hub.core_pull_decision.source_changed_at, '-infinity'),"
+    " COALESCE(hub.core_pull_decision.facts_built_at, '-infinity'),"
+    " COALESCE(hub.core_pull_decision.freeze_revision, -1),"
+    " COALESCE(hub.core_pull_decision.repo_revision, -1), hub.core_pull_decision.assessed_at)"
+)
+"""The time of the computation as the last key of the stored decision's order (`_WRITE_GUARDED`): of two computations
+of the same inputs, the later one's decision stays; a stored NULL is no bound."""
+_WRITE_GUARDED = (
+    "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
+    " rule_version, assessed_at, facts_built_at, source_changed_at, freeze_revision, repo_revision, rules)"
+    " SELECT v.repo_id, v.number, v.org_id, v.head_sha, v.assessed_sha, v.verdict, v.blockers, v.rule_version,"
+    " v.assessed_at, v.facts_built_at, v.source_changed_at, v.freeze_revision, v.repo_revision, v.rules"
+    " FROM (VALUES (%s::uuid, %s::integer, %s::uuid, %s::text, %s::text, %s::text, %s::text[], %s::text,"
+    " %s::timestamptz, %s::timestamptz, %s::timestamptz, %s::bigint, %s::bigint, %s::jsonb)) AS v (repo_id, number,"
+    " org_id, head_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, facts_built_at,"
+    " source_changed_at, freeze_revision, repo_revision, rules)"
+    " JOIN hub.core_pull p ON p.repo_id = v.repo_id AND p.number = v.number AND p.head_sha = v.head_sha"
+    " AND p.changed_at IS NOT DISTINCT FROM v.source_changed_at"
+    " JOIN hub.core_repo r ON r.id = p.repo_id AND r.decision_revision = v.repo_revision"
+    " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " LEFT JOIN hub.merge_freeze z ON z.org_id = v.org_id"
+    " WHERE f.built_at IS NOT DISTINCT FROM v.facts_built_at AND COALESCE(z.revision, 0) = v.freeze_revision"
+    " ON CONFLICT (repo_id, number) DO UPDATE SET org_id = EXCLUDED.org_id, head_sha = EXCLUDED.head_sha,"
+    " assessed_sha = EXCLUDED.assessed_sha, verdict = EXCLUDED.verdict, blockers = EXCLUDED.blockers,"
+    " rule_version = EXCLUDED.rule_version, assessed_at = EXCLUDED.assessed_at,"
+    " facts_built_at = EXCLUDED.facts_built_at, source_changed_at = EXCLUDED.source_changed_at,"
+    " freeze_revision = EXCLUDED.freeze_revision, repo_revision = EXCLUDED.repo_revision, rules = EXCLUDED.rules"
+    " WHERE (hub.core_pull_decision.source_changed_at IS NULL"
+    " OR EXCLUDED.source_changed_at >= hub.core_pull_decision.source_changed_at)"
+    " AND (hub.core_pull_decision.facts_built_at IS NULL"
+    " OR EXCLUDED.facts_built_at >= hub.core_pull_decision.facts_built_at)"
+    " AND (hub.core_pull_decision.freeze_revision IS NULL"
+    " OR EXCLUDED.freeze_revision >= hub.core_pull_decision.freeze_revision)"
+    " AND (hub.core_pull_decision.repo_revision IS NULL"
+    " OR EXCLUDED.repo_revision >= hub.core_pull_decision.repo_revision)"
+    " AND " + _STORED_ORDER
+)
+"""Step 3: the decision, by the pull request's key, while the switch `records_decide` is on (the merge executor writes
+decisions too then), in one statement with two guards (ADR-2363, #2383).
+
+- The inputs: the row to write comes from a join of its values with the pull request, its repository, its kept facts
+  and the organization's freeze by their keys, so it exists only while the inputs the decision was computed from are
+  still the current ones - the pull request's head (`p.head_sha`), the reader's time of its newest change
+  (`p.changed_at`, which every write of the reader, a check, a review comment and a review record moves forward, never
+  back), the repository's revision (`r.decision_revision`, which every change of a column of the repository the
+  decision reads moves forward, migration `20261223230115_core_repo_decision_revision`: the reader's state, a read
+  error or a failed read, the default branch, the name, the organization, the listing and the coordination), the time
+  its kept facts were built (`f.built_at`) and the freeze's revision (`z.revision`, 0 without a row, which every change
+  of the freeze moves forward, migration `20261223215905_merge_freeze_revision`). This guards the first decision of a
+  pull request as well: a stale one inserts nothing.
+- The stored decision's own inputs: an existing row is replaced only while the times and the two revisions the new
+  decision read are not older than those the stored one read (`source_changed_at`, `facts_built_at`,
+  `freeze_revision`, `repo_revision`; a stored NULL is no bound, a NULL against a stored time is older), and, when all
+  of them are the same, only by a computation not older than the stored one (`assessed_at`, `_STORED_ORDER`: the
+  assessment reads its own time, for example the age of the facts). The conflicting row is read at its newest
+  version, also after waiting on the lock of a concurrent writer under READ COMMITTED, whose snapshot the join of the
+  inputs cannot see; a repetition of the same inputs at the same or a later time still writes (`>=`).
+
+So a computation of older inputs, also of an older freeze or repository state, never replaces the decision of a newer
+one, in whichever order and however concurrently they write: the older one writes nothing (`rowcount` 0) and the newer
+one stays. Nothing waits for a decision but another decision of the same pull request: the freeze route and the reader
+only move the revision of their own row. The parameters are the first eleven values of `_WRITE`, the freeze revision
+(`revision_at`) and the repository's revision (`repo_revision_at`) the decision read and the outcomes of its rules, in
+the order of the columns, each selected by its name."""
 _END = (
     "UPDATE hub.core_pull_decision SET verdict = 'ended', assessed_sha = NULL, blockers = '{}', assessed_at = %s"
     " WHERE (repo_id, number) IN (SELECT d.repo_id, d.number FROM hub.core_pull_decision d"
@@ -111,11 +296,27 @@ _after: list[tuple[UUID, int]] = [FIRST]
 
 @dataclass(frozen=True)
 class Decision:
-    """The decision of one head (module docstring, step 3)."""
+    """The decision of one head (module docstring, step 3). `method` and `stage` are not stored: `method` is the merge
+    method the facts allow (`conditions.method_of`), None unless the verdict is `merge` or `person`; `stage` is the
+    assessment's stage, None when the assessment failed. The merge executor reads both (`engine.HubAssessor`)."""
 
     verdict: str
     assessed_sha: str | None
     blockers: tuple[str, ...]
+    method: str | None = field(default=None, compare=False)
+    stage: str | None = field(default=None, compare=False)
+    stored: bool = field(default=True, compare=False)
+    """Whether `decided` stored it; false when its write stored nothing because its inputs are no longer the pull
+    request's current ones or a decision of newer inputs is stored (`_WRITE_GUARDED`, only while the switch
+    `records_decide` is on), so this one is stale and nobody may act on it."""
+    rules: dict[str, Any] | None = field(default=None, compare=False)
+    """The outcome of every rule of the assessment (`agent_hub.mergepolicy.tree.stored`), None when it failed."""
+
+    def unread(self) -> bool:
+        """The head was not judged for want of fresh facts: the verdict is `unknown` and the first blocker after the
+        gates (`GATES`) is the rule `facts` (`agent_hub.mergepolicy.assess`)."""
+        rules = tuple(dropwhile(GATES.__contains__, self.blockers))
+        return self.verdict == "unknown" and rules[:1] == ("facts",)
 
 
 def _blockers(codes: Sequence[str]) -> tuple[str, ...]:
@@ -136,15 +337,42 @@ def gates(switches: Switches) -> tuple[str, ...]:
     return tuple(found)
 
 
-def decision_of(row: Sequence[Any], repo: str, base: str, now: datetime, hub_gates: Sequence[str] = ()) -> Decision:
-    """The decision on `row` (the columns of `engine._ROW` after its origin) for the pull request's current head,
-    fail closed: a failed assessment is `unknown` with `assessment_failed`, a contradictory `merge` is `unknown`, and
-    the closed `hub_gates` (`gates`) come first among the blockers and turn `merge` and `person` into `blocked`."""
+def decision_of(
+    row: Sequence[Any],
+    repo: str,
+    base: str,
+    now: datetime,
+    hub_gates: Sequence[str] = (),
+    *,
+    classes: bool = False,
+    records: bool = False,
+) -> Decision:
+    """The decision on `row` (the row of `row_statement` for the same switches: the columns of `engine._ROW` after its
+    origin, then the pull request's own, the merge blockers of the head with `classes`, the review columns with
+    `records`) for the pull request's current head, fail closed: a failed assessment is `unknown` with
+    `assessment_failed`, a contradictory `merge` is `unknown`, and the closed `hub_gates` (`gates`) come first among
+    the blockers and turn `merge` and `person` into `blocked`. With `classes` (the switch `finding_classes`, ADR-2294)
+    an open merge blocker of the head, or no review record of it (NULL at `OPEN_BLOCKERS`), is the blocker
+    `merge_blockers`, as the executor's assessor asks it. With
+    `records` (the switch `records_decide`) Review 1 and Review 2 are those of the review columns, which only review
+    records set then, never those the kept facts carry from the comments (`engine.inputs_of`), and a frozen
+    organization (`z.frozen` true at `frozen_at`) is the gate `FROZEN`, first among the blockers, before `hub_gates`;
+    no freeze row (NULL) is no freeze, as `agent_hub.merging.freeze.frozen` defines it."""
     head_sha = str(row[2])
     request = Pinned("", repo, int(row[14]), base, head_sha, engine.VERSION, 0, origin=ORIGIN, person=False)
+    count = (row[OPEN_BLOCKERS],) if classes else ()
+    at = reviews_at(classes)
+    reviews = tuple(row[at : at + review_columns.COUNT]) if records else ()
+    frozen = records and row[frozen_at(classes)] is True
+    hub_gates = (FROZEN, *hub_gates) if frozen else tuple(hub_gates)
     try:
-        inputs, _origin = engine.inputs_of((ORIGIN, *row[:15]), request, now)
+        # the executor's row of the same switches (`engine.row_statement`): its origin, the 15 columns, then
+        # the merge blockers at the head (`engine.HEAD_BLOCKERS`) and the review columns as the switches add them
+        inputs, _origin = engine.inputs_of(
+            (ORIGIN, *row[:15], *count, *reviews), request, now, classes=classes, records=records
+        )
         found = assess(inputs)
+        rules = tree.stored(found, inputs, head_sha)
     except Exception as error:  # an assessment that fails is no decision: it blocks (point 4)
         # one line, no traceback: the same kept facts fail again in every cycle until the reader builds them anew
         LOG.warning("evaluation.decide assessment repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
@@ -158,41 +386,76 @@ def decision_of(row: Sequence[Any], repo: str, base: str, now: datetime, hub_gat
         # the executor refuses every request on these before the pull request's own rules (`engine.HubAssessor`)
         blockers = (*hub_gates, *blockers)
         verdict = "blocked" if verdict in ("merge", "person") else verdict
-    return Decision(verdict, assessed, _blockers(blockers))
-
-
-def decide_one(connection: Any, repo_id: UUID, number: int, now: datetime, hub_gates: Sequence[str] = ()) -> str:
-    """Assess one pull request and store its decision (steps 2 and 3); its verdict, or `not_open` for a pull request
-    that is gone, closed or whose repository is no longer listed or coordinated (step 4 ends its decision)."""
-    row = connection.execute(_ROW, (repo_id, number)).fetchone()
-    if row is None or row[18] != "open" or not row[19]:
-        return "not_open"
-    decision = decision_of(row, str(row[16]), str(row[17]), now, hub_gates)
-    connection.execute(
-        _WRITE,
-        (
-            repo_id,
-            number,
-            row[15],
-            row[2],
-            decision.assessed_sha,
-            decision.verdict,
-            list(decision.blockers),
-            engine.VERSION,
-            now,
-            row[7],
-            row[9],
-        ),
+    method = found.provenance.get("merge_method") if verdict in ("merge", "person") else None
+    return Decision(
+        verdict,
+        assessed,
+        _blockers(blockers),
+        method=method if isinstance(method, str) else None,
+        stage=found.stage,
+        rules=rules,
     )
-    return decision.verdict
+
+
+def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches: Switches) -> Decision | None:
+    """Assess one pull request and store its decision (steps 2 and 3) in `connection`'s transaction; the decision, or
+    None for a pull request that is gone, closed or whose repository is no longer listed or coordinated (step 4 ends its
+    decision). The hub's `switches` decide the statement and the gates as `decide_switched` describes; the merge
+    executor reads the decision through it while the switches `records_decide` and `e93_agent_db_authority` are on
+    (`engine.HubAssessor`), so the decision it acts on is the one stored.
+
+    While the switch `records_decide` is off, it reads and writes as before (`_WRITE`) and the decision is always
+    stored. While it is on, it writes with both guards and the freeze's and the repository's revisions it read
+    (`_WRITE_GUARDED`, `revision_at`, `repo_revision_at`): a write that stored nothing returns the decision with
+    `stored` false (ADR-2363)."""
+    classes, records = switches.enabled(FINDING_CLASSES), switches.enabled(RECORDS_DECIDE)
+    row = connection.execute(row_statement(classes=classes, records=records), (repo_id, number)).fetchone()
+    if row is None or row[18] != "open" or not row[19]:
+        return None
+    decision = decision_of(row, str(row[16]), str(row[17]), now, gates(switches), classes=classes, records=records)
+    params = (
+        repo_id,
+        number,
+        row[15],
+        row[2],
+        decision.assessed_sha,
+        decision.verdict,
+        list(decision.blockers),
+        engine.VERSION,
+        now,
+        row[7],
+        row[9],
+    )
+    rules = None if decision.rules is None else Jsonb(decision.rules)
+    if not records:
+        connection.execute(_WRITE, (*params, rules))
+        return decision
+    revisions = (row[revision_at(classes)], row[repo_revision_at(classes)])
+    written = connection.execute(_WRITE_GUARDED, (*params, *revisions, rules)).rowcount
+    return decision if written == 1 else replace(decision, stored=False)
+
+
+def decide_switched(connection: Any, repo_id: UUID, number: int, now: datetime, switches: Switches) -> str:
+    """The one way to decide a pull request (steps 2 and 3) for its verdict, through `decided`, which alone reads the
+    hub's `switches` for the decision - the hub-wide gates (`gates`), the rule `merge_blockers` of the switch
+    `finding_classes` (ADR-2294) and the review columns and the freeze of the switch `records_decide` (the source of
+    Review 1 and Review 2). The job's pass calls it for each pull request, and so does every caller that decides one
+    pull request outside the pass, so the decision of every path is the one the next pass stores; its verdict,
+    `not_open` (`decided` None) or `superseded` when its write stored nothing because its inputs moved on or a decision
+    of newer inputs is stored (`Decision.stored`)."""
+    found = decided(connection, repo_id, number, now, switches)
+    if found is None:
+        return "not_open"
+    return found.verdict if found.stored else SUPERSEDED
 
 
 def sweep(context: Any) -> dict[str, int]:
-    """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off."""
-    if not context.config.features.enabled(E93_AGENT_DB_AUTHORITY):
+    """One pass of the job `evaluation.decide` (module docstring); the count of each outcome, empty while off. Every
+    pull request is decided through `decide_switched`."""
+    switches = context.config.features
+    if not switches.enabled(E93_AGENT_DB_AUTHORITY):
         return {}
     now = context.clock()
-    hub_gates = gates(context.config.features)
     with transaction(context.pool) as connection:
         rows = connection.execute(_OPEN, (*_after[0], BATCH)).fetchall()
     found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
@@ -201,7 +464,7 @@ def sweep(context: Any) -> dict[str, int]:
     for repo_id, number in found:
         try:
             with transaction(context.pool) as connection:
-                outcome = decide_one(connection, repo_id, number, now, hub_gates)
+                outcome = decide_switched(connection, repo_id, number, now, switches)
         except Exception:  # one pull request's failure never stops the pass
             LOG.exception("evaluation.decide repo=%s number=%d failed", repo_id, number)
             outcome = "failed"

@@ -746,7 +746,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
   const machines = useMachines(orgId, row?.wg_id, taskId, read.status === 'ready' ? read.found : null, retry);
   const sessions = read.status === 'ready' ? read.found.sessions : NO_SESSIONS;
   const blocks = useMemo(() => sessions.map((row) => row.subscriptions), [sessions]);
-  const name = useServedName(orgId, blocks);
+  const name = useServedName(blocks);
   const reload = () => {
     again();
     setRetry((n) => n + 1);

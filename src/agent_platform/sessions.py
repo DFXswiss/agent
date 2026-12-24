@@ -417,6 +417,10 @@ EXCLUDED_MAX = 100
 """The organizations one `GET /v1/me/tasks/counts` leaves out at most (`exclude_org`, the hub's bound)."""
 WG_MAX = 100
 """The workgroups one `GET /v1/me/tasks/counts` counts at most (`wg`, the hub's bound)."""
+COUNTING_REASONS = ("building", "marked")
+"""Why the hub answers `counting` instead of figures (`task_counts_counting`, KEPT-COUNTS): its kept counts of the
+workgroups are still being built, or more tasks changed than one request may fold, and the present read does not fit
+into the request's 100 ms; the tool passes `{"counting": {"reason": ...}}` on as the web client shows it."""
 
 
 def _counts(
@@ -428,7 +432,8 @@ def _counts(
     `GET /v1/me/tasks/counts` naming the chosen workgroups (`wg`) or leaving out the organizations of the user that are
     not listed (`exclude_org`; more than `EXCLUDED_MAX` of them: the listed workgroups as `wg` instead). None (pending,
     no request) while no request can name them (more than `WG_MAX` workgroups, or none to name instead of too many
-    organizations), as the web client's counters wait; no listed workgroup counts none."""
+    organizations), as the web client's counters wait; no listed workgroup counts none; `{"counting": {"reason": ...}}`
+    while the hub counts the tasks again (`COUNTING_REASONS`)."""
     orgs = [org for org, _wgs in places]
     listed = [wg for _org, found in places for wg in found]
     wgs = list(chosen or ([query.wg] if query.wg else []))
@@ -456,6 +461,10 @@ def _counts(
     path = f"/v1/orgs/{segment(orgs[0])}/tasks/counts" if len(orgs) == 1 and len(wgs) <= 1 else "/v1/me/tasks/counts"
     # no bare "?" without parameters: the signed target must be the path alone then
     answer = account.call("GET", path + (f"?{urlencode(params)}" if params else ""))
+    counting = answer.get("counting")
+    if isinstance(counting, dict) and counting.get("reason") in COUNTING_REASONS:
+        # the hub counts these tasks again and answers no figure (KEPT-COUNTS): the tool shows that, never a figure
+        return {"counting": {"reason": str(counting["reason"])}}
     if not all(isinstance(answer.get(name), dict) for name in ("by_status", "by_urgency")):
         raise unverified("response_invalid")
     # the open tasks per overview of the start page (an older hub answers none: zero)

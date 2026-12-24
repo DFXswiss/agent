@@ -69,7 +69,7 @@ def by_reader(desk: Desk, number: int, title: str, seconds: int) -> None:
     )
     with desk.hub.pool.connection() as connection, connection.transaction():
         (repo,) = [found for found in store.listed(connection) if found.full_name == NAME]
-        store.write_pull(connection, repo, pull, store.Context(frozenset(), ()), cause="read", now=now)
+        store.write_pull(connection, repo, pull, store.Context(frozenset()), cause="read", now=now)
 
 
 def by_delivery(desk: Desk, number: int, title: str, seconds: int) -> None:

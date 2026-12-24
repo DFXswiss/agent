@@ -211,3 +211,22 @@ The team's norm requires the bullet lines of the template, each answered, `none`
    Release pull requests stay exempt.
 
 *Rejected:* reading the line names from the template (one more GitHub read per text and a second place of the rule; `CONTRIBUTING.md` names them once); accepting a section of prose that mentions the names (the norm asks for the lines, and the owner for a hard check); a switch (it is a fix).
+
+## Amendment of 2026-12-23: the page line stands before the summary
+
+The concept [pull request records](../pull-request-records.md), section "The link at the top of the pull request text", puts the address of a pull request's page on the platform as the first line of the text of every pull request of a coordinated repository (pull request #2279, behind the switch `pull_page_link` of `src/agent_hub/features.json`).
+
+1. **The line, behind the switch.**
+   Only while the switch `pull_page_link` is on: the hub's copy reads the hub's switches, and the device's copy takes the state the hub publishes in its device state (`limits.pull_page_link`); a device that does not know it judges as before.
+   The first line of a pull request text that is exactly such an address, `https://<host>/github/<owner>/<repo>/pull/<number>` (`http` too, for a hub outside the three environments), alone on the line and up to a trailing carriage return, space or tab, stands before the summary.
+2. **It counts for no limit.**
+   The summary, its labels and the sections are judged on the rest of the text, as if the line were not there (`text_rules.unlinked`, `PAGE_LINE`).
+   An address anywhere else, or a first line with anything beside the address, is judged as before.
+3. **Both copies change together.**
+   The device's rule (`agent_runner.github.text_rules`) and the hub's copy (`agent_hub.automerge.rules.text`) skip the same line, and their parity test covers texts with and without it.
+4. **Who writes it.**
+   The platform writes the line: the runner when it creates a pull request or changes its text, on the hub's answer at the registration (`agent_hub.operations.pullpage`).
+   A text opened or edited on GitHub itself gets the line from the hub's job `pulls.page_link` (pull request #2319), which reads the current text right before it writes it with the line first; an edit of a person between that read and that write is overwritten, an accepted gap, and GitHub keeps the earlier text in the edit history of the description.
+   A session never writes it; a text without it keeps the rule as before, and with the switch off a text with it is judged as before.
+5. **No new refusal code.**
+   The codes of `text_rules.CODES` stay as they are.

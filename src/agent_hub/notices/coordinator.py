@@ -65,10 +65,14 @@ def _states(value: dict[str, Any]) -> list[State]:
     return found + [State.of(item) for item in (value.get(store.OTHERS) or {}).values() if isinstance(item, dict)]
 
 
-def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
+def listed(
+    connection: Any, device: UUID, limit: int, *, classes: bool = False, outside: bool = False
+) -> list[dict[str, Any]]:
     """At most `limit` jobs the device is to hand now (module docstring), the oldest first: the room the route's answer
     leaves (`routes._listed`); none for a `limit` below one. A task with several open pull requests has its jobs one
-    after another (`agent_hub.coordinator.store._one_job`), each its own prompt."""
+    after another (`agent_hub.coordinator.store._one_job`), each its own prompt. `classes` is the switch
+    `finding_classes` of the hub, which the review prompts follow (`texts.text`, ADR-2294); `outside` is
+    `agent_hub.records.outside.on`, which the hand-back follows (`texts.HAND_BACK_OUTSIDE`)."""
     rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
     found: list[tuple[datetime, dict[str, Any]]] = []
     for _task, value, session in rows:
@@ -81,7 +85,9 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
                 "kind": KIND,
                 "session_id": str(session),
                 "prompt_id": str(prompt_id(order.id, session)),
-                "text": texts.text(order, cast(str, state.repo), cast(int, state.number)),
+                "text": texts.text(
+                    order, cast(str, state.repo), cast(int, state.number), classes=classes, outside=outside
+                ),
                 "line": LINE,
                 "covers": [str(order.id)],
             }

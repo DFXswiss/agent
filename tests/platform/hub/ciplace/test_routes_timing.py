@@ -59,6 +59,7 @@ from tests.platform.hub.capacity.test_work_start_timing import ROOMY, _estate
 from tests.platform.hub.centralbuilds.test_routes_timing import AUDIT_ROWS, SEED_AUDIT
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, HubTime
@@ -156,11 +157,16 @@ def _seeded(desk: Desk, fleet: Fleet, migrated_db: HubDatabase) -> tuple[list[st
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volume(  # noqa: PLR0915 - every path in turn
-    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    world: World,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    central_images: Switched,
 ) -> None:
     desk = Desk(org_device_scene(world))
     scene, hub = desk.scene, desk.hub
     mains, roomy = _seeded(desk, fleet, migrated_db)
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
@@ -263,6 +269,7 @@ def test_every_route_of_a_placed_check_answers_within_100_ms_at_production_volum
     _statements(hub, figures)
     _report(figures, client)
     assert all(max(found) < BOUND for found in figures.values()), figures
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
 
 
 def _job(hub: Any, figures: dict[str, list[float]], name: str, *, place: bool = True) -> int:

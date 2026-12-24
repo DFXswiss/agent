@@ -243,9 +243,11 @@ def test_the_hint_and_the_reconcile_step_refresh_the_owners_identity_records(sto
         assert refreshed.version == 2
         assert [row[1] for row in await env.cache_rows()] == ["github"]  # the legacy kinds of the user
         assert f"identity_refresh_failed id={broken} error=HubRefusal code=forbidden" in env.log()
-        # an organization of the device has no legacy records, and its subscription of the second program only a
-        # central executor reads (KONZEPT E-95): none is asked for on this device
-        assert not [r.target for r in env.hub.requests if f"/credentials/{ORG_A}/" in r.target]
+        # an organization of the device has no legacy records; its subscription of the second program is read by every
+        # device that holds its key (ADR-1882 amendment of 2026-12-23), so that one kind - and only it - is asked for
+        assert [r.target for r in env.hub.requests if f"/credentials/{ORG_A}/" in r.target] == [
+            f"/v1/device/credentials/{ORG_A}/openai_subscription"
+        ]
         # the reconcile step: `credentials_changed` names the organization
         del hub.refusals[broken]
         del hub.served[broken]
@@ -258,13 +260,13 @@ def test_the_hint_and_the_reconcile_step_refresh_the_owners_identity_records(sto
     run(store_dsn, body)
 
 
-def test_a_change_of_the_organizations_subscription_of_the_second_program_is_read_again_by_a_central_executor(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+def test_a_change_of_the_organizations_subscription_of_the_second_program_is_read_again_by_every_key_holder(
+    store_dsn: str,
 ) -> None:
-    """ADR-1882 as amended on 2026-12-21, KONZEPT E-95: the organization's `openai_subscription` record, renewed or
-    logged in again, reaches the central executor whose relay opens it with the change notice: the hint
-    `credentials {org}` re-reads it there (`identities.refresh` with `cache.ORG_KINDS`), and a record the hub no longer
-    has (`404`) is purged. Another device asks nothing for it."""
+    """ADR-1882 as amended on 2026-12-23: the organization's `openai_subscription` record, renewed or logged in again,
+    reaches every device that holds the organization's key with the change notice, as its first-program subscriptions:
+    the hint `credentials {org}` re-reads it (`identities.refresh` with `cache.ORG_KINDS`) on a device that is no
+    central executor, and a record the hub no longer has (`404`) is purged."""
 
     async def body(env: Env, _hub: IdentityHub) -> None:
         await env.add_ck(owner=ORG_A)
@@ -277,15 +279,7 @@ def test_a_change_of_the_organizations_subscription_of_the_second_program_is_rea
         env.hub.records[(ORG_A, KIND_ORG)] = make_record(
             renewed, owner=ORG_A, kind=KIND_ORG, version=2, record_id=record_id
         )
-        # not a central executor: the notice reads nothing of it
-        monkeypatch.setattr(identities, "_central", lambda _context: False)
-        await HINTS["credentials"](env.context, {"type": "credentials", "owner_id": ORG_A})
-        async with env.pool.connection() as conn:
-            found = await cache.cached(conn, ORG_A, KIND_ORG)
-        assert found is not None
-        assert found[0] == 1
-        # the central executor re-reads it
-        monkeypatch.setattr(identities, "_central", lambda _context: True)
+        # this device is no central executor (the scene's runner): the notice re-reads the record all the same
         await HINTS["credentials"](env.context, {"type": "credentials", "owner_id": ORG_A})
         async with env.pool.connection() as conn:
             found = await cache.cached(conn, ORG_A, KIND_ORG)

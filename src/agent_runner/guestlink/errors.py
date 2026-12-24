@@ -75,6 +75,18 @@ class GuestRefused(GuestError):
         self.cause = cause if isinstance(cause, str) and _ERROR_RE.fullmatch(cause) else None
 
 
+NOT_TAKEN = frozenset({(404, "not_found"), (400, "request_invalid")})
+"""The answers of `PUT /v1/sessions/{id}/credential` the guest gives before it hands the credential over
+(`agent_guest.control_routes.credential.provision`: an unknown or inactive session, a body its rules refuse): the
+contract's only refusals that prove the credential was not taken."""
+
+
+def credential_not_taken(error: BaseException) -> bool:
+    """A failed `PUT .../credential` that provably left the guest without the credential (`NOT_TAKEN`). Every other
+    failure - a server error after the hand-off, an answer without a known code, a lost answer - may have been taken."""
+    return isinstance(error, GuestRefused) and (error.status, error.error) in NOT_TAKEN
+
+
 class GuestProtocolError(GuestError):
     def __init__(self, operation: str) -> None:
         super().__init__("guest_protocol", operation)

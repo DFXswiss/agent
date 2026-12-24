@@ -20,6 +20,7 @@ Amended by [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 for the ne
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
 Amended narrowly by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision it records with its date): the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
+That amendment is withdrawn by the amendment of ADR-1478 of 2026-12-24: the light checks of such a task start only after a Review 1 without a defect as well, and the code of the start on push runs only while that switch is on.
 Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
@@ -30,7 +31,7 @@ Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate 
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   On feature branches `ci-cancel.yml` cancels older checks immediately, while a push to `develop` replaces only the pending light run in each group.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
-  ADR-1478 amends this summary narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on push, in parallel with Review 1, without the label `ci` (section "Addendum: light checks on push for tasks in the working mode coordinator").
+  A task in the working mode `coordinator` is no exception (ADR-1478 as amended on 2026-12-24).
   In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches only the missing light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
   Two limits hold for every claim of this rule.
   First, a pull request's own changes to workflow files take effect before Review 1.
@@ -57,7 +58,7 @@ review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v
 pull request through the API, check out no code of it and build or test nothing.
 The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
-ADR-1478 amends this narrowly with a second exception (section "Addendum: light checks on push for tasks in the working mode coordinator").
+A task in the working mode `coordinator` is no second exception (ADR-1478 as amended on 2026-12-24).
 
 Combined with ADR-889: draft or not, no CI until the Review 1 comment for the head; then only light checks
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
@@ -285,7 +286,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: point 2
 - Workflow: `ci-cancel.yml`, `ci-cancel-nothing.yml`
   - Before: -
-  - Now: one run on every push but to the merge queue's `gh-readonly-queue/**` (ADR-1458) and on every close of a pull request, one job per target in its group, the called job skipped (ADR-957; six workflows before)
+  - Now: one run on every push but to the merge queue's `gh-readonly-queue/**` (ADR-1458) and on every close of a pull request, one chain of called links, one per target in its group, the last called job skipped (ADR-957 and its addendum "One canceller row"; six workflows before)
   - Reason: point 3
 - Workflow: `a38-pr-event.yml`
   - Before: every pull request event
@@ -297,7 +298,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: point 4
 - Workflow: `platform-release-source.yml`
   - Before: every pull request into staging or main
-  - Now: unchanged
+  - Now: every pull request into staging or main but on `ready_for_review`, and the dispatch of the release automation for each release pull request it opens, whose result stands as the commit status `release source branch` (addendum of ADR-943)
   - Reason: deviation 1
 - Workflow: `auto-release-pr.yaml`
   - Before: push to develop/staging, by hand
@@ -347,9 +348,13 @@ The CI controller uses the guard's count, which compares numeric user IDs, so it
 
 **Deviations.**
 
-1. `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads only event facts;
+1. `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads the facts of the pull request fresh from GitHub and checks out nothing;
    gated or skipped, the required job would report success and let such a pull request pass into STG or production.
    Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
+   GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number;
+   the dispatched run fails when the pull request's head is no longer the commit it checks.
+   GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` evaluate.
+   Marking a release pull request ready for review starts no run of the check: the result of its head stands already.
 2. `platform-guest-linux.yml` has no group of its own: `platform-runner` calls it (a called workflow runs in the
    caller's group, which the canceller of `platform-runner` cancels); a direct manual run of it alone is a person's
    decision.
@@ -462,6 +467,7 @@ together.
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the owner's correction of ADR-1921).
 Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push runs them no more; the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` of the release suites, which the release gate requires, and every release build runs `build-check.mjs` itself and refuses a failing build.
+Changed by the amendment of [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): a dispatch compares with the merge base, not with the tip of develop, so it skips them when the branch changes none of these paths.
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.
@@ -480,6 +486,7 @@ One after the other they took 120 s on GitHub's runner and pushed the job to 326
 So the target runs five independent checks with `make -j4` (lint, format and types of `web/`, the JavaScript and Python checks of `e2e/platform`).
 The heavy suite `platform-web` keeps running the checks of `web/` as part of its whole run; for `e2e/platform` this step is the only CI run.
 Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (an owner decision): a push to develop, staging or main runs none of these checks any more; the release head gets them in `platform-web` of the release suites (jobs `web`, `vitest` and the new `e2e static`), which the release gate requires before main.
+Changed by [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): `check` runs them for a feature PR that changes what they read, and only the Python checks of `e2e/platform` for every other.
 The gate's path lists stay the same and `tests/platform/test_ci_start_rule.py` checks the division of work and the Makefile recipe.
 
 ## Addendum: the release gate starts the heavy suites of the newest staging head
@@ -491,6 +498,9 @@ It also overrides section 1 point 3 and the summary ("a heavy suite a person sta
 The release gate has no concurrency group any more: a run that finds a newer judging run ends green as superseded, so no cancelled check run stays on the newest commit.
 
 ## Addendum: light checks on push for tasks in the working mode coordinator
+
+Withdrawn by the amendment of [ADR-1478](1478-coordinator-light-checks-on-push.md) of 2026-12-24: the light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task.
+The points below describe the code that runs only while the switch `coordinator_light_on_push` is on.
 
 David May, an owner of this repository, decided it in the owner's words "macht das alles sinn? falls ja dann go" (the date is in ADR-1478).
 The decision text, one sentence per line:

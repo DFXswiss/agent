@@ -61,6 +61,15 @@
       "minItems": 1,
       "maxItems": 2
     },
+    "todos": {
+      "type": "array",
+      "description": "the event results of the request's todos, in their order (feature switch task_todos); absent when the request carried none",
+      "items": {
+        "$ref": "../common.json#/$defs/event_result"
+      },
+      "minItems": 1,
+      "maxItems": 20
+    },
     "replayed": {
       "type": "boolean"
     }

@@ -64,6 +64,7 @@ ERROR_CODES = frozenset(
         "merge_release_base",
         "runner_outdated",
         "params_lost",
+        "question_needs_reason",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""
@@ -90,11 +91,12 @@ async def list_operations(call: QueryCall) -> QueryOutcome:
             releases = await guest_features.current_guest(conn, call.session.vm_id, guest_features.RELEASES)
             outdated = await guest_features.current_guest(conn, call.session.vm_id, guest_features.OUTDATED)
             lost = await guest_features.current_guest(conn, call.session.vm_id, guest_features.LOST)
+            questions = await guest_features.current_guest(conn, call.session.vm_id, guest_features.QUESTION_RULE)
         # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short`, one without
         # HOST-BRIDGE no `host_offline`, one without ADR-983 no `label_forbidden`, one without ADR-1145 no
         # `review_duplicate`, one without ADR-1085 no `vm_size_invalid`, one without MERGE-RELEASE-BASE no
         # `merge_release_base`, one without RUNNER-OUTDATED no `runner_outdated`, one without PARAMS-LOST no
-        # `params_lost` (`code_for`)
+        # `params_lost`, one without WORK-THROUGH no `question_needs_reason` (`code_for`)
         found: list[dict[str, Any]] = [
             {
                 "operation_id": op_id,
@@ -112,6 +114,7 @@ async def list_operations(call: QueryCall) -> QueryOutcome:
                         releases=releases,
                         outdated=outdated,
                         lost=lost,
+                        questions=questions,
                         op_type=op_type,
                     )
                     if code in ERROR_CODES

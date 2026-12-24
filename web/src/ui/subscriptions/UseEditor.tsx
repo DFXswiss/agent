@@ -7,6 +7,7 @@ import { type SubscriptionUse, setSubscriptionUse } from '../../core/credentials
 import { isPlatformOperator } from '../../core/platform/admin';
 import { requestErrorCode } from '../../core/requests/client';
 import { orgEntry } from '../../core/store/slices/orgs';
+import { ADMIN_PRIVATE_ACCESSES, featureOn } from '../../core/work/features';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useDirectory } from '../screens/tasks/hooks';
@@ -20,6 +21,20 @@ export function OrgName({ org }: { readonly org: string }) {
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
   const directory = useDirectory(org, verified);
   return <>{directory.orgName ?? org.slice(0, 8)}</>;
+}
+
+/** What a release to an organization also does while the hub has `admin_private_accesses` on (ADR-1907): it serves
+ *  the private organization of each admin of that organization as well. Nothing while the switch is off. */
+export function AdminPrivateNote({ id }: { readonly id: string }) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const on = useStore((state) => featureOn(state.config.config, ADMIN_PRIVATE_ACCESSES), app.store);
+  if (!on) return null;
+  return (
+    <p className="text-sm text-gray-700" data-testid={`${id}.admin-private`}>
+      {t('subscription-login.orgs.admin-private')}
+    </p>
+  );
 }
 
 function PoolChoice({
@@ -59,6 +74,7 @@ function Choices({
 }) {
   return (
     <div className="ml-6 flex flex-col gap-1">
+      <AdminPrivateNote id="subuse" />
       <PoolChoice show={showPool} pool={pool} onPool={onPool} />
       {orgs.map((org) => (
         <label key={org} className="flex min-h-11 items-center gap-2">

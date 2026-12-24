@@ -50,7 +50,9 @@ Executor:
    at the new head already means an earlier attempt moved it and its answer was lost (success); it must else still be
    at the head the pre-check saw (else `non_fast_forward`); then `PATCH /repos/{repo}/git/refs/heads/{branch} {sha,
    force: true}`. A refused update is settled like `github.push`: at the new head means an earlier attempt won,
-   anything else is `non_fast_forward`.
+   anything else is `non_fast_forward`. The workspace is not touched: its directory still holds the files from before
+   the rebase, and the new head is no state of it (`gittree.stands_on`), so `github.commit` refuses the branch until a
+   `github.checkout` of the new head, the step its refusal names (ADR-2032).
 
 Result `{branch, onto, upstream, old_sha, new_sha, base_sha, commits, up_to_date, url, written?}` (`commits`: the number
 of commits written again; `written`, when the branch was moved: GitHub's verification `{verified, reason}` of each of
@@ -166,11 +168,6 @@ async def upstream_head(client: GitHubClient, upstream: str, onto: str) -> str |
         if refused is not None:
             raise refused from None
         raise
-
-
-async def _commit_tree(github: GitHubClient, repo: str, sha: str) -> str:
-    answer = await github.request("GET", f"/repos/{repo}/git/commits/{sha}")
-    return ops.text(ops.obj(ops.obj(answer.data).get("tree")).get("sha"), ops.SHA_RE)
 
 
 def _line(data: Mapping[str, Any], base: str) -> list[dict[str, Any]]:
@@ -408,8 +405,9 @@ async def rebase(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     line = _line(compared, base)
     reads = _Reads(github, repo)
     labels = merge3.Labels(head=onto, base=branch)
-    current, tree = tip, await _commit_tree(github, repo, tip)
     fmt = gitobj.object_format(head)  # the repository's format: every commit read below must have it
+    # the tip's tree and its files from one listing (`merge_base.commit_tree`; `tree_files` gets it from the cache)
+    current, tree = tip, await merge_base.commit_tree(github, repo, tip, fmt)
     files = await merge_base.tree_files(github, repo, tip, fmt)
     app_signs = data["commit"]["signing"] == commit.GITHUB_SIGNS
     before = await written_before(github, repo, branch, head, tip) if app_signs else {}

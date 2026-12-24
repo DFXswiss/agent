@@ -1,0 +1,34 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["task_id", "uuid"],
+    ["program", "text"],
+    ["preferred", "text"],
+    ["model", "text"],
+    ["reason", "text"],
+    ["operation_id", "uuid"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "indexes": [
+    "(task_id, created_at DESC, id DESC)"
+  ],
+  "closed": [
+    ["reason", ["credential", "logs_read", "no_device", "quota", "start_failed"]]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "closed": [
+      "the reasons of `agent_hub.agents.review2_fallback.REASONS`"
+    ],
+    "columns": [
+      "the tasks whose Review 2 fell back to the base's model, with the reason (ADR-1882 amendment of 2026-12-23,",
+      "migration 20261223105019_review2_fallback): model numbers and a reason, no personal data"
+    ],
+    "indexes": [
+      "the newest fallback of a task (ADR-1191, migration 20261223105019_review2_fallback)"
+    ],
+    "writer": [
+      "written once, never changed or removed (E-66, migration 20261223105019_review2_fallback)"
+    ]
+  }
+}

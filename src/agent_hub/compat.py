@@ -101,6 +101,9 @@ FACTS: dict[str, Fact] = {
     "person_request": Fact(WITH_TYPE, "ADR-351"),
     "milestone_query": Fact(WITH_TYPE, "ADR-1049"),
     "milestone_link": Fact(WITH_TYPE, "ADR-1049"),
+    # pull-request-records.md: the to-do types carry it; a `task.complete` of a runner before hub API 10 leaves it out
+    # and is answered as before (the hub's own booking holds such a task while a to-do is open)
+    "task_todo": Fact(WITH_TYPE, "pull-request-records"),
     "label_ci": Fact(
         OUTDATED,
         "ADR-983",
@@ -117,10 +120,22 @@ FACTS: dict[str, Fact] = {
     # and is refused `CODE` below 7 or of an unknown version by its version, not by this field (ADR-1932, amendment of
     # 2026-12-22 point 3, `readying.refuses_below_gate_work`)
     "ready_target": Fact(GATED, "ADR-1939", "ready.hub"),
+    # PR-2279: without it the hub answers no page address and the device writes the text as before
+    "pull_page": Fact(OPTIONAL, "PR-2279"),
     # ADR-538 section 4b point 1: without a hand-over the session's device executes the operation, as before
     "handover": Fact(OPTIONAL, "ADR-538"),
     "boot_key": Fact(OPTIONAL, "ADR-538"),
     "boot_sig": Fact(OPTIONAL, "ADR-538"),
+    # pull-request-records.md: the clear facts of a record; without them the hub stores no record of the operation and
+    # the comment, update or verdict is carried out as before; the switch of a kind is turned on only once the runners
+    # of the release that names it run (the raise files of its pull requests count the runner version and raise no
+    # `MINIMUM`, `agent_hub.device.runner_version`)
+    "review_record": Fact(OPTIONAL, "pull-request-records"),
+    "local_ci_record": Fact(OPTIONAL, "pull-request-records"),
+    "notice_record": Fact(OPTIONAL, "pull-request-records"),
+    "release_record": Fact(OPTIONAL, "pull-request-records"),
+    "visual_record": Fact(OPTIONAL, "pull-request-records"),
+    "visual_comment": Fact(OPTIONAL, "pull-request-records"),
 }
 """The register of the module docstring, by field name; `error_code` names the runner's own refusal and comes exactly
 with `local_check: "rejected"` (the contract's `oneOf`). The `types` equal the modules' own (`labels.LABEL_TYPES`,

@@ -203,7 +203,7 @@ def test_a_refused_token_without_a_read_token_drops_its_own(start_github: Any, m
 
 
 def test_the_repository_answer_of_an_app_is_fresh_whatever_its_push_says() -> None:
-    raw = b'{"permissions": {"push": false}}'
+    raw = b'{"size": 1, "permissions": {"push": false}}'
     assert not quota.keeps(f"/repos/{REPO}", raw)
     assert quota.keeps(f"/repos/{REPO}", raw, app=True)
     assert quota.keeps(f"/repos/{REPO}/pulls/1", b"")
@@ -410,31 +410,19 @@ def data(node: Any, errors: list[Any] | None = None) -> dict[str, Any]:
     return found
 
 
-def test_the_query_is_asked_again_while_mergeable_is_unknown() -> None:
+def test_the_query_is_asked_once_and_an_unknown_mergeable_is_null() -> None:
+    """ADR-2032: one query per answer; `mergeable` GitHub still computes is null (unknown), not asked again."""
     unknown = pull_node(mergeable="UNKNOWN", mergeStateStatus="UNKNOWN")
-    client, slept = answering(data(unknown), data(unknown), data(pull_node()))
+    client, slept = answering(data(unknown), data(pull_node()))
 
     async def main() -> None:
         async with client:
-            found = await pullquery.brief(client, REPO, 1, pulls.REREAD_DELAYS)
+            found = await pullquery.brief(client, REPO, 1)
         assert found is not None
-        assert (found[0]["mergeable"], found[1], slept) == (True, "success", [1.0, 2.0])
+        assert (found[0]["mergeable"], found[0]["mergeable_state"], found[1]) == (None, "unknown", "success")
 
     run(main)
-
-
-def test_mergeable_still_unknown_after_the_last_ask_is_null_as_with_rest() -> None:
-    unknown = pull_node(mergeable="UNKNOWN", mergeStateStatus="UNKNOWN")
-    client, slept = answering(data(unknown), data(unknown), data(unknown))
-
-    async def main() -> None:
-        async with client:
-            found = await pullquery.brief(client, REPO, 1, pulls.REREAD_DELAYS)
-        assert found is not None
-        assert found[0]["mergeable"] is None
-        assert slept == [1.0, 2.0]
-
-    run(main)
+    assert slept == []
 
 
 @pytest.mark.parametrize(
@@ -452,18 +440,7 @@ def test_a_query_that_cannot_answer_leaves_everything_to_rest(answer: Any) -> No
 
     async def main() -> None:
         async with client:
-            assert await pullquery.brief(client, REPO, 1, pulls.REREAD_DELAYS) is None
-
-    run(main)
-
-
-def test_a_query_that_fails_while_asked_again_leaves_everything_to_rest() -> None:
-    unknown = pull_node(mergeable="UNKNOWN", mergeStateStatus="UNKNOWN")
-    client, _slept = answering(data(unknown), httpx.Response(502, json={}))
-
-    async def main() -> None:
-        async with client:
-            assert await pullquery.brief(client, REPO, 1, pulls.REREAD_DELAYS) is None
+            assert await pullquery.brief(client, REPO, 1) is None
 
     run(main)
 
@@ -474,7 +451,7 @@ def test_an_error_at_a_part_leaves_the_checks_to_rest() -> None:
 
     async def main() -> None:
         async with client:
-            assert await pullquery.brief(client, REPO, 1, pulls.REREAD_DELAYS) == (pullquery.rest(pull_node()), None)
+            assert await pullquery.brief(client, REPO, 1) == (pullquery.rest(pull_node()), None)
 
     run(main)
 
@@ -504,6 +481,8 @@ def test_the_brief_answer_of_the_query_is_the_answer_of_rest(
 
     async def main() -> None:
         async with settings.client(TOKEN, "account:101") as client:
+            # the first read starts GitHub's computation of `mergeable` and answers it unknown (one query, ADR-2032)
+            assert (await brief_of(client, 2))["mergeable"] is None
             queried = await brief_of(client, 2)
             assert set(github.paths()) == {"POST /graphql"}  # the query alone, no REST read of the checks
             monkeypatch.setattr(pullquery, "brief", query_less)
@@ -596,7 +575,7 @@ def test_github_s_refusal_of_the_query_for_its_budget_is_not_waited_for() -> Non
     async def main() -> None:
         async with client:
             with noting(quota.Note()) as note:
-                assert await pullquery.brief(client, REPO, 1, pulls.REREAD_DELAYS) is None
+                assert await pullquery.brief(client, REPO, 1) is None
         assert note.seconds is None
 
     run(main)
@@ -616,7 +595,7 @@ def test_a_failed_query_leaves_the_step_s_note_as_it_was(answer: httpx.Response)
     async def main() -> None:
         async with client:
             with noting(quota.Note(seconds=5.0)) as note:
-                assert await pullquery.brief(client, REPO, 1, pulls.REREAD_DELAYS) is None
+                assert await pullquery.brief(client, REPO, 1) is None
         assert (note.seconds, note.transient) == (5.0, False)
 
     run(main)

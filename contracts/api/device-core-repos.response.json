@@ -22,6 +22,10 @@
       },
       "maxItems": 1000,
       "uniqueItems": true
+    },
+    "all_repositories": {
+      "description": "present and true only while the switches pull_records and pull_records_all_repositories are on, for every device: the device names pull with head_sha on POST /v1/device/pr-involvement for the creation of, the push to and the rebase of a pull request outside the list too; absent from an older hub",
+      "const": true
     }
   },
   "required": [

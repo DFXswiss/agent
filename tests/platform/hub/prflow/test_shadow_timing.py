@@ -30,7 +30,14 @@ from agent_hub.prflow.plan import Intent, intent_key
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
 
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.core_pull_facts", "hub.core_pull_intent", "hub.core_pull_change")
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.core_pull_facts",
+    "hub.core_pull_intent",
+    "hub.core_pull_change",
+    "hub.core_check",
+)
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 BOUND = 0.100
 CALLS = 20
@@ -48,6 +55,9 @@ CHANGES = 100
 HEAD_CHANGES = 300
 """The head changes of each open pull request besides them, the heads it left (`View.left`): more than the
 `LEFT_LIMIT` the read may take, so the bound of the statement is measured."""
+CHECKS = 30
+"""The check runs of each open head (`hub.core_check`): six skipped of the canceller, two of a light workflow and the
+rest of a heavy suite, read through the table's unique key of the repository and head."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -113,8 +123,19 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
         " FROM generate_series(%s::integer, %s::integer) AS n, generate_series(1, %s::integer) AS k",
         (ORG, repo, now, CLOSED + 1, CLOSED + OPEN, HEAD_CHANGES),
     )
+    # the check runs of each open head (`store.read_pull` reads those not skipped): the canceller's skipped ones and
+    # the runs of the light and the other workflows, as on a head of DFXswiss/agent
     owner.execute(
-        "ANALYZE hub.core_pull, hub.core_pull_facts, hub.core_pull_intent, hub.core_repo, hub.core_pull_change"
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) SELECT gen_random_uuid(), %s, %s, lpad(to_hex(n), 40, '0'), 'check_run',"
+        " CASE WHEN k <= 6 THEN 'ci cancel' WHEN k <= 8 THEN 'platform-static' ELSE 'platform-runner' END,"
+        " 'run ' || k, 'completed', CASE WHEN k <= 6 THEN 'skipped' ELSE 'success' END, n * 100 + k, %s"
+        " FROM generate_series(%s::integer, %s::integer) AS n, generate_series(1, %s::integer) AS k",
+        (ORG, repo, now, CLOSED + 1, CLOSED + OPEN, CHECKS),
+    )
+    owner.execute(
+        "ANALYZE hub.core_pull, hub.core_pull_facts, hub.core_pull_intent, hub.core_repo, hub.core_pull_change,"
+        " hub.core_check"
     )
     return repo
 
@@ -155,6 +176,7 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
     pull_plan = " ".join(str(row[0]) for row in explain)
     assert "core_pull_change_cycle" in pull_plan
     assert "core_pull_change_head" in pull_plan
+    assert "core_check_repo_id_head_sha_kind_workflow_name_key" in pull_plan  # the head's runs, never a scan
     _each_call("read_pull", lambda: store.read_pull(writer, repo, middle))
     _each_call("read_done", lambda: store.read_done(writer, pull))
     # the shown transition: no draft change after the instant, so the read walks every draft change of the pull request

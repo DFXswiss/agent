@@ -203,6 +203,19 @@ class HubContexts:
     the read)."""
     core_org: str | None = None
     """The core organization of that answer (None: none for this device)."""
+    all_repositories: bool = False
+    """That answer names `all_repositories: true` (switch `pull_records_all_repositories`); False: absent, as an older
+    hub answers."""
+    without_aliases: bool = False
+    """A hub from before PR-LINK-SAME: it refuses a registration that carries `aliases` as the real hub refuses an
+    unknown top-level field, `request_invalid` at the body's own pointer `""` (`agent_hub.http.handlers.pointers`)."""
+    aliases_pointer: str = ""
+    """The pointer of that refusal (`/aliases`, or another one the runner must not take for it)."""
+
+    def _older(self, body: Any) -> tuple[int, dict[str, Any]] | None:
+        if self.without_aliases and "aliases" in body:
+            return 400, {"error": "request_invalid", "detail": {"pointers": [self.aliases_pointer]}}
+        return None
 
     def install(self) -> HubContexts:
         original = self.hub.route
@@ -222,6 +235,8 @@ class HubContexts:
         if refused is not None:
             return refused
         listed: dict[str, Any] = {"org_id": self.core_org, "repositories": list(self.core_repos)}
+        if self.all_repositories:
+            listed["all_repositories"] = True
         self.hub.check("api/device-core-repos.response.json", listed)
         return 200, listed
 
@@ -234,7 +249,7 @@ class HubContexts:
 
     def _link(self, body: Any) -> tuple[int, dict[str, Any]]:
         self.hub.check("api/device-pr-links-post.request.json", body)
-        refused = self._refused("link")
+        refused = self._refused("link") or self._older(body)
         if refused is not None:
             return refused
         if self.link_pointers is not None and "sealed" in body:
@@ -265,7 +280,7 @@ class HubContexts:
 
     def _involve(self, body: Any) -> tuple[int, dict[str, Any]]:
         self.hub.check("api/device-pr-involvement-post.request.json", body)
-        refused = self._refused("involve")
+        refused = self._refused("involve") or self._older(body)
         if refused is not None:
             return refused
         stored = self.involved.setdefault(body["operation_id"], body)

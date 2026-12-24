@@ -7,7 +7,7 @@ runner starts a push at most every 100 ms and sends a late push once more at mos
 may arrive while the first request is processed or after later pushes (the device's stream row serialises them). The
 push runs in one transaction in a worker thread (`agent_hub.outbox.process`); after the commit its frames, hints and
 signals go out through `agent_hub.stream.publish` and `agent_hub.signals`, also in a worker thread (subscribers may do
-I/O); then the writes an item left for after the commit run, each in a transaction of its own (`Outcome.follow`). A
+I/O); then the work an item left for after the commit runs, each call on a connection of its own (`Outcome.follow`). A
 push that PostgreSQL aborts as a deadlock victim (the global audit lock meets row locks of other writers,
 decision HUB-10 25) is run once more.
 """
@@ -21,6 +21,7 @@ import psycopg
 
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.http.context import Context
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.notifications.rules import publish_rows_async
@@ -51,6 +52,7 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
                 root_key=root,
                 online_seconds=context.config.device_online_seconds,
                 read_log=context.read_log,
+                admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
             )
 
     def run() -> Outcome:
@@ -62,7 +64,8 @@ async def post_outbox(context: Context, principal: ActiveDevice, body: OutboxReq
     outcome = await asyncio.to_thread(run)
     await asyncio.to_thread(outcome.flush)
     await publish_rows_async(context, outcome.notices)
-    # what an item left for a transaction of its own (the log counts of `handlers_audit`; a decision of the model
-    # access made again is an open row of `hub.access_pending` that the notification worker decides)
+    # what an item left for a connection of its own (the log counts of `handlers_audit` and the `session` frames of
+    # the push's `usage` items, `usage.outbox.frame_later`; a decision of the model access made again is an open row
+    # of `hub.access_pending` that the notification worker decides)
     await asyncio.to_thread(outcome.follow, context)
     return outcome.answer()

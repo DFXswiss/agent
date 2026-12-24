@@ -44,6 +44,8 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
   These are the request's origin (a person's request, a merge order, the hub's own paths, `engine.passes`), the workgroup's own kept constraints while `merge_criteria_hub` is on (ADR-1316 D-7, `engine.HubAssessor.criteria`) and the grant, freeze, scope and pin checks of the executor (ADR-1660).
   A stored `merge` therefore means "the pull request's own rules pass and no hub-wide gate is closed", never "a request would be merged".
 - No consumer reads the decision yet: the executor still assesses every request itself right before its write (ADR-1688), auto-merge, the orchestration and the coordinator decide as before.
+- Amendment ([ADR-2363](2363-the-executor-reads-the-stored-decision.md)): while `records_decide` and `e93_agent_db_authority` are on, the decision carries the organization's freeze and the executor passes a request on it instead of an assessment of its own.
+  Grant, scope, pin, origin and the workgroup's kept constraints stay request checks of the executor.
 - The merge executor is untouched: its look after a write (`merged_at`, `queued`, `dequeue`) still reads GitHub.
 - No route of the Agent API is added, and no runner, CLI or guest code changes.
 
@@ -55,6 +57,7 @@ The open points of part 1 map onto them as follows:
 - **Success of a merge only through the database (point 8):** package S8, whose merge executor confirms a merge only by the `closed` delivery.
 - **The request-level conditions of section 3:** they come before any consumer treats a stored `merge` as mergeable; the hub's consumers move onto the Agent DB with package S8, so no consumer of S8 reads the stored decision as mergeable before it carries them (per origin and per workgroup's kept constraints) or the consumer joins them itself from the Agent DB.
 - **Serving the decision through the Agent API within 100 ms:** the read routes of section 4.4 of the inventory read the mirror with package S12; ADR-2032 names no route for the stored decision itself, so such a route is a change of its own on top of S12, with its contract, rights and read log.
+  Amendment (#2298): it is served before S12 from `hub.core_pull_decision`, as the field `decision` of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` while `pull_decision_read` and `e93_agent_db_authority` are both on; S12 moves the routes onto the mirror without changing this answer.
 - **Runtime enforcement** (a guard that refuses every GitHub call outside the synchronizer and the central executors): no package of ADR-2032 builds it; it stays an open point of E-93 for a decision after S12.
 
 ## 5. Rejected alternatives

@@ -1,0 +1,9 @@
+{
+  "summary": "The result of each to-do operation type has its own definition, as every operation type has (task.todo_add, task.todo_done and task.todo_drop name the shared to-do result).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_task_todo_add",
+    "contracts/ops/objects.json#/$defs/result_task_todo_done",
+    "contracts/ops/objects.json#/$defs/result_task_todo_drop"
+  ]
+}

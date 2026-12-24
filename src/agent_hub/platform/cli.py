@@ -596,11 +596,20 @@ RULE_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
     ("--image", str, "the image repository <namespace>/<name>"),
     ("--tag", str, "the channel tag"),
     ("--cpus", int, "the cores of the build VM"),
-    ("--timeout-seconds", int, f"the time limit of a build (default {buildrule.TIMEOUT_DEFAULT})"),
+    (
+        "--timeout-seconds",
+        int,
+        f"the time limit of a build (default {buildrule.TIMEOUT_DEFAULT}, at most {buildrule.TIMEOUT_RANGE[1]})",
+    ),
     ("--max-bytes", int, f"the bound of the image archive (default {buildrule.MAX_BYTES_DEFAULT})"),
 )
 """The options of `build-rule` (ADR-538 section 4c point 1); all but the last two are required unless `--remove`."""
 RULE_DEFAULTS = {"timeout_seconds": buildrule.TIMEOUT_DEFAULT, "max_bytes": buildrule.MAX_BYTES_DEFAULT}
+TIMEOUT_TOO_LONG = (
+    f"--timeout-seconds may be at most {buildrule.TIMEOUT_RANGE[1]}: the build's VM lives 90 minutes from its"
+    " allocation, and its last 2 minutes are kept for the output and the deletion (ADR-1849)"
+)
+"""The refusal of a build's time limit above the work time of its VM, before the rule is signed (`rule_of`)."""
 EXTERNAL_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
     ("--path", str, "--kind external: the recipe directory (Dockerfile and build.conf) in the repository"),
     (
@@ -833,6 +842,8 @@ def rule_of(args: argparse.Namespace) -> dict[str, Any] | None:
         flags = ["--source" if name == "sources" else "--" + name.replace("_", "-") for name in missing]
         raise UsageError("build-rule needs " + ", ".join(flags))
     rule = {name: getattr(args, name) if getattr(args, name, None) is not None else defaults[name] for name in wanted}
+    if isinstance(rule["timeout_seconds"], int) and rule["timeout_seconds"] > buildrule.TIMEOUT_RANGE[1]:
+        raise UsageError(TIMEOUT_TOO_LONG)
     if external:
         rule["kind"] = buildrule.EXTERNAL
         credentials: dict[str, Any] = {"source": buildrule.SOCKET}
@@ -997,7 +1008,7 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
         simple(operator, {"type": "platform_policy", "name": args.name, "on": args.value == "on"}, out)
     elif command == "grant-operator-subscriptions":
         simple(operator, {"type": "org_operator_subscriptions", "org": args.org, "granted": not args.revoke}, out)
-    elif command in ("central", "secret", "build-rule", "central-builds"):
+    elif command in ("central", "secret", "build-rule", "central-builds", "image-build", "images"):
         central_command(operator, args, out)
     else:
         roles(operator, args, out)
@@ -1005,8 +1016,13 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
 
 
 def central_command(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
-    """`central`, `secret`, `build-rule` and `central-builds` (ADR-538 sections 1, 4c and 5)."""
-    if args.platform_command == "central":
+    """`central`, `secret`, `build-rule` and `central-builds` (ADR-538 sections 1, 4c and 5), and `image-build` and
+    `images` (ADR-2020 D-2020-8, ML-05)."""
+    if args.platform_command == "image-build":
+        order_image(operator, args, out)
+    elif args.platform_command == "images":
+        show_images(operator, out)
+    elif args.platform_command == "central":
         certify_central(operator, args.device, out)
     elif args.platform_command == "build-rule":
         put_build_rule(operator, args, out)
@@ -1014,6 +1030,44 @@ def central_command(operator: Operator, args: argparse.Namespace, out: TextIO) -
         show_published(operator, out)
     else:
         put_secret(operator, args, out)
+
+
+def order_image(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
+    """`image-build --kind K --commit C --task T`: order the build of an image of the VMs of commit C (ADR-2020
+    D-2020-8, ML-05, `POST /v1/platform/image-builds`); a build of that kind and commit that lives or was published is
+    named again and nothing changes."""
+    body: dict[str, Any] = {"kind": args.kind, "source_commit": args.commit, "task_id": args.task}
+    for name in ("cpus", "timeout_seconds", "max_bytes"):
+        if getattr(args, name) is not None:
+            body[name] = getattr(args, name)
+    answer = operator.request("POST", "/v1/platform/image-builds", body)
+    build = answer["build"]
+    print(
+        f"image-build {build['kind']} {build['source_commit']}: {answer['result']} {build['id']} {build['state']}",
+        file=out,
+    )
+
+
+def show_images(operator: Operator, out: TextIO) -> None:
+    """`images`: the newest images of the VMs by digest and the newest builds, one line each (ML-05,
+    `GET /v1/platform/images`)."""
+    data = operator.request("GET", "/v1/platform/images")
+    for image in data["images"]:
+        print(
+            f"image {image['kind']} {image['state']} sha256:{image['sha256']} commit {image['source_commit']}", file=out
+        )
+    for build in data["builds"]:
+        reason = f" ({build['reason']})" if build["reason"] else ""
+        print(f"build {build['id']} {build['kind']} {build['source_commit']} {build['state']}{reason}", file=out)
+    if not data["images"] and not data["builds"]:
+        print("no image and no build", file=out)
+
+
+def commit_text(value: str) -> str:
+    """A commit SHA of 40 lower-case hex digits (`image-build --commit`)."""
+    if len(value) != 40 or any(char not in "0123456789abcdef" for char in value):
+        raise argparse.ArgumentTypeError("a commit SHA of 40 lower-case hex digits")
+    return value
 
 
 def devices(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
@@ -1083,6 +1137,26 @@ def _rule_command(rules: argparse.ArgumentParser) -> None:
     )
 
 
+def _image_command(image: argparse.ArgumentParser) -> None:
+    """The arguments of `image-build` (`order_image`, ML-05)."""
+    image.add_argument("--kind", choices=["golden", "work"], required=True)
+    image.add_argument("--commit", type=commit_text, required=True, help="the commit of this repository")
+    image.add_argument("--task", type=uuid_text, required=True, help="the fixed task the build VM is billed to")
+    image.add_argument("--cpus", type=int, default=None, help=f"build VM cores (default {vm_size.DEFAULT_CPUS})")
+    image.add_argument(
+        "--timeout-seconds",
+        type=int,
+        default=None,
+        help=f"time limit of the build in seconds (default {buildrule.TIMEOUT_DEFAULT})",
+    )
+    image.add_argument(
+        "--max-bytes",
+        type=int,
+        default=None,
+        help="size limit of the image in bytes (default: the hub's, agent_hub.images.store.DEFAULT_MAX_BYTES)",
+    )
+
+
 def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     """Add `agent-hub platform <command>`."""
     parser = subparsers.add_parser("platform", help="operator commands of the platform log (root key)")
@@ -1128,6 +1202,8 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     named_central.add_argument("--device", type=uuid_text, required=True)
     _secret_command(command("secret", "import a secret of the operator sealed to every central executor (ADR-538 §5)"))
     _rule_command(command("build-rule", "sign and store a build rule of the image builds (ADR-538 section 4c)"))
+    _image_command(command("image-build", "order the build of an image of the VMs of a commit (ADR-2020 D-2020-8)"))
+    command("images", "list the newest images of the VMs by digest and the newest builds (ML-05)")
     decertify = command("decertify", "decertify a platform device")
     decertify.add_argument("--device", type=uuid_text, required=True)
     users = command("certify-user", "certify the identity keys of existing accounts (direct admission, ADR-060)")

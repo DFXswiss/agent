@@ -9,16 +9,19 @@ session row of `GET /v1/tasks/{task}/consumption`, from the rows of `hub.subscri
 - `served`: every subscription record that served requests of the session, the latest use first (then most tokens,
   then the ID): its `subscription_id`, `owner_id` and `primary`, `first_at` (the start of the first five-minute slot
   with a request) and `last_at` (the end of the last one), so both are exact to five minutes, the requests and the four
-  token counts with their sum `tokens`, and `token_share`: those tokens over the session's tokens
-  (`hub.usage_counter`, input + output + cache read + cache write; 0 without any).
+  token counts with their sum `tokens`, `token_share`: those tokens over the session's tokens
+  (`hub.usage_counter`, input + output + cache read + cache write; 0 without any), and `address`: the record's address
+  sealed for the members of the session's organization, or why there is none (`agent_hub.subscriptions.addresses`,
+  ADR-1892 section 6c).
 - `current`: the subscription in use now - the record of the latest use while the session's access is `subscription`
   and the session has not ended (`ended_at` null), else null (a session that moved to an API key or the platform, or
   that ended, runs on no subscription now).
 - `unattributed_tokens`: the session's tokens no subscription row holds (requests of an access that is no subscription,
   of a runner that did not name its subscription, or of a record that was removed since: its rows go with it).
 
-Metadata only: record IDs and figures, never a name, a token or a credential. The names are sealed in the records; the
-reader's client opens the ones it may read. The caller checked `task:read` on the session's workgroup.
+Metadata only: record IDs, figures and sealed addresses, never a name, a plain address, a token or a credential. The
+names are sealed in the records and in the addresses; the reader's client opens the ones it may read. The caller
+checked `task:read` on the session's workgroup.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import COUNTS, SLOT
 
 Connection = psycopg.Connection[Any]
@@ -38,11 +42,13 @@ SERVED_MAX = 1000
 """The records listed per session, the latest use first (the contract's bound; a session is served by the few records
 that may serve it, so the cut is a guard, never expected; `unattributed_tokens` counts every record)."""
 SERVED = (
-    "SELECT u.session_id, u.credential_id, u.owner_id, c.is_primary, min(u.slot), max(u.slot), "
+    "SELECT u.session_id, u.credential_id, u.owner_id, c.is_primary, u.org_id, min(u.slot), max(u.slot), "
     + ", ".join(f"sum(u.{name})" for name in COUNTS)
     + " FROM hub.subscription_usage u JOIN hub.credential c ON c.id = u.credential_id"
-    " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, c.is_primary"
+    " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, c.is_primary, u.org_id"
 )
+"""The records that served each session with their sums; `org_id` is the session's organization (one per session, so
+the grouping by it splits no record)."""
 
 
 def figures(values: tuple[Any, ...]) -> dict[str, int]:
@@ -59,8 +65,12 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
     """Per session (`session ID -> (model_access, the session's tokens, ended)`) its object `subscriptions` (module
     docstring)."""
     found: dict[UUID, list[dict[str, Any]]] = {session: [] for session in sessions}
-    for row in connection.execute(SERVED, (list(sessions),)).fetchall():
-        session, record, owner, primary, first, last = row[:6]
+    rows = connection.execute(SERVED, (list(sessions),)).fetchall()
+    # the address of each record sealed for the session's organization, or why there is none (ADR-1892 section 6c):
+    # three statements for every entry
+    wanted = [addresses.Wanted(row[1], row[2], () if row[4] is None else (str(row[4]),)) for row in rows]
+    for row, address in zip(rows, addresses.annotate(connection, wanted), strict=True):
+        session, record, owner, primary, _org, first, last = row[:7]
         found[session].append(
             {
                 "subscription_id": str(record),
@@ -68,7 +78,8 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
                 "primary": bool(primary),
                 "first_at": format_time(first),
                 "last_at": format_time(last + SLOT),
-                **figures(tuple(row[6:])),
+                **figures(tuple(row[7:])),
+                "address": address,
             }
         )
     answer: dict[UUID, dict[str, Any]] = {}

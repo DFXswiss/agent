@@ -19,11 +19,13 @@ import pytest
 
 from agent_hub.device import features
 from agent_hub.failover import sweep
+from agent_hub.features import FINDING_CLASSES, Switches
 from agent_hub.operations import jobs, reviews
 from agent_hub.operations.device_state import API
 from agent_hub.sessions.effects import Effects
 from agent_runner.operations.pipeline import EXPIRY_S
 from agent_runner.subagents.guest_features import REVIEW_CODES
+from tests.platform import feature_switches
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import NO_IDENTITY, NO_REVIEW, NOT_CONTRACT, Ops, tag
 
@@ -89,6 +91,17 @@ REFUSED = {"state": "rejected", "error_code": "review_duplicate"}
 CODE = "review_duplicate"
 CLEARED = held(2, blocks_merge=True)
 """A posted blocking Review 2 of the head with two defects."""
+CLASSES_OFF = feature_switches.without(FINDING_CLASSES)
+CLASSES_ON = feature_switches.without()
+classes_on = pytest.mark.parametrize("switches", [CLASSES_ON], ids=["finding-classes-on"])
+"""The switch `finding_classes` on (ADR-2294): a Review 2 registers `merge_blockers` in place of `blocks_merge`."""
+
+
+@pytest.fixture
+def switches() -> Switches | None:
+    """Every other feature on, `finding_classes` off: the rules of this module as before ADR-2294; `classes_on` marks
+    the tests of the switch on."""
+    return CLASSES_OFF
 
 
 def test_the_incident_of_1105_is_rejected_and_audited(ops: Ops) -> None:
@@ -584,12 +597,21 @@ def test_the_codes_and_the_interface_version() -> None:
     assert API >= 7  # and the model of a Review 2 only to a hub with 7 or more (ADR-1145 as amended 2026-12-19)
     schema = json.loads((ROOT / "contracts/api/device-operations.request.json").read_text())
     (passed,) = [branch for branch in schema["oneOf"] if branch["properties"]["local_check"].get("const") == "passed"]
-    review_once = passed["properties"]["review_once"]["properties"]
-    posted = review_once["posted"]["anyOf"][0]["items"]["properties"]
-    for model in (review_once["model"], posted["model"]):
-        assert model["anyOf"][0]["pattern"] == reviews.MODEL_PATTERN
-    assert "model" not in passed["properties"]["review_once"]["required"]  # an older runner stays valid
-    assert "model" not in review_once["posted"]["anyOf"][0]["items"]["required"]
+    shapes = [ref["$ref"] for ref in passed["properties"]["review_once"]["anyOf"]]
+    assert shapes == ["#/$defs/review_once_flag", "#/$defs/review_once_count"]  # ADR-2294: one shape per signal
+    defs = schema["$defs"]
+    for shape, signal in (("review_once_flag", "blocks_merge"), ("review_once_count", "merge_blockers")):
+        review_once = defs[shape]["properties"]
+        assert review_once["posted"]["anyOf"][0]["items"]["anyOf"] == [
+            {"$ref": "#/$defs/review_posted_flag"},
+            {"$ref": "#/$defs/review_posted_count"},
+        ]
+        assert signal in defs[shape]["required"]
+        assert "model" not in defs[shape]["required"]  # an older runner stays valid
+        assert review_once["model"]["anyOf"][0]["pattern"] == reviews.MODEL_PATTERN
+    for posted in ("review_posted_flag", "review_posted_count"):
+        assert defs[posted]["properties"]["model"]["anyOf"][0]["pattern"] == reviews.MODEL_PATTERN
+        assert "model" not in defs[posted]["required"]
     assert frozenset(REVIEW_TYPES) == reviews.REVIEW_TYPES
     assert reviews.CODE == "review_duplicate"
     assert reviews.OUTDATED_CODE == "params_invalid"
@@ -639,3 +661,173 @@ def test_the_rule(op_type: str, review_once: reviews.ReviewFacts | None, code: s
     assert reviews.refusal(op_type, review_once, announced=True) == code
     older = None if review_once is None else code
     assert reviews.refusal(op_type, review_once, announced=False) == older
+
+
+# --- the switch `finding_classes` (ADR-2294): `merge_blockers` in place of `blocks_merge` -----------------------------
+
+
+def counted(
+    run: str | None = "second", defects: int | None = 0, merge_blockers: Any = 0, posted: Any = None, **changes: Any
+) -> dict[str, Any]:
+    """`review_once` of a review whose block carries the count of merge blockers in place of `blocks_merge`."""
+    found = facts(run, defects=defects, posted=posted, **changes)
+    kept = {name: value for name, value in found.items() if name != "blocks_merge"}
+    return {**kept, "merge_blockers": merge_blockers}
+
+
+def held_counted(defects: int | None = 0, merge_blockers: int | None = 0, comment_id: int = FIRST) -> dict[str, Any]:
+    """A posted review whose block carries the count of merge blockers."""
+    return {"comment_id": comment_id, "defects": defects, "merge_blockers": merge_blockers}
+
+
+OUTDATED = "params_invalid"
+
+
+@pytest.mark.parametrize(
+    ("review_once", "off", "on"),
+    [
+        # a Review 2 that names blocks_merge: as before with the switch off, another shape with it on
+        (facts("second", defects=2, blocks_merge=True, posted=[]), None, OUTDATED),
+        (counted(defects=2, merge_blockers=2, posted=[]), OUTDATED, None),
+        (facts(posted=[]), None, None),  # Review 1 names blocks_merge null in both states
+        (facts(posted=None, review=False, run=None, head=None, defects=None), None, None),  # no review
+        (counted("first", merge_blockers=None, posted=[]), OUTDATED, None),
+        (counted("first", posted=[held_counted()]), OUTDATED, CODE),  # Review 1: its defects alone, either shape
+        # the result of a Review 2 with the count: its defects, which the count equals
+        (counted(defects=2, merge_blockers=2, posted=[held_counted(2, 2)]), OUTDATED, CODE),
+        (counted(defects=2, merge_blockers=0, posted=[]), OUTDATED, OUTDATED),  # a count unequal to the defects
+        (counted(defects=2, merge_blockers=2, posted=[held_counted(2, 0)]), OUTDATED, None),  # the guard reads none
+        (counted(merge_blockers=None, posted=[held_counted(0, None)]), OUTDATED, CODE),  # an unknown count: null
+        (counted(posted=[held_counted(0, None)]), OUTDATED, CODE),  # a posted unknown count
+        (counted(posted=[held(0)]), OUTDATED, CODE),  # schema v1 (blocks_merge null): read in both states
+        # Review 2 of #2294 at 66749ee9 (D1): a posted review of the other shape is left out, so the switch turning on
+        # or off on an unchanged head strands no review
+        (counted(posted=[held(0, blocks_merge=False)]), OUTDATED, None),
+        (counted(defects=2, merge_blockers=2, posted=[held(2, blocks_merge=True)]), OUTDATED, None),
+        (facts("second", defects=2, blocks_merge=False, posted=[held_counted(2, 2)]), None, OUTDATED),
+        (facts("second", blocks_merge=False, posted=[held_counted(), held(0, blocks_merge=False)]), CODE, OUTDATED),
+    ],
+)
+def test_the_shape_of_the_merge_signal_follows_the_switch(
+    review_once: dict[str, Any], off: str | None, on: str | None
+) -> None:
+    """Review 2 of #2294 (D1): with the switch off a registration names `blocks_merge` as before, and one that names
+    `merge_blockers` is refused with `OUTDATED_CODE`; with it on a Review 2 names `merge_blockers` in place of
+    `blocks_merge`, equal to its `defects`, which are its result. A posted review of either shape is valid; only one
+    the guard reads in the switch's state is compared (`reviews.readable`)."""
+    found = reviews.ReviewFacts(**review_once)
+    assert reviews.refusal("github.comment", found, announced=True) == off  # off is the default
+    assert reviews.refusal("github.comment", found, announced=True, classes=False) == off
+    assert reviews.refusal("github.comment", found, announced=True, classes=True) == on
+
+
+@pytest.mark.parametrize(
+    "review_once",
+    [
+        {**facts("second", posted=[]), "merge_blockers": 0},  # both signals
+        {k: v for k, v in counted(posted=[]).items() if k != "merge_blockers"},  # neither
+        counted(merge_blockers=-1, posted=[]),
+        counted(merge_blockers=True, posted=[]),
+        counted(merge_blockers="0", posted=[]),
+        counted(posted=[{**held_counted(), "blocks_merge": True}]),  # a posted review with both
+        counted(posted=[held_counted(merge_blockers=-1)]),
+    ],
+)
+@pytest.mark.parametrize("switches", [CLASSES_OFF, CLASSES_ON], ids=["finding-classes-off", "finding-classes-on"])
+def test_facts_with_both_signals_or_none_are_outside_the_contract(ops: Ops, review_once: dict[str, Any]) -> None:
+    """Exactly one of `blocks_merge` and `merge_blockers` (the contract's two shapes), in both states of the switch."""
+    _task, session = ops.session()
+    body = ops.request(session, "github.comment", review_once=review_once)
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation") == [(0,)]
+
+
+@classes_on
+def test_with_the_switch_on_a_review_2_registers_its_count_of_merge_blockers(ops: Ops) -> None:
+    """With the switch on: a Review 2 with 2 merge blockers, then one of the same head with none (its defects fixed in
+    the review), are two results; the second again is refused, also against the claim, which keeps `blocks_merge` null
+    for a review with the count (its `defects` are its result, no new column); a Review 2 that names `blocks_merge` - a
+    runner before ADR-2294 - is refused with `params_invalid`; a Review 1 registers as before."""
+    _task, session = ops.session()
+    blocking, answer = decide(ops, session, "github.comment", counted(defects=2, merge_blockers=2, posted=[]))
+    assert answer == {"state": "accepted"}
+    posted = [held_counted(2, 2)]
+    clearing, answer = decide(ops, session, "github.comment", counted(defects=0, merge_blockers=0, posted=posted))
+    assert answer == {"state": "accepted"}
+    again = counted(defects=0, merge_blockers=0, posted=[*posted, held_counted(0, 0, comment_id=FIRST + 1)])
+    assert decide(ops, session, "github.comment", again)[1] == REFUSED
+    assert decide(ops, session, "github.comment", counted(defects=0, merge_blockers=0, posted=[]))[1] == REFUSED
+    assert claims(ops, flag=True) == [
+        (blocking, "second", 2, False, None),
+        (clearing, "second", 0, False, None),
+    ]
+    older, answer = decide(ops, session, "github.comment", facts("second", defects=1, blocks_merge=True, posted=[]))
+    assert answer == {"state": "rejected", "error_code": OUTDATED}
+    assert ops.operation(older)[:2] == ("rejected", OUTDATED)
+    first, answer = decide(ops, session, "github.comment", facts(posted=[]))
+    assert answer == {"state": "accepted"}
+    assert claims(ops, flag=True)[-1] == (first, "first", 0, False, None)
+
+
+def stand_for(ops: Ops, operation: str, flag: bool | None) -> None:
+    """The live claim of `operation` as the switch's other state wrote it on the same head (`reviews.result_flag`):
+    `blocks_merge` false for a Review 2 of the older shape, null for one with the count. A hub's switches are fixed per
+    test hub, so the claim of the earlier state is written in place."""
+    ops.desk.execute("UPDATE hub.review_claim SET blocks_merge = %s WHERE operation_id = %s", flag, UUID(operation))
+
+
+@classes_on
+def test_the_switch_turned_on_strands_no_review_2_of_an_unchanged_head(ops: Ops) -> None:
+    """Review 2 of #2294 at 66749ee9 (D1), activation: while the switch was off, a Review 2 with 0 defects and
+    `blocks_merge` false was posted and claimed; the switch turns on, the head stays. The guard no longer reads that
+    comment, so its replacement with the count and the same result is owed: the posted comment is left out
+    (`reviews.readable`) and its live claim (`blocks_merge` false) holds no review with the count (null). The
+    replacement posted, the same again is refused - by the posted comment and, while not yet posted, by its claim."""
+    _task, session = ops.session()
+    earlier, answer = decide(ops, session, "github.comment", counted(posted=[]))
+    assert answer == {"state": "accepted"}
+    stand_for(ops, earlier, False)
+    legacy = held(0, blocks_merge=False)
+    replacement, answer = decide(ops, session, "github.comment", counted(posted=[legacy]))
+    assert answer == {"state": "accepted"}
+    duplicate = counted(posted=[legacy, held_counted(0, 0, comment_id=FIRST + 1)])
+    assert decide(ops, session, "github.comment", duplicate)[1] == REFUSED
+    assert decide(ops, session, "github.comment", counted(posted=[legacy]))[1] == REFUSED
+    assert claims(ops, flag=True) == [
+        (earlier, "second", 0, False, False),
+        (replacement, "second", 0, False, None),
+    ]
+
+
+def test_the_switch_turned_off_strands_no_review_2_of_an_unchanged_head(ops: Ops) -> None:
+    """Review 2 of #2294 at 66749ee9 (D1), deactivation: while the switch was on, a Review 2 with 0 defects and
+    `merge_blockers` 0 was posted and claimed; the switch turns off, the head stays. The guard no longer reads a block
+    with the count, so its replacement with `blocks_merge` false is owed: the posted comment is left out - it no longer
+    makes the replacement's facts invalid - and its live claim (null) holds no review of the older shape (false). The
+    replacement posted, the same again is refused - by the posted comment and, while not yet posted, by its claim."""
+    _task, session = ops.session()
+    legacy = facts("second", blocks_merge=False, posted=[])
+    earlier, answer = decide(ops, session, "github.comment", legacy)
+    assert answer == {"state": "accepted"}
+    stand_for(ops, earlier, None)
+    count = held_counted(0, 0)
+    replacement, answer = decide(ops, session, "github.comment", {**legacy, "posted": [count]})
+    assert answer == {"state": "accepted"}
+    duplicate = {**legacy, "posted": [count, held(0, FIRST + 1, blocks_merge=False)]}
+    assert decide(ops, session, "github.comment", duplicate)[1] == REFUSED
+    assert decide(ops, session, "github.comment", {**legacy, "posted": [count]})[1] == REFUSED
+    assert claims(ops, flag=True) == [
+        (earlier, "second", 0, False, None),
+        (replacement, "second", 0, False, False),
+    ]
+
+
+def test_with_the_switch_off_a_count_of_merge_blockers_is_refused(ops: Ops) -> None:
+    """The module's own switches (`finding_classes` off): a registration that names `merge_blockers` is refused with
+    `params_invalid` and claims nothing, as a shape the hub does not take yet."""
+    _task, session = ops.session()
+    operation, answer = decide(ops, session, "github.comment", counted(defects=0, merge_blockers=0, posted=[]))
+    assert answer == {"state": "rejected", "error_code": OUTDATED}
+    assert ops.operation(operation)[:2] == ("rejected", OUTDATED)
+    assert claims(ops) == []

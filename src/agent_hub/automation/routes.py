@@ -7,14 +7,16 @@ served_routes`), so each path is answered like an unknown one.
 | `GET /v1/orgs/{org}/rule-catalog` | `org:member` | the catalogs and the three ready rules → `{catalog}` |
 | `GET /v1/orgs/{org}/rules?topic&archived&before&limit` | `org:member` | → `{rules, next_before}` |
 | `GET /v1/orgs/{org}/rules/{rule}` | `org:member` | → `{rule}` |
-| `PUT /v1/orgs/{org}/rules/{rule}` | `org:admin` (write) | a whole rule → `{rule}` |
+| `PUT /v1/orgs/{org}/rules/{rule}` | `org:admin` (write) | a whole rule, `expected_version` optional → `{rule}` |
 | `POST /v1/orgs/{org}/rules/{rule}/archive` | `org:admin` (write) | `{}` → `{rule}` |
-| `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup&before&limit` | `org:member` | → `{runs, next_before}` |
+| `POST /v1/orgs/{org}/rules/{rule}/switch` | `org:admin` (write) | `{enabled, expected_version}` → `{rule}` |
+| `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup&before&limit` | `org:member` | → `{runs, next_before, total}` |
 | `GET /v1/tasks/{task}/rule-runs?before&limit` | `task:read` | → `{runs, next_before}` |
 | `GET /v1/tasks/{task}/offers?before&limit` | `task:read` | → `{offers, next_before}` |
 | `POST /v1/tasks/{task}/offers/{offer}/answer` | `task:write` | `{answer: taken \\| dismissed}` → `{offer}` |
 
-The runs of a rule are those of one workgroup the caller reads as a member (`workgroup`, required; invariant 2).
+The runs of a rule are those of one workgroup the caller reads as a member (`workgroup`, required; invariant 2), with
+their bounded total on every page (`total`, at most `store.RUNS_TOTAL_MAX` + 1: more than `store.RUNS_TOTAL_MAX`).
 
 The routes of a task are for the people of its workgroup: a support person, who reads a released workgroup without
 being a member, gets `404 not_found` on the two reads and `403 forbidden` on the answer (invariant 16: nothing of work
@@ -29,9 +31,9 @@ from collections.abc import Callable
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from pydantic import Field
+from pydantic import Field, StrictInt, field_validator
 
-from agent_hub.auth.fields import Empty, Strict
+from agent_hub.auth.fields import Empty, Strict, not_null
 from agent_hub.automation import catalog, store
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
@@ -45,6 +47,9 @@ from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 
+VERSION_MAX = store.VERSION_MAX
+"""The highest `expected_version` a request names: the highest version a rule holds (`store.VERSION_MAX`)."""
+
 
 class RuleRequest(Strict):
     """Body of `PUT /v1/orgs/{org}/rules/{rule}`; its parts are checked by `agent_hub.automation.catalog`."""
@@ -54,6 +59,22 @@ class RuleRequest(Strict):
     condition: dict[str, Any]
     actions: list[Any] = Field(max_length=catalog.ACTIONS_MAX)
     enabled: bool
+    # the version the caller read (0: a new rule), as the workflows and boards take it; absent: no check (module
+    # docstring of `agent_hub.automation.store`, "The version"); an explicit null is no version (`not_null`)
+    expected_version: StrictInt | None = Field(default=None, ge=0, le=VERSION_MAX)
+
+    @field_validator("expected_version", mode="before")
+    @classmethod
+    def _given(cls, value: Any) -> Any:
+        return not_null(value)
+
+
+class SwitchRequest(Strict):
+    """Body of `POST /v1/orgs/{org}/rules/{rule}/switch`: the switch alone, under the version the caller read
+    (required: no client of before the route sends it)."""
+
+    enabled: bool
+    expected_version: StrictInt = Field(ge=1, le=VERSION_MAX)
 
 
 class AnswerRequest(Strict):
@@ -169,6 +190,7 @@ async def put_rule(
         topic=topic,
         spec=spec,
         enabled=body.enabled,
+        expected_version=body.expected_version,
     )
 
 
@@ -177,6 +199,22 @@ async def archive_rule(
     context: Context, principal: CurrentPrincipal, org: str, rule: str, _body: Empty
 ) -> dict[str, Any]:
     return await asyncio.to_thread(_write, context, store.archive_rule, _user(principal), path_id(org), path_id(rule))
+
+
+@router.post("/v1/orgs/{org}/rules/{rule}/switch", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
+async def switch_rule(
+    context: Context, principal: CurrentPrincipal, org: str, rule: str, body: SwitchRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _write,
+        context,
+        store.switch_rule,
+        _user(principal),
+        path_id(org),
+        path_id(rule),
+        enabled=body.enabled,
+        expected_version=body.expected_version,
+    )
 
 
 @router.get(

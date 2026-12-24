@@ -36,6 +36,12 @@ column always holds the runner that runs now: a runner that was downgraded loses
 no version, or none of the form (`parse`), is a runner from before this rule and is stored as unknown (NULL), which is
 below every minimum (`below`). The runner only reports; the hub decides (rule E-76).
 
+**The release commit.** Beside its version the runner names the commit of the release directory it runs from in the
+header `Agent-Runner-Commit` (`COMMIT_HEADER`, 40 lower-case hex; a runner outside a release directory names none). The
+hub stores it on the same connection in `hub.device.runner_commit`, NULL for none or a value out of form. It decides
+nothing: a production rollout reads it to prove that a device runs the release (`agent_hub.release.rollout`, ADR-075
+addendum 12), and the platform overview shows it.
+
 **What the hub decides.** A device below the minimum is no candidate of the scheduler on any path that gives it work
 (`agent_hub.scheduler.load.candidates`, `Candidate.below_minimum`, point 1a of `agent_hub.scheduler.core`): new
 sessions, follow-ups, moves, the successor after a device failure, the rescheduling of waiting sessions and the
@@ -77,12 +83,15 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.device import row as device_row
 from agent_hub.sessions.derive import STARTUP
 
 Connection = psycopg.Connection[Any]
 HEADER = "agent-runner-version"
 """The header of the upgrade request of `GET /v1/device/ws` that names the runner's version (lower case, as Starlette
 gives the headers)."""
+COMMIT_HEADER = "agent-runner-commit"
+"""The header of the same request that names the commit of the runner's release (module docstring)."""
 VM = "vm"
 """The kind of a runner version whose runner carries out a new order of VM operation - running, stopping, sizing or
 connecting a Lima VM - that an older runner would carry out wrong: the only kind `MINIMUM` may rise for."""
@@ -200,14 +209,21 @@ BELOW_MINIMUM_VERSION = "below_minimum_version"
 MEETS = "ok"
 """The state of a device whose running runner meets `MINIMUM`."""
 _VERSION_RE = re.compile(r"[1-9][0-9]{0,9}")
+_COMMIT_RE = re.compile(r"[0-9a-f]{40}")
 
 
 @dataclass(frozen=True)
 class Reported:
     """What a runner reported on its connection: its version, None for a runner that named none (older than this
-    rule)."""
+    rule), and the commit of its release, None for a runner that named none."""
 
     version: int | None
+    commit: str | None = None
+
+
+def parse_commit(value: str | None) -> str | None:
+    """The release commit of the header value: 40 lower-case hex characters; None for anything else."""
+    return value if value is not None and _COMMIT_RE.fullmatch(value) is not None else None
 
 
 def parse(value: str | None) -> int | None:
@@ -237,14 +253,18 @@ def withheld(below: bool, state: str) -> bool:
 
 
 def device_below(connection: Connection, device_id: object) -> bool:
-    """The stored runner of the device is below `MINIMUM` or unknown; an unknown device counts as below."""
+    """The stored runner of the device is below `MINIMUM` or unknown; an unknown device counts as below. From the row
+    `agent_hub.device.row` keeps, when kept: `meets_sql` is `COALESCE(runner_version >= MINIMUM, false)`."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return kept.runner_version is None or kept.runner_version < MINIMUM
     row = connection.execute(f"SELECT {meets_sql('d')} FROM hub.device d WHERE d.id = %s", (device_id,)).fetchone()
     return row is None or not row[0]
 
 
 def record(connection: Connection, device_id: object, reported: Reported, now: datetime | None = None) -> None:
     """Store the version the device's runner reported on this connection (also None: an older runner replaced a newer
-    one), and since when it is below `MINIMUM` (`runner_below_since`, migration
+    one) and the commit of its release (likewise), and since when it is below `MINIMUM` (`runner_below_since`, migration
     `20261221172355_device_runner_below_since`): the hub time `now` of the first connection judged below, kept across
     reconnects while the runner stays below - also after an update to another version still below -, cleared once it
     meets the minimum (`agent_hub.failover.outdated.GRACE` counts from it). The live channel always names `now`; a
@@ -252,12 +272,21 @@ def record(connection: Connection, device_id: object, reported: Reported, now: d
     changed."""
     below_since = (now or datetime.now(UTC)) if below(reported.version) else None
     connection.execute(
-        "UPDATE hub.device SET runner_version = %s,"
+        "UPDATE hub.device SET runner_version = %s, runner_commit = %s,"
         " runner_below_since = CASE WHEN %s::timestamptz IS NULL THEN NULL"
         " ELSE COALESCE(runner_below_since, %s::timestamptz) END"
-        " WHERE id = %s AND (runner_version IS DISTINCT FROM %s"
+        " WHERE id = %s AND (runner_version IS DISTINCT FROM %s OR runner_commit IS DISTINCT FROM %s"
         " OR (runner_below_since IS NULL) IS DISTINCT FROM (%s::timestamptz IS NULL))",
-        (reported.version, below_since, below_since, device_id, reported.version, below_since),
+        (
+            reported.version,
+            reported.commit,
+            below_since,
+            below_since,
+            device_id,
+            reported.version,
+            reported.commit,
+            below_since,
+        ),
     )
 
 

@@ -1,5 +1,6 @@
 """U-RUN-loki (ADR-775 sections 1, 3 and 4): the executor and pre-check of `loki.query` - the device checks the
-Anthropic rule and relays the attempt to the hub, which runs the query; the device holds no login of the log store.
+rule of the permitted provider families and relays the attempt to the hub, which runs the query; the device holds no
+login of the log store.
 
 Unit runs against the credential rig's hub (contract-checked `POST /v1/device/loki/query`) and a real store."""
 
@@ -127,20 +128,20 @@ def test_a_hub_that_cannot_be_reached_is_retried(store_dsn: str, monkeypatch: py
     run(store_dsn, body)
 
 
-def test_only_sessions_on_anthropic_read_logs(store_dsn: str) -> None:
+def test_only_sessions_on_a_permitted_access_read_logs(store_dsn: str) -> None:
     async def body(env: Env, op_env: OpEnv) -> None:
         seen = serve(env.hub, [(200, {"outcome": "ok", "result": RESULT})] * 2)
         failed = await _fails(env, op_env, model_access="platform")
-        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", access.NOT_ANTHROPIC, False)
+        assert (failed.code, failed.message, failed.retryable) == ("rights_denied", access.NOT_PERMITTED, False)
         failed = await _fails(env, op_env, model_access=None)
-        assert failed.message == access.NOT_ANTHROPIC
+        assert failed.message == access.NOT_PERMITTED
         await add_session(env, 2, state="stopped", model_access="platform")  # ended sessions do not count
         await add_session(env, 3, state="failed", model_access=None)
         await add_session(env, 4, model_access="api_key")
         assert await query(operation_context(env, op_env, PARAMS)) == RESULT
         await add_session(env, 5, state="idle", model_access="platform")  # e.g. a subagent on the platform access
         failed = await _fails(env, op_env)
-        assert (failed.code, failed.message) == ("rights_denied", access.TASK_NOT_ANTHROPIC)
+        assert (failed.code, failed.message) == ("rights_denied", access.TASK_NOT_PERMITTED)
         assert len(seen) == 1  # nothing else reached the hub
 
     run(store_dsn, body)
@@ -148,20 +149,45 @@ def test_only_sessions_on_anthropic_read_logs(store_dsn: str) -> None:
 
 @pytest.mark.parametrize(
     ("program", "access_kind"),
-    [("codex-app-server", "api_key"), ("codex-app-server", "subscription"), (None, "subscription")],
+    [
+        ("antigravity-cli", "api_key"),
+        ("antigravity-cli", "subscription"),
+        ("unknown-program", "api_key"),
+        (None, "subscription"),
+    ],
 )
-def test_a_session_of_another_program_counts_as_outside_whatever_its_access_kind(
+def test_a_session_of_a_program_outside_the_permitted_families_counts_as_outside_whatever_its_access_kind(
     store_dsn: str, program: str | None, access_kind: str
 ) -> None:
-    """The second program's access kinds have the first program's names (owner decision of 2026-12-14): a session of
-    it never counts as Anthropic, and a session whose program is not recorded yet fails closed."""
+    """The access kinds of every family have the same names: a session of a program whose family is not permitted
+    (`provision.LOG_PROGRAMS`: the relayed third program, an unknown one) never counts as inside, and a session whose
+    program is not recorded yet fails closed."""
 
     async def body(env: Env, op_env: OpEnv) -> None:
         seen = serve(env.hub, [(200, {"outcome": "ok", "result": RESULT})])
         await add_session(env, 2, model_access=access_kind, agent_program=program)
         failed = await _fails(env, op_env)
-        assert (failed.code, failed.message) == ("rights_denied", access.TASK_NOT_ANTHROPIC)
+        assert (failed.code, failed.message) == ("rights_denied", access.TASK_NOT_PERMITTED)
         assert seen == []
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("access_kind", ["api_key", "subscription"])
+def test_a_session_of_the_second_program_reads_logs_like_the_first(store_dsn: str, access_kind: str) -> None:
+    """ADR-775 section 3 as amended on 2026-12-23 (the first and the second agent program's provider families are
+    treated alike): a running session of the second
+    program on its own access kind does not hold a read
+    back; the query reaches the hub."""
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        seen = serve(env.hub, [(200, {"outcome": "ok", "result": RESULT})])
+        await add_session(env, 2, model_access=access_kind, agent_program="codex-app-server")
+        assert await query(operation_context(env, op_env, PARAMS)) == RESULT
+        assert len(seen) == 1
+        await add_session(env, 3, model_access="platform", agent_program="codex-app-server")  # DFX access: outside
+        failed = await _fails(env, op_env)
+        assert (failed.code, failed.message) == ("rights_denied", access.TASK_NOT_PERMITTED)
 
     run(store_dsn, body)
 
@@ -180,7 +206,7 @@ def test_a_resuming_session_of_the_task_counts_as_outside(store_dsn: str) -> Non
     async def body(env: Env, op_env: OpEnv) -> None:
         await add_session(env, 2, state="resuming", model_access="subscription")
         failed = await _fails(env, op_env)
-        assert failed.message == access.TASK_NOT_ANTHROPIC
+        assert failed.message == access.TASK_NOT_PERMITTED
 
     run(store_dsn, body)
 
@@ -193,7 +219,7 @@ def test_the_precheck(store_dsn: str) -> None:
         assert (await PRECHECKS["loki.query"](request("subscription"))).dedupe == {}
         with pytest.raises(CheckFailed) as refused:
             await PRECHECKS["loki.query"](request("platform"))
-        assert (refused.value.code, refused.value.message) == ("rights_denied", access.NOT_ANTHROPIC)
+        assert (refused.value.code, refused.value.message) == ("rights_denied", access.NOT_PERMITTED)
 
     run(store_dsn, body)
 
