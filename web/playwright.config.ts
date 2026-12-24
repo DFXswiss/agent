@@ -59,6 +59,8 @@ const MOBILE_SPECS = [
   'automation.spec.ts',
   // the status board of a topic and its sub-pages (ADR-906 sections 3 and 10, WM-20): one column at a time on a phone
   'board.spec.ts',
+  // the backlog and the sprints of a topic (ADR-906 sections 4 and 10, WM-21): its dialogs and sub-pages on a phone too
+  'backlog.spec.ts',
 ].map((name) => `**/e2e/${name}`);
 /** Device specs that also run on the phones (the waiting card of KOR-25 and the platform browser must work on a phone). */
 const MOBILE_DEVICE_SPECS = [

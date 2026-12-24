@@ -311,6 +311,77 @@ export async function seedBoard(user: PageUser, org: string): Promise<BoardSeed>
   };
 }
 
+/** What `seedBacklog` added to `seedWork`. */
+export interface BacklogSeed extends WorkSeed {
+  /** The reader's day in UTC when the data were written (`YYYY-MM-DD`). */
+  readonly today: string;
+  /** The stored Scrum board "Sprints" in story points, its columns "To do", "In progress" and "Done". */
+  readonly board: string;
+  /** The active sprint "Checkout sprint" (its goal "Ship the new checkout"), from today for two weeks, with the story
+   *  (5 points, its two sub-tasks with it) and the bug (3 points). */
+  readonly active: string;
+  /** The planned sprint "Fraud checks" with the research task (2 points). */
+  readonly planned: string;
+  /** The planned sprint without a name, empty: named by its number. */
+  readonly unnamed: string;
+  /** The tasks captured into the backlog proper beyond its first ten. */
+  readonly more: readonly string[];
+}
+
+/**
+ * The data of the backlog and the sprints (ADR-906 sections 4 and 10; WM-21): the data of the shared parts, the stored
+ * Scrum board "Sprints" of the topic in story points, its active sprint "Checkout sprint" with a goal, the story and
+ * the bug, its planned sprints "Fraud checks" with the research task and a third one without a name, and eleven more
+ * tasks in the backlog proper, so it holds more than the page shows.
+ */
+export async function seedBacklog(user: PageUser, org: string): Promise<BacklogSeed> {
+  const seed = await seedWork(user, org);
+  const today = new Date().toISOString().slice(0, 10);
+  const board = uuid7();
+  const [todo, doing, done] = [uuid7(), uuid7(), uuid7()];
+  await user.request('PUT', `/v1/orgs/${org}/boards/${board}`, {
+    expected_version: 0,
+    topic_id: seed.topic,
+    mode: 'scrum',
+    swimlane: 'none',
+    estimate_unit: 'points',
+    columns: [
+      { column_id: todo, statuses: ['todo'] },
+      { column_id: doing, statuses: ['inProgress', seed.review] },
+      { column_id: done, statuses: ['completed'] },
+    ],
+  });
+  await writeOrgEvent(user, org, 'board.profile', board, {
+    name: 'Sprints',
+    columns: { [todo]: 'To do', [doing]: 'In progress', [done]: 'Done' },
+  });
+  const sprint = async (name: string | null, goal?: string): Promise<string> => {
+    const id = uuid7();
+    await user.request('PUT', `/v1/orgs/${org}/sprints/${id}`, { board_id: board });
+    if (name !== null) {
+      await writeOrgEvent(user, org, 'sprint.profile', id, { name, ...(goal !== undefined && { goal }) });
+    }
+    return id;
+  };
+  const active = await sprint('Checkout sprint', 'Ship the new checkout');
+  const planned = await sprint('Fraud checks');
+  const unnamed = await sprint(null);
+  await putFields(user, seed.story, { sprint_id: active, points: 5 });
+  await putFields(user, seed.bug, { sprint_id: active, points: 3 });
+  await putFields(user, seed.research, { sprint_id: planned, points: 2 });
+  await user.request('POST', `/v1/orgs/${org}/sprints/${active}/start`, {
+    start_date: today,
+    end_date: addDays(today, 13),
+  });
+  const more: string[] = [];
+  for (let at = 1; at <= 11; at += 1) {
+    const task = await captureTask(user, org, seed.wg, { title: `Payment method ${at}` }, { topic_id: seed.topic });
+    if (at % 3 === 1) await putFields(user, task, { points: at });
+    more.push(task);
+  }
+  return { ...seed, today, board, active, planned, unnamed, more };
+}
+
 /** What `seedTaskPage` added to `seedWork`. */
 export interface TaskPageSeed extends WorkSeed {
   /** The resolution "Won't do" of the organization. */
