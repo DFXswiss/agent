@@ -672,6 +672,30 @@ def test_review_scope_command_with_records(
     assert not records or "```diff" not in written
 
 
+@pytest.mark.parametrize("records", [False, True])
+def test_review_scope_command_leaves_the_diff_of_a_markdown_head_out_with_records(
+    history: dict, tmp_path: Path, capsys: pytest.CaptureFixture[str], records: bool
+) -> None:
+    """A Markdown head has a diff that is not empty: the command writes it into the reduced review's text without
+    `--records` and leaves it out with it, where the head gets the full review."""
+    repo = history["repo"]
+    head = _commit(repo, {"docs/a.md": "A changed text.\n"}, "Docs.")
+    prompt = tmp_path / "prompt.txt"
+    args = ["review-scope", "--repo", str(repo), "--reviewed", history["merged"], "--head", head]
+    args += ["--base-sha", history["base"], "--prompt", str(prompt)]
+    assert a38.main([*args, *(["--records"] if records else [])]) == 0
+    assert json.loads(capsys.readouterr().out)["class"] == (FULL if records else MARKDOWN)
+    written = prompt.read_text(encoding="utf-8")
+    assert ("```diff" in written) is not records
+    assert ("+A changed text." in written) is not records
+
+
+def test_review_scope_with_records_keeps_the_class_same(history: dict) -> None:
+    """The head is the last reviewed head: `--records` keeps the class `same`, as the help says."""
+    scope = scope_of(history["repo"], reviewed=history["merged"], head=history["merged"], base=history["base"])
+    assert reviewed_class(scope, records=True) == scope.head_class == SAME
+
+
 @pytest.mark.parametrize("classes", [False, True])
 def test_review_scope_command_with_classes(
     history: dict, tmp_path: Path, capsys: pytest.CaptureFixture[str], classes: bool
