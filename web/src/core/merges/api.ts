@@ -3,7 +3,7 @@
 // GitHub, merges, or keeps an answer across loads.
 //
 // - `loadTarget`: the pull request as the hub's own reader keeps it (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`,
-//   ADR-1137): its base, head, state, draft, merge time and the stored decision of its head.
+//   ADR-1137): its base, head, state, draft and merge time.
 // - `loadConditions`: every condition of its merge (`GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-
 //   conditions`, `tree.ts`).
 // - `requestMerge`: `POST /v1/workgroups/{wg}/merge-requests {repo, number, base, head_sha, idempotency_key}` with the
@@ -19,7 +19,6 @@
 // - `mergeErrorReason`: the reason of a refusal (`409 conflict` or `403 forbidden` with `detail.reason`), else null.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
-import { type Decision, isDecision } from '../records/model';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import {
@@ -58,10 +57,7 @@ export interface MergeTarget {
   /** Whether the base is a release base (ADR-1660 section 1), whose conditions are those of a release. */
   readonly release: boolean;
   /** When it was merged, null while it is not or the hub does not say. */
-  readonly mergedAt: string | null;
-  /** The hub's stored decision of exactly this head, null without one (`conditions.ts`). */
-  readonly decision: Decision | null;
-}
+  readonly mergedAt: string | null;}
 
 const invalid = (): never => {
   throw new HubError('unavailable', 200);
@@ -121,8 +117,6 @@ export async function loadTarget(
   ) {
     return invalid();
   }
-  const decision = row.decision ?? null;
-  if (decision !== null && !isDecision(decision)) return invalid();
   return {
     org,
     wg,
@@ -134,10 +128,7 @@ export async function loadTarget(
     draft: row.draft,
     readAt: (row.read_at as string | null | undefined) ?? null,
     release: isReleaseBase(row.base),
-    mergedAt: (row.merged_at as string | null | undefined) ?? null,
-    // a decision of another head is not this head's decision
-    decision: decision !== null && decision.on_head && decision.head_sha === row.head_sha ? decision : null,
-  };
+    mergedAt: (row.merged_at as string | null | undefined) ?? null,  };
 }
 
 /** Every condition of the hub's merge of the pull request, from its stored assessment. */

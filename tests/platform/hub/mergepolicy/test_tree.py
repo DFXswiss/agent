@@ -378,6 +378,19 @@ def test_a_check_that_never_started_is_open_and_says_why(
     assert (overall["state"], overall["found"]["code"]) == (tree.OPEN, "checks_not_started"), "nothing runs"
 
 
+def test_a_matrix_job_that_never_started_is_named_without_the_placeholder_of_its_value() -> None:
+    names = ("tests (${{ matrix.shard }})", "tests (${{ matrix.system }})")
+    found = answer(
+        source(
+            rules=rules_of(tree.FEATURE, checks=RUNNING),
+            checks=(),
+            details=tree.Details(not_started=tuple((name, False) for name in names)),
+        )
+    )
+    shown = {path[-1]["key"] for path in walk(found["points"]) if path[-1]["name"] == "tests (…)"}
+    assert len(shown) == len(names), "each keeps its own address"
+
+
 def test_a_run_the_time_limit_stopped_says_so_and_is_no_failed_test() -> None:
     found = answer(
         source(

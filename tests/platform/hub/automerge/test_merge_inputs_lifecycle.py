@@ -239,9 +239,9 @@ def _kept(
 
 def test_every_rank_of_the_builds(scene: Scene) -> None:
     """`hubfacts._RANK` (incidents of 2026-12-22 and 2026-12-24, Review 1 of #2043): a pull request taken out of draft
-    whose facts are not current (1), then any other change - here none built yet, and a change since the build - (2);
-    only then a finished one whose facts merely aged (3), aged facts (4), and last the aged facts of one that cannot be
-    merged (5). A build that failed after the last change is not due for `FAILED_RETRY_S` at all, however finished it
+    whose facts are not current (1), then one without facts of its head - here none built yet - (2) and any other change
+    since the build (3); only then a finished one whose facts merely aged (4), aged facts (5), and last the aged facts
+    of one that cannot be merged (6). A build that failed after the last change is not due for `FAILED_RETRY_S` at all, however finished it
     is (before: due at once again, last). The changes are urgent. Red on the order of 2026-12-22: the finished one whose
     facts merely aged came before every change."""
     _many(scene, 6)

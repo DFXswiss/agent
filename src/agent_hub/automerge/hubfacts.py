@@ -1123,9 +1123,9 @@ def due(
     """The pull requests whose facts are due, by `_RANK` and then the least recently built first (module docstring,
     "Due"); `prepared` (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is;
     `repos` limits them to those repositories in the statement itself (`_IN_REPOS`), so the limit counts only them;
-    `up_to` only those of ranks up to it (`URGENT_RANK`: the changes; `FINISHED_RANK`); `skip` leaves out the pull requests a build of the
-    pass already took (`_SKIP`); a review record of the head makes one due only while the switch `records_decide` is on
-    (`_RECORDED`, `review_columns.records`)."""
+    `up_to` only those of ranks up to it (`URGENT_RANK`: the changes; `FINISHED_RANK`); `skip` leaves out the pull
+    requests a build of the pass already took (`_SKIP`); a review record of the head makes one due only while the switch
+    `records_decide` is on (`_RECORDED`, `review_columns.records`)."""
     statement = _DUE_CONFLICTED if prepared else _DUE
     if not review_columns.records():
         statement = statement.replace(_UNRECORDED, "", 1)

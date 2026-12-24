@@ -23,6 +23,7 @@ when a code has no place or its entry is missing in a tree.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -584,7 +585,7 @@ class Tree:
                 OPEN,
                 "not_started_step" if waits else reason,
                 key=_slug("not_started", "", name),
-                name=name,
+                name=MATRIX_VALUE.sub("…", name),
                 read_at=source.facts_at,
                 link=CHECKS_TAB,
             )
@@ -868,6 +869,8 @@ def _check_state(check: Check, *, passed: bool) -> tuple[str, str]:
     }.get(str(check.conclusion), "check_failed")
 
 
+MATRIX_VALUE = re.compile(r"\$\{\{.*?\}\}")
+"""The value a workflow fills in when a matrix job starts, shown as `…` while the job has no run."""
 GOING = ("check_running", "check_queued")
 """How the findings of a check begin that has a run on its way."""
 ORDER = (OPEN, RUNNING, MET, NOT_NEEDED)

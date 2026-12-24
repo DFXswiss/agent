@@ -789,6 +789,24 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: failing-hub }
 
+  # Late facts of auto-merge (incident of 2026-12-24): on late-hub the oldest change waits 15 s longer every 15 s from
+  # minute 0, so it is above 120 s from minute 2:15 and the rule fires 5 minutes after the first evaluation that sees it
+  # (minute 3); healthy-hub stays at 90 s and never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_pull_facts_wait_seconds{server="late-hub"}'
+        values: '0+15x80'
+      - series: 'agent_hub_pull_facts_wait_seconds{server="healthy-hub"}'
+        values: '90x80'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: agent-hub-pull-facts-late
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: agent-hub-pull-facts-late
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: late-hub }
+
   # Hub database growth (task 01a2699c): 3.456 GB a day (600 kB per 15 s) is above 2 GiB from minute 1440, the first
   # evaluation with a sample 24 h earlier, and fires an hour later; 0.576 GB a day never fires.
   - interval: 15s
