@@ -6,7 +6,7 @@ Extends
 `main` needs before its merge) and [ADR-902](902-no-ci-before-review-1.md) (what the light checks after Review 1
 cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites-only-by-manual-start.md) and
 [ADR-889](889-one-ci-start-rule.md), except its amendment of 2026-12-16 (section 8), which overrides ADR-863, ADR-889 point 4 and ADR-902 for the newest staging head of `DFXswiss/agent`; its amendment of 2026-12-19 (section 11, the default CI budget) ends that override: the heavy suites start by hand again, also there.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) for `DFXswiss/agent`: fresh results of the heavy tests take the place of a heavy run on exactly the release head (section 4 item 2), the items per heavy suite and `release suites` are gone (sections 7 to 11), and `develop` -> `staging` needs the heavy results check (section 3).
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) for `DFXswiss/agent`: fresh results of the heavy tests take the place of a heavy run on exactly the release head (section 4 item 2), the items per heavy suite and `release suites` are gone (sections 7 to 11), and only `staging` -> `main` is held by them (section 3 stays as it is).
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59) (its entry "Seit 2026-12-12 ADR-1065")
 - Deviates from DESIGN.md: no
@@ -16,7 +16,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) fo
   The release pull request `develop` -> `staging` runs only the light checks.
   Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand (in `DFXswiss/agent` through its release suites, sections 9 and 11), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
   A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
-  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` both release pull requests need every heavy test to have passed within the last 72 hours in `docs/platform/test-results.csv`, and no heavy suite runs on a release head.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` the release into `main` needs every heavy test to have passed within the last 74 hours in `docs/platform/test-results.csv`, and no heavy suite runs on a release head.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -66,14 +66,14 @@ errors or cannot read the change list select the whole light suite.
 A touched test that is heavy by the repository's
 definition (it needs a service, a database, a browser or a Docker build) stays a heavy suite: it starts only by hand,
 as before, and runs at the latest in stage 3, where in `DFXswiss/agent` a person starts it through the release suites (sections 9 and 11).
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` it runs in the next run of the heavy suites a person orders on `develop`.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` the pull request that touches the test runs it alone and enters its result.
 
 ### 3. Stage 2: release pull request `develop` -> `staging`
 
 Only the light checks as today: in `DFXswiss/agent` from the push run of its head (ADR-957), in the other repositories
 from the release pull request's own run.
 No review comments and no heavy suite: unchanged.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` it also needs the commit status `heavy results check` on its head, which only a run a person starts by hand posts.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): nothing of it for `DFXswiss/agent`; the status `heavy results check` a person can post there informs and is required nowhere.
 
 ### 4. Stage 3: release pull request into `main`
 
@@ -92,7 +92,7 @@ The merge needs all four.
 A required
 check of `main` that is green only when every heavy suite succeeded on that head, set by the repository's
 administrators, enforces 2; until a repository has one, the person who merges checks 1 to 4 on the head.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` item 2 is a pass of every heavy test within the last 72 hours by the result file at that head; a new head needs a new check, but no new run while the results are fresh.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` item 2 is a pass of every heavy test within the last 74 hours by the result file at that head; a new head needs a new check, but no new run while the results are fresh.
 
 A core repository without `staging` (`DFXswiss/packages`, `DFXswiss/docs`) reaches `main` through its release pull request `develop` -> `main`.
 It needs only its own checks of that pull request: items 3 and 4 and the release gate (section 7) do not apply to it, and item 2 has nothing to run, since neither repository has a heavy suite.
@@ -305,7 +305,7 @@ So, superseding only the automatic starts of sections 8 and 9:
 ## Consequences
 
 - A merge `staging` -> `main` costs one full run of every heavy suite and one scoped security review per release head.
-  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` one ordered run of the heavy suites serves every release of the next 72 hours.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` a result serves every release of the next 74 hours, and only the tests that are due run.
 - A core repository without `staging` pays neither (section 4).
 - Feature pull requests keep their flow; only the selection their light checks run is defined.
 - Where a repository has no required check of `main` for its heavy suites yet, the person who merges checks stage 3;

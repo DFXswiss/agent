@@ -2302,12 +2302,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
 - **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
-  In `DFXswiss/agent` laufen die aufwendigen Suiten nur auf Anordnung einer Person, auf einem Commit von `develop` (`heavy-results.yml`), und ihre Ergebnisse stehen in `docs/platform/test-results.csv`.
-  Beide Release-Pull-Requests brauchen dort jeden aufwendigen Test als bestanden, mit einem Lauf, der zum Zeitpunkt der Prüfung weniger als 72 Stunden alt ist; ein aufwendiger Lauf auf dem Release-Head entfällt.
-  Für `develop` → `staging` startet eine Person die Prüfung von Hand (Status `heavy results check`); für `staging` → `main` macht sie das Release-Gate selbst.
-  Die Grenze gilt genau, ohne Reserve; ein grüner Status endet mit der ersten Prüfung nach Ablauf der 72 Stunden und kann sie in einer Lücke des Zeitplans von GitHub überdauern (ADR-2559 Punkt 14).
-  Ergebnisse dürfen auch einzeln nachgereicht werden, nur aus echten Läufen.
-  Ohne Anordnung läuft nichts, und nach 72 Stunden ist der Release gesperrt; das ist so gewollt.
+  In `DFXswiss/agent` laufen aufwendige Tests einzeln oder in kleinen Gruppen statt alle auf einmal, und ihre Ergebnisse stehen in `docs/platform/test-results.csv`.
+  Fällig ist ein Test nur, wenn ein Pull Request ihn berührt oder sein letzter Eintrag älter als 74 Stunden ist, fehlt oder nicht bestanden ist; der Pull Request, der ihn berührt, lässt ihn laufen und trägt seine Zeile selbst ein.
+  Der Release-Pull-Request `staging` → `main` braucht dort jeden aufwendigen Test als bestanden, mit einem Lauf, der zum Zeitpunkt der Prüfung weniger als 74 Stunden alt ist; ein aufwendiger Lauf auf dem Release-Head entfällt.
+  Das prüft das Release-Gate selbst; `develop` → `staging` wird davon nicht gehalten (Entscheid des Owners vom 2026-12-24).
+  Die Grenze gilt ohne Abzug; ein grüner Status endet mit der ersten Prüfung nach Ablauf der 74 Stunden und kann sie in einer Lücke des Zeitplans von GitHub überdauern (ADR-2559 Punkt 14).
+  Ergebnisse kommen nur aus den Berichten echter Läufe in die Datei, nie von Hand.
+  Nichts startet von selbst; solange ein Test fällig ist, ist der Release nach `main` gesperrt, und das ist so gewollt.
   Release-Review und Cloudflare-Security-Review bleiben Pflicht, und ein Feature-Pull-Request nach `develop` hat keine solche Prüfung.
 
 <a id="e-60"></a>

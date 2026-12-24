@@ -18,8 +18,8 @@ develop.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The job `check` runs `web` and
   `ui` in the merge queue and on a dispatch whose branch changes what the web checks read (ADR-2546); a push runs
-  neither (ADR-1998). The job `vitest` of platform-web.yml runs every Vitest file, and both releases need its fresh
-  result (ADR-2559).
+  neither (ADR-1998). The job `vitest` of platform-web.yml runs every Vitest file, and the release into main needs
+  its fresh result (ADR-2559).
 - `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
   The launcher part of the job `check` runs it right after `make launcher-check` wrote that build, in the copy of the
   checkout; the platform tests of the job skip that guard (`LAUNCHER_CHECK=skipped`), so it waits for no build.

@@ -33,7 +33,7 @@ import pytest
 import yaml
 
 from tests.platform import dispatch_status
-from tests.platform.test_heavy_results_check import ROWS, B, Repository
+from tests.platform.test_heavy_results_check import HOURS, ROWS, B, Repository
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -335,7 +335,7 @@ VALID_UNTIL = in_hours(40)
 def heavy_passed(hours: float | None = None) -> dict[str, Any]:
     """The heavy results check passed; its oldest run gets too old in `hours` (default: at `VALID_UNTIL`)."""
     valid_until = VALID_UNTIL if hours is None else in_hours(hours)
-    message = f"All 5 heavy tests passed within 72 h; valid until {valid_until}"
+    message = f"All 5 heavy tests passed within {HOURS} h; valid until {valid_until}"
     return {"code": 0, "verdict": {"verdict": "passed", "message": message}}
 
 
@@ -791,7 +791,7 @@ client (`npm ci` and
 def test_a_release_requires_every_job_of_the_web_suite_that_holds_the_moved_static_checks() -> None:
     """Each job of platform-web.yml has a required row in the result file (`jobs` of the definition), runs the moved
     checks and is called by an ordered run (`heavy-results.yml`), so every check that left the automatic push run of
-    `static` passed on develop within 72 hours before a release (ADR-1998, ADR-2559)."""
+    `static` passed on develop within the limit before the release into main (ADR-1998, ADR-2559)."""
     workflow = yaml.safe_load((WORKFLOWS / "platform-web.yml").read_text(encoding="utf-8"))
     jobs = {job.get("name", key): job for key, job in workflow["jobs"].items()}
     key_of = {job.get("name", key): key for key, job in workflow["jobs"].items()}
@@ -1103,7 +1103,7 @@ def test_a_check_that_breaks_never_passes(tmp_path: Path, heavy: dict[str, Any])
     [
         {**heavy_passed(), "code": 1},
         {"code": 0, "verdict": heavy_failed()["verdict"]},
-        {"code": 0, "verdict": {"verdict": "passed", "message": "All 5 heavy tests passed within 72 h"}},
+        {"code": 0, "verdict": {"verdict": "passed", "message": f"All 5 heavy tests passed within {HOURS} h"}},
         heavy_passed(-0.01),
         heavy_passed(-1),
     ],
@@ -1134,15 +1134,15 @@ def test_the_report_of_red_results_is_in_the_summary(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("hours", "row", "state", "text"),
     [
-        (1, None, "success", "All 5 heavy tests passed within 72 h"),
+        (1, None, "success", f"All 5 heavy tests passed within {HOURS} h"),
         (1, "1.000,4,fail", "failure", "1 failed: test_two"),
         (1, "", "failure", "1 without a result: test_two"),
-        (72, "1.000,4,pass", "failure", "1 too old: test_two"),
-        (71.9, "1.000,4,pass", "success", "All 5 heavy tests passed within 72 h"),
+        (HOURS, "1.000,4,pass", "failure", "1 too old: test_two"),
+        (HOURS - 0.1, "1.000,4,pass", "success", f"All 5 heavy tests passed within {HOURS} h"),
         (-1, "1.000,4,pass", "failure", "1 run in the future: test_two"),
         (1, "missing", "failure", "1 not in the file: test_two"),
     ],
-    ids=["fresh", "failed", "skipped", "72-hours", "just-below-72-hours", "future", "missing"],
+    ids=["fresh", "failed", "skipped", "at-the-limit", "just-below-the-limit", "future", "missing"],
 )
 def test_the_gate_with_the_real_check_on_a_real_commit(
     tmp_path: Path, hours: float, row: str | None, state: str, text: str
@@ -1325,17 +1325,20 @@ minutes, about 32 scheduled runs were due and one gate run started. ADR-1065 sec
 day."""
 
 
-def test_the_limit_is_exactly_72_hours_and_the_remaining_gap_is_written_down() -> None:
-    """Neither the definition nor the gate holds a reserve before the 72 hours end, and the decision names the gap in
-    which nothing ends a green status."""
+def test_the_limit_has_no_deduction_and_the_remaining_gap_is_written_down() -> None:
+    """Neither the definition nor the gate holds a reserve before the limit ends, and the decision names the limit and
+    the gap in which nothing ends a green status. The definition may still hold the former, stricter 72 hours
+    (`test_the_definition_holds_the_limit_the_owner_decided`)."""
     definition = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
     assert {key for key in definition if key.endswith(("_hours", "_minutes"))} == {"max_age_hours"}
-    assert definition["max_age_hours"] == 72
     assert "\n    return datetime.now(timezone.utc) >= end\n" in committed_script()
     assert "timedelta" not in committed_script()
     decision = (ROOT / "docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md").read_text("utf-8")
     assert f"for {MEASURED_GAP_MINUTES} minutes" in decision
-    oldest = 72 + round(MEASURED_GAP_MINUTES / 60)
+    decided = re.search(r"The limit is (\d+) hours, without any deduction", decision)
+    assert decided is not None
+    assert definition["max_age_hours"] in (72, int(decided[1]))
+    oldest = int(decided[1]) + round(MEASURED_GAP_MINUTES / 60)
     assert f"results about {oldest} hours old" in decision
 
 

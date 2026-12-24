@@ -1,10 +1,11 @@
-"""The heavy results check: has every heavy test passed within the last 72 hours?
+"""The heavy results check: has every heavy test passed within the limit of the definition (`max_age_hours`)?
 
     python3 -I scripts/heavy_results_check.py [--commit <sha>] [--json <file>] [--list <file>]
 
 It reads `docs/platform/test-results.csv`, the definition `tests/platform/heavy-suites.json` and the source of the tests
-(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. Both releases require it
-(ADR-2559): the release gate runs it for `staging` -> `main`, a person starts it for `develop` -> `staging`.
+(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. The release
+into `main` requires it (ADR-2559): the release gate runs it for `staging` -> `main`. For `develop` -> `staging` a
+person may start it, which holds nothing.
 
 With `--commit` it judges the files of that commit of the repository instead of its own directory. It fetches them as
 data: nothing of the commit is run, and a symbolic link in it stays a plain file.
@@ -349,7 +350,7 @@ def fetched(commit: str, url: str, into: Path) -> Path:
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check that every heavy test passed within the last 72 hours.")
+    parser = argparse.ArgumentParser(description="Check that every heavy test has a fresh pass.")
     parser.add_argument("--commit", help="judge the files of this commit (full SHA) instead of this directory")
     parser.add_argument("--url", default=REPOSITORY, help="the repository that holds the commit")
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")

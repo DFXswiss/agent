@@ -127,8 +127,8 @@ results of the heavy tests (ADR-2559) and the records of the head through the AP
 `release gate / <item>` status already on a head is kept up to date)."""
 HEAVY_CHECK_FILE = "platform-heavy-results-check.yml"
 """ADR-2559: the heavy results check of the release pull request develop -> staging. A person starts it; it reads the
-result file at the head and posts the status `heavy results check`, which the ruleset of staging requires. It is pinned
-whole (`CONTROL_FILE_PINS`)."""
+result file at the head and posts the status `heavy results check`, which no ruleset requires. It is pinned whole
+(`CONTROL_FILE_PINS`)."""
 CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml", RELEASE_GATE_FILE})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
 (`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
@@ -140,13 +140,13 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "e3ac7fa9a82c44690d20f55ebd3d77842c6a33b750968779950522e2ba1546d2",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
-    RELEASE_GATE_FILE: "df80bae5830ad7b7c08a1270dad5b74bd91372283b3f8ad3be3c377a0b4fbabf",
+    RELEASE_GATE_FILE: "b067560f8142e6593e86d3ce9599bf5b1c5b890297a86f3dd7ffffc8280f6513",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "b3ed9016c8a7f34a6c2d330eccaf083e14141be434e78115b048723f9427951d",
+    "scripts/heavy_results_check.py": "7a1c0db7a1097b903d47ee60c57328f4e8672400a8e3f1fb8fc6caf57a78fa51",
     "scripts/heavy_tests.py": "b85a0b100343e6f1986469298954067f7d10b193fc95a351cc451409d7a7f5b4",
     "scripts/last_test_results.py": "f29fbf130c6c6f869c495ab52f2505f6f3eb84c421c701e82a5dec277a6d6328",
 }
@@ -172,8 +172,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "65c2f9479c7d873f9d3e5c7fdfc9ef814f45a2c2f75d07492533250a4decd42f",
-    f"{WF}{HEAVY_CHECK_FILE}": "f4be0238e034458fcae06dd14c39c713959724d31e2daa5368d049eb1c48c492",
+    f"{WF}{RELEASE_GATE_FILE}": "63060de353204adabce087a741b9f915043bd39a297fb606f4d6ce9b46fd3081",
+    f"{WF}{HEAVY_CHECK_FILE}": "7bddfc613f92d4df8f89560297fbcfb29915263506a5768025616eb090d1131c",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -6940,7 +6940,7 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # `make platform-web-check` when the change touches what that build reads, and every dispatch on develop or main and
 # every run of the merge queue of develop (ADR-1458) runs it. A push skips it (ADR-1998), and so does a dispatch on
 # staging, which runs what the push run of staging runs (`ALONE_RULE`): the job `web` of platform-web.yml runs the
-# same commands on develop, and both releases require its fresh pass (ADR-2559).
+# same commands on develop, and the release into main requires its fresh pass (ADR-2559).
 
 PARTS_STEP = "The consistency tests, the web checks and the release build checks, at the same time"
 """The one step of `check` that runs the platform tests and, beside them in a copy of the checkout, the web

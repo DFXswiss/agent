@@ -1,6 +1,6 @@
 """The one definition of the heavy suites (`tests/platform/heavy-suites.json`) and the check that reads it.
 
-`scripts/heavy_results_check.py` passes only when every heavy test of the source passed within 72 hours; every other
+`scripts/heavy_results_check.py` passes only when every heavy test of the source passed within the limit; every other
 state of a row, and every test or row it cannot place, has its own message. `scripts/heavy_tests.py` finds the tests in
 the source. The last part holds the definition to the repository: every row, every test file and every other list of
 the heavy suites."""
@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -45,6 +45,10 @@ heavy, results = check.heavy, check.results
 NOW = datetime(2026, 12, 24, 12, tzinfo=UTC)
 FRESH = "2026-12-24T09:00:00Z"
 OLDEST = "2026-12-22T09:00:00Z"
+HOURS: int = heavy.load(ROOT).max_age_hours
+"""The limit of the committed definition, the only place that holds the number."""
+VALID_UNTIL = f"{datetime.fromisoformat(OLDEST) + timedelta(hours=HOURS):{check.TIME}}"
+PASSED = f"All 5 heavy tests passed within {HOURS} h; valid until {VALID_UNTIL}"
 RESULTS = "docs/platform/test-results.csv"
 A, B = "tests/test_a.py::test_one", "tests/test_a.py::TestGroup::test_two"
 SKIPPED = "tests/test_a.py::test_device"
@@ -79,7 +83,7 @@ def suite(name: str, discovery: str, rows: str, called_by: str | None = None) ->
 def definition() -> dict[str, Any]:
     return {
         "schema": "heavy-suites/v1",
-        "max_age_hours": 72,
+        "max_age_hours": HOURS,
         "suites": [
             suite("unit", "pytest", "tests/"),
             suite("web", "vitest", "web/tests/", "unit"),
@@ -147,22 +151,21 @@ def repository(tmp_path: Path) -> Repository:
 
 
 def test_everything_passed_and_fresh_is_green(repository: Repository, capsys: pytest.CaptureFixture[str]) -> None:
-    text = "All 5 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
     assert repository.verdict(0) == {
         "schema": "heavy-results-check/v1",
         "verdict": "passed",
-        "message": text,
+        "message": PASSED,
         "now": "2026-12-24T12:00:00Z",
-        "valid_until": "2026-12-25T09:00:00Z",
+        "valid_until": VALID_UNTIL,
         "heavy_tests": {"unit": 2, "web": 1, "platform-web-e2e": 2},
         "reasons": {},
         "suites_to_run": [],
         "skipped": {SKIPPED: "needs a device"},
     }
     out = capsys.readouterr().out
-    assert out.startswith(text + "\n\n# Heavy results check: passed\n")
-    assert "every heavy test needs a pass younger than 72 hours.\n" in out
-    assert "The verdict is valid until 2026-12-25T09:00:00Z." in out
+    assert out.startswith(PASSED + "\n\n# Heavy results check: passed\n")
+    assert f"every heavy test needs a pass younger than {HOURS} hours.\n" in out
+    assert f"The verdict is valid until {VALID_UNTIL}." in out
     assert f"## 1 listed skips, no result expected\n\n- `{SKIPPED}`: needs a device" in out
     assert "- `other/`: of another repository" in out
     assert "Suites to run" not in out
@@ -176,8 +179,8 @@ RUN = "1.000,4,pass"
     [
         (f"{FRESH},1.000,4,fail", "failed", "1 failed"),
         (f",{RUN[:-4]}fail", "failed", "1 failed"),
-        # exactly 72 hours old is no longer younger than 72 hours
-        (f"2026-12-21T12:00:00Z,{RUN}", "too_old", "1 too old"),
+        # exactly as old as the limit is no longer younger than it
+        (f"{NOW - timedelta(hours=HOURS):{check.TIME}},{RUN}", "too_old", "1 too old"),
         (f"2026-12-20T12:00:00Z,{RUN}", "too_old", "1 too old"),
         (f"{FRESH},0.000,4,", "no_result", "1 without a result"),
         (",,,", "never_ran", "1 never ran"),
@@ -201,9 +204,9 @@ def test_a_row_that_is_no_fresh_pass_is_red(repository: Repository, run: str, re
     assert verdict["reasons"] == {reason: {"count": 1, "text": words, "remedy": remedy, "first": [A]}}
 
 
-def test_a_run_a_second_younger_than_72_hours_is_green(repository: Repository) -> None:
+def test_a_run_a_second_younger_than_the_limit_is_green(repository: Repository) -> None:
     """The owner's limit is judged exactly, without a reserve (ADR-2559 point 10)."""
-    repository.rows[A] = f"2026-12-21T12:00:01Z,{RUN}"
+    repository.rows[A] = f"{NOW - timedelta(hours=HOURS, seconds=-1):{check.TIME}},{RUN}"
     assert repository.verdict(0)["valid_until"] == "2026-12-24T12:00:01Z"
 
 
@@ -309,7 +312,7 @@ def test_a_row_of_a_test_no_heavy_suite_runs_is_kept_and_needs_no_fresh_pass(
     for run in (f"2026-12-01T09:00:00Z,{RUN}", ",,,", f"{FRESH},1.000,4,"):
         repository.rows[row] = run
         verdict = repository.verdict(0)
-        assert verdict["message"] == "All 5 heavy tests passed within 72 h; valid until 2026-12-25T09:00:00Z"
+        assert verdict["message"] == PASSED
     heading = "## Tests no heavy suite runs, no pass needed"
     assert f"{heading}\n\n- `other/`: of another repository" in capsys.readouterr().out
     assert repository.check("--list", str(listed)) == 0
@@ -880,7 +883,7 @@ def test_a_definition_out_of_its_form_is_refused(repository: Repository, change:
 @pytest.mark.parametrize(
     ("name", "old", "new", "key"),
     [
-        ("heavy-suites.json", '"max_age_hours": 72', '"max_age_hours": 72, "max_age_hours": 8000', "max_age_hours"),
+        ("heavy-suites.json", f'"max_age_hours": {HOURS}', '"max_age_hours": 74, "max_age_hours": 80', "max_age_hours"),
         ("heavy-suites.json", '"check": null', '"check": null, "check": null', "check"),
         ("heavy-suites.json", '"root": "tests/"', '"root": "tests/", "root": "web/"', "root"),
         ("heavy-suites.json", '"reason": "needs', '"reason": "x", "reason": "needs', "reason"),
@@ -1058,9 +1061,11 @@ def test_a_title_the_source_does_not_spell_is_a_pattern() -> None:
 # The definition and the repository.
 
 
-def test_the_definition_asks_for_a_run_of_the_last_72_hours(committed: Any) -> None:
-    """The age is the owner's decision; another one is no edit of a file by the way."""
-    assert committed.max_age_hours == 72
+def test_the_definition_holds_the_limit_the_owner_decided(committed: Any) -> None:
+    """The age is the owner's decision, 74 hours (ADR-2559, amendment of 2026-12-24); another one is no edit of a file
+    by the way. The former 72 hours are stricter and stand until the pull request that rebuilds the definition sets 74;
+    that one takes 72 out here."""
+    assert committed.max_age_hours in (72, 74)
 
 
 @pytest.fixture(scope="module")

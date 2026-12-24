@@ -237,8 +237,8 @@ jobs:
     # The static checks of the E2E harness (e2e/platform: ESLint, Prettier, tsc, Ruff, mypy --strict), the part of
     # `make platform-static-web` that the jobs `web` and `vitest` do not cover. Only light checks run automatically
     # (owner decision of 2026-12-22, ADR-1998): a feature pull request gets them in the job `check` of
-    # platform-pr-check.yml, develop here, in an ordered run of the heavy suites, and both releases require a fresh
-    # pass of this job (its row in docs/platform/test-results.csv, ADR-2559).
+    # platform-pr-check.yml, develop here, in an ordered run of the heavy suites, and the release into main requires
+    # a fresh pass of this job (its row in docs/platform/test-results.csv, ADR-2559).
     name: e2e static
     runs-on: ubuntu-latest
     permissions:
@@ -299,8 +299,8 @@ jobs:
       # The check of the launcher (ADR-2020; scripts/launcher/check.sh: format, vet, its Go tests and its darwin
       # build with the pinned Go of scripts/launcher/go.sh, so no Go setup step). No push runs it (ADR-1998, amendment
       # of 2026-12-24): a feature pull request gets it in the job `check` of platform-pr-check.yml, develop here,
-      # in an ordered run of the heavy suites, and both releases require its fresh pass (ADR-2559). It took 68 to 87 s
-      # as a step of `check`.
+      # in an ordered run of the heavy suites, and the release into main requires its fresh pass (ADR-2559). It
+      # took 68 to 87 s as a step of `check`.
       - run: make launcher-check
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
