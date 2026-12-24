@@ -44,8 +44,9 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
 
 **Covered** (ADR-2032, the hub's switch `pr_outcomes_book`; `agent_runner.github.watch.covered_outcome`): a pull request
 whose link the hub covers - its conflict watch's assignment named `covered` - is never read at GitHub, every round,
-before the reads of step 2 and outside their bounds (`_take`): a merge or a close at GitHub's time the hub named, the
-open state until the hub's `served_until`; a merge stored stays (final), a close stored turns open again when the hub
+before the reads of step 2 and outside their bounds (`_take`): a merge at GitHub's time the hub named, a close at
+GitHub's time and the open state only until the hub's `served_until` (an outdated close never counts as ended); a merge
+stored stays (final), a close stored turns open again when the hub
 names the open state (a reopen, which ends the reports of the close). When the hub names nothing current of it, the
 round reads nothing, logs `pr_outcome_unread` with the reason `hub_not_current` (once per `RECHECK`, never with
 repository or number) and asks again next round; a close stored stays then. The hub books an end only once the watch

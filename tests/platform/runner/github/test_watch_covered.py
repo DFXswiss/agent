@@ -125,7 +125,9 @@ def test_a_covered_link_is_kept_past_its_assignment_and_ends_with_the_switch() -
     [
         (None, NOW, None),  # not covered: the round reads as before
         (covered("merged", ENDED, None), NOW + timedelta(days=1), ("merged", ENDED)),  # final, whatever the time
-        (covered("closed", ENDED, None), NOW, ("closed", ENDED)),
+        (covered("closed", ENDED), UNTIL, ("closed", ENDED)),  # a close only until the hub's time
+        (covered("closed", ENDED, None), NOW, (None, None)),  # an outdated close never counts as ended
+        (covered("closed", ENDED), UNTIL + timedelta(seconds=1), (None, None)),
         (covered("merged"), NOW, (None, None)),  # an end without GitHub's time is nothing current
         (covered("closed"), NOW, (None, None)),
         (covered("clean"), UNTIL, ("open", None)),

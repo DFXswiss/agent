@@ -1,7 +1,9 @@
 """U-HUB-contexts (ADR-2032, switch `pr_outcomes_book`): the assignment of `GET /v1/device/pr-watch` names for every
-link whose state the hub's reader serves that the hub covers its outcome (`covered`), with GitHub's time of a merge or
-a close whatever the age of the reader's row (`covered_ended_at`), so the device's outcome round reads nothing of it at
-GitHub (`agent_hub.contexts.watch._covered`, `agent_runner.contexts.outcomes`).
+link whose state the hub's reader serves that the hub covers its outcome (`covered`), with GitHub's time of a merge
+whatever the age of the reader's row and of a close only from a current row (`covered_ended_at`), so the device's
+outcome round reads nothing of it at GitHub (`agent_hub.contexts.watch._covered`, `agent_runner.contexts.outcomes`).
+
+Red on the state before the close rule: a close from an outdated row named GitHub's time, so it counted as ended.
 
 Red on the old state: the item named no coverage, `ended_at` only for a merge and only from a current row, so the device
 read every close, every outdated row and every link that left its assignment at GitHub.
@@ -25,12 +27,13 @@ __all__ = ["core_org"]
 
 
 @without_auto_fix
-@pytest.mark.parametrize("state", ["merged", "closed"])
-def test_an_end_is_covered_with_githubs_time_also_from_an_outdated_row(
-    checkpoints: Checkpoints, core_org: CoreOrg, state: str
+@pytest.mark.parametrize(("state", "ended"), [("merged", True), ("closed", False)])
+def test_from_an_outdated_row_a_merge_is_covered_with_githubs_time_and_a_close_without_one(
+    checkpoints: Checkpoints, core_org: CoreOrg, state: str, ended: bool
 ) -> None:
-    """A merge and a close name GitHub's time in `covered_ended_at`, from a current and from an outdated row alike: an
-    end the reader holds is the hub's word, and a reopen reaches the device as the open state of the same link."""
+    """A merge names GitHub's time in `covered_ended_at` also from an outdated row (a merge is final); a close from an
+    outdated row names none, so the device takes no end: a pull request may be reopened, and an outdated close never
+    counts as ended."""
     repo_id, _updated = bound(checkpoints, core_org)
     old = checkpoints.outbox.hub.clock() - timedelta(seconds=FRESH_S + 60)
     merged_at, closed_at = (old, old) if state == "merged" else (None, old)
@@ -43,8 +46,21 @@ def test_an_end_is_covered_with_githubs_time_also_from_an_outdated_row(
     )
     (entry,) = watched(checkpoints)["items"]
     pull = entry["pull"]
-    assert (pull["state"], pull["covered"], pull["covered_ended_at"]) == (state, True, format_time(old))
+    expected = format_time(old) if ended else None
+    assert (pull["state"], pull["covered"], pull["covered_ended_at"]) == (state, True, expected)
     assert ("ended_at" in pull, "served_until" in pull) == (False, False)  # nothing current to take an open state from
+
+
+@without_auto_fix
+def test_a_close_from_a_current_row_is_covered_with_githubs_time(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+    repo_id, updated = bound(checkpoints, core_org)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", updated, repo_id
+    )
+    (entry,) = watched(checkpoints)["items"]
+    pull = entry["pull"]
+    assert (pull["state"], pull["covered"], pull["covered_ended_at"]) == ("closed", True, format_time(updated))
+    assert pull["served_until"] == format_time(updated + timedelta(seconds=FRESH_S))
 
 
 @without_auto_fix

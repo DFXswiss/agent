@@ -5588,7 +5588,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The device reports that state as it is and reads GitHub only where the hub asks (`05-runner.md` §11.5).
     **ADR-2032 (contracts/changes/ADR-2032-rounds.md):** while the switch `rounds_from_hub` or `pr_outcomes_book` is on, the assignment reads three more columns of the rows it joins, and while the reader's row is at most `FRESH_S` (120 s, `pulls.device_pull`) old (`GREATEST(read_at, reconciled_at)`, ADR-1490) `pull` also names `ended_at`
     (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`), which the device's outcome round takes instead of its own read for a merge and the open state until then; a close it reads at GitHub.
-    While `pr_outcomes_book` is on, `pull` also names `covered` (true) and `covered_ended_at` (GitHub's `merged_at` of a merge or `closed_at` of a close, whatever the row's age, else null): the hub books the link's outcome itself, and the device's outcome round reads nothing of it at GitHub (`05-runner.md` §11.5).
+    While `pr_outcomes_book` is on, `pull` also names `covered` (true) and `covered_ended_at` (GitHub's `merged_at` of a merge whatever the row's age, `closed_at` of a close only from a row at most `FRESH_S` old, else null: an outdated close never counts as ended): the hub books the link's outcome itself, and the device's outcome round reads nothing of it at GitHub (`05-runner.md` §11.5).
     With both switches off the statement and the item are those of before.
     The join and the tie are part of the assignment's one statement and the list one statement per read for a device of the core organization, none per link.
     Read audit `read.device.pr_watch`

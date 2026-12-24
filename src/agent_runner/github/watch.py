@@ -187,15 +187,16 @@ every watching session in every live state itself, and computes nothing of a con
    cover or whose reader's row is not current.
 12. **Covered for the outcome round** (ADR-2032, the hub's switch `pr_outcomes_book`): a `pull` that names `covered`
    is a link whose outcome the hub books itself, and the outcome round reads nothing of it at GitHub
-   (`covered_outcome`). Its state, GitHub's time of its merge or close (`covered_ended_at`), the hub's `served_until`
-   and the merged head and base are kept per link (`Memory.covered`, `_keep_covered`), also after the link leaves the
-   assignment - the hub books an end only once this watch reported it (`agent_hub.tasks.hub_outcomes.seen_end`), so
-   the end is kept here before the link leaves. A link still assigned without the hub's state (its reader's state is
-   no longer served, so the hub books nothing for it and takes the device's report again) keeps only a merge (final),
-   and a `pull` without `covered` (the switch off) ends the coverage too: the link is read as before. The outcome
-   round drops the links it no longer works on (`keep_covered_of`). The first assignment since the start is
-   signalled (`Memory.assigned`): the outcome round's first pass waits for it, so a start reads no link the hub
-   covers before the hub named it.
+   (`covered_outcome`): a merge is final, a close and the open state count only until the hub's `served_until` (a
+   pull request may be reopened, so an outdated close never counts as ended). Its state, GitHub's time of its merge
+   or close (`covered_ended_at`), the hub's `served_until` and the merged head and base are kept per link
+   (`Memory.covered`, `_keep_covered`), also after the link leaves the assignment - the hub books an end only once
+   this watch reported it (`agent_hub.tasks.hub_outcomes.seen_end`), so the end is kept here before the link leaves.
+   A link still assigned without the hub's state (its reader's state is no longer served, so the hub books nothing
+   for it and takes the device's report again) keeps only a merge (final), and a `pull` without `covered` (the
+   switch off) ends the coverage too: the link is read as before. The outcome round drops the links it no longer
+   works on (`keep_covered_of`). The first assignment since the start is signalled (`Memory.assigned`): the outcome
+   round's first pass waits for it, so a start reads no link the hub covers before the hub named it.
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -302,8 +303,8 @@ class HubPull:
     covered: bool = False
     """The hub covers the outcome of the link (step 12, the hub's switch `pr_outcomes_book`)."""
     covered_ended_at: datetime | None = None
-    """GitHub's time of the merge or close of a covered link, whatever the age of the hub's row (step 12); None while
-    open or without such a time."""
+    """GitHub's time of the merge of a covered link whatever the age of the hub's row, and of its close as the hub names
+    it, only from a current row (step 12); None while open or without such a time."""
 
     def as_pull(self) -> dict[str, Any]:
         """The fields of a GitHub answer the round reads of a pull request (`_deliver`)."""
@@ -1916,17 +1917,20 @@ def covered_outcome(
     context: Any, link: tuple[str, int, str], now: datetime
 ) -> tuple[str | None, datetime | None] | None:
     """Step 12, for the outcome round (`agent_runner.contexts.outcomes`): None when the hub does not cover the link
-    `(wg, epoch, tag)` - the round reads it as before; else the hub's outcome of it, never read at GitHub: `merged` or
-    `closed` at GitHub's time, `open` while `now` is not past the hub's `served_until`, and `(None, None)` when nothing
-    current is named (an end without its time, an open state past `served_until` or without it)."""
+    `(wg, epoch, tag)` - the round reads it as before; else the hub's outcome of it, never read at GitHub: `merged` at
+    GitHub's time (final), `closed` at GitHub's time and `open` while `now` is not past the hub's `served_until`, and
+    `(None, None)` when nothing current is named (an end without its time, a close or an open state past
+    `served_until` or without it: a pull request may be reopened, so an outdated close never counts as ended)."""
     found = memory(context).covered.get(link)
     if found is None:
         return None
-    if found.state in (MERGED, CLOSED):
+    if found.state == MERGED:
         return (found.state, found.ended_at) if found.ended_at is not None else (None, None)
-    if found.served_until is not None and now <= found.served_until:
-        return ("open", None)
-    return (None, None)
+    if found.served_until is None or now > found.served_until:
+        return (None, None)
+    if found.state == CLOSED:
+        return (found.state, found.ended_at) if found.ended_at is not None else (None, None)
+    return ("open", None)
 
 
 def covered_pull(context: Any, link: tuple[str, int, str]) -> tuple[str, str] | None:

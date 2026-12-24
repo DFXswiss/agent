@@ -174,9 +174,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   most `pulls.device_pull.FRESH_S` old (ADR-1490's `GREATEST(read_at, reconciled_at)`) `pull` names `ended_at`
   (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`), which the device's outcome
   round takes instead of its own read until then (`_pull_state`). While `pr_outcomes_book` is on, `pull` also names
-  `covered` and `covered_ended_at` (GitHub's time of a merge or a close, whatever the row's age, `_covered`): the hub
-  books the outcome of the link itself (`agent_hub.tasks.hub_booking`), and the device reads nothing of it at GitHub.
-  Both off, the statement and the item are those of before. Every item
+  `covered` and `covered_ended_at` (GitHub's time of a merge whatever the row's age, of a close only from a current
+  row, `_covered`): the hub books the outcome of the link itself (`agent_hub.tasks.hub_booking`), and the device
+  reads nothing of it at GitHub. Both off, the statement and the item are those of before. Every item
   carries `core`; a link of a listed repository whose item carries no `pull` (before its first report named it, while
   the reader does not keep the repository current, or while the hub's records do not tie its named pull request to
   the watching task) is reported `checking` and read by no device (ADR-1316 section 5: no device fallback); past the
@@ -593,21 +593,23 @@ def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: boo
     }
     merged_at, closed_at, as_of = ends
     until = None if as_of is None else as_of + timedelta(seconds=FRESH_S)
-    if now is not None and until is not None and now <= until:
+    fresh = now is not None and until is not None and now <= until
+    if fresh:
         found["ended_at"] = format_time(merged_at) if derived == "merged" and merged_at is not None else None
         found["served_until"] = format_time(until)
     if covered and now is not None:
-        found.update(_covered(derived, merged_at, closed_at))
+        found.update(_covered(derived, merged_at, closed_at if fresh else None))
     return found
 
 
 def _covered(derived: str, merged_at: datetime | None, closed_at: datetime | None) -> dict[str, Any]:
     """`covered` and `covered_ended_at` of an item's `pull` while the switch `pr_outcomes_book` is on (ADR-2032): the
     hub covers the outcome of the link and books it itself (`agent_hub.tasks.hub_booking`), so the device's outcome
-    round reads nothing of it at GitHub. `covered_ended_at` is GitHub's time of the merge of a merged and of the close
-    of a closed pull request whatever the age of the reader's row - a merge is final, and a reopen reaches the device as
-    the open state of the same link -, null while open or without such a time; the open state the device takes only
-    until `served_until`."""
+    round reads nothing of it at GitHub. `covered_ended_at` is GitHub's time of the merge of a merged pull request
+    whatever the age of the reader's row (a merge is final) and of the close of a closed one only from a current row
+    (`closed_at`, None from an outdated row: a pull request may be reopened, and an outdated close never counts as
+    ended), null while open or without such a time; the open state and the close the device takes only until
+    `served_until`."""
     ended = {"merged": merged_at, "closed": closed_at}.get(derived)
     return {"covered": True, "covered_ended_at": None if ended is None else format_time(ended)}
 

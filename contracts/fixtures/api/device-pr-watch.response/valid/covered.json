@@ -24,6 +24,8 @@
         "base_sha": null,
         "text_due": false,
         "text_mark": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "ended_at": null,
+        "served_until": "2026-12-04T10:07:00.000Z",
         "covered": true,
         "covered_ended_at": "2026-12-04T09:55:00.000Z"
       }

@@ -3,6 +3,8 @@ request whose link the hub covers (`agent_runner.contexts.outcomes`, "Covered"; 
 `agent_runner.github.watch.Memory.covered`), against the GitHub double, the runner store and a hub that answers like
 `POST /v1/device/pr-outcomes`.
 
+Red on the state before the close rule (Review 1 of #2495): an outdated covered close was reported as ended.
+
 Red on the old state: the round read every covered close, every covered state without a current row and every link
 that left the watch's assignment at GitHub (`GET /repos/{r}/pulls/{n}`, 273 of the measured hour of the outcome
 rounds), and a reopen after a reported close was never taken back.
@@ -42,12 +44,13 @@ def requests(github: Any) -> int:
     return len(github.paths())
 
 
-@pytest.mark.parametrize("state", ["merged", "closed"])
+@pytest.mark.parametrize(("state", "left_s"), [("merged", None), ("closed", 60.0)])
 def test_a_covered_end_is_reported_at_githubs_time_without_a_read(
-    store_dsn: str, start_github: Any, tmp_path: Path, state: str
+    store_dsn: str, start_github: Any, tmp_path: Path, state: str, left_s: float | None
 ) -> None:
-    """A merge and a close the hub named are the outcome at GitHub's time, also without a current row: the round sends
-    no request to GitHub, and the double still shows the pull request open, so a read would have reported nothing."""
+    """A merge the hub named, also without a current row, and a close it named from a current row are the outcome at
+    GitHub's time: the round sends no request to GitHub, and the double still shows the pull request open, so a read
+    would have reported nothing."""
     github = start_github(world=world())
     hub = Hub()
 
@@ -55,7 +58,7 @@ def test_a_covered_end_is_reported_at_githubs_time_without_a_read(
         sid = await r.session()
         await session_state(r, sid, "working")  # a working session holds no read; the hub's word costs none
         await opened(r, sid)
-        covered(r, state, ENDED, left_s=None)
+        covered(r, state, ENDED, left_s=left_s)
         env = contexts(r, hub, tmp_path)
         before = requests(github)
         assert await outcomes.round(env) == 1
@@ -95,6 +98,8 @@ def test_a_covered_open_state_is_taken_every_round_without_a_read(
         ("clean", None, -60.0),  # an open state past the hub's `served_until`
         ("checking", None, None),  # an open state the hub named no `served_until` of
         ("merged", None, None),  # an end without GitHub's time
+        ("closed", ENDED, None),  # a close from a row that is not current: a pull request may be reopened
+        ("closed", ENDED, -60.0),  # a close past the hub's `served_until`
     ],
 )
 def test_nothing_current_of_a_covered_link_is_logged_and_never_read(
@@ -128,6 +133,35 @@ def test_nothing_current_of_a_covered_link_is_logged_and_never_read(
     run10(store_dsn, github, tmp_path, body)
 
 
+def test_a_covered_close_counts_only_from_a_current_row_and_a_merge_from_any(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """An outdated close never counts as ended: no outcome, no read and the line `hub_not_current`; the same close from
+    a current row is reported at GitHub's time, and a merge from an outdated row is reported as before (final)."""
+    github = start_github(world=world())
+    hub = Hub(state="open")
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid)
+        env = contexts(r, hub, tmp_path)
+        before = requests(github)
+        covered(r, "closed", ENDED, left_s=None)
+        assert await outcomes.round(env) == 0
+        assert (requests(github), hub.sent) == (before, [])
+        line = f"runner.contexts pr_outcome_unread operation_id={op_id} reason=hub_not_current"
+        assert [entry for entry in r.ok.lines if "pr_outcome_unread" in entry] == [line]
+        covered(r, "closed", ENDED)
+        assert await outcomes.round(env) == 1
+        assert (hub.sent[0]["items"][0]["outcome"], hub.sent[0]["items"][0]["at"]) == ("closed", ENDED_TEXT)
+        covered(r, "merged", ENDED, left_s=None)
+        assert await outcomes.round(env) == 1
+        assert (hub.sent[1]["items"][0]["outcome"], requests(github)) == ("merged", before)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_a_reopen_after_a_covered_close_is_taken_back(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     """The hub named a close, the round reported it; the pull request is reopened and the hub names the open state of
     the same link: the round stores it open and reports the close no more - all without a read."""
@@ -138,7 +172,7 @@ def test_a_reopen_after_a_covered_close_is_taken_back(store_dsn: str, start_gith
         sid = await r.session()
         await session_state(r, sid, "idle")
         await opened(r, sid)
-        covered(r, "closed", ENDED, left_s=None)
+        covered(r, "closed", ENDED)
         env = contexts(r, hub, tmp_path)
         before = requests(github)
         assert await outcomes.round(env) == 1
@@ -147,8 +181,8 @@ def test_a_reopen_after_a_covered_close_is_taken_back(store_dsn: str, start_gith
         assert await outcomes.round(env) == 0
         assert (len(hub.sent), requests(github)) == (1, before)
         assert (await rows(r))[0][0] == "open"
-        # a close the hub names while nothing else is current stays reported
-        covered(r, "closed", ENDED, left_s=None)
+        # a close the round took while it was current stays reported once nothing is current
+        covered(r, "closed", ENDED)
         assert await outcomes.round(env) == 1
         covered(r, "clean", left_s=-60.0)
         assert await outcomes.round(env) == 1

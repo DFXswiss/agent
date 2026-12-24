@@ -163,11 +163,11 @@
                 "$ref": "../common.json#/$defs/time"
               },
               "covered": {
-                "description": "only while the switch pr_outcomes_book is on (ADR-2032), always true and always together with covered_ended_at: the hub covers the outcome of this link and books it itself, so a device's outcome round reads nothing of it at GitHub - it takes a merge or a close with its time, the open state until served_until, and otherwise logs that nothing is current and asks the hub again next round; it keeps the link covered after the link leaves the assignment",
+                "description": "only while the switch pr_outcomes_book is on (ADR-2032), always true and always together with covered_ended_at: the hub covers the outcome of this link and books it itself, so a device's outcome round reads nothing of it at GitHub - it takes a merge with its time, a close with its time and the open state only until served_until, and otherwise logs that nothing is current and asks the hub again next round; it keeps the link covered after the link leaves the assignment",
                 "const": true
               },
               "covered_ended_at": {
-                "description": "only together with covered: GitHub's time of the merge of a merged and of the close of a closed pull request as the reader keeps it, whatever the age of the reader's row (a merge is final; a reopen reaches the device as an open state of the same link), null while open or without such a time",
+                "description": "only together with covered: GitHub's time of the merge of a merged pull request as the reader keeps it, whatever the age of the reader's row (a merge is final), and of the close of a closed one only while the reader's row is at most FRESH_S old, together with served_until (a pull request may be reopened, so an outdated close never counts as ended); null while open, for a close from an outdated row or without such a time",
                 "anyOf": [
                   {
                     "$ref": "../common.json#/$defs/time"
