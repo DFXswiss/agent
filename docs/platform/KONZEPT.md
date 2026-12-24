@@ -2286,6 +2286,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ADR-902 ist eng gelockert: eine Aufgabe in der Arbeitsweise `coordinator` startet die leichten Prüfungen ihres eigenen Branches (nie eines Forks) beim Push mit `github.workflow_dispatch`, parallel zu Review 1 und ohne das Label `ci`, solange der Schalter `coordinator_light_on_push` an ist.
   Jeder anderen Aufgabe verweigert der Hub diesen Start (`light_not_coordinated`).
   Die ganze Testsuite und die aufwendigen Prüfungen laufen weiter erst nach dem mängelfreien Review 1, und der CI-Controller hält seine Prüfungen weiter bis dahin an.
+- **Since 2026-12-24 [ADR-1478](adr/1478-coordinator-light-checks-on-push.md) (amendment of 2026-12-24)**: the exception of the point above no longer applies.
+  The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task.
+  The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
 - **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
   Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.

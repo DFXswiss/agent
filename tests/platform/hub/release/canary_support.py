@@ -16,7 +16,6 @@ from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import VERSION, Engine, Writer, grant
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.release.support import (
-    Authenticator,
     approve,
     configure_mailbox,
     enroll,
@@ -47,13 +46,12 @@ class Release:
 
     checkpoints: Checkpoints
     request: str
-    keys: list[Authenticator]
     task: str = field(default_factory=new_id)
     session: str = ""
 
     @classmethod
-    def approved(cls, checkpoints: Checkpoints, *, approvals: int = 2) -> Release:
-        """A release request with `approvals` approvals of the scene's writer; two of them order the merge."""
+    def approved(cls, checkpoints: Checkpoints) -> Release:
+        """A release request with one approval of the scene's writer, which orders the merge (`gate.REQUIRED`)."""
         scene_release(checkpoints)
         scene = checkpoints.scene
         for item in (scene.device.id, scene.other_device.id):  # a rollout touches the platform's own devices only
@@ -65,12 +63,11 @@ class Release:
         _mailbox, device = configure_mailbox(checkpoints)
         release = release_text(checkpoints.outbox.hub.clock())
         seq, signed = device.propose(release)
-        keys = [enroll(checkpoints, writer.id) for _ in range(approvals)]
-        for key in keys:
-            status, body = approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=signed)
-            assert status == 200, body
+        key = enroll(checkpoints, writer.id)
+        status, body = approve(checkpoints, writer, device, key, release, seq=seq, proposal_sig=signed)
+        assert status == 200, body
         checkpoints.outbox.desk.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)
-        return cls(checkpoints, text.request_id(release), keys)
+        return cls(checkpoints, text.request_id(release))
 
     @property
     def desk(self) -> Any:

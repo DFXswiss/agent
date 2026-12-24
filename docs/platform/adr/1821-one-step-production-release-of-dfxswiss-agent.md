@@ -1,29 +1,31 @@
-# ADR-1821: One-step production release of DFXswiss/agent – two approvals with distinct approval keys on the release pull request are the single merge order, and the target deploys exactly the verified merge commit
+# ADR-1821: One-step production release of DFXswiss/agent – one approval with an allowlisted approval key on the release pull request is the single merge order, and the target deploys exactly the verified merge commit
 
 Status: Proposed (2026-12-19), on the owner's order of 2026-12-19 for DFXswiss/agent only.
+Amended on 2026-12-24: one approval orders the release instead of two, as the correction of 2026-12-21 of ADR-758 decided for production.
 Amends, for exactly the release pull request `staging` -> `main` of DFXswiss/agent, three rules.
 The rule of `CONTRIBUTING.md` that only a person merges into `main` ("Three environments" and "Release flow").
 [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md): "a release only a person merges".
-The correction of 2026-12-14 of [ADR-758](758-three-environments-each-follows-its-branch.md): the two approvals of production come after the merge.
-Since the correction of 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key), today's manual release of production needs one valid approval from an allowlisted key; this proposal keeps its design of two approvals with distinct approval keys.
+The correction of 2026-12-14 of [ADR-758](758-three-environments-each-follows-its-branch.md): the approval of production comes after the merge.
+Since the correction of 2026-12-21 of [ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key), production needs one valid approval from an allowlisted key; this decision follows it, and two approvals return only with a new decision.
 For the target `agent-core/agent-hub` only, it also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) sections 3.3 and 3.4 (a second proposal text, `dfx-agent-release-v1`, parsed as section 3 below says), section 3.7 step 4 (the device proposes it before the merge, while `main` has not moved) and section 4 (the optional `release` mark of the target's sealed record).
 Builds on [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) (approval passkeys and their SSHSIG form), [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) (merge requests, release grants, one executor) and [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md) (the executor's assessment).
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); every GitHub read and write runs outside every request.
 
 - [KONZEPT](../KONZEPT.md): [E-11](../KONZEPT.md#e-11), [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
-- Summary: On the open release pull request `staging` -> `main` of DFXswiss/agent a person with a release grant gives two approvals, each a WebAuthn signature of a distinct approval key over one immutable release request.
-  The second valid approval is the one merge order of ADR-1660; the hub merges at once with its existing writer, and the target deploys only the merge commit whose parents and tree the two signatures name.
+- Summary: On the open release pull request `staging` -> `main` of DFXswiss/agent a person with a release grant gives one approval, a WebAuthn signature of an allowlisted approval key over one immutable release request.
+  The valid approval is the one merge order of ADR-1660; the hub merges at once with its existing writer, and the target deploys only the merge commit whose parents and tree the signature names.
 
 ## Context
 
-The owner's mandate of 2026-12-19, for DFXswiss/agent only: two personal passkey approvals on the release pull request, followed by the hub's direct merge and the automatic deployment of exactly that release, in one flow.
+The owner's mandate of 2026-12-19, for DFXswiss/agent only: personal passkey approval on the release pull request, followed by the hub's direct merge and the automatic deployment of exactly that release, in one flow.
+That mandate asked for two approvals; since the correction of 2026-12-21 of ADR-758 one is enough.
 It narrowly changes the earlier rule that only a person merges into `main` and releases production by hand; nothing else changes.
 
 The implementation keeps to these constraints of the task:
 
 - one action on the pull request and no separate key administration;
-- the 2/2 is the single merge order, and the ordinary route and the executor refuse every missing, stale or single proof;
+- the approval is the single merge order, and the ordinary route and the executor refuse every missing or stale proof;
 - a grant alone never releases.
 
 What existed before:
@@ -41,11 +43,12 @@ What existed before:
 - Sessions, subagents, the hosted orchestrator and every automatic path never give an approval, never sign and never order this merge; a sign-in is never an approval.
 - There is no page to manage keys: the person sets up keys inline where the release is approved.
 
-### 2. First use: two approval keys in two steps
+### 2. First use: one approval key in one step
 
-- The pull request page and, while no release pull request is open, a card on the workgroup's pull request page offer the person with a live release grant of `dfxswiss/agent` into `main` "Create first approval key" and "Create second approval key" (pull request #1819).
-- Each step asks first for a fresh assertion of a sign-in passkey (KOR-01), then for the new key's own gesture with user verification, on the existing routes of ADR-849 section 5.
-- The same person and the same device may hold both keys; the rule is two distinct keys, never two devices or two persons.
+- The pull request page and, while no release pull request is open, a card on the workgroup's pull request page offer the person with a live release grant of `dfxswiss/agent` into `main` "Create approval key" (pull request #1819).
+- The step asks first for a fresh assertion of a sign-in passkey (KOR-01), then for the new key's own gesture with user verification, on the existing routes of ADR-849 section 5.
+- The approval page of ADR-849's post-merge deploy requests uses the same step and still asks for two distinct keys, as its gate does.
+- Once a key is registered, the same place offers a further one, the replacement of a lost key; it is one more line for an operator to allowlist and changes no other key.
 - The hub excludes the person's existing approval keys from each new one; only when an authenticator refuses for that reason does the page suggest another passkey provider or security key.
 - Each key's public fingerprint and allowed-signers line sit under "Details for an operator"; creating a key never allowlists it, and an operator adds a line to the target's own list by hand after comparing the fingerprint outside the platform.
 
@@ -81,11 +84,11 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 - There is no rollback and no mutable field: everything a merge or a deploy depends on is in the signed text.
 - The request ID is the lower-case hex SHA-256 of the text's bytes.
 
-### 4. One action on the pull request: 0/2, 1/2, 2/2
+### 4. One action on the pull request: one approval
 
 - The pull request page of a person with a live release grant opens the newest proposal of the target for exactly this pull request with the target's reader key, checks the device's signature over it, parses it strictly and shows every line.
-- With fewer than two registered approval keys it first shows the two key steps of section 2 inline.
-- Each approval is one WebAuthn `get` whose challenge is the SSHSIG signed-data blob of exactly that text in the namespace `dfx-deploy-prd`, with `allowCredentials` naming one of the person's approval keys, user verification required and no extension (ADR-849 section 1).
+- Without a registered approval key it first shows the key step of section 2 inline.
+- The approval is one WebAuthn `get` whose challenge is the SSHSIG signed-data blob of exactly that text in the namespace `dfx-deploy-prd`, with `allowCredentials` naming one of the person's approval keys, user verification required and no extension (ADR-849 section 1).
 - The page seals the signature as a `signature` entry of the mailbox for the device (ADR-849 section 3.4) and gives the hub the text, the device's proposal signature and the approval's signature (`POST /v1/workgroups/{wg}/release-approvals`).
 - The hub verifies independently and accepts an approval only when every check holds, else it stores nothing:
   - the text is the proposal of that target and mailbox sequence number (its `meta.request` is the text's SHA-256) and the device's Ed25519 signature over it verifies with the target's device key in the namespace `dfx-deploy-proposal`;
@@ -94,15 +97,18 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
   - the key's fingerprint is a line of the receiving device's own allowlist for the target, and the target is the one real production target, both read from the trusted configuration of section 10; a registered key that is not allowlisted never counts;
   - the signature verifies over exactly the request text with that key's P-256 point, the RP ID of the platform, the exact origin `https://agent.dfx.swiss`, user presence and user verification, no `crossOrigin` and no extension;
   - no approval with the same key fingerprint exists for the request.
-- The action shows 0/2, then 1/2, then 2/2; the same person may give both with two distinct keys, and there is no second round for the same request.
+- The number of distinct counting keys a release needs is one, held in one constant at the hub (`gate.REQUIRED`), one in the web client and one in the agent tool.
+- The action shows whether the approval is given; there is no second round for the same request.
+- With several registered keys the page names the one it asks for, and the person can use another one.
+- When the hub refuses a key as not allowlisted, the page offers the person's next registered key.
 - A login, an enrollment or a session's act is never an approval, and the platform never signs by itself.
 
-### 5. The second approval is the single merge order
+### 5. The approval is the single merge order
 
-- The second valid approval with a distinct key creates, in the same transaction, the one merge request of ADR-1660 for exactly the request's pull request, base and head, pinned to the request (origin `release`).
+- The valid approval creates, in the same transaction, the one merge request of ADR-1660 for exactly the request's pull request, base and head, pinned to the request (origin `release`).
 - The ordinary route `POST /v1/workgroups/{wg}/merge-requests` refuses every request into `main` of `dfxswiss/agent` (`403 forbidden`, reason `release_approval_required`), whoever asks and whatever grant they hold: a grant alone never orders this merge.
 - No automatic path reaches `main` (ADR-1660 section 1 already refuses it).
-- The executor checks right before its single write, besides everything of ADR-1660 section 4: the request has two stored approvals of two distinct key fingerprints that verify again over its text, it has not expired, and the hub's facts still name its head, base commit and merge tree; a request that fails is refused (`release_unapproved`, `release_expired` or `release_stale`) and never written.
+- The executor checks right before its single write, besides everything of ADR-1660 section 4: the request has a stored approval of an allowlisted key that verifies again over its text, it has not expired, and the hub's facts still name its head, base commit and merge tree; a request that fails is refused (`release_unapproved`, `release_expired` or `release_stale`) and never written.
 - The writer merges with a merge commit and the request's head as GitHub's expected head, as ADR-1660 section 4 does.
 - The merge request keeps the merge commit `M` the writer reports; whether `M` deploys is the target's decision alone (section 8).
 - An idempotent retry never writes twice: an unclear write is read back as ADR-1660 section 4 says.
@@ -110,23 +116,23 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 ### 6. Changes void the request
 
 - A new head of `staging`, a new commit of `main`, another merge tree, a closed pull request or the expiry voids the open request and its approvals; the hub keeps them (E-66) and never counts them again.
-- The device's next proposal carries a new nonce and needs two new approvals.
+- The device's next proposal carries a new nonce and needs a new approval.
 - A signature over another text, a replayed signature, a signature from another origin or RP ID, and a second signature of the same key never count.
 
 ### 7. GitHub's protections stay intact
 
 - The ruleset of `main` (21100936) requires a merge commit and one approving GitHub review; the executor merges with a merge commit, and GitHub refuses the write while the review is missing.
 - Implementation choice D-1: every existing GitHub approval and every ruleset stays in live operation as it is.
-- A qualifying approving review of a person with write access on the current head is respected; on such a ready pull request the second approval is the final action, and the person presses nothing else.
+- A qualifying approving review of a person with write access on the current head is respected; on such a ready pull request the approval is the final action, and the person presses nothing else.
 - While the review or another protection is missing, the page says so; the executor's assessment refuses the merge as ADR-1660 section 5 says (`approvals_missing`), and nothing is written.
 - The platform never bypasses a ruleset, never submits a review of its own, never uses a personal token and never changes a live rule.
 - A required status check that only the App of DFX Agent may set could be added later; it may only be added beside the existing protections, never replace one, and is no part of this decision.
 
 ### 8. The authorization for the target
 
-- The target reads the two sealed signature entries through ADR-849's device API, as for every proposal; there is no signature after the merge and no other message of the hub.
+- The target reads the sealed signature entry through ADR-849's device API, as for every proposal; there is no signature after the merge and no other message of the hub.
 - The target verifies everything itself and trusts nothing of the hub:
-  - two valid signatures over exactly the text by two distinct keys of its own allowlist (the checks T1, T2, T6, T7 and T8 of ADR-849 section 6);
+  - a valid signature over exactly the text by a key of its own allowlist, as many as its own `REQUIRED_KEYS` asks (it must be one before an operator sets the trusted configuration of section 10; the checks T1, T2, T6, T7 and T8 of ADR-849 section 6);
   - `repository`, `environment`, `target` and `branch` are its own mapping;
   - `M` is fetched from `main` itself, its parents are exactly `[base, head]` in this order and its tree is exactly `tree`; never the branch tip, never the staging commit;
   - the nonce was never seen before.
@@ -139,7 +145,7 @@ nonce 9f1c2a7e5b3d4c6a8e0f1a2b3c4d5e6f
 
 ### 10. The trusted allowlist before the merge
 
-Registration alone never counts: before the hub merges, both keys must be two distinct keys of the receiving device's own allowlist, and the target must be the one real production target an operator bound by hand.
+Registration alone never counts: before the hub merges, the approving key must be a key of the receiving device's own allowlist, and the target must be the one real production target an operator bound by hand.
 A target a workgroup member created through the Agent API never authorizes itself.
 
 - The hub reads a narrowly scoped trusted configuration from root-owned, read-only files on its own production host, in the directory named by the setting `AGENT_HUB_RELEASE_TRUST_DIR` (an absolute path; without it no release counts).
@@ -156,7 +162,7 @@ A target a workgroup member created through the Agent API never authorizes itsel
 - The route refuses with `409 conflict` and the reason `trust_unavailable` while no trusted configuration is loaded.
 - It refuses `target_untrusted` when the request's target is not the configured one, not live in this workgroup, or its stored device key differs from `device_sig.pub`.
 - It refuses `403 forbidden` with `key_not_allowlisted` when a key verifies but is not allowlisted.
-- Right before its single write the executor checks the same again and ends the request `refused` with `release_untrusted` (trust gone, target rebound or retired, device key changed), `release_unapproved` (fewer than two distinct allowlisted keys still verify, for example after a withdrawal), `release_expired` or `release_stale`.
+- Right before its single write the executor checks the same again and ends the request `refused` with `release_untrusted` (trust gone, target rebound or retired, device key changed), `release_unapproved` (no allowlisted key still verifies, for example after a withdrawal), `release_expired` or `release_stale`.
 - The device keeps its own independent verification at deployment (section 8); the hub's check only keeps it from merging what the device would refuse.
 - The operators' steps are in the runbook of the release gate that pull request #1830 adds.
 
@@ -202,19 +208,20 @@ The switch `release_canary` is off in every environment.
 
 - **D-1 (implementation choice):** every existing GitHub approval and ruleset stays in live operation (section 7).
 - **D-2 (device protocol per ADR-849 and the release variant of the gate's hub client):** the device proposes the release text before the merge through ADR-849's sealed transport (section 3); the hub verifies independently, and no signature follows the merge.
-- **D-3 (operational enrollment):** which approval keys the target's allowlist holds is the operators' enrollment, no blocker of this decision; with two keys enrolled through the platform, ADR-849 section 2's enrollment residual applies.
+- **D-3 (operational enrollment):** which approval keys the target's allowlist holds is the operators' enrollment, no blocker of this decision; with one key enrolled through the platform, that key alone releases production, so ADR-849 section 2's enrollment residual applies to every single key.
+  An operator therefore compares each fingerprint with the person outside the platform before allowlisting it.
 - Until an operator confirmed it, the platform calls an approval key registered, never ready.
 
 ## Consequences
 
-- A person who holds a release grant releases production of DFXswiss/agent with two confirmations on a release pull request whose GitHub review exists.
-- A release grant alone, a single approval, an expired, stale or replayed approval, and any automatic path never merge `main`.
+- A person who holds a release grant releases production of DFXswiss/agent with one confirmation on a release pull request whose GitHub review exists.
+- A release grant alone, an expired, stale or replayed approval, and any automatic path never merge `main`.
 - A merge that does not produce exactly the approved parents and tree never deploys.
 - The target keeps its own trust: its allowlist, its own fetch of `main` and its own verification decide.
 
 ## Alternatives considered
 
-- **A post-merge deploy approval (ADR-849 as built for the other repositories):** the owner wants the approvals before the merge and no step after it.
+- **A post-merge deploy approval (ADR-849 as built for the other repositories):** the owner wants the approval before the merge and no step after it.
 - **The hub's own GitHub review on the release pull request:** a review that no person gave, which the owner excludes.
 - **A ruleset bypass for the App:** excluded by the owner.
 - **Counting the signatures at the hub only:** the target would trust the hub; it verifies the original signatures itself.

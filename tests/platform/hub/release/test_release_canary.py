@@ -22,7 +22,7 @@ from agent_hub.billing import credit
 from agent_hub.features import FEATURES, LOCAL, RELEASE_CANARY, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ
-from agent_hub.release import approvals, canary, cli, facts, rollout
+from agent_hub.release import approvals, canary, cli, facts, gate, rollout
 from agent_hub.scheduler import load
 from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -83,8 +83,14 @@ def _refused(release: Release, actor: Any = None, **extra: Any) -> tuple[int, An
 # --------------------------------------------------------------------------------------------------- creating the task
 
 
-def test_the_canary_waits_without_a_device_and_a_repetition_changes_nothing(checkpoints: Checkpoints) -> None:
-    release = Release.approved(checkpoints, approvals=1)  # the first approval's click creates it, the order follows
+@pytest.mark.parametrize("keys", [1, 2], ids=["ordered", "open"])
+def test_the_canary_waits_without_a_device_and_a_repetition_changes_nothing(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, keys: int
+) -> None:
+    """Its request is ordered by the one approval; at a threshold of two it is still open, which is enough as well."""
+    monkeypatch.setattr(gate, "REQUIRED", keys)
+    release = Release.approved(checkpoints)
+    assert release.desk.rows("SELECT state FROM hub.release_request") == [("ordered" if keys == 1 else "open",)]
     body, client = release.body(), release.desk.scene.writer.browser
     status, made = error(client.post("/v1/tasks", json=body))
     assert status == 200, made
@@ -104,7 +110,7 @@ def test_the_canary_waits_without_a_device_and_a_repetition_changes_nothing(chec
 
 
 def test_only_a_person_whose_approval_counts_creates_the_one_canary(checkpoints: Checkpoints) -> None:
-    release = Release.approved(checkpoints, approvals=1)
+    release = Release.approved(checkpoints)
     required = {"error": "forbidden", "detail": {"reason": "release_approval_required"}}
     assert _refused(release, release_request="0" * 64)[0] == 404
     assert _refused(release, release.desk.scene.admin) == (403, required)  # may write, but approved nothing
@@ -115,19 +121,19 @@ def test_only_a_person_whose_approval_counts_creates_the_one_canary(checkpoints:
 
 
 def test_an_approval_of_a_retired_passkey_creates_no_canary(checkpoints: Checkpoints) -> None:
-    release = Release.approved(checkpoints, approvals=1)
+    release = Release.approved(checkpoints)
     release.desk.execute("UPDATE hub.approval_passkey SET retired_at = %s", release.hub.clock())
     assert _refused(release) == (403, {"error": "forbidden", "detail": {"reason": "release_approval_required"}})
 
 
 def test_a_void_request_takes_no_canary(checkpoints: Checkpoints) -> None:
-    release = Release.approved(checkpoints, approvals=1)
+    release = Release.approved(checkpoints)
     _void(release)
     assert _refused(release) == (409, {"error": "conflict", "detail": {"reason": "request_void"}})
 
 
 def test_the_canary_is_an_ordinary_task_with_its_prompt_and_no_chosen_device(checkpoints: Checkpoints) -> None:
-    release = Release.approved(checkpoints, approvals=1)
+    release = Release.approved(checkpoints)
     meta = release.body()["events"][:1]
     cases: tuple[tuple[dict[str, Any], str], ...] = (
         ({"events": meta}, "/release_request"),  # captured
