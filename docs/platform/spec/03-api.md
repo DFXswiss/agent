@@ -3507,6 +3507,8 @@ the same decision again changes nothing; another decision of a decided one `409 
 
 The kind `model.access_none` (2026-12-14) has the detail `{until}`, the release until which no subscription of the organization is usable (null while nobody knows it), opens the organization's home (`org`) and is pushed with the variant `no_access`.
 
+The kind `deploy.attention` (ADR-849 section 7) has the `ref` `deploy:<target>:<request ID>` and the detail `{target, request}`, opens the approval page of the request (target kind `deploy` `{org, deploy_target, request}`) and is pushed with the variant `deploy`.
+
 Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every
 notification row keeps its content-free `ref` for older clients and carries `detail`, the hub's split of `ref` per
 kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{category,reason,occasion}`,
@@ -3659,6 +3661,7 @@ notification_id, lang, unread}` – `variant` one of `done`, `failed`, `answer`,
 (else `/notifications`); `tag` `<kind>:<task>`; `unread` the recipient's unread count (app badge).
 The kind `host.waiting` (ADR-904 stage S4b) is pushed the same way as the variant `laptop`, with `Urgency` high: a session waits for the owner's laptop.
 The kind `model.access_none` (to the organization's admins, once per outage) is pushed the same way as the variant `no_access`, with the `url` `/notifications`.
+The kind `deploy.attention` (ADR-849 section 7, once per request and person) is pushed the same way as the variant `deploy`, with `Urgency` high and the `url` of the approval page `/deploy/<target>/<request ID>`.
 A push service that
 answers 404 or 410 no longer knows the subscription: it is deleted (its row stays in `row_history` with the endpoint
 only as `endpoint_sha256` and without its keys, E-66).
@@ -5094,8 +5097,18 @@ The read rows are `read.workgroup.deploy_targets`, `read.deploy_target` and `rea
 The device's requests are anonymous, so its reads leave no read row.
 No `deploy.*` audit row holds a text, a signature, a label or a repository.
 
-Not built yet (ADR-849 steps 6 to 8): the approval page `/deploy/<target>/<request ID>`, the agent tool's `deploy pending` and `deploy sign`, and the attention record of an open request with its notification `deploy.attention`.
-Until they are, the hub keeps no attention record for a deploy request and sends no notification of one; a signature reaches the mailbox through `POST /v1/deploy-targets/{id}/signatures` from the web client's release approval of ADR-1821.
+The hub keeps attention records of open deploy requests (ADR-849 section 7, step 8; `agent_hub.deploy.attention`, `hub.deploy_attention`, hub migration `20261221150000_deploy_attention`).
+The open request of a target is the newest proposal by `seq` of a target that is not retired, whose `meta.not_after` has not passed and whose request ID no later status names in `meta.deployed`.
+For it, every person to ask who reads the workgroup has one record `needs_decision` / `approval` with the reference `deploy:<target>:<request ID>`, and is told once per request and person by the notification `deploy.attention` (section 4.9).
+The records are derived in the transaction of a stored proposal or status, a change of the people to ask and a retirement; the job `deploy.attention` (every minute) ends expired records and those of people who no longer read the workgroup and rebuilds a lost one.
+A record whose person no longer reads the workgroup is neither listed nor counted from that moment on; the counters `needs_decision` and `needs_decision_mine` of the attention summary (section 4.6) count the caller's records.
+
+- Endpoint: `GET /v1/orgs/{org}/deploy-attention?before&limit`
+  - Auth, right: browser, `org:member` (read resource `org.deploy_attention`)
+  - Request → Response: → `{items:[{target, request, wg, category, reason, ref, link, since, not_after}], next_before}`, the caller's own records in the workgroups of the org the caller reads, longest waiting first (`since`, then `target`); `limit` 1 to 100 (default 50), `before` the `next_before` of the previous page (null on the last); `link` the approval page `/deploy/<target>/<request ID>`
+
+The link of a record and of its notification opens the web client's approval page `/deploy/<target>/<request ID>` (ADR-849 step 6).
+Not built yet (ADR-849 step 7): the agent tool's `deploy pending` and `deploy sign`.
 
 ## 5. Browser live channel
 

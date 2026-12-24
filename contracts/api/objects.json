@@ -2698,11 +2698,17 @@
         "task.due",
         "sprint.state",
         "task.agent_offer",
-        "automation.notice"
+        "automation.notice",
+        "deploy.attention"
       ]
     },
     "notification_ref": {
       "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^deploy:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{64}$",
+          "description": "deploy.attention (ADR-849 section 7): deploy:<target>:<request ID>, an open deploy request that waits for the recipient's approval"
+        },
         {
           "$ref": "../common.json#/$defs/uuid"
         },
@@ -2790,6 +2796,24 @@
     "notification_detail": {
       "description": "the hub's split of ref per kind (03-api.md section 4.9, agent_hub.notifications.view); null for a ref of another form",
       "anyOf": [
+        {
+          "type": "object",
+          "description": "deploy.attention (ADR-849 section 7): the target and the request ID of an open deploy request",
+          "properties": {
+            "target": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "request": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "target",
+            "request"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "description": "task.idle, task.failed, rotation.required: no reference",
@@ -3410,7 +3434,8 @@
             "workgroup_settings",
             "org_skills",
             "messages",
-            "milestone"
+            "milestone",
+            "deploy"
           ]
         },
         "org": {
@@ -3440,6 +3465,15 @@
         "with": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "messages (ADR-1050 C5): the other person of the conversation"
+        },
+        "deploy_target": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "kind deploy (ADR-849 section 7): the target of the approval page /deploy/<deploy_target>/<request>"
+        },
+        "request": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "kind deploy (ADR-849 section 7): the request ID of the approval page"
         }
       },
       "required": [

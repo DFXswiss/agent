@@ -2797,6 +2797,7 @@
    "MAX_LABEL": "size"
   },
   "src/agent_hub/deploy/routes.py": {
+   "ATTENTION_MAX": "page",
    "MAX_SAFE_INTEGER": "integer"
   },
   "src/agent_hub/deploy/targets.py": {
@@ -3868,8 +3869,8 @@
    "/$defs/metric_sample/properties/mem_alarms/maxItems": "answer",
    "/$defs/milestone/properties/reasons/maxItems": "answer",
    "/$defs/milestone_events/maxProperties": "page",
-   "/$defs/notification_detail/anyOf/21/properties/seq/maximum": "integer",
-   "/$defs/notification_detail/anyOf/23/properties/fields/maxItems": "answer",
+   "/$defs/notification_detail/anyOf/22/properties/seq/maximum": "integer",
+   "/$defs/notification_detail/anyOf/24/properties/fields/maxItems": "answer",
    "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/own_subscription_address/properties/due/maxItems": "answer",
    "/$defs/own_subscription_address/properties/sealed/maxItems": "answer",
@@ -5777,6 +5778,9 @@
   },
   "contracts/api/deploy-entries-list.response.json": {
    "/properties/entries/maxItems": "page"
+  },
+  "contracts/api/orgs-deploy-attention.response.json": {
+   "/properties/items/maxItems": "page"
   },
   "contracts/api/deploy-target-ask.request.json": {
    "/properties/ask/maxItems": "open"
