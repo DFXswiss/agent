@@ -654,6 +654,33 @@ def test_an_actions_run_whose_workflow_run_is_not_held_leaves_the_head_unknown(w
         assert head(writer).state == "failure"
 
 
+def test_an_actions_run_whose_held_workflow_run_names_no_file_leaves_the_head_unknown(writer: Connection) -> None:
+    """Review 2 of #2256 after its merge: two GitHub Actions runs named `build` in two suites, the older failing in a
+    known workflow, the newer passing in a workflow run that is held but whose `path` could not be read. Without its
+    file the newer run would supersede the older one's failure as a run of no workflow does, so the head stays
+    `unknown` until a fact of that workflow run brings its file."""
+    older = run(10, "completed", 2, conclusion="failure", name="build", suite=501, app=ACTIONS)
+    newer = run(11, "completed", 3, conclusion="success", name="build", suite=777, app=ACTIONS)
+    pathless = workflow_run(1, "completed", 3, conclusion="success", run_id=903, suite=777)
+    pathless["workflow_run"] = {key: value for key, value in pathless["workflow_run"].items() if key != "path"}
+    with writer.transaction(force_rollback=True):
+        deliver(
+            writer,
+            [
+                Sent("workflow_run", workflow_run(1, "completed", 2, conclusion="failure", run_id=901, suite=501)),
+                Sent("check_run", older),
+                Sent("check_run", newer),
+                Sent("workflow_run", pathless),
+            ],
+        )
+        assert one(writer, "SELECT workflow_file FROM hub.gh_workflow_run WHERE id = 903") == (None,)
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        named = workflow_run(1, "completed", 4, conclusion="success", run_id=903, suite=777, path="r.yml")
+        deliver(writer, [Sent("workflow_run", named)])
+        assert head(writer).state == "failure"
+
+
 def test_a_range_taken_with_the_switch_off_is_not_projected_until_a_rebuild_with_it_on(writer: Connection) -> None:
     """A failing run delivered while the switch was off is not in the mirror, so the head is `unknown` - never the
     green of the later run - until a rebuild with the switch on replays it."""
@@ -978,6 +1005,37 @@ def test_a_held_status_repairs_a_failed_copy_in_a_rebuild(writer: Connection) ->
         project_all(writer)
         assert one(writer, "SELECT count(*) FROM hub.gh_sync_reason WHERE closed_at IS NULL") == (0,)
         assert head(writer).state == "success"
+
+
+def test_a_replayed_stale_fact_leaves_the_reason_of_another_delivery_open(writer: Connection) -> None:
+    """Review 2 of #2256 after its merge: run 1 completes with `success`, a later completed fact of it lacks its name
+    and opens `field_missing`, and a delayed copy of its queued state arrives last (a skip). Live the reason stays
+    open and the head is `unknown`. A rebuild replays the three: the second fails again, and the skipped third repairs
+    only its own delivery's reasons (`store.REPAIR_OWN`), so the reason stays open and the held `success` never reads
+    green, over two rebuilds."""
+    nameless = run(1, "completed", 4, conclusion="failure")
+    nameless["check_run"] = {key: value for key, value in nameless["check_run"].items() if key != "name"}
+    sent = [
+        Sent("check_run", run(1, "completed", 3, conclusion="success")),
+        Sent("check_run", nameless),
+        Sent("check_run", run(1, "queued", 1)),
+    ]
+    open_reasons = "SELECT kind, object_id, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL"
+    expected = [("check_run", 1, "field_missing")]
+    held = "SELECT status, conclusion FROM hub.gh_check_run WHERE id = 1"
+    with writer.transaction(force_rollback=True):
+        steps = deliver(writer, sent)
+        assert [step.outcome for step in steps] == ["projected", "failed", "projected"]
+        assert writer.execute(open_reasons).fetchall() == expected
+        found = head(writer)
+        assert (found.state, found.reasons) == ("unknown", ("unsettled",))
+        for _ in range(2):
+            cli.request_rebuild(writer, NOW)
+            project_all(writer)
+            assert writer.execute(open_reasons).fetchall() == expected
+            assert one(writer, held) == ("completed", "success")
+            found = head(writer)
+            assert (found.state, found.reasons) == ("unknown", ("unsettled",))
 
 
 @pytest.mark.parametrize("first", ["success", "failure"])

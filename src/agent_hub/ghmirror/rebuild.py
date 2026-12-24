@@ -26,10 +26,12 @@ Their projector rebuilds them instead, in its normal bounded steps:
      kind `delivery` (recorded closed) is not recorded again; a delivery that fails again for an object keeps its
      reason open or opens one when the object has none of that cause (`store.note_reason`; the reason names the newest
      failing delivery). When a
-     replayed delivery applies without error for an object - its fact new, newer or no change, or a `label` `created` -
+     replayed delivery applies without error for an object - its fact new or newer, or a `label` `created` -
      it closes the object's open `failed` and `field_missing` reasons up to its own `seq`, which a failed first
      projection left (`store.REPAIR`); never on a tie and never a later delivery's reason: an open tie stays open
-     through a rebuild. S4's kinds (`store.CHECK_KINDS`) are the exception: their deliveries stored while the switch
+     through a rebuild. A replayed fact that changes nothing (a skip, a held status) closes only the reasons of its
+     own delivery (`store.REPAIR_OWN`): it is no newer fact, so another delivery that still fails keeps its reason.
+     S4's kinds (`store.CHECK_KINDS`) are the exception: their deliveries stored while the switch
      `github_mirror_checks_model` was off have their first projection here, so the replay opens their `tie` and
      `future` reasons once, as a first projection does, and a fact of them written as new or newer closes the object's
      open reasons of its own and earlier deliveries (`store.REPLAY_CLOSE`), never a later one's. A repository's fact
