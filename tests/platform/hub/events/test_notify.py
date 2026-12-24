@@ -10,7 +10,7 @@ import pytest
 
 from agent_hub.events import notify, watched
 from agent_hub.events.store import StoredEvent
-from agent_hub.stream.publish import Audience, MemoryPublisher
+from agent_hub.stream.publish import EVENTS_UNCONSUMED, Audience, MemoryPublisher
 from tests.platform.hub.orgs.support import new_id
 
 
@@ -100,28 +100,31 @@ def test_replays_announce_nothing(emitted: list[object], published: MemoryPublis
 
 
 @pytest.mark.parametrize(
-    ("kind", "hinted"),
+    ("kind", "frame"),
     [
-        ("session.output", True),
-        ("prompt", True),
-        ("settings.skills", True),
-        ("session.tool", False),
-        ("session.hook", False),
-        ("workvm.run", False),
-        ("session.file", False),
-        ("browser.action", False),
+        ("session.output", "events"),
+        ("prompt", "events"),
+        ("settings.skills", "events"),
+        ("session.tool", EVENTS_UNCONSUMED),
+        ("session.hook", EVENTS_UNCONSUMED),
+        ("workvm.run", EVENTS_UNCONSUMED),
+        ("session.file", EVENTS_UNCONSUMED),
+        ("browser.action", None),
     ],
 )
 def test_the_events_hint_goes_only_with_a_consumed_kind(
-    kind: str, hinted: bool, emitted: list[tuple[str, object]], published: MemoryPublisher
+    kind: str, frame: str | None, emitted: list[tuple[str, object]], published: MemoryPublisher
 ) -> None:
-    """The device hint follows `HINTED_KINDS`; the browser frame and the signal `event.appended` go with every kind."""
+    """The device hint follows `HINTED_KINDS`: `events` for a consumed kind, the internal `EVENTS_UNCONSUMED` (sent as
+    `events` only to a runner below `HINTS_VERSION`, `tests/platform/hub/stream/test_ws.py`) for another one, nothing
+    for a watched kind; the browser frame and the signal `event.appended` go with every kind."""
     devices = sorted([new_id(), new_id()])
     stored = _stored(kind=kind, devices=frozenset(devices))
     notify.announce([stored])
-    hints = [(item.audience, dict(item.data)) for item in published.items() if item.frame == "events"]
-    expected = [(Audience("device", uuid.UUID(d)), {"scope_id": stored.scope_id, "scope_seq": 3}) for d in devices]
-    assert hints == (expected if hinted else [])
+    items = published.items()
+    hints = [(item.audience, item.frame, dict(item.data)) for item in items if item.audience.kind == "device"]
+    data = {"scope_id": stored.scope_id, "scope_seq": 3}
+    assert hints == ([] if frame is None else [(Audience("device", uuid.UUID(d)), frame, data) for d in devices])
     frames = [item.frame for item in published.items() if item.audience.kind == "org"]
     assert frames == [watched.frame_of(kind)]
     assert [name for name, _ids in emitted] == [notify.SIGNAL]

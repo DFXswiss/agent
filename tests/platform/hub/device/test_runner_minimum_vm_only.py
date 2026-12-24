@@ -16,7 +16,7 @@ What fails here:
 - while the minimum is below `runner_version.DECISIONS_VERSION` (ADR-820 WP-00): a platform or kind default of
   `decisions` the migrations store that is not the former runner default, which an older runner keeps;
 - a `DECISIONS_VERSION` that is not the number of its raise file `ADR-820.json` in merge order (develop's history
-  where the checkout has it);
+  where the checkout has it), and likewise a `HINTS_VERSION` that is not the number of `PR-2463.json` (ADR-1191);
 - a module of the runner or the guest (`agent_runner`, `agent_guest`) outside `ALLOWED` that decides which reviews,
   which Review 2 model or which light checks a merge or Ready needs: it imports the runner's review rule, light-check
   rule or Review 2 decision (`GATES`), or reads a Review 2 model key of the approval policy or the device state
@@ -197,6 +197,29 @@ def test_the_decisions_version_is_the_number_of_its_raise() -> None:
         merged += sorted(name for name in files if name not in merged)
     number = runner_version.FROZEN_VERSION + merged.index(DECISIONS_RAISE) + 1
     assert number == runner_version.DECISIONS_VERSION
+
+
+HINTS_RAISE = "PR-2463.json"
+"""The raise file of `runner_version.HINTS_VERSION` (ADR-1191: the runner asks for its own settling pull)."""
+
+
+def test_the_hints_version_is_the_number_of_its_raise() -> None:
+    """`HINTS_VERSION` is the number the raise file `PR-2463.json`, of the kind `rule`, takes in merge order, counted
+    as for `DECISIONS_VERSION` above; the runner of the same release holds the same bytes."""
+    files = runner_version.raise_files()
+    assert HINTS_RAISE in files
+    directory = REPO_ROOT / "src" / "agent_hub" / runner_version.RAISES_DIR
+    assert runner_version.read_raise(directory / HINTS_RAISE).kind == runner_version.RULE
+    runner_copy = REPO_ROOT / "src" / "agent_runner" / runner_version.RAISES_DIR / HINTS_RAISE
+    assert runner_copy.read_bytes() == (directory / HINTS_RAISE).read_bytes()
+    assert runner_version.FROZEN_VERSION < runner_version.HINTS_VERSION <= runner_version.RELEASE_VERSION
+    order = _merge_order()
+    if order is None:
+        return
+    merged = [name for name in order if name in files]
+    if HINTS_RAISE not in merged:
+        merged += sorted(name for name in files if name not in merged)
+    assert runner_version.FROZEN_VERSION + merged.index(HINTS_RAISE) + 1 == runner_version.HINTS_VERSION
 
 
 def test_a_runner_below_the_review2_version_decides_what_the_hub_decides() -> None:

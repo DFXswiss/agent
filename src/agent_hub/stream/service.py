@@ -57,7 +57,15 @@ from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
-from agent_hub.stream.publish import BROWSER_LIVE_REF, CLOSE_KEYS, LIVE, Audience, Published, hint
+from agent_hub.stream.publish import (
+    BROWSER_LIVE_REF,
+    CLOSE_KEYS,
+    EVENTS_UNCONSUMED,
+    LIVE,
+    Audience,
+    Published,
+    hint,
+)
 from agent_hub.stream.sse import (
     BUFFER_FRAMES,
     HEARTBEAT,
@@ -271,8 +279,13 @@ class StreamService:
             return
         if item.audience.kind == "device":
             socket = self.devices.get(item.audience.id)
-            if socket is not None:
+            if socket is None:
+                return
+            if item.frame != EVENTS_UNCONSUMED:
                 socket.offer(item.frame, item.data)
+            elif runner_version.every_events_hint(socket.runner_version):
+                # a kind no device consumes: only a runner from before `HINTS_VERSION` still waits for its hint
+                socket.offer("events", item.data)
             return
         for stream in self._browsers(item.audience):
             stream.offer(item)
@@ -506,7 +519,8 @@ class StreamService:
             await asyncio.to_thread(self._transaction, presence.disconnect, device_id, self.instance, now, now)
             return
         await websocket.accept()
-        socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer)
+        version = None if runner is None else runner.version
+        socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer, runner_version=version)
         previous = self.devices.get(device_id)
         self.devices[device_id] = socket
         socket.offer("hello", {"hub_time": format_time(now)})

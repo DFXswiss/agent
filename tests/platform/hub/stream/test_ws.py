@@ -13,9 +13,11 @@ from typing import Any
 import pytest
 from websockets.exceptions import InvalidStatus
 
+from agent_hub.device import runner_version
 from agent_hub.stream import presence
-from agent_hub.stream.publish import hint
+from agent_hub.stream.publish import EVENTS_UNCONSUMED, Audience, hint, publish
 from agent_hub.stream.ws import FrameInvalid, parse_heartbeat
+from agent_runner.sync.ws import VERSION_HEADER
 from tests.platform.hub.conftest import HubHarness, contracts_registry
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
@@ -110,6 +112,47 @@ def test_hints_reach_only_the_addressed_device(scene: Scene, hub: HubHarness, li
     with pytest.raises(TimeoutError):
         first.hint(timeout=0.3)
     hint(uuid.UUID(new_id()), "reconcile")  # a device that is not connected: dropped, never queued
+
+
+def test_the_hint_of_an_unconsumed_kind_reaches_only_runners_below_the_hints_version(
+    hub: HubHarness, live: LiveHub
+) -> None:
+    """ADR-1191: the internal hint `EVENTS_UNCONSUMED` (an event of a kind no device consumes) goes as `events` to a
+    runner below `HINTS_VERSION` or one that named no version, which still waits for any pull to settle a remote
+    subagent, and to no runner of `HINTS_VERSION` or later; the version is the one the socket holds, so no statement
+    reads it. The hint of a consumed kind reaches every runner."""
+    path = "/v1/device/ws"
+    versions = {
+        "current": str(runner_version.HINTS_VERSION),
+        "older": str(runner_version.HINTS_VERSION - 1),
+        "unnamed": None,
+    }
+    clients: dict[str, Any] = {}
+    ids: dict[str, uuid.UUID] = {}
+    for name, version in versions.items():
+        key = hub.keys.device()
+        headers = signed_headers(key, live.clock, path)
+        clients[name] = live.device(key, headers=headers if version is None else headers | {VERSION_HEADER: version})
+        assert clients[name].hint() == HELLO
+        device = key.principal.principal_id
+        assert device is not None
+        ids[name] = device
+    assert [live.service.devices[ids[name]].runner_version for name in versions] == [
+        runner_version.HINTS_VERSION,
+        runner_version.HINTS_VERSION - 1,
+        None,
+    ]
+    scope = new_id()
+    for seq, frame in ((1, EVENTS_UNCONSUMED), (2, "events")):
+        for name in versions:
+            publish(Audience("device", ids[name]), frame, {"scope_id": scope, "scope_seq": seq})
+    for name in ("older", "unnamed"):
+        assert clients[name].hint() == {"type": "events", "scope_id": scope, "scope_seq": 1}
+        assert clients[name].hint() == {"type": "events", "scope_id": scope, "scope_seq": 2}
+    assert clients["current"].hint() == {"type": "events", "scope_id": scope, "scope_seq": 2}  # seq 1 left out
+    assert runner_version.every_events_hint(None)
+    assert runner_version.every_events_hint(runner_version.HINTS_VERSION - 1)
+    assert not runner_version.every_events_hint(runner_version.HINTS_VERSION)
 
 
 def test_refused_keys_and_devices(hub: HubHarness, live: LiveHub) -> None:

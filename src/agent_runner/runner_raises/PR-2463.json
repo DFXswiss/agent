@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner waits for a hint of a kind it does not consume before it pulls for the end of a remote subagent, so the hub still sends it the events hint of every kind"}
