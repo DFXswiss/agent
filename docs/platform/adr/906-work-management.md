@@ -3353,9 +3353,13 @@ of work management").
 - *Calm pages* (invariant 13).
   No entry of the calm guard's allow-list; at most ten live boards are listed (`OverviewList`), and the dialogs' lists are bounded by the hub (ten live columns, 30 live statuses, ten quick filters), entered into the list-markup check with their bounds.
 - *ADR-1191.*
-  `GET /v1/orgs/{org}/topics/{topic}/boards` is not measured as a request (its store function 0.4 ms at most in-process, hub-call inventory `M-PR2332`); `PUT /v1/orgs/{org}/boards/{board}` is the violation `V40`, whose cases of columns, swimlane and unit are not measured; `GET /v1/scopes/{scope_id}/events` (the profiles read to the start, and the newest profile before a write) and `POST /v1/events` are open (section 5, `M-PR2241`).
+  `GET /v1/orgs/{org}/topics/{topic}/boards` is not measured as a request (its store function 0.4 ms at most in-process, hub-call inventory `M-PR2332`).
+  `PUT /v1/orgs/{org}/boards/{board}` is the violation `V40`, whose cases of columns, swimlane and unit are not measured.
+  `GET /v1/scopes/{scope_id}/events` (the profiles read to the start, and the newest profile before a write) and `POST /v1/events` are open (section 5, `M-PR2241`).
   This part records no measurement of its own and raises no limit; the gaps stay named in the inventory.
-- *Design acceptance* (rule 8 of the package list): `docs/platform/design-acceptance/WM-19d/`, nine screens - the section with the computed default board and with two boards, a new board, a board's name and mode, a change refused for a board changed meanwhile, the columns, the quick filters, a refused filter and the quick filters of a board without a name - each light and dark on the desktop and the phone, taken by `web/e2e/topic-settings.spec.ts` against the hub test server; its README names the decision of section 10 each shows.
+- *Design acceptance* (rule 8 of the package list): `docs/platform/design-acceptance/WM-19d/`, nine screens, each light and dark on the desktop and the phone, taken by `web/e2e/topic-settings.spec.ts` against the hub test server.
+  They are the section with the computed default board and with two boards, a new board, a board's name and mode, a change refused for a board changed meanwhile, the columns, the quick filters, a refused filter and the quick filters of a board without a name.
+  Its README names the decision of section 10 each shows.
   A board whose name this browser cannot open is not pictured: the suite cannot make one (the hub signs its answers and takes an event only in the current epoch), so that state is shown and tested by the web client's tests; the README says so.
 - *Reused and added:* section 13, "Reused and added by WM-19d".
 - *Exceptions to the invariants:* none.
@@ -4124,7 +4128,8 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the profile written over its newest event, the names of the statuses, the ID of a new board, column and quick filter
 - Reused: the query parser `parse`, `QueryError` (`web/src/core/query/parse.ts:460`, `:101`) of WM-11, unchanged
   - For: a quick filter checked as the board's view takes it, without an order
-- Reused: `Overview`, `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `ReadState` (`web/src/ui/calm/ReadState.tsx:37`), `RowMenu` with `flipUp` (`web/src/ui/calm/RowMenu.tsx:25`), `Sheet`, `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`), `useReason` (`web/src/ui/settings/sections/github/reason.ts:10`), `HubError` (`web/src/core/net/signedFetch.ts:59`), `isRecord` (`web/src/core/registry.ts:50`)
+- Reused: `Overview`, `OverviewList` (`web/src/ui/calm/Overview.tsx:58`, `:158`), `ReadState` (`web/src/ui/calm/ReadState.tsx:37`), `RowMenu` with `flipUp` (`web/src/ui/calm/RowMenu.tsx:25`), `Sheet`, `DialogActions` (`web/src/ui/responsive/Sheet.tsx:40`, `:83`)
+- Reused: `useReason` (`web/src/ui/settings/sections/github/reason.ts:10`), `HubError` (`web/src/core/net/signedFetch.ts:59`), `isRecord` (`web/src/core/registry.ts:50`)
 - Reused: the end-to-end suite's `setUp`, `picture`, `checks` and `calmCheck` of WM-19b (`web/e2e/topic-settings.spec.ts`, `web/e2e/volume/calm.ts`) and `writeOrgEvent` (`web/e2e/helpers/work.ts:43`)
   - For: the flow of the section against the hub test server and the pictures of its design acceptance
 - Added: `BOARD_KIND` (`web/src/core/work/names.ts:26`), the one name of the kind `board.profile` beside the lists of all kinds
@@ -4139,7 +4144,8 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:166`, `:386`, `:595`, `:825`, `:307`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
 - Added: `UNSURE`, `saveCode`, `MEANWHILE`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:80`, `:83`, `:91`, `:102`)
   - For: a board changed or archived meanwhile said with "Reload", and a change repeated after a lost answer said as maybe saved
-- Added: the test "the boards of a topic" and `unverifiable` (`web/e2e/topic-settings.spec.ts`), the design acceptance `docs/platform/design-acceptance/WM-19d/`
+- Added: `HubBoard`, `hubBoards` and the test "the boards of a topic" (`web/e2e/topic-settings.spec.ts:215`, `:225`, `:231`), the design acceptance `docs/platform/design-acceptance/WM-19d/`
+  - For: the hub's stored board read back after each write of the flow, and another writer's change of a board
 
 **Reused and added by WM-15a** (pull request #2241; places as on its branch).
 
