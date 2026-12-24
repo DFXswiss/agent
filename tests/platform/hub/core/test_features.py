@@ -91,17 +91,25 @@ ALL = frozenset(
         "work_vm_anywhere",
         "github_hook_kinds",
         "github_write_echo",
+        "github_delivery_redelivery",
         "github_mirror",
         "pr_outcomes_compare",
         "hub_pull_facts",
         "rounds_from_hub",
         "pull_records",
+        "pull_records_local_ci",
         "task_todos",
         "finding_classes",
         "records_decide",
+        "pull_records_closing",
+        "pull_records_notice",
+        "pull_records_release",
+        "pull_records_visual_review",
+        "pull_records_all_repositories",
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
+        "github_owner_map",
         "guest_hub_link",
     }
 )
@@ -211,19 +219,29 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "work_vm_anywhere",
         "github_hook_kinds",
         "github_write_echo",
+        "github_delivery_redelivery",
         "github_mirror",
         "pr_outcomes_compare",
         "hub_pull_facts",
         "rounds_from_hub",
         "pull_records",
+        "pull_records_local_ci",
         "task_todos",
         "finding_classes",
         "records_decide",
+        "pull_records_closing",
+        "pull_records_notice",
+        "pull_records_release",
+        "pull_records_visual_review",
+        "pull_records_all_repositories",
         "work_through",
         "github_mirror_checks_model",
         "ci_start_action",
+        "github_owner_map",
         "guest_hub_link",
     )
+    assert features.GITHUB_OWNER_MAP == "github_owner_map"
+    assert features.GITHUB_OWNER_MAP not in features.KIND_FEATURES.values()
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.HUB_PULL_FACTS == "hub_pull_facts"
     assert features.HUB_PULL_FACTS not in features.KIND_FEATURES.values()
@@ -293,6 +311,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.GITHUB_HOOK_KINDS not in features.KIND_FEATURES.values()
     assert features.GITHUB_WRITE_ECHO == "github_write_echo"
     assert features.GITHUB_WRITE_ECHO not in features.KIND_FEATURES.values()
+    assert features.GITHUB_DELIVERY_REDELIVERY == "github_delivery_redelivery"
+    assert features.GITHUB_DELIVERY_REDELIVERY not in features.KIND_FEATURES.values()
     assert (features.STEP_CONFIRMATION, features.STEP_CONFIRMATION in features.KIND_FEATURES.values()) == (
         "step_confirmation",
         False,
@@ -358,10 +378,30 @@ def test_the_checks_model_of_the_mirror_is_a_feature_of_its_own() -> None:
 
 
 def test_the_pull_record_features_name_no_sealed_event_kind() -> None:
-    """docs/platform/pull-request-records.md: the four switches of the records exist, each a feature of its own without
-    a sealed event kind, and a hub built without the file has them off like every feature."""
-    found = (features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE)
-    assert found == ("pull_records", "task_todos", "finding_classes", "records_decide")
+    """docs/platform/pull-request-records.md: the switches of the records exist - the four of the first steps, the
+    start of the kinds `closing` and `notice` (#2350), of the kind `release` (#2351) and of the kind `visual_review`
+    (#2353) -, each a feature of its own without a sealed event kind, and a hub built without the file has them off like
+    every feature."""
+    found = (
+        features.PULL_RECORDS,
+        features.TASK_TODOS,
+        features.FINDING_CLASSES,
+        features.RECORDS_DECIDE,
+        features.PULL_RECORDS_CLOSING,
+        features.PULL_RECORDS_NOTICE,
+        features.PULL_RECORDS_RELEASE,
+        features.PULL_RECORDS_VISUAL_REVIEW,
+    )
+    assert found == (
+        "pull_records",
+        "task_todos",
+        "finding_classes",
+        "records_decide",
+        "pull_records_closing",
+        "pull_records_notice",
+        "pull_records_release",
+        "pull_records_visual_review",
+    )
     assert set(found) <= set(features.FEATURES)
     assert not set(found) & set(features.KIND_FEATURES.values())
     assert not any(features.OFF.enabled(name) for name in found)
@@ -442,14 +482,15 @@ def test_switches_of_an_environment() -> None:
             " cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, e93_agent_db_authority,"
             " finding_classes,"
-            " fleet_device_hardware, github_delivery_ledger, github_hook_kinds, github_mirror,"
-            " github_mirror_checks_model, github_write_echo,"
+            " fleet_device_hardware, github_delivery_ledger, github_delivery_redelivery, github_hook_kinds,"
+            " github_mirror, github_mirror_checks_model, github_owner_map, github_write_echo,"
             " guest_hub_link, head_read_installation, hub_pr_live,"
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
             " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
-            " pull_decision_read, pull_page_link, pull_records,"
+            " pull_decision_read, pull_page_link, pull_records, pull_records_all_repositories, pull_records_closing,"
+            " pull_records_local_ci, pull_records_notice, pull_records_release, pull_records_visual_review,"
             " pull_supervision,"
             " pulls_age_filter, pulls_one_page, pulls_stale_by_person, records_decide, referral, repo_overview,"
             " rounds_from_hub, run_vm_lifetime,"
@@ -647,17 +688,25 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "work_vm_anywhere",
                 "github_hook_kinds",
                 "github_write_echo",
+                "github_delivery_redelivery",
                 "github_mirror",
                 "pr_outcomes_compare",
                 "hub_pull_facts",
                 "rounds_from_hub",
                 "pull_records",
+                "pull_records_local_ci",
                 "task_todos",
                 "finding_classes",
                 "records_decide",
+                "pull_records_closing",
+                "pull_records_notice",
+                "pull_records_release",
+                "pull_records_visual_review",
+                "pull_records_all_repositories",
                 "work_through",
                 "github_mirror_checks_model",
                 "ci_start_action",
+                "github_owner_map",
                 "guest_hub_link",
             }
         ),

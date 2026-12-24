@@ -150,6 +150,8 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.device import row as device_row
+
 Connection = psycopg.Connection[Any]
 HEADER = "agent-features"
 LOG_ADMIT = "log.admit"
@@ -208,6 +210,11 @@ registration of `github.update_pull_request` that passed its checks, and the hub
 writes it (`agent_hub.operations.readying`, check H3e). Only for such a device; an older runner, which still decides
 Ready with its own rule, is never refused for the missing field - only by its runner version, below
 `agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` (`features_and_version`, ADR-1932)."""
+REVIEW_ENDED = "review.ended"
+"""The runner reads `review_ended` of a registration answer (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md): the hub
+names its end of a review comment while the switch `records_decide` is on (`agent_hub.operations.reviews.ended`) only
+to such a device, whose parser takes the field; an older runner's parser refuses it, so it reads the neutral reason of
+`params_invalid` as before."""
 PROGRAM_LOGIN = "login.program"
 """The runner runs the second agent program's subscription login (`program.login`, the owner decision of 2026-12-14):
 its login area handles the kind and the program's device-code login command resolves exactly as the login starts it:
@@ -292,7 +299,12 @@ tokens of a runner of this release whole as well; a hub of 48 cuts the last two 
 
 Since `model.admin_private` (ADR-1907) `agent_runner.sync.ws.FEATURES` holds 35, so the largest valid announcement is
 51 tokens (765 bytes of header value) and 56 still leaves room for five; a hub of 52 keeps all 51 whole as well, and a
-hub of 48 cuts the last three sorted tokens, `vm.choice`, `vm.cpus` and `vnc`."""
+hub of 48 cuts the last three sorted tokens, `vm.choice`, `vm.cpus` and `vnc`.
+
+Since `review.ended` (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md) `agent_runner.sync.ws.FEATURES` holds 36, so the
+largest valid announcement is 52 tokens and 56 still leaves room for four; a hub of 52 keeps all 52 whole as well, and
+a hub of 48 cuts the last four sorted tokens (`test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole`
+names them)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
@@ -322,7 +334,10 @@ def outdated_devices(connection: Connection, devices: Iterable[str], feature: st
 
 
 def announced(connection: Connection, device_id: object, feature: str) -> bool:
-    """The device announced `feature` on its last connection."""
+    """The device announced `feature` on its last connection (the row `agent_hub.device.row` keeps, when kept)."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return feature in kept.features
     row = connection.execute("SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (feature, device_id)).fetchone()
     return row is not None and bool(row[0])
 
@@ -347,7 +362,10 @@ def other_announced(connection: Connection, wg_id: object, device_id: object, fe
 def features_of(connection: Connection, device_id: object) -> frozenset[str]:
     """Every feature the device announced on its last connection, in one statement (a probe of the primary key): a
     route that needs several flags of the same device reads them here once instead of one `announced` per flag
-    (ADR-1191)."""
+    (ADR-1191); the row `agent_hub.device.row` keeps, when kept."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return kept.features
     row = connection.execute("SELECT features FROM hub.device WHERE id = %s", (device_id,)).fetchone()
     return frozenset() if row is None or row[0] is None else frozenset(str(token) for token in row[0])
 

@@ -179,6 +179,9 @@
     "agent_runner.enroll.platform": {
       "/v1/device/enroll": "execution:support"
     },
+    "agent_runner.github.a38_local_ci": {
+      "/v1/device/core-local-ci/{owner}/{name}/{number}?head={head}": "execution:support"
+    },
     "agent_runner.github.autofix": {
       "/v1/device/fix-orders": "execution:support"
     },
@@ -190,6 +193,9 @@
     },
     "agent_runner.github.hubpull": {
       "/v1/device/core-pulls/{owner}/{name}/{number}?session={session}": "execution:session"
+    },
+    "agent_runner.github.review_records": {
+      "/v1/device/core-reviews/{owner}/{name}/{head}": "execution:session"
     },
     "agent_runner.hostbridge.executors": {
       "/v1/device/host/request": "execution:session"
@@ -321,6 +327,7 @@
   },
   "github": {
     "agent_cli.a38_review": "execution:session",
+    "agent_cli.a38_visual": "execution:session",
     "agent_cli.readme_only": "execution:session",
     "agent_runner.central.buildrun": "credential",
     "agent_runner.ci.repos": "execution:CI",

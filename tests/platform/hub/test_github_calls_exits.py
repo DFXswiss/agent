@@ -255,6 +255,8 @@ def test_every_fixed_segment_of_a_hub_path_stays_in_its_endpoint_label() -> None
         ("/repos/{}/{}/issues/{}/timeline", ["issues", "timeline"]),
         ("/repos/{}/contents/REVIEW.md", ["contents"]),
         ("/app/installations/{}/access_tokens", ["app", "installations", "access_tokens"]),
+        ("/app/hook/config", ["app", "hook", "config"]),
+        ("/app/hook/deliveries/{}/attempts", ["app", "hook", "deliveries", "attempts"]),
         ("/graphql", ["graphql"]),
     ],
 )

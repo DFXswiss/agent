@@ -6,7 +6,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | Operation | Body | Answer |
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
-| `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
+| `review` | `repo`, `sha`, `number`? | `first`: the defect-free Review 1 of the head (`records`, `record`, `unread`) |
 | `capacity` | `cpus`, `owner`? | `fits`: a CI VM would start (`elsewhere`: on another device); else `reason` |
 | `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout), `head`, `fetch`? | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
@@ -19,7 +19,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
 | `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
-| `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off) |
+| `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off), `action` |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended the start once |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
@@ -64,7 +64,12 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   workgroup key (`ci.links.HubPulls`, spec 16 section 18.6; `hub_unavailable` when the hub cannot answer). The owner
   is that operation's (or link's) task, workgroup and organization, and its session bears the runtime.
 - **review**: this device's record of the defect-free Review 1 comment only; the controller reads a Review 1 comment
-  posted on another device from GitHub itself (`controller.Controller._reviewed`).
+  posted on another device from GitHub itself (`controller.Controller._by_comments`). While the hub answers that the
+  review records decide for the repository (docs/platform/pull-request-records.md, switch `records_decide`), the
+  answer is the hub's count of a clean Review 1 record of the head of the pull request `number` (`records` true,
+  `full_suite.ReviewFacts`), false when that read failed, with the reason in `unread`, what the record is in `record`
+  (`record_of`), and the controller reads no comment. With the switch off the runner answers from this device's
+  record alone, without a hub call (`review_records.read` returns `COMMENTS` before any request).
 - **check** answers at once; a check with the same `key` that runs or ran within `KEEP_S` is joined (a restarted
   controller asks again) unless the controller cancelled it as `superseded` (the head or the base's definition came
   back, so the check is wanted again) or `stopped` (`NOT_JOINED`), else the new check runs in its own task of the
@@ -167,6 +172,7 @@ from agent_runner.ci.setup import SLUG
 from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
 from agent_runner.github import budgets as budget_reports
+from agent_runner.github import review_records
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions import records as session_records
@@ -423,6 +429,17 @@ def _count(value: object, low: int, high: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
+def record_of(found: review_records.Reviews) -> str:
+    """What the hub's answer of `review` names of the head's Review 1 record while the records decide (`record` of
+    **review**): `clean` - it counts; `unread` - the hub's answer could not be read (`unread` names why); `missing` - no
+    record of the head counts (none, or none any more); `not_clean` - its record names a merge blocker."""
+    if found.unread is not None:
+        return "unread"
+    if found.review1 is None:
+        return "missing"
+    return "clean" if found.clean(1) else "not_clean"
+
+
 def schedule_of(value: object) -> dict[str, Any] | None:
     """The hub's field `ci_retry` (`contracts/api/device-state.response.json`) when its shape fits the contract - the
     bounds are the contract's, so a field the hub could not have sent is not handed on - else None (module docstring,
@@ -629,10 +646,12 @@ class Area:
 
     async def hub_starts(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The hub's open starts of heavy checks (`ci.starts.HubStarts.open`); `unknown_op` while the device is not
-        enrolled, `hub_unavailable` when the hub did not answer."""
+        enrolled, `hub_unavailable` when the hub did not answer. `action`: whether the hub offers the starts (its switch
+        `ci_start_action`), from which the controller ends the comment command (`Controller.comments_end`)."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
-        return {"starts": await self.starts.open()}
+        found = await self.starts.open()
+        return {"starts": found, "action": self.starts.on}
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and
@@ -695,9 +714,24 @@ class Area:
         return {"owner": None if found is None else found.body()}
 
     async def review(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        repo, sha = repo_name(body.get("repo")), body.get("sha")
+        """Module docstring, **review**: while the hub answers that the review records decide for the repository
+        (`Deps.review_facts`, `review_records.read` of the head of the pull request `number`), `first` is the hub's
+        count of a clean Review 1 record of the head with `records` true, also false when that read failed, which
+        `unread` names; else this device's record of the comment. A controller before `number` names none: the hub
+        answers for the one pull request whose current head it is."""
+        repo, sha, number = repo_name(body.get("repo")), body.get("sha"), body.get("number")
         if repo is None or not isinstance(sha, str) or SHA.fullmatch(sha) is None:
             raise LinkRefused("request_invalid")
+        numbered = isinstance(number, int) and not isinstance(number, bool) and 0 < number <= NUMBER_MAX
+        if number is not None and not numbered:
+            raise LinkRefused("request_invalid")
+        facts = getattr(self.workvms.deps, "review_facts", None)  # a harness without a hub: the comments
+        found = None if facts is None else await facts(repo, sha, number)
+        if found is not None and found.records:
+            answer: dict[str, Any] = {"first": found.clean(1), "records": True, "record": record_of(found)}
+            if found.unread is not None:
+                answer["unread"] = review_records.unread_code(found.unread)  # the controller logs why
+            return answer
         async with self.db.connection() as conn:
             return {"first": await full_suite.reviewed(conn, repo, sha)}
 

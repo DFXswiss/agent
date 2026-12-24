@@ -25,11 +25,11 @@ Failures fail closed where the device's did: a pull request out of the guard's f
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from agent_hub.automerge.rules import draft_hold, guard_reviews, policy
+from agent_hub.automerge.rules import draft_hold, guard_reviews, policy, visual_copy
 from agent_hub.automerge.rules.read import GitHubRead, is_holding
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -239,6 +239,22 @@ async def guarded(
     return Guarded(
         hold, reviews.review1, reviews.review2, reviews.people, reviews.bodies, draft_hold.ready_hold(events)
     )
+
+
+async def carried(
+    read: GitHubRead, repo: str, pull: Mapping[str, Any], head: str, records: Sequence[visual_copy.Recorded]
+) -> tuple[str, ...]:
+    """The reviewed heads the visual baseline carry keeps for `head` by the hub's visual review records
+    (`guard_reviews.visual_carried`, switch `records_decide`); none for a pull request out of the guard's form. A
+    `read.HOLDING` code is re-raised."""
+    try:
+        snap = snapshot_of(repo, pull)
+    except ValueError:
+        return ()
+    try:
+        return await guard_reviews.visual_carried(_getter(read), repo, head, records, base_sha=snap.base_sha)
+    except guard_reviews.RateLimited as limited:
+        raise cast(GitHubAppError, limited.__cause__) from None  # `_getter` raises it from the held read
 
 
 def _base_ref(pull: Mapping[str, Any]) -> object:

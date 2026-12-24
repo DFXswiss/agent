@@ -802,12 +802,22 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
 
 
 async def pull_of_branch(
-    conn: AsyncConnection[Any], task_id: str, repo: str, branch: str, *, at: datetime, others: bool
+    conn: AsyncConnection[Any],
+    task_id: str,
+    repo: str,
+    branch: str,
+    *,
+    at: datetime,
+    others: bool,
+    timed: bool = False,
 ) -> int | None:
     """The pull request whose head is `branch` of `repo` as an operation of this device names it: the pull request
     it opened (`github.create_pull_request`), read (`github.get_pull_request`) or merged its base into
-    (`github.merge_base`). Without `others` only the operations of the task count (its newest); with `others` only
-    those of other tasks, the one nearest in time to `at` (the push), so a branch name reused later or earlier names
+    (`github.merge_base`). Without `others` only the operations of the task count, its newest; with `timed` (a row
+    outside the core repositories while the hub keeps them, `contexts.involvement`) the newest made at or before `at`
+    (the push or rebase) instead, so a delayed registration never names a pull request the task opened on the same
+    branch later, and only without one the earliest after `at` (a first push before the pull request is opened). With
+    `others` only those of other tasks, the one nearest in time to `at`, so a branch name reused later or earlier names
     the pull request of its own time."""
     named = (
         "SELECT ({number})::bigint AS number, task_id, created_at FROM runner.operation"
@@ -822,17 +832,42 @@ async def pull_of_branch(
             ("github.merge_base", "params->>'number'", "result->>'branch'", "params->'number'"),
         )
     )
-    choice = (
-        " WHERE task_id <> %(task)s ORDER BY abs(extract(epoch FROM created_at - %(at)s)) LIMIT 1"
-        if others
-        else " WHERE task_id = %(task)s ORDER BY created_at DESC LIMIT 1"
-    )
+    if others:
+        choice = " WHERE task_id <> %(task)s ORDER BY abs(extract(epoch FROM created_at - %(at)s)) LIMIT 1"
+    elif timed:
+        choice = (
+            " WHERE task_id = %(task)s ORDER BY created_at > %(at)s,"
+            " CASE WHEN created_at <= %(at)s THEN created_at END DESC NULLS LAST, created_at LIMIT 1"
+        )
+    else:
+        choice = " WHERE task_id = %(task)s ORDER BY created_at DESC LIMIT 1"
     cur = await conn.execute(
         f"SELECT number FROM ({union}) found{choice}",
         {"branch": branch, "repo": repo, "task": task_id, "at": at},
     )
     row = await cur.fetchone()
     return None if row is None else int(row[0])
+
+
+async def head_of_branch(
+    conn: AsyncConnection[Any], task_id: str, repo: str, branch: str, *, at: datetime
+) -> str | None:
+    """The head a `github.create_pull_request` of the task opened or found: the head of the task's newest succeeded
+    `github.push` to `branch` of `repo` (`result.sha`, else `params.commit_sha`) or `github.rebase` of it that moved
+    the branch (`result.new_sha`, its repository `result.upstream`), made at or before `at`; None without one - the
+    creation's result names no head (`contexts.involvement`, a pull request outside the core repositories)."""
+    cur = await conn.execute(
+        "SELECT CASE type WHEN 'github.rebase' THEN result->>'new_sha'"
+        " ELSE COALESCE(result->>'sha', params->>'commit_sha') END FROM runner.operation"
+        " WHERE task_id = %(task)s AND state = 'succeeded' AND params->>'branch' = %(branch)s AND created_at <= %(at)s"
+        " AND ((type = 'github.push' AND lower(params->>'repo') = lower(%(repo)s))"
+        " OR (type = 'github.rebase' AND lower(result->>'upstream') = lower(%(repo)s)"
+        " AND result->>'up_to_date' IS DISTINCT FROM 'true'))"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        {"task": task_id, "branch": branch, "repo": repo, "at": at},
+    )
+    row = await cur.fetchone()
+    return None if row is None or row[0] is None else str(row[0])
 
 
 READ_TYPES = ("github.get_pull_request", "github.list_commits", "github.list_reviews")

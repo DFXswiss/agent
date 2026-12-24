@@ -2179,6 +2179,14 @@ What it settled beyond the decision above:
   workgroup is read only).
   A support release gives a rule nothing (invariant 16).
   At most 200 rules of an organization are not archived and 2000 stored.
+  The list `GET /v1/orgs/{org}/rules` names on every page the figures of its scope - the rules switched on, switched
+  off and archived of the organization, or of a topic with the organization's, and `live`, those of the scope not
+  archived, the total of its list of live rules (a reader never adds the two figures up) - and `full`, whether a new
+  rule is refused for those bounds (counted over the whole organization), with `full_reason`, which bound it is
+  (`live`: 200 not archived, archiving one frees a place; `stored`: 2000 in all, which archiving cannot free, also when
+  both are reached), in the same statement as its rows; a page shows them as given and counts nothing of its own
+  (invariant 7).
+  The refusal of a new rule names the same bound with its limit and usage (`detail.quota`), decided by the same rule.
 - **The job `automation.rules`** (`agent_hub.automation.engine`, every 5 seconds) reads the events from the audit
   chain, after its cursor `hub.automation_cursor`: every audit row takes the next `seq` under the audit lock, held to
   its commit, so the order of `seq` is the order of the commits and a reader up to the newest `seq` misses no row.
@@ -2271,6 +2279,14 @@ What it settled beyond the decision above:
   `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup=` lists the runs on the tasks of one workgroup the caller reads as a
   member, one range of one index, whatever else the organization holds; `GET /v1/tasks/{task}/rule-runs` those on a
   task.
+  The range is the index `automation_run_rule` (`rule_id`, `wg_id`, `id` DESC): the statement (`store.rule_runs_sql`)
+  binds the rule by `rule_id = ANY` of a one-element array and orders by `rule_id, wg_id, id DESC`, the same rows in
+  the same order; ordered by `id DESC` alone with the rule bound by `=`, the planner walked the primary key backwards
+  and filtered every newer run, 204.5 ms at 500,000 runs for a workgroup whose runs are old (hub-call inventory
+  `V-PR2285`, pull request #2285).
+  Every page names the total of the rule's runs in that workgroup (`total`), counted in the same statement over the
+  same range of that index and bounded: the count reads at most 10,001 runs, so 10,001 means more than 10,000; a page
+  names it as given and counts nothing of its own (invariant 7; pull request #2407).
   The cursor of a page is a run's ID, a position the hub never looks up, so a page and its cursor tell nothing of a
   run on a task the caller cannot read (invariant 2).
 - **The offer** (`hub.automation_offer`): at most one open offer per task, told to the assignee who may write the task,
@@ -3553,7 +3569,7 @@ later reader looks for when lines have moved.
   - Place: `src/agent_hub/storage/history.py:194` (`HISTORY`), `:521` (`CLASSES`)
   - Built on by: every new table (§12, invariant 5)
 - Existing element: hub jobs
-  - Place: `src/agent_hub/jobs/runner.py:28` (`Job`)
+  - Place: `src/agent_hub/jobs/runner.py:75` (`Job`)
   - Built on by: the job that runs rules (WM-14, §8) and the one job that finds due days (WM-09, §9)
 - Existing element: content-free notifications
   - Place: `src/agent_hub/notifications/rules.py` (`TASK_REPLY`, line 458, and the kinds beside it)
@@ -3856,6 +3872,11 @@ reused element of the web client a file of the package imports it and uses it be
 - Added: `KeyDialog`, `AddDialog`, `TopicSettingsScreen`, `TopicTypesAllScreen` (`web/src/ui/screens/topic-settings/TopicSettingsScreen.tsx:273`, `:391`, `:446`, `:574`)
 - Added: `topicViews` (`web/src/ui/screens/topic-settings/topic-views.ts:7`), `routes` (`web/src/ui/screens/topic-settings/routes.tsx:13`), the texts of the area topicconfig, from `title` on (`web/src/core/i18n/lazy/topicconfig.en.json:2`, `web/src/core/i18n/lazy/topicconfig.de.json:2`)
 - Added: `view.settings` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`, `web/src/core/i18n/lazy/worknav.de.json:5`)
+
+**Changed by the repair of the runs of a rule** (pull request #2285; places as on its branch).
+
+- Changed: the statement of the runs of a rule, now `rule_runs_sql` (`src/agent_hub/automation/store.py:358`), used by `rule_runs`, ordered by the columns of the index `automation_run_rule`
+  - For: the runs of a workgroup whose runs are older than most read as one range of the index (V-PR2285); the route, its answer and its pages are unchanged
 
 ## 14. Open decisions of the owner
 

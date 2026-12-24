@@ -10,7 +10,9 @@ executor, never in the container.
 The container (`run_argv`) has:
 
 - the local image `LOGIN_CONTAINER_IMAGE`, named by its content ID and never pulled (`--pull never`); its label
-  `LABEL_PLAYWRIGHT` must name the Playwright version of this installation, or the start is refused (`image_version`);
+  `LABEL_PLAYWRIGHT` must name the Playwright version of this installation, or the start is refused (`image_version`),
+  and its label `LABEL_SCREEN` must say that its browser runs with a window on its own virtual display (`image_screen`
+  otherwise: an image built before 2026-12-24 runs a headless browser, whose check for humans the provider repeats);
 - an unprivileged user of its own (`CONTAINER_USER`), every capability dropped, `no-new-privileges`, a read-only root
   file system with private scratch space only, its own IPC namespace and bounds of memory, CPU and processes;
 - no network of its own (`--network none`) and no mount but one directory of this login (`box`, `MOUNT`), read-only: no
@@ -23,10 +25,11 @@ The container (`run_argv`) has:
   browser's only route to the internet.
 
 `Proxy` is the sign-in boundary of ADR-538 section 2: it takes `CONNECT <host>:443` only (HTTPS), refuses every name
-outside `SIGNIN_HOSTS` before it is resolved, and connects only when every address the name resolves to is a public
-internet address (`vaultuse.address.public`, the rule of the vault's web requests), to the address it checked (no
-second resolution); TLS runs end to end between the browser and the provider, the proxy never opens it. A login whose
-authorize URL is not HTTPS to one of those names gets no container (`signin_url`).
+outside `SIGNIN_HOSTS` and the hosts the sign-in pages embed (`EMBEDDED_HOSTS`, `proxy_host`) before it is resolved,
+and connects only when every address the name resolves to is a public internet address (`vaultuse.address.public`, the
+rule of the vault's web requests), to the address it checked (no second resolution); TLS runs end to end between the
+browser and the provider, the proxy never opens it. A login whose authorize URL is not HTTPS to one of `SIGNIN_HOSTS`
+gets no container (`signin_url`).
 
 Docker is the service account's own rootless engine, never the system engine: the client talks only to that account's
 socket (`rootless_socket`, `docker_env` names it as `DOCKER_HOST`), which must be a socket of the account in a
@@ -99,6 +102,12 @@ PROXY_IN_CONTAINER = "http://127.0.0.1:3128"
 """The browser's proxy inside the container: the image forwards it to `proxy.sock` (`src/agent_runner/login/image`)."""
 LABEL = "agent.login"
 LABEL_PLAYWRIGHT = "agent.login.playwright"
+LABEL_SCREEN = "agent.login.screen"
+SCREEN_WINDOW = "window"
+"""The label of an image whose browser runs with a window on its own virtual display (`image/server.js`, 2026-12-24);
+an image without it runs a headless browser, and the runner refuses it (`image_screen`)."""
+VIEWPORT = {"width": 1280, "height": 800}
+"""The page's viewport: the window `image/server.js` gives the browser (the login VM's, `workvm-browser`)."""
 NAME_PREFIX = "agent-login-"
 _REQUEST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _CONNECT_RE = re.compile(rb"^CONNECT ([A-Za-z0-9.-]{1,253}|\[[0-9A-Fa-f:.]{2,45}\]):([0-9]{1,5}) HTTP/1\.[01]\r\n")
@@ -130,7 +139,30 @@ SIGNIN_HOSTS = frozenset(
 subdomains: the authorize and sign-in pages of the login programs' URLs and the magic link of their origin
 (`automation`), the code page the authorize step redirects to, and the challenge the provider's pages embed
 (`pages`). The login's mailbox is no destination: the executor reads it over IMAP (`requests`), never in the browser.
-Every other name is refused before it is resolved."""
+Every other name is refused before it is resolved, except the hosts the sign-in pages embed (`EMBEDDED_HOSTS`)."""
+EMBEDDED_HOSTS = frozenset(
+    {
+        "assets-proxy.anthropic.com",
+        "s-cdn.anthropic.com",
+        "js.hcaptcha.com",
+        "newassets.hcaptcha.com",
+        "api.hcaptcha.com",
+        "api2.hcaptcha.com",
+    }
+)
+"""What the provider's sign-in page loads besides its own hosts (read on 2026-12-24 from `claude.ai/login` and the
+authorize page in this image's browser): its scripts and pictures, and the hCaptcha that attests the request for the
+sign-in mail. Without them the page has no scripts and the provider sends no sign-in mail; destinations of the proxy
+only, never of a login's authorize URL (`signin_url`)."""
+EMBEDDED_HOST_RE = re.compile(r"^(?:imgs[0-9]?|[0-9a-f]{12}\.w)\.hcaptcha\.com$")
+"""hCaptcha's hosts with names of their own per visit (its workers, `<12 hex>.w.hcaptcha.com`) and the hosts of the
+pictures of a challenge it shows a person (`imgs`, `imgs3`)."""
+
+
+def proxy_host(host: str) -> bool:
+    """A destination of a login's browser (`Proxy`): a sign-in host, or a host the sign-in pages embed."""
+    return host in SIGNIN_HOSTS or host in EMBEDDED_HOSTS or EMBEDDED_HOST_RE.fullmatch(host) is not None
+
 
 _live: set[str] = set()
 """The containers of this process's running logins (`sweep` removes every other one)."""
@@ -342,6 +374,8 @@ async def ready(run: Runner, image: str, *, machine: str | None = None, version:
     wanted = playwright_version() if version is None else version
     if not isinstance(labels, dict) or wanted is None or labels.get(LABEL_PLAYWRIGHT) != wanted:
         raise SandboxError("image_version")
+    if labels.get(LABEL_SCREEN) != SCREEN_WINDOW:
+        raise SandboxError("image_screen")
 
 
 def _json(text: str) -> object:
@@ -417,7 +451,8 @@ class Proxy:
     resolve: Resolve = system_resolve
     opener: Callable[[str, int], Any] = asyncio.open_connection
     """Opens the connection to the checked address (tests replace it)."""
-    hosts: frozenset[str] = SIGNIN_HOSTS
+    allowed: Callable[[str], bool] = proxy_host
+    """Whether a name is a destination (tests replace it)."""
     server: asyncio.Server | None = None
     tunnels: set[asyncio.Task[None]] = field(default_factory=set)
     refused: dict[str, int] = field(default_factory=dict)
@@ -456,7 +491,8 @@ class Proxy:
         await _join((reader, writer), upstream)
 
     async def _destination(self, reader: asyncio.StreamReader) -> str:
-        """The host of a `CONNECT` to port 443 of one of `hosts` (`_Refused` otherwise), before any resolution."""
+        """The host of a `CONNECT` to port 443 of a destination (`allowed`; `_Refused` otherwise), before any
+        resolution."""
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT_S)
         except (TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
@@ -467,7 +503,7 @@ class Proxy:
         host, port = found.group(1).decode("ascii").strip("[]").lower(), int(found.group(2))
         if port != HTTPS_PORT:
             raise _Refused(b"403 Forbidden", "port")
-        if host not in self.hosts:  # no other name is even looked up
+        if not self.allowed(host):  # no other name is even looked up
             raise _Refused(b"403 Forbidden", "destination_not_allowed")
         return host
 
@@ -915,13 +951,13 @@ async def _connect(
     starter: Callable[[], Any], endpoint: str, timeout: float, end: Callable[[], Any]
 ) -> ContainerSandbox:
     """Playwright's connection to the container's browser server. The browser there was launched with the container's
-    proxy (`image/server.js`); every page's context names that proxy as well."""
+    proxy and a window of `VIEWPORT` (`image/server.js`); every page's context names that proxy and viewport as well."""
     manager = starter()
     proxy = {"server": PROXY_IN_CONTAINER}
     try:
         playwright = await manager.__aenter__()
         browser = await playwright.chromium.connect(endpoint, timeout=timeout * 1000)
-        context = await browser.new_context(proxy=proxy)
+        context = await browser.new_context(proxy=proxy, viewport=VIEWPORT)
         page = await context.new_page()
     except Exception as exc:
         with contextlib.suppress(Exception):

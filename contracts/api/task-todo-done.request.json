@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-todo-done.request.json",
   "title": "POST /v1/tasks/{task}/todos/{todo}/done request",
-  "description": "A person marks an open to-do done by a pull request of a listed and coordinated core repository of the organization at its head.",
+  "description": "A person marks an open to-do done by a pull request of a listed and coordinated core repository of the organization at its head; while the switch pull_records_all_repositories is on, also by a pull request of a repository the organization does not list at all, whose row of hub.pull_record_pull names the to-do's task and that head (else 404 not_found with the reason pull or 409 conflict with the reason head).",
   "type": "object",
   "properties": {
     "repo": {
