@@ -208,7 +208,8 @@ implementations check them.
   - Auth / right: device of the session (`device:session`)
   - Request → Response: → `{session_id,user_id,requested_at,requested,pairing}`; `user_id` = the task owner; `requested`: asked after the newest pairing of the session was registered and still allowed (draw and register keys); `pairing` = null or `{pairing_id,state,expires_at,handover:null|{ct,sig},claim}`;
     `claim`: the hub's stored measurement of the claim in the session's VM (`hub.agent.vm_claim`: `claimed`, `missing` - the hub orders the restore - or null while the device reported nothing; ADR-320 §4), which the Telegram channel needs before it answers a text "reconnecting" (ADR-706); read resource `device.orchestrator`.
-    `GET /v1/device/state` lists the same work as `orchestrators: [{session_id,step:"keys"|"handover"|"revoked"|"restore",pairing_id}]` (the reconcile of a missed hint; `revoked`: the newest pairing of the running session was revoked – replaced, disconnected, suspended or unfit – and the guest ends it and deletes its keys;
+    `GET /v1/device/state` lists the same work as `orchestrators: [{session_id,step:"keys"|"handover"|"revoked"|"restore",pairing_id}]` (the reconcile of a missed hint; `revoked`: a pairing of this device was revoked – replaced, disconnected, suspended, unfit or its session ended –, so the guest ends it and deletes its keys and the device deletes the state it keeps of it;
+    of the newest 200 of them those whose session runs or has ended, first in the list, and the newest pairing of a running session also behind 200 newer ones; a repeat changes nothing;
     `restore`: the device measured the active orchestrator's claim `missing` in the session's VM and keeps its state, which it puts into the VM, ADR-320 §4; every revocation of a session orchestrator also hints its device)
 - Endpoint: `POST /v1/agent-pairings/{id}/orchestrator-handover`
   - Auth / right: browser session of the task owner (`owner`); an agent `403 forbidden`
@@ -645,7 +646,8 @@ commands and options as `agent-platform <group> --help` lists them):
     A setup token names no account at the profile endpoint, so its record carries no address (`email` null): the web shows no address and no placeholder for it (an address is never taken from another record), and the tool's JSON shows `email` and `email_text` null
 - Command: `subscriptions list|add|login|rename|note|use|logout|remove`, `subscriptions add [--mailbox-host --mailbox-port --mailbox-user --mailbox-email --mailbox-password-stdin] [--org …] [--register-name --birth-date --consent …]`, `subscriptions add-many --file F|-`, `subscriptions mailbox --id (… | --clear | --check)`,
   `subscriptions mailbox --from-kas (--id | --all-missing) [--dry-run] [--org] [--device] [--wait]`, `subscriptions check --request [--out FILE] [--click X,Y | --relay]`, `subscriptions usage [--period five_hour|week|range] [--since] [--until] [--session] [--task]`, `subscriptions summary [--fable] [--sort name|least-free|usable-again]`,
-  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`, `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
+  `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]` (SUB-COURSE-PAGED: it follows the pages of the hub's course to the last and prints the course of every subscription then;
+  a course the hub starts again more than three times in a row ends as `hub_refused` with `course_changing`), `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
   ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions"),
   `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
   - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
@@ -657,7 +659,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `mailbox --check` sends `mailbox.check {subscription_id}`.
     `mailbox --from-kas` (only the user's own identity, else `invalid_argument` `owner_only`, and never in a session;
     the KAS login of `credentials set-kas`, else `invalid_argument` `kas_missing`, on the organization's path `org_kas_login_missing`;
-    `--org` without `--from-kas` is `invalid_argument` `kas_org_option`, and `--org` while `org_kas` is off `hub_refused` `org_kas_off`) takes the own mailbox of further subscriptions without one over from the KAS account of the mail provider (its public SOAP API `KasAuth`/`KasApi`, `agent_platform.kas`).
+    `--org` without `--from-kas` is `invalid_argument` `kas_org_option`, and `--org` while `org_kas` or `org_subscriptions` is off `hub_refused` `org_kas_off`) takes the own mailbox of further subscriptions without one over from the KAS account of the mail provider (its public SOAP API `KasAuth`/`KasApi`, `agent_platform.kas`).
     The hub's organization KAS login is on exactly while its switches `org_kas` and `org_subscriptions` are both on; with either off everything is as with `org_kas` off.
     With it on (ADR-418 as amended on 2026-12-23) the KAS login and the subscriptions are the organization's (`--org`, else the caller's only team organization), for every active admin alike; a further subscription of the user's own is no candidate then (`--id` of one: `invalid_argument` `kas_not_org`), its mailbox still counts as in use:
     `get_mailaccounts`, an exact match of the subscription's address ignoring case (none: `unchanged` `no_match`; two mail accounts: `ambiguous`; a mail account that carries the address of a stored own mailbox: `in_use`; one mail account that two named subscriptions match: `shared` for both;
@@ -807,7 +809,7 @@ commands and options as `agent-platform <group> --help` lists them):
     every refusal of a command of one organization names it (`org_id`), and its `next` names `--org <org_id>` in every command of that organization;
     `move-kas` moves the user's own record from before without the password (`org_kas_exists` while the organization holds one; `kas_unverifiable` when the own record does not open, `kas_resign_first` when a replaced agent of the user wrote it: `credentials rotate --force` first; `kas_not_admin` for a caller who is no admin of the organization, before the own record is read);
     `delete-kas` removes the record it read, named by its ID and version (`version_conflict` when another admin stored one meanwhile, `kas_takeover_running` with `until` while a `--from-kas` run holds a record that opens on the caller; one that does not open is deleted by its header, and the run stops with `takeover_lost`; `org_kas_missing` without one or for a caller who is no admin);
-    never in a session (the owner's order of 2026-12-23): `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` are refused there (`not_in_session`), `set-kas` while `org_kas` is on, and the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of the organization's KAS login and never sends it the record;
+    never in a session (the owner's order of 2026-12-23): `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` are refused there (`not_in_session`), `set-kas` while both `org_kas` and `org_subscriptions` are on, and the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of the organization's KAS login and never sends it the record;
     with the switch on `list` marks a user's own `kas` record `must_move: true` with a `next`, and the answers of `set-kas`, `show-kas` and `subscriptions mailbox --from-kas` carry `own_kas {version, next}` naming their organization;
     every such `next` follows one rule: for an admin of the organization `move-kas --org <org>` (of the organization the tool takes without `--org`, else with `--org <org_id>` to fill in),
     for a caller who is no admin there an admin's `set-kas` and then `credentials delete --kind kas`, and for a record a replaced agent wrote `credentials rotate --force` first;
@@ -848,7 +850,7 @@ commands and options as `agent-platform <group> --help` lists them):
     every refusal of a command of one organization names it (`org_id`), and its `next` names `--org <org_id>` in every command of that organization;
     `move-kas` moves the user's own record from before without the password (`org_kas_exists` while the organization holds one; `kas_unverifiable` when the own record does not open, `kas_resign_first` when a replaced agent of the user wrote it: `credentials rotate --force` first; `kas_not_admin` for a caller who is no admin of the organization, before the own record is read);
     `delete-kas` removes the record it read, named by its ID and version (`version_conflict` when another admin stored one meanwhile, `kas_takeover_running` with `until` while a `--from-kas` run holds a record that opens on the caller; one that does not open is deleted by its header, and the run stops with `takeover_lost`; `org_kas_missing` without one or for a caller who is no admin);
-    never in a session (the owner's order of 2026-12-23): `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` are refused there (`not_in_session`), `set-kas` while `org_kas` is on, and the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of the organization's KAS login and never sends it the record;
+    never in a session (the owner's order of 2026-12-23): `show-kas`, `reveal-kas`, `move-kas` and `delete-kas` are refused there (`not_in_session`), `set-kas` while both `org_kas` and `org_subscriptions` are on, and the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of the organization's KAS login and never sends it the record;
     with the switch on `list` marks a user's own `kas` record `must_move: true` with a `next`, and the answers of `set-kas`, `show-kas` and `subscriptions mailbox --from-kas` carry `own_kas {version, next}` naming their organization;
     every such `next` follows one rule: for an admin of the organization `move-kas --org <org>` (of the organization the tool takes without `--org`, else with `--org <org_id>` to fill in),
     for a caller who is no admin there an admin's `set-kas` and then `credentials delete --kind kas`, and for a record a replaced agent wrote `credentials rotate --force` first;
@@ -1554,8 +1556,10 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
    `missing`).
    The next main session of the same task and owner on the same device takes it over without a new approval
    (`agent.takeover`).
-   A parked one that is not taken over within 24 hours (`TAKEOVER_BOUND_SECONDS`) is revoked, and so is one on another
-   device, one the owner paired anew, and one whose task is closed after the park.
+   A parked one that is not taken over within 30 days (`TAKEOVER_BOUND_SECONDS`) is revoked, and so is one the owner
+   paired anew, and one whose task is closed or whose later main session a person stops, on any device.
+   Every placement of the next main session prefers the device that keeps the state; a session on another device
+   leaves the orchestrator parked there.
    The
    same revocation follows, in the transaction of the change, when the session stops fitting while it runs: another
    user becomes a member of the private organization (an org log append) or the device is decertified (a
@@ -1667,7 +1671,7 @@ The harness block "Hosted orchestrator" names the fixed instructions.
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
 `orchestrator`, also when closed; ADR-706 §10) has a second channel: its user's own Telegram bot
 (`telegram_bot` record) and the Telegram accounts the user linked explicitly with a one-time code (`telegram.link`).
-The runner of the device that runs that orchestrator's newest main session polls the bot (`05-runner.md` §17.8); a
+The runner of the device that runs that orchestrator's newest main session with a device polls the bot (`05-runner.md` §17.8); a
 text of a linked account's private chat goes to the guest (`POST /v1/sessions/{id}/orchestrator/telegram`), whose
 agent tool signs it with the orchestrator's agent key as a `prompt` of the orchestrator's own task with `channel:
 "telegram"` (`agent-platform telegram-prompt --session`: it checks with `GET /v1/me/orchestrator` that the hub names the

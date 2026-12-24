@@ -7,6 +7,7 @@ amends [ADR-854](854-only-lean-checks-run-automatically.md), [ADR-863](863-heavy
 [ADR-902](902-no-ci-before-review-1.md) (2026-12-10): no run that takes a runner and no platform check starts on a pull
 request before a Review 1 comment names its current head; the label `ci` no longer starts anything by itself.
 Amended by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision of 2026-12-21) for rule 4: the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that rule never serves `DFXswiss/agent`, where a heavy suite starts only on a person's order.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -401,5 +402,6 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
 ## Addendum: the release gate starts the heavy suites of the newest staging head
 
 Decision point 4 no longer holds for the newest head of `staging` in `DFXswiss/agent`: by the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at that head, once per head, in every judging run (`workflow_run`, comment, pull request, dispatch on main and schedule events).
-Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite: a person starts `release suites` by hand on the staging head, and the release gate stays pending until every heavy suite passed on exactly that head.
+Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): point 4 holds for every head again, and no release needs a heavy run on its head; a whole suite starts only when a person orders it.
 Every other branch keeps point 4.

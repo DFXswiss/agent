@@ -1,0 +1,49 @@
+{
+  "at": "2026-11-21T12:00:02.223Z",
+  "general": {
+    "subscriptions": [],
+    "orders": {
+      "least_free": [],
+      "usable_again": []
+    },
+    "sections": [],
+    "preview": {
+      "from": "2026-11-21T12:00:02.223Z",
+      "to": "2026-11-28T12:00:02.223Z",
+      "x": [
+        "2026-11-21T12:00:02.223Z",
+        "2026-11-28T12:00:02.223Z"
+      ],
+      "lines": []
+    },
+    "ahead": null,
+    "history": {
+      "since": "2026-11-21T11:50:00.000Z",
+      "until": "2026-11-21T12:05:00.000Z",
+      "step": 300,
+      "x": [
+        "2026-11-21T11:50:00.000Z",
+        "2026-11-21T11:55:00.000Z",
+        "2026-11-21T12:00:00.000Z"
+      ],
+      "lines": [
+        {
+          "category": "workspace",
+          "provider": "claude",
+          "values": [
+            41.5,
+            null,
+            40.25
+          ]
+        }
+      ]
+    }
+  },
+  "fable": null,
+  "history_page": {
+    "next": "Qm9vdGgtY3Vyc29yLXRlc3.40",
+    "counted": 40,
+    "total": 200,
+    "restarted": false
+  }
+}

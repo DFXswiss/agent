@@ -207,7 +207,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held, hold
+from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK, AuditRow, append_audit, held, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import reads
 from agent_hub.automerge import store as automerge
@@ -240,14 +240,18 @@ NOTICES_MAX = 50
 """The waiting notices one read hands out at most (of links read with their last report first, then the oldest)."""
 ITEMS_MAX = 100
 """The items of one report."""
-STARTS_PER_REPORT = 5
+STARTS_PER_REPORT = 2
 """The most tasks one report starts a main session for (`_lock`, ADR-2431): each start creates a session, its first
 transition, its audit and the routing of its prompts inside the request, so the report's cost grew with its starts up
-to `ITEMS_MAX`, also with every placement after the answer. Only a task the conditions of a start admit counts
-(`_startable`): a task they refuse takes no place, so refused tasks ahead in the items never keep a later one from its
-start. The notice of a task beyond the bound is kept, answered `waits` and started by one of the device's next
-reports, which name the conflict again while it is untold (as `automerge.store.HAND_OVERS_PER_REPORT` bounds the
-hand-overs of a report)."""
+to `ITEMS_MAX`, also with every placement after the answer. A start costs about 40 statements in the request (the
+checks of `_wake`, the item of its task read alone in `_one`, `create_main_session` with the task's state, frames and
+attention record), about 9 ms on a one-core test VM: with five starts a report of `ITEMS_MAX` notices made 238 to 241
+statements and took 87.5 to 97.5 ms at the hub, about half of its time in its starts; with two it made 114 to 115
+statements and took 59.9 to 73.1 ms (#2638, V17). So a report starts two, as it hands over two. Only a task
+the conditions of a start admit counts (`_startable`): a task they refuse takes no place, so refused tasks ahead in the
+items never keep a later one from its start. The notice of a task beyond the bound is kept, answered `waits` and
+started by one of the device's next reports, which name the conflict again while it is untold (as
+`automerge.store.HAND_OVERS_PER_REPORT` bounds the hand-overs of a report)."""
 STATES = ("clean", "conflict", "checking", "merged", "closed")
 ENDED_STATES = ("merged", "closed")
 """A pull request that ended (a closed one the watch reported may be reopened and stays assigned; a merged one is never
@@ -1092,14 +1096,23 @@ def _keep_notices(connection: Connection, kept: Sequence[tuple[Item, UUID]], now
     )
 
 
-def _task_free(connection: Connection, task_id: UUID, *, write: bool) -> bool:
+def _task_free(connection: Connection, task_id: UUID, *, write: bool, audit_tried: bool = False) -> bool:
     """Lock the task row without waiting - `write`: a writer's lock (`taskstate.ROW_LOCK`, `FOR NO KEY UPDATE`, the
     lock a start or another write needs), else `FOR KEY SHARE` (what a kept notice needs) -: False when another
-    transaction holds a lock that conflicts. Never `FOR UPDATE`. The report holds the audit lock by then, and
-    the hub's writers that lock a task row first and audit afterwards (a session's transition,
-    `POST /v1/device/pr-outcomes`) would otherwise wait for it while the report waits for their row (a deadlock); the
-    device reports the conflict again with its next tick. A writer's lock (`taskstate.ROW_LOCK`) and a key share do not
-    conflict, so a kept notice never waits for a writer and a start never waits for an insert that names the task."""
+    transaction holds a lock that conflicts. Never `FOR UPDATE`. The report holds the audit lock by then, so a holder of
+    a conflicting lock can only be a job that only tried the audit lock (`lock_task(..., audit_tried=True)`), and the
+    report never waits for it; the device reports the conflict again with its next tick. A writer's lock
+    (`taskstate.ROW_LOCK`) and a key share do not conflict, so a kept notice never waits for a writer and a start never
+    waits for an insert that names the task.
+
+    The global audit lock comes before the row, only tried (`TRY_AUDIT_LOCK`; False while another transaction holds
+    it): the one lock order of `agent_hub.sessions.taskstate`, so a caller that goes on to `lock_task` and its audit
+    rows never waits for the audit lock while it holds the row - the report holds the lock already (`_lock`, taken again
+    at once), and the jobs that only try the task (`agent_hub.openpulls.store.step`, `agent_hub.coordinator.store.wake`)
+    leave it to their next pass, as for a held row. `audit_tried`: the caller tries the audit lock itself, later, and
+    never waits for it (the sweep of `agent_hub.autofix.wake`, `lock_task(..., audit_tried=True)`)."""
+    if not audit_tried and not cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone())[0]:
+        return False
     strength = "NO KEY UPDATE" if write else "KEY SHARE"  # `ROW_LOCK` or a key share; `test_row_locks` keeps it so
     found = connection.execute(
         f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)

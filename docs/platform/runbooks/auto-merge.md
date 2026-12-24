@@ -155,6 +155,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   Into `develop` of DFXswiss/agent a clean Review 1 and green checks are enough and a session at work holds nothing: Review 2 follows the merge (ADR-1153, amendment of 2026-12-24).
   Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.
 - Before the switch `hub_self_merge` goes on, the evidence report of DFXswiss/agent#2556 (`agent-hub evaluation self-merge --days 3`, hub environment, read only) prints from the stored decisions which heads the hub would have merged by itself and what happened to them; it exits 1 when one of them has an open merge blocker.
+  Where Review 2 follows the merge, a missing Review 2 holds no head back in this report, and its merge blockers are counted apart as `review2_blockers`, without the exit code 1.
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
 ## Merge orders of a person (ADR-1433)
@@ -313,6 +314,10 @@ every pull request a person set `off`.
   - Meaning: the hub's job `prflow.ready` ended without the write; the hub asks for it again, at most three times per
     head
   - Remedy: nothing to do; after the third, `not_ready` with `stopped` above
+- Audited, not told: `readied` with `merge_outdated` or `upstream_error`
+  - Meaning: the hub's own pass asked for the Ready of the head again after an attempt that ended without the write with
+    this code (`automerge.store._ready_failed`), without a device's report
+  - Remedy: nothing to do; the same bound of three per head holds
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")

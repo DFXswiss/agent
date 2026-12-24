@@ -195,7 +195,7 @@ One row per distinct call site: one endpoint in one function.
 | H-58 | src/agent_hub/coordinator/carry.py | `diff` | REST | `GET …/compare/{base}...{sha}` without ETag | Same as H-57 | Per head of a judged run | Reader, core bucket, always counted (note 1) | Merge base and patch-id for the carry | Per head |
 | H-59 | src/agent_hub/coordinator/carry.py | `review2_counts` | REST | `GET …/issues/comments/{id}` | Same as H-57 | Once per carried Review 2 candidate | Reader, core bucket, 304 free (note 1) | Whether the older Review 2 comment counts | Per comment |
 | H-60 | src/agent_hub/coordinator/scope.py | `judge` | REST | `GET …/compare/` × 3 (interdiff, own, reviewed) without ETag | In the `pulls.read` pass, `scope.judge_due` | 3 per task; ≤ 5 tasks per 30 s | Reader, core bucket, always counted (note 1) | Scope of a later Review 1 in the driver state | Per head |
-| H-61 | src/agent_hub/release/facts.py | `read_one` | GraphQL | `pullRequest{state … potentialMergeCommit{oid tree parents}}`, `ref(main){oid}` | Timer `release.facts` `INTERVAL_SECONDS` 30 | Once per open release pull per 30 s, ≤ `PULLS_PER_PASS` 20 | DFX Agent App token `merge.read`; no guard, no `rateLimit` field | `hub.release_fact` | ≤ `MAX_AGE` 180 s, release approval |
+| H-61 | src/agent_hub/release/facts.py | `read_one` | GraphQL | `pullRequest{state … potentialMergeCommit{…} latestOpinionatedReviews}`, `ref(main){oid}` | Timer `release.facts` `INTERVAL_SECONDS` 30 | Once per open release pull per 30 s, ≤ `PULLS_PER_PASS` 20 | DFX Agent App token `merge.read`; no guard | `hub.release_fact` | ≤ `MAX_AGE` 180 s, release approval and its GitHub approval |
 | H-62 | src/agent_hub/merging/github_writer.py | `merged_at` | REST | `GET /repos/{o}/{r}/pulls/{n}` | `merging.execute` 10 s: look, retry, after refusal, after dequeue | Once per look of an enqueued request per `RECHECK_SECONDS` 60 | Writer identity, read scope; no guard (note 10) | Whether the pinned head is merged, and its commit | Seconds; prevents a second merge |
 | H-63 | src/agent_hub/merging/github_writer.py | `_pull` | GraphQL | `pullRequest{id mergeQueueEntry{id}}` | `queued`, `dequeue`, `_enqueue`, `_send` | Once per look per 60 s; 1 to 2 around each queue mutation | Writer identity, read or write scope; no guard (note 10) | Merge queue membership | Seconds |
 | H-64 | src/agent_hub/merging/github_writer.py | `_merge` | REST | `PUT /repos/{o}/{r}/pulls/{n}/merge` | `merging.execute`, a claimed merge request | Once per attempt, ≤ `MAX_ATTEMPTS` 3 | WRITE; writer identity, operation `merge` (note 10) | The merge; state of `hub.merge_request` | Not replaceable |
@@ -228,6 +228,8 @@ One row per distinct call site: one endpoint in one function.
 | H-95 | src/agent_platform/githubapp.py | `_installations` | REST | `GET /app/installations/{id}` or `GET /app/installations?per_page=100` | Same command | Once per named installation, else one list page | App JWT of the company App | Installations stored with the record | Immediate |
 | H-96 | src/agent_platform/prwho.py | `github_author` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Person: command `pr who`, only when no platform session made the pull | Once per command | No credential, limit per address | Author login in the answer | Immediate |
 | H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY` (note 15) | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, ≤ 360 per hour (note 15) | Reader guard, GraphQL points (note 1) | The row's read in `hub.pull_record_pull` | 60 s busy, 30 min quiet |
+| H-98 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/rules/branches/main?per_page=100&page=` | Facts build of the release pull request into `main` of DFXswiss/agent while GitHub answers `blocked` (#2486) | Once per such build × pages ≤ `RULE_PAGES` 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the missing review alone holds the merge | Minutes |
+| H-99 | src/agent_hub/automerge/release_hold.py | `_blocked` | REST | `GET …/pulls/{n}/reviews?per_page=100&page=` | The same build, only once its approvals reach what the rules require (#2486) | Once per such build × pages ≤ 10 | Reader, core bucket, 304 free (note 1) | Fact `review_hold`: whether the newest approval is younger than `SETTLE_SECONDS` 120 s | Seconds after a review |
 
 Notes:
 
@@ -244,11 +246,15 @@ Notes:
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
    It must also have no facts row, a moved head, a `changed_at` after the build's `source_read_at`, or a build older than `REBUILD_S` 300.
-   At most `PER_PASS` 5 builds run per pass of 1 s.
+   Before #2576, at most `PER_PASS` 5 builds ran per pass of 1 s.
    Amended on 2026-12-24 (#2576): a pass builds the changes first, up to `URGENT_PER_PASS` 24, then up to `PER_PASS` 24 of all, `CONCURRENT` 4 builds at once, each taking the next due pull when it starts.
    A pull that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` 480 instead of `REBUILD_S` 300.
    While the guard is slow (below `SLOW_BELOW`), one build reads at a time and only changes are built.
    The builds read in the lane `read` of the hub's meter, REST only (resource `core`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
+   Amended on 2026-12-24 (follow-up of #2576): with the client of the one App of DFX Agent, whose requests are synchronous, one build reads at a time (`hubfacts.at_once`), and each call of `build_due` starts new builds for at most `PASS_S` 30 s.
+   The code-bearing answers fixed by their own SHAs - the commits and comparisons of two SHAs (H-35, H-37, H-38, H-41, H-48, H-51, H-54) - are kept across passes without any patch (`hubfacts.SETTLED`).
+   They are counted reads without an ETag; a rebuild of a head that did not move now sends none of them.
+   The files of a pull (H-16, H-33, H-46) are read by every build, one counted read per rebuild: GitHub lists them at whatever head it holds, which no path names, so they are never kept across passes (#2617).
    A pull request outside the core repositories is never due here: it has no row of `hub.core_pull`, and its facts come from H-97 alone (#2531).
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
 9. `gate_passes` returns true before any request unless `gated` is passed, and `hubfacts._gate_holds` never passes it.
@@ -273,12 +279,17 @@ Notes:
     Amended on 2026-12-24: #2531 gives the operation `pull.lifecycle` a caller behind the switch `pull_records_outside_hub`, the writer `prflow.ready_writer` (H-73).
 15. The read budget of H-97 (#2549): the pass of 1 s takes at most `PER_PASS` 5 rows, so without a further bound it could send 18,000 reads an hour.
     `HOUR_MAX` bounds H-97 to 360 requests in any hour of the hub process, whatever the number of rows; a row that does not fit waits for the next room, the oldest read first.
+    The budget is kept in the memory of each process (`Budget`): it bounds the one reader of one hub process and starts empty after a restart, so two hub processes reading with the same installation would each have their own 360.
     A row is read at most once per `READ_SECONDS` 60 s, and that often only while it is busy: a Ready or a start of its light checks waits, or its head, its records or the facts read changed within `RECENT_SECONDS` 30 min.
-    Otherwise its next read is `QUIET_SECONDS` 30 min after the last one, so 100 quiet open pull requests cost 200 requests an hour.
-    `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and both intervals.
-    `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
+    While the checks of its head are pending its next read is `PENDING_SECONDS` 5 min away; otherwise it is `QUIET_SECONDS` 30 min after the last one, so 100 quiet open pull requests cost 200 requests an hour.
+    A closed row and one `out_of_scope` are read again every `QUIET_SECONDS`, never sooner, until they have not changed for `RECHECK_SECONDS` 7 days; an `out_of_scope` row sends no request at all.
+    A refusal of Ready that a newer read may change makes its row due for the next pass, never sooner than `READ_SECONDS` after its last read.
+    `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and the intervals.
+    `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, the base (#2598), whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
+    A row whose build of its head waits for the merge without a hold counts busy (#2598), so a retarget is read within a minute; it adds no request beyond the 360 an hour.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
+    A row never built goes first, then the oldest build; a build held for good (its head asked already, `held:release_base`, `held:person`, and since #2687 `held:stage`) is built again only once the row changed, and a row out of scope spends no build (#2598).
     Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
     `tests/platform/hub/contexts/test_merge_outside_hub.py` holds the hour's bound.
 
@@ -306,7 +317,7 @@ Notes:
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
 | `COMMENT_PAGES`, `FILE_PAGES` | `automerge/rules/guard.py` | 20, 30 | H-32 to H-34 |
 | `STATUS_PAGES`, `APPROVAL_PAGES` | `automerge/rules/policy.py` | 100, 10 | H-21, H-20 |
-| `RULE_PAGES` | `mergepolicy/inputs.py` | 10 | H-55 |
+| `RULE_PAGES` | `mergepolicy/inputs.py` | 10 | H-55, H-98 |
 | `READS`, `WORKFLOW_PAGES` | `coordinator/checks.py` | 10, 10 | H-25, H-26 |
 | `PASS_SECONDS`, `PER_PASS` | `coordinator/carry.py` | 30.0 s, 5 | H-57 to H-60 |
 | `PASS_SECONDS`, `TAKE`, `RECHECK`, `HORIZON` | `glance/check.py` | 150 s, 5, 30 min, 90 days | H-12 |
@@ -319,6 +330,7 @@ Notes:
 | `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
 | `READ_SECONDS`, `PER_PASS`, `EVENTS_MAX` | `records/outside_read.py` | 60 s, 5, 30 | H-97 (#2531) |
 | `QUIET_SECONDS`, `RECENT_SECONDS`, `HOUR_MAX` | `records/outside_read.py` | 30 min, 30 min, 360 per hour | The read budget of H-97 (#2549, note 15) |
+| `PENDING_SECONDS`, `RECHECK_SECONDS` | `records/outside_read.py` | 5 min, 7 days | The read budget of H-97 (the review findings of #2549, note 15) |
 | `INTERVAL_SECONDS`, `LIMIT` | `records/outside_write.py` | 10 s, 20 | H-73 for a Ready outside the core list (#2531) |
 | `PER_PASS`, `HOUR_MAX` | `records/outside_merge.py` | 1, 30 per hour | H-14 to H-56 of a pull request outside the core list (#2558, note 16) |
 | `INTERVAL_SECONDS`, `LIMIT` | `records/outside_merge.py` | 10 s, 20 | Job `records.outside_merge`: asks E4, no request to GitHub (#2558) |
@@ -390,9 +402,11 @@ Symbols:
 - B: the facts builds per hour.
 
 From the code, B is at least 12 × D (`REBUILD_S` 300) plus one per recorded change of a due pull.
-B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
+Before #2576, B was at most 18,000 (`PER_PASS` 5 × 3,600 passes of 1 s); that bound no longer holds.
 Amended on 2026-12-24 (#2576): B is 12 × the due pulls that can be merged as they are plus 7.5 × those that cannot (`REBUILD_UNMERGEABLE_S` 480), plus one per recorded change.
 At most `CONCURRENT` 4 builds read at once, so at most 4 of their requests are in flight.
+Amended on 2026-12-24 (follow-up of #2576): B is at most `hubfacts.at_once` × 3,600 divided by the seconds of one build, 4 with the reader App's client and 1 with the client of the one App of DFX Agent.
+A rebuild of a head that did not move sends none of the commit and comparison reads of note 7 again, only the files of its pull, one counted read per rebuild.
 
 ### Formulas
 
@@ -603,6 +617,8 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-95 | `b` | `installation`, `installation_target` | The read; not planned: a person's command | - |
 | H-96 | `a` | `pull_request` `opened` (the author) | The read; not planned: a person's command | - |
 | H-97 | `b` | `pull_request`, `check_suite`, `status`, `push` to the default branch | The read on its interval until the mirror serves those facts | S6 |
+| H-98 | `c-event` | `repository_ruleset`, `branch_protection_rule`, `branch_protection_configuration` | The kept read of H-53 | S6 |
+| H-99 | `a` | `pull_request_review` | The kept reviews of H-43 | S8 |
 
 Notes to the verdicts:
 

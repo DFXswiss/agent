@@ -2170,6 +2170,25 @@
       "owner": "BROWSER-NO-PICTURES"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/release-review",
+      "name": "device-request-release-review",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_addressed"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-request-release-review.request.json",
+      "response": "api/device-request-release-review.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1821"
+    },
+    {
       "method": "PUT",
       "path": "/v1/device/contexts/{object}/chunks/{index}",
       "name": "device-context-chunk-put",
@@ -9912,6 +9931,25 @@
       "request": "api/deploy-targets-create.request.json",
       "response": "api/deploy-targets-create.response.json",
       "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/deploy-attention",
+      "name": "orgs-deploy-attention",
+      "section": "4.21",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/orgs-deploy-attention.request.json",
+      "response": "api/orgs-deploy-attention.response.json",
+      "read_resource": "org.deploy_attention",
       "streaming": false,
       "owner": "ADR-849"
     },

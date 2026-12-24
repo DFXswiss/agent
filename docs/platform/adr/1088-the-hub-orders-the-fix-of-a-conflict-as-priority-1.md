@@ -3,6 +3,8 @@
 Status: Proposed (2026-12-14); amends [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (with both amendments), [ADR-084](084-fix-conflicts-by-merge-commit.md) section 3 (the instruction text v2) and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) (the responsible task).
 Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone - no platform commit lands on a task branch, the conflict notice the context names as `keeper.TEXTS` `CONFLICT` is the conflict watch's `watch.NOTICE`, and where the device's hand-over below holds back "the keeper's nor the watch's" notice,
 only the watch's is left; the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused.
+Amended on 2026-12-24 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addenda "The hub leads every pull request" and "A draft without a change stands still for nobody"):
+while the switch `hub_leads_pulls` is on, a conflict the coordinator orders, or ordered on this head before, gets no order here; every other conflict is ordered as below, and the coordinator waits for an order that stands here instead of giving its own.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no

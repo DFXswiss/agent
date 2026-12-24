@@ -24,8 +24,10 @@ device reads GitHub for this decision. Per pull request, in one transaction (`de
     task: audited once per pull request and head, and nobody is told;
   - a fork whose owner has not installed the platform's App (`pulls.APP_SLUG`, I-6): `blocked/fork_unwritable` before
     any order, with the install link as its step (`blocked.step`);
-  - while the hub leads every pull request (`hub_leads_pulls`), one its coordinator drives for the responsible task: no
-    order here, since the coordinator orders the base merge at once (`_led`);
+  - while the hub leads every pull request (`hub_leads_pulls`), one whose conflict its coordinator orders for the
+    responsible task: no order here, since the coordinator orders the base merge at once (`_led`); one the coordinator
+    drives but gives no conflict job (its label `waits-for:<login>`, a head without a change, or a question to the
+    person that a conflict does not end) is ordered here as before;
   - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
     whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
   - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `autofix.instruction`)
@@ -526,6 +528,30 @@ def hold(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool = Fa
         raise busy() from None  # the transaction is rolled back: nothing of the request is kept
     connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (before,))
     return held
+
+
+_REPAIRING = (
+    "SELECT EXISTS (SELECT 1 FROM hub.pr_fix WHERE pull_id = %s AND head_sha = %s AND state = ANY(%s)"
+    " AND cleared_at IS NULL)"
+)
+"""An order of the pull request's head stands: ordered, handed or taken, and no clean read cleared it (`repairing`)."""
+
+
+def repairing(connection: Connection, pull_id: UUID, head: str, *, conflict: bool) -> bool:
+    """Whether an order of auto-fix for the head stands, which the coordinator that leads the pull request waits for
+    instead of ordering the same conflict again (`agent_hub.coordinator.machine.Facts.fix_open`). For a `conflict` the
+    pull request's advisory lock (`PULL_LOCK`) is tried first and kept until the coordinator's decision is committed: so
+    auto-fix, which reads that decision under the same lock (`hold`, `_led`), never orders beside it; a lock another
+    transaction holds counts as an order that stands, and the next pass reads again."""
+    if conflict:
+        tried = connection.execute(
+            "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id))
+        ).fetchone()
+        if not cast(tuple[bool], tried)[0]:
+            return True
+    # a statement of its own after the lock, so it reads what the holder before committed
+    row = connection.execute(_REPAIRING, (pull_id, head, [*OPEN, TAKEN])).fetchone()
+    return bool(cast(tuple[bool], row)[0])
 
 
 def _row(connection: Connection, pull_id: UUID, org_id: UUID, *, wait: bool) -> bool:

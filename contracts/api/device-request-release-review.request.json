@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-request-release-review.request.json",
+  "title": "POST /v1/device/requests/{id}/release-review request",
+  "description": "Body of POST /v1/device/requests/{id}/release-review (03-api.md section 6.1, ADR-1821 section 7): no field.",
+  "$ref": "../common.json#/$defs/empty"
+}

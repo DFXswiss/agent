@@ -6,6 +6,7 @@
 - `trusted_target`: the trusted configuration of the hub's host is loaded (`trust.current`; else `trust_unavailable`),
   the request names exactly its bound target, and that target is live in the workgroup with exactly the configured
   device key (else `target_untrusted`): a target a member created through the API never authorizes a release.
+- `bound_target`: that one target for a reader of the workgroup (the rollout steps of section 11), None without it.
 - `allowlisted`: an approval key counts only when its fingerprint is one of the receiving device's allowlisted keys
   (`trust.Trust.fingerprints`), else `key_not_allowlisted`.
 - `check_merge`: the executor's check right before its single write of a merge into `main` of `dfxswiss/agent`
@@ -14,7 +15,9 @@
   bound one with the configured device key (else `release_untrusted`); the request has not expired
   (`release_expired`); stored approvals of `REQUIRED` distinct allowlisted fingerprints, each by a still active approval
   key of its person, verify again over the text (else `release_unapproved`); and the hub's facts still name its head,
-  base commit and merge tree (`release_stale`). Without the platform's relying party (`relying`, set by the executor's
+  base commit and merge tree (`release_stale`). Facts the hub does not have - none, older than `facts.MAX_AGE`, or no
+  merge GitHub computed yet - are no change of the release: `FACTS_MISSING`, which the executor waits out for a
+  bounded time and never writes on (`unseen`). Without the platform's relying party (`relying`, set by the executor's
   job from the hub's configuration) nothing verifies: `release_unapproved`.
 """
 
@@ -37,6 +40,9 @@ Connection = psycopg.Connection[Any]
 REQUIRED = 1
 """Approvals of distinct allowlisted key fingerprints that order the merge (ADR-1821 section 4): the one place of the
 number at the hub, for the approval route and for the executor's check."""
+FACTS_MISSING = "review_facts_missing"
+"""The hub has no fresh facts to compare the release with (`check_merge`): nothing is written; also the reason of a
+merge request that ran out of time so (`agent_hub.merging.executor`), after which it may be approved again."""
 _ORDERED = (
     "SELECT id, text, target, created_at FROM hub.release_request WHERE merge_request_id = %s AND org_id = %s"
     " AND wg_id = %s AND state = 'ordered'"
@@ -113,6 +119,15 @@ def trusted_target(connection: Connection, wg: UUID, target: UUID) -> str | None
     return None
 
 
+def bound_target(connection: Connection, wg: UUID) -> UUID | None:
+    """The one production target an operator bound on the hub's host, when it is live in `wg` with exactly the
+    configured device key (`trusted_target`); None otherwise. The trust holds one target, so there are never several."""
+    found = trust.current()
+    if found is None or trusted_target(connection, wg, found.target) is not None:
+        return None
+    return found.target
+
+
 def allowlisted(fingerprint_: str) -> bool:
     """The key of `fingerprint_` is one of the receiving device's allowlisted approval keys (memory only)."""
     found = trust.current()
@@ -155,8 +170,8 @@ def _ordered(connection: Connection, row: tuple[Any, ...]) -> tuple[tuple[Any, .
 
 def check_merge(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
     """The executor's check of a merge request into `main` of `dfxswiss/agent` (module docstring): None when it may be
-    written, else `release_unapproved`, `release_untrusted`, `release_expired` or `release_stale`. `row` is a
-    `merging.requests.COLUMNS` row."""
+    written, else `release_unapproved`, `release_untrusted`, `release_expired`, `release_stale` or `FACTS_MISSING`.
+    `row` is a `merging.requests.COLUMNS` row."""
     org, wg = row[1], row[2]
     rp = _Known.relying
     ordered = None if rp is None else _ordered(connection, row)
@@ -169,5 +184,18 @@ def check_merge(connection: Connection, row: tuple[Any, ...], now: datetime) -> 
         return "release_expired"
     if _verified(connection.execute(_PROOFS, (found[0],)).fetchall(), release.text, rp) < REQUIRED:
         return "release_unapproved"
-    moved = facts.check(connection, org, release, now) or facts.moved_since(connection, org, release, found[3])
-    return None if moved is None else "release_stale"  # the facts of now, or a change observed since (also reverted)
+    moved = _moved(connection, org, found, release, now)
+    if moved is None:
+        return None
+    return FACTS_MISSING if moved in facts.UNSEEN else "release_stale"
+
+
+def _moved(connection: Connection, org: UUID, found: tuple[Any, ...], release: Release, now: datetime) -> str | None:
+    """A change observed since the release request was created (also reverted since), else what the facts of now say."""
+    return facts.moved_since(connection, org, release, found[3]) or facts.judge(connection, org, release, now)
+
+
+def unseen(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
+    """Whether nothing but missing facts keeps the hub from judging the release of the merge request `row`."""
+    ordered = _ordered(connection, row)
+    return ordered is not None and _moved(connection, row[1], *ordered, now) in facts.UNSEEN

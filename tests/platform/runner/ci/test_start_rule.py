@@ -3,7 +3,8 @@
 exists; a heavy check never starts by itself - not after a Review 1
 comment, not on the head of a release rule other than `staging` -> `main`, not when the draft becomes ready - only on a
 person's manual command `/agent-ci run <head sha> [<check> ...]`, for exactly that head, or once per head of the
-release pull request `staging` -> `main` (ADR-1929); a newer head cancels the checks of the older one at once."""
+release pull request `staging` -> `main` of a repository whose controller entry holds that release rule
+(ADR-1929), which DFXswiss/agent never gets (ADR-2559); a newer head cancels the checks of the older one at once."""
 
 from __future__ import annotations
 
@@ -1641,6 +1642,20 @@ def test_a_seeding_repository_applies_nothing_from_an_incomplete_read_and_keeps_
 # --- ADR-1929: the release pull request `staging` -> `main` runs its heavy checks by itself ---------------------------
 
 RELEASES = [{"head": "develop", "base": "staging"}, {"head": "staging", "base": "main"}]
+
+
+def test_the_documented_entry_of_this_repository_starts_no_heavy_check() -> None:
+    """ADR-2559: a heavy suite of DFXswiss/agent starts only on a person's order, so no document gives its controller
+    entry the release rule `staging>main`, which starts every heavy check by itself (ADR-1929)."""
+    root = Path(__file__).resolve().parents[4]
+    entries = [
+        line
+        for path in [*(root / "docs").rglob("*.md"), root / "CONTRIBUTING.md"]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if "repo=DFXswiss/agent," in line
+    ]
+    assert entries
+    assert [line for line in entries if "release=staging>main" in line] == []
 
 
 def _released(tmp_path: Path, **changes: Any) -> tuple[Controller, Any, Any, list[float], list[str], list[Order]]:

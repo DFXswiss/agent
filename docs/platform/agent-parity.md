@@ -52,8 +52,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 The rows deploy-targets-list, deploy-target-add, deploy-target-ask and deploy-target-retire describe the deploy targets of its section 4, which the web client and the tool both offer.
 Registering an approval passkey (release-keys-add) and giving an approval (release-approve) stay `n/a` for the tool: each is the person's gesture with their own authenticator (ADR-849 section 5, ADR-1528 section 3).
 The device's routes `POST /v1/deploy-targets/{id}/proposals` and `PUT /v1/deploy-targets/{id}/status` are the device's alone and no row names them; `GET /v1/deploy-targets/{id}/entries` is read by the device and by a member (release-request-show).
-The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` (ADR-849 steps 6 to 8) are not built yet, so no row names them.
-The change that builds each adds its rows, its route mappings and its guide example, in the web client and in the tool together.
+The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) are not built yet; the rows deploy-request-show and deploy-approve name them as gaps.
+The change that builds them fills those rows with their commands, route mappings and guide examples.
+The records of open deploy requests and their notification `deploy.attention` (ADR-849 step 8) are the row deploy-pending with its route `GET /v1/orgs/{org}/deploy-attention`, `n/a` for the tool until step 7 brings `deploy pending`.
 
 ## Actions
 
@@ -203,7 +204,7 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Command: `credentials rotate`
   - State: done
 - Action: org-kas-store
-  - Screen: settings/credentials, the organization's KAS login (ADR-418 as amended on 2026-12-23, switch `org_kas`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
+  - Screen: settings/credentials, the organization's KAS login (ADR-418 as amended on 2026-12-23, switches `org_kas` and `org_subscriptions`) - in the card an organization's row opens, on the landing page `/subscriptions/access` and its full list `/subscriptions/access/kas` (screens/subscriptions)
   - Command: `credentials set-kas --login --org`
   - State: done
 - Action: org-kas-show
@@ -507,14 +508,14 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - State: n/a
 - Action: release-request-show
   - Screen: screens/github-pull (the card "Production release" of the release pull request `staging` -> `main` of DFXswiss/agent: the newest proposal of the release target checked as the gate checks it and the hub's state of its approvals, ADR-1821)
-  - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered)
+  - Command: `release request --wg --pull` (the release target, its newest proposal for the pull request opened with the reader key, the device's signature and the text checked as the client checks them, and the hub's state, count and reason as answered, with the merge request's reason while the review at GitHub is missing)
   - State: done
 - Action: release-rollout-show
-  - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the device's newest signed status, ADR-1821 section 11)
-  - Command: `release rollout --wg --pull` (the same records from the same signed status, checked as the client checks them)
+  - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the newest signed status of the bound target's device, ADR-1821 section 11)
+  - Command: `release rollout --wg --pull` (the same records from the same signed status of the bound target, checked as the client checks them, both against the shared cases of the contracts)
   - State: done
 - Action: release-approve
-  - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub, ADR-1821 section 4)
+  - Screen: screens/github-pull (the approval with one approval key in the card "Production release": the signature sealed to the device's mailbox, then given to the hub together with the sealed request for the person's GitHub approval, whose state the card shows, ADR-1821 sections 4 and 7)
   - Command: (none: an approval is the person's gesture with their own approval key over exactly the shown text, ADR-849 section 5, ADR-1821, ADR-1528 section 3)
   - State: n/a
 - Action: deploy-request-show
@@ -541,6 +542,10 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Screen: screens/wg-settings (retire a target: kept readable, it takes no entry any more, ADR-849 section 4)
   - Command: `deploy target-retire --wg --id`
   - State: done
+- Action: deploy-pending
+  - Screen: screens/home (the open deploy requests that wait for the person's approval, each with the link to its approval page, and their full list `/o/:org/deploys`, ADR-849 section 7)
+  - Command: (none in this step: the tool's `deploy pending` of ADR-849 step 7 lists the open requests of the targets the person reads)
+  - State: n/a
 - Action: passkey-forget-browser
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
   - Command: (forgets the unlock key this browser keeps without passkey PRF; an agent keeps no such key)
@@ -1756,6 +1761,8 @@ The change that builds each adds its rows, its route mappings and its guide exam
   - Actions: attention-view, attention-list, home-overview-list
 - Route: `GET /v1/orgs/{org}/attention/summary`
   - Actions: attention-view, home-overview
+- Route: `GET /v1/orgs/{org}/deploy-attention`
+  - Actions: deploy-pending
 - Route: `GET /v1/orgs/{org}/tasks/counts`
   - Actions: tasks-dashboard
 - Route: `POST /v1/orgs/{org}/milestones`
@@ -2244,7 +2251,7 @@ Every request is audited with its agent for its user.
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
-- Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while `org_kas` is on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
+- Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while both `org_kas` and `org_subscriptions` are on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
   - Hosted orchestrator: refused (`not_in_session`); the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of `/v1/orgs/{org}/kas` and on the rotation while the organization holds the KAS login, and lists no `kas` item for it; the reveal's audit route refuses every agent
   - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1)
 - Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)

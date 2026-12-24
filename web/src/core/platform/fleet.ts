@@ -145,6 +145,8 @@ export interface VmCheck {
  *  (`ci_pulls`; repository and number from the hub's own records, null while it has none). */
 export interface CiPull {
   readonly vm_id: string;
+  /** With `vm_id` the key of its VM: a random VM ID may repeat, so the hub names the pair. */
+  readonly session_id: string;
   readonly sha: string | null;
   readonly repo: string | null;
   readonly number: number | null;
@@ -259,7 +261,8 @@ export interface Fleet {
   readonly hardware_total: HardwareTotal | null;
   /** The hub's `work_state`; null from an older hub or when malformed (shown as "not known"). */
   readonly work_state: WorkState | null;
-  /** The head and pull request of the CI checks of the reader's own organizations, by VM; empty for any other. */
+  /** The head and pull request of the CI checks of the reader's own organizations, by VM and session
+   *  (`ciPullKey`); empty for any other. */
   readonly ci_pulls: ReadonlyMap<string, CiPull>;
   readonly devices_truncated?: boolean;
   readonly vms_truncated?: boolean;
@@ -316,14 +319,26 @@ function checkOf(value: unknown): VmCheck | null | undefined {
   return { check: value.check, check_id: value.check_id };
 }
 
-/** The hub's `ci_pulls` by VM; malformed entries are left out, an older hub sends none (empty). */
+/** The key of a CI VM's entry in `ci_pulls`: its VM and session, as the hub keys an assignment (a random VM ID may
+ *  repeat); null for a VM without a session, which has no entry. */
+export const ciPullKey = (vmId: string, sessionId: string | null): string | null =>
+  sessionId === null ? null : `${vmId} ${sessionId}`;
+
+/** The hub's `ci_pulls` by VM and session (`ciPullKey`); malformed entries are left out, and so is an entry without
+ *  its session (a hub before the follow-up of #1888): it is not matched, never shown on another VM of the same ID. */
 export function ciPullsOf(value: unknown): ReadonlyMap<string, CiPull> {
   const found = new Map<string, CiPull>();
   if (!Array.isArray(value)) return found;
   for (const item of value) {
-    if (!isRecord(item) || !isText(item.vm_id) || !isTextOrNull(item.sha) || !isTextOrNull(item.repo)) continue;
-    if (!isPositiveOrNull(item.number)) continue;
-    found.set(item.vm_id, { vm_id: item.vm_id, sha: item.sha, repo: item.repo, number: item.number });
+    if (!isRecord(item) || !isText(item.vm_id) || !isText(item.session_id)) continue;
+    if (!isTextOrNull(item.sha) || !isTextOrNull(item.repo) || !isPositiveOrNull(item.number)) continue;
+    found.set(`${item.vm_id} ${item.session_id}`, {
+      vm_id: item.vm_id,
+      session_id: item.session_id,
+      sha: item.sha,
+      repo: item.repo,
+      number: item.number,
+    });
   }
   return found;
 }

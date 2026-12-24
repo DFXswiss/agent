@@ -3,13 +3,13 @@
 Status: Proposed (2026-12-24).
 It applies [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4 ("accept and return") to the routes that placed a number of new sessions inside one request.
 It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts after a stored model credential), [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (the sessions a conflict report starts) and [ADR-075](075-resource-choice.md) section 6 (the re-scheduling after a task's placement change) in when the placement happens, and in two more points.
-Of ADR-608 it changes how many tasks one report starts: at most five of the tasks a start is allowed for, the others with the device's next reports; a task a start is refused for takes no place (decision 7).
+Of ADR-608 it changes how many tasks one report starts: at most two of the tasks a start is allowed for (five until #2638), the others with the device's next reports; a task a start is refused for takes no place (decision 7).
 Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most five, the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the write's durable mark (decision 8).
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
 - Summary: A request that would place a number of sessions creates them waiting, or leaves the waiting ones as they are, and the scheduler's worker places every waiting session of the workgroup right after the answer, by the rule of the re-scheduling; until then the task is `scheduling` without a reason.
-  A conflict report starts at most five of the tasks a start is allowed for, and a credential write creates at most five attempts itself and leaves the others to the worker, and the job `scheduler.reschedule` creates every one the worker did not.
+  A conflict report starts at most two of the tasks a start is allowed for, and a credential write creates at most five attempts itself and leaves the others to the worker, and the job `scheduler.reschedule` creates every one the worker did not.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -45,17 +45,18 @@ Of ADR-079 section 4 it changes the rule that every attempt is created in the tr
    The task's history gains one transition, `scheduling` without a reason, before `starting`.
 6. The answer of `PUT /v1/tasks/{task}/placement` is the task as the request committed it, read in its transaction; the placement follows as frames.
    The web client keeps the newer of a row and a frame (`staleTask`), and the agent tool reads nothing of the answer's sessions.
-7. A report of `POST /v1/device/pr-watch` starts at most `contexts.watch.STARTS_PER_REPORT` (5) tasks, the first in the order of its items among the tasks a start is allowed for.
+7. A report of `POST /v1/device/pr-watch` starts at most `contexts.watch.STARTS_PER_REPORT` (2) tasks, the first in the order of its items among the tasks a start is allowed for.
    With every placement after the answer, the creation of a start (the session, its first transition, its audit and the routing of its prompts) still runs in the request, so the report's cost grew with its starts up to `ITEMS_MAX` (100).
+   The bound was five until #2638, which measured a start at about 40 statements and 9 ms in the request and a report of 100 notices with five starts at 238 to 241 statements and 87.5 to 97.5 ms at the hub, about half of its time in its starts, and with two at 114 to 115 statements and 59.9 to 73.1 ms ([V17](../hub-call-inventory/V17.md)).
    Before it takes any lock, the report decides for every item with a notice of an open task whose newest main session ended the conditions of a start that need no lock of the task (`contexts.watch._startable`).
    They are: the session is not `stopping`, no person stopped it, this watch, auto-fix or the guard of open pull requests did not start it, the closing of its task did not end it, and a failure is one HOT-51 answers and has not given up on (`_may_restart`).
    They also include the two conditions the report checks before it wakes a task (`_conflict`): no session of the task was told of the reported conflict (a told one is answered `told`), and no other transaction holds the task row against the lock of a writer (`_task_free`).
    The task row is probed with `SKIP LOCKED` in a savepoint that is rolled back, so the probe keeps no lock before the report's own locks.
    It reads them in one statement for every such item, with the facts of HOT-51's own decision (`sessions.recovery.applies_on`) and, for a failure HOT-51 may answer, HOT-51's count of attempts (`sessions.recovery.ATTEMPT_NUMBER_SQL`, the one expression of `recovery.attempt_number`), so a report reads the same few statements whatever its candidates and that read is bounded by the report's items.
-   Only a task these conditions admit takes one of the five places; a task they refuse takes none, so refused tasks ahead in the items never keep a later task from its start.
+   Only a task these conditions admit takes one of the two places; a task they refuse takes none, so refused tasks ahead in the items never keep a later task from its start.
    The report takes the prompt locks of the chosen tasks in the order of their IDs, and decides every condition again under the task's lock (`_wake`); a task whose facts changed in between waits for the next report.
    The notice of a refused task is kept and answered `waits` for the task's next session; the notice of a further admitted task is kept and answered `waits` as well, as for a task whose session ended after the report's locks, and the device names the untold conflict again in its next report, which starts it.
-   This follows the bound of the report's hand-overs (`automerge.store.HAND_OVERS_PER_REPORT`).
+   This follows the bound of the report's hand-overs (`automerge.store.HAND_OVERS_PER_REPORT`, also two).
    The notices the report keeps for the items of its batch (tasks it may not start) are kept before its first item in two statements for all of them (`contexts.watch._kept_notices`: one key share of their task rows with `SKIP LOCKED`, one insert of the free ones by the same rule).
    Its live frames read the watch of their links once per workgroup after the last item, so neither grows by a statement per item; an item the batch leaves to `_one` probes and keeps its own.
    Creating the starts on the worker instead would answer `started` before the start's own decision under the task's lock; the start stays in the request, bounded.
@@ -89,7 +90,7 @@ Of ADR-079 section 4 it changes the rule that every attempt is created in the tr
 - The routes answer within the bound: the request's cost per session is the creation of a waiting session, and the placements run on the worker, each statement in a short transaction of its own and within the bound.
 - The figures of the timing tests are in the inventory entries [V-PR2431](../hub-call-inventory/V-PR2431.md), [V48](../hub-call-inventory/V48.md) and [V17](../hub-call-inventory/V17.md).
 - A session waits a little longer before its device knows of it: the time of the worker's queue, usually a few milliseconds after the answer.
-- A report that names more than five conflicts of tasks a start is allowed for starts the rest with the device's next reports: a round of the watch every 120 s, or 15 s after a `push` or `pull_request` event of GitHub, so 100 such conflicts are started within 20 rounds instead of one.
+- A report that names more than two conflicts of tasks a start is allowed for starts the rest with the device's next reports: a round of the watch every 120 s, or 15 s after a `push` or `pull_request` event of GitHub, so 100 such conflicts are started within 50 rounds instead of one.
 - An owner with more than five tasks waiting for model access sees the sixth and later continued right after the answer, or within 15 s when the hub process ended before its worker ran; no task stays `failed` for a lost queue, as no task did before this decision (HOT-51, [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
 - The job `scheduler.reschedule` runs one more read every 15 s, of the open marks through a partial index that holds only them; the figures are in [V48](../hub-call-inventory/V48.md).
 - One new table (`model_retry_due`, one row per owner that ever left tasks) and one partial index of `hub.task` (`task_model_access_failed`); a write of a task's state that changes only its reason now updates the task's indexes.

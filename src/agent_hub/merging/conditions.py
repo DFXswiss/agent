@@ -5,7 +5,8 @@ It reads the hub's own tables only, in at most five statements, each by a key or
 (ADR-1191), and judges nothing itself:
 
 - `PULL`: the reader's row of the pull request, its kept facts, the stored decision with the outcome of every rule
-  (`hub.core_pull_decision.rules`), the hub's newest start of its light checks and the organization's freeze; no row,
+  (`hub.core_pull_decision.rules`), the hub's newest start of its light checks, the organization's freeze and the job or
+  wait of the coordinator that leads it for a task of the workgroup; no row,
   `404 not_found`, unless a task of the workgroup is linked to it (as `agent_hub.merging.requests.PULL`);
 - `CHECKS`: the check runs and statuses of the head and of GitHub's merge commit, and how long a running one usually
   takes;
@@ -34,6 +35,7 @@ from agent_hub.automerge.store import conditions_of
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints, engine, tree
+from agent_hub.merging import policy
 from agent_hub.merging.requests import PULL_OFF
 from agent_hub.orgs import rights
 
@@ -41,7 +43,8 @@ Connection = psycopg.Connection[Any]
 READ_AUDIT = "read.workgroup.merge_conditions"
 
 PULL = (
-    "SELECT r.id, r.org_id, p.state, p.base, p.head_sha, p.mergeable, p.read_at, p.created_at,"
+    "SELECT r.id, r.org_id, p.state, p.base, p.head_sha,"
+    " CASE WHEN p.mergeable_current THEN p.mergeable END, p.read_at, p.created_at,"
     " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL ELSE jsonb_build_object('approvals', f.facts -> 'approvals',"
     " 'head_at', f.facts -> 'head_at', 'check_details', f.facts -> 'check_details') END, f.failure, f.built_at,"
     " f.source_read_at, p.changed_at, r.reader, r.read_error, r.read_failure, f.checks_read, f.merge_sha,"
@@ -49,7 +52,18 @@ PULL = (
     " (SELECT COALESCE((SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key"
     " ORDER BY x.outcome = 'claimed' LIMIT 1), 'recorded') FROM hub.core_pull_intent i"
     " WHERE i.repo_id = p.repo_id AND i.number = p.number AND i.head_sha = p.head_sha AND i.mode = 'live'"
-    " AND i.kind IN ('ci_dispatch', 'ci_recover') ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1)"
+    " AND i.kind IN ('ci_dispatch', 'ci_recover') ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1),"
+    " d.source_changed_at IS DISTINCT FROM p.changed_at,"
+    # the coordinator's state of the pull request at this head: the driver state's own one or one of its `others`, which
+    # only the one task that drives it keeps (`agent_hub.coordinator.store.SOLE`)
+    " (SELECT jsonb_build_object('job', k.state -> 'order' ->> 'kind', 'reason', k.state ->> 'wait_reason')"
+    " FROM hub.core_pull_task dt JOIN hub.task o ON o.id = dt.task_id AND o.wg_id = w.id AND o.state <> 'closed'"
+    " JOIN hub.task_mode tm ON tm.task_id = o.id AND tm.mode = 'coordinator' AND tm.state = 'on'"
+    " CROSS JOIN LATERAL (SELECT tm.driver_state AS state UNION ALL"
+    " SELECT tm.driver_state -> 'others' -> (r.full_name || '#' || p.number)) k"
+    " WHERE dt.repo_id = p.repo_id AND dt.number = p.number AND k.state ->> 'repo' = r.full_name"
+    " AND k.state ->> 'number' = p.number::text AND k.state ->> 'head' = p.head_sha"
+    " ORDER BY dt.task_id = p.responsible_task DESC NULLS LAST, dt.task_id DESC LIMIT 1)"
     " FROM hub.wg w JOIN hub.core_repo r ON r.org_id = w.org_id AND r.full_name = %(repo)s"
     " AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
@@ -141,6 +155,22 @@ def _named_state(names: tuple[str, ...], read: bool, found: Sequence[tree.Check]
     return check_rules.named_state(names, runs, statuses)
 
 
+def _executor_ready(org: UUID) -> bool:
+    """Whether the hub's executor can merge for the organization now, from memory, as auto-merge asks it before it hands
+    a merge over (`automerge.store._writable`)."""
+    writable = policy.hand_over_orgs()
+    return policy.hands_over() and (writable is None or str(org).lower() in writable)
+
+
+def _merge_check_changed(rows: Sequence[tuple[Any, ...]], head: str, decided_at: datetime | None) -> bool:
+    """Whether a check of GitHub's merge commit (`CHECKS`) that did not pass was written after the facts the decision
+    used: `hub.core_pull.changed_at` moves for the checks of the head alone."""
+    return decided_at is not None and any(
+        of != head and read_at > decided_at and conclusion not in ("success", "neutral", "skipped")
+        for _kind, _name, _workflow, _status, conclusion, _id, read_at, _started, _usual, of in rows
+    )
+
+
 def _details(kept: Any) -> tree.Details | None:
     """The kept details of the checks (`check_details`); None for a build without them."""
     if not isinstance(kept, dict):
@@ -160,7 +190,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         raise HubError("not_found")
     (repo_id, org, state, base, head, mergeable, read_at, created) = pull[:8]
     (built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure) = pull[8:17]
-    (checks_read, merge_sha, decided_head, blockers, version, assessed_at, facts_at, rules, frozen, start) = pull[17:]
+    (checks_read, merge_sha, decided_head, blockers, version, assessed_at, facts_at, rules, frozen, start) = pull[17:27]
     heads = [head] if merge_sha is None or built_head != head else [head, merge_sha]
     rows = connection.execute(CHECKS, (repo_id, heads)).fetchall()
     found = tuple(tree.Check(*row[:9]) for row in rows)
@@ -190,6 +220,8 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         decided_head=decided_head,
         decision_blockers=tuple(blockers or ()),
         policy_current=version == engine.VERSION,
+        outdated=bool(pull[27]) or _merge_check_changed(rows, head, facts_at),
+        executor_ready=_executor_ready(org),
         facts_at=facts_at,
         assessed_at=assessed_at,
         checks_read=checks_read is True,
@@ -215,6 +247,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         frozen=bool(frozen),
         base_busy=bool(busy),
         attempt=None if newest[0] is None else tree.Attempt(*newest),
+        driver=None if pull[28] is None else tree.Driver(pull[28]["job"], pull[28]["reason"]),
     )
 
 

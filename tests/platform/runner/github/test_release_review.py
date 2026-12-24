@@ -1,0 +1,642 @@
+"""U-RUN-github: `github.release_review` (05-runner.md section 11.1, ADR-1821 section 7) through the real request frame:
+the central executor writes one approving review of exactly the released commit through the person's own account, and
+nothing at all unless the person signed the request, every check of the text, the passkey signature and the account
+holds and the hub lets it write. The write is the only request to GitHub (`GitHub` fails every other one); after an
+unclear answer it is repeated only when the hub, whose facts are newer than the write, asks for it. A device no central
+certificate names refuses the request.
+
+Red on the old state: the executor read the account, the pull request, `main` and the reviews at GitHub before every
+write; and nothing tied the body to the release the hub approved, so another signed text was written as well."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import struct
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from agent_hub.release import review
+from agent_hub.release import text as hub_text
+from agent_runner.credentials.cache import opened
+from agent_runner.crypto.deploysig import sshsig
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.github import release_review, release_text
+from agent_runner.github.client import GitHubClient, GitHubOptions
+from agent_runner.model import gateways
+from agent_runner.requests.service import service_for
+from agent_runner.sync.http import HubTransportError
+
+from ..central.kit import DEVICE, central, certificate
+from ..credentials.kit import ALICE, WALL, CredHub, Env, github_body, kit_env, make_record, seal_request
+from ..reconcile.rig import HUB_URL
+from ..requests.test_agents import agent_world
+from ..settle import settle
+
+Json = dict[str, Any]
+PULL, BASE, HEAD, TREE = 2274, "1" * 40, "2" * 40, "3" * 40
+NOW = datetime.fromtimestamp(WALL, UTC).replace(microsecond=0)
+RP, ORIGIN = "127.0.0.1", HUB_URL
+KIND = "github.release_review"
+
+
+def release(**changes: Any) -> str:
+    fields = {"pull": PULL, "base": BASE, "head": HEAD, "tree": TREE, "nonce": "0" * 32}
+    times = {"issued": NOW - timedelta(minutes=5), "not_after": NOW + timedelta(hours=12)}
+    return hub_text.render(**{**fields, **times, **changes})
+
+
+class Passkey:
+    """A software approval passkey: the armored SSHSIG of one assertion over a release text."""
+
+    def __init__(self) -> None:
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.point = self.key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+
+    def sign(self, text: str, *, rp: str = RP, origin: str = ORIGIN) -> str:
+        message = text.encode("ascii")
+        client_data = sshsig.client_data_prefix(sshsig.signed_data(message, sshsig.NS_PRD), origin)
+        client_data += b',"crossOrigin":false}'
+        auth_data = hashlib.sha256(rp.encode()).digest() + bytes([0x05]) + struct.pack(">I", 1)
+        der = self.key.sign(auth_data + hashlib.sha256(client_data).digest(), ec.ECDSA(hashes.SHA256()))
+        return sshsig.wrap_assertion(
+            message=message,
+            point=self.point,
+            application=rp,
+            origin=origin,
+            authenticator_data=auth_data,
+            client_data_json=client_data,
+            der_signature=der,
+        )
+
+
+def body_of(text: str, passkey: Passkey | None = None, changes: Json | None = None) -> Json:
+    passkey = passkey or Passkey()
+    signed = {"text": text, "signature": passkey.sign(text), "key": b64u_encode(passkey.point)}
+    return {**signed, **(changes or {})}
+
+
+class GitHub:
+    """api.github.com and the hub's database for one request. GitHub takes the one write and nothing else; `answers` are
+    the hub's judgements in order (the last one stays), by default as the hub judges: write, then the kept approval."""
+
+    def __init__(self, *answers: Json) -> None:
+        self.calls: list[str] = []
+        self.written: list[Json] = []
+        self.asked = 0
+        self.answers = list(answers) or [write(), judged("wait", "unconfirmed"), judged("wait", "unconfirmed", [101])]
+        self.on_ask: Callable[[], None] = lambda: None
+        self.on_post: Callable[[Json], httpx.Response] = self.store
+        self.now = WALL  # the device's clock while the request runs
+
+    def store(self, sent: Json) -> httpx.Response:
+        return httpx.Response(200, json={"id": 7, "user": {"id": 101}, "state": "APPROVED", **sent})
+
+    def judge(self) -> tuple[int, Json]:
+        self.asked += 1
+        self.on_ask()
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        return int(answer.get("status", 200)), answer.get("body", answer)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.calls.append(f"{request.method} {request.url.path}")
+        assert self.calls[-1] == f"POST /repos/DFXswiss/agent/pulls/{PULL}/reviews", "the write is the only request"
+        sent = json.loads(request.content)
+        self.written.append(sent)
+        return self.on_post(sent)
+
+
+def judged(state: str, reason: str | None = None, approved: list[int] | None = None, **lists: Any) -> Json:
+    """An answer of the hub for the release of `release()`, unless `release` names another one."""
+    named = {"state": state, "reason": reason, "release": hub_text.request_id(release())}
+    return {**named, "approved": approved or [], "no_access": [], **lists}
+
+
+def write(**lists: Any) -> Json:
+    return judged("write", **lists)
+
+
+def refusal(status: int, code: str) -> Json:
+    return {"status": status, "body": {"error": code}}
+
+
+def named(env: Env) -> Json | None:
+    """The desired state of the last reconcile: a valid central certificate names this device."""
+    return central(env, DEVICE)
+
+
+def run(
+    dsn: str,
+    github: GitHub,
+    body: Json,
+    *,
+    record: Json | None = None,
+    desired: Callable[[Env], Json | None] = named,
+    **request: Any,
+) -> tuple[Json, str | None]:
+    """Process one request on a central executor (`desired`); its answer and the plain outcome it posted beside it."""
+    found: list[tuple[Json, str | None]] = []
+
+    async def main() -> None:
+        async with kit_env(dsn, agent_world(), github_url="https://github.mock") as env:
+            sessions = SimpleNamespace(env=SimpleNamespace(desired=desired(env)))
+            patched.setattr(gateways, "running_service", lambda _context: sessions)
+            env.context.config.hub_url = HUB_URL
+            env.context.github_options = GitHubOptions(wall=lambda: WALL, transport=httpx.MockTransport(github))
+            await env.add_ck()
+            if record is None:
+                env.hub.records[(ALICE, "github")] = make_record(github_body())
+            elif record:
+                env.hub.records[(ALICE, "github")] = make_record(record)
+            service = service_for(env.context)
+            assert service is not None
+            service.sync.wall = lambda: github.now
+            env.hub.judge = github.judge
+            found.append(await process(env, body, **request))
+
+    with pytest.MonkeyPatch.context() as patched:
+        asyncio.run(main())
+    return found[0]
+
+
+async def process(env: Env, body: Json, **request: Any) -> tuple[Json, str | None]:
+    posted: list[str | None] = []
+    inner = env.hub.response
+
+    def response(request_id: str, sent: Any) -> Any:
+        posted.append(sent.get("outcome"))
+        return inner(request_id, sent)
+
+    env.hub.response = response  # type: ignore[method-assign, assignment]
+    service = service_for(env.context)
+    assert service is not None
+    request_id = env.hub.add_request(seal_request(KIND, body, **request))
+    await service.process(request_id)
+    await settle(lambda: [flow.task for flow in service.flows.values()], "the request flows")
+    [answer] = env.hub.bodies(request_id, user=request.get("signer") or "alice")
+    [outcome] = posted
+    return answer, outcome
+
+
+def refused(answer: tuple[Json, str | None], outcome: str, github: GitHub) -> None:
+    assert answer == ({"step": "done", "outcome": outcome}, outcome)
+    assert github.written == []
+
+
+def test_one_review_of_exactly_the_released_commit_through_the_persons_account(store_dsn: str) -> None:
+    github = GitHub()
+    answer = run(store_dsn, github, body_of(release()))
+    assert answer == ({"step": "done", "outcome": "given", "login": "octo-user"}, "given")
+    assert github.written == [{"event": "APPROVE", "commit_id": HEAD}]
+
+
+@pytest.mark.parametrize(
+    "desired",
+    [
+        pytest.param(central, id="no certificate"),
+        pytest.param(lambda _env: None, id="before the first reconcile"),
+        pytest.param(
+            lambda env: {"central": {"certificates": [certificate(env, DEVICE, root="alice")]}},
+            id="a certificate the root did not sign",
+        ),
+        pytest.param(lambda env: central(env, executor=True), id="the hub's word alone"),
+    ],
+)
+def test_a_device_that_is_no_central_executor_refuses(store_dsn: str, desired: Callable[[Env], Json | None]) -> None:
+    """A runner device submits no review, although the person's account is connected and everything else holds: no
+    outcome, so an approval given by hand still counts. Red on the old state: every device submitted it."""
+    github = GitHub()
+    answer = run(store_dsn, github, body_of(release()), desired=desired)
+    assert answer == ({"step": "failed", "code": "forbidden"}, None)
+    assert github.calls == []
+
+
+def test_an_approval_the_hub_keeps_already_is_the_result(store_dsn: str) -> None:
+    github = GitHub(write(approved=[102, 101]))
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert github.calls == []
+
+
+def test_somebody_elses_approval_does_not_stand_for_it(store_dsn: str) -> None:
+    github = GitHub(write(approved=[102], no_access=[103]), judged("wait", "unconfirmed", [101, 102]))
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert len(github.written) == 1
+
+
+def test_an_agent_of_the_person_is_refused(store_dsn: str) -> None:
+    github = GitHub()
+    refused(run(store_dsn, github, body_of(release()), user="bot", signer="bot"), "review_invalid", github)
+    assert github.calls == []
+
+
+def _foreign_text() -> Json:
+    key = Passkey()
+    return body_of(release(), key, {"signature": key.sign(release(nonce="f" * 32))})
+
+
+def _foreign_key() -> Json:
+    return body_of(release(), changes={"key": b64u_encode(Passkey().point)})
+
+
+def _other_site(**site: str) -> Callable[[], Json]:
+    def made() -> Json:
+        key = Passkey()
+        return body_of(release(), key, {"signature": key.sign(release(), **site)})
+
+    return made
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(_foreign_text, id="signature over another text"),
+        pytest.param(_foreign_key, id="another key"),
+        pytest.param(_other_site(origin="https://elsewhere.example"), id="another origin"),
+        pytest.param(_other_site(rp="elsewhere.example"), id="another RP ID"),
+        pytest.param(
+            lambda: body_of(release(issued=NOW - timedelta(hours=13), not_after=NOW - timedelta(seconds=1))),
+            id="expired",
+        ),
+        pytest.param(lambda: body_of(release().replace("DFXswiss/agent", "DFXswiss/app")), id="another repository"),
+        pytest.param(lambda: body_of(release().replace("branch main", "branch develop", 1)), id="another branch"),
+        pytest.param(lambda: body_of(release() + "x 1\n"), id="a further line"),
+        pytest.param(lambda: body_of(release(), changes={"signature": "not armored"}), id="no signature"),
+        pytest.param(lambda: body_of(release(), changes={"key": "AAAA"}), id="no key"),
+        pytest.param(lambda: body_of(release(), changes={"head": HEAD}), id="a further field"),
+        pytest.param(lambda: {"text": release()}, id="fields missing"),
+        pytest.param(lambda: body_of(release(), changes={"text": 7}), id="a text that is none"),
+    ],
+)
+def test_what_does_not_verify_never_reaches_github(store_dsn: str, body: Callable[[], Json]) -> None:
+    github = GitHub()
+    refused(run(store_dsn, github, body()), "review_invalid", github)
+    assert github.calls == []
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param({"pull": PULL + 1}, id="another pull request"),
+        pytest.param({"head": "4" * 40}, id="another commit"),
+        pytest.param({"base": "4" * 40}, id="another main"),
+        pytest.param({"nonce": "f" * 32}, id="another text of the same pull request and commit"),
+    ],
+)
+@pytest.mark.parametrize("answer", [write(), write(approved=[101]), judged("wait", "unconfirmed", no_access=[101])])
+def test_a_body_with_another_release_than_the_approved_one_writes_nothing(
+    store_dsn: str, other: Json, answer: Json
+) -> None:
+    """The text is signed, valid and names everything a release names, but it is not the one whose approval the hub
+    verified. Red on the old state: the review went to the pull request and the commit of the body."""
+    github = GitHub(answer)
+    refused(run(store_dsn, github, body_of(release(**other))), "review_invalid", github)
+    assert (github.calls, github.asked) == ([], 1)
+
+
+def test_every_answer_before_a_write_names_the_release(store_dsn: str) -> None:
+    """Not only the first one."""
+    github = GitHub(judged("wait", "facts_missing"), write(release="a" * 64))
+    refused(run(store_dsn, github, body_of(release())), "review_invalid", github)
+    assert github.asked == 2
+
+
+def _without_release() -> Json:
+    return {name: value for name, value in write().items() if name != "release"}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(_without_release, id="missing"),
+        pytest.param(lambda: write(release=None), id="null"),
+        pytest.param(lambda: write(release=hub_text.request_id(release()).upper()), id="upper case"),
+        pytest.param(lambda: write(release=hub_text.request_id(release())[:-1]), id="cut"),
+        pytest.param(lambda: write(release=[hub_text.request_id(release())]), id="a list"),
+        pytest.param(lambda: write(release=7), id="a number"),
+    ],
+)
+def test_an_answer_that_names_no_release_writes_nothing(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, answer: Callable[[], Json]
+) -> None:
+    """An older hub or a fault: the contract refuses such an answer, so the double sends it unchecked."""
+    checked = CredHub.check
+
+    def check(self: CredHub, name: str, body: Any) -> None:
+        if name != "api/device-request-release-review.response.json":
+            checked(self, name, body)
+
+    monkeypatch.setattr(CredHub, "check", check)
+    github = GitHub(answer())
+    refused(run(store_dsn, github, body_of(release())), "review_invalid", github)
+    assert (github.calls, github.asked) == ([], 1)
+
+
+@pytest.mark.parametrize(
+    ("url", "rp", "origin"),
+    [
+        ("https://hub.example", "hub.example", "https://hub.example"),
+        ("https://hub.example:443", "hub.example", "https://hub.example"),
+        ("http://127.0.0.1:80", "127.0.0.1", "http://127.0.0.1"),
+        ("https://hub.example:8443", "hub.example", "https://hub.example:8443"),
+        ("https://hub.example:80", "hub.example", "https://hub.example:80"),
+    ],
+)
+def test_the_origin_is_the_one_the_hub_and_browsers_write(url: str, rp: str, origin: str) -> None:
+    assert release_review.relying(url) == (rp, origin)
+
+
+@pytest.mark.parametrize(
+    ("reason", "outcome"),
+    [
+        ("not_open", "review_stale"),
+        ("stale_head", "review_stale"),
+        ("stale_base", "review_stale"),
+        ("replaced", "review_stale"),
+        ("expired", "review_invalid"),
+    ],
+)
+def test_a_release_the_hub_ended_gets_no_review(store_dsn: str, reason: str, outcome: str) -> None:
+    """Also when the account approved the commit before: the release is not the approved one any more."""
+    github = GitHub(judged("ended", reason, [101]))
+    refused(run(store_dsn, github, body_of(release())), outcome, github)
+
+
+def test_missing_facts_wait_and_then_refuse_with_their_own_reason(store_dsn: str) -> None:
+    github = GitHub(judged("wait", "facts_missing"))
+    refused(run(store_dsn, github, body_of(release())), "review_facts_missing", github)
+    assert github.asked == release_review.LIMIT_S // release_review.PAUSE_S + 1
+
+
+def test_facts_that_come_in_time_let_the_review_happen(store_dsn: str) -> None:
+    missing = judged("wait", "facts_missing")
+    github = GitHub(missing, missing, write(), judged("wait", "unconfirmed", [101]))
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert len(github.written) == 1
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        pytest.param({}, id="no record"),
+        pytest.param({**github_body(), "source": "operator"}, id="the platform operator's account"),
+        pytest.param({k: v for k, v in github_body().items() if k != "user_id"}, id="a record that names no account"),
+    ],
+)
+def test_without_an_own_connected_account_nothing_is_written(store_dsn: str, record: Json) -> None:
+    """Each case with a store of its own: after a run without a record the next one would end there as well."""
+    github = GitHub()
+    refused(run(store_dsn, github, body_of(release()), record=record), "review_not_connected", github)
+    assert (github.calls, github.asked) == ([], 0)
+
+
+def test_a_token_of_another_account_than_the_records_is_no_connection(store_dsn: str) -> None:
+    github = GitHub()
+    answer = run(store_dsn, github, body_of(release()), record={**github_body(), "user_id": 999})
+    assert answer[1] == "review_not_connected"
+    assert len(github.written) == 1
+
+
+def test_an_approval_github_does_not_count_is_no_access(store_dsn: str) -> None:
+    """The account may not push to the repository, as the hub's facts show."""
+    github = GitHub(write(), judged("wait", "unconfirmed", no_access=[101]))
+    assert run(store_dsn, github, body_of(release()))[1] == "review_no_access"
+    assert len(github.written) == 1
+
+
+@pytest.mark.parametrize(
+    ("status", "outcome"),
+    [(401, "review_not_connected"), (403, "review_no_access"), (404, "review_no_access")],
+)
+def test_a_definite_refusal_of_the_write_ends_it(store_dsn: str, status: int, outcome: str) -> None:
+    github = GitHub(write())
+    github.on_post = lambda _sent: httpx.Response(status, json={"message": "no"})
+    assert run(store_dsn, github, body_of(release()))[1] == outcome
+    assert len(github.written) == 1
+
+
+def test_githubs_refusal_of_the_review_is_definite(store_dsn: str) -> None:
+    """For example the person's own pull request (`422`)."""
+    github = GitHub()
+    github.on_post = lambda _sent: httpx.Response(422, json={"message": "Can not approve your own pull request"})
+    answer = run(store_dsn, github, body_of(release()))
+    assert answer == ({"step": "done", "outcome": "review_refused"}, "review_refused")
+    assert len(github.written) == 1
+
+
+def lost(_sent: Json) -> httpx.Response:
+    raise httpx.ReadTimeout("lost")
+
+
+@pytest.mark.parametrize(
+    "unclear",
+    [
+        pytest.param(lost, id="lost"),
+        pytest.param(lambda _sent: httpx.Response(502, json={}), id="502"),
+        pytest.param(lambda _sent: httpx.Response(200, json={"state": "PENDING", "commit_id": HEAD}), id="unconfirmed"),
+        pytest.param(lambda _sent: httpx.Response(200, json=[]), id="no answer the device can read"),
+    ],
+)
+def test_an_unclear_write_is_confirmed_by_the_hub_and_never_repeated(store_dsn: str, unclear: Any) -> None:
+    waits = judged("wait", "unconfirmed")
+    github = GitHub(write(), waits, waits, waits, judged("wait", "unconfirmed", [101]))
+    github.on_post = unclear
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert (len(github.written), github.asked) == (1, 5)
+
+
+def test_an_unclear_write_nobody_confirms_is_no_given_one(store_dsn: str) -> None:
+    github = GitHub(write(), judged("wait", "unconfirmed"))
+    github.on_post = lost
+    assert run(store_dsn, github, body_of(release()))[1] == "review_unreachable"
+    assert len(github.written) == 1
+
+
+def test_only_the_hub_lets_a_second_write_happen(store_dsn: str) -> None:
+    waits = judged("wait", "unconfirmed")
+    github = GitHub(write(), waits, waits, write(), judged("wait", "unconfirmed", [101]))
+    github.on_post = lambda sent: httpx.Response(502) if len(github.written) == 1 else github.store(sent)
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert github.written == [{"event": "APPROVE", "commit_id": HEAD}] * 2
+
+
+@pytest.mark.parametrize(("approved", "outcome"), [([], "review_unreachable"), ([101], "given")])
+def test_the_hub_bounds_the_writes_of_a_review_that_never_arrives(
+    store_dsn: str, approved: list[int], outcome: str
+) -> None:
+    github = GitHub(write(), write(), judged("ended", "exhausted", approved))
+    github.on_post = lambda _sent: httpx.Response(502, json={})
+    assert run(store_dsn, github, body_of(release()))[1] == outcome
+    assert (len(github.written), github.asked) == (2, 3)
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        pytest.param(judged("ended", "not_open"), id="ended"),
+        pytest.param(judged("ended", "expired"), id="expired"),
+        pytest.param(judged("ended", "replaced", release=None), id="replaced"),
+        pytest.param(judged("wait", "facts_missing"), id="no facts"),
+        pytest.param(refusal(403, "forbidden"), id="refused"),
+        pytest.param(refusal(503, "unavailable"), id="no answer"),
+    ],
+)
+def test_a_review_github_named_as_made_is_given_whatever_the_hub_says_then(store_dsn: str, after: Json) -> None:
+    """Red on the old state: a review that exists was reported as `review_stale` or `review_unreachable`."""
+    github = GitHub(write(), after)
+    answer = run(store_dsn, github, body_of(release()))
+    assert answer == ({"step": "done", "outcome": "given", "login": "octo-user"}, "given")
+    assert len(github.written) == 1
+
+
+def test_a_text_that_expires_after_the_review_was_made_takes_nothing_back(store_dsn: str) -> None:
+    github = GitHub(write(), judged("wait", "unconfirmed"))
+
+    def late(sent: Json) -> httpx.Response:
+        github.now = WALL + 13 * 3600
+        return github.store(sent)
+
+    github.on_post = late
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert len(github.written) == 1
+
+
+def test_a_review_github_named_as_made_is_never_written_again(store_dsn: str) -> None:
+    """The facts read after it name no approval (dismissed at once, for example): the merge waits for what counts."""
+    github = GitHub(write())
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert len(github.written) == 1
+
+
+def test_a_write_without_an_answer_ends_in_time(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A write that hangs is ended before the hub takes it as finished, and is unclear."""
+    assert timedelta(seconds=release_review.GRANT_S + release_review.WRITE_S) < review.SETTLE
+    monkeypatch.setattr(release_review, "WRITE_S", 0.05)
+
+    async def hangs(self: GitHubClient, method: str, path: str, **_options: Any) -> Any:
+        github.written.append({"method": method})
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(GitHubClient, "request", hangs)
+    github = GitHub(write(), judged("wait", "unconfirmed", [101]))
+    assert run(store_dsn, github, body_of(release()))[1] == "given"
+    assert github.written == [{"method": "POST"}]
+
+
+def test_the_time_of_a_write_includes_the_opening_of_the_record(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record that opens slowly after the hub's permission ends the write before it begins, so no write can follow
+    later than the hub's `SETTLE` allows."""
+    opens: list[int] = []
+
+    @asynccontextmanager
+    async def slow(*arguments: Any) -> AsyncIterator[Any]:
+        opens.append(1)
+        if len(opens) == 2:  # the first one names the account before the hub is asked
+            await asyncio.sleep(2)
+        async with opened(*arguments) as body:
+            yield body
+
+    monkeypatch.setattr(release_review, "opened", slow)
+    monkeypatch.setattr(release_review, "WRITE_S", 0.05)
+    github = GitHub(write(), judged("wait", "unconfirmed"))
+    refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
+    assert len(opens) == 2
+
+
+def test_a_late_permission_of_the_hub_is_not_used(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(release_review, "GRANT_S", -1.0)
+    github = GitHub(write(), judged("wait", "unconfirmed"))
+    refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
+
+
+def test_a_head_that_moves_after_an_unclear_answer_gets_no_second_try(store_dsn: str) -> None:
+    github = GitHub(write(), judged("ended", "stale_head"))
+    github.on_post = lost
+    assert run(store_dsn, github, body_of(release()))[1] == "review_stale"
+    assert len(github.written) == 1
+
+
+def test_an_approval_that_expires_between_two_tries_is_not_used_any_more(store_dsn: str) -> None:
+    github = GitHub(write())
+
+    def late(_sent: Json) -> httpx.Response:
+        github.now = WALL + 13 * 3600
+        return httpx.Response(502, json={})
+
+    github.on_post = late
+    assert run(store_dsn, github, body_of(release()))[1] == "review_invalid"
+    assert len(github.written) == 1
+
+
+def test_a_hub_that_refuses_the_question_lets_nothing_be_written(store_dsn: str) -> None:
+    github = GitHub(refusal(403, "forbidden"))
+    refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
+    assert github.asked == 1
+
+
+def test_a_hub_that_does_not_hand_out_the_credential_is_no_failure_of_the_person(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unreachable(*_arguments: Any) -> Any:
+        raise HubTransportError("unreachable")
+
+    monkeypatch.setattr(release_review, "opened", unreachable)
+    github = GitHub()
+    refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
+
+
+def test_the_device_reads_a_release_text_exactly_as_the_hub_does() -> None:
+    """`release_text.parse` takes and refuses the same texts as `agent_hub.release.text.parse`, with the same values."""
+    good = release()
+    lines = good.splitlines(keepends=True)
+    texts = [
+        good,
+        good[:-1],
+        good + "\n",
+        "",
+        good.replace("\n", "\r\n"),
+        good.replace("prd", "stg", 1),
+        good.replace(f"pull {PULL}", "pull 0"),
+        good.replace(f"pull {PULL}", "pull 9999999999"),
+        good.replace(HEAD, BASE),
+        good.replace(HEAD, HEAD.replace("2", "A")),
+        good.replace("staging", "develop"),
+        "".join([lines[0], lines[2], lines[1], *lines[3:]]),
+        "".join(lines[:-1]),
+        good.replace("artifact source", "artifact  source"),
+        good.replace("artifact source", "artifact \u00fc"),
+        release(not_after=NOW + timedelta(hours=24), issued=NOW),
+        *(good.replace(line, "") for line in lines),
+        *(good.replace(line, line + line) for line in lines),
+    ]
+    for start, end in (("2026-02-30", None), (None, "2027-02-30"), (None, "2020-01-01"), (None, "2099-01-01")):
+        issued, until = lines[-3].split()[1], lines[-2].split()[1]
+        changed = good.replace(issued, (start or issued[:10]) + issued[10:])
+        texts.append(changed.replace(until, (end or until[:10]) + until[10:]))
+    for text in texts:
+        try:
+            wanted = hub_text.parse(text)
+        except Exception:
+            wanted = None
+        found = release_text.parse(text)
+        assert (found is None) == (wanted is None), text
+        if found is not None and wanted is not None:
+            assert (found.pull, found.base, found.head) == (wanted.pull, wanted.base, wanted.head)
+            assert found.not_after == wanted.not_after
+            assert found.request_id == hub_text.request_id(text)
+    assert release_text.parse(good) is not None
+
+
+def test_every_outcome_is_one_the_hub_takes() -> None:
+    assert review.OUTCOMES == release_review.OUTCOMES

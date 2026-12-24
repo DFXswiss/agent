@@ -135,7 +135,13 @@ decision is the one above):
   (`_quick`). Its test runs are operations of the task, whose results are sealed for the hub: it waits while one runs
   (`Facts.operating`) or has just ended and the session has not taken it yet (`Facts.operated_at`), at most `FIX_WAIT`,
   then orders Review 1; a red check brings a new head, whose steps start again. No first job comes while the task still
-  works on an operation or in a subagent (`WORK_RUNNING`), at most `FIX_WAIT`.
+  works on an operation or in a subagent (`WORK_RUNNING`), at most `FIX_WAIT`. A head pushed out of the quick checks
+  counts a round, so they never repeat without a bound: past `ROUNDS` the machine asks the person.
+- One conflict is ordered once: a head whose conflict got its job gets no second one, neither here nor from auto-fix
+  (`State.conflict_given`, `conflict_ordered`), whatever its label, its merge state in between or the machine's question
+  say since; and while an order auto-fix gave before still stands (`Facts.fix_open`) the machine waits for it
+  (`_repaired`).
+- A conflict takes the place of the head's own job no session got yet (`_overtakes`, `_withdrawn`).
 - A conflict is ordered as soon as it is known: without the wait for auto-fix or for the list of files, also while the
   session's turn runs and after the machine asked the person for a reason a new head settles (`_urgent`, `_asked_out`);
   the store puts it ahead of the task's other jobs. Review 2 of a head with a clean Review 1 is ordered while the turn
@@ -571,6 +577,9 @@ class Facts:
     timed_out: tuple[int, ...] = ()
     """The red check runs of the head that only their time limit ended, when no other check of it is red
     (`store.timed_out_of`); empty while the hub does not lead."""
+    fix_open: bool = False
+    """Auto-fix (ADR-1088) ordered the conflict of the head and that order still stands (`autofix.store.repairing`),
+    read only while the hub leads: the machine orders no second one."""
 
     @property
     def labelled(self) -> bool:
@@ -895,6 +904,9 @@ class State:
     """When that wait began."""
     silent_since: datetime | None = None
     """Since when the machine waits without a job and without a named reason, while the hub leads (`_named`)."""
+    conflict_given: bool = False
+    """The conflict of the head was ordered while the hub leads, by the machine or by an order of auto-fix the machine
+    waited for: nobody orders it again (`conflict_ordered`). A new head or a clean merge state clears it."""
 
     @property
     def waiting(self) -> bool:
@@ -934,6 +946,7 @@ class State:
             **({"limited": list(self.limited)} if self.limited else {}),
             **({"limited_since": format_time(self.limited_since)} if self.limited_since is not None else {}),
             **({"silent_since": format_time(self.silent_since)} if self.silent_since is not None else {}),
+            **({"conflict_given": True} if self.conflict_given else {}),
             "step": self.step,
             "at": format_time(now),
             "repo": self.repo,
@@ -985,6 +998,7 @@ class State:
             limited=tuple(int(item) for item in value.get("limited") or ()),
             limited_since=None if value.get("limited_since") is None else parse_time(value["limited_since"]),
             silent_since=None if value.get("silent_since") is None else parse_time(value["silent_since"]),
+            conflict_given=value.get("conflict_given") is True,
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -1036,7 +1050,8 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, wh
     decided = _decide(facts, state, now, make_id, why)
     order = decided.order
     if order is not None and (earlier is None or earlier.id != order.id):
-        decided = replace(decided, order=replace(order, leads=True))
+        given = decided.conflict_given or order.kind == CONFLICT
+        decided = replace(decided, order=replace(order, leads=True), conflict_given=given)
     return _named(facts, decided, now)
 
 
@@ -1054,6 +1069,8 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     if not facts.turn_ended and state.wait_reason is not None:
         # a wait without a job whose session's turn runs: nothing is decided now, so the reason before may not hold
         state = _waiting(state, (TURN_OPEN, None, ()))
+    if state.waiting and _overtakes(facts, state):
+        return _head(facts, _withdrawn(state), now, make_id)  # the conflict never waits behind the head's own job
     if state.waiting or (facts.leads and facts.held):
         return state  # a pull request that waits for a person by its label gets no new job (`_named` says so)
     if not (facts.turn_ended or _urgent(facts, state)) or (state.step == ASKED and not _asked_out(facts, state)):
@@ -1092,10 +1109,14 @@ def _observed(facts: Facts, state: State, now: datetime) -> State:
     if state.step == CLOSED:
         state = State()  # reopened: the machine starts over
     if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:
-        rounds = 0 if state.step == ASKED else state.rounds
+        # a head pushed out of the quick checks counts a round as well: they would otherwise repeat without a bound
+        pushed = state.step == QUICK and not state.waiting
+        rounds = 0 if state.step == ASKED else state.rounds + pushed
         state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
     if facts.stale > state.stale:
         state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
+    if facts.mergeable == CLEAN and state.conflict_given:
+        state = replace(state, conflict_given=False)  # that conflict is over: a later one of the head is a new one
     # point 4a: also while the turn runs or the head awaits a judgement
     return state if facts.mergeable == UNKNOWN else _merge_known(state)
 
@@ -1113,11 +1134,55 @@ def _urgent(facts: Facts, state: State) -> bool:
     return clean and first and facts.mergeable == CLEAN
 
 
+def _overtakes(facts: Facts, state: State) -> bool:
+    """While the hub leads, a conflict that has no job yet takes the place of the head's own job no session got yet
+    (module docstring, "The hub leads"): the merge of the base brings a new head, which that job would not be for. Not
+    while a person holds the pull request or auto-fix repairs the conflict, which give no conflict job."""
+    if not facts.leads or facts.mergeable != "conflict":
+        return False
+    return not (facts.held or facts.unchanged or facts.fix_open) and _urgent(facts, state)
+
+
+def _withdrawn(state: State) -> State:
+    """The state without its job no session got (`_overtakes`), and without what the head remembers of that job: when
+    the conflict ends without a new head, the job comes again."""
+    order = cast(Order, state.order)  # `waiting`: the state holds a job
+    back = order.kind == WRITE_BACK
+    writes = tuple(replace(item, back=False) if back and item.kind == order.reason else item for item in state.writes)
+    return replace(
+        state,
+        order=None,
+        quick=state.quick and order.kind != QUICK,
+        lit=state.lit and not order.light,
+        closed_head=state.closed_head and order.kind != CLOSING,
+        reran=() if order.kind == RERUN else state.reran,
+        rounds=state.rounds - (order.kind in (FIX_REVIEW, FIX_CHECKS)),
+        writes=writes,
+    )
+
+
 def _asked_out(facts: Facts, state: State) -> bool:
     """While the hub leads, a conflict ends the question to the person about a review without a result or checks that
     did not finish: the merge of the base brings a new head, whose steps start again."""
     reason = None if state.order is None else state.order.reason
-    return facts.leads and facts.mergeable == "conflict" and reason in (NO_VERDICT, CHECKS_REASON)
+    return facts.leads and facts.mergeable == "conflict" and reason in _CONFLICT_ENDS
+
+
+_CONFLICT_ENDS = (NO_VERDICT, CHECKS_REASON)
+"""The reasons of a question to the person that a conflict ends (`_asked_out`)."""
+
+
+def asks_on(stored: dict[str, Any]) -> bool:
+    """Whether the kept state `stored` (`State.json`) asks the person for a reason a conflict does not end (`no_push`,
+    `rounds`): the machine then orders no conflict of its head, so auto-fix does (`store.leading`)."""
+    reason = (stored.get("order") or {}).get("reason")
+    return stored.get("step") == ASKED and reason not in _CONFLICT_ENDS
+
+
+def conflict_ordered(stored: dict[str, Any]) -> bool:
+    """Whether the conflict of the head of the kept state `stored` (`State.json`) was ordered already: auto-fix then
+    leaves it alone, whatever the pull request's label or the machine's question say since (`store.leading`)."""
+    return stored.get("conflict_given") is True or (stored.get("order") or {}).get("kind") == CONFLICT
 
 
 _BY_STEP = {
@@ -1229,6 +1294,9 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
         state = _waiting(state, NO_WHY)  # the head's count named a change after all: the head's steps decide
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
+    if facts.leads and facts.mergeable == UNKNOWN and _fixing(state, CONFLICT):
+        # a merge state GitHub computes again ends no conflict: its job stays the head's, so it is never given twice
+        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
     state = _needless(facts, _settled(state, now))
     back = _given_back(facts, state, now, make_id)
     if back is not None:
@@ -1328,12 +1396,25 @@ def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     `FIX_WAIT` (`NO_PUSH`) as without auto-fix; while auto-fix also works on it, that wait names `AUTO_FIX`."""
     if _fixing(state, CONFLICT):
         return _conflict_given(facts, state, now, make_id)
-    # while the hub leads, at once: no wait for auto-fix, which leaves the pull request to the machine, nor for the list
-    waiting = None if facts.leads else _conflict_waits(facts, state, now)
+    # while the hub leads, at once: no wait for auto-fix, which leaves the pull request to the machine, but for an order
+    # it gave before, nor for the list
+    waiting = _repaired(facts, state, now, make_id) if facts.leads else _conflict_waits(facts, state, now)
     if waiting is not None:
         return waiting
     paths = {} if facts.overlap is None else {"paths": facts.overlap[0], "overlap": facts.overlap[1]}
     return _round(state, CONFLICT, now, make_id, **paths)
+
+
+def _repaired(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State | None:
+    """While the hub leads, the wait for the order auto-fix gave for this conflict before (`Facts.fix_open`), at most
+    `FIX_WAIT`, then the question to the person as after the machine's own conflict job; None without such an order."""
+    if not facts.fix_open:
+        return None
+    if state.step != CONFLICT:
+        return _waiting(_step(state, CONFLICT, now), (AUTO_FIX, None, ()))
+    if now - _began(state) <= FIX_WAIT:
+        return _waiting(state, (AUTO_FIX, None, ()))
+    return replace(_ask(state, now, make_id, NO_PUSH), conflict_given=True)
 
 
 def _conflict_waits(facts: Facts, state: State, now: datetime) -> State | None:
@@ -1353,8 +1434,9 @@ def _conflict_waits(facts: Facts, state: State, now: datetime) -> State | None:
 
 def _conflict_given(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The conflict job of the head was given: its wait asks the person after `FIX_WAIT` (`NO_PUSH`); while auto-fix
-    also works on the conflict the wait names `AUTO_FIX` (Review 1 of #1944), bounded the same (test (a), gap 6)."""
-    if facts.fixer and now - _began(state) <= FIX_WAIT:
+    also works on the conflict the wait names `AUTO_FIX` (Review 1 of #1944), bounded the same (test (a), gap 6) - not
+    while the hub leads, when auto-fix leaves the conflict to the machine."""
+    if facts.fixer and not facts.leads and now - _began(state) <= FIX_WAIT:
         return _waiting(state, (AUTO_FIX, None, ()))
     return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
 
@@ -1388,7 +1470,7 @@ def _review(
     if state.tries >= REVIEW_TRIES:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
     if facts.mergeable != CLEAN:
-        return _merge_unknown(state, now, make_id)  # point 4a, also before the run's second start
+        return _merge_unknown(facts, state, now, make_id)  # point 4a, also before the run's second start
     again = _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
     return _labelled(facts, again, now, make_id)
 
@@ -1423,7 +1505,7 @@ def _first_review(
     review of the head may run already (`_review_running`)."""
     kind = REVIEW_1 if run == 1 else REVIEW_2
     if facts.mergeable != CLEAN:
-        return _merge_unknown(state, now, make_id)  # point 4a: no review of a head that may conflict
+        return _merge_unknown(facts, state, now, make_id)  # point 4a: no review of a head that may conflict
     if _review_running(facts, state, now):
         return _waiting(state, (REVIEW_RUNNING, None, ()))
     if run == 1 and facts.leads:
@@ -1448,6 +1530,8 @@ def _quick(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State 
         since = cast(datetime, state.since)
         if (busy or facts.helper_busy_since is not None) and now - since <= FIX_WAIT:
             return _waiting(state, (WORK_RUNNING, None, ()))
+        if state.rounds > ROUNDS:  # only heads pushed out of the quick checks count past it (`_observed`)
+            return _ask(state, now, make_id, ROUNDS_REASON)
         return replace(_order(state, now, make_id, QUICK), quick=True)
     if state.step == QUICK and busy and now - _began(state) <= FIX_WAIT:
         return _waiting(state, (QUICK_RUNNING, None, ()))
@@ -1460,15 +1544,16 @@ def _settling(facts: Facts, ended: datetime, now: datetime) -> bool:
     return (facts.helper_quiet_since is None or ended > facts.helper_quiet_since) and now - ended <= DELIVERY_BOUND
 
 
-def _merge_unknown(state: State, now: datetime, make_id: MakeId) -> State:
+def _merge_unknown(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """Point 4a: GitHub's merge state of the head is not known, so no review job. The machine waits with the reason
     `merge_unknown` for at most `MERGE_WAIT` from the start of that wait (`State.merge_since`); then the session merges
     the base (the job `conflict` with the reason `merge_unknown`, ADR-1469), which makes GitHub compute the state anew
-    or brings the conflict, and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`)."""
+    or brings the conflict, and a merge that brings no new head asks the person after `FIX_WAIT` (`no_push`). While an
+    order of auto-fix for the head stands (`Facts.fix_open`) the wait is its `FIX_WAIT`."""
     if _fixing(state, CONFLICT):
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)  # the base merge of the head was given already
     since = state.merge_since or now
-    if now - since <= MERGE_WAIT:
+    if now - since <= (FIX_WAIT if facts.fix_open else MERGE_WAIT):
         return replace(_waiting(state, (MERGE_UNKNOWN, None, ())), merge_since=since)
     return _round(state, CONFLICT, now, make_id, reason=MERGE_UNKNOWN)
 

@@ -93,12 +93,14 @@ def test_the_condition_on_the_source_is_written_once() -> None:
 
 def _head(ops: Ops, *, records: bool) -> tuple[str, str, str]:
     """A task in the mode whose pull request has both runs clean at its head, of review records (`records`) or of
-    review comments, with the columns the reader wrote from them: task, session and repository."""
+    review comments, with the columns the reader wrote from them: task, session and repository. The reviews are the
+    pull request's author's, as the guard counts them (`openpulls.store._REVIEW2`), so the source alone decides."""
     task, session = _on(ops)
     repo = _pull(ops, task, merge_ready=True, **REVIEWED)
+    author = ops.desk.rows("SELECT author FROM hub.core_pull WHERE repo_id = %s", repo)[0][0]
     for run in (1, 2):
         given: dict[str, Any] = {"comment": None, "record": (task, session)} if records else {"comment": 700 + run}
-        _review(ops, repo, run, "no_defect", at=_now(ops), **given)
+        _review(ops, repo, run, "no_defect", at=_now(ops), author=author, **given)
     return task, session, repo
 
 
@@ -231,5 +233,5 @@ def test_the_mirror_compares_the_comment_rows_alone(ops: Ops) -> None:
     _review(ops, repo, 1, "no_defect", comment=801, at=_now(ops))
     rows = ops.desk.rows("SELECT id::text, comment_id FROM hub.core_review WHERE repo_id = %s", repo)
     with ops.hub.pool.connection() as connection:
-        paged = {str(row[0]) for row in connection.execute(compare.REVIEWS, (FIRST, 10_000)).fetchall()}
+        paged = {str(row[0]) for row in connection.execute(compare.REVIEWS, (False, FIRST, 10_000)).fetchall()}
     assert sorted((row[0] in paged, row[1] or 0) for row in rows) == [(False, 0), (False, 0), (True, 801)]

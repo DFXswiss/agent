@@ -5,7 +5,10 @@ Every case is deterministic, as the races of WM-03 are: the first writer holds a
 second - a request of a route or a statement on another connection - is started in a thread and seen waiting for that
 advisory lock in `pg_stat_activity`, and only then the first one commits. Two moves into one gap, a move beside a
 create and two creates never take one rank; a board written beside a status that goes is judged against what the
-change committed; a write of other fields waits for no rank."""
+change committed; a write of other fields waits for no rank.
+
+A move takes the organization's lock of its ranks, then the audit lock, then the rows of its tasks without waiting for
+them; it reads its gap after that."""
 
 from __future__ import annotations
 
@@ -75,7 +78,8 @@ def _race(desk: Desk, first: Callable[[Any], None], second: Callable[[], Any], e
 
 
 def _hold_and_move(desk: Desk, task: str, value: str) -> Callable[[Any], None]:
-    """The first writer: the organization's lock of its ranks, then a new rank for `task` (as a move writes it)."""
+    """The first writer: the organization's lock of its ranks, then a new rank for `task`. A move also takes the audit
+    lock between the two; it is left out here, since the second writer waits for the lock of the ranks before it."""
 
     def run(connection: Any) -> None:
         ranks.lock_ranks(connection, desk.org)  # type: ignore[arg-type]
@@ -95,8 +99,9 @@ def test_two_moves_into_one_gap_take_two_ranks(desk: Desk) -> None:
 
 
 def test_a_create_waits_for_no_move_and_stands_after_it(desk: Desk) -> None:
-    """A move to the end holds `RANK_LOCK` and has not committed; a create of the same organization neither waits for
-    it nor takes its rank, and its task stands after the moved one."""
+    """A writer holds `RANK_LOCK` and a new rank at the end, as a move does, and has not committed; a create of the same
+    organization neither waits for that lock nor takes the rank, and its task stands after the moved one. The audit
+    lock, which a move holds as well, is left out: a create waits for it like every writer of an audit row."""
     first, last = capture(desk), capture(desk)
     with desk.hub.pool.connection() as connection, connection.transaction():
         ranks.lock_ranks(connection, desk.org)  # type: ignore[arg-type]
@@ -112,17 +117,22 @@ def test_a_create_waits_for_no_move_and_stands_after_it(desk: Desk) -> None:
 
 
 def test_a_move_to_the_end_stays_below_a_create_not_committed(desk: Desk) -> None:
-    """A create that took its rank and has not committed is invisible to a move: the move to the end stays below the
-    next new rank and takes no rank of a new task's form, so both commit."""
+    """A create took its rank and has not committed when a move to the end starts. The insert holds the audit lock (the
+    trigger `task_core_pull_titles`), which the move takes after the lock of the ranks and before its task's row and its
+    gap: the move waits there, the insert commits, and only then the move reads its gap. It stays below the next new
+    rank and takes no rank of a new task's form, so both commit."""
     first, last = capture(desk), capture(desk)
-    with desk.hub.pool.connection() as connection, connection.transaction():
+
+    def create(connection: Any) -> None:
         connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
             " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
             " WHERE id = %s",
             (new_id(), last),
         )
-        assert move(desk, first, after=last).status_code == 200
+
+    found = _race(desk, create, lambda: move(desk, first, after=last))
+    assert found.status_code == 200, found.text
     moved = rank_of(desk, first)
     assert not rank.insert_form(moved)
     found = desk.rows("SELECT rank FROM hub.task WHERE org_id = %s", desk.org)
@@ -194,9 +204,9 @@ def test_a_deadlock_of_a_move_is_a_conflict(error: type[Exception]) -> None:
 
 
 def test_the_lock_order_of_a_move(desk: Desk) -> None:
-    """The fields route takes the organization's lock of its ranks before the task's row (place 2b of `LOCK_ORDER`):
-    while another writer holds the rank lock, a move waits for it without holding the task's row, so a write of the
-    task's other fields is not blocked by the waiting move."""
+    """The fields route takes the organization's lock of its ranks (place 2b of `LOCK_ORDER`), then the audit lock, then
+    the task's row: while another writer holds the rank lock, a move waits for it without holding the audit lock or the
+    task's row, so a write of the task's other fields, which takes both, is not blocked by the waiting move."""
     task, anchor = capture(desk), capture(desk)
     plain: dict[str, int] = {}
 
@@ -216,7 +226,7 @@ def test_the_lock_order_of_a_move(desk: Desk) -> None:
             while _waiters(desk) == 0:
                 assert time.monotonic() < deadline
                 time.sleep(0.02)
-            # the waiting move holds no row of the task: this write goes through at once
+            # the waiting move holds neither the audit lock nor the task's row: this write goes through at once
             plain["status"] = fields(desk, task, {"urgency": "low"}).status_code
         thread.join(10)
     assert plain == {"status": 200}

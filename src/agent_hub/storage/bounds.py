@@ -360,6 +360,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 20261222182519_session_active_order)",
         ),
         "task_attention": ("latest", "one row per task: its attention state"),
+        "deploy_attention": (
+            "latest",
+            "one row per deploy target and person asked while it has an open request: its attention record (ADR-849)",
+        ),
         "org_access_totals": (
             "latest",
             "one row per organization whose access page an admin opened: its newest counted totals and the count that"
@@ -784,7 +788,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",
         ),
-        "release_approval": ("record", "one per release request, append-only (ADR-1821)"),
+        "release_approval": ("record", "at most one per release request and allowlisted key, append-only (ADR-1821)"),
+        "release_review": ("entity", "at most one per release request: its GitHub approval (ADR-1821 section 7)"),
+        "release_approval_again": (
+            "record",
+            "one per approval given again after its GitHub approval failed, append-only (ADR-1821 section 7)",
+        ),
         "release_fact": ("latest", "one per open release pull request: GitHub's merge and main's head (ADR-1821)"),
         "pr_involvement": (
             "entity",
@@ -935,6 +944,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "gh_workflow_run": (
             "latest",
             "one row per GitHub Actions run, attempt and bound owner, replaced by its newer fact (ADR-2032 S4, S3b)",
+        ),
+        "gh_review": (
+            "latest",
+            "one row per GitHub pull request review and bound owner, replaced by its newer fact (ADR-2032 S3b)",
+        ),
+        "gh_review_thread": (
+            "latest",
+            "one row per GitHub review thread and bound owner, each delivery's fact merged into it (ADR-2032 S3b)",
         ),
         "gh_pull_event": (
             "record",

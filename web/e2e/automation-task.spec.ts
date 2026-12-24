@@ -2,10 +2,12 @@
 // with every feature on and with its jobs (`scripts/hub_test_server.py`), on the desktop and both phones:
 // - two rules stored through the hub's routes with their sealed names: "Close finished stories" (the ready rule "Sub-tasks
 //   done, parent done") and "Offer an agent when work moves" (a status change offers to start an agent);
-// - a sub-task completed: the hub's job runs both rules, moves the story to done and offers an agent on it;
-// - the story's detail column shows the open offer with "Start an agent" and "Dismiss" and the runs with their rules by
-//   name; "Start an agent" opens the start form (closed again here: the suite starts no agent), "Dismiss" answers the
-//   offer and the section says who dismissed it;
+// - an open task's page opened first, then the task moved to "in progress": the hub's job offers an agent on it and the
+//   section shows the offer without a reload, with "Start an agent" and "Dismiss" and the run with its rule by name;
+//   "Start an agent" opens the start form (closed again here: the suite starts no agent), "Dismiss" answers the offer
+//   and the section says who dismissed it;
+// - a sub-task completed: the hub's job runs both rules, moves the story to done, which closes it, and offers an agent
+//   on it; on the closed story the hub offers no start, so only "Dismiss" is offered, with the reason;
 // - the full list of the story's runs, and the tab "History" naming the rule as the one who moved the story;
 // - with the switch off the section is not there, the full list's address is the not-found page and nothing is read;
 // - every page without an axe violation in both themes, without a layout problem and without sideways scroll, the full
@@ -128,7 +130,50 @@ test('the offer and the runs of the rules on a task, the offer dismissed, the fu
     actions: [{ kind: 'offer' }],
   });
 
-  // a story with a sub-task: the sub-task completed, the hub's job moves the story to done and offers an agent on it
+  // an open task, its page open before any offer: moved to "in progress", the hub's job offers an agent on it, and the
+  // section shows the offer without a reload (the reader's notification, or the read every minute)
+  const notes = await captureTask(seed.user, seed.org, seed.wg, { title: 'Write the release notes' });
+  await openTask(page, seed, notes);
+  const section = page.getByTestId('task.automation');
+  await expect(section).toBeVisible();
+  await expect(section.getByTestId('task.automation.offer')).toHaveCount(0);
+  await putFields(seed.user, notes, { status: 'inProgress' });
+  await expect(section.getByTestId('task.automation.offer.text')).toHaveText(
+    /The rule "Offer an agent when work moves" offers to start an agent on this task\./,
+    { timeout: 90_000 },
+  );
+  await expect(section.getByTestId('task.automation.offer.dismiss')).toBeVisible();
+  const runs = section.getByTestId('task.automation.run');
+  await expect(runs.first()).toBeVisible();
+  await expect(
+    section.getByTestId('task.automation.run.rule').filter({ hasText: 'Offer an agent when work moves' }),
+  ).toHaveCount(1);
+  await checks(page);
+  await picture(page, info, '01-task-automation', section);
+
+  // the task is open and has no agent, so the hub offers its start: "Start an agent" opens the start form of the task
+  // page, its prompt preset with the title; the suite starts no agent
+  const start = section.getByTestId('task.automation.offer.start');
+  await expect(start).toBeVisible();
+  await start.click();
+  await expect(section.getByTestId('task.automation.offer.prompt')).toHaveValue(/^Write the release notes/);
+  await expect(section.getByTestId('task.automation.offer.prompt')).toBeFocused();
+  await checks(page);
+  await picture(page, info, '02-offer-start', section.getByTestId('task.automation.offer.form'));
+  await section.getByTestId('task.automation.offer.cancel').click();
+  await expect(start).toBeFocused();
+
+  // "Dismiss": answered at once, said, and the offer shown as the hub holds it
+  await section.getByTestId('task.automation.offer.dismiss').click();
+  await expect(section.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'dismissed');
+  await expect(section.getByTestId('task.automation.offer.text')).toHaveText(/was dismissed by/);
+  await expect(section.getByTestId('task.automation.offer.live')).toHaveText(/The offer is dismissed\./);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  await checks(page);
+  await picture(page, info, '03-offer-dismissed', section);
+
+  // a story with a sub-task: the sub-task completed, the hub's job moves the story to done, which closes it, and offers
+  // an agent on it; on a closed task the hub offers no start of an agent, so only "Dismiss" is offered, with the reason
   const story = await captureTask(seed.user, seed.org, seed.wg, { title: 'Ship the invoice' });
   const sub = await captureTask(seed.user, seed.org, seed.wg, { title: 'Write the totals' });
   await putFields(seed.user, story, { issue_type: 'story' });
@@ -145,44 +190,12 @@ test('the offer and the runs of the rules on a task, the offer dismissed, the fu
       { timeout: 60_000 },
     )
     .toBe('open');
-
   await openTask(page, seed, story);
-  const section = page.getByTestId('task.automation');
-  await expect(section.getByTestId('task.automation.offer.text')).toHaveText(
-    /The rule "Offer an agent when work moves" offers to start an agent on this task\./,
-  );
-  await expect(section.getByTestId('task.automation.offer.dismiss')).toBeVisible();
-  const runs = section.getByTestId('task.automation.run');
-  await expect(runs.first()).toBeVisible();
   await expect(
     section.getByTestId('task.automation.run.rule').filter({ hasText: 'Close finished stories' }),
   ).toHaveCount(1);
-  await checks(page);
-  await picture(page, info, '01-task-automation', section);
-
-  // "Start an agent" opens the start form of the task page, its prompt preset with the title; the suite starts no agent
-  const start = section.getByTestId('task.automation.offer.start');
-  if ((await start.count()) > 0) {
-    await start.click();
-    await expect(section.getByTestId('task.automation.offer.prompt')).toHaveValue(/^Ship the invoice/);
-    await expect(section.getByTestId('task.automation.offer.prompt')).toBeFocused();
-    await checks(page);
-    await picture(page, info, '02-offer-start', section.getByTestId('task.automation.offer.form'));
-    await section.getByTestId('task.automation.offer.cancel').click();
-    await expect(start).toBeFocused();
-  } else {
-    // the hub offers no start of an agent on the task (the suite's hub has no device): only "Dismiss", with the reason
-    await expect(section.getByTestId('task.automation.offer.has-agent')).toBeVisible();
-  }
-
-  // "Dismiss": answered at once, said, and the offer shown as the hub holds it
-  await section.getByTestId('task.automation.offer.dismiss').click();
-  await expect(section.getByTestId('task.automation.offer')).toHaveAttribute('data-state', 'dismissed');
-  await expect(section.getByTestId('task.automation.offer.text')).toHaveText(/was dismissed by/);
-  await expect(section.getByTestId('task.automation.offer.live')).toHaveText(/The offer is dismissed\./);
-  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
-  await checks(page);
-  await picture(page, info, '03-offer-dismissed', section);
+  await expect(section.getByTestId('task.automation.offer.has-agent')).toBeVisible();
+  await expect(section.getByTestId('task.automation.offer.start')).toHaveCount(0);
 
   // the full list of the story's runs
   await navigateInApp(page, `/o/${seed.org}/t/${story}/rule-runs`);

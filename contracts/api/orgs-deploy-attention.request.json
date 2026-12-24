@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/orgs-deploy-attention.request.json",
+  "title": "GET /v1/orgs/{org}/deploy-attention request",
+  "description": "Query (ADR-849 section 7): one page of the caller's attention records of open deploy requests in the workgroups of the org the caller reads, longest waiting first (since ASC, target ASC); before the next_before of the previous page, limit 1 to 100 (default 50).",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_attention",
+      "description": "default 50, max 100"
+    }
+  },
+  "additionalProperties": false
+}

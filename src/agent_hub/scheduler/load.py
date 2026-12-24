@@ -68,7 +68,9 @@ candidates while it is one (`Inputs.preferred`, `agent_hub.scheduler.core.choose
 VM that is no longer a live VM there counts as not chosen. Without a chosen device and while the switch `mac_booking` is
 on (the switches a caller passes, else those the app bound, `bind`), the device that steers the workgroup's booked
 dedicated Mac (ADR-1106, `agent_hub.macbooking.store.device_of_live`) is that preference, so the workgroup's sessions
-start where every one of them can take the Mac. Without any candidate the decision is
+start where every one of them can take the Mac. Before that, the device that keeps the state of the task's parked
+hosted orchestrator is the preference (`preference`, ADR-940 section 7), so the next main session takes it over
+without a new approval of the owner. Without any candidate the decision is
 `no_device`, or `platform_access_required` when the org has no access to the operator's devices and no device of its
 own.
 
@@ -463,6 +465,40 @@ def other_structural(
     params = {"wg": wg_id, "device": device_id, "feature": feature, "runtime": runtime}
     row = connection.execute(other_structural_sql(), params).fetchone()
     return bool(row is not None and row[0])
+
+
+def current_sql(*, run: bool = False) -> str:
+    """The statement of `current`: named parameters `wg`, `ids` and `after`. The devices of `ids` that `candidates_sql`
+    still lets through as online candidates of the workgroup: assigned to it (`a.unassigned_seq` NULL), active and an
+    active member of its organization (`ASSIGNED`), connected with a heartbeat after `after`, not closed for new
+    sessions (`placement_paused_at`, ADR-075 addenda 11 and 12), and inside the conditions that do not depend on the
+    moment (`structural_sql`). Bounded by `ids` (the primary keys of `hub.wg_device`, `hub.device` and
+    `hub.device_presence`)."""
+    return (
+        "SELECT a.device_id::text" + ASSIGNED + " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
+        " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id = ANY(%(ids)s::uuid[])"
+        " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s AND d.placement_paused_at IS NULL"
+        + structural_sql(run=run)
+    )
+
+
+def current(
+    connection: Connection,
+    wg_id: UUID | str,
+    found: list[Candidate],
+    now: datetime,
+    online_seconds: int,
+    *,
+    run: bool = False,
+) -> list[Candidate]:
+    """Of `found`, a plan of `candidates` read before the caller's placement lock, the candidates that are still online
+    candidates of the workgroup after it (`current_sql`, one statement): a device paused, retired, removed from the
+    organization, unassigned from the workgroup or disconnected between the plan and the lock is left out, as a read of
+    `candidates` now would leave it out or count it offline (`agent_hub.images.store.place_pass`, which ranks only plans
+    with candidates)."""
+    params = {"wg": wg_id, "ids": [item.device_id for item in found], "after": online_after(now, online_seconds)}
+    kept = {str(row[0]) for row in connection.execute(current_sql(run=run), params).fetchall()}
+    return [item for item in found if item.device_id in kept]
 
 
 def candidates(
@@ -910,6 +946,8 @@ def inputs(
     kept = with_runtime(connection, found, needed)
     if found and not kept:
         return Inputs([], None, needed)
+    if task is not None:
+        pin = preference(connection, task, pin, owner, now)
     booking_on = _bound["mac_booking"] if switches is None else switches.enabled(MAC_BOOKING)
     if pin is None and booking_on:
         # ADR-1106: while the workgroup books a dedicated Mac, its sessions start on the device that steers the box,
@@ -1028,6 +1066,21 @@ def task_pin(connection: Connection, task_id: UUID | str) -> Pin | None:
     if row is None or row[0] is None or row[2] is None or not is_admin(connection, row[2], OPERATOR_ROLES):
         return None
     return Pin(str(row[0]), None if row[1] is None else str(row[1]))
+
+
+def preference(
+    connection: Connection, task: UUID | str, pin: Pin | None, owner: UUID | str | None, now: datetime
+) -> Pin | None:
+    """The device a session of `task` prefers: the operator's choice `pin` when there is one, else the device that
+    keeps the sealed state of the task's parked hosted orchestrator (ADR-940 section 7, `agents.orchestrator` step 7):
+    only there the next main session is connected again without the owner. A preference like every chosen device,
+    never the only candidate (rule E-78 point 6)."""
+    if pin is not None or owner is None:
+        return pin
+    from agent_hub.agents import orchestrator  # noqa: PLC0415 - it reads the session modules, which place here
+
+    kept = orchestrator.parked_device(connection, UUID(str(task)), UUID(str(owner)), now)
+    return None if kept is None else Pin(str(kept), None)
 
 
 def decide(

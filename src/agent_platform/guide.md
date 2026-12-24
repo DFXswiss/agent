@@ -1235,7 +1235,8 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 (ADR-552).
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
-The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a head) runs only after Review 1 of that head without a merge blocker; the platform holds it until then, and before it a session runs only targeted tests of the changed files (ADR-655).
+What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
 In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
@@ -2490,7 +2491,7 @@ agent-platform vnc --task <task_id>   # or --session <session_id>: the screen of
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
-agent-platform credentials show-kas   # with org_kas: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
+agent-platform credentials show-kas   # with org_kas and org_subscriptions on: the organization's KAS login (admins; --org <org_id> among several): login, version, last change (never the password; never a session)
 agent-platform credentials reveal-kas   # its password, for your user's own identity only (audited; never a session)
 agent-platform credentials move-kas   # your user's own KAS login from before moves to the organization (no password typed)
 agent-platform credentials delete-kas   # removes the organization's KAS login (never a session)
@@ -2572,8 +2573,9 @@ before your user relies on the target, and give the device the reader line for i
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
 You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
 user registers, in the card "Production release" of the pull requests page (ADR-1821).
-The approval page of a deploy request, `deploy pending`, `deploy sign` and the notification `deploy.attention` of
-ADR-849 are not built yet; say so instead of looking for them.
+`deploy pending` and `deploy sign` of ADR-849 are not built yet; say so instead of looking for them.
+The approval page of a deploy request (`/deploy/<target>/<request ID>`) and the notification `deploy.attention`, which
+tells each person asked once per open request and opens that page, are built.
 The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
 label, repository or a text.
 
@@ -2997,14 +2999,14 @@ names the `devices` of the hosted orchestrator whose runner has no Telegram brid
 update, and until then the state stays `unchecked` (no device checks the bot).
 A Telegram text reaches the
 orchestrator only while it is running, connecting or paused; a paused one is resumed for it, except while the
-organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept like the one of
-a starting orchestrator below.
-A text sent while it is `starting` or `waiting` is kept by
-the device that serves its session for about five minutes and handed over once it runs, after that the chat is told it
-was not delivered; while no device serves the session (for example before its main session is placed on one), nothing
+organization's credit is used up or a model pause holds it: then it stays paused, and the text is kept as below.
+A text it cannot take now - it is `starting`, `waiting`, paused as above, not running or not connected - is kept for up
+to 23 hours and handed over by itself, once and in order, as soon as it can take it.
+The chat is told once that the text is kept and what helps, so nobody sends it again; after 23 hours the chat is told
+that it was not passed on.
+While no device serves the session (for example before its main session is placed on one), nothing
 reads the bot and Telegram itself keeps the text (up to 24 hours) until a device serves it again.
-Otherwise the chat
-gets a fixed text that it is not running, and nothing restarts it: the hub itself refuses a Telegram prompt that would
+Nothing restarts an orchestrator that is not running for a kept text: the hub itself refuses a Telegram prompt that would
 start a new main session or reopen the closed task, also when the orchestrator ended just before the text came.
 The commands (the token on stdin: through the connector as the `stdin` of `run`, on a command line from a variable,
 never as an argument):
