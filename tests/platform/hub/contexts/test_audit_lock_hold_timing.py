@@ -20,9 +20,10 @@ from __future__ import annotations
 import threading
 import time
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import cycle
 from typing import Any
 from uuid import UUID
@@ -86,7 +87,7 @@ def _asker() -> str:
 
 
 @pytest.fixture
-def holds(monkeypatch: pytest.MonkeyPatch) -> Iterator[Holds]:
+def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
     """Every grant of the audit lock and every end of a transaction of the process, measured (module docstring)."""
     found = Holds()
     execute, exit_, commit, rollback = (
@@ -130,7 +131,7 @@ def holds(monkeypatch: pytest.MonkeyPatch) -> Iterator[Holds]:
     monkeypatch.setattr(psycopg.Transaction, "__exit__", timed_exit)
     monkeypatch.setattr(psycopg.Connection, "commit", timed_commit)
     monkeypatch.setattr(psycopg.Connection, "rollback", timed_rollback)
-    yield found
+    return found
 
 
 def _ok(response: Any) -> None:
@@ -181,7 +182,7 @@ def _flows(checkpoints: Checkpoints, ops: Ops) -> list[tuple[str, Callable[[], o
     ]
     for _ in range(2):
         _task, session = ops.session()
-        flows.append(("registration", lambda session=session: ops.decide(session)))
+        flows.append(("registration", partial(ops.decide, session)))
     return flows
 
 

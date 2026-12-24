@@ -154,8 +154,9 @@ def retire(
     failed = requests_store.fail_device(connection, device)
     revoked = dfx.revoke(connection, now)
     dfx_keys = revoked.count(device)
-    # the audit lock and the audit rows after every row of the effects (the lock order): the retirement, then one `device_request.failed` per request, in the form
-    # the job `requests.expire` writes for a device that is no longer eligible (`requests.store.fail_ineligible`)
+    # the audit lock and the audit rows after every row of the effects (the lock order): the retirement, then one
+    # `device_request.failed` per request, in the form the job `requests.expire` writes for a device that is no longer
+    # eligible (`requests.store.fail_ineligible`)
     append_audit(
         connection,
         AuditRow(

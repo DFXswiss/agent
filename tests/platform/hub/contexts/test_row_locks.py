@@ -23,7 +23,7 @@ import time
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import psycopg
@@ -437,14 +437,14 @@ def test_no_writer_waits_for_the_audit_lock_while_it_holds_a_task_row(
     through C's place behind it in the queue and could not move C ahead - and then C or B. Now `lock_task` takes the
     audit lock before the row (`taskstate.lock_tasks_sent`): C queues for it holding no row, B takes the row, commits,
     and A and C follow. The steps never depend on timing: B goes on from its audit lock only once A and C wait for it,
-    so a regression deadlocks on every run. C is `transitions.apply` itself (the session's report `idle`), so a change of
-    its locks is tested as it runs (Review 2 of #2562, finding 7)."""
+    so a regression deadlocks on every run. C is `transitions.apply` itself (the session's report `idle`), so a change
+    of its locks is tested as it runs (Review 2 of #2562, finding 7)."""
     from agent_hub.operations import register as registration  # noqa: PLC0415
     from agent_hub.sessions import transitions  # noqa: PLC0415
     from tests.platform.hub.contexts.test_pr_watch import item, report, scene  # noqa: PLC0415
 
     scene(checkpoints)  # the report's link, of a task of its own
-    task, session = ops.session()  # the task of the transition and of the registration
+    _task, session = ops.session()  # the session of the transition and of the registration
     device = ops.desk.rows("SELECT device_id FROM hub.session WHERE id = %s", session)[0][0]
     body = ops.request(session)
     gate = {"open": False}
@@ -605,77 +605,92 @@ class LockOrder:
     guarded only as an entry of `roots`. A module constant counts as the functions that name it."""
 
     def __init__(self, root: Path) -> None:
-        self.root = root
         self.files: dict[str, list[str]] = {}
         self.prose: dict[str, set[int]] = {}
         self.sql: dict[str, dict[str, str]] = {}
         self.functions: dict[str, list[ast.FunctionDef | ast.AsyncFunctionDef]] = {}
         self.spans: dict[_Key, tuple[int, int]] = {}
+        """The lines of every function and module constant."""
         self.names: dict[str, dict[str, tuple[str, str]]] = {}
+        """Per file: a name imported from the hub's code, with its module and its name there."""
         self.aliases: dict[str, dict[str, str]] = {}
-        dotted: dict[str, str] = {}
+        """Per file: a name imported from the hub's code, with its dotted path (a module's, or a name's in it)."""
+        self.dotted: dict[str, str] = {}
+        """The file of a dotted module path."""
         for path in sorted(root.rglob("*.py")):
-            name = path.relative_to(root).as_posix()
-            source = path.read_text(encoding="utf-8")
-            tree = ast.parse(source)
-            self.files[name] = source.splitlines()
-            self.sql[name], self.prose[name] = _module(source)
-            self.functions[name] = [
-                node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            ]
-            for node in self.functions[name]:
-                self.spans.setdefault((name, node.name), (node.lineno, node.end_lineno or node.lineno))
-            for statement in tree.body:
-                target = statement.targets[0] if isinstance(statement, ast.Assign) else getattr(statement, "target", None)
-                if isinstance(statement, (ast.Assign, ast.AnnAssign)) and isinstance(target, ast.Name):
-                    self.spans[(name, target.id)] = (statement.lineno, statement.end_lineno or statement.lineno)
-            names, aliases = self.names.setdefault(name, {}), self.aliases.setdefault(name, {})
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("agent_hub"):
-                    for alias in node.names:
-                        names[alias.asname or alias.name] = (node.module, alias.name)
-                        aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-                elif isinstance(node, ast.Import):
-                    for alias in node.names:
-                        if alias.name.startswith("agent_hub") and alias.asname:
-                            aliases[alias.asname] = alias.name
-            dotted["agent_hub." + name.removesuffix(".py").replace("/", ".").removesuffix(".__init__")] = name
-        self.dotted = dotted
-        self.owner: dict[str, list[_Key | None]] = {}
+            self._read(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"))
         self.kinds: set[_Key] = {(name, node.name) for name, nodes in self.functions.items() for node in nodes}
-        for name, lines in self.files.items():
-            owner: list[_Key | None] = [None] * (len(lines) + 2)
-            for key, (start, end) in self.spans.items():  # the module constants first
-                if key[0] == name and key not in self.kinds:
-                    owner[start : end + 1] = [key] * (end + 1 - start)
-            for node in sorted(self.functions[name], key=lambda node: node.lineno):  # an inner one comes later
-                end = node.end_lineno or node.lineno
-                owner[node.lineno : end + 1] = [(name, node.name)] * (end + 1 - node.lineno)
-            self.owner[name] = owner
+        """The functions among `spans` (the rest are module constants)."""
+        self.owner = {name: self._owners(name) for name in self.files}
+        """Per file and line: the innermost function around it, else the module constant whose value holds it."""
         self.uses: dict[tuple[str, int], list[tuple[int, _Key, bool]]] = {}
+        """Per line: the column of each use of a function or a constant, what it names and whether it calls it."""
         self.words: set[tuple[str, int]] = set()
+        """The lines that name `AUDIT_WORDS`."""
         for name, lines in self.files.items():
             for line in range(1, len(lines) + 1):
-                code = self.code(name, line)
-                if not code or _IMPORT.match(code) or re.match(r"\s*(?:async\s+)?def\s", code):
-                    continue
-                if AUDIT_WORDS & set(re.findall(r"\b\w+\b", code)):
-                    self.words.add((name, line))
-                for match in _USE.finditer(code):
-                    key = self.resolve(name, match.group(1), match.group(2))
-                    called = code[match.end() : match.end() + 1] == "("
-                    if key is None and match.group(1):  # `_SQL.replace(...)`: a use of the constant itself
-                        key, called = self.resolve(name, None, match.group(1)), False
-                    if key is not None:
-                        self.uses.setdefault((name, line), []).append((match.start(), key, called))
+                self._use(name, line)
         self.takers = self._takers()
         self.first: dict[_Key, int] = {}
         """The first line of each function that takes or tries the audit lock."""
         for name, lines in self.files.items():
             for line in range(1, len(lines) + 1):
-                key = self.owner[name][line]
-                if key in self.kinds and key not in self.first and self._takes(name, line):
-                    self.first[key] = line
+                owner = self.owner[name][line]
+                if owner is not None and owner in self.kinds and owner not in self.first and self._takes(name, line):
+                    self.first[owner] = line
+
+    def _read(self, name: str, source: str) -> None:
+        """The lines, functions, constants and imports of one file."""
+        tree = ast.parse(source)
+        self.files[name] = source.splitlines()
+        self.sql[name], self.prose[name] = _module(source)
+        self.functions[name] = [
+            node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        for function in self.functions[name]:
+            self.spans.setdefault((name, function.name), (function.lineno, function.end_lineno or function.lineno))
+        for statement in tree.body:
+            target = statement.targets[0] if isinstance(statement, ast.Assign) else None
+            if isinstance(statement, ast.AnnAssign):
+                target = statement.target
+            if isinstance(target, ast.Name):
+                self.spans[(name, target.id)] = (statement.lineno, statement.end_lineno or statement.lineno)
+        names, aliases = self.names.setdefault(name, {}), self.aliases.setdefault(name, {})
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("agent_hub"):
+                for alias in node.names:
+                    names[alias.asname or alias.name] = (node.module, alias.name)
+                    aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname and alias.name.startswith("agent_hub"):
+                        aliases[alias.asname] = alias.name
+        self.dotted["agent_hub." + name.removesuffix(".py").replace("/", ".").removesuffix(".__init__")] = name
+
+    def _owners(self, name: str) -> list[_Key | None]:
+        owner: list[_Key | None] = [None] * (len(self.files[name]) + 2)
+        for key, (start, end) in self.spans.items():  # the module constants first
+            if key[0] == name and key not in self.kinds:
+                owner[start : end + 1] = [key] * (end + 1 - start)
+        for function in sorted(self.functions[name], key=lambda node: node.lineno):  # an inner one comes later
+            end = function.end_lineno or function.lineno
+            owner[function.lineno : end + 1] = [(name, function.name)] * (end + 1 - function.lineno)
+        return owner
+
+    def _use(self, name: str, line: int) -> None:
+        """The uses and the audit words of one line (`uses`, `words`)."""
+        code = self.code(name, line)
+        if not code or _IMPORT.match(code) or re.match(r"\s*(?:async\s+)?def\s", code):
+            return
+        if AUDIT_WORDS & set(re.findall(r"\b\w+\b", code)):
+            self.words.add((name, line))
+        for match in _USE.finditer(code):
+            key = self.resolve(name, match.group(1), match.group(2))
+            called = code[match.end() : match.end() + 1] == "("
+            if key is None and match.group(1):  # `_SQL.replace(...)`: a use of the constant itself
+                key, called = self.resolve(name, None, match.group(1)), False
+            if key is not None:
+                self.uses.setdefault((name, line), []).append((match.start(), key, called))
 
     def code(self, name: str, line: int) -> str:
         """The code of a line: no docstring, no comment."""
@@ -700,39 +715,38 @@ class LockOrder:
         code = self.code(name, line)[:column]
         if (name, line) in self.words and AUDIT_WORDS & set(re.findall(r"\b\w+\b", code)):
             return True
-        return any(called and key in self.takers for at, key, called in self.uses.get((name, line), []) if at < len(code))
+        uses = self.uses.get((name, line), [])
+        return any(called and key in self.takers for at, key, called in uses if at < len(code))
 
     def _takers(self) -> set[_Key]:
         """The functions that take or try the audit lock: a line of theirs names `AUDIT_WORDS` or calls one of them."""
         callers: dict[_Key, set[_Key]] = {}
-        for (name, line), found in self.uses.items():
+        for (name, line), uses in self.uses.items():
             outer = self.owner[name][line]
-            for _column, key, called in found:
-                if called and outer in self.kinds:
-                    callers.setdefault(key, set()).add(cast(_Key, outer))
+            for _column, key, called in uses:
+                if called and outer is not None and outer in self.kinds:
+                    callers.setdefault(key, set()).add(outer)
         takers: set[_Key] = set()
-        queue = [key for name, line in self.words if (key := self.owner[name][line]) in self.kinds]
+        queue = [owner for name, line in self.words if (owner := self.owner[name][line]) is not None]
         while queue:
-            key = queue.pop()
-            if key is not None and key not in takers:
-                takers.add(key)
-                queue += callers.get(key, ())
+            taker = queue.pop()
+            if taker in self.kinds and taker not in takers:
+                takers.add(taker)
+                queue += callers.get(taker, ())
         return takers
 
     def before(self, name: str, line: int, column: int) -> bool:
         """Whether the function around `line` takes the audit lock before `column` of it."""
-        key = self.owner[name][line]
-        if key not in self.kinds:
-            return False
-        first = self.first.get(cast(_Key, key))
+        owner = self.owner[name][line]
+        first = None if owner is None else self.first.get(owner)
         return first is not None and (first < line or (first == line and self._takes(name, line, column)))
 
     def guarded(self, roots: Iterable[_Key]) -> set[_Key]:
         """The functions and constants every use of which comes after the audit lock (greatest fixed point)."""
         sites: dict[_Key, list[tuple[bool, _Key | None, bool]]] = {}
-        for (name, line), found in self.uses.items():
+        for (name, line), uses in self.uses.items():
             outer = self.owner[name][line]
-            for column, key, called in found:
+            for column, key, called in uses:
                 if outer == key:
                     continue  # a recursive call, or the constant's own name where it is assigned
                 used = called or key not in self.kinds  # a function named without a call is used by reference
@@ -744,7 +758,9 @@ class LockOrder:
             changed = False
             for key in list(guarded - fixed):
                 found = sites.get(key, [])
-                if not found or not all(used and (after or outer in guarded) for after, outer, used in found):
+                if not found or not all(
+                    used and (after or (outer is not None and outer in guarded)) for after, outer, used in found
+                ):
                     guarded.discard(key)
                     changed = True
         return guarded
@@ -773,7 +789,7 @@ class LockOrder:
 
     def unordered(self, roots: Iterable[_Key]) -> list[str]:
         """`file:line` of every statement of `statements` that the graph cannot put after the audit lock."""
-        guarded = self.guarded(roots)
+        guarded: set[_Key | None] = set(self.guarded(roots))
         return [
             f"{name}:{line}"
             for name, line, column in self.statements()

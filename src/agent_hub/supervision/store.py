@@ -125,9 +125,7 @@ def _append(
     return row_id
 
 
-def _decision(
-    connection: Connection, task_id: UUID, now: datetime, *, guard: bool, records: bool
-) -> Decision | None:
+def _decision(connection: Connection, task_id: UUID, now: datetime, *, guard: bool, records: bool) -> Decision | None:
     """The decision of the task's facts and rows as they are read now, without a lock (`step`); None: nothing to
     write."""
     found = reading.read(connection, task_id, now, guard=guard, records=records)
@@ -159,11 +157,14 @@ def step(
         return None
     audit_taken = cast(tuple[bool], connection.execute(TRY_AUDIT_LOCK, (AUDIT_LOCK,)).fetchone())[0]
     tried = f"SELECT 1 FROM hub.task WHERE id = %s {ROW_LOCK} SKIP LOCKED"
-    if not audit_taken or connection.execute(tried, (task_id,)).fetchone() is None:
+    if (
+        not audit_taken
+        or connection.execute(tried, (task_id,)).fetchone() is None
+        # the guard decides one of the task's pull requests now: decided on the next pass
+        or (guard and not reading.lock_pulls(connection, task_id))
+    ):
         return None
-    task = cast(TaskRow, lock_task(connection, task_id))
-    if guard and not reading.lock_pulls(connection, task_id):
-        return None  # the guard decides one of the task's pull requests now: decided on the next pass
+    task = cast(TaskRow, lock_task(connection, task_id))  # the row is held since `tried`
     found = reading.read(connection, task_id, now, guard=guard, records=records)
     rows = rows_of(connection, task_id)
     decision = None if found is None else decide(found, rows, now)

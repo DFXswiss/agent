@@ -17,14 +17,7 @@ import { isRecord } from '../registry';
 
 /** Why the hub refused a move, in the words a part says (the catalog of `core/i18n/lazy/work.*.json`). */
 export type Refusal =
-  | 'transition'
-  | 'condition'
-  | 'hierarchy'
-  | 'rank'
-  | 'conflict'
-  | 'forbidden'
-  | 'not_found'
-  | 'failed';
+  'transition' | 'condition' | 'hierarchy' | 'rank' | 'conflict' | 'forbidden' | 'not_found' | 'failed';
 
 /** How often a move the hub refused with `409 conflict`, `detail.reason` `rank`, is sent again before the refusal is
  *  shown (`withRankResend`). */
