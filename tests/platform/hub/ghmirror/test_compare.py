@@ -415,11 +415,11 @@ def test_only_an_open_tie_reads_as_a_tie(writer: Connection, owner: Connection) 
         NOW,
     )
     writer.execute(
-        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at, closed_at,"
-        " closed_seq) VALUES (gen_random_uuid(), 'pull', 1212, 7, 'tie', NULL, 1, now(), now(), 2),"
-        " (gen_random_uuid(), 'comment', 41, 7, 'tie', NULL, 1, now(), now(), 2),"
-        " (gen_random_uuid(), 'pull', 1212, 7, 'future', 'as_of', 1, now(), NULL, NULL),"
-        " (gen_random_uuid(), 'comment', 41, 7, 'future', 'as_of', 1, now(), NULL, NULL)"
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, detail, seq, opened_at,"
+        " closed_at, closed_seq) VALUES (gen_random_uuid(), 'pull', 1212, 7, 'invented-org', 'tie', NULL, 1, now(),"
+        " now(), 2), (gen_random_uuid(), 'comment', 41, 7, 'invented-org', 'tie', NULL, 1, now(), now(), 2),"
+        " (gen_random_uuid(), 'pull', 1212, 7, 'invented-org', 'future', 'as_of', 1, now(), NULL, NULL),"
+        " (gen_random_uuid(), 'comment', 41, 7, 'invented-org', 'future', 'as_of', 1, now(), NULL, NULL)"
     )
     retotal(writer)  # the reasons seeded directly: their totals as OPEN and CLOSE would have moved them
     hooked = core_repo(owner, "invented-org/mirror")

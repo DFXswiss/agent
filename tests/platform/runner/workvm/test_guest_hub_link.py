@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,10 +16,11 @@ from typing import Any
 
 import pytest
 
+from agent_runner.relay.grants import TOKEN_RE
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.workvm import service
-from agent_runner.workvm.manager import GuestState, WorkVms
+from agent_runner.workvm import jobs, service
+from agent_runner.workvm.manager import GuestGrant, GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import World, session
@@ -79,14 +82,109 @@ def _run(coroutine: Any) -> Any:
 POST = "POST /v1/device/guest-links"
 GET = "GET /v1/device/guest-links"
 END = "POST /v1/device/guest-links/end"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+LINK_A = "0193f3a4-0000-7000-8000-00000000000a"
+LINK_B = "0193f3a4-0000-7000-8000-00000000000b"
+LINK_C = "0193f3a4-0000-7000-8000-00000000000c"
+CODE = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+"""b64u of the 32 bytes 0 to 31: a code of the contract's form."""
+GRANT = {"link": LINK_A, "code": CODE, "expires_at": "2026-12-23T12:10:00.000Z", "hub": "https://agent.example.org"}
+"""An answer of `POST /v1/device/guest-links` of exactly the contract's form."""
+
+
+def _contract(name: str) -> dict[str, Any]:
+    found = json.loads((REPO_ROOT / "contracts" / "api" / name).read_text(encoding="utf-8"))
+    assert isinstance(found, dict)
+    return found
+
+
+def test_the_devices_forms_of_the_guest_link_answers_are_the_contracts() -> None:
+    """Review 2 of #2235 at 94bde651: the device's copy of the forms it checks (`service.GUEST_STATES`,
+    `GUEST_ENTRY_FIELDS`, `GUEST_LINKS_MAX`, `GUEST_GRANT_FIELDS`, `GUEST_HUB_LENGTH`) is tied to the contracts here,
+    so a change of a contract fails this test instead of leaving the device on an older form."""
+    links = _contract("device-guest-links.response.json")["properties"]["links"]
+    entry = links["items"]
+    assert frozenset(entry["properties"]["state"]["enum"]) == service.GUEST_STATES
+    assert frozenset(entry["properties"]) == frozenset(entry["required"]) == service.GUEST_ENTRY_FIELDS
+    assert entry["additionalProperties"] is False
+    assert links["maxItems"] == service.GUEST_LINKS_MAX
+    grant = _contract("device-guest-link.response.json")
+    assert frozenset(grant["properties"]) == frozenset(grant["required"]) == service.GUEST_GRANT_FIELDS
+    assert grant["additionalProperties"] is False
+    assert grant["properties"]["hub"]["maxLength"] == service.GUEST_HUB_LENGTH
+    assert grant["properties"]["hub"]["pattern"] == f"^{service.GUEST_HUB.pattern}$"
+    common = json.loads((REPO_ROOT / "contracts" / "common.json").read_text(encoding="utf-8"))["$defs"]
+    assert grant["properties"]["code"] == {"$ref": "../common.json#/$defs/b64u_32"}
+    assert common["b64u_32"]["pattern"] == f"^{TOKEN_RE.pattern}$"  # the relay grants' form, reused
+    assert entry["properties"]["vm_id"] == {"$ref": "../common.json#/$defs/workvm_id"}
+    assert common["workvm_id"]["pattern"] == f"^{service.GUEST_VM_ID.pattern}$"
 
 
 def test_a_link_is_asked_for_with_the_vm_and_answered_as_the_stdin_of_the_ask() -> None:
-    hub = Hub(**{POST: {"link": "x", "code": "C0de", "expires_at": "t", "hub": "https://agent.example.org"}})
+    """The stdin of the ask, and the end of the code's lifetime the hub named (Review 1 of #2336 at aa314625)."""
+    hub = Hub(**{POST: GRANT})
     found = _run(_link(hub).guest_link(VM))
     assert hub.requests == [("POST", "/v1/device/guest-links", {"vm_kind": "work", "vm_id": VM.id})]
-    assert found == b'{"hub":"https://agent.example.org","code":"C0de"}'
-    assert json.loads(found) == {"hub": "https://agent.example.org", "code": "C0de"}  # nothing else reaches the VM
+    assert found.stdin == f'{{"hub":"https://agent.example.org","code":"{CODE}"}}'.encode("ascii")
+    assert json.loads(found.stdin) == {"hub": "https://agent.example.org", "code": CODE}  # nothing else reaches the VM
+    assert found.expires_at == datetime(2026, 12, 23, 12, 10, tzinfo=UTC)  # the hub's lifetime, none of the device
+
+
+def test_an_expiry_of_the_form_that_is_no_date_hands_the_vm_nothing() -> None:
+    """Review 1 of #2336 at aa314625: an `expires_at` of the time's form that names no date of the calendar is no
+    lifetime the device could keep, so it hands no code rather than choose one itself."""
+    answer = {**GRANT, "expires_at": "2026-02-31T12:10:00.000Z"}
+    assert service.guest_grant_valid(answer) is True
+    assert service.guest_grant_expiry(answer) is None
+    with pytest.raises(HubTransportError, match="guest_link_invalid"):
+        _run(_link(Hub(**{POST: answer})).guest_link(VM))
+
+
+def _stub(path: Path, body: str) -> Path:
+    """A program of the test: a shell script with `body`, executable."""
+    path.write_text("#!/bin/sh\n" + body, encoding="ascii")
+    path.chmod(0o755)
+    return path
+
+
+def _run_link(argv: list[str], tmp_path: Path) -> subprocess.CompletedProcess[bytes]:
+    """`argv` run as the VM's shell runs the ask, with the code on stdin and `sudo` replaced at the boundary: a stub
+    first on `PATH` that records its arguments, refuses anything but `-n` and runs the rest without privileges."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    record = f'printf "%s\\n" "$@" > "{tmp_path}/sudo.args"\n'
+    _stub(bin_dir / "sudo", record + '[ "$1" = -n ] || exit 90\nshift\nexec "$@"\n')
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+    return subprocess.run(argv, input=LINK_STDIN, capture_output=True, env=env, timeout=30, check=False)
+
+
+LINK_STDIN = f'{{"hub":"https://agent.example.org","code":"{CODE}"}}'.encode("ascii")
+"""The stdin of the ask that carries a code, as `HubLink.guest_link` makes it."""
+
+
+def test_the_generated_link_ask_runs_the_program_through_sudo_and_answers_127_without_it(tmp_path: Path) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 7: the real `jobs.link_argv` - its script `jobs.LINK_SCRIPT` - runs in a
+    shell, with the program's path its one argument. Without an executable at that path (none, or a file that may not
+    run) it answers `NO_GUEST_LINK` and runs nothing, also no `sudo`; with one, it runs it through `sudo -n` with the
+    single argument `link`, hands it the code on stdin and answers its output and exit code."""
+    argv = jobs.link_argv()
+    assert argv == ["/bin/sh", "-c", jobs.LINK_SCRIPT, "sh", jobs.GUEST_LINK]
+    plain = tmp_path / "plain"
+    plain.write_text("#!/bin/sh\nexit 0\n", encoding="ascii")
+    plain.chmod(0o644)
+    for absent in (tmp_path / "absent", plain):
+        done = _run_link([*argv[:-1], str(absent)], tmp_path)
+        assert done.returncode == jobs.NO_GUEST_LINK
+        assert done.stdout == b""
+        assert not (tmp_path / "sudo.args").exists()  # nothing ran
+    record = f'printf "%s\\n" "$@" > "{tmp_path}/program.args"\ncat > "{tmp_path}/program.stdin"\n'
+    program = _stub(tmp_path / "workvm-guestlink", record + 'printf "[]"\nexit 3\n')
+    done = _run_link([*argv[:-1], str(program)], tmp_path)
+    assert done.returncode == 3  # the program's own exit code is the ask's
+    assert done.stdout == b"[]"
+    assert (tmp_path / "sudo.args").read_text(encoding="ascii").splitlines() == ["-n", str(program), "link"]
+    assert (tmp_path / "program.args").read_text(encoding="ascii").splitlines() == ["link"]
+    assert (tmp_path / "program.stdin").read_bytes() == LINK_STDIN
 
 
 def test_a_hub_without_the_route_gives_no_link_and_any_other_refusal_raises() -> None:
@@ -95,15 +193,64 @@ def test_a_hub_without_the_route_gives_no_link_and_any_other_refusal_raises() ->
         _run(_link(Hub(**{POST: HubRefusal(403, "forbidden")})).guest_link(VM))
     with pytest.raises(HubTransportError):
         _run(_link(Hub(**{POST: HubTransportError("hub_unreachable")})).guest_link(VM))
-    with pytest.raises(KeyError):  # an answer without the code is no link
-        _run(_link(Hub(**{POST: {"link": "x"}})).guest_link(VM))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"code": None},
+        {"link": None},
+        {"expires_at": None},
+        {"hub": None},
+        {"more": "x"},
+        {"link": "x"},
+        {"code": CODE[:-1]},
+        {"code": CODE[:-1] + "B"},
+        {"code": 7},
+        {"expires_at": "2026-12-23T12:10:00Z"},
+        {"hub": "ftp://agent.example.org"},
+        {"hub": "https://agent.example.org/path"},
+        {"hub": "https://" + "a" * 249},
+        {"code": CODE + "\n"},
+        {"hub": "https://agent.example.org\n"},
+    ],
+    ids=[
+        "no-code",
+        "no-link",
+        "no-expiry",
+        "no-hub",
+        "extra-field",
+        "link-no-uuid",
+        "code-short",
+        "code-no-32-bytes",
+        "code-no-text",
+        "expiry-no-milliseconds",
+        "hub-other-scheme",
+        "hub-with-path",
+        "hub-too-long",
+        "code-with-a-trailing-newline",
+        "hub-with-a-trailing-newline",
+    ],
+)
+def test_a_link_answer_outside_its_form_raises_and_hands_the_vm_nothing(change: dict[str, object]) -> None:
+    """Review 2 of #2235 at 94bde651 (the sweep for partial checks of the hub's answers): an answer of
+    `POST /v1/device/guest-links` the contract does not allow - a field missing (`None` here removes it) or added, or
+    one of another form - raises, so the health pass logs it (`guest_link_unread`), and no VM gets its code or its
+    address."""
+    answer = {name: value for name, value in {**GRANT, **change}.items() if value is not None}
+    with pytest.raises(HubTransportError, match="guest_link_invalid"):
+        _run(_link(Hub(**{POST: answer})).guest_link(VM))
+    assert service.guest_grant_valid(answer) is False
+    assert service.guest_grant_expiry(answer) is None
+    assert service.guest_grant_valid(GRANT) is True
+    assert service.guest_grant_valid([GRANT]) is False
 
 
 def test_the_states_are_read_per_vm_with_their_enrollment() -> None:
     answer = {
         "links": [
-            {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True},
-            {"vm_id": "wvm-1b2c3d4e", "link": "b", "state": "pending", "enrolled": False},
+            {"vm_id": "wvm-0a1b2c3d", "link": LINK_A, "state": "live", "enrolled": True},
+            {"vm_id": "wvm-1b2c3d4e", "link": LINK_B, "state": "pending", "enrolled": False},
         ],
         "report_s": 30,
     }
@@ -115,24 +262,88 @@ def test_the_states_are_read_per_vm_with_their_enrollment() -> None:
     assert hub.requests == [("GET", "/v1/device/guest-links", None)]
 
 
+ENTRY = {"vm_id": "wvm-2c3d4e5f", "link": LINK_C, "state": "silent", "enrolled": True}
+"""An entry of `links` of exactly the contract's form."""
+
+
 @pytest.mark.parametrize(
-    "entry",
+    "change",
     [
-        {"vm_id": "wvm-2c3d4e5f", "link": "c", "state": "silent"},
-        {"vm_id": "wvm-2c3d4e5f", "link": "c", "state": "silent", "enrolled": "yes"},
-        {"vm_id": 7, "state": "live", "enrolled": True},
-        {"vm_id": "wvm-2c3d4e5f", "state": 3, "enrolled": True},
-        "live",
+        {"enrolled": None},
+        {"link": None},
+        {"vm_id": None},
+        {"state": None},
+        {"more": "x"},
+        {"enrolled": "yes"},
+        {"vm_id": 7},
+        {"vm_id": "wvm-2C3D4E5F"},
+        {"vm_id": "vm-2c3d4e5f"},
+        {"link": "c"},
+        {"link": LINK_C + "\n"},
+        {"vm_id": "wvm-2c3d4e5f\n"},
+        {"link": "0193f3a4-0000-4000-8000-00000000000c"},
+        {"link": 7},
+        {"state": 3},
+        {"state": "dead"},
+        {"state": ["live"]},
+        {"state": "live", "enrolled": False},
     ],
-    ids=["no-enrolled", "enrolled-no-boolean", "vm-id-no-text", "state-no-text", "no-object"],
+    ids=[
+        "no-enrolled",
+        "no-link",
+        "no-vm-id",
+        "no-state",
+        "extra-field",
+        "enrolled-no-boolean",
+        "vm-id-no-text",
+        "vm-id-upper-case",
+        "vm-id-of-another-kind",
+        "link-no-uuid",
+        "link-with-a-trailing-newline",
+        "vm-id-with-a-trailing-newline",
+        "link-no-uuid7",
+        "link-no-text",
+        "state-no-text",
+        "state-unknown",
+        "state-no-scalar",
+        "live-without-sign-in",
+    ],
 )
-def test_an_entry_outside_its_form_fails_the_whole_read(entry: object) -> None:
-    """Review 2 of #2235 at fb6ceffa (E-76, ADR-820 §4 and §5): an entry the contract does not allow is never left out
-    silently (its VM would look unlinked and be asked for a new link): the read fails, and the health pass logs it as
-    `guest_states_unread` and asks for no link in that pass."""
-    good = {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True}
+def test_an_entry_outside_its_form_fails_the_whole_read(change: dict[str, object]) -> None:
+    """Review 2 of #2235 at fb6ceffa and 94bde651 (E-76, ADR-820 §4 and §5): an entry the contract does not allow - a
+    field missing (`None` here removes it) or added, or one of another form - is never left out silently (its VM would
+    look unlinked and be asked for a new link): the read fails, and the health pass logs it as `guest_states_unread`
+    and asks for no link in that pass."""
+    good = {"vm_id": "wvm-0a1b2c3d", "link": LINK_A, "state": "live", "enrolled": True}
+    entry = {name: value for name, value in {**ENTRY, **change}.items() if value is not None}
+    assert service.guest_entry_valid(ENTRY) is True
+    assert service.guest_entry_valid(entry) is False
     with pytest.raises(HubTransportError):
         _run(_link(Hub(**{GET: {"links": [good, entry], "report_s": 30, "own_ask_max_s": 600}})).guest_states())
+
+
+def test_an_entry_that_is_no_object_and_too_many_entries_fail_the_whole_read() -> None:
+    """Review 2 of #2235 at 94bde651: an entry that is no object, and more entries than the contract's `maxItems`, fail
+    the read as well."""
+    with pytest.raises(HubTransportError):
+        _run(_link(Hub(**{GET: {"links": [ENTRY, "live"], "own_ask_max_s": 600}})).guest_states())
+    many = [{**ENTRY, "vm_id": f"wvm-{number:08x}"} for number in range(service.GUEST_LINKS_MAX + 1)]
+    with pytest.raises(HubTransportError):
+        _run(_link(Hub(**{GET: {"links": many, "own_ask_max_s": 600}})).guest_states())
+    states = _run(_link(Hub(**{GET: {"links": many[:-1], "own_ask_max_s": 600}})).guest_states())
+    assert len(states) == service.GUEST_LINKS_MAX
+
+
+@pytest.mark.parametrize("first", ["live", "silent"])
+def test_two_entries_of_one_vm_fail_the_whole_read_in_either_order(first: str) -> None:
+    """Review 2 of #2336 at 5bf70206, defect 3: the hub names one link per work VM; two entries of one VM that
+    contradict each other (`live` and `silent`, in either order) are no answer of the contract, so the read fails
+    (`guest_links_invalid`) instead of the device keeping the last one."""
+    second = "silent" if first == "live" else "live"
+    links = [{**ENTRY, "link": LINK_A, "state": first}, {**ENTRY, "link": LINK_B, "state": second}]
+    assert service.guest_links_of({"links": links}) is None
+    with pytest.raises(HubTransportError, match="guest_links_invalid"):
+        _run(_link(Hub(**{GET: {"links": links, "own_ask_max_s": 600}})).guest_states())
 
 
 @pytest.mark.parametrize(
@@ -159,8 +370,8 @@ def test_each_state_carries_the_hubs_own_ask_bound_of_the_answer() -> None:
     carries exactly it; the device has no figure of its own."""
     answer = {
         "links": [
-            {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True},
-            {"vm_id": "wvm-1b2c3d4e", "link": "b", "state": "silent", "enrolled": True},
+            {"vm_id": "wvm-0a1b2c3d", "link": LINK_A, "state": "live", "enrolled": True},
+            {"vm_id": "wvm-1b2c3d4e", "link": LINK_B, "state": "silent", "enrolled": True},
         ],
         "report_s": 30,
         "own_ask_max_s": 600,
@@ -197,7 +408,7 @@ def test_an_own_ask_bound_outside_the_contract_is_none_and_named_as_unreadable(
     assert service.own_ask_fault({"links": [], "own_ask_max_s": value}) == fault
     assert service.own_ask_of({"links": []}) is None
     assert service.own_ask_fault({"links": []}) == "missing"
-    live = {"vm_id": "wvm-0a1b2c3d", "link": "a", "state": "live", "enrolled": True}
+    live = {"vm_id": "wvm-0a1b2c3d", "link": LINK_A, "state": "live", "enrolled": True}
     answer = {"links": [live], "own_ask_max_s": value}
     states = _run(_link(Hub(**{GET: answer})).guest_states())
     expected = GuestState(state="live", enrolled=True, own_ask_max_s=found, own_ask_fault=fault)
@@ -369,3 +580,32 @@ def test_a_deferred_end_sends_nothing_once_the_device_state_no_longer_names_the_
     vm_id = world.run(body)
     assert calls == [vm_id]  # the first end only: none after the wait
     assert world.sleeps == [1.0]
+
+
+def test_a_live_entry_whose_vm_did_not_sign_in_asks_for_no_code_and_the_vm_is_asked(world: World) -> None:
+    """Review 2 of #2336 at 245e78c6, defect 5: the hub's answer names a VM `live` that never signed in. Taken as read,
+    that VM would need a code while its recent own answer and the `live` spared its ask, so the code would reach no
+    ask. The read fails instead, through the real parse of `service.HubLink.guest_states`: no code is asked for in that
+    pass, and the VM is asked itself with `list`."""
+    asked: list[str] = []
+
+    async def body(vms: WorkVms) -> str:
+        async def guest_link(vm: WorkVm) -> GuestGrant | None:
+            asked.append(vm.id)
+            return None
+
+        vm = await vms.obtain(session(), scope="task", cpus=4)
+        entry = {"vm_id": vm.id, "link": LINK_A, "state": "live", "enrolled": False}
+        hub = Hub(**{GET: {"links": [entry], "report_s": 30, "own_ask_max_s": 600}})
+        vms.deps.guest_links = lambda: True
+        vms.deps.guest_states, vms.deps.guest_link = _link(hub).guest_states, guest_link
+        vms.asked[vm.id] = world.now  # an own answer of now: a `live` taken as read would spare the ask
+        world.shell_calls.clear()
+        await vms.health_pass()
+        return vm.id
+
+    vm_id = world.run(body)
+    assert asked == []
+    assert [command for found, command in world.shell_calls if found == vm_id] == ["list"]
+    assert world.guest_codes == []
+    assert sum("runner.workvm guest_states_unread" in line for line in world.logs) == 1

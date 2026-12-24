@@ -2,13 +2,15 @@
 
 Worked comments for the visible text in [docs/a38.md](../docs/a38.md).
 Each comment below is a complete declaration.
-A second-run declaration on schema `a38-review/v2` includes the JSON boolean `blocks_merge`.
+While the switch `finding_classes` is on, as it is on agent.dfx.swiss ([ADR-2294](../docs/platform/adr/2294-three-classes-of-finding-and-the-merge-condition.md)), a second-run declaration on schema `a38-review/v2` includes the integer `merge_blockers`, equal to `defects`, and no `blocks_merge` key: use the two examples whose titles end with `merge blockers counted`.
+The hub refuses a Review 2 block that names `blocks_merge` while the switch is on, and one whose `merge_blockers` differ from its `defects`.
+While the switch is off, a second-run declaration on schema `a38-review/v2` includes the JSON boolean `blocks_merge` instead, as the other second-review examples show.
 This file is not a second specification.
 
 `EN:` comes first.
 Each label is its own line.
 The first review has a title and two sentences in each language.
-The second review has a title and one sentence: no defects, defects that do not block the merge, or defects that must be fixed.
+The second review has a title and one sentence: no defects or defects that must be fixed, and, only while the switch `finding_classes` is off, defects that do not block the merge.
 A blank line separates the languages.
 The title of a pass run names the model its review session ran with, the same text in both languages: `First review with <model>` / `Erster Review mit <model>`, and `Second review with <model>` / `Zweiter Review mit <model>`.
 `<model>` is the model's label (`Claude Opus 5.5`).
@@ -80,8 +82,125 @@ Set aside: none.
 </details>
 ````
 
+## Second review, no defects, merge blockers counted
+
+The shape while the switch `finding_classes` is on.
+A later comment.
+Ready requires it together with the first review.
+The only sentence under the title is `No defects.` / `Keine Mängel.`.
+`merge_blockers` is 0, equal to `defects`, and the block names no `blocks_merge`.
+`defects` counts the merge blockers only, so a to-do or a hint of the review is no defect of the comment.
+Do not add a sentence about the merge.
+The sentence about what the pull request changes stays in the details.
+
+````
+EN:
+Second review with Claude Fable 5.2
+No defects.
+
+DE:
+Zweiter Review mit Claude Fable 5.2
+Keine Mängel.
+
+<details>
+<summary>Details</summary>
+
+The payment amount is checked against the invoice before it is sent.
+
+Der Zahlungsbetrag wird vor dem Senden gegen die Rechnung geprüft.
+
+Head: `0123456789abcdef0123456789abcdef01234567`
+Runs: `conformity-b` with `logic-b`. Two reviews are required.
+Lane `conformity-b`:
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
+Result: pass
+Prompt:
+```text
+Review the complete PR diff for conformity with CONTRIBUTING.md.
+```
+Lane `logic-b`:
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
+Result: pass
+Prompt:
+```text
+Review the complete PR diff for logical correctness.
+```
+Final result: `passes` 1, `defects` 0.
+Set aside: none.
+
+<!-- A38-REVIEW:v1 -->
+```json
+{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":1,"defects":0,"set_aside":"none","merge_blockers":0,"lanes":[{"id":"conformity-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for logical correctness."}]}
+```
+<!-- /A38-REVIEW:v1 -->
+
+</details>
+````
+
+## Second review, defects that must be fixed, merge blockers counted
+
+The shape while the switch `finding_classes` is on.
+One sentence.
+`merge_blockers` is an integer >= 1, equal to `defects`, and the block names no `blocks_merge`.
+Each merge blocker is named in the details.
+The guard returns a ready pull request to draft, and the first review stays in place.
+A newer second-run comment with `merge_blockers` 0 clears the draft.
+
+````
+EN:
+Second review with Claude Fable 5.2
+There are defects that must be fixed.
+
+DE:
+Zweiter Review mit Claude Fable 5.2
+Es gibt Mängel, die behoben werden müssen.
+
+<details>
+<summary>Details</summary>
+
+The amount is taken from the request, so the caller can underpay. This must be fixed before merge.
+
+Der Betrag kommt aus dem Request, der Aufrufer kann zu wenig zahlen. Das muss vor dem Merge behoben werden.
+
+Head: `0123456789abcdef0123456789abcdef01234567`
+Runs: `conformity-b` with `logic-b`. Two reviews are required.
+Lane `conformity-b`:
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
+Result: pass
+Prompt:
+```text
+Review the complete PR diff for conformity with CONTRIBUTING.md.
+```
+Lane `logic-b`:
+Provider: Anthropic
+Model: Claude Fable 5.2
+Model number: claude-fable-5-2
+Result: pass
+Prompt:
+```text
+Review the complete PR diff for logical correctness.
+```
+Final result: `passes` 1, `defects` 1.
+Set aside: none.
+
+<!-- A38-REVIEW:v1 -->
+```json
+{"schema":"a38-review/v2","head":"0123456789abcdef0123456789abcdef01234567","passes":1,"defects":1,"set_aside":"none","merge_blockers":1,"lanes":[{"id":"conformity-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for conformity with CONTRIBUTING.md."},{"id":"logic-b","result":"pass","status":"complete","provider":"Anthropic","model":"Claude Fable 5.2","model_number":"claude-fable-5-2","prompt":"Review the complete PR diff for logical correctness."}]}
+```
+<!-- /A38-REVIEW:v1 -->
+
+</details>
+````
+
 ## Second review, no defects
 
+The shape while the switch `finding_classes` is off; while it is on, use [the counted shape](#second-review-no-defects-merge-blockers-counted).
 A later comment.
 Ready requires it together with the first review.
 One review is enough only when the pull request opener is listed in `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch.
@@ -144,6 +263,7 @@ Set aside: none.
 
 ## Second review, defects that do not block the merge
 
+Only while the switch `finding_classes` is off; while it is on, this sentence is no longer given, and a to-do or a hint is no defect of the comment.
 One sentence.
 `blocks_merge` is false and `defects` is an integer >= 1.
 Each defect is named in the details.
@@ -200,6 +320,7 @@ Set aside: none.
 
 ## Second review, defects that must be fixed
 
+The shape while the switch `finding_classes` is off; while it is on, use [the counted shape](#second-review-defects-that-must-be-fixed-merge-blockers-counted).
 One sentence.
 `blocks_merge` is true and `defects` is an integer >= 1.
 The guard returns a ready pull request to draft.
@@ -269,7 +390,7 @@ FINDINGS:
 
 After the fix, post the [first review](#first-review-no-defects).
 `N` is the number of passes until no defects remained.
-Defects found later by the second review use the two comments above, not this list.
+Defects found later by the second review use the second-review comments above, not this list.
 
 ## Not this
 

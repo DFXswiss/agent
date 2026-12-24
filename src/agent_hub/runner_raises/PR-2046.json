@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner names neither subagent_max_task_live nor subagent_max_device_waiting in the sentence of a denied limit_exceeded, in get_context.limits or in the harness line, and names a device without room as the cause of a child that waits without a device for another reason"}

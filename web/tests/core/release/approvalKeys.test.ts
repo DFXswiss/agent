@@ -25,6 +25,7 @@ import {
   loadApprovalKeys,
   opensReleaseFlow,
   releaseKeyCount,
+  REQUIRED_KEYS,
 } from '../../../src/core/release/approvalKeys';
 import { createStore } from '../../../src/core/store';
 import { FakeAuthenticator } from '../account/authenticator';
@@ -87,6 +88,7 @@ describe('enrollment from zero', () => {
     const empty = await loadApprovalKeys(request);
     expect(empty).toEqual({ rpId: RP, keys: [] });
     expect(releaseKeyCount(empty.keys)).toBe(0);
+    expect(REQUIRED_KEYS).toBe(1);
 
     const sent = hub.log.length;
     const first = await enrollApprovalKey(request, auth, RP, 'this-device', [login.credentialId]);
@@ -122,7 +124,8 @@ describe('enrollment from zero', () => {
     expect(auth.lastCreate!.authenticatorSelection!.authenticatorAttachment).toBe('cross-platform');
     const two = await loadApprovalKeys(request);
     expect(two.keys.map((key) => key.credentialId)).toEqual([first, second]);
-    expect(releaseKeyCount(two.keys)).toBe(2);
+    expect(releaseKeyCount(two.keys, 2)).toBe(2);
+    expect(releaseKeyCount(two.keys)).toBe(1);
     // each key's public fingerprint and allowed-signers line, as ssh-keygen and the gate read them
     for (const [index, key] of two.keys.entries()) {
       const point = b64uDecode(user.approvalKeys![index]!.point);
@@ -137,12 +140,13 @@ describe('enrollment from zero', () => {
     expect(user.credentials.has(second)).toBe(false);
   });
 
-  it('counts the same key once, and never more than the two a release needs', () => {
+  it('counts the same key once, and never more than the keys needed', () => {
     const key = { credentialId: 'a', createdAt: T0, fingerprint: 'SHA256:x', line: 'l', point: new Uint8Array(65) };
-    expect(releaseKeyCount([key, { ...key, credentialId: 'b' }])).toBe(1);
+    expect(releaseKeyCount([key, { ...key, credentialId: 'b' }], 2)).toBe(1);
     const other = { ...key, credentialId: 'c', fingerprint: 'SHA256:y' };
     const third = { ...key, credentialId: 'd', fingerprint: 'SHA256:z' };
-    expect(releaseKeyCount([key, other, third])).toBe(2);
+    expect(releaseKeyCount([key, other, third], 2)).toBe(2);
+    expect(releaseKeyCount([key, other, third])).toBe(1);
   });
 });
 

@@ -140,22 +140,37 @@ def test_the_failover_deadline() -> None:
 
 
 def test_subagent_settings() -> None:
-    """ADR-088 section 2: every subagent limit is a setting with a generous default; 0 means no limit."""
-    assert load_config(hub_environ()).subagent_limits == SubagentLimits(max_depth=5, max_total=0, max_runtime_seconds=0)
+    """ADR-088 section 2: every subagent limit is a setting with a generous default; 0 means no limit - except the
+    sessions of a task while a first child waits for a device (`AGENT_HUB_SUBAGENT_MAX_TASK_LIVE`, 20 by default, 1 to
+    1000: its count stops at it, Review 2 of #2046 at 0420519e, finding 3) and the first children that wait without a
+    device for the sessions of one device (`AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING`, 100 by default, 1 to 1000, Review 2
+    of #2046 at eb162196, finding 2)."""
+    assert load_config(hub_environ()).subagent_limits == SubagentLimits(
+        max_depth=5, max_total=0, max_runtime_seconds=0, max_task_live=20, max_device_waiting=100
+    )
     config = load_config(
         hub_environ(
             AGENT_HUB_SUBAGENT_MAX_DEPTH="0",
             AGENT_HUB_SUBAGENT_MAX_TOTAL="1000000",
             AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS="31536000",
+            AGENT_HUB_SUBAGENT_MAX_TASK_LIVE="1000",
+            AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING="1000",
         )
     )
-    assert config.subagent_limits == SubagentLimits(max_depth=0, max_total=1_000_000, max_runtime_seconds=31_536_000)
+    assert config.subagent_limits == SubagentLimits(
+        max_depth=0, max_total=1_000_000, max_runtime_seconds=31_536_000, max_task_live=1_000, max_device_waiting=1_000
+    )
     assert config.subagent_limits.published() == {
         "subagent_max_depth": 0,
         "subagent_max_running": 0,
         "subagent_max_total": 1_000_000,
         "subagent_max_runtime_seconds": 31_536_000,
+        "subagent_max_task_live": 1_000,
+        "subagent_max_device_waiting": 1_000,
     }
+    assert load_config(hub_environ(AGENT_HUB_SUBAGENT_MAX_TASK_LIVE="1")).subagent_limits.max_task_live == 1
+    lowest = load_config(hub_environ(AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING="1"))
+    assert lowest.subagent_limits.max_device_waiting == 1
 
 
 def test_the_headroom_of_a_dfx_key() -> None:
@@ -237,6 +252,10 @@ def test_owner_database_is_forbidden_in_the_hub_process(value: str) -> None:
         ("AGENT_HUB_SUBAGENT_MAX_DEPTH", "1000001", "from 0 to 1000000"),
         ("AGENT_HUB_SUBAGENT_MAX_TOTAL", "ten", "from 0 to 1000000"),
         ("AGENT_HUB_SUBAGENT_MAX_RUNTIME_SECONDS", "31536001", "from 0 to 31536000"),
+        ("AGENT_HUB_SUBAGENT_MAX_TASK_LIVE", "0", "from 1 to 1000"),
+        ("AGENT_HUB_SUBAGENT_MAX_TASK_LIVE", "1001", "from 1 to 1000"),
+        ("AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING", "0", "from 1 to 1000"),
+        ("AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING", "1001", "from 1 to 1000"),
         ("AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY", "-1", "non-negative amount"),
         ("AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY", "1.1234567", "non-negative amount"),
         ("AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY", "01", "non-negative amount"),
@@ -496,7 +515,7 @@ def test_the_first_program_defaults_are_allowed_for_both_credential_kinds() -> N
     """decisions/CLI-355.md decision 9: the catalog names the first program's default Opus and Sonnet model, each
     allowed for `api_key` and `subscription`; a catalog without them stays valid and names none."""
     base = example_catalog()
-    # the 5.6 Opus model by the amendment to decision 9; the Sonnet slot stays
+    # the 5.6 Opus model since the rollout (the amendments to decision 9); the Sonnet slot stays
     assert parse_model_catalog(base).first_program_defaults() == {
         "opus": "claude-opus-5-6",
         "sonnet": "claude-sonnet-5-5",
@@ -543,7 +562,8 @@ def test_a_model_names_the_guest_change_its_program_needs() -> None:
     full["models"]["one-more-model"] = copy.deepcopy(entry)
     with pytest.raises(CatalogInvalid, match=f"at most {GUEST_CHANGES_MAX} models may name requires_guest_change"):
         parse_model_catalog(full)
-    # the first program's default models: the Opus slot needs the change of the golden that knows it
+    # the first program's default models: the Opus slot names the 5.6 model, which needs the guest change; the Sonnet
+    # slot needs none
     defaults = catalog.first_program_defaults()
     assert defaults is not None
     assert catalog.guest_changes()[defaults["opus"]] == "CLI-355-default-models"

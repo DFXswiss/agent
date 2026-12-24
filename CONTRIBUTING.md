@@ -108,11 +108,12 @@ The review does not change files.
   The number of CPU cores N is the only size input of a request for a VM; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Default = 1 core when no size is given ([KONZEPT E-84](docs/platform/KONZEPT.md#e-84) point 2): a VM request that names no size (no cores and no resource declaration) gets 1 core, for every guest; the hub names it, the device only applies it.
   The default of 1 core is the same for session, work, test, browser, subagent and pool VMs and CI runs.
-  A work VM, the test VM of `test.run` included, has exactly 1 core by [KONZEPT E-97](docs/platform/KONZEPT.md#e-97).
+  A work VM has exactly 1 core by [KONZEPT E-97](docs/platform/KONZEPT.md#e-97).
   Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding or fallback for a request; an invalid size is refused at once),
   never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
   A work VM has exactly 1 core while the hub says so ([KONZEPT E-97](docs/platform/KONZEPT.md#e-97), [ADR-2054](docs/platform/adr/2054-every-work-vm-has-one-core-test-run-included.md)).
-  Every work VM - task, session, subagent and browser VM and the test VM of `test.run` - has 1 core, and no larger work VM is offered anywhere.
+  Every work VM - task, session, subagent and browser VM - has 1 core, and no larger work VM is offered anywhere.
+  The test VM of `test.run` is no work VM of this rule and may have more cores: counting it in was a wrong reading of the owner's words, corrected on 2026-12-24.
   Never offer, document, declare or round to a larger work VM in a text, schema, example or error message: the work-VM offer is `work_vm` of `contracts/vm/packages.json`, and this rule does not touch the session VM of a workgroup, a CI VM or history.
   Never let a device decide the cap: the hub names it and refuses a larger work start while the switch `work_vm_one_core_all` is on.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): the hub does not delete, as a general rule.
@@ -141,7 +142,7 @@ The review does not change files.
   A two-key gate for all environments is planned.
   Production is released only after one valid approval from an allowlisted key ([ADR-758 correction](docs/platform/adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-21-one-valid-approval-from-an-allowlisted-key)): a merge into `main` is not the release of production, and no tool for the approval exists yet (open).
   From 2026-12-14 to 2026-12-21 two valid approvals were required; the owner will introduce two approvals again later.
-  Once [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) is accepted and built, the approvals of this repository's production (two with distinct approval keys, as that proposal designs them) come before the merge of its release pull request `staging` -> `main` instead, and the target deploys exactly that merge commit (the exception under "Release flow" below).
+  Once [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) is accepted and built, the approval of this repository's production comes before the merge of its release pull request `staging` -> `main` instead, and the target deploys exactly that merge commit (the exception under "Release flow" below).
   A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens.
   Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
   The only other merge into `main` is the hub's executor under the exception of ADR-1821 below, once it is accepted and built; no session and no agent ever merges into `main`.
@@ -152,7 +153,7 @@ The review does not change files.
   The release automation starts that check itself right after it opened a release pull request, so its result stands on the head before a person marks the draft ready for review, which starts no further run.
   Release pull requests are merged with a merge commit, and only a person merges them.
   The one narrow exception is [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) for the release pull request `staging` -> `main` of this repository, in force once that decision is accepted and built; until then a person merges it as above.
-  Then the hub's executor merges it once a person with a release grant gave two approvals with two distinct approval keys over its signed release request, and the target deploys only the merge commit those approvals name.
+  Then the hub's executor merges it once a person with a release grant gave one approval with an allowlisted approval key over its signed release request, and the target deploys only the merge commit that approval names.
   Nothing else changes: DEV and STG, every other repository, every other merge condition and every refusal of a session stay as they are.
 - Push the branch to this repository or to a fork of it.
   A pull request from a fork gets no CI from the gate (ADR-902), so no held run of it waits for an approval; this repository runs no A38 guard workflow that would approve one ([ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) section 7, phase 3).
@@ -198,7 +199,7 @@ The review does not change files.
   also for the platform checks `agent/<name>` of agent.dfx.swiss): Since phase 3 of [ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) this repository has no guard workflow and no `a38 pr event`:
   the platform's approval gate judges A38, and every statement of this rule about the guard's job and the signal applies to the repositories of the rule that still install them. (1) on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists - no light check, no signal (`a38 pr event`), no guard job, no review bot, no platform check.
   Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment and the pull request through the API, check out no code of it and build or test nothing.
-  [ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md) adds one narrow exception to this point, stated at the end of this rule: the light checks a task in the working mode `coordinator` starts on push.
+  A task in the working mode `coordinator` is no exception to this point ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24, end of this rule).
   Two limits hold for every claim of this rule.
   First, a pull request's own changes to workflow files take effect before Review 1.
   A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip,
@@ -210,7 +211,9 @@ The review does not change files.
   the visible title `First review with <reviewer>` (or `Erster Review mit <reviewer>`) with any reviewer - the review session's model on the platform ([KONZEPT E-80](docs/platform/KONZEPT.md#e-80);
   older comments name `Review session <ID>`), the reviewer's name in a local review run, every first-run comment the A38 guard counts and in its JSON `"head"` equal to the pull request's current head and `"defects":0` (the platform uses the A38 guard's stricter count of the author's first run);
   (2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new head; (3) then only the light checks start automatically, a draft only with the label `ci`.
-  The coordinator's own dispatch of ADR-1478 (end of this rule) is no automatic start and needs no label `ci`.
+  In a listed, coordinated core repository whose reviews are records, this repository among them, the Review 1 record of the head without a merge blocker takes the place of that comment in (1) to (3) ([docs/a38.md](docs/a38.md#review-records)).
+  There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
+  No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
   The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -264,11 +267,11 @@ The review does not change files.
   in a push it skips that push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
   Such markers must not be used on a branch of this repository.
   The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
-  ADR-1478 amends this sentence narrowly with a second exception, stated at the end of this rule: the light checks of a task in the working mode `coordinator`.
   For ordinary pull requests the gate `ci after review 1` verifies the review comment against the current head through the API, runs no pull request code and dispatches only missing light checks for that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.
-  On feature PRs `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
+  On feature PRs that change what they read, `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier and tsc, ruff and mypy of the harness), so a formatting or type error of `web/` or `e2e/platform` cannot be merged.
+  On every other feature PR it runs only ruff and mypy of the harness (section "Heavy test suites").
   A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
   A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
   `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads the facts of the pull request fresh from GitHub and checks out nothing;
@@ -299,9 +302,9 @@ The review does not change files.
   A pull request becomes ready on the light checks alone.
   `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
   Never set a label to start a heavy suite; start one by hand only when a person asks for it.
-  The one narrow exception is [ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md).
-  While the switch `coordinator_light_on_push` is on, a task in the working mode `coordinator` starts the light workflows of its own pull request's branch (never a fork's) with `github.workflow_dispatch` on push, in parallel with Review 1.
-  The platform refuses that dispatch to every other task (`light_not_coordinated`), and heavy suites stay after Review 1.
+  The light checks of a task in the working mode `coordinator` start only after a Review 1 without a defect, like those of every other task ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
+  The start on push that ADR-1478 built for that mode is no exception to this rule any more; its code runs only while the switch `coordinator_light_on_push` (`src/agent_hub/features.json`) is on.
+  While that switch is off, and for a task without the mode always, the platform refuses a session's dispatch of a light check (`light_not_coordinated`).
   GitHub lists no check run of a dispatched run in a pull request's checks, so every dispatched light check and heavy suite posts a commit status `... (workflow_dispatch)` on its head, `pending` first and its result last ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)).
   The gate posts that `pending` of a light check right before its dispatch, and `error` when GitHub refuses the dispatch.
   It posts neither for a head whose copy of the workflow posts no such status itself (a branch from before ADR-2111), which it dispatches without a status.
@@ -346,9 +349,11 @@ The review does not change files.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
   Where it also names a preferred model with its agent program (`review2_model_preferred`), Review 2 must name the preferred model instead once the hub decides from the release's acceptance that the program is accepted, and only then ([ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md)).
   It applies only while every device the hub gives gate work also takes that decision ([ADR-1932](docs/platform/adr/1932-the-minimum-runner-version-rises-for-vm-operation-only.md) section 2 as amended on 2026-12-22); until then Review 2 names the base's `review2_model`.
-  The one exception is the fallback of the amendment of 2026-12-23 to [ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md).
+  The one exception is the fallback of the two amendments of 2026-12-23 to [ADR-1882](docs/platform/adr/1882-review-2-prefers-the-accepted-second-program-model.md).
   For a pull request one of whose tasks has a fallback the hub recorded (`hub.review2_fallback`: the preferred model could not be used for it), a Review 2 whose pass lanes all name the base's `review2_model` counts as well.
-  Without such a recorded fallback, Review 2 must name the preferred model as above; lanes of two models mixed never count.
+  The same holds, without a recorded fallback, for a pull request one of whose tasks cannot start the preferred model at all: neither the task's organization nor its owner holds a record of the model's family.
+  For such a task the hub names the base's `review2_model` itself, in `github.get_pull_request` and in the coordinator's `review_2` job.
+  Without either, Review 2 must name the preferred model as above; lanes of two models mixed never count.
   An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused (the hub's reason `review2`, a device's `review_rule=review2_model`), and a Review 2 with pass lanes of that model is needed.
   A repository's override that leaves out a base the central policy lists keeps that base's reviews and model.
   `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.
@@ -371,7 +376,9 @@ The review does not change files.
   The one exception is a person's merge order (ADR-1433, next rule): a pull request it covers needs no class.
   - `tests`: every changed file is a test file of the class of the trusted `.github/auto-merge.json` (the acceptance and measurement records of the class `markdown` count as tests); the paths alone decide.
   - The hub never judges the kind of a change: it has no means to recognise the kind of a pull request.
-    The authoring session declares the class in the pull request's text (inside `<details>`), and Review 1 and Review 2 each confirm it at the head with one line `Auto-merge class confirmed: <class>` or report a wrong class as a defect.
+    The authoring session declares the class in the pull request's text (inside `<details>`), and Review 1 and Review 2 each confirm it at the head in the field `automerge_class` of their record or report a wrong class as a defect (`REVIEW.md`, "The declared class of auto-merge").
+    Only where the review stays a comment does the run write one line `Auto-merge class confirmed: <class>` into its comment instead, outside the machine block.
+    While records decide, the hub takes the class only from the counted Review 1 and Review 2 record of exactly the head, never from a comment.
   - `bugfix`: declared with one line `Auto-merge class: bugfix`; the hub checks only that the change holds a test of the class `tests` and a change beside it, and touches no CI, deploy, image, dependency, lock, migration, contract or switch file.
     That the test fails without the fix is judged by both reviews.
   - `feature_off`: declared with `Auto-merge class: feature_off` and one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`; the hub checks only that each named switch exists, that no value of `stg` or `prd` changes against the merge base, that each named switch is off there, and that no CI, deploy, image, dependency, lock or migration file changes.
@@ -605,15 +612,26 @@ A test of that kind that is on neither file is added to the list by the change t
 The release build checks of the web client (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget) are light: the required job `check` of `platform-pr-check` runs them on a dispatch whose change touches `web/`, `src/agent_platform/guide.md`, the `Makefile` or that workflow against the tip of develop, and when that comparison fails.
 A push runs them no more ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)): the release head gets the same `npm ci` and `npm run build:check` in the job `web` of `platform-web` in the release suites, which the release gate requires before `main`.
 Every release build runs `web/scripts/build-check.mjs` itself and refuses a build that fails it, so no environment deploys such a build.
-A dispatch on develop, staging or main always runs them, since on develop that comparison would compare the tip with itself.
+A dispatch on develop or main always runs them, since on develop that comparison would compare the tip with itself.
+A dispatch on staging runs none of them, like the push run of staging (the amendment of 2026-12-24 to ADR-1998, below).
 Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)).
 No such run starts while no merge queue of develop is applied (the correction of ADR-1921).
 The light target `make platform-static-web` runs the ESLint and Prettier commands of `npm run lint` separately alongside `npm run typecheck` for `web/` and checks `e2e/platform` with ESLint, Prettier, tsc, Ruff and mypy.
-On feature PRs and merge groups `check` runs them unconditionally, with the web consistency and UI tests.
+On merge groups `check` always runs them, with the web consistency and UI tests.
+On a feature PR it runs them only when the branch itself changes, since its merge base with develop, something they read ([ADR-2546](docs/platform/adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
+That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
+Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; a comparison that fails runs everything.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
 So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips both web steps on a push and sets up no Node there; its push run keeps the JSON, Markdown and platform consistency checks.
 On the release head they run in `platform-web` of the manual `release suites` on `staging`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
 The release gate requires all three jobs on exactly the release head before the merge into `main`.
+The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) follows the same rule since the amendment of 2026-12-24 to ADR-1998.
+On merge groups `check` always runs it, as a part beside the platform tests and after the web checks; no push run of develop, staging or main runs it, and on the release head it runs in the job `e2e static` of `platform-web`.
+On a feature PR `check` runs it only when the head differs from develop in what the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
+Otherwise the part says in one line that no launcher check is needed; a comparison that fails runs the check.
+A manual run of `check` on staging runs what the push run of staging runs: the JSON, Markdown and platform consistency checks, without the web parts, the release build checks and the check of the launcher.
+A person starts it for a staging head whose push run did not end green, the release gate counts it as that head's `check`, and the gate requires the jobs of `platform-web` that run the parts left out on exactly the same head.
+A manual run of `check` on develop or main still runs every part, since no gate requires the release suites on such a head.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 Staging is no exception: the release gate requires every heavy suite on the newest staging head and starts none, and a person's run there replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, amended 2026-12-19).
@@ -644,11 +662,20 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.
   - Start by hand: `gh workflow run platform-guest-linux.yml --ref <branch>` (Actions -> platform-guest-linux -> Run workflow)
 - Suite: `platform-web`
-  - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy), and the static checks of the E2E harness (job `e2e static`); on the release head it holds the static checks the push runs no longer run (ADR-1998).
+  - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy), and the static checks of the E2E harness with the check of the launcher (job `e2e static`); on the release head it holds the checks the push runs no longer run (ADR-1998).
   - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
 - Suite: `platform-web-e2e`
   - What it is: The Playwright suite of the web client against the real hub in parallel shard jobs (up to 60 minutes each), then one job that checks the complete test inventory and runs the merged browser coverage gate and the volume gate.
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
+- Suite: `platform-hub-volume`
+  - What it is: The measurement of the hub's calls and statements on a data set as large as production's (`tests/platform/hub/volume`).
+  - Start by hand: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow)
+
+[`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) is the one definition of these suites.
+It says which rows of `docs/platform/test-results.csv` belong to which suite, how the tests are found in the source, and which tests no suite can run, each with its reason.
+`tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites.
+`python3 -I scripts/heavy_results_check.py` reads the result file and says whether every heavy test passed within the last 72 hours, which ones did not and what to do.
+It starts no test, and no workflow requires it yet.
 
 ### Default CI budget
 
@@ -664,14 +691,14 @@ Required checks remain required even when run manually.
 The following allocations are upper bounds in runner-minutes, including the update of an existing release pull request.
 
 - Feature PR after Review 1 — 1 for dispatch, 7 for `check` and at most 2 for `static`, both on every feature PR.
-- Push to `develop` — 5 for `check`, 3 for `static`, 1 for opening release PRs and 1 for checking the release source.
-- Push to `staging` — 4 for `check`, 3 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
-- Push to `main` — 5 for `check` and 3 for `static`.
+- Push to `develop` — 6 for `check`, 2 for `static`, 1 for opening release PRs and 1 for checking the release source.
+- Push to `staging` — 5 for `check`, 2 for `static`, 1 for opening release PRs, 1 for checking the release source and 1 for judging the release PR into `main`.
+- Push to `main` — 6 for `check` and 2 for `static`.
 - Merge queue of `develop` — 7 for `check` and 2 for `static` on the merge result.
 
 `tests/platform/test_ci_budget.py` reads the job limits and checks these sums in the light suite.
 The review gate requests the same `check` for a documentation-only change as for a code change.
-The coordinator can start the same light jobs before Review 1 (ADR-1478).
+A task in the working mode `coordinator` has the same budget: its light jobs start after Review 1 as well (ADR-1478 as amended on 2026-12-24).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; on the release head the job `vitest` of `platform-web` runs them.

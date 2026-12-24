@@ -65,6 +65,11 @@ def mock(**answers: Any) -> Callable[[httpx.Request], httpx.Response]:
     return handle
 
 
+def listed(entry: dict[str, str]) -> dict[str, Any]:
+    """A complete listing of `TREE` with one entry."""
+    return {"sha": TREE, "truncated": False, "tree": [entry]}
+
+
 @pytest.mark.parametrize(
     ("answers", "code"),
     [
@@ -78,14 +83,20 @@ def mock(**answers: Any) -> Callable[[httpx.Request], httpx.Response]:
         ({"compare": (404, {})}, "merge_unsupported"),
         ({"compare": (500, {})}, "upstream_error"),
         ({"tree": (200, {"sha": TREE, "truncated": True, "tree": []})}, "size_exceeded"),
+        ({"tree": (200, listed({"path": "../x", "mode": F, "type": "blob", "sha": HEAD}))}, "upstream_error"),
+        # an unknown mode and no type
+        ({"tree": (200, listed({"path": "x", "mode": "100600", "sha": HEAD}))}, "upstream_error"),
+        ({"tree": (200, listed({"path": "x", "mode": F, "sha": HEAD}))}, "upstream_error"),  # a mode without its type
+        ({"tree": (200, {"sha": TREE, "truncated": False, "tree": None})}, "upstream_error"),
+        ({"tree": (200, {"sha": TREE, "tree": []})}, "upstream_error"),  # no `truncated`: never taken as complete
+        ({"tree": (200, {"sha": TREE, "truncated": None, "tree": []})}, "upstream_error"),  # a null `truncated`
+        # the commit named, as GitHub does: its entries still have to fit
         (
-            {"tree": (200, {"sha": TREE, "tree": [{"path": "../x", "mode": F, "type": "blob", "sha": HEAD}]})},
+            {"tree": (200, {**listed({"path": "../x", "mode": F, "type": "blob", "sha": HEAD}), "sha": HEAD})},
             "upstream_error",
         ),
-        ({"tree": (200, {"sha": TREE, "tree": None})}, "upstream_error"),
-        ({"tree": (200, {"sha": HEAD, "tree": []})}, "upstream_error"),  # the commit's own ID names no tree
-        ({"tree": (200, {"sha": "d" * 64, "tree": []})}, "upstream_error"),  # a tree of another object format
-        ({"tree": (200, {"tree": []})}, "upstream_error"),  # no tree named
+        ({"tree": (200, {"sha": "d" * 64, "truncated": False, "tree": []})}, "upstream_error"),  # another format
+        ({"tree": (200, {"truncated": False, "tree": []})}, "upstream_error"),  # no tree named
     ],
 )
 def test_precheck_answers(store_dsn: str, tmp_path: Path, answers: dict[str, Any], code: str) -> None:
@@ -97,6 +108,27 @@ def test_precheck_answers(store_dsn: str, tmp_path: Path, answers: dict[str, Any
         if any(status >= 500 for status, _ in answers.values()):
             op = await r.ok.gave_up(op)  # GitHub failed: held first (HOT-52)
         assert refused(op) == code
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+def test_the_log_names_the_request_that_refused_a_precheck(store_dsn: str, tmp_path: Path) -> None:
+    """A pre-check GitHub refuses leaves the request, its status, the kind and the place in the log, never GitHub's
+    message (`ops.precheck_refused`)."""
+
+    async def body(r: R10) -> None:
+        handler = known_user(mock(compare=(422, {"message": "a text of GitHub"})))
+        r.ok.env.context.github_options = GitHubOptions(transport=handler)
+        sid = await r.session()
+        workspace(r, sid)
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert refused(op) == "upstream_error"
+        said = [line for line in r.ok.lines if "precheck_refused operation_id=" in line]
+        assert len(said) == 1
+        assert f"operation_id={op.id} type=github.merge_base code=upstream_error" in said[0]
+        assert "call=GET_/repos/{r}/compare/" in said[0]
+        assert "status=422 kind=unprocessable at=client." in said[0]
+        assert not any("a text of GitHub" in line for line in r.ok.lines)
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 
@@ -169,7 +201,7 @@ def test_a_remembered_commit_that_github_cannot_place(
         if "/compare/" + commit in request.url.path:
             return httpx.Response(compare[0], json=compare[1])
         if request.url.path.endswith(f"/git/trees/{HEAD}"):
-            return httpx.Response(200, json={"sha": TREE, "tree": []})
+            return httpx.Response(200, json={"sha": TREE, "truncated": False, "tree": []})
         return mock()(request)
 
     async def body(r: R10) -> None:

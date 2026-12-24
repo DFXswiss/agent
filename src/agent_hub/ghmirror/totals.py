@@ -8,7 +8,7 @@ in the same statement, so a total and its rows commit or roll back together:
 |---|---|---|---|
 | `count` | outcome, name | `count` of `hub.gh_count`, every day | the projector's and the comparison's `COUNT` |
 | `difference` | subject, cause | rows of `hub.gh_compare` | the comparison's `COUNT`, stored cause to new |
-| `reason` | kind, cause | open rows of `hub.gh_sync_reason` | `OPEN` +1, `CLOSE`, `REPAIR` -1, `SUPERSEDE` 0 |
+| `reason` | kind, cause | open rows of `hub.gh_sync_reason` | `OPEN` +1, `CLOSE`, `REPAIR` -1, `SUPERSEDE` both |
 
 The paths that change the counted rows and what they do to the totals:
 
@@ -22,7 +22,8 @@ The paths that change the counted rows and what they do to the totals:
   `count` and `difference` totals stay as first counted; a reason its `REPAIR` closes and one a delivery that fails
   again opens (`OPEN`) move their totals;
 - a refused fact or a tie opens its reason through `OPEN` once, and a later failing delivery supersedes an open reason
-  of its cause (`SUPERSEDE`: -1 and +1 in one statement); two hub processes take turns through the try locks of
+  of its cause (`SUPERSEDE`: -1 and +1 in one statement; in a replay +1 alone for a reason beside a later
+  delivery's, and -1 alone where its own is open already); two hub processes take turns through the try locks of
   the projector and of the comparison, and the two never move the same total (the comparison's labels are `pull` and
   `review` of `count` and every `difference`; the projector's are every other).
 
@@ -33,10 +34,10 @@ day's rows of `hub.gh_count` keep the true names. With the closed labels and cau
 
 **The check** (`check`, `agent-hub ghmirror totals`): in one snapshot (REPEATABLE READ, read only) the rows are counted
 again in pages of `PAGE` by their keys - `hub.gh_count` by its primary key, `hub.gh_compare` by its primary key, the
-open reasons by the partial index `gh_sync_reason_open` - and compared with `hub.gh_total`: a counted name the total
-does not name belongs to `OTHER`. Every statement reads at most one page; the check prints each drift and exits 1 when
-there is one. A drift is a defect of a statement that moves a total: it is reported, not repaired, and the fix of that
-defect brings the repair of the totals it left.
+open reasons by their ID through the partial index `gh_sync_reason_id_open` - and compared with `hub.gh_total`: a
+counted name the total does not name belongs to `OTHER`. Every statement reads at most one page; the check prints each
+drift and exits 1 when there is one. A drift is a defect of a statement that moves a total: it is reported, not
+repaired, and the fix of that defect brings the repair of the totals it left.
 """
 
 from __future__ import annotations
@@ -52,10 +53,12 @@ NAMES_MAX = 60
 OTHER = "other"
 OUTCOMES = ("projected", "skipped", "failed", "unreadable")
 """The outcomes of a delivery, counted by the name of its event or action."""
-ROWS_MAX = len(OUTCOMES) * (NAMES_MAX + 1) + 7 + 2 * 7 + 2 * 8 + 8 * 5
+ROWS_MAX = len(OUTCOMES) * (NAMES_MAX + 1) + 7 + 2 * 7 + 2 * 8 + 8 * 6
 """Rows `hub.gh_total` holds at most: the names of the four outcomes with `OTHER`, the ties of seven tables (S4 adds
 three), the differences found of two subjects by seven causes, the rows of `hub.gh_compare` by two subjects and eight
-causes and the open reasons of eight kinds (S4 adds three) by five causes."""
+causes and the open reasons of eight kinds (S4 adds three) by the six causes a reason can stay open with - `tie`,
+`field_missing`, `unreadable`, `failed`, `future` and, since ADR-2032 S3b, `moved` (the seventh, `owner`, is only
+recorded closed for a delivery)."""
 PAGE = 5_000
 """Rows one statement of the check reads."""
 
@@ -67,10 +70,8 @@ COUNTS = (
     " ORDER BY day, outcome, name LIMIT %s"
 )
 COMPARED = "SELECT id, subject, cause FROM hub.gh_compare WHERE id > %s ORDER BY id LIMIT %s"
-OPEN_REASONS = (
-    "SELECT kind, object_id, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL AND (kind, object_id) > (%s, %s)"
-    " ORDER BY kind, object_id LIMIT %s"
-)
+OPEN_REASONS = "SELECT id, kind, cause FROM hub.gh_sync_reason WHERE closed_at IS NULL AND id > %s ORDER BY id LIMIT %s"
+"""A page of the open reasons by the partial index `gh_sync_reason_id_open` (`id`), forward from the last ID read."""
 SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
 STATEMENTS = (READ, STORED, COUNTS, COMPARED, OPEN_REASONS)
 """The statements of the totals beside the moving ones; `tests/platform/hub/ghmirror/test_timing.py` times each."""
@@ -99,20 +100,15 @@ def _compared(connection: Any, page: int) -> Iterator[tuple[str, str]]:
 
 
 def _open_reasons(connection: Any, page: int) -> Iterator[tuple[str, str]]:
-    """The open reasons by the partial index, a page ending before the last object it reached unless it is short: an
-    object has at most one open reason per cause, so a page of more rows than causes always moves on."""
-    after: tuple[str, int] = ("", 0)
+    """The open reasons by their unique ID (`OPEN_REASONS`), so a page moves on however many owners hold open reasons
+    of one object (ADR-2032 S3b)."""
+    after = UUID(int=0)
     while True:
-        rows = connection.execute(OPEN_REASONS, (*after, page)).fetchall()
+        rows = connection.execute(OPEN_REASONS, (after, page)).fetchall()
+        yield from ((str(row[1]), str(row[2])) for row in rows)
         if len(rows) < page:
-            yield from ((str(row[0]), str(row[2])) for row in rows)
             return
-        last = (str(rows[-1][0]), int(rows[-1][1]))
-        kept = [row for row in rows if (str(row[0]), int(row[1])) != last]
-        if not kept:
-            raise ValueError(f"a page of {page} rows holds no more than one object's open reasons")
-        yield from ((str(row[0]), str(row[2])) for row in kept)
-        after = (str(kept[-1][0]), int(kept[-1][1]))
+        after = UUID(str(rows[-1][0]))
 
 
 def expected(connection: Any, stored: dict[Key, int], page: int = PAGE) -> Counter[Key]:

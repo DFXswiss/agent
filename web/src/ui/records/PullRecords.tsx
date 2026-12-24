@@ -13,32 +13,57 @@
 //    each by its position, class, harm and to-do (a finding has no sealed words).
 // 3. The tasks that link the pull request, each with its to-do list (`TodoList`), the to-dos this pull request left
 //    marked.
-// 4. The other records of the head (the newest of each kind), with who gave it and when.
+// 4. The other records of the head (the newest of each kind; a release record of each type), with who gave it and when;
+//    a local CI record with whether every job passed and its jobs per result, a release record with its outcome, base
+//    and count of findings, a visual review record with its result, its baselines and the reviewed head.
 // 5. The earlier heads, folded: on request the records of the pull request newest first, a page of 50 at a time up to
 //    `EARLIER_MAX`, without those of the current head, by their clear facts.
 //
 // The page reads only the Agent API (`core/records/api.ts`) and shows what the hub's answers hold; a part the answer
 // does not carry is not shown, and nothing is said that the answer does not say. The texts are opened in the browser.
+// A pull request outside the core repositories, of which the hub keeps no core row, is read while the hub has
+// `pull_records_all_repositories` on as well (`readOutside`): the hub's row of it names its head and counts, the
+// reviews and other records of that head and the earlier heads read the same; it has no stored decision. Off, such a
+// pull request reads "not kept" as before.
 // It is calm: while the page is visible it reads the head's records again every `FRESH_MS`; a change (a new record, a
 // new head or a new stored decision) does not move the page but shows one line that offers to show it. With only
 // `task_todos` on, the section is named for the to-dos of the linked tasks alone.
 //
-// Bounded as a calm page (C3): at most ten blockers of the decision, each in words (the vocabulary of the merge
-// requests, `merge.reason.<code>`, the code on request), the rest folded on request; at most ten tasks, the rest on the
+// Bounded as a calm page (C3): at most ten blockers of the decision as a plain list, each in words (`blockerWords`:
+// auto-merge's where the code is the same condition, else `records.decision.blocker.<code>`; not the merge requests'
+// `merge.reason.<code>`, which name other codes; an unknown code is named), the rest folded on request; at most ten
+// tasks, the rest on the
 // sub-page of every link of the pull request (`…/all`, the shared full list of `PullDeepLinkScreen`), each task with the
 // compact to-do list whose whole list is the task's own sub-page (`TodoList`).
+import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/records';
-import '../../core/i18n/lazy/merge';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
 import { type DeepLinkHit, deepLinkPath } from '../../core/pulls/deeplink';
-import { type PullView, readFindings, readPull, readRecords, type RecordRow } from '../../core/records/api';
-import { blockersFirst, type Decision, type Finding, FINDING_CLASSES } from '../../core/records/model';
+import {
+  type PullView,
+  readFindings,
+  readOutside,
+  readPull,
+  readRecords,
+  type RecordRow,
+} from '../../core/records/api';
+import {
+  blockersFirst,
+  blockerWords,
+  type Decision,
+  type Finding,
+  FINDING_CLASSES,
+  type LocalCiFacts,
+  type PullRecord,
+  type ReleaseFacts,
+  type VisualFacts,
+} from '../../core/records/model';
 import { HubError } from '../../core/net/signedFetch';
 import { requestErrorCode } from '../../core/requests/client';
-import { pullRecordsOn, taskTodosOn } from '../../core/work/features';
+import { pullRecordsAllOn, pullRecordsOn, taskTodosOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoRow } from '../calm/Info';
@@ -48,7 +73,6 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { Reason } from '../merges/MergeRequestSection';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
@@ -132,20 +156,26 @@ const signature = (view: PullView): string =>
 function usePullRead(org: string, pull: PullRef, wgOf: (task: string | null) => string | null, on: boolean) {
   const { app } = useAppEnv();
   const visible = useVisible();
+  // a pull request the hub keeps no core row of is read as one outside the core repositories while the hub serves them
+  const all = useStore(pullRecordsAllOn, app.store);
   const [load, setLoad] = useState<Load>({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [fresh, setFresh] = useState<PullView | null>(null);
-  const read = useCallback(
-    () =>
-      readPull(app.tasks, org, pull, wgOf).then(
-        (view): Load => ({ kind: 'ready', view }),
+  const read = useCallback(() => {
+    const notFound = (caught: unknown): boolean => caught instanceof HubError && caught.code === 'not_found';
+    const settled = (view: Promise<PullView>): Promise<Load> =>
+      view.then(
+        (value): Load => ({ kind: 'ready', view: value }),
         (caught: unknown): Load =>
-          caught instanceof HubError && caught.code === 'not_found'
-            ? { kind: 'not_kept' }
-            : { kind: 'failed', code: requestErrorCode(caught) },
-      ),
-    [app, org, pull, wgOf],
-  );
+          notFound(caught) ? { kind: 'not_kept' } : { kind: 'failed', code: requestErrorCode(caught) },
+      );
+    return settled(
+      readPull(app.tasks, org, pull, wgOf).catch((caught: unknown) => {
+        if (all && notFound(caught)) return readOutside(app.tasks, org, pull, wgOf);
+        throw caught;
+      }),
+    );
+  }, [app, org, pull, wgOf, all]);
   useEffect(() => {
     if (!on) return undefined;
     let live = true;
@@ -281,29 +311,37 @@ function OrgRecords({
   );
 }
 
-/** A blocker of the decision by its place (a code may stand more than once in the stored order). */
-interface BlockerItem {
-  readonly code: string;
-  readonly place: number;
+/** Blockers of the decision, one line each in words (a code may stand more than once in the stored order). The words
+ *  are parts of a sentence, as auto-merge says them after its state, so a line begins with a capital by style. */
+function Blockers({ codes, testId }: { readonly codes: readonly string[]; readonly testId: string }) {
+  const { t } = useI18n();
+  return (
+    <ul
+      aria-label={t('records.decision.blockers')}
+      className="m-0 flex min-w-0 flex-col gap-2 text-sm text-gray-900"
+      data-calm-list=""
+      data-testid={testId}
+    >
+      {codes.map((code, place) => (
+        <li
+          key={`${place} ${code}`}
+          className="min-w-0 [overflow-wrap:anywhere] first-letter:uppercase"
+          data-calm-item=""
+          data-testid="records.decision.blocker"
+          data-reason={code}
+        >
+          {t(blockerWords(code), { code })}
+        </li>
+      ))}
+    </ul>
+  );
 }
-
-const blockerKey = (item: BlockerItem): string => `${item.place} ${item.code}`;
 
 /** The stored decision (module comment, point 1). */
 function DecisionView({ decision }: { readonly decision: Decision }) {
   const { t, locale } = useI18n();
-  const blockers = decision.blockers.map((code, place) => ({ code, place }));
-  const first = blockers.slice(0, OVERVIEW_LIMIT);
-  const rest = blockers.slice(first.length);
-  // each blocker in the words of the merge requests (`merge.reason.<code>`; another code is "another reason"), its
-  // code on request (calm pages C8, C11)
-  const columns: readonly Column<BlockerItem>[] = [
-    {
-      id: 'code',
-      header: t('records.decision.blocker'),
-      cell: ({ code }) => <Reason code={code} testId="records.decision.blocker" />,
-    },
-  ];
+  const first = decision.blockers.slice(0, OVERVIEW_LIMIT);
+  const rest = decision.blockers.slice(first.length);
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="records.decision" data-verdict={decision.verdict}>
       <h3 className="m-0 text-sm font-semibold text-gray-900">{t('records.decision.title')}</h3>
@@ -319,31 +357,17 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
         <TimeLabel at={Date.parse(decision.assessed_at)} testId="records.decision.assessed" />
       </p>
       {first.length > 0 && (
-        <div className="-mx-4 border-y border-gray-200">
-          <ResponsiveTable<BlockerItem>
-            label={t('records.decision.blockers')}
-            columns={columns}
-            rows={first}
-            getKey={blockerKey}
-            testId="records.decision.blockers"
-          />
-        </div>
+        <>
+          <h4 className="m-0 text-sm font-medium text-gray-900">{t('records.decision.blockers')}</h4>
+          <Blockers codes={first} testId="records.decision.blockers" />
+        </>
       )}
       {rest.length > 0 && (
         <Disclosure
           summary={t('records.decision.blockers.rest', { count: formatNumber(rest.length, locale) })}
           testId="records.decision.blockers.rest"
         >
-          <div className="-mx-4 border-y border-gray-200">
-            <ResponsiveTable<BlockerItem>
-              label={t('records.decision.blockers')}
-              columns={columns}
-              rows={rest}
-              limit={rest.length}
-              getKey={blockerKey}
-              testId="records.decision.blockers.more"
-            />
-          </div>
+          <Blockers codes={rest} testId="records.decision.blockers.more" />
         </Disclosure>
       )}
       <p className="m-0 text-xs text-gray-500" data-testid="records.decision.note">
@@ -360,7 +384,12 @@ function HeadReviews({ org, view }: { readonly org: string; readonly view: PullV
   const first = reviews.find((row) => row.record.review?.run === 1) ?? null;
   const second = reviews.find((row) => row.record.review?.run === 2) ?? null;
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-testid="records.reviews" data-head={view.headSha}>
+    <div
+      className="flex min-w-0 flex-col gap-3"
+      data-testid="records.reviews"
+      data-head={view.headSha}
+      data-outside={view.outside ? 'true' : undefined}
+    >
       <h3 className="m-0 text-sm font-semibold text-gray-900">
         {t('records.reviews.title', { head: view.headSha.slice(0, SHORT) })}
       </h3>
@@ -637,13 +666,14 @@ const recordAttributes = (item: RecordItem) => ({
   'data-head': item.row.record.head_sha,
 });
 
-/** The words of a record's kind (a review with its run). */
+/** The words of a record's kind (a review with its run, a release record by its type). */
 function useKindLabel(): (row: RecordRow) => string {
   const { t } = useI18n();
-  return (row) =>
-    row.record.review === null
-      ? t(`records.kind.${row.record.kind}`)
-      : t('records.review.run', { run: String(row.record.review.run) });
+  return (row) => {
+    const { review, release } = row.record;
+    if (review !== null) return t('records.review.run', { run: String(review.run) });
+    return release ? t(`records.release.${release.type}`) : t(`records.kind.${row.record.kind}`);
+  };
 }
 
 function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
@@ -674,9 +704,7 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
       header: t('records.record.col.facts'),
       cell: ({ row }) =>
         row.record.review === null ? (
-          <span className="text-gray-600">
-            {t(row.record.session_id === null ? 'records.record.by.hub' : 'records.record.by.session')}
-          </span>
+          <OtherFacts record={row.record} />
         ) : (
           <span data-testid="records.record.counts">
             {t('records.review.counts', {
@@ -695,6 +723,86 @@ function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
     },
   );
   return columns;
+}
+
+/** The facts of a record of another kind than a review: those of a local CI or release record, else who gave it. */
+function OtherFacts({ record }: { readonly record: PullRecord }) {
+  const { t } = useI18n();
+  if (record.local_ci) return <LocalCiCounts facts={record.local_ci} />;
+  if (record.release) return <ReleaseCounts facts={record.release} />;
+  if (record.visual) return <VisualCounts facts={record.visual} />;
+  return (
+    <span className="text-gray-600">
+      {t(record.session_id === null ? 'records.record.by.hub' : 'records.record.by.session')}
+      {record.codes ? (
+        <span data-testid="records.record.codes">
+          {' · '}
+          {record.codes
+            .map((code) => t(`records.code.${code}`, { login: record.login ?? t('records.code.nobody') }))
+            .join(' · ')}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** The facts of a visual review record: its result, the baselines it reviewed and the reviewed head whose reviews it
+ *  carries (module comment, point 4). */
+function VisualCounts({ facts }: { readonly facts: VisualFacts }) {
+  const { t, locale } = useI18n();
+  return (
+    <span
+      data-testid="records.record.visual"
+      data-result={facts.result}
+      data-defects={facts.defects}
+      data-files={facts.files}
+    >
+      {t(`records.visual.${facts.result}`, {
+        files: t(facts.files === 1 ? 'records.visual.files.one' : 'records.visual.files', {
+          count: formatNumber(facts.files, locale),
+        }),
+        defects: t(facts.defects === 1 ? 'records.visual.defects.one' : 'records.visual.defects', {
+          count: formatNumber(facts.defects, locale),
+        }),
+        base: facts.base_sha.slice(0, SHORT),
+      })}
+    </span>
+  );
+}
+
+/** The facts of a release record: its outcome, base and count of findings (module comment, point 4). */
+function ReleaseCounts({ facts }: { readonly facts: ReleaseFacts }) {
+  const { t, locale } = useI18n();
+  return (
+    <span
+      data-testid="records.record.release"
+      data-type={facts.type}
+      data-outcome={facts.outcome}
+      data-findings={facts.findings}
+    >
+      {t(facts.findings === 1 ? 'records.release.facts.one' : 'records.release.facts', {
+        outcome: t(`records.release.outcome.${facts.outcome}`),
+        base: facts.base,
+        count: formatNumber(facts.findings, locale),
+      })}
+    </span>
+  );
+}
+
+/** The facts of a local CI record: whether every job passed and its jobs per result (module comment, point 4). */
+function LocalCiCounts({ facts }: { readonly facts: LocalCiFacts }) {
+  const { t, locale } = useI18n();
+  const failed = facts.counts.fail + facts.counts.error + facts.counts.timeout;
+  return (
+    <span data-testid="records.record.local_ci" data-passed={String(facts.passed)}>
+      {t(facts.passed ? 'records.local_ci.passed' : 'records.local_ci.failed', {
+        jobs: formatNumber(facts.jobs.length, locale),
+        pass: formatNumber(facts.counts.pass, locale),
+        failed: formatNumber(failed, locale),
+        skipped: formatNumber(facts.counts.not_applicable, locale),
+      })}
+    </span>
+  );
 }
 
 /** The other records of the head (module comment, point 4). */

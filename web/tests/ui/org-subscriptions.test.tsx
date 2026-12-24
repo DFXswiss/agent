@@ -6,13 +6,20 @@
 // organization's key. A row that does not open has no action; the landing page shows the first rows and "Show all"; a
 // failure says so; a plain member, an organization with nothing waiting and a closed page show nothing.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Secret } from '../../src/core/crypto/secret';
 import type { Sealed } from '../../src/core/crypto/signed';
+import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
+import { addKeys } from '../../src/core/store/slices/orgs';
+import type { AddressOutcome } from '../../src/core/subscriptions/addresses';
+import { issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
 import { OrgSubscriptions, type OrgView } from '../../src/ui/subscriptions/OrgSubscriptions';
 import { ORG_MAILBOX, orgDevices, orgWorld } from '../core/credentials/org-hub';
-import { A, B, C } from '../core/credentials/sub-hub';
+import { A, B, body, C } from '../core/credentials/sub-hub';
+import { sealed } from '../core/github/identity-hub';
 import { TS } from '../core/log/world';
+import { memberKey } from './addresses-world';
 import { mount } from './chat-world';
 import { device } from './device-requests';
 
@@ -227,6 +234,180 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
       release();
       await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
       expect(screen.queryByTestId('orgsubs.org')).toBeNull();
+    }
+  });
+
+  it('reads the list again when the hub refuses an address write of an opened version a login replaced', async () => {
+    // Review 1 of #2355: the answer names version 2 of B while its record in the same answer is version 1 (a login
+    // stored the new one between the hub's statements); the write names 1, the hub refuses it, and the page reads the
+    // organization's list again, whose record of version 2 is then written
+    const { t, hub, key, answer } = await orgWorld();
+    memberKey(t.store, t.org);
+    const entry = { id: B, kind: 'claude_subscription', version: 2, sealed: [], due: [t.org] };
+    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
+    const sent: number[] = [];
+    let reads = 0;
+    t.client.on(`PUT /v1/subscriptions/${B}/addresses`, async (put) => {
+      const { version } = put as { version: number };
+      sent.push(version);
+      if (version === 2) return { written: 1, unchanged: 0 };
+      reads = t.client.of(list(t)).length;
+      // the login's version is the one the hub holds now
+      const login = { id: B, owner: t.org, kind: 'claude_subscription', body: body(), key, version: 2 };
+      hub.rows.set(B, { ...hub.rows.get(B)!, record: await sealed(t, login), version: 2 });
+      throw new HubError('version_conflict', 409);
+    });
+    mount(t, page(), '/subscriptions');
+    await waitFor(() => expect(sent).toEqual([1, 2]));
+    expect(t.client.of(list(t)).length).toBeGreaterThan(reads);
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, A, C]);
+  });
+
+  it('keeps the list when an address write fails before it reaches the hub, and reads nothing again', async () => {
+    const { t, answer } = await orgWorld();
+    const entry = { id: B, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] };
+    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
+    // a member key that cannot seal (of another length): sealing the address throws, the write is dropped quietly
+    const { epoch } = memberKey(t.store, t.org);
+    addKeys(t.store, t.org, new Map([[epochKey(ORG, t.org, epoch), Secret.of(new Uint8Array(5))]]));
+    mount(t, page(), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    const reads = t.client.of(list(t)).length;
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(t.client.of(`PUT /v1/subscriptions/${B}/addresses`)).toHaveLength(0);
+    expect(t.client.of(list(t))).toHaveLength(reads);
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, A, C]);
+  });
+
+  it('counts each kind of address not stored for the members with its step, and each row says why', async () => {
+    // Review 2 of #2312, finding 5: a refused record never stops the others. Review 2 of #2372 at 4ca9ea6, finding 1:
+    // no list of records above the rows (calm pages C3) - one line per kind with the count and the step, and the
+    // record's own row names why its address was not stored
+    const { t, answer } = await orgWorld();
+    memberKey(t.store, t.org);
+    const entry = (id: string) => ({ id, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] });
+    t.client.on(list(t), () => ({ ...answer, addresses: [entry(A), entry(B), entry(C)] }));
+    // A is refused by the hub; C does not open with the organization's key; B is written
+    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => ({ written: 1, unchanged: 0 }));
+    mount(t, page(), '/subscriptions');
+    const shown = await screen.findByTestId('orgsubs.addresses');
+    const lines = within(shown).getAllByTestId('orgsubs.addresses.line');
+    expect(lines.map((line) => [line.dataset.kind, line.dataset.code, line.dataset.count])).toEqual([
+      ['unreadable', undefined, '1'],
+      ['failed', 'forbidden', '1'],
+    ]);
+    // each with the step that works and no ID: the row names the subscription
+    expect(lines[0]).toHaveTextContent('log each subscription whose row says so in again');
+    expect(lines[1]).toHaveTextContent('reload the page');
+    for (const id of [A, B, C]) expect(shown).not.toHaveTextContent(id);
+    // on its own row, where its title already says what it can
+    expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'unreadable');
+    expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveTextContent('could not be opened here');
+    expect(within(row(A)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'failed');
+    expect(within(row(A)).getByTestId('orgsubs.row.address')).toHaveTextContent('Not stored for the members');
+    expect(within(row(B)).queryByTestId('orgsubs.row.address')).toBeNull();
+    // the waiting rows keep their actions
+    expect(within(row(A)).getByTestId('orgsubs.row.login')).toBeVisible();
+    // a page that holds no outcome to show names none
+    cleanup();
+    const quiet = await orgWorld();
+    memberKey(quiet.t.store, quiet.t.org);
+    const due = { ...entry(B), due: [quiet.t.org] };
+    quiet.t.client.on(list(quiet.t), () => ({ ...quiet.answer, addresses: [due] }));
+    quiet.t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => ({ written: 1, unchanged: 0 }));
+    mount(quiet.t, page(), '/subscriptions');
+    await waitFor(() => expect(quiet.t.client.of(`PUT /v1/subscriptions/${B}/addresses`)).toHaveLength(1));
+    expect(screen.queryByTestId('orgsubs.addresses')).toBeNull();
+    expect(screen.queryByTestId('orgsubs.row.address')).toBeNull();
+  });
+
+  it('gives a record that waits for nothing a row of its own for its address, without actions', async () => {
+    // Review 2 of #2372 at 4ca9ea6, finding 1: every outcome stands on its record's row - one the hub does not name as
+    // waiting gets a row after the waiting ones, titled by the address its opened record names, or saying that it did
+    // not open; on the landing page and on the full list
+    const { t, answer } = await orgWorld();
+    memberKey(t.store, t.org);
+    const entry = (id: string) => ({ id, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] });
+    t.client.on(list(t), () => ({
+      ...answer,
+      owner_requests: { count: 1, subscriptions: [B] },
+      addresses: [entry(A), entry(B), entry(C)],
+    }));
+    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    t.client.on(`PUT /v1/subscriptions/${B}/addresses`, () => ({ written: 1, unchanged: 0 }));
+    for (const [shape, total] of [
+      [page(), null],
+      [page(undefined, ALL), '3'],
+    ] as const) {
+      mount(t, shape, '/subscriptions');
+      await waitFor(() =>
+        expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, C, A]),
+      );
+      expect(screen.getByTestId('orgsubs.org')).toHaveAttribute('data-total', '3');
+      if (total !== null) expect(screen.getByTestId('orgsubs.count')).toHaveTextContent(total);
+      expect(within(row(A)).getByTestId('orgsubs.row.name')).toHaveTextContent(ORG_MAILBOX.email);
+      expect(within(row(A)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'failed');
+      expect(within(row(A)).queryByTestId('orgsubs.row.login')).toBeNull();
+      expect(within(row(A)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
+      expect(within(row(C)).getByTestId('orgsubs.row.unopened')).toHaveAttribute('data-code', 'unverifiable');
+      expect(within(row(C)).getByTestId('orgsubs.row.address')).toHaveAttribute('data-status', 'unreadable');
+      expect(within(row(B)).getByTestId('orgsubs.row.login')).toBeVisible();
+      cleanup();
+    }
+  });
+
+  it('keeps the summary at ten lines at most, the further reasons of the hub counted on the last', () => {
+    const codes = Array.from({ length: 12 }, (_, index) => `code_${index}`);
+    const outcomes: AddressOutcome[] = [
+      ...codes.map((code, index) => ({ id: `r${index}`, status: 'failed' as const, code })),
+      { id: 'r20', status: 'unreadable' },
+      { id: 'r21', status: 'written' },
+      { id: 'r22', status: 'stale' },
+      { id: 'r23', status: 'failed', code: 'code_0' },
+    ];
+    const lines = issueLines(outcomes);
+    expect(lines).toHaveLength(10);
+    expect(lines[0]).toEqual({ kind: 'unreadable', code: null, count: 1 });
+    expect(lines[1]).toEqual({ kind: 'failed', code: 'code_0', count: 2 });
+    // the eight reasons that fit, then one line for the four beyond them
+    expect(lines[9]).toEqual({ kind: 'failed', code: null, count: 4 });
+    expect(issueLines(outcomes.slice(12, 15))).toEqual([{ kind: 'unreadable', code: null, count: 1 }]);
+  });
+
+  it('names a record unwritable in one organization and refused in another once on its row', async () => {
+    // Review 1 of #2372 at d9b0e76: one record with two outcomes is counted on both lines and named once on its row,
+    // never with a duplicate key
+    const { t, answer } = await orgWorld();
+    memberKey(t.store, t.org);
+    const elsewhere = '0190f000-0000-7000-8000-0000000000e9';
+    const entry = { id: A, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org, elsewhere] };
+    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
+    t.client.on(`PUT /v1/subscriptions/${A}/addresses`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      mount(t, page(), '/subscriptions');
+      const shown = await screen.findByTestId('orgsubs.addresses');
+      const lines = within(shown).getAllByTestId('orgsubs.addresses.line');
+      expect(lines.map((line) => [line.dataset.kind, line.dataset.count])).toEqual([
+        ['unwritable', '1'],
+        ['failed', '1'],
+      ]);
+      // one note on its row with both sentences
+      const note = within(row(A)).getByTestId('orgsubs.row.address');
+      expect(note).toHaveAttribute('data-status', 'unwritable failed');
+      expect(note).toHaveTextContent('whose key is not in this browser yet');
+      expect(note).toHaveTextContent('Not stored for the members:');
+      const warned = errors.mock.calls.map((call) => call.map(String).join(' '));
+      expect(warned.filter((text) => text.includes('same key'))).toEqual([]);
+    } finally {
+      errors.mockRestore();
     }
   });
 

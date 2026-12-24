@@ -166,6 +166,7 @@ from agent_guest import (
     moved_target,
     orchestrator,
     profiles,
+    prompts,
     questions,
     registry,
     relay,
@@ -785,6 +786,7 @@ class SessionManager:
             data["harness"]["context_markdown"],
             data["harness"].get("personal_rules"),
             skills.texts(skills.check(data["harness"].get("skills"))),
+            switches=frozenset(data["harness"].get("rule_switches", ())),
         )
         model, prompt = data["model"], data.get("initial_prompt")
         agent = _agent(data)
@@ -1070,7 +1072,12 @@ class SessionManager:
     def _ready(self, session: Session, start: _Start, data: Mapping[str, Any]) -> None:
         """The accepted start: the session saved and journaled `sandbox_ready`. For a main session the record names the
         question rule this very start handed (`question_rule`, null for none; guest change `WORK-THROUGH-ACCEPTED`),
-        so the runner checks the session by the start its guest accepted, not by the start it prepared last (#2310)."""
+        so the runner checks the session by the start its guest accepted, not by the start it prepared last (#2310).
+        The repositories with an open pull request of the task the start names (`pull_repos`, guest change
+        `PULL-REPOS`) become known pull requests of the task in the same transaction (`draftpr.seed`)."""
+        from agent_guest import draftpr  # noqa: PLC0415 - draftpr imports this module
+
+        repos = list(data.get("pull_repos") or ())
         with self.context.journal.transaction() as db:
             self.context.state.save_session(session, db)
             body: dict[str, Any] = {
@@ -1080,7 +1087,15 @@ class SessionManager:
             }
             if data["depth"] == 0:
                 body[questions.FIELD] = data.get(questions.FIELD)
+                if questions.ATTEMPT in data:
+                    body[questions.ATTEMPT] = data[questions.ATTEMPT]
+            if type(data.get(prompts.TURNS)) is int:
+                prompts.started(db, session.id, data[prompts.TURNS])
             self.context.journal.insert(db, "session.state", body, session.id)
+            if repos:
+                draftpr.seed(db, data["task_id"], repos)
+        if repos:
+            draftpr.known(self.context, data["task_id"], repos)
         self._starts[session.id] = start
         self._emit("sandbox_ready", session.id)
 
@@ -1419,7 +1434,9 @@ class SessionManager:
                 self._hand_over(session_id, prompt, running)
                 return
             try:
-                accepted, speaker = PromptRegistry(self.context.journal, self.context.state).decide(session_id, text)
+                # exactly its own unused registration, never typed text: a row a newer turn withdrew does not run
+                registry = PromptRegistry(self.context.journal, self.context.state)
+                accepted, speaker = registry.decide(session_id, text, prompt_id=prompt_id)
             except StateError:
                 return
         if not accepted:
@@ -2252,6 +2269,7 @@ class SessionManager:
             for table in ("journal", "pending", "prompt_registry", "ping"):
                 db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
             screenshots.forget(db, session_id)
+            prompts.forget(db, session_id)
             if task_id is not None:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)

@@ -11,7 +11,8 @@
   "primary_key": ["credential_id", "bucket"],
   "indexes": [
     "(owner_id, bucket)",
-    "(bucket)"
+    "(bucket)",
+    "(credential_id, owner_id, bucket)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -23,7 +24,9 @@
       "SUB-HISTORY, migration 0062_subscription_history"
     ],
     "indexes": [
-      "SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c)"
+      "SUB-HISTORY, migration 0062_subscription_history (ADR-091 section 3c); (credential_id, owner_id, bucket): a",
+      "record's newest and next sample of one owner around a kept sample (steps.RECORD_BEFORE, steps.RECORD_AFTER;",
+      "20261224091002_subscription_step_indexes, built concurrently)"
     ]
   }
 }

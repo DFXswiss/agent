@@ -18,7 +18,7 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import hubfacts, store
+from agent_hub.automerge import hubfacts, review_columns, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import store as pulls
 from tests.platform.hub.contexts.support import Checkpoints
@@ -197,6 +197,8 @@ def kept_facts(checkpoints: Checkpoints, tag: str, found: dict[str, Any] | None)
     # the tests' facts key stands for facts that differ: kept with them, it changes the hub's facts key too
     # (`hubfacts.facts_of` keys everything kept and decides on the fields of `Facts` only)
     facts = {name: value for name, value in found.items() if name not in LINK_ONLY} | {"probe": found["facts_key"]}
+    # built as a hub of the switch `records_decide` builds them: only the switch's decision reads the mark
+    facts[review_columns.BUILT] = True
     if found.get("criteria") is False:
         facts["criteria"] = False  # a test of the decision's mechanics on a merge criterion (`facts_of`)
     runs = NAMED_RUNS.get(str(found.get("named_checks")), [])

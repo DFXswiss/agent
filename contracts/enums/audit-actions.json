@@ -378,6 +378,18 @@
       "group": "github_hook"
     },
     {
+      "action": "github_owner.request",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.confirm",
+      "group": "github_owner"
+    },
+    {
+      "action": "github_owner.end",
+      "group": "github_owner"
+    },
+    {
       "action": "read.device.github_events",
       "group": "read"
     },
@@ -727,6 +739,10 @@
     },
     {
       "action": "read.platform.build_rules",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.images",
       "group": "read"
     },
     {
@@ -1158,6 +1174,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.images",
+      "group": "read"
+    },
+    {
       "action": "read.device.notices",
       "group": "read"
     },
@@ -1174,11 +1194,19 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_local_ci",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_repos",
       "group": "read"
     },
     {
       "action": "read.device.core_pull",
+      "group": "read"
+    },
+    {
+      "action": "read.device.core_reviews",
       "group": "read"
     },
     {
@@ -2238,6 +2266,14 @@
       "group": "task"
     },
     {
+      "action": "read.org.topic.move",
+      "group": "read"
+    },
+    {
+      "action": "topic.move_retry",
+      "group": "settings"
+    },
+    {
       "action": "board.put",
       "group": "settings"
     },
@@ -2330,6 +2366,10 @@
       "group": "settings"
     },
     {
+      "action": "rule.switch",
+      "group": "settings"
+    },
+    {
       "action": "task.offer",
       "group": "task"
     },
@@ -2395,6 +2435,10 @@
     },
     {
       "action": "task.todo_drop",
+      "group": "task"
+    },
+    {
+      "action": "task.todo_reopen",
       "group": "task"
     },
     {

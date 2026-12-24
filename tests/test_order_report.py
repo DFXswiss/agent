@@ -549,17 +549,35 @@ def test_review_comments_are_classified(tmp_path, monkeypatch) -> None:
         "passes": 2,
         "defects": 0,
         "blocks_merge": None,
+        "merge_blockers": None,
         "visible": "EN:\nFirst review with model-x",
     }
     assert comments[0]["url"]
-    assert comments[1]["blocks_merge"] is False
+    assert comments[1]["blocks_merge"] is False and comments[1]["merge_blockers"] is None
     assert comments[2]["head"] == HEAD
     assert comments[2]["passes"] is None
     assert "logic defect" in comments[2]["visible"]
-    assert all(set(item) == {"kind", "url", "head", "passes", "defects", "blocks_merge", "visible"} for item in comments)
+    keys = {"kind", "url", "head", "passes", "defects", "blocks_merge", "merge_blockers", "visible"}
+    assert all(set(item) == keys for item in comments)
     no_number = seed_order_task(store, worker, str(uuid.uuid4()), phase="queued")
     assert review_comments(store, no_number) == []
     store.close()
+
+
+def test_a_counted_second_review_comment_reports_its_merge_blockers(tmp_path, monkeypatch) -> None:
+    """While the hub's switch finding_classes is on, a Review 2 block names `merge_blockers` in place of
+    `blocks_merge` (ADR-2294): the report reads the count, and its line names it."""
+    store, worker, _fake = env(tmp_path, monkeypatch)
+    task = ready_order(store, worker)
+    add_activity(store, task, "c1", typ="comment.post", body=review_body("conformity-b", defects=2, merge_blockers=2))
+    add_activity(store, task, "c2", typ="comment.post", body=review_body("conformity-b", merge_blockers=True))
+    comments = review_comments(store, task)
+    assert [(item["merge_blockers"], item["blocks_merge"]) for item in comments] == [(2, None), (None, None)]
+    store.close()
+    report = sample_report()
+    report["comments"] = [comments[0] | {"url": "u1"}]
+    lines = [line for line in render_order_report(report) if line.startswith("comment ")]
+    assert lines == [f"comment review-2 head {HEAD[:7]} passes 1 defects 2 merge-blockers 2 u1"]
 
 
 def test_rendered_second_review_comment_is_recognized(tmp_path, monkeypatch) -> None:
@@ -962,6 +980,8 @@ def test_render_special_lines() -> None:
     assert "title -" in lines and "files -" in lines
     assert not any(line.startswith("a38-report") for line in lines)
     assert any("blocks-merge false" in line for line in lines)
+    report["comments"][0]["blocks_merge"] = None
+    assert any(line.endswith(" blocks-merge - u1") for line in render_order_report(report))
     report["files"] = {"error": "fatal: bad revision", "listed": [], "omitted": 0}
     report["a38_report"] = {"result": "waived", "head": HEAD, "url": None, "runs": [], "runs_omitted": 0, "reason": "markdown-only change set"}
     lines = render_order_report(report)

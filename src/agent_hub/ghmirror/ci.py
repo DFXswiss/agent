@@ -1,12 +1,18 @@
 """The checks of a commit as a consumer on the hub reads them from the mirror (ADR-2032 S4, rules E-93 and E-94).
 
-`head_checks(connection, repository_id, head_sha, now, enabled=...)` answers one `HeadChecks` in six statements, each
-by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file of
-each run's check suite (`RUNS`), its statuses (`STATUSES`), whether a reason that holds names the commit (`UNHELD`),
-its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`), and the rebuild state and the projector's position
-once more (`AGAIN`); each list newest first. The rows are what the hub's readers read of a head today: the check runs
-with their name, App, suite, status and conclusion, the statuses with their context, state and the account that
-posted them, the workflow runs with their file, check suite, status, conclusion and the pull requests they name.
+`head_checks(connection, repository_id, owner, head_sha, now, enabled=...)` answers one `HeadChecks` in six statements,
+each by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file
+of each run's check suite (`RUNS`), its statuses (`STATUSES`), whether a reason that holds names the commit
+(`UNHELD`), its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`), and the rebuild state and the projector's
+position once more (`AGAIN`); each list newest first.
+
+Every read of the rows and reasons is the GitHub owner's `owner` (the binding of `agent_hub.ghmirror.store`, ADR-2032
+S3b): the rows of that owner, the workflow runs of that owner beside its check runs, and the reasons of that owner, so
+another owner's hook that sends facts or ties about the same IDs or the same commit changes nothing of the answer. A
+reason without an owner (of a delivery that names none) still keeps the commit it names `unknown` for every owner
+(`UNHELD`). The rows are what the hub's readers read of a head today: the check runs with their name, App, suite,
+status and conclusion, the statuses with their context, state and the account that posted them, the workflow runs
+with their file, check suite, status, conclusion and the pull requests they name.
 
 **The state** (`state`) is the pull reader's own rollup (`agent_hub.pulls.derive.counted_results` and `rollup`): every
 status context once at its newest status, and every check run but one a newer run of the same name
@@ -14,7 +20,9 @@ supersedes in the same workflow or where either run's workflow is unknown (empty
 of the run's check suite (`gh_workflow_run.check_suite_id`), empty when the mirror holds no workflow run of
 that suite. An empty workflow could let a newer run of one workflow hide a failing older run of another, so a
 GitHub Actions run (App `github-actions`, whose suite always belongs to a workflow run) whose workflow run the
-mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held; a run of
+mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held, and so does one
+whose held workflow run names no readable file (`checks._workflow_run` keeps a missing, empty or too long
+`path` as none), until a workflow run of the suite with a file is held; a run of
 another App has no workflow, as the pull reader keeps it too. A run's result is its conclusion and none
 before it completed, a status's its state and none while `pending`. The state is `success`, `failure` or
 `pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the lists then empty:
@@ -33,11 +41,11 @@ before it completed, a status's its state and none while `pending`. The state is
 - `moved`: the projector's position changed visibly between its two reads, so the rows may mix two states (`AGAIN`);
   a consumer reads again;
 - `projector_behind`: a stored delivery waits for the projector longer than `LAG_SECONDS`;
-- `not_held`: no check run and no status of that commit was delivered;
+- `not_held`: no check run and no status of that commit was delivered through the owner's hooks;
 - `unsettled`: a run or a counted status has an open reason (a tie, a refused time, a failed delivery), an
   open reason of a check run, a status or a workflow run names the commit (also one whose first delivery
   failed or was refused, so that the mirror holds no row of it), the record of a delivery whose object ID could
-  not be read names it, or a GitHub Actions run's workflow run is not held (above);
+  not be read names it, or a GitHub Actions run's workflow run is not held or names no readable file (above);
 - `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs.
 
 Missing or outdated data never counts as green: a gate takes only `success`, and `unknown` blocks like `pending`
@@ -72,8 +80,10 @@ MAX_ROWS = 300
 UNKNOWN = "unknown"
 _OPEN = (
     "EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = '{kind}' AND s.object_id = {alias}.id"
-    " AND s.closed_at IS NULL)"
+    " AND s.owner = {alias}.owner AND s.closed_at IS NULL)"
 )
+"""Whether a row has an open reason of its own owner, by the partial index `gh_sync_reason_open` (`kind`, `object_id`,
+`owner`)."""
 POSITION = (
     "SELECT p.replay_until IS NOT NULL OR p.clearing OR p.rebuild_requested_at IS NOT NULL,"
     " CASE WHEN p.seq = 0 AND p.checks_cleared AND p.checks_since IS NULL THEN 0"
@@ -98,8 +108,8 @@ Only the projector's steps write the mirror's tables of S4 (`agent_hub.ghmirror.
 `.rebuild`); on the projector's row of `gh_position` the operator's request of a rebuild (`rebuild.REQUEST`) only sets
 the marker that `POSITION` and `AGAIN` read as `rebuilding`. The projector's steps alone also write
 `gh_sync_reason`, which `RUNS`, `STATUSES` and `UNHELD` read: every statement that writes it is in
-`agent_hub.ghmirror.store` (`OPEN`, `CLOSE`, `REPAIR`, `REPLAY_CLOSE`, `SUPERSEDE`, `RECORD`), called through
-`store.apply`, `note_reason` and `record_reason` by a delivery's step of `agent_hub.ghmirror.projector` and
+`agent_hub.ghmirror.store` (`OPEN`, `CLOSE`, `REPAIR`, `REPAIR_OWN`, `REPLAY_CLOSE`, `SUPERSEDE`, `RECORD`), called
+through `store.apply`, `note_reason` and `record_reason` by a delivery's step of `agent_hub.ghmirror.projector` and
 `.checkstore`, in the transaction that moves `seq`; a rebuild's start and clearing do not write it. Every step outside
 a rebuild moves `seq` in the transaction that writes its rows. The start of a rebuild is `rebuild.START`, which sets
 the rebuild state and raises `checks_rebuilds` in its own transaction; the clearing batches that follow it write
@@ -114,36 +124,44 @@ RUNS = (
     "SELECT r.id, r.app_id, r.app_slug, r.name, r.suite_id, r.status, r.conclusion, r.as_of, "
     + _OPEN.format(kind="check_run", alias="r")
     + ", (SELECT COALESCE(w.workflow_file, '') FROM hub.gh_workflow_run w WHERE w.repository_id = r.repository_id"
-    " AND w.check_suite_id = r.suite_id ORDER BY w.id DESC, w.attempt DESC LIMIT 1)"
-    " FROM hub.gh_check_run r WHERE r.repository_id = %s AND r.head_sha = %s ORDER BY r.id DESC LIMIT %s"
+    " AND w.check_suite_id = r.suite_id AND w.owner = r.owner ORDER BY w.id DESC, w.attempt DESC LIMIT 1)"
+    " FROM hub.gh_check_run r WHERE r.repository_id = %s AND r.head_sha = %s AND r.owner = %s"
+    " ORDER BY r.id DESC LIMIT %s"
 )
-"""The commit's runs; the last column is the workflow file of the run's suite, `''` for a held workflow run without a
-file and NULL when the mirror holds no workflow run of the suite. The mirror keeps a row per attempt of a workflow run
-(`gh_workflow_run`), so the suite of every attempt is found, whether GitHub keeps the suite across a re-run's attempts
-or gives each attempt a new one; a suite belongs to one commit, so the lookup reads the index `gh_workflow_run_suite`
-(`repository_id`, `check_suite_id`, `id`, `attempt`) backward and stops at its first entry."""
+"""The commit's runs of the owner; the last column is the workflow file of the run's suite in a workflow run of the
+same owner, `''` for a held workflow run without a file and NULL when the mirror holds no workflow run of the suite
+for that owner; for a GitHub Actions run both leave the commit `unknown` (`head_checks`).
+The mirror keeps a row per attempt of a workflow run (`gh_workflow_run`), so the suite of every attempt
+is found, whether GitHub keeps the suite across a re-run's attempts or gives each attempt a new one; a suite belongs to
+one commit, so the lookup reads the index `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `owner`, `id`,
+`attempt`) backward and stops at its first entry; the runs are read by the index `gh_check_run_head`
+(`repository_id`, `head_sha`, `owner`, `id`)."""
 STATUSES = (
     "SELECT t.id, t.context, t.state, t.creator_login, t.as_of, "
     + _OPEN.format(kind="status", alias="t")
-    + " FROM hub.gh_status t WHERE t.repository_id = %s AND t.sha = %s ORDER BY t.id DESC LIMIT %s"
+    + " FROM hub.gh_status t WHERE t.repository_id = %s AND t.sha = %s AND t.owner = %s ORDER BY t.id DESC LIMIT %s"
 )
+"""The commit's statuses of the owner, by the index `gh_status_sha` (`repository_id`, `sha`, `owner`, `id`)."""
 UNHELD = (
     "SELECT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.repository_id = %s AND s.head_sha = %s"
-    " AND s.head_sha IS NOT NULL AND (s.closed_at IS NULL OR s.kind = 'delivery'))"
+    " AND s.head_sha IS NOT NULL AND (s.closed_at IS NULL OR s.kind = 'delivery')"
+    " AND (s.owner = %s OR s.owner IS NULL))"
 )
-"""Whether a reason that names the commit (`gh_sync_reason.head_sha`, set only for S4's events) holds: an open reason
-of a check run, a status or a workflow run, or the record of a delivery whose object ID could not be read (kind
-`delivery`), which nothing closes and which holds for good. The predicate is written as the partial index
-`gh_sync_reason_head` writes it, so the read touches only the rows of that index for the commit, never the closed
+"""Whether a reason that names the commit (`gh_sync_reason.head_sha`, set only for S4's events) holds for the owner: an
+open reason of a check run, a status or a workflow run, or the record of a delivery whose object ID could not be read
+(kind `delivery`), which nothing closes and which holds for good - of the owner, or without an owner (a delivery that
+names none), which holds for every owner. Another owner's reason never holds. The predicate is written as the partial
+index `gh_sync_reason_head` writes it, so the read touches only the rows of that index for the commit, never the closed
 reasons of other kinds."""
 ACTIONS_SLUG = "github-actions"
 """The App of GitHub Actions, whose check suites always belong to a workflow run (module docstring)."""
 WORKFLOW_RUNS = (
     "SELECT DISTINCT ON (w.id) w.id, w.attempt, w.workflow_file, w.check_suite_id, w.status, w.conclusion,"
     " w.linked_numbers, w.created_at FROM hub.gh_workflow_run w WHERE w.repository_id = %s AND w.head_sha = %s"
-    " ORDER BY w.id DESC, w.attempt DESC LIMIT %s"
+    " AND w.owner = %s ORDER BY w.id DESC, w.attempt DESC LIMIT %s"
 )
-"""The commit's workflow runs, each at its newest attempt (one row per run, as GitHub's list of a commit's runs)."""
+"""The commit's workflow runs of the owner, each at its newest attempt (one row per run, as GitHub's list of a commit's
+runs), by the index `gh_workflow_run_head` (`repository_id`, `head_sha`, `owner`, `id`, `attempt`)."""
 STATEMENTS = (POSITION, RUNS, STATUSES, UNHELD, WORKFLOW_RUNS, AGAIN)
 """`tests/platform/hub/ghmirror/test_checks_timing.py` times each."""
 
@@ -228,16 +246,19 @@ def counted_runs(rows: Sequence[derive.CheckRow]) -> list[str | None]:
     return results
 
 
-def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetime, *, enabled: bool) -> HeadChecks:
-    """The checks of the commit `head_sha` of GitHub's repository `repository_id` at `now` (module docstring)."""
-    sha, limit = head_sha.lower(), MAX_ROWS + 1
+def head_checks(
+    connection: Any, repository_id: int, owner: str, head_sha: str, now: datetime, *, enabled: bool
+) -> HeadChecks:
+    """The checks of the commit `head_sha` of GitHub's repository `repository_id` at `now` as the rows and reasons of
+    the GitHub owner `owner` hold them (module docstring)."""
+    sha, login, limit = head_sha.lower(), owner.lower(), MAX_ROWS + 1
     position = connection.execute(POSITION).fetchone()
     assert position is not None  # the projector's row is seeded by the migration
     rebuilding, since, waiting, rebuilds, seq = position
-    runs = connection.execute(RUNS, (repository_id, sha, limit)).fetchall()
-    statuses = connection.execute(STATUSES, (repository_id, sha, limit)).fetchall()
-    unheld = connection.execute(UNHELD, (repository_id, sha)).fetchone()[0]
-    flows = connection.execute(WORKFLOW_RUNS, (repository_id, sha, limit)).fetchall()
+    runs = connection.execute(RUNS, (repository_id, sha, login, limit)).fetchall()
+    statuses = connection.execute(STATUSES, (repository_id, sha, login, limit)).fetchall()
+    unheld = connection.execute(UNHELD, (repository_id, sha, login)).fetchone()[0]
+    flows = connection.execute(WORKFLOW_RUNS, (repository_id, sha, login, limit)).fetchall()
     again = connection.execute(AGAIN).fetchone()
     assert again is not None
     still_rebuilding, rebuilds_after, seq_after = again
@@ -246,7 +267,9 @@ def head_checks(connection: Any, repository_id: int, head_sha: str, now: datetim
     newest_statuses: dict[str, Any] = {}
     for row in statuses:  # newest first: the first status of a context is its newest (the highest ID)
         newest_statuses.setdefault(row[1], row)
-    flow_missing = any(row[2] == ACTIONS_SLUG and row[9] is None for row in runs)
+    # no workflow run of the suite held (NULL), or one held without a readable file (`''`): either way the workflow
+    # the pull reader's rule needs is unknown
+    flow_missing = any(row[2] == ACTIONS_SLUG and not row[9] for row in runs)
     times = [row[7] for row in runs] + [row[4] for row in newest_statuses.values()]
     unsettled = unheld or flow_missing or any(row[8] for row in runs) or any(row[5] for row in newest_statuses.values())
     reasons = [

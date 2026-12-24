@@ -103,7 +103,8 @@ and "Agent of the user" means only the delegated agent.
 
 A **subagent** is a platform session like its parent ([A1](KONZEPT.md#a-1)): same workgroup, same device (or a device with room when the parent's device has none or is strained,
 [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) section 7, always since [ADR-1284](adr/1284-the-least-strained-device-first.md)), same rights, no keys.
-The preference for its parent's device is today's state, an open deviation of [E-78](KONZEPT.md#e-78) (sharpened 2026-12-22) that ML-17 of [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) ends, never a rule.
+While the hub switch `child_anywhere` is on (`src/agent_hub/features.json`, gap V5 of [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)), its device is the first usable one with room in the one order of every candidate, its parent's judged like any other; with none it waits without a device or its request is denied (gap V5).
+The preference for its parent's device while the switch is off is today's state, an open deviation of [E-78](KONZEPT.md#e-78) (sharpened 2026-12-22) that ML-17 of [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) ends, never a rule.
 A **human that instructs another user's session** ([idea 36](KONZEPT.md#k-idee-36)) acts with its own
 identity (its prompt is an event signed by itself); the session reads with the rights of the task owner
 ([§8](#8-reading-across-workgroups)).
@@ -1291,7 +1292,7 @@ bearing on keys).
   - Section: KM-13, KM-34
 - Concept: [E-73](KONZEPT.md#e-73)
   - Bearing on the key model: The hub chooses the model access of every session ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) on metadata it already holds - record IDs, quota readings, limit states, releases, key eligibility - and opens no credential;
-    the runner device opens the ordered records and, only to check their sealed use while a gateway holds their token, the records its live sessions are bound to - no other listed record -, each under its owner's `CK`, and uses a record only after its own check of the sealed use, so an order can hide or worsen an access and never widen one (ADR-818 §9).
+    the runner device opens the ordered records and, only to check their sealed use while a gateway may hold their token, the records its live sessions are bound to or hold as their installed holder - no other listed record -, each under its owner's `CK`, and uses a record only after its own check of the sealed use, so an order can hide or worsen an access and never widen one (ADR-818 §9).
     No new key, no new key holder.
   - Status: none
   - Section: –
@@ -1451,6 +1452,8 @@ bearing on keys).
   - Section: –
 - Concept: [E-99](KONZEPT.md#e-99)
   - Bearing on the key model: The default model of a session without a chosen model is the 5.6 Opus model, and the hub's rule keeps a model away from a VM whose golden lacks the guest change it needs: a rule on models, not on keys.
+    The release that brings the rule ships with the former default, the 5.5 Opus model, and a later change sets the 5.6 Opus model once every runner device is updated.
+    The rollout was carried out on 2026-12-24 (#2367), and the 5.6 Opus model is the default.
     No new key, no new key holder.
   - Status: none
   - Section: –

@@ -91,10 +91,18 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   The write is `PATCH /repos/{o}/{r}/pulls/{n}` with exactly the field `body` (`provider.TEXT_ONLY`).
   A delivery `pull_request` `opened` or `edited` whose text does not have the line first triggers it: at most one read and one write per judgement and at most `RETRY_MAX` 16 judgements.
   No new exit (the hub call inventory F-PR2319).
+- Amended on 2026-12-24: #2441 adds one caller to E2, the job `prflow.dispatch` (`agent_hub.prflow.dispatch.Dispatcher`), only while the switches `hub_pr_orchestration` and `records_decide` are on.
+  With the role `coordinator` and the existing operation `actions.dispatch` it sends H-77, `POST /repos/{o}/{r}/actions/workflows/{file}/dispatches`, once per light workflow of a marked intent `ci_dispatch` or `ci_recover`, and nothing else (`Dispatcher._call`); it reads nothing at GitHub.
+  Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
+- Amended on 2026-12-23 (#2187): package S1c adds to the same job `deliveryledger.compare`, with no new exit:
+  - E2, the App's JWT: `DfxAppProvider.hook_redeliver` (`POST /app/hook/deliveries/{id}/attempts`) and `DfxAppProvider.hook_address` (`GET /app/hook/config`, at most once an hour per hook), sent like `hook_page` as requests of the ledger.
+  - E3, the reader App's JWT: `AppHookDeliveries.redeliver` and `AppHookDeliveries.address`, the same two endpoints.
 - **E4:** job `merging.execute` → `executor.run_pass` → `_run` → `_look`, `_retried`, `_record`, `_out_of_queue` → `merged_at`, `queued`, `dequeue`, `merge`.
 - **E5:** job `release.facts` → `collect` → `read_facts`.
 - **E6:** job `prflow.live` → `sweep` → `run_pass` → `_carried_out` → `OrgWriters.write`.
   Since WP-29b (#1939) also job `prflow.ready` (`INTERVAL_SECONDS` 10 s) → `sweep` → `run_pass` → `_held_write` → `OrgWriters.writer_of(org)` → `GitHubWriter._lifecycle` for the intents of the mode `hub` (`ready` and its `draft_hold` compensation), with the node ID the central reader keeps (`hub.core_pull.node_id`), so no H-72 read.
+  Amended on 2026-12-24 (#2531): behind the switch `pull_records_outside_hub` the hub's start registers the Ready-only writer `prflow.ready_writer` for the organization of its installation (role `coordinator`, operation `pull.lifecycle`, over E2), so `prflow.ready` reaches H-73.
+  Behind the same switch the job `records.outside_write` (`INTERVAL_SECONDS` 10 s) → `run_pass` → `_carried_out` → `OrgWriters.write` sends H-73 for a Ready outside the core list, with the node ID of H-97.
 - **E7:** routes of `agent_core/app.py`: `/auth/github/callback`, `/api/prs`, `/api/assignments` (GET and POST) and `/api/assignments/{owner}/{name}/{number}/comments`.
 - **E8:** command `agent-platform github connect --org --app-id` → `creds.github_connect` → `connect_app` → `describe`.
 - **E9:** command `agent-platform pr who` → `pr_who`.
@@ -191,7 +199,7 @@ One row per distinct call site: one endpoint in one function.
 | H-74 | src/agent_hub/prflow/live.py | `_runs` | REST | `GET …/actions/runs?head_sha=&per_page=100&page=` | Intents `ci_cancel`, `ci_rerun`, `ci_approve` | ≤ `RUN_PAGES` 5 per intent; not wired (note 11) | Read before a write | Runs to cancel, re-run or approve | Seconds |
 | H-75 | src/agent_hub/prflow/live.py | `_cancel` | REST | `POST …/actions/runs/{id}/cancel` | Intent `ci_cancel` | Once per active run; not wired (note 11) | WRITE; would be `actions.runs` | Cancel runs of a left head | Not replaceable |
 | H-76 | src/agent_hub/prflow/live.py | `_rerun` | REST | `POST …/actions/runs/{id}/rerun-failed-jobs` | Intent `ci_rerun` | Once per red light run; not wired (note 11) | WRITE; would be `actions.runs` | Re-run failed light checks | Not replaceable |
-| H-77 | src/agent_hub/prflow/live.py | `_dispatch` | REST | `POST …/actions/workflows/{file}/dispatches` | Intents `ci_dispatch`, `ci_recover` | Once per light workflow file; not wired (note 11) | WRITE; would be `actions.dispatch` | Start light checks | Not replaceable |
+| H-77 | src/agent_hub/prflow/live.py | `_dispatch` | REST | `POST …/actions/workflows/{file}/dispatches` | Intents `ci_dispatch`, `ci_recover` | Once per light workflow file; through `prflow.dispatch` while `records_decide` is on, else not wired (note 11) | WRITE; `actions.dispatch` | Start light checks | Not replaceable |
 | H-78 | src/agent_hub/prflow/live.py | `_fork` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Intent `ci_approve` | Once per intent; not wired (note 11) | Read before a write | Head, base and fork at approval time | Seconds |
 | H-79 | src/agent_hub/prflow/live.py | `_fork` | REST | `GET …/pulls?state=open&head={owner}:{ref}&per_page=100` | Intent `ci_approve` | Once per intent; not wired (note 11) | Read before a write | That no other open pull shares the fork branch | Seconds |
 | H-80 | src/agent_hub/prflow/live.py | `_changed_at` | REST | `GET …/issues/{n}/events?per_page=100&page=` | Intent `ci_approve` with an unlinked run | ≤ 5 pages per intent; not wired (note 11) | Read before a write | Reopen or base change after a run | Seconds |
@@ -211,6 +219,7 @@ One row per distinct call site: one endpoint in one function.
 | H-94 | src/agent_platform/githubapp.py | `describe` | REST | `GET /users/{slug}[bot]` | Same command | Once per command | No credential, limit per address | Bot user ID | Immediate |
 | H-95 | src/agent_platform/githubapp.py | `_installations` | REST | `GET /app/installations/{id}` or `GET /app/installations?per_page=100` | Same command | Once per named installation, else one list page | App JWT of the company App | Installations stored with the record | Immediate |
 | H-96 | src/agent_platform/prwho.py | `github_author` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Person: command `pr who`, only when no platform session made the pull | Once per command | No credential, limit per address | Author login in the answer | Immediate |
+| H-97 | src/agent_hub/records/outside_read.py | `_read` | GraphQL | `outside_read.QUERY`: guard file, state, draft, head, mergeable, checks, draft events | `pulls.read` pass, switch `pull_records_outside_hub` | ≤ 5 rows per pass, each ≤ once per 60 s | Reader guard, GraphQL points (note 1) | `state`, `facts`, `read_at` of `hub.pull_record_pull` | 60 s |
 
 Notes:
 
@@ -225,16 +234,20 @@ Notes:
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
 6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
-7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request.
+7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
    It must also have no facts row, a moved head, a `changed_at` after the build's `source_read_at`, or a build older than `REBUILD_S` 300.
    At most `PER_PASS` 5 builds run per pass of 1 s.
+   A pull request outside the core repositories is never due here: it has no row of `hub.core_pull`, and its facts come from H-97 alone (#2531).
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
 9. `gate_passes` returns true before any request unless `gated` is passed, and `hubfacts._gate_holds` never passes it.
    `checks_of` and `head_statuses` in `gate.py` are reached only from there.
 10. The writer identity is the DFX Agent App with the operations `merge.read` and `merge` through `HubTokens`, or the reader App's own installation with `writer=yes`.
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
-11. No code in `src/` constructs `GitHubWriter` or sets `live.WRITER`, so no code binds the path.
-    `OrgWriters.available()` is therefore false and `run_pass` returns before it reads an intent, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
+11. No code in `src/` sets `live.WRITER`, so no code binds the path of `prflow.live`.
+    `OrgWriters.available()` is therefore false and `live.run_pass` returns before it reads an intent, whatever the switch `hub_pr_live` of `src/agent_hub/features.json` says.
+    Amended on 2026-12-24: #2441 constructs `GitHubWriter` in `prflow.dispatch` for H-77 alone, over E2 with the role `coordinator`, while the switch `records_decide` is on (section 1, callers of E2); the other rows of this note stay unwired.
+    Amended on 2026-12-24: #2531 sets `live.WRITER` at the hub's start while the switch `pull_records_outside_hub` is on and `hub_pr_live` is off, with a writer that writes H-73 alone (`prflow.ready_writer`, every other kind refused before a call); with the switch off nothing sets it.
+    The switch is the default predicate of `ready_writer.register` (keyword `wanted`); a later caller may pass its own, and the other conditions stay.
 12. Every REST read of the reader client is a conditional request keyed by path and parameters (`ETAGS_MAX` 4096 addresses).
     A `304` costs no budget, except for the reads with `keep=False`: H-42, H-58 and H-60.
     Amended on 2026-12-22 (#2101): each client keeps at most 32 MiB of answers (`ETAGS_MAX_BYTES`) and no single answer over 1 MiB (`ETAGS_MAX_ANSWER_BYTES`).
@@ -244,6 +257,7 @@ Notes:
 14. The provider's roles `coordinator` and `approval` (`status.hub`, `actions.*`, `pull.lifecycle`, `pull.comment`, `approval.check`) have no caller in `src/agent_hub`.
     Only `reader`, `heads.read` and the writer role are used.
     Amended on 2026-12-23: #2319 gives the role `coordinator` its first caller, the job `pulls.page_link` with the operation `pull.text` (section 1, callers of E2).
+    Amended on 2026-12-24: #2531 gives the operation `pull.lifecycle` a caller behind the switch `pull_records_outside_hub`, the writer `prflow.ready_writer` (H-73).
 
 ## 3. Timers and constants
 
@@ -279,6 +293,8 @@ Notes:
 | `RECHECK_SECONDS`, `LEASE_SECONDS`, `MAX_ATTEMPTS`, `BASES_PER_PASS` | `merging/executor.py` | 60 s, 120 s, 3, 20 | Looks at enqueued requests; attempts; bases per pass |
 | `LIVE_INTERVAL_SECONDS`, `LIVE_LIMIT`, `PAGES`, `RUN_PAGES` | `prflow/live.py` | 30 s, 100, 10, 5 | H-71 to H-82 (not wired) |
 | `INTERVAL_SECONDS`, `MAX_ATTEMPTS` | `prflow/ready.py`, `operations/readying.py` | 10 s, 3 per head | H-73 for the hub's own Ready and its `draft_hold` (WP-29b, #1939) |
+| `READ_SECONDS`, `PER_PASS`, `EVENTS_MAX` | `records/outside_read.py` | 60 s, 5, 30 | H-97 (#2531) |
+| `INTERVAL_SECONDS`, `LIMIT` | `records/outside_write.py` | 10 s, 20 | H-73 for a Ready outside the core list (#2531) |
 | `PASS_SECONDS`, `PASS_LIMIT` | `webhooks/relay.py` | 1.0 s, 500 | Relay of stored deliveries (no request to GitHub) |
 | `GITHUB_REQUEST_TIMEOUT`, `GITHUB_PAGE_SIZE`, `GITHUB_RECOVERY_PAGE_LIMIT` | `agent_core/github.py` | 20 s, 100, 100 | H-86 to H-92 |
 | `TIMEOUT_S` | `agent_platform/githubapp.py`, `agent_platform/prwho.py` | 30 s, 5 s | H-93 to H-96 |
@@ -440,7 +456,7 @@ All writes are rows of the inventory table; none can be replaced by a delivery.
   - H-66: `dequeuePullRequest`.
 - **Live writes of the pull request orchestration** (defined, but no code binds them):
   - H-71: the commit status `agent/hub`.
-  - H-73: the mutation to ready or to draft.
+  - H-73: the mutation to ready or to draft; since #2531 sent behind the switch `pull_records_outside_hub` (`prflow.ready`, `records.outside_write`).
   - H-75: cancel a run.
   - H-76: re-run failed jobs.
   - H-77: workflow dispatch.
@@ -533,11 +549,11 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-66 | `write` | Its own `pull_request` `dequeued` delivery confirms it | The write | - |
 | H-71 | `none` | No code reaches it | None; it would be a write confirmed by `status` | - |
 | H-72 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
-| H-73 | `none` | No code reaches it | None; it would be a write confirmed by `pull_request` | - |
+| H-73 | `write` | Its own `pull_request` `ready_for_review` or `converted_to_draft` delivery confirms it | The write, behind the switch `pull_records_outside_hub` (#2531) | - |
 | H-74 | `none` | No code reaches it | None; it would be `a` from `workflow_run` | - |
 | H-75 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
 | H-76 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
-| H-77 | `none` | No code reaches it | None; it would be a write confirmed by `workflow_run` | - |
+| H-77 | `none` | Only `prflow.dispatch` reaches it, while `records_decide` is on (#2441) | None; it would be a write confirmed by `workflow_run` | - |
 | H-78 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
 | H-79 | `none` | No code reaches it | None; it would be `a` from `pull_request` | - |
 | H-80 | `none` | No code reaches it | None; it would be `a` from the `pull_request` actions kept as pull events | - |
@@ -557,12 +573,13 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-94 | `c-key` | No delivery; the bot user's ID is fixed per App | The read; not planned: a person's command | - |
 | H-95 | `b` | `installation`, `installation_target` | The read; not planned: a person's command | - |
 | H-96 | `a` | `pull_request` `opened` (the author) | The read; not planned: a person's command | - |
+| H-97 | `b` | `pull_request`, `check_suite`, `status`, `push` to the default branch | The read on its interval until the mirror serves those facts | S6 |
 
 Notes to the verdicts:
 
 20. The reconciliation decides in `_differs` (`pulls/reader.py`) which listed pull is read again.
     It compares the tuple `(updated_at, head_sha, ci, comments)` of the stored row with the listed one, where `ci` is the state of the rollup and `comments` the count of comments.
-    It also compares the merge state once GitHub lists an answer, the stored `counted`, the derived class and `merge_ready` under the current waiver list, and the Review 2 model of the base.
+    It also compares the merge state once GitHub lists an answer, the stored `counted`, the derived class and `merge_ready` its stored facts give, and the Review 2 model of the base.
     `reconcile` itself queues every stored open pull that GitHub no longer lists and writes the repository's facts, the count of open issues and the listed branches.
     The anchor reconciliation must keep every one of these fields.
 21. The draft hold is decided by `load_draft_hold` (`automerge/rules/draft_hold.py`), which `guarded` in `automerge/rules/guard.py` feeds with the timeline, newest first.
@@ -611,6 +628,14 @@ Notes to the verdicts:
   A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
   Every other row is `-`.
 
+### Rows that end with the records
+
+Amended on 2026-12-24 (#2403): with the switch `records_decide` of [pull-request-records.md](../pull-request-records.md) on, the rows below end; a row ends only where the code on develop proves it or that concept names its replacement, and every other row stays.
+A row that ends gets no new work in any package; its verdict and package above stay as the record of what held.
+
+- H-40: ends; the carry by records reads no poster (`visual_copy.cover_recorded`).
+- H-59: ends; replaced by the review record of the older head (`carry.review2_counts`).
+
 ### Counts
 
 | Verdict | Rows |
@@ -620,11 +645,11 @@ Notes to the verdicts:
 | `a + b + c-event` | 1 |
 | `a + c-event` | 2 |
 | `a + c-key` | 1 |
-| `b` | 7 |
+| `b` | 8 |
 | `c-event` | 6 |
 | `c-key` | 20 |
 | `c-content` | 0 |
 | `c-token` | 10 |
-| `write` | 6 |
-| `none` | 13 |
-| Total | 92 |
+| `write` | 7 |
+| `none` | 12 |
+| Total | 93 |

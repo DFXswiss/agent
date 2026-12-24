@@ -28,6 +28,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/sessions/lookahead.py` | SE-24
 - `src/agent_runner/sessions/moving.py` | SE-33, SE-34
 - `src/agent_runner/sessions/profiles.py` | none - crypto and parsing
+- `src/agent_runner/sessions/pull_repos.py` | SE-12
 - `src/agent_runner/sessions/readwatch.py` | SE-23
 - `src/agent_runner/sessions/reconcile.py` | none - hands desired state on
 - `src/agent_runner/sessions/records.py` | SE-18
@@ -98,9 +99,9 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/catchup/plan.py` | SE-61
 - `src/agent_runner/catchup/reconcile.py` | SE-61
 - `src/agent_runner/reconcile/__init__.py` | none - empty
-- `src/agent_runner/reconcile/connect.py` | none - connect hook wiring
+- `src/agent_runner/reconcile/connect.py` | none - connect hook wiring; lets the inbox ask for the wraps again
 - `src/agent_runner/reconcile/engine.py` | SE-63
-- `src/agent_runner/reconcile/hints.py` | none - wakes engine only
+- `src/agent_runner/reconcile/hints.py` | none - wakes the engine and the inbox's pull and lets the inbox ask for the wraps again
 - `src/agent_runner/reconcile/logs.py` | SE-62
 - `src/agent_runner/reconcile/reconcile.py` | none - step wiring only
 - `src/agent_runner/reconcile/state.py` | none - fetches desired state
@@ -274,7 +275,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-12  Fallbacks for older guests in the device's own VMs
 - where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
-  For the model rule also: `src/agent_runner/subagents/guest_features.py` `holds_change` (801-809); `src/agent_runner/sessions/start.py` `known_model` (196-221), `model_body` (224-252).
+  For the model rule also: `src/agent_runner/subagents/guest_features.py` `KNOWN_CHANGES` (802), `holds_change` (809-818); `src/agent_runner/sessions/start.py` `known_model` (195-220), `model_body` (223-251).
 - names: agent_runner.subagents.guest_features:current_guest, agent_runner.subagents.guest_features:answer_for, agent_runner.subagents.guest_features:supports, agent_runner.subagents.guest_features:VERSION_GATES, agent_runner.sessions.start:without_speaker, agent_runner.prompts.speaker:register, agent_runner.prompts.speaker:unsupported, agent_runner.prompts.deliver:Deliverer._holds_while_working,
   agent_runner.prompts.deliver:WAITING_TERMINAL, agent_runner.subagents.limits:context_limits, agent_runner.subagents.limits:old_guest_depth_refusal, agent_runner.sessions.lifetime:limits, agent_runner.sessions.lifetime:LIFETIME
 - kind: fallback, choose

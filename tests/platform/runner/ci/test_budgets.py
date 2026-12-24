@@ -103,7 +103,7 @@ def test_the_controller_polls_while_github_has_quota_above_the_write_reserve() -
     asyncio.run(app.definition(repository, "c" * 40))  # above the read floor: it goes (another commit, not cached)
     assert budget.counted == {"read": 1}
     assert budget.held == {}
-    assert set(budget.spent) == {CI_SESSION}  # the fair share bounds the controller like a session
+    assert set(budget.spent.get(budget.reset, {})) == {CI_SESSION}  # the fair share bounds it like a session
     view(1000)
     with pytest.raises(GitHubUnavailable) as held:  # below the write reserve: it waits, as a session's read does
         asyncio.run(app.definition(repository, "d" * 40))

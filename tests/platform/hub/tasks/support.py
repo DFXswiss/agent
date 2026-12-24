@@ -21,6 +21,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.sessions.transitions import Applied, apply
 from agent_hub.stream.presence import record_load
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.tasks import kept
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.events.support import Json, Scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -249,6 +250,22 @@ def frames(published: MemoryPublisher, frame: str) -> list[Json]:
             contracts_registry().validate(FRAME_SCHEMAS[frame], dict(item.data))
             found.append(dict(item.data))
     return found
+
+
+def settle_counts(desk: Desk, passes: int = 200) -> None:
+    """Run the job `tasks.counts` (`agent_hub.tasks.kept.run`) in the test process until every workgroup is `ready`
+    and nothing is marked since its watermark, as the hub's job does after a deploy. A test whose workgroups hold more
+    than `kept.PRESENT_MAX` tasks needs it before it reads figures of the counters without a query or a grouping: until
+    then they answer `counting` (contracts/changes/KEPT-COUNTS.md)."""
+    context = desk.hub.app.state.hub
+    for _ in range(passes):
+        kept.run(context)
+        with context.pool.connection() as connection:
+            state = kept.status(connection, [UUID(desk.wg)])
+            building = connection.execute("SELECT count(*) FROM hub.task_count_wg WHERE state <> 'ready'").fetchone()
+        if state["job"]["marked"] == 0 and building == (0,):
+            return
+    raise AssertionError("the job did not settle")
 
 
 def audit_rows(desk: Desk, action: str) -> list[tuple[Any, ...]]:

@@ -35,6 +35,7 @@ from agent_hub.http import limits
 from agent_hub.sessions import prompts
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.monitor.test_monitor import _now, _on
 from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
 from tests.platform.hub.operations.support import Ops
@@ -238,7 +239,11 @@ placement, `agent_hub.monitorops.placement.REASON`), so the cap of the orchestra
 
 @pytest.mark.timing
 def test_the_test_message_route_that_places_the_orchestrator_stays_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    ops: Ops,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    central_images: Switched,
 ) -> None:
     """`POST /v1/me/telegram/test` in its branch that places the owner's ended hosted orchestrator session again
     (ADR-1495 sections 3 and 4: the scheduler's decision, a new main session with its transition and the audit row
@@ -259,6 +264,7 @@ def test_the_test_message_route_that_places_the_orchestrator_stays_below_100_ms(
         assert prompts.record_starts(connection, [task], now) == ORCHESTRATOR_SESSIONS
     owner.execute("ANALYZE hub.prompt_route_start")
     quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, "prompt_route_start")))
+    central_images.seed(migrated_db)  # ML-05: the run with the switch on counts the live image builds too
     browser = ops.scene.writer.browser
 
     def call() -> None:
@@ -297,6 +303,7 @@ def test_the_test_message_route_that_places_the_orchestrator_stays_below_100_ms(
         MEASURED,
     )
     assert placed == [(WARM + CALLS,)]  # every request placed one
+    central_images.check()  # switch on: one `IMAGE_BUILDS` per occupancy count; off: none
 
 
 RESTART_TEXT = "The monitor stalled at 2026-12-17T10:33:00.000Z; resume the monitor and check the gap since the last"

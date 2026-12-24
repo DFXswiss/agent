@@ -46,6 +46,9 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
 ### 2. The screen
 - The platform browser helper runs Chromium **with a window** on a virtual display (`Xvfb :99`, a screen of
   1360 x 1024 that holds the whole window of the 1280 x 800 viewport with its bars; amended 2026-12-23) when Xvfb is installed, headless otherwise.
+  The browser of a login container on the central executor's host (ADR-538 section 2) runs the same way on the
+  container's own Xvfb (amended 2026-12-24: its headless browser named itself `HeadlessChrome`, and the provider showed
+  its check for humans again after every answer); the container offers no screen by VNC.
   The browser looks to a page like a normal desktop browser
   without any disguise: nothing is changed to pass a check (ADR-100 section 4 stays: no solver, no stealth).
 - The work image installs `xvfb` and `x11vnc` and the helper `workvm-vnc`: `start` reads a one-time password

@@ -111,11 +111,20 @@ BOUNDS: dict[str, str] = {
     "/v1/device/launcher/orders": "capped:32",
     # ML-06, first part: the device's recent links, one per work VM, at most `agent_hub.guestlink.store.LINKS_MAX` (128)
     "/v1/device/guest-links": "capped:128",
+    # ADR-2020 D-2020-8 (ML-05): the current and previous image of each kind and the 16 newest retired ones
+    # (`agent_hub.images.store.KEPT`, `RETIRED_LISTED`), and at most 8 builds of the device and 8 of the executor
+    # (`DEVICE_BUILDS`)
+    "/v1/device/images": "capped:20",
+    # ML-05: the newest builds and images, `agent_hub.images.store.LIST_LIMIT` (50) of each
+    "/v1/platform/images": "capped:50",
     # ADR-1316 P4: the open notices of the device's sessions, cut at `agent_hub.monitorops.notices.LIST_MAX`
     "/v1/device/notices": "capped:100",
+    # pull request records: the local CI records of one head, at most `records.device_local_ci.MAX_RUNS` (20)
+    "/v1/device/core-local-ci/{owner}/{name}/{number}": "capped:20",
     # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
     "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
+    "/v1/device/core-reviews/{owner}/{name}/{head}": ONE,  # pull request records (`pulls.device_reviews`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -310,6 +319,8 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # inventory V39, agent_hub.workitems.follow: the one follow of the task with two counts, no list
     "/v1/tasks/{task}/follow": ONE,
+    # inventory V-PR2190-b, agent_hub.workflows.moves: the one move of the topic with two counts, no list
+    "/v1/orgs/{org}/topics/{topic}/workflow/move": ONE,
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)

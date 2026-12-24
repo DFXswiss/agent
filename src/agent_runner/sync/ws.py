@@ -156,6 +156,8 @@ FEATURES = (
     "subagent.retry",
     "model.admin_private",
     "ready.hub",
+    "review.ended",
+    "wait.self_pull",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -218,7 +220,13 @@ such a session on such a subscription only on this device and an older runner ne
 `ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
 `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
 for such a device and refuses its registration without the target, while an older runner's passes as before from
-version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's `policy.GATE_WORK_MINIMUM`)."""
+version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's `policy.GATE_WORK_MINIMUM`);
+`review.ended` - it reads `review_ended` of a registration answer (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), so
+the hub names its end of a review comment while the switch `records_decide` is on only to such a device, whose
+session then reads the sentence that names `review.verdict` (`operations.failures.REVIEW_ENDED`);
+`wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
+ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
+(`agent_hub.device.features.SELF_PULL`)."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

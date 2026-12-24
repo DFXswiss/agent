@@ -2,7 +2,9 @@
 ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md): `GET /v1/orgs/{org}/pulls/open-all` as the one page "Pull
 Requests" reads it, at a production-like volume - 7 repositories of the setting with 50 open pull requests each (350:
 every state, drafts, release pull requests, linked to tasks of three persons, by their title or to no task) and 2,000
-ended ones each (14,000 of closed history), beside 3,000 closed tasks of the persons.
+ended ones each (14,000 of closed history), beside 3,000 closed tasks of the persons. Every run of the review columns is
+held only by review rows of the source the switch `records_decide` does not count (`SOURCES`), and the test runs with
+the switch on and off: each row of a page takes both lookups of `agent_hub.pulls.review_source.hidden` per run.
 
 Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
 the release list, each state, each age of the page's age filter (`24h`, `3d`, `7d`) alone and with each person and
@@ -15,12 +17,14 @@ marked `timing`")."""
 
 from __future__ import annotations
 
+import dataclasses
 import time
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub import features
 from agent_hub.http import limits, timing
 from agent_hub.pulls import every
 from tests.platform.hub.conftest import HubDatabase
@@ -63,15 +67,49 @@ SELECT {V7}, %(org)s, p.repo_id, p.number,
   (ARRAY[%(reader_task)s, %(writer_task)s, %(admin_task)s]::uuid[])[1 + p.number %% 3], {V7}, 'created', 'operation',
   %(now)s
 FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 5 <> 0 AND p.number %% 4 <> 3;
-ANALYZE hub.core_repo, hub.core_pull, hub.task, hub.core_pull_task
 """
-SEEDED = ("hub.core_repo", "hub.core_pull", "hub.task", "hub.core_pull_task")
-"""The tables `SEED` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)."""
+RESULTS = (
+    "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
+)
+"""Each run of the review columns of every pull request `p` with its result."""
+COMMENTS = f"""
+INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author, at,
+  read_at)
+SELECT {V7}, %(org)s, p.repo_id, p.number, p.number * 10 + v.run, v.run, p.head_sha, v.result,
+  CASE WHEN v.result = 'defects' THEN 1 ELSE 0 END, p.author, p.changed_at, p.changed_at
+FROM hub.core_pull p {RESULTS}
+"""
+"""The review comment of each run of the review columns at the head of every pull request; at the pull request's
+`changed_at`, so the trigger `core_review_changed` changes no age of the page."""
+RECORDS = f"""
+INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run, passes,
+  models, blockers, todos, hints)
+SELECT {V7}, %(org)s, %(wg)s, p.repo_id, p.number, 'review', p.head_sha, {V7}, {V7}, p.changed_at, v.run, 1,
+  ARRAY['model-a'], CASE WHEN v.result = 'defects' THEN 1 ELSE 0 END, 0, 0
+FROM hub.core_pull p {RESULTS};
+INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author, at,
+  read_at)
+SELECT {V7}, x.org_id, x.repo_id, x.number, x.id, x.run, x.head_sha,
+  CASE WHEN x.blockers > 0 THEN 'defects' ELSE 'no_defect' END, x.blockers, p.author, x.at, x.at
+FROM hub.pull_record x JOIN hub.core_pull p ON p.repo_id = x.repo_id AND p.number = x.number
+WHERE x.org_id = %(org)s AND x.kind = 'review'
+"""
+"""The review record of each run of the review columns at the head of every pull request with its review row, as
+`agent_hub.records.store.decide_review` writes it."""
+SOURCES = {True: COMMENTS, False: RECORDS}
+"""The review rows of the source the switch `records_decide` does not count, by its state: every run of the review
+columns is held by them only, so each row of a page takes both lookups of `review_source.hidden` per run, the most a
+page reads for its reviews."""
+ANALYZE = "ANALYZE hub.core_repo, hub.core_pull, hub.task, hub.core_pull_task, hub.core_review, hub.pull_record"
+SEEDED = ("hub.core_repo", "hub.core_pull", "hub.task", "hub.core_pull_task", "hub.core_review", "hub.pull_record")
+"""The tables `SEED` and `SOURCES` fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
+CONTRIBUTING)."""
 SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
 
-def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> dict[str, str]:
-    """The volume of the module docstring and the setting of its 7 repositories; the three persons by name."""
+def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool) -> dict[str, str]:
+    """The volume of the module docstring with the review rows of the source `records_decide` does not count while it
+    is `records` (`SOURCES`), and the setting of its 7 repositories; the three persons by name."""
     scene = desk.scene
     titled = "abcdef01-0000-7000-8000-000000000001"
     people = {"reader": str(scene.reader.id), "writer": str(scene.writer.id), "admin": str(scene.admin.id)}
@@ -85,8 +123,9 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -
         "admin_task": "abcdef03-0000-7000-8000-000000000003",
         **people,
     }
-    for statement in SEED.split(";"):
-        owner.execute(statement, params)
+    for statement in (SEED + SOURCES[records] + ";" + ANALYZE).split(";"):
+        if statement.strip():
+            owner.execute(statement, params)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
     return people
@@ -102,13 +141,38 @@ def by_age(measured: list[tuple[dict[str, str], list[float]]]) -> str:
     return "; ".join(f"age {label}: slowest {max(times):.1f} ms" for label, times in sorted(found.items()))
 
 
+def switch(desk: Desk, monkeypatch: pytest.MonkeyPatch, records: bool) -> None:
+    """The hub of the test with the switch `records_decide` in the state `records` (the test hub's own state is on)."""
+    state = desk.hub.app.state
+    every_on = state.hub.config.features
+    on = every_on.on | {features.RECORDS_DECIDE} if records else every_on.on - {features.RECORDS_DECIDE}
+    config = dataclasses.replace(state.hub.config, features=features.Switches(every_on.environment, on))
+    monkeypatch.setattr(state, "hub", dataclasses.replace(state.hub, config=config))
+
+
+def lists(people: dict[str, str]) -> list[dict[str, str]]:
+    """The queries of every list the test measures (module docstring)."""
+    queries: list[dict[str, str]] = [{"sort": sort} for sort in every.SORTS]
+    queries += [{"kind": "release"}]
+    queries += [{"state": state} for state in every.STATES]
+    # the page's age filter at the top (`pulls_age_filter` on, the test hub's state; ADR-1516 section 11): each age
+    # alone and with each person and `none`
+    queries += [{"age": age} for age in every.PAGE_AGES]
+    queries += [{"age": age, "person": person} for age in every.PAGE_AGES for person in (*people.values(), "none")]
+    queries += [{"person": person} for person in (*people.values(), "none")]
+    queries += [{"repo": repo} for repo in SETTING]
+    return queries
+
+
 @pytest.mark.timing
+@pytest.mark.parametrize("records", [True, False], ids=["records_decide_on", "records_decide_off"])
 def test_every_request_of_every_open_pull_request_stays_below_100_ms(
-    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, records: bool
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)
+    switch(desk, monkeypatch, records)
     scene = desk.scene
-    people = seed(desk, owner, migrated_db)
+    people = seed(desk, owner, migrated_db, records)
     path = f"/v1/orgs/{scene.org}/pulls/open-all"
 
     def pages(query: dict[str, str]) -> tuple[list[dict[str, Any]], int, list[float]]:
@@ -129,22 +193,16 @@ def test_every_request_of_every_open_pull_request_stays_below_100_ms(
             if after is None:
                 return rows, total, took
 
-    queries: list[dict[str, str]] = [{"sort": sort} for sort in every.SORTS]
-    queries += [{"kind": "release"}]
-    queries += [{"state": state} for state in every.STATES]
-    # the page's age filter at the top (`pulls_age_filter` on, the test hub's state; ADR-1516 section 11): each age
-    # alone and with each person and `none`
-    queries += [{"age": age} for age in every.PAGE_AGES]
-    queries += [{"age": age, "person": person} for age in every.PAGE_AGES for person in (*people.values(), "none")]
-    queries += [{"person": person} for person in (*people.values(), "none")]
-    queries += [{"repo": repo} for repo in SETTING]
+    queries = lists(people)
     # the warm-up, not measured: the lists agree with their totals and with the counts of the overview
     whole, total, _took = pages({})
     release, release_total, _took = pages({"kind": "release"})
     assert (len(whole), total, len(release), release_total) == (total, REPOS * (OPEN - 2), release_total, REPOS * 2)
     counts = scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()
     assert counts["total"] == total + release_total
-    assert {row["state"] for row in whole} == set(every.STATES)
+    # the rows of the source that does not count authorize nothing: every run shows as no review, so no pull request
+    # waits with both reviews or is ready to merge
+    assert {row["state"] for row in whole} == set(every.STATES) - {"waiting", "ready"}
     for query in queries:
         rows, found, _took = pages(query)
         assert len(rows) == found, query

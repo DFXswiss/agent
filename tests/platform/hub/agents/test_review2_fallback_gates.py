@@ -323,3 +323,142 @@ def test_a_preferred_model_of_no_base_has_no_program() -> None:
     assert review_child.preferred_of(ASTRA) == (CODEX, FABLE)
     assert review_child.preferred_program(ASTRA) == CODEX
     assert review_child.preferred_of(FABLE) is None
+    assert review_child.preferred_models() == {ASTRA: (CODEX, FABLE)}
+
+
+# -- ADR-1882 second amendment of 2026-12-23: a task that cannot start the preferred model ---------------------------
+
+
+def test_the_live_read_asks_for_the_records_of_the_reviewers_access_walk() -> None:
+    """The reason `credential` of `review_child._access`, read live: the organization's record of the family's
+    subscription, the owner's own record of its subscription or API key."""
+    assert review_child.record_kinds(CODEX) == ("openai_subscription", ("openai_subscription", "openai_api_key"))
+
+
+def test_no_task_no_pull_request_and_no_preferred_model_in_effect_read_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = _Rows(None)
+    assert review2_fallback.task_models(rows, []) == {}  # type: ignore[arg-type]
+    assert review2_fallback.unstartable_pulls(rows, []) == {}  # type: ignore[arg-type]
+    assert review2_fallback.models_of_tasks(rows, []) == {}  # type: ignore[arg-type]
+    assert rows.asked == []
+    # the release does not accept the program: the base's model is the decision of every pull request anyway
+    monkeypatch.setattr(acceptance, "accepted", lambda program: False)
+    assert review2_fallback.task_models(rows, [UUID(int=1)]) == {}  # type: ignore[arg-type]
+    assert review2_fallback.unstartable_pulls(rows, [(REPO_ID, 7)]) == {}  # type: ignore[arg-type]
+    assert rows.asked == []
+
+
+def test_the_live_read_names_the_base_model_for_a_task_and_a_pull_request_without_access() -> None:
+    task = UUID(int=5)
+    kinds = {"org_kind": "openai_subscription", "owner_kinds": ["openai_subscription", "openai_api_key"]}
+    rows = _Rows((str(task),))
+    assert review2_fallback.task_models(rows, [task, task]) == {str(task): {ASTRA: FABLE}}  # type: ignore[arg-type]
+    assert rows.asked == [(review2_fallback.NO_ACCESS_OF_TASKS, {"tasks": [str(task)], **kinds})]
+    pulls = _Rows((str(REPO_ID), 7))
+    assert review2_fallback.unstartable_pulls(pulls, [(REPO_ID, 7)]) == {(REPO_ID, 7): FABLE}  # type: ignore[arg-type]
+    assert pulls.asked == [(review2_fallback.NO_ACCESS_OF_PULLS, {"repos": [REPO_ID], "numbers": [7], **kinds})]
+
+
+def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`of_tasks_and_models` (ADR-1191: the device state runs no statement more for the live read): one statement with
+    a column per preferred model in effect; without one in effect, the statement of the fallbacks alone."""
+    task, other = UUID(int=5), UUID(int=6)
+    at = datetime(2026, 12, 23, tzinfo=UTC)
+    kinds = {"org_kind_0": "openai_subscription", "owner_kinds_0": ["openai_subscription", "openai_api_key"]}
+
+    class _Both(_Rows):
+        def fetchall(self) -> list[Any]:
+            return [(str(task), None, None, None, None, True), (str(other), "quota", FABLE, ASTRA, at, False)]
+
+    rows = _Both(None)
+    found = review2_fallback.of_tasks_and_models(rows, [other, task, task])  # type: ignore[arg-type]
+    fallback = {"reason": "quota", "model": FABLE, "preferred": ASTRA, "at": at.isoformat()}
+    assert found == ({str(other): fallback}, {str(task): {ASTRA: FABLE}})
+    [(statement, params)] = rows.asked
+    assert statement.startswith("SELECT t.id::text, f.reason, f.model, f.preferred, f.created_at, (co0.found IS NULL")
+    assert "%(org_kind_0)s" in statement
+    assert "%(owner_kinds_0)s" in statement
+    assert params == {"tasks": sorted([str(task), str(other)]), **kinds}
+    assert review2_fallback.of_tasks_and_models(rows, []) == ({}, {})  # type: ignore[arg-type]
+    assert len(rows.asked) == 1
+    monkeypatch.setattr(acceptance, "accepted", lambda program: False)
+    plain = _Rows(None)
+    assert review2_fallback.of_tasks_and_models(plain, [task]) == ({}, {})  # type: ignore[arg-type]
+    assert plain.asked == [(review2_fallback.OF_TASKS, ([str(task)],))]
+
+
+def test_a_recorded_fallback_names_its_model_before_the_live_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`models_of_tasks`: the merge obligations of a link without a core pull request count the base's model for a task
+    that fell back (its newest recorded model) or cannot start the preferred model."""
+    other = "claude-other-1"
+    monkeypatch.setattr(review2_fallback, "task_models", lambda _c, _t: {"a": {ASTRA: FABLE}, "b": {ASTRA: FABLE}})
+    monkeypatch.setattr(review2_fallback, "of_tasks", lambda _c, _t: {"b": {"model": other}, "c": {"model": FABLE}})
+    found = review2_fallback.models_of_tasks(None, ["a", "b", "c", "d"])  # type: ignore[arg-type]
+    assert found == {"a": FABLE, "b": other, "c": FABLE}
+
+
+def test_the_review_2_job_names_the_base_model_for_a_pull_request_whose_task_cannot_start_the_preferred_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from dataclasses import replace  # noqa: PLC0415
+
+    from agent_hub.coordinator import machine, texts  # noqa: PLC0415
+
+    monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _c, _p: {(REPO_ID, 7): FABLE})
+    assert coordinator_store.unstartable_model(None, REPO, BASE, REPO_ID, 7) == FABLE  # type: ignore[arg-type]
+    assert coordinator_store.unstartable_model(None, REPO, "staging", REPO_ID, 7) is None  # type: ignore[arg-type]
+    # the open-pull guard's due model reads the same (`openpulls.store._unstartable`)
+    pull: Any = SimpleNamespace(repo=REPO, base=BASE, repo_id=REPO_ID, number=7)
+    assert openpulls_store._unstartable(None, pull) == FABLE  # type: ignore[arg-type]
+    staging: Any = SimpleNamespace(repo=REPO, base="staging", repo_id=REPO_ID, number=7)
+    assert openpulls_store._unstartable(None, staging) is None  # type: ignore[arg-type]
+    monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _c, _p: {})
+    assert coordinator_store.unstartable_model(None, REPO, BASE, REPO_ID, 7) is None  # type: ignore[arg-type]
+    assert openpulls_store._unstartable(None, pull) is None  # type: ignore[arg-type]
+    # a policy that does not load names no model apart: the job and the guard name the base's decision
+    monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _c, _p: {(REPO_ID, 7): FABLE})
+    load = policy.load
+    _broken(monkeypatch)
+    assert coordinator_store.unstartable_model(None, REPO, BASE, REPO_ID, 7) is None  # type: ignore[arg-type]
+    assert openpulls_store._unstartable(None, pull) is None  # type: ignore[arg-type]
+    monkeypatch.setattr(policy, "load", load)
+    at = datetime(2026, 12, 23, tzinfo=UTC)
+    order = machine.Order(
+        id=UUID(int=1), kind=machine.REVIEW_2, head=HEAD, at=at, run=2, comments=(11,), base=BASE, review2=FABLE
+    )
+    assert machine.Order.of(order.json()) == order
+    assert f'model_id "{FABLE}"' in texts.text(order, REPO, 7)
+    plain = replace(order, review2=None)
+    assert "review2" not in plain.json()  # a job without it keeps the form of before
+    assert machine.Order.of(plain.json()) == plain
+    assert f'model_id "{ASTRA}"' in texts.text(plain, REPO, 7)
+
+
+def test_the_device_names_the_base_model_for_a_task_the_hub_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`agent_runner.github.review2_decision.for_task`, which `github.get_pull_request` names (`review_rule.
+    governed_model`): the base's model for a session of a task the device state names, else the base's decision."""
+    from agent_runner.github import review2_decision, review_rule  # noqa: PLC0415
+
+    task, other = str(UUID(int=5)), str(UUID(int=6))
+    try:
+        review2_decision.take({"review2_models": {BASE: ASTRA}, "review2_task_models": {task: {ASTRA: FABLE}}})
+        assert review_rule.governed_model(REPO, BASE, task) == FABLE
+        assert review_rule.governed_model(REPO, BASE, other) == ASTRA
+        assert review_rule.governed_model(REPO, BASE) == ASTRA
+        # the base decides the base's model anyway: nothing to name apart
+        review2_decision.take({"review2_models": {BASE: FABLE}, "review2_task_models": {task: {ASTRA: FABLE}}})
+        assert review_rule.governed_model(REPO, BASE, task) == FABLE
+        # an older hub without the field, or one of another form, names the base's decision
+        review2_decision.take({"review2_models": {BASE: ASTRA}})
+        assert review_rule.governed_model(REPO, BASE, task) == ASTRA
+        review2_decision.take({"review2_models": {BASE: ASTRA}, "review2_task_models": [task]})
+        assert review_rule.governed_model(REPO, BASE, task) == ASTRA
+        # an entry that names another model than the base's review2_model names nothing apart
+        review2_decision.take({"review2_models": {BASE: ASTRA}, "review2_task_models": {task: {ASTRA: "x-1"}}})
+        assert review_rule.governed_model(REPO, BASE, task) == ASTRA
+        review2_decision.forget()
+        assert review_rule.governed_model(REPO, BASE, task) == review_rule.GOVERNED_UNKNOWN
+    finally:
+        review2_decision.forget()
