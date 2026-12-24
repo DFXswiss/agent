@@ -283,7 +283,7 @@ class DeviceRequests(RequestService):
         root = Incoming(request_id, person.id, device_end.KIND, "", 0.0, body, b"", person.id, person=True)
         self.flow = Flow(service=self, request=root, deadline=self.clock() + 600)
         self.answers: list[tuple[str, dict[str, object], bool]] = []
-        self.loop: asyncio.AbstractEventLoop | None = None
+        self.event_loop: asyncio.AbstractEventLoop | None = None
         """The loop the connection runs in (`_connect`)."""
 
     async def respond(self, request: Incoming, body: Mapping[str, object], *, final: bool) -> None:
@@ -292,13 +292,13 @@ class DeviceRequests(RequestService):
 
     def hand_over(self, request: Incoming) -> None:
         """A follow-up for the flow, from another thread than the connection's (`RequestService.follow_up`)."""
-        assert self.loop is not None
-        self.loop.call_soon_threadsafe(self.flow.follow_ups.put_nowait, FollowUp(request))
+        assert self.event_loop is not None
+        self.event_loop.call_soon_threadsafe(self.flow.follow_ups.put_nowait, FollowUp(request))
 
     @property
     def over(self) -> bool:
         """The connection ended: nothing answers any more."""
-        return self.loop is not None and self.loop.is_closed()
+        return self.event_loop is not None and self.event_loop.is_closed()
 
 
 def _options(guest: Guest, **changes: Any) -> device_end.TerminalOptions:
@@ -347,7 +347,7 @@ def _connect(
         devices.append(requests)
 
     async def both() -> tuple[terminal.Joined, str]:
-        requests.loop = asyncio.get_running_loop()
+        requests.event_loop = asyncio.get_running_loop()
         served = device_end.serve(
             requests.flow, guest.session, "vm", public_key=public, key=key, opts=opts or _options(guest)
         )
