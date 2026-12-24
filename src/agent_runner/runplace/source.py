@@ -89,6 +89,10 @@ class Order:
     declared: Mapping[str, Any] | None = None
     """The command's resource declaration for the hub (`{cpus, memory_mib, disk_gib}`), None without one; it is no
     part of the sealed order."""
+    files: dict[str, object] | None = None
+    """The result files the run hands over (`resultfiles.Ask.wire`, ADR-2488); None: none."""
+    files_to: Path | None = None
+    """Where the source writes the run's archive of them; no part of the sealed order."""
 
 
 @dataclass
@@ -342,6 +346,7 @@ class Source:
                 "timeout_seconds": order.timeout_seconds,
                 "vault": list(order.vault),
                 "workspace": workspace,
+                **({} if order.files is None else {"files": order.files}),
             },
         )
         sig = seal.sign_order(self.signing, fields, sealed)
@@ -399,6 +404,9 @@ class Source:
                 except CryptoError as refused:
                     self.log(f"runner.runplace result_refused placement_id={placement} code={refused.code}")
                     return _ended("error", "vm_lost")
+                transfer = result.pop("files_transfer", None)
+                if transfer is not None and order.files is not None and order.files_to is not None:
+                    await self._files(socket, transfer, fields, order.files_to)
                 if record is not None:
                     await record(result)
                 recorded = result
@@ -411,6 +419,36 @@ class Source:
             await self.sleep(self.poll)
             return None
         return dict(result)
+
+    async def _files(self, socket: stream.Socket, transfer: object, fields: Mapping[str, object], out: Path) -> None:
+        """Take the archive of the run's result files after its result (ADR-2488) and write it to `out`. An archive that
+        does not open or is not whole is dropped and the result still counts (the caller finds no archive and says so);
+        its parts are read to the end, so the target gets its `T`. `StreamBroken` begins the phase again."""
+        try:
+            key, archive = seal.check_transfer(transfer)
+            assembler: seal.Assembler | None = seal.Assembler(key, fields, archive)
+        except CryptoError:
+            assembler = None
+        with sealfile.open_write(out) as sink:
+            while True:
+                kind, body = await stream.receive(socket, stream.PAIR_SECONDS)
+                if kind == stream.DONE:
+                    break
+                if kind != stream.PART:
+                    raise stream.StreamBroken("record_invalid")
+                if assembler is not None:
+                    try:
+                        await bulkio.run(sink.write, assembler.add(*stream.part_body(body)))
+                    except CryptoError:
+                        assembler = None
+        try:
+            if assembler is not None:
+                assembler.done()
+        except CryptoError:
+            assembler = None
+        if assembler is None:
+            self.log(f"runner.runplace files_refused placement_id={fields['placement_id']}")
+            await bulkio.run(out.unlink)
 
 
 @dataclass

@@ -62,6 +62,7 @@ Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 
    The budget of the merge queue event rises from 420 to 540 seconds, since `static` runs there beside `check`; since the correction of 2026-12-21 no queue of `develop` is applied, so that event does not start.
 3. What a feature pull request's dispatch runs covers what a push to `develop`, `staging` or `main` runs: `check` runs the web consistency and UI tests and the static checks of the web client and the E2E harness on a dispatch, `static` runs them on a push.
    Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md) (owner decision of 2026-12-22): a push runs none of them; the dispatch still covers every check a push runs, and the release head gets them in `platform-web` of the release suites.
+   Changed by [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): the dispatch runs them when the pull request changes what they read, and only the Python checks of `e2e/platform` otherwise.
 4. `tests/platform/test_develop_merge_gate.py`, a light consistency test, fails as soon as the develop merge gate and the release gate diverge.
    It reads the release gate's table `LIGHT` from its script, the job names of those workflows, the trusted lifecycle, the gate's `LIGHT` table and the `merge_group` triggers, and runs the light jobs' steps with stubbed commands for a push, a dispatch and a merge queue run.
    ~~It also read the two rulesets of `develop` (`runbooks/ci-rules/develop.json`, `develop-merge-queue.json`).~~

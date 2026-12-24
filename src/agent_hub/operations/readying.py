@@ -79,7 +79,7 @@ from typing import Annotated, Any, Final, Literal, cast
 from uuid import UUID
 
 import psycopg
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, field_validator
 
 from agent_hub import github_access
 from agent_hub.auth.fields import B64u32, Strict
@@ -234,6 +234,14 @@ class ReadyFacts(Strict):
     number: Annotated[int, Field(ge=1, le=2**31 - 1)] | None = None
     head_sha: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")] | None = None
     pull: ReadyPull | None = None
+
+    @field_validator("repo")
+    @classmethod
+    def _lowered(cls, repo: str | None) -> str | None:
+        """The repository in lower case, as `hub.core_repo.full_name` keeps it (its CHECK): the runner names it as
+        GitHub writes it (`DFXswiss/agent`), and `OWN` and `COORDINATED` compare it with the column as it is, so the
+        index `core_repo_listed_name` serves them (ADR-1191)."""
+        return None if repo is None else repo.lower()
 
     def complete(self) -> bool:
         """`wanted` names every field of the target; `wanted` false names none."""

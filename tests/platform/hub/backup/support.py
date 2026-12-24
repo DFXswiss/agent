@@ -1941,6 +1941,16 @@ class Estate:
                 "INSERT INTO hub.pr_link_outcome_compare_day (day, kind, changes) VALUES (%s, 'time', 1)",
                 (now.date(),),
             ),
+            # the hub's booking of its outcome and the day's count of a device's item for it (ADR-1316 P8)
+            (
+                "INSERT INTO hub.pr_link_outcome_booking (wg_id, epoch, tag, outcome, outcome_at, booked_at)"
+                " VALUES (%s, 1, 'tag', 'merged', %s, %s)",
+                (wg, now, now),
+            ),
+            (
+                "INSERT INTO hub.pr_link_outcome_report_day (day, kind, items) VALUES (%s, 'agrees', 1)",
+                (now.date(),),
+            ),
             # its auto-merge setting and the hub's decision on it (ADR-695)
             (
                 "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"

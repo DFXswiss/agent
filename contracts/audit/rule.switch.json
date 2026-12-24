@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/rule.switch.json",
+  "title": "audit detail rule.switch",
+  "description": "detail of audit rows with action rule.switch: an admin switched an automation rule on or off alone (POST /v1/orgs/{org}/rules/{rule}/switch, ADR-906 section 8); the target is the rule; its state and its version after the switch. Nothing else of the rule changed, its saver neither. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "enabled",
+        "disabled"
+      ]
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 1000000
+    }
+  },
+  "required": [
+    "state",
+    "version"
+  ],
+  "additionalProperties": false
+}
