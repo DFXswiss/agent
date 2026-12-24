@@ -53,10 +53,11 @@ NAMES_MAX = 60
 OTHER = "other"
 OUTCOMES = ("projected", "skipped", "failed", "unreadable")
 """The outcomes of a delivery, counted by the name of its event or action."""
-ROWS_MAX = len(OUTCOMES) * (NAMES_MAX + 1) + 7 + 2 * 7 + 2 * 8 + 8 * 6
-"""Rows `hub.gh_total` holds at most: the names of the four outcomes with `OTHER`, the ties of seven tables (S4 adds
-three), the differences found of two subjects by seven causes, the rows of `hub.gh_compare` by two subjects and eight
-causes and the open reasons of eight kinds (S4 adds three) by the six causes a reason can stay open with - `tie`,
+ROWS_MAX = len(OUTCOMES) * (NAMES_MAX + 1) + 8 + 2 * 7 + 2 * 8 + 10 * 6
+"""Rows `hub.gh_total` holds at most: the names of the four outcomes with `OTHER`, the ties of eight tables (S4 adds
+three, the reviews `gh_review`), the differences found of two subjects by seven causes, the rows of `hub.gh_compare` by
+two subjects and eight causes and the open reasons of ten kinds (S4 adds three, the reviews `pull_review` and
+`review_thread`) by the six causes a reason can stay open with - `tie`,
 `field_missing`, `unreadable`, `failed`, `future` and, since ADR-2032 S3b, `moved` (the seventh, `owner`, is only
 recorded closed for a delivery)."""
 PAGE = 5_000

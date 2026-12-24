@@ -14,7 +14,8 @@ responsible task: a reviewer is not the author.
    every reader sees it;
 2. the task is in the working mode `coordinator` (its hub drives the pull request, ADR-1417) - unless the hub handed
    this pull request back to the task (ADR-1417 addendum "The hand-back", `agent_hub.coordinator.store.handed_back`):
-   from then on the task counts as a normal one for it;
+   from then on the task counts as a normal one for it - or its head adds nothing to its base, so the hub gives it no
+   job (`agent_hub.coordinator.store.left_to_task`): a session that stopped before its first push is told as any other;
 3. an agent of the task works: a session of any depth in a running state (`completion.RUNNING`), or an operation the
    task's session waits for (`accepted`, `executing`);
 4. the newest main session is `stopping`, or ended its turn or ended less than `GUARD_AFTER` ago (a turn may end for
@@ -184,11 +185,11 @@ _BUSY = (
     " OR EXISTS (SELECT 1 FROM hub.operation WHERE task_id = %(task)s AND state = ANY(%(pending)s))"
     " OR (EXISTS (SELECT 1 FROM hub.task_mode WHERE task_id = %(task)s AND mode = %(mode)s AND state = 'on')"
     " AND NOT "
-    + coordinator.handed_back(task="%(task)s", repo="%(repo)s", repo_id="%(repo_id)s", number="%(number)s")
+    + coordinator.left_to_task(task="%(task)s", repo="%(repo)s", repo_id="%(repo_id)s", number="%(number)s")
     + ")"
 )
-"""Rules 2 and 3 (module docstring): a task in the working mode `coordinator` is left to its hub unless it handed
-this pull request back (`agent_hub.coordinator.store.handed_back`, ADR-1417 addendum "The hand-back")."""
+"""Rules 2 and 3 (module docstring): a task in the working mode `coordinator` is left to its hub unless the hub gives
+this pull request no job (`agent_hub.coordinator.store.left_to_task`)."""
 _SUPERVISED = (
     "SELECT EXISTS (SELECT 1 FROM hub.task_supervision s WHERE s.task_id IN (SELECT ct.task_id FROM hub.core_pull_task"
     " ct WHERE ct.repo_id = %s AND ct.number = %s AND ct.role = ANY(%s)) AND s.event IN ('woken', 'escalated')"

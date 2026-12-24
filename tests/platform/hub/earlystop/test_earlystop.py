@@ -1093,3 +1093,16 @@ def test_a_coordinator_task_is_left_to_its_jobs_only_while_the_hub_drives_its_pu
     )
     assert _decide(ops, _now(ops)) == {outcome: 1}
     assert len(_notices(ops)) == (1 if outcome == "ordered" else 0)
+
+
+def test_a_coordinator_task_whose_draft_has_no_change_yet_is_continued(ops: Ops) -> None:
+    """Review 1 of #2620: the machine gives a draft on its empty first commit no job, so an early stop before the first
+    push is continued like that of any other task."""
+    task, _session, _ended = _case(ops)
+    _pull(ops, task)
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET changed_files = 0, changed_files_head = head_sha WHERE org_id = %s", ops.desk.org
+    )
+    _mode(ops, task, "coordinator")
+    assert _decide(ops, _now(ops)) == {"ordered": 1}
+    assert len(_notices(ops)) == 1

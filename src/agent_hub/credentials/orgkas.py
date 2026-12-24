@@ -1,4 +1,5 @@
-"""The organization's KAS login (ADR-418 and ADR-1892 as amended on 2026-12-23), behind the switch `org_kas`.
+"""The organization's KAS login (ADR-418 and ADR-1892 as amended on 2026-12-23), on while both switches `org_kas`
+and `org_subscriptions` are on (`routes.org_kas_on`).
 
 The owner decision of 2026-12-23: the KAS login of the mail provider is a login of the company, not of a person, and
 an active admin of an organization has access to everything of the organization without a grant per person. So an
@@ -103,9 +104,9 @@ def answer(identity: records.Identity) -> dict[str, Any]:
 
 def listed(connection: Connection, org: UUID) -> list[dict[str, Any]]:
     """The organization's `kas` record as `GET /v1/orgs/{org}/subscriptions` lists it after the second program's
-    records: `{kind, record}` with the sealed record, none without one. It is listed whatever the switch `org_kas`: a
-    client from before ADR-418 as amended seals it again like the program's records, by its header, so its rotation
-    stays complete."""
+    records: `{kind, record}` with the sealed record, none without one. It is listed whatever the switches
+    `org_kas` and `org_subscriptions` say: a client from before ADR-418 as amended seals it again like the program's
+    records, by its header, so its rotation stays complete."""
     found = stored(connection, org)
     if found is None:
         return []
