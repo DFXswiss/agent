@@ -1441,6 +1441,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-33
   - Ref: [E-33](../KONZEPT.md#e-33)
   - Rule (short): Independent work the platform does for a user runs at the same time, each in its own isolated environment – sessions, test runs and browsers as well as platform operations such as logging in several subscriptions; nothing forces them into a queue: what an operation needs belongs to it (every subscription has its own mailbox).
+    The heavy test runs of one pull request are not independent of each other in this sense ([harness rules](../../../images/harness/RULES.md), "What a pull request tests and measures").
   - Status: offen
   - Where: KOR-73
 - ID: E-34

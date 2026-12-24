@@ -594,8 +594,7 @@ check), `failure`/`error` as soon as one check ended other than `passed` (the de
 once every check that ran passed and every light check of the definition has a run that passed, `error` "superseded by
 a newer head" when the head is superseded while a check was open or while its checks had ended but a light check never
 ran.
-The checks keep running separately and in parallel; their detail stays
-on the platform.
+The checks keep running separately, the light ones in parallel and the heavy ones of a pull request one after the other; their detail stays on the platform.
 Per repository of the configuration, `statuses` decides what GitHub gets:
 
 | `statuses` | GitHub gets |
