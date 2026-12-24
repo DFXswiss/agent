@@ -26,8 +26,15 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
 from agent_hub.deliveryledger import jobs, ledger, listing, sources, store
-from agent_hub.features import FEATURES, GITHUB_DELIVERY_LEDGER, GITHUB_MIRROR, Switches
+from agent_hub.features import (
+    FEATURES,
+    GITHUB_DELIVERY_LEDGER,
+    GITHUB_MIRROR,
+    GITHUB_MIRROR_CHECKS_MODEL,
+    Switches,
+)
 from agent_hub.ghmirror import figures, projector, rebuild
+from agent_hub.ghmirror import store as mirror_store
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_webhooks import NO_CONTRACT, PATH, create, repo, secret_of
@@ -848,6 +855,27 @@ def test_the_route_leaves_the_mirror_out_while_its_switch_is_off(scene: Scene, m
     body = response.json()
     assert "mirror" not in body
     assert body["truncated"] is False
+
+
+CHECKS_OFF = Switches("local", frozenset(FEATURES) - {GITHUB_MIRROR_CHECKS_MODEL})
+
+
+@pytest.mark.parametrize("switches", [CHECKS_OFF], ids=["checks-off"])
+def test_the_route_keeps_s4_s_recorded_values_after_the_checks_switch_goes_off(scene: Scene) -> None:
+    """The switch `github_mirror_checks_model` decides what the projector takes, not what the route shows
+    (contracts/changes/ADR-2032-S4.md): a tie and an open reason of a check run recorded while it was on stay in the
+    answer's `mirror` after it went off, as long as `github_mirror` is on."""
+    scene.push()
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        now = scene.watch.hub.clock()
+        subject = mirror_store.Subject("check_run", 1, 7, "invented-org", SHA)
+        mirror_store.open_reason(connection, subject, "tie", 1, now)  # as the projector left it with the switch on
+        projector.count(connection, "tie", "gh_check_run", now)
+    response = admin(scene.watch).browser.get("/v1/platform/github-mirror")
+    assert response.status_code == 200, response.text
+    mirror = response.json()["mirror"]
+    assert mirror["ties"] == [{"table": "gh_check_run", "count": 1}]
+    assert mirror["reasons"] == [{"kind": "check_run", "cause": "tie", "count": 1}]
 
 
 def test_the_textfile_lines_show_the_health_and_the_counts(scene: Scene) -> None:
