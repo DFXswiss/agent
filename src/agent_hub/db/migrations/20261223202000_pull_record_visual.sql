@@ -15,8 +15,10 @@
 -- - `visual_digest`: the SHA-256 of the changed baselines it reviewed (`agent_cli.a38_visual.files_digest`, 64 hex), so
 --   a reader compares exactly the changed baselines while the hub keeps their paths sealed.
 --
--- The five are set exactly on a record of the kind `visual_review` (`pull_record_visual_facts`); every existing row is
--- of the kind `review` and keeps them NULL. No default, no foreign key and no new index: the newest visual record of a
+-- The five are set exactly on a record of the kind `visual_review` (`pull_record_visual_facts` ties four of them to the
+-- kind, `pull_record_visual_pair` the result to the defects, so each CHECK names only the value literals of its own
+-- columns), and `pull_record_visual_approval` gives an approval no defect; every existing row is of the kind `review`
+-- and keeps them NULL. No default, no foreign key and no new index: the newest visual record of a
 -- head is read through `pull_record_head` (repository, number, head, kind, time). The table stays append-only.
 
 ALTER TABLE hub.pull_record
@@ -26,9 +28,11 @@ ALTER TABLE hub.pull_record
   ADD COLUMN visual_files smallint NULL CHECK (visual_files BETWEEN 1 AND 100),
   ADD COLUMN visual_digest text NULL CHECK (visual_digest ~ '^[0-9a-f]{{64}}$'),
   ADD CONSTRAINT pull_record_visual_facts CHECK (
-    (kind = 'visual_review') = (visual_base_sha IS NOT NULL) AND (kind = 'visual_review') = (visual_result IS NOT NULL)
-    AND (kind = 'visual_review') = (visual_defects IS NOT NULL) AND (kind = 'visual_review') = (visual_files IS NOT NULL)
-    AND (kind = 'visual_review') = (visual_digest IS NOT NULL)
+    (kind = 'visual_review') = (visual_base_sha IS NOT NULL) AND (kind = 'visual_review') = (visual_defects IS NOT NULL)
+    AND (kind = 'visual_review') = (visual_files IS NOT NULL) AND (kind = 'visual_review') = (visual_digest IS NOT NULL)
     AND (visual_base_sha IS NULL OR visual_base_sha <> head_sha)
-    AND (visual_result IS NULL OR (visual_result = 'approved') = (visual_defects = 0))
+  ),
+  ADD CONSTRAINT pull_record_visual_pair CHECK ((visual_defects IS NULL) = (visual_result IS NULL)),
+  ADD CONSTRAINT pull_record_visual_approval CHECK (
+    visual_result IS NULL OR (visual_result = 'approved') = (visual_defects = 0)
   );

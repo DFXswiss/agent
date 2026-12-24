@@ -146,17 +146,19 @@ def _closings(ops: Ops) -> list[tuple[Any, ...]]:
 
 
 @pytest.mark.parametrize(
-    ("switches", "recorded", "commented"),
-    [(RECORDS_OFF, False, True), (CLOSING_OFF, False, True), (RECORDS_STORED, True, True), (None, True, False)],
-    ids=["records-off", "closing-off", "records-stored", "records-decide"],
+    ("switches", "recorded"),
+    [(RECORDS_OFF, False), (CLOSING_OFF, False), (RECORDS_STORED, True)],
+    ids=["records-off", "closing-off", "records-stored"],
 )
 def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(
-    ops: Ops, writer: Writer, recorded: bool, commented: bool
+    ops: Ops, writer: Writer, recorded: bool
 ) -> None:
-    """The three states of the owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and
-    notice records"): off the closing is a comment alone; with `pull_records` the hub's closing record is stored beside
-    the comment; with `records_decide` as well (the test hub's own state, every feature on) the record alone counts and
-    nobody posts the closing comment."""
+    """The states of the owner's decision of 2026-12-23 (docs/platform/pull-request-records.md, "Closing and notice
+    records") in which the hub writes the label and the closing comment: off the closing is a comment alone; with
+    `pull_records` the hub's closing record is stored beside the comment. With `records_decide` on as well the hub
+    writes no label and the record alone counts; that state is tested by
+    `test_coordinator.py::test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_records` and
+    `test_machine.py`, since this suite's hub writes are those of `records_decide` off (`_comments`)."""
     now = _now(ops)
     task, session, repo = _labelled(ops, now)
     state = _state(ops, task)
@@ -178,15 +180,9 @@ def test_the_hub_sets_the_label_and_posts_the_closing_comment_once_each(
     assert _sweep(ops, now + timedelta(minutes=15)) == 1
     state = _state(ops, task)
     assert state.order is not None
-    assert (state.order.kind, state.order.hub, state.order.recorded) == ("closing", commented, not commented)
+    assert (state.order.kind, state.order.hub, state.order.recorded) == ("closing", True, False)
     assert _closings(ops) == ([("closing", HEAD, None, ["finished"], None)] if recorded else [])
     closing = state.write_of(machine.CLOSING_COMMENT)
-    if not commented:
-        assert closing is None
-        assert texts.RECORDED_CLOSING in texts.text(state.order, REPO, NUMBER)
-        assert _pass(ops, now + timedelta(minutes=16), writer) == {}
-        assert [call[0] for call in writer.calls] == ["label"]
-        return
     assert closing is not None
     assert closing.comments == (501, 502)
     assert _pass(ops, now + timedelta(minutes=16), writer) == {"done": 1}

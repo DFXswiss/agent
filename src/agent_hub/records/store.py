@@ -159,7 +159,7 @@ INSERT_RECORD: LiteralString = (
 )
 """The record; nothing for a second review record of the run and head (`pull_record_review`)."""
 INSERT_LOCAL_CI: LiteralString = (
-    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, session_id, ran_at) WHERE kind = 'local_ci' DO NOTHING"
+    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, ran_at, session_id) WHERE kind = 'local_ci' DO NOTHING"
     " RETURNING id"
 )
 """A local CI record; nothing for a second record of the same session and run at the head (`pull_record_local_ci`)."""
@@ -1459,7 +1459,7 @@ def pull_of(connection: Any, org: UUID, full_name: str, number: int) -> PullOf |
 def pull_extension(connection: Any, org: UUID, full_name: str, number: int, *, head: str) -> dict[str, Any]:
     """The fields `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` adds while `pull_records` is on: `counts` and
     `head_records`, the review record of each run and the newest record of every other kind at `head` (`pull_of`,
-    `head_records`: three rows by key and one statement of at most seven rows). `head` is the head the route's own
+    `head_records`: three rows by key and one statement of at most eight rows). `head` is the head the route's own
     read returned (`head_sha` of its answer), never the head `pull_of` reads again: a push that moves the head between
     the two statements (each reads the rows committed when it starts) would otherwise answer the records of the new
     head beside the old head. The stored decision (`hub.core_pull_decision`) is not served: serving it is the change

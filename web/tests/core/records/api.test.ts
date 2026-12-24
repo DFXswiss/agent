@@ -499,7 +499,7 @@ describe('readRecords and readFindings', () => {
       { ...closing, codes: ['finished', 'finished'] },
       { ...closing, codes: ['finished', 'told', 'started', 'gave_up'] },
       { ...closing, login: 'not a login' },
-      { ...closing, kind: 'review' },
+      { ...closing, kind: 'local_ci' },
     ]) {
       t.client.on(`GET ${pullPath(t.org, RECORDS_REF)}/records`, () => ({ records: [wrong], next: null }));
       expect(await rejects(readRecords(t.context, t.org, RECORDS_REF, null))).toBe('unavailable');

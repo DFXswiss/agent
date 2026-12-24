@@ -539,7 +539,9 @@ def test_the_reasons_and_bounds_are_those_of_the_contracts_and_the_store() -> No
     ("constraint", "values"),
     [("pull_record_ci_outcomes", lists.CI_OUTCOMES), ("pull_record_ci_omitted", lists.CI_OMITTED)],
 )
-def test_the_closed_lists_equal_the_checks(owner: psycopg.Connection[Any], constraint: str, values: tuple[str]) -> None:
+def test_the_closed_lists_equal_the_checks(
+    owner: psycopg.Connection[Any], constraint: str, values: tuple[str, ...]
+) -> None:
     found = owner.execute("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = %s", (constraint,))
     (definition,) = found.fetchone() or ("",)
     assert tuple(re.findall(r"'([^']*)'::text", definition)) == values

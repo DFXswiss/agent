@@ -308,7 +308,7 @@ function isVisual(value: unknown, head: unknown): value is VisualFacts {
   if (!isSha(value.base_sha) || value.base_sha === head || !among(VISUAL_RESULTS, value.result)) return false;
   if (!isCount(value.defects) || (value.defects as number) > MAX_VISUAL_DEFECTS) return false;
   if (!isNumber(value.files) || (value.files as number) > MAX_VISUAL_FILES) return false;
-  // an approval names no defect, a rejection at least one (the CHECK `pull_record_visual_facts`)
+  // an approval names no defect, a rejection at least one (the CHECK `pull_record_visual_approval`)
   if (typeof value.digest !== 'string' || !DIGEST.test(value.digest)) return false;
   return (value.result === 'approved') === (value.defects === 0);
 }

@@ -144,7 +144,9 @@ def decide(
     return replace(found, field=FIELD, accepted_as=ALONE if alone else review_records.ACCEPTED)
 
 
-def _decide(connection: Connection, facts: ReleaseFacts, scope: _Scope) -> review_records.Decision:  # noqa: PLR0911
+def _decide(  # noqa: PLR0911 - one check, its answers in their order
+    connection: Connection, facts: ReleaseFacts, scope: _Scope
+) -> review_records.Decision:
     repo = connection.execute(review_records.REPO, {"org": scope.org, "repo": facts.repo}).fetchone()
     if repo is None:
         return review_records.Decision(reason="not_core")

@@ -21,7 +21,8 @@ decides which records exist; the device judges them against the repository's job
 
 **Statements** (ADR-1191): the device's view (`_device_work`), and nothing else while a switch is off; else the
 repository by the key `core_repo_listed_name`, the pull request by the key `core_pull_repo_id_number_key` and at most
-`MAX_RUNS` records of the head by the partial index `pull_record_local_ci` (its prefix repository, number and head).
+`MAX_RUNS` records of the head by the partial index `pull_record_local_ci` (its prefix repository, number and head,
+then `ran_at`, read backwards: newest run first).
 Nothing is written, no GitHub request is made.
 """
 

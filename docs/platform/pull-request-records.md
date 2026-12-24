@@ -658,7 +658,8 @@ What the web client decides for the page and for the list of a task (behind `pul
 
 ## Shapes
 
-The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record, the local CI record and their reads of the first step use them behind `pull_records`, the release record of a `github.comment` behind `pull_records` and `pull_records_release`, and no other route or operation does yet.
+The tables (the to-dos in `hub.task_todo_item`), the closed lists and their storage exist (`agent_hub.records.lists`, `agent_hub.records.store`); the review record, the local CI record and their reads of the first step use them behind `pull_records`, the release record of a `github.comment` behind `pull_records` and `pull_records_release`.
+A session's notice record of `github.update_issue` and `github.update_pull_request` (H3h) uses them behind `pull_records` and `pull_records_notice`, and the visual review record of a `review.verdict` behind `pull_records` and `pull_records_visual_review`.
 These are the shapes the parts that build on them share; each part adds its schema to `contracts/` with its route or operation.
 The built tables name a repository by its row of `hub.core_repo`, so they hold the core repositories only; the last step of the work changes that, and no index of them takes the name `hub.pull_record_pull`, which that step's table needs.
 

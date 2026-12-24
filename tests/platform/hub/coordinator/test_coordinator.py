@@ -173,16 +173,40 @@ def _review(
     at: datetime,
     head: str = HEAD,
     number: int = NUMBER,
+    record: tuple[str, str] | None = None,
 ) -> None:
+    """The review row of a run at `head` as the reader keeps it: of the review comment `comment`, or, with `record`
+    (the giver's task and session), of a review record of the run stored for it (`comment` None), as
+    `store.decide_review` writes it."""
     defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    record_id = None
+    if record is not None:
+        record_id = str(uuid7())
+        ops.desk.execute(
+            "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at,"
+            " run, passes, models, blockers, todos, hints) VALUES (%s, %s, %s, %s, %s, 'review', %s, %s, %s, %s, %s,"
+            " 1, ARRAY['model-one'], %s, 0, 0)",
+            record_id,
+            ops.desk.org,
+            ops.desk.wg,
+            repo,
+            number,
+            head,
+            record[1],
+            record[0],
+            at,
+            run,
+            defects or 0,
+        )
     ops.desk.execute(
-        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
-        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, record_id, run, head_sha, result,"
+        " defects, author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
         number,
         comment,
+        record_id,
         run,
         head,
         result,
@@ -534,14 +558,14 @@ def test_with_records_deciding_the_closing_record_alone_closes_review_rows_of_re
     task, session, repo, now, job = _first_job(ops)
     _post(ops, job["id"], session)
     _turn(ops, session)
-    _review(ops, repo, 1, "no_defect", comment=None, at=now)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
     assert _sweep(ops, now + timedelta(minutes=5)) == 1
     review2 = cast(machine.Order, _state(ops, task).order)
     assert (review2.kind, review2.comments, review2.records) == ("review_2", (None,), True)
     assert "None" not in texts.text(review2, REPO, NUMBER)
     _post(ops, str(review2.id), session)
     _turn(ops, session)
-    _review(ops, repo, 2, "no_defect", comment=None, at=now)
+    _review(ops, repo, 2, "no_defect", comment=None, at=now, record=(task, session))
     _set(ops, repo, ci="success", labels=["ci"])
     _checks(ops, repo, "success", built=now + timedelta(minutes=15))
     assert _sweep(ops, now + timedelta(minutes=15)) == 1

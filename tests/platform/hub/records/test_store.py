@@ -107,6 +107,7 @@ def other(scene: Scene, kind: str, at: datetime, head: str = HEAD) -> NewRecord:
         task=None if hub else scene.task,
         at=at,
         ci=ci_facts(at) if kind == "local_ci" else None,
+        release=store.Release("release_review", "pass", 0, "main") if kind == "release" else None,
     )
 
 

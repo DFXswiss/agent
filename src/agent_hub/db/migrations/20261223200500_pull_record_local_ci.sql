@@ -17,8 +17,10 @@
 --   order, at most 32: its ID from the repository's job set (kebab-case), its result from a closed list, its exit code,
 --   its duration and its time limit in milliseconds.
 --
--- One record per session and run at a head: unique on repository, number, head, session and `ran_at` where the kind
+-- One record per session and run at a head: unique on repository, number, head, `ran_at` and session where the kind
 -- is `local_ci` (`pull_record_local_ci`); a session that runs the tests again records a second one beside the first.
+-- `ran_at` comes before the session, so the same index also reads the records of a head newest run first and bounded
+-- (`agent_hub.records.device_local_ci`).
 
 ALTER TABLE hub.pull_record
   ADD COLUMN base_sha text NULL CONSTRAINT pull_record_base_sha CHECK (base_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
@@ -54,5 +56,5 @@ ALTER TABLE hub.pull_record
     ))
   );
 
-CREATE UNIQUE INDEX pull_record_local_ci ON hub.pull_record (repo_id, number, head_sha, session_id, ran_at)
+CREATE UNIQUE INDEX pull_record_local_ci ON hub.pull_record (repo_id, number, head_sha, ran_at, session_id)
   WHERE kind = 'local_ci';
