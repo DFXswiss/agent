@@ -112,6 +112,7 @@ ALL = frozenset(
         "github_owner_map",
         "guest_hub_link",
         "hub_self_merge",
+        "pr_outcomes_book",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -241,6 +242,7 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
         "github_owner_map",
         "guest_hub_link",
         "hub_self_merge",
+        "pr_outcomes_book",
     )
     assert features.HUB_SELF_MERGE == "hub_self_merge"
     assert features.HUB_SELF_MERGE not in features.KIND_FEATURES.values()
@@ -255,6 +257,8 @@ def test_the_features_the_hub_knows() -> None:  # noqa: PLR0915 - one name and o
     assert features.GUEST_HUB_LINK not in features.KIND_FEATURES.values()
     assert features.PR_OUTCOMES_COMPARE == "pr_outcomes_compare"
     assert features.PR_OUTCOMES_COMPARE not in features.KIND_FEATURES.values()
+    assert features.PR_OUTCOMES_BOOK == "pr_outcomes_book"
+    assert features.PR_OUTCOMES_BOOK not in features.KIND_FEATURES.values()
     assert features.ROUNDS_FROM_HUB == "rounds_from_hub"
     assert features.ROUNDS_FROM_HUB not in features.KIND_FEATURES.values()
     assert features.WORK_VM_ANYWHERE == "work_vm_anywhere"
@@ -494,7 +498,7 @@ def test_switches_of_an_environment() -> None:
             " hub_pr_merge_handoff,"
             " hub_pr_orchestration, hub_pull_facts, hub_self_merge, mac_booking,"
             " merge_criteria_hub, merge_executor, merge_requests, milestones, multi_agent, open_pull_guard,"
-            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_compare,"
+            " org_subscriptions, placed_test_runs, placement_free_figure, pr_outcomes_book, pr_outcomes_compare,"
             " pull_decision_read, pull_page_link, pull_records, pull_records_all_repositories, pull_records_closing,"
             " pull_records_local_ci, pull_records_notice, pull_records_release, pull_records_visual_review,"
             " pull_supervision,"
@@ -715,6 +719,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "github_owner_map",
                 "guest_hub_link",
                 "hub_self_merge",
+                "pr_outcomes_book",
             }
         ),
     )

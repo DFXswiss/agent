@@ -478,6 +478,10 @@
         "hub_self_merge": {
           "type": "boolean",
           "description": "docs/pull-request-lifecycle.md, \"The hub merges by itself\" (KONZEPT E-60, supplement of 2026-12-24): the hub merges every finished pull request into an allowed base by itself - no class of ADR-1276 is needed, and a finished draft no session works on is taken out of draft first; off, the hub decides as before; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "pr_outcomes_book": {
+          "type": "boolean",
+          "description": "ADR-1316 P8, second slice: the comparison's pass books the hub's own outcome of each covered link of an open task whose kind differs, and the device's report of a link the hub booked is counted per day as agreeing or differing instead of written while the link stays covered, and taken again once it left coverage, except over a merge the hub booked; off, every device report books as before; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

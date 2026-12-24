@@ -690,6 +690,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_link_notice", WG_ROWS),
     # the hub's own outcome of a link beside the booked one (ADR-1316 P8, `tasks.hub_outcomes`): after its link
     TableRule("pr_link_outcome_compare", WG_ROWS),
+    # the hub's booking of a link's outcome from its own state (ADR-1316 P8, `tasks.hub_booking`): after its link; a
+    # restored hub keeps the device's report off the links it booked
+    TableRule("pr_link_outcome_booking", WG_ROWS),
     # auto-merge (ADR-695 section 10): the setting of a link and the hub's decision state, after their link
     TableRule("pr_link_auto_merge", WG_ROWS),
     TableRule("auto_merge_state", WG_ROWS),
@@ -720,6 +723,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("ui_health_slot", ALL_ROWS),
     # the changes of the outcome comparison's kinds per UTC day (ADR-1316 P8), hub-wide counts of kinds and kept (E-66)
     TableRule("pr_link_outcome_compare_day", ALL_ROWS),
+    # the device's items for links the hub booked per UTC day (ADR-1316 P8), hub-wide counts, kept like the above
+    TableRule("pr_link_outcome_report_day", ALL_ROWS),
     # what the hub deleted or overwrote (rule E-66, `HISTORY_ROWS`)
     TableRule("row_history", HISTORY_ROWS, append_only=True, columns=HISTORY_EXPORT),
     TableRule("audit", ALL_ROWS, append_only=True),
