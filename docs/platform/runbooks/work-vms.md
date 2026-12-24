@@ -374,6 +374,8 @@ its content moves to a volume without one, with supported commands only (`agent_
   - Action: `sudo env <runner settings> agent-runner workvm install …` again; it ends `result=ok` only with a running watcher and a matching anchor.
     The maintenance daemon loads an installed watcher again within 15 minutes by itself (not while `install` holds `/var/run/agent.workvm.lock`: `workvm_watcher=busy`).
     A watcher that runs but writes no fresh state, and `anchor_mismatch`, need `install` again.
+    With `anchor_mismatch` the log line and `workvm firewall check` name the missing and the additional rules (`missing=… additional=…`, 13-work-vm.md §6.2).
+    `anchor_unread` or `main_unread`: loads of the filter cut off five listings in a row; when it stays, find what keeps loading pf rules.
     By hand: `sudo launchctl bootstrap system /Library/LaunchDaemons/swiss.dfx.agent-runner.pf.plist`.
 - Symptom: `runner.workvm slot_unavailable`
   - Meaning: a VM of a slot beyond the daemon's slot number that `install` did not retire (an account lookup failed at the start, or the reserve grew without a new install); it may still run and stays counted

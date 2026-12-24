@@ -583,6 +583,17 @@ def test_check_names_the_missing_table_ranges(fake: FakeMachine, cli: Callable[.
     assert f"{private}," not in lines[2]
 
 
+def test_check_names_what_deviates_in_the_anchor(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:
+    fake.uids.update({"wvm00": 602, "wvm01": 603})
+    fake.answers[firewall.READ_COMMANDS[1]] = (0, "pass out quick all user = 602\n")
+    code, out, _ = cli("firewall", "check")
+    assert code == 1
+    lines = out.splitlines()
+    assert lines[1] == "runner.workvm.firewall.problem code=anchor_mismatch"
+    assert lines[2].startswith("runner.workvm.firewall.anchor_mismatch missing=")
+    assert lines[2].endswith(" additional=1*pass-out-quick-slot")
+
+
 def test_status_with_boundary(fake: FakeMachine, cli: Callable[..., tuple[int, str, str]]) -> None:
     fake.uids.update({"wvm00": 602, "wvm01": 603})
     fake.egress = None

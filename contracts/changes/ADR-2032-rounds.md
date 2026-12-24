@@ -19,7 +19,7 @@ Two more optional fields of an item's `pull`, present together and only while th
 For a closed pull request it is GitHub's time of the close (`closed_at`) only while the reader's row is current, together with `served_until`, because a pull request may be reopened and an outdated close never counts as ended.
 It is null while open, for a close from an outdated row and without such a time.
 A runner of this change reads nothing of a covered link at GitHub: it takes a merge with its time, a close with its time and the open state only until `served_until`, and otherwise logs that nothing is current and asks again next round.
-It keeps the link covered after the link leaves the assignment, and reads it as before once the assignment names it without `pull` (its reader's state no longer served), unless the hub named its merge.
+It keeps the link covered while the newest assignment names it covered, and reads it as before once the assignment names it without `pull` (its reader's state no longer served) or no longer names it at all, unless the hub named its merge; it logs once why the coverage ended (`pr_outcome_uncovered`).
 A reopen reaches it as the open state of the same link.
 A runner before this change ignores both fields.
 

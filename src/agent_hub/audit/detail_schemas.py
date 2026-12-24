@@ -714,6 +714,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "release": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
             "commit": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "replaced": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
         },
         "required": [],
     },
@@ -3151,6 +3152,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "event"],
     },
+    "pr.named": {
+        "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["epoch"],
+    },
     "pr.involved": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -3200,7 +3205,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
-            "origin": [{"type": "string", "enum": ["api", "auto_merge", "merge_order", "coordinator", "release"]}],
+            "origin": [
+                {
+                    "type": "string",
+                    "enum": ["api", "auto_merge", "merge_order", "coordinator", "release", "records_outside"],
+                }
+            ],
             "state": [{"type": "string", "enum": ["queued", "running", "merged", "refused", "cancelled", "failed"]}],
             "reason": [{"type": "string", "pattern": "^[a-z_]{1,40}$"}, {"type": "null"}],
             "attempts": [{"type": "integer", "minimum": 0, "maximum": 10}],

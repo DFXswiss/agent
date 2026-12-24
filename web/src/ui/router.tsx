@@ -33,7 +33,10 @@ const everyFeature: FeatureCheck = () => true;
  * not exist for the router: its address falls through to the not-found screen (route `*`) and its lazy chunk is never
  * requested. A page behind two switches is a route of the first whose one child (`index`) names the second (the full
  * list of the organizations' KAS logins, `org_subscriptions` and `org_kas`): a route without an element of its own
- * whose children were all left out goes too, so its address is the not-found screen, never an empty page.
+ * whose children were all left out goes too, so its address is the not-found screen, never an empty page. A route
+ * with an element of its own stays with the children that remain (also none), and so does a route registered with an
+ * empty list of children. The full list of the KAS logins is the one registered route without an element of its own
+ * (the router test pins this), so the rule changes no other route.
  */
 export function servedRoutes(routes: readonly RouteObject[], enabled: FeatureCheck): RouteObject[] {
   const served: RouteObject[] = [];
