@@ -60,10 +60,32 @@ vi.mock('../../../src/core/tasks/overview', async (original) => {
   };
 });
 
+// the sealing of an event, held while a test holds it (`hold`): the step between the build of a name event and its send
+const sealing = vi.hoisted(() => ({ hold: null as Promise<void> | null, reached: 0, sealed: 0 }));
+vi.mock('../../../src/core/crypto/event', async (original) => {
+  const module = await original<typeof import('../../../src/core/crypto/event')>();
+  return {
+    ...module,
+    sealEvent: async (...args: Parameters<typeof module.sealEvent>) => {
+      const held = sealing.hold !== null;
+      if (held) {
+        sealing.reached += 1;
+        await sealing.hold;
+      }
+      const event = await module.sealEvent(...args);
+      if (held) sealing.sealed += 1;
+      return event;
+    },
+  };
+});
+
 afterEach(() => {
   cleanup();
   readable.extra = null;
   readable.none = false;
+  sealing.hold = null;
+  sealing.reached = 0;
+  sealing.sealed = 0;
 });
 
 /** A person the organization's verified log does not know: no right on its scope (invariant 16). */
@@ -2537,6 +2559,75 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
       await act(async () => gate.open());
       await act(async () => {});
       expect(nameEvents(t)).toHaveLength(0);
+      expect(screen.queryByTestId('automation.rule.notice')).toBeNull();
+    });
+  }
+
+  /** Holds the sealing of the next event until the answer is called. */
+  function holdSealing(): () => void {
+    let open = () => {};
+    sealing.hold = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return () => {
+      sealing.hold = null;
+      open();
+    };
+  }
+
+  for (const what of ['scope', 'admin'] as const) {
+    it(`starts no name event of a new rule once the ${what} is lost while the event is sealed`, async () => {
+      const t = await world();
+      hub(t);
+      const original = t.client.request.bind(t.client);
+      vi.spyOn(t.client, 'request').mockImplementation(async (method, target, init) =>
+        method === 'PUT' ? { rule: rule(t, target.split('/').at(-1)!) } : original(method, target, init),
+      );
+      mount(t, org(t));
+      await ready('automation.org');
+      fireEvent.click(screen.getByTestId('automation.new.open'));
+      const dialog = await screen.findByTestId('automation.new');
+      const release = holdSealing();
+      fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+      await waitFor(() => expect(sealing.reached).toBe(1));
+      let back = () => {};
+      act(() => {
+        back = revoke(t, what);
+      });
+      await act(async () => release());
+      await waitFor(() => expect(sealing.sealed).toBe(1));
+      await waitFor(() => expect(within(dialog).queryByTestId('automation.new.saving')).toBeNull());
+      // the event was sealed, not sent: no request of it starts without the access, and the rule waits for its name
+      expect(t.client.of('POST /v1/events')).toHaveLength(0);
+      expect(within(dialog).queryByTestId('automation.new.failed')).toBeNull();
+      expect(within(dialog).getByTestId('automation.new.stored')).toBeInTheDocument();
+      expect(within(dialog).getByTestId('automation.new.no-access')).toBeInTheDocument();
+      act(() => back());
+      await waitFor(() => expect(within(dialog).getByTestId('automation.dialog.name')).toBeEnabled());
+      fireEvent.click(within(dialog).getByTestId('automation.new.save'));
+      await waitFor(() => expect(screen.queryByTestId('automation.new')).toBeNull());
+      expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    });
+
+    it(`starts no name event of a rename once the ${what} is lost while the event is sealed`, async () => {
+      const t = await world();
+      hub(t);
+      mount(t, rulePage(t));
+      await ready('automation.rule.page');
+      tool('automation.rule.rename');
+      const dialog = await screen.findByTestId('automation.profile');
+      fireEvent.change(within(dialog).getByTestId('automation.dialog.name'), { target: { value: 'Quiet rule' } });
+      const release = holdSealing();
+      fireEvent.click(within(dialog).getByTestId('automation.profile.save'));
+      await waitFor(() => expect(sealing.reached).toBe(1));
+      act(() => {
+        revoke(t, what);
+      });
+      await waitFor(() => expect(screen.queryByTestId('automation.profile')).toBeNull());
+      await act(async () => release());
+      await waitFor(() => expect(sealing.sealed).toBe(1));
+      await act(async () => {});
+      expect(t.client.of('POST /v1/events')).toHaveLength(0);
       expect(screen.queryByTestId('automation.rule.notice')).toBeNull();
     });
   }
