@@ -40,10 +40,13 @@ the platform is unknown here; the message says to post it through `github.commen
 the hub answers that the review records decide for the repository, the comment counts for nothing: the run may start
 only when the hub counts a defect-free Review 1 record of exactly that head (`held_by_records`, `HELD_RECORD`), and a
 read of the hub that failed holds it with its reason (`UNREAD`). Without the head's pull request the hub answers no
-review, so the head of an earlier bundle whose pull request moved on is held as well. While the hub answers that the
-comments decide - the switch off, a repository outside the coordinated core list - the comment decides as above. The
-CI controller's `review` (`ci.area`) takes the same answer of the hub first and asks `reviewed` only while the
-comments decide.
+review, so the head of an earlier bundle whose pull request moved on is held as well. A repository outside the
+coordinated core list answers the same way while the hub keeps its pull requests (switch
+`pull_records_all_repositories`, `agent_hub.pulls.device_reviews`): the Review 1 record of the head of its row decides
+there, and the messages name review.verdict, never a comment. While the hub answers that the comments decide - the
+switch off, a repository outside the coordinated core list of whose pull request the hub keeps no row - the comment
+decides as above. The CI controller's `review` (`ci.area`) takes the same answer of the hub first and asks `reviewed`
+only while the comments decide.
 """
 
 from __future__ import annotations
@@ -69,10 +72,14 @@ HELD = (
 """The sentence of a refusal for a known head (printable ASCII, within `MESSAGE_LIMIT` with any repository name)."""
 NO_HEAD = (
     "This full test suite names no pull request head the platform knows: fetch the head with github.bundle"
-    " (docs/a38.md), post the defect-free Review 1 comment of that head with github.comment and a38_review true, then"
-    " start the full suite. Targeted tests of the changed files, named by file, stay allowed."
+    " (docs/a38.md), give the defect-free Review 1 of that head - where the review records decide for the repository"
+    " (docs/platform/pull-request-records.md), with review.verdict and its record, else as a comment with"
+    " github.comment and a38_review true - then start the full suite. Targeted tests of the changed files, named by"
+    " file, stay allowed."
 )
-"""The sentence of a refusal when the task fetched no bundle of the run's repository."""
+"""The sentence of a refusal when the task fetched no bundle of the run's repository: the hub is not read without a
+head, so it names both ways of Review 1 (a repository outside the core list follows its records too while the hub
+keeps its pull requests, `agent_hub.pulls.device_reviews`)."""
 HELD_RECORD = (
     "The full test suite of {repo} at {head} is held: the review records decide for this repository, and it runs only"
     " after the hub counts the defect-free Review 1 record of this head (docs/platform/pull-request-records.md); a"

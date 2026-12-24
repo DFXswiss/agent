@@ -18,6 +18,12 @@ workflows still read review comments, so its reviews stay comments and its pull 
 Every statement is one row by key: `LISTED` by `core_repo_listed_name`, `NOTE` and `HELD` by `pull_record_pull_key`.
 `note` runs under the global audit lock its caller takes, so its lock order is the registration's: the audit lock, the
 task, the row of this table (`agent_hub.operations.review_records` holds the row the same way after the task's row).
+
+The device's read of the review facts of a head (`agent_hub.pulls.device_reviews`, while `records_decide` is on as
+well) reads the rows of the organizations of the device: `LISTED_IN` (one probe of `core_repo_listed_name` per
+organization), `BY_NUMBER` (one probe of `pull_record_pull_key` per organization) or `BY_HEAD` (one range of
+`pull_record_pull_head` per organization) and, when no row has the head, `KEPT` (the first row of a range of
+`pull_record_pull_key`), then `REVIEWS` (at most two rows of `pull_record_outside_review`). Nothing is written.
 """
 
 from __future__ import annotations
@@ -59,6 +65,33 @@ HELD: LiteralString = (
     " FOR NO KEY UPDATE"
 )
 """The row of the pull request, held to the end of the registration of a review record (key `pull_record_pull_key`)."""
+LISTED_IN: LiteralString = (
+    "SELECT org_id FROM hub.core_repo WHERE org_id = ANY(%s::uuid[]) AND full_name = %s AND unlisted_at IS NULL"
+)
+"""The organizations among the named ones that list the repository, also for the overview only (`core_repo_listed_name`,
+at most one row per organization): their rows of this table are never read."""
+BY_NUMBER: LiteralString = (
+    "SELECT id, number, head_sha FROM hub.pull_record_pull WHERE org_id = ANY(%s::uuid[]) AND repo = %s"
+    " AND number = %s LIMIT %s"
+)
+"""The rows of the pull request of the named organizations (key `pull_record_pull_key`, at most one per organization),
+cut at the given number of rows."""
+BY_HEAD: LiteralString = (
+    "SELECT id, number, head_sha FROM hub.pull_record_pull WHERE org_id = ANY(%s::uuid[]) AND repo = %s"
+    " AND head_sha = %s LIMIT %s"
+)
+"""The rows of the repository of the named organizations whose head is the given one (one range of
+`pull_record_pull_head` per organization, migration `20261224090002_pull_record_pull_head`), cut at the given number
+of rows."""
+KEPT: LiteralString = "SELECT 1 FROM hub.pull_record_pull WHERE org_id = ANY(%s::uuid[]) AND repo = %s LIMIT 1"
+"""Whether one of the named organizations keeps a row of the repository (the first row of a range of
+`pull_record_pull_key`)."""
+REVIEWS: LiteralString = (
+    "SELECT run, blockers, models, at FROM hub.pull_record WHERE pull_id = %s AND head_sha = %s AND run IN (1, 2)"
+    " AND kind = 'review'"
+)
+"""The review records of the row at a head: at most one per run (unique index `pull_record_outside_review`), so at most
+two rows."""
 
 
 def on(switches: Any) -> bool:

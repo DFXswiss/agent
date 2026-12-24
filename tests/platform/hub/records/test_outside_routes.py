@@ -321,3 +321,39 @@ def test_every_statement_outside_reads_by_key_or_one_index_range(
         if query in expected:
             assert expected[query] in plan, plan
     assert "pull_record_outside_review" in plans[store.OUTSIDE_COUNTS]
+
+
+def test_the_device_reads_of_the_review_facts_outside_read_by_key_or_one_index_range(
+    desk: Desk, seed: Seed, owner: psycopg.Connection[Any]
+) -> None:
+    """ADR-1191: the statements of the device's review facts of a head outside the core list
+    (`agent_hub.pulls.device_reviews`, #2433) are each served by their index, no scan and no sort, with many rows of
+    other pull requests at the same head; `KEPT` may take either index that starts with organization and repository,
+    and `REVIEWS` either index of the row's head (the unique one of its runs, or the range of the head's records)."""
+    pull = Outside(desk, seed)
+    pull.review(1)
+    owner.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, created_at,"
+        " updated_at) SELECT gen_random_uuid(), %s, %s, 'example-org/other-' || n, n, %s, %s, now(), now(), now()"
+        " FROM generate_series(1, 400) AS n",
+        (pull.org, pull.wg, SHA_A, pull.task),
+    )
+    owner.execute("ANALYZE hub.pull_record_pull")
+    name = REPO.lower()
+    expected: dict[str, tuple[tuple[Any, ...], tuple[str, ...]]] = {
+        outside.LISTED_IN: (([pull.org], name), ("core_repo_listed_name",)),
+        outside.BY_NUMBER: (([pull.org], name, 3, 2), ("pull_record_pull_key",)),
+        outside.BY_HEAD: (([pull.org], name, SHA_A, 2), ("pull_record_pull_head",)),
+        outside.KEPT: (([pull.org], name), ("pull_record_pull_key", "pull_record_pull_head")),
+        outside.REVIEWS: ((pull.id, SHA_A), ("pull_record_outside_review", "pull_record_outside_head")),
+    }
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for setting in ("enable_seqscan", "enable_bitmapscan"):
+            connection.execute(f"SET LOCAL {setting} = off")
+        explaining: Any = Explaining(connection)
+        for statement, (params, _indexes) in expected.items():
+            explaining.execute(statement, params)
+    plans = dict(explaining.plans)
+    for statement, (_params, indexes) in expected.items():
+        assert "Sort" not in plans[statement], plans[statement]
+        assert any(index in plans[statement] for index in indexes), plans[statement]

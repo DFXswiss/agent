@@ -809,6 +809,11 @@ Everything below acts only while `pull_records_all_repositories` is on, for a pu
   Until the owner decides that access, the workflows of such a repository run on their own triggers, and `draft` false of such a pull request stays refused with `not_coordinated`, so a person marks it ready, as before.
   The comments end only in a repository whose workflows read no review comment, so no check there waits for a comment.
   A repository whose own workflows still read review comments is listed for the overview only and stays wholly on comments, as above.
+- The full suite and the label `ci` follow the Review 1 record (#2433, a person's decision): the device's read of the review facts of a head (`GET /v1/device/core-reviews/{owner}/{name}/{head}`, `agent_hub.pulls.device_reviews`) answers such a pull request from its row while `records_decide` is on as well, as it answers a pull request of a core repository.
+  A defect-free Review 1 record at the row's head counts as the Review 1 comment counts for a core pull request, so `agent a38 run` and `agent a38 job` start and the label `ci` may be added; a record at another head counts for nothing.
+  The read stays a read of the hub: the device reads no GitHub for it ([KONZEPT E-93](KONZEPT.md#e-93)), and the device's messages name `review.verdict` there, never a comment.
+  A pull request without a row, or a repository the organization lists, keeps the answer of today, and the comments decide for it.
+  With the switch off the answer stays exactly as before.
 - The switch stays off until #2399 is merged and the owner has decided the hub's access to such repositories or that the step goes without it.
 
 ### The one activation

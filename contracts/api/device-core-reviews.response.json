@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-reviews.response.json",
   "title": "GET /v1/device/core-reviews/{owner}/{name}/{head} response",
-  "description": "The review facts of one head of a pull request of a core repository as the hub counts them (docs/platform/pull-request-records.md, agent_hub.pulls.device_reviews), the one read of every place of a device that waits for Review 1 or Review 2. records false: the comments decide for that repository as before, with the reason (switch: records_decide is off; not_core: a device of no workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG, or no listed coordinated core repository). records true: the review records decide; pull is null when the hub keeps no such pull request (without number: none or more than one whose current head is head_sha), else review1 and review2 are the counted review of that run of head_sha from its record, null without one. A device that cannot read this answer while the records decide holds what waits for the review.",
+  "description": "The review facts of one head of a pull request of a core repository as the hub counts them (docs/platform/pull-request-records.md, agent_hub.pulls.device_reviews), the one read of every place of a device that waits for Review 1 or Review 2. records false: the comments decide for that repository as before, with the reason (switch: records_decide is off; not_core: a device of no workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG, or no listed coordinated core repository). records true: the review records decide; pull is null when the hub keeps no such pull request (without number: none or more than one whose current head is head_sha), else review1 and review2 are the counted review of that run of head_sha from its record, null without one. While pull_records_all_repositories is on as well, a repository that is no listed coordinated core repository answers from the rows of hub.pull_record_pull of the device's organizations that do not list it: no row is not_core as before (without number: records true with pull null when such an organization keeps a row of the repository), one row is records true with its number and head and the review records of exactly that head (null at another head; every Review 2 counts, as no approval policy names a model without a base), two rows are records true with pull null. A device that cannot read this answer while the records decide holds what waits for the review.",
   "oneOf": [
     {
       "$ref": "#/$defs/comments"
@@ -118,7 +118,7 @@
               ]
             },
             "counts": {
-              "description": "the hub counts the review for its run: always for Review 1; a Review 2 of the model the approval policy decides for the base, or of the fallback of a task that fell back",
+              "description": "the hub counts the review for its run: always for Review 1; a Review 2 of the model the approval policy decides for the base, or of the fallback of a task that fell back; outside the core list always",
               "type": "boolean"
             },
             "clean": {

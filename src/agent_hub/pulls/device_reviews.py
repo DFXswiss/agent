@@ -26,12 +26,29 @@ instead of the comments. The hub decides; the device applies the answer (KONZEPT
 A device that cannot read this answer, or reads one outside the contract, while the records decide holds what waits
 for the review (fail closed, `agent_runner.github.review_records`): no failed read counts as a clean review.
 
+**Outside the core list** (docs/platform/pull-request-records.md, step "All other repositories"; switch
+`pull_records_all_repositories`, acting with `pull_records`, `agent_hub.records.outside.on`): while that switch is on
+as well, a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull`
+of the organizations of the device's workgroups that do not list the repository at all (`_unlisting`; one listed for
+the overview only keeps its comments). With `number`, the row of that pull request; without it, the rows whose head is
+`head`. No row is `not_core`, as before: the comments decide for such a pull request - except a read without a number
+of a repository the device's organizations keep a row of, which answers `pull` null (the head is no current head of a
+row, so no review counts). One row answers `records` true with `pull` its number and head, and `review1` and `review2`
+from the review records of exactly the row's head (`hub.pull_record`), null at another head; two rows (two
+organizations) answer `pull` null. A run names `at` (the time of the record), `defects` (its merge blockers), `model`
+(of a Review 2 whose lanes name one alike, else null), `counts` true (the hub keeps no base of such a pull request, so
+no approval policy names a model for it, as `store.counted_review` counts a run without one) and `clean` (no merge
+blocker). So the hold of the full suite and the facts of the label `ci` follow the Review 1 record there as they follow
+it in a core repository. With that switch off the answer stays `not_core`, and nothing more is read.
+
 **Statements** (ADR-1191): the device's view (`_device_work`), and nothing else while the switch is off; else the
 repository by the key `core_repo_listed_name`, the pull request by the key `core_pull_repo_id_number_key` or, without
 a number, at most `SAME_HEAD` rows of the index `core_pull_head_sha`, the review rows of the head
 (`store.HEAD_REVIEWS`: at most two rows by the unique indexes `pull_record_review` and `core_review_record`), and only
 for a Review 2 of another model than the policy's the fallback of the pull request (`store.fallback_of`, one statement
-of the index `core_pull_task_pull`). Nothing is written, no GitHub request is made.
+of the index `core_pull_task_pull`). Outside the core list the statements of `agent_hub.records.outside`
+(`LISTED_IN`, `BY_NUMBER` or `BY_HEAD` with at most `SAME_HEAD` rows, `KEPT`, `REVIEWS`), each by key or one bounded
+range per organization of the device. Nothing is written, no GitHub request is made.
 """
 
 from __future__ import annotations
@@ -47,6 +64,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.features import RECORDS_DECIDE
 from agent_hub.pulls import a38_reviews, store
+from agent_hub.records import outside
 
 Connection = psycopg.Connection[Any]
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -100,6 +118,61 @@ def _run(row: Sequence[Any], *, counts: bool) -> dict[str, Any]:
     }
 
 
+def _unlisting(connection: Connection, view: DeviceView, name: str) -> list[UUID]:
+    """The organizations of the device's workgroups that do not list the repository `name` (lower case) at all
+    (`outside.LISTED_IN`): only their rows of `hub.pull_record_pull` are read."""
+    orgs = [UUID(item.org_id) for item in view.orgs if item.wgs]
+    listing = {row[0] for row in connection.execute(outside.LISTED_IN, (orgs, name)).fetchall()}
+    return [org for org in orgs if org not in listing]
+
+
+def _outside_rows(
+    connection: Connection, orgs: list[UUID], name: str, asked: tuple[str, int | None]
+) -> list[Any] | None:
+    """`(id, number, head)` of the rows the answer outside the core list is for, at most `SAME_HEAD` (module
+    docstring); `asked` is `(head, number or None)`. None: the comments decide (no row; read without a number, no row
+    of the repository at all, `outside.KEPT`)."""
+    head, number = asked
+    if number is not None:
+        return connection.execute(outside.BY_NUMBER, (orgs, name, number, SAME_HEAD)).fetchall() or None
+    rows = connection.execute(outside.BY_HEAD, (orgs, name, head, SAME_HEAD)).fetchall()
+    if rows or connection.execute(outside.KEPT, (orgs, name)).fetchone() is not None:
+        return rows
+    return None
+
+
+def _outside_run(run: int, blockers: int, models: Sequence[str], at: Any) -> dict[str, Any]:
+    """One run of the answer outside the core list (module docstring) from its review record (`outside.REVIEWS`)."""
+    named = set(models)
+    return {
+        "at": format_time(at),
+        "defects": int(blockers),
+        "model": next(iter(named)) if run == 2 and len(named) == 1 else None,
+        "counts": True,
+        "clean": int(blockers) == 0,
+    }
+
+
+def _outside(connection: Connection, view: DeviceView, asked: tuple[str, str, int | None]) -> dict[str, Any]:
+    """The answer for a repository that is no listed coordinated core repository while the hub keeps the pull requests
+    outside the core list (module docstring, "Outside the core list")."""
+    full_name, head, number = asked
+    name = full_name.lower()
+    rows = _outside_rows(connection, _unlisting(connection, view, name), name, (head, number))
+    if rows is None:
+        return {"records": False, "reason": "not_core"}
+    answer: dict[str, Any] = {"records": True, "head_sha": head, "pull": None, "review1": None, "review2": None}
+    if len(rows) != 1:
+        return answer
+    pull_id, found, current = rows[0]
+    answer["pull"] = {"number": int(found), "head_sha": str(current)}
+    if current != head:
+        return answer
+    for run, blockers, models, at in connection.execute(outside.REVIEWS, (pull_id, head)).fetchall():
+        answer[f"review{int(run)}"] = _outside_run(int(run), blockers, models, at)
+    return answer
+
+
 def device_reviews(
     connection: Connection,
     view: DeviceView,
@@ -118,7 +191,7 @@ def device_reviews(
     if org is not None and org.wgs:
         found = connection.execute(_REPO, (core_org, full_name.lower())).fetchone()
     if found is None:
-        return {"records": False, "reason": "not_core"}
+        return _outside(connection, view, asked) if outside.on(switches) else {"records": False, "reason": "not_core"}
     repo = (found[0], str(found[1]))
     pull = _pull_of(connection, repo[0], head, number)
     answer: dict[str, Any] = {"records": True, "head_sha": head, "pull": None, "review1": None, "review2": None}
