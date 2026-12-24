@@ -673,6 +673,14 @@
         "local": true
       }
     },
+    "org_program_subscriptions": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "hub_leads_pulls": {
       "environments": {
         "dev": true,

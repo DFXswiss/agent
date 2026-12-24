@@ -40,10 +40,10 @@ from uuid import UUID
 import pytest
 
 from agent_hub.agents import review_child
-from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from agent_hub.models import access
+from agent_hub.subscriptions import orgowned
 from tests.platform.hub.central.test_central import certificate, post
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, slowest, status
 from tests.platform.hub.credentials.test_device import LOGIN_BODY, PROGRAM_LOGIN, program_device
@@ -164,8 +164,8 @@ def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch
     found: dict[str, float] = {}
     with studio.hub.pool.connection() as connection:
         assert access.org_record(connection, org, KIND) is not None
-        found["GET /v1/orgs/{org}/subscriptions: records.org_program_records"] = _slowest_run(
-            lambda: records.org_program_records(connection, org)
+        found["GET /v1/orgs/{org}/subscriptions: orgowned.org_records"] = _slowest_run(
+            lambda: orgowned.org_records(connection, org)
         )
         found["access decision: ORG_RECORD (access.org_record)"] = _slowest_run(
             lambda: access.org_record(connection, org, KIND)
