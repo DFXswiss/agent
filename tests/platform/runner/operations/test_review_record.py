@@ -270,7 +270,7 @@ def test_the_flag_review_ended_of_a_refusal() -> None:
 def test_the_verdicts_result_names_what_the_hub_decided() -> None:
     """What the pipeline keeps of an accepted answer (`_answered`) and the field the verdict's result names from it
     (`review_record.result`): the stored record, or the reason with its sentence; nothing without a decision of H3f, for
-    another type or a kept value out of form."""
+    a type no kind of record names or a kept value out of form."""
     verdict = SimpleNamespace(type=TYPE)
     stored = register.Decision("accepted", review_record=True)
     unstored = register.Decision("accepted", record_refused="not_core")
@@ -281,7 +281,11 @@ def test_the_verdicts_result_names_what_the_hub_decided() -> None:
     assert kept == {"review_record": {"refused": "not_core"}}
     assert record.result(kept) == {"review_record": {"refused": "not_core", "message": record.message("not_core")}}
     assert pipeline._answered(cast(Any, verdict), register.Decision("accepted")) == {}
-    assert pipeline._answered(cast(Any, SimpleNamespace(type="github.comment")), stored) == {}
+    # a comment may carry a visual review, whose record's answer is kept the same way (`record_fields.KINDS`)
+    assert pipeline._answered(cast(Any, SimpleNamespace(type="github.comment")), stored) == {
+        "review_record": {"accepted": True}
+    }
+    assert pipeline._answered(cast(Any, SimpleNamespace(type="task.set_title")), stored) == {}
     assert record.result(None) == {}
     assert record.result({}) == {}
     assert record.result({"review_record": "yes"}) == {}
