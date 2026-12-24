@@ -27,6 +27,9 @@ organizations. `read` answers both from the rows of `hub.access_candidate` and `
   the log's head, a record the hub does not hold as the owner's - never drops out of the list). Otherwise the rows are
   the release set.
 
+An admin's private organization served for the organizations its owner is an admin of (ADR-1907) reads the union of
+its own list and theirs (`admin_read`, ADR-1963 section 1a), with the volume bound held on the set served.
+
 The rows are built by the notification worker right after the answer of every write that moves them (`moved`,
 `after_answer`: a write of a subscription record or of its use, an entry of a membership log or of the platform log, a
 new epoch of an owner's `CK`, a rotation of an owner's records; ADR-1963 section 2, option (b) of the coordinating
@@ -62,7 +65,7 @@ from agent_hub.models.verdict_key import VerdictKey
 from agent_hub.notifications import signals as worker
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.shared import Release, released_in
+from agent_hub.subscriptions.shared import Release, admin_within_bound, released_in
 from agent_hub.subscriptions.store import further_reading, readings_of
 
 Connection = psycopg.Connection[Any]
@@ -328,11 +331,14 @@ def read(
     platform: PlatformState | None,
     now: datetime,
     key: VerdictKey | None,
+    *,
+    needs: bool = True,
 ) -> Prepared:
     """The organization's releases with their verdicts, readings and need marks from its prepared rows of the mode of
     `platform` (with the verified platform state or without), every row that does not hold judged again and written
     (module docstring); without `key` judged in the request (`current`). The list row is written only when every
-    release of the set has a row that holds afterwards; else it is removed, so the next read judges the set again."""
+    release of the set has a row that holds afterwards; else it is removed, so the next read judges the set again.
+    `needs` false leaves the need marks to the caller (`admin_read` reads them once for every list it merges)."""
     if key is None:
         return current(connection, org, platform)
     mode = platform is not None
@@ -391,8 +397,64 @@ def read(
             connection.execute(LIST, (org, mode, *versions, len(releases), mac, key.key_id, now))
         else:
             connection.execute(INCOMPLETE, (org, mode))
-    stale = _needs(connection, [release.id for release in releases])
+    stale = _needs(connection, [release.id for release in releases]) if needs else set()
     return Prepared(releases, verdicts, readings, stale)
+
+
+def admin_read(
+    connection: Connection,
+    org: UUID,
+    platform: PlatformState | None,
+    now: datetime,
+    key: VerdictKey | None,
+    *,
+    admin: Sequence[UUID],
+) -> Prepared:
+    """The candidates of an admin's private organization `org` served for the organizations `admin` (ADR-1907; ADR-1963
+    section 1a), from the prepared lists of `org` and of each of `admin` (`read`): the rule over several organizations
+    gives each release the organizations of them it names and the ones the pool reaches through it (`released_in`),
+    so the release set over all of them is the union of their lists, each release once with the organizations of
+    every list that holds it. A row's verdict is bound to its record, owner and mode, not to an organization (`mac_of`),
+    so the same record holds the same verdict in every list. The union is ordered by record ID, newest first: the
+    decision orders its candidates by key (`agent_hub.models.access.candidates`), so this order decides nothing.
+
+    The volume bound of ADR-1907 section 7a is held on the set served: the lists are read first, then the candidates
+    over `org` and `admin` are counted (`shared.admin_within_bound`), so a release committed after the reading of the
+    rule's organizations that pushes the count over the bound is either in the lists read and counted, or not served;
+    above the bound - or when the union alone holds more releases than the bound - only `org`'s own list is served
+    (fail closed, logged `admin_private_closed`), as `released_in` with `private` does. The need marks are read once for
+    the set served (`_needs`). Without `key` everything is judged in the request (`current` with `admin`)."""
+    if key is None:
+        return current(connection, org, platform, admin=admin)
+    others = sorted(set(admin) - {org}, key=str)
+    own = read(connection, org, platform, now, key, needs=False)
+    lists = [own, *(read(connection, other, platform, now, key, needs=False) for other in others)]
+    named: dict[UUID, set[str]] = {}
+    pooled: dict[UUID, set[str]] = {}
+    owners: dict[UUID, UUID] = {}
+    verdicts: dict[UUID, str] = {}
+    readings: dict[UUID, dict[str, Any]] = {}
+    for prepared in lists:
+        for release, verdict in zip(prepared.releases, prepared.verdicts, strict=True):
+            owners.setdefault(release.id, release.owner)
+            verdicts.setdefault(release.id, verdict)
+            named.setdefault(release.id, set()).update(release.named)
+            pooled.setdefault(release.id, set()).update(release.pooled)
+        readings.update(prepared.readings)
+    ids = sorted(owners, key=lambda record: record.bytes, reverse=True)
+    orgs = [str(org), *(str(other) for other in others)]
+    if not admin_within_bound(connection, str(org), orgs, served=len(ids)):
+        mine = [release.id for release in own.releases]
+        return Prepared(own.releases, own.verdicts, own.readings, _needs(connection, mine))
+    releases = [
+        Release(record, owners[record], tuple(sorted(named[record])), tuple(sorted(pooled[record]))) for record in ids
+    ]
+    return Prepared(
+        releases,
+        [verdicts[record] for record in ids],
+        {record: readings[record] for record in ids if record in readings},
+        _needs(connection, ids),
+    )
 
 
 def _judge(

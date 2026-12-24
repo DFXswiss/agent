@@ -858,15 +858,15 @@ def _first(*found: tuple[bool, str]) -> str | None:
 def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
     """What `_shared` reads of the organization's further subscriptions, whatever session asks: the releases, verdicts,
     readings and need marks from the organization's prepared candidate list (`candidate_rows.read`, ADR-1963), and the
-    limits the hub keeps for them. For an admin's private organization (`Scope.admin`, ADR-1907) the candidates of the
-    organizations it is served for have no prepared list yet: they are judged in the request (`candidate_rows.current`
-    over `Scope.orgs`), and the read holds the volume bound itself (`released_in` with `private`, ADR-1907 section 7a):
-    above it only the private organization's own releases are candidates."""
+    limits the hub keeps for them. For an admin's private organization (`Scope.admin`, ADR-1907) they are the union of
+    the prepared lists of the organization and of the organizations it is served for (`candidate_rows.admin_read`,
+    ADR-1963 section 1a), and the volume bound is held on the set served (ADR-1907 section 7a): above it only the
+    private organization's own releases are candidates."""
+    settings = bound.access()
+    key = None if settings is None else settings.verdict_key
     if scope.admin:
-        prepared = candidate_rows.current(connection, scope.org, scope.platform, admin=scope.admin)
+        prepared = candidate_rows.admin_read(connection, scope.org, scope.platform, scope.now, key, admin=scope.admin)
     else:
-        settings = bound.access()
-        key = None if settings is None else settings.verdict_key
         prepared = candidate_rows.read(connection, scope.org, scope.platform, scope.now, key)
     held = limits.states(connection, [str(release.id) for release in prepared.releases], scope.now)
     return OrgReads(prepared.releases, prepared.verdicts, held, prepared.stale, prepared.readings)

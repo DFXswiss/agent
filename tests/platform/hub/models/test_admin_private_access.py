@@ -28,6 +28,7 @@ import pytest
 from agent_hub.agents import combinations, defaults, review2_fallback, review_child
 from agent_hub.config import HubConfig, load_config
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.device.features import ADMIN_PRIVATE, MODEL_ACCESS_ORDER
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.health import jobs as health_jobs
@@ -38,6 +39,7 @@ from agent_hub.models.access import FILE, SHARED, Order
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import shared
+from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.urgency import jobs as urgency_jobs
 from agent_hub.urgency import rule
 from tests.platform.hub.conftest import HubDatabase, hub_environ
@@ -2023,19 +2025,25 @@ def _guard_then(monkeypatch: pytest.MonkeyPatch, change: Any) -> list[tuple[str,
 
 
 def _record_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], list[shared.Release]]]:
-    """Every read of the records the decision serves (`access.released_in`, and `candidate_rows.released_in`, which
-    judges an admin's private organization's candidates in the request, ADR-1963): the organizations asked and the
-    releases returned."""
+    """Every read of the records the decision serves (`access.released_in`, and `candidate_rows.admin_read`, which
+    serves an admin's private organization's candidates from the prepared lists of it and of the organizations it is
+    served for, ADR-1963 section 1a): the organizations asked and the releases served."""
     reads: list[tuple[list[str], list[shared.Release]]] = []
     read = cast(Any, shared).released_in
+    prepared = candidate_rows.admin_read
 
     def spy(connection: Any, orgs: Any, platform: Any, **kwargs: Any) -> list[shared.Release]:
         found: list[shared.Release] = read(connection, orgs, platform, **kwargs)
         reads.append((sorted(orgs), found))
         return found
 
+    def served(connection: Any, org: Any, platform: Any, now: Any, key: Any, *, admin: Any) -> Any:
+        found = prepared(connection, org, platform, now, key, admin=admin)
+        reads.append((sorted({str(org), *(str(other) for other in admin)}), list(found.releases)))
+        return found
+
     monkeypatch.setattr(access, "released_in", spy)
-    monkeypatch.setattr(candidate_rows, "released_in", spy)
+    monkeypatch.setattr(candidate_rows, "admin_read", served)
     return reads
 
 
@@ -2043,9 +2051,10 @@ def test_a_release_committed_after_the_guard_never_lets_the_walk_serve_above_the
     keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The guard counts 180 candidates and serves; before the decision reads the records it serves, another connection
-    commits one more release to the admin organization. The read holds the bound itself and fails closed (`released_in`
-    with `private`): the walk gets only the private organization's own records - none of the 181 -, logged as
-    `admin_private_closed`. Without the change the same decision serves the record."""
+    commits one more release to the admin organization. The set served holds the bound itself and fails closed (the
+    prepared lists counted after they are read, `candidate_rows.admin_read`, ADR-1963 section 1a): the walk gets only
+    the private organization's own records - none of the 181 -, logged as `admin_private_closed`. Without the change
+    the same decision serves the record."""
     caplog.set_level("INFO", logger="agent_hub.subscriptions")
     private, record, session = _scene(keys)
     _fillers(keys, LIMIT - 1)
@@ -2061,6 +2070,53 @@ def test_a_release_committed_after_the_guard_never_lets_the_walk_serve_above_the
         assert all(release.orgs() == [private] for release in found)
     assert _logged(caplog, "admin_private_closed") >= 1
     assert _counted(keys, private) == LIMIT + 1
+
+
+def test_the_private_organizations_candidates_come_from_the_prepared_lists(
+    keys: Keys, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1963 section 1a: the first decision of the private organization builds the prepared lists of it and of the
+    admin organization; the next one takes them - no verdict judged, no release statement - and serves the same record.
+    The union of the lists is the release set the current path judges over both organizations, with the same verdicts,
+    and without the hub's key the current path serves."""
+    private, record, session = _scene(keys)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
+    lists = keys.rows("SELECT org_id::text FROM hub.access_candidate_list ORDER BY 1")
+    assert {private, keys.org} <= {row[0] for row in lists}
+    calls: list[str] = []
+    real_judged, real_released = verdict_rule.judged, candidate_rows.released_in
+
+    def judged(*args: Any, **kwargs: Any) -> Any:
+        calls.append("verdict")
+        return real_judged(*args, **kwargs)
+
+    def released(*args: Any, **kwargs: Any) -> Any:
+        calls.append("released_in")
+        return real_released(*args, **kwargs)
+
+    monkeypatch.setattr(verdict_rule, "judged", judged)
+    monkeypatch.setattr(candidate_rows, "released_in", released)
+    assert _decide(keys, session, T0 + timedelta(seconds=1)) == Order("subscription", SHARED, record)
+    assert calls == []
+    monkeypatch.setattr(verdict_rule, "judged", real_judged)
+    monkeypatch.setattr(candidate_rows, "released_in", real_released)
+    bound_settings = settings.access()
+    assert bound_settings is not None
+    key, admin = bound_settings.verdict_key, (UUID(keys.org),)
+    with transaction(keys.hub.pool) as connection:
+        prepared = candidate_rows.admin_read(connection, UUID(private), None, T0, key, admin=admin)
+        judged_now = candidate_rows.current(connection, UUID(private), None, admin=admin)
+        unkeyed = candidate_rows.admin_read(connection, UUID(private), None, T0, None, admin=admin)
+
+    def facts(found: candidate_rows.Prepared) -> dict[UUID, tuple[Any, ...]]:
+        return {
+            release.id: (release.owner, release.named, release.pooled, verdict)
+            for release, verdict in zip(found.releases, found.verdicts, strict=True)
+        }
+
+    assert facts(prepared) == facts(judged_now) == facts(unkeyed)
+    assert UUID(record) in facts(prepared)
+    assert prepared.stale == judged_now.stale
 
 
 def test_an_admin_organization_gained_after_the_guard_never_enters_the_walk(

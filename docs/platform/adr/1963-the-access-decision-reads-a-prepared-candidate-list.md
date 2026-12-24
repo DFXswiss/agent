@@ -37,12 +37,21 @@ A 100 ms repair is never behind a feature switch (ADR-1191 section 6, CONTRIBUTI
 
 No name, no reading, no text of a record and no secret is stored.
 `hub.access_candidate_list` holds one row per organization and mode with the versions of the organization's release set and the number of its rows, under a MAC of the hub's key (section 2), so a release that is missing from the table, or a row removed behind the hub's back, is seen as well.
-An admin's private organization that is served for the organizations its owner is an admin of ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)) has no prepared list for that set yet.
-Its decision judges those candidates in the request, as before this decision, over the private organization and the organizations it is served for, and the release read holds the volume bound of ADR-1907 itself (`candidate_rows.current` with `admin`).
-Without such organizations it reads its own list like every other organization.
 
 What changes by itself or with every reading is not stored: the newest reading of every record is read live in the same statement, the need marks by the decision's one rule (`NEEDS_LOGIN` of `agent_hub.models.access`) and the limits the hub keeps by their one existing read (`agent_hub.models.limits.states`).
 They are index reads of the rows the statement joins anyway, so a row is never stale by a reading, a need or a limit, and needs no end of validity and no rebuild when a window resets (amended at the implementation: the first draft stored them with a `valid_until`; measured, reading them live costs less than checking their versions).
+
+### 1a. An admin's private organization
+
+An admin's private organization P that is served for the organizations its owner is an admin of ([ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md)) needs no list of its own for that set: its decision reads the prepared list of P and the one of each of those organizations and takes their union (`candidate_rows.admin_read`).
+The rule over several organizations gives each release the organizations of them its use names and the ones the operator's pool reaches through it (`released_in`), so the release set over all of them is exactly the union of their lists, each release once with the organizations of every list that holds it.
+A row's verdict is bound to its record, owner and mode, not to an organization (section 3), so the same record holds the same verdict in every list.
+The organizations it is served for are read at selection time, as before (`shared.admin_orgs` with the device, the volume bound counted there); a changed membership or admin role therefore needs no rebuild of any list, and each list stays keyed by one organization and built by the writes and the job of section 2.
+The volume bound of ADR-1907 section 7a is held on the set served: the lists are read first, then the candidates over P and those organizations are counted in one statement (`shared.admin_within_bound`), so a release committed after the reading of the rule that pushes the count over the bound is either in the lists read and counted, or not served.
+Above the bound, or when the union alone holds more releases than the bound, only P's own list is served (fail closed, logged `admin_private_closed`), as the read with `private` did.
+Without the hub's key the candidates are judged in the request over P and those organizations (`candidate_rows.current` with `admin`).
+Without such organizations P reads its own list like every other organization.
+The union is ordered by record ID, newest first; the decision orders its candidates by key, so this order decides nothing.
 
 ### 2. Versions, and never a stale row
 
