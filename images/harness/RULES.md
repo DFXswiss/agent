@@ -552,8 +552,9 @@ Operation types and parameter examples:
   their records, and a clean Review 2 is a record without an open merge blocker.
 <!-- switch end -->
 <!-- switch: hub_self_merge -->
-  While the hub merges by itself, a pull request into `develop` needs no such request: the hub merges it once its
-  conditions hold (section "Working mode: auto_merge"), and a request changes nothing for it.
+  While the hub merges by itself, a pull request into `develop` of a listed, coordinated core repository needs no such
+  request: the hub merges it once its conditions hold (section "Working mode: auto_merge"), and a request changes
+  nothing for it; a release pull request, one from a fork and one that changes the merge rules keep their own route.
 <!-- switch end -->
   Your task's instructions stay binding: an instruction that says draft only, no merge or Ready only (the hand-off of
   `pr ready`) asks for no merge, and a person's hold or opt-out keeps it as well.
@@ -1112,6 +1113,10 @@ Records decide only together with the switch `pull_records`, which the activatio
   changed Markdown, gets its own Review 1 and Review 2 records before Ready and the merge.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
+<!-- switch: hub_self_merge records_decide -->
+- Into `develop` of DFXswiss/agent the Review 2 record of a later head follows Ready and the merge as well: its Review
+  1 record decides them (section "Working mode: auto_merge").
+<!-- switch end -->
 <!-- switch: finding_classes -->
 
 ## Three classes of finding
@@ -1147,9 +1152,9 @@ Every finding of a review has exactly one class.
 - Where a review is still a comment, `defects` of that comment counts the merge blockers only, and a Review 2 block
   names that count as `merge_blockers` in place of `blocks_merge`.
 <!-- switch end -->
-<!-- switch: finding_classes hub_self_merge records_decide -->
-- Into `develop` of DFXswiss/agent the hub's merge and Ready need Review 1 alone without an open merge blocker, and
-  Review 2 of the same head follows the merge (section "Working mode: auto_merge").
+<!-- switch: finding_classes hub_self_merge -->
+- Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone without an open merge blocker, and where
+  records decide its merge as well; Review 2 of the same head follows (section "Working mode: auto_merge").
 <!-- switch end -->
 <!-- switch: task_todos -->
 
@@ -1517,7 +1522,7 @@ A pull request a person's merge order covers (ADR-1433) needs no class: the plat
 <!-- switch: hub_self_merge -->
 Since the hub merges by itself (its switch `hub_self_merge`), no pull request into `develop` needs a class: the hub merges every finished one by itself and at once, nothing waits `not_eligible`, and nobody asks it to.
 The hub also takes a finished draft out of draft once both reviews are recorded at its head and no session of a task works on it any more, so end your turn when your work is done; a new commit starts the conditions anew.
-Into `develop` of DFXswiss/agent, where records decide, the hub merges on a clean Review 1 record and green checks alone, also while your session still works: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
+Into `develop` of DFXswiss/agent the hub takes a draft out of draft on a clean Review 1 and green checks alone, also while your session still works, and where records decide it merges on a clean Review 1 record and green checks alone as well: run Review 2 for the same head all the same, and repair its findings in one follow-up pull request.
 When such a pull request must stay open, ask a person with `human.question` and the reason `missing_access` to set its auto-merge to `off` (`agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`, or on the task's page): no operation of a session does it.
 <!-- switch end -->
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
@@ -1551,7 +1556,7 @@ on exactly its current head: the guard's status `success` (in a repository witho
 `agent/approval`), Review 1 and a Review 2 without any defect (into `develop` of DFXswiss/agent, where records
 decide, a Review 1 record without a merge blocker alone, as above), every required check green, no conflict, no
 protected path changed.
-While the hub merges by itself, every finished pull request into `develop` is one the platform merges by itself.
+While the hub merges by itself, every finished pull request into `develop` of a listed, coordinated core repository is one the platform merges by itself, except those that stay with a person below.
 <!-- switch end -->
 For a pull request the platform merges by itself (one in a class or one a person's merge order covers) request no
 `github.merge` and never ask a person to merge it,
