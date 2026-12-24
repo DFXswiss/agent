@@ -459,7 +459,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--template", help="a ready rule of the catalog")
     sub.add_argument("--topic", help="a rule of one topic; without it of the whole organization")
     sub.add_argument("--trigger", choices=TRIGGERS)
-    sub.add_argument("--field", help="the task field of the trigger field_changed")
+    sub.add_argument("--field", help="the field whose change the trigger field_changed watches")
     sub.add_argument("--where", help="the condition, the hub part of a query as JSON")
     sub.add_argument("--actor", help="who caused the change: person, nobody or a user ID")
     sub.add_argument("--action", action="append", help="one action as JSON, in order; repeat it")

@@ -310,8 +310,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # "Automation" with its full list, routes of work management as well; and the sub-page of every start of checks of a
     # pull request in one workgroup (its section "Heavy checks"); and the status board of a topic, a view of the topic
     # shell, with the full list of one of its columns and the list of its lanes (WM-20), routes of work management too;
-    # and the full list of the runs of the rules on a task (WM-15b), a route of work management as well
-    assert len(SPA_ROUTES) == 130
+    # and the full list of the runs of the rules on a task (WM-15b), a route of work management as well; and the full
+    # to-do list of a task and the full list of the organizations' KAS logins (ADR-418): a direct load of either was
+    # answered 404
+    assert len(SPA_ROUTES) == 132
+    assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
         "/o/{org}/topics/{topic}/board",
         "/o/{org}/topics/{topic}/board/columns/{column}",
