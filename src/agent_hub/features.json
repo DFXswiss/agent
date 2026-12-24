@@ -419,10 +419,10 @@
     },
     "coordinator_default": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
       }
     },
     "vm_launcher": {
