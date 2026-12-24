@@ -28,7 +28,7 @@ def devices(scene: dict[str, Device], tmp_path: Path) -> dict[str, Device]:
         device.world.helper = RealHelper(device.world, tmp_path / "vms" / device_id)
         device.world.workspace = dict(WORKSPACE)
         device.world.executable = set()
-        device.files = lambda vms, home=device.world.tmp: kept(vms, home / "tmp")  # type: ignore[misc]
+        device.files = lambda vms, home=device.world.tmp: kept(vms, home / "tmp")
     with psycopg.connect(scene[DEVICE_A].world.dsn, autocommit=True) as conn:  # a guest that knows the change
         conn.execute(
             "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state,"

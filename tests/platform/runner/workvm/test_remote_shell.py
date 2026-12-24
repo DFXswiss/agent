@@ -444,7 +444,7 @@ def test_a_dropped_or_replayed_record_counts_the_stream_as_broken(tmp_path: Path
         pushed = await shell(["sudo", "-n", jobs.HELPER, "apply", "."], stdin=tar_of(BIG), timeout=60.0, limit=64)
         version = jobs.helper_version(await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64))
         await shell.close()
-        assert (pushed.returncode, version) == (0, 7), name
+        assert (pushed.returncode, version) == (0, jobs.HELPER_VERSION), name
         assert [call[3] for call in vm.calls] == ["apply", "version"], name
         assert (vm.root / "big.bin").read_bytes() == BIG["big.bin"][1], name
         assert hub.streams == 2, name

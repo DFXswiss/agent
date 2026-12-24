@@ -183,6 +183,7 @@ def test_the_result_files_of_an_order_and_their_transfer() -> None:
     raw = target.public_key().public_bytes_raw()
     sealed = seal.seal_order(raw, fields(), order(b"data", seal.new_key(), files=asked))
     assert seal.open_order(target, fields(), sealed)["files"] == asked
+    wrong: Any
     for wrong in (
         [],
         {**asked, "more": 1},

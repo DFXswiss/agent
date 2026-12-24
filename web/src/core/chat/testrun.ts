@@ -174,7 +174,9 @@ const files: Check = (value) => matches(value, FILES_SHAPE);
 const filesFrom: Check = (value) =>
   Array.isArray(value) && value.length <= 32 && value.every((item) => matches(item, FROM_SHAPE));
 
-const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | 'tail' | 'lifetime' | 'files' | 'files_from'>, Check>> = {
+const RESULT_SHAPE: Readonly<
+  Record<Exclude<keyof TestRunResult, 'resources' | 'tail' | 'lifetime' | 'files' | 'files_from'>, Check>
+> = {
   run_id: RUN_ID,
   state: oneOf(...TEST_STATES),
   exit_code: nullable(integer(0, 255)),
