@@ -32,6 +32,7 @@ import type { Store, StoreState } from '../store/store';
 import { TITLE_KIND } from './directory';
 import { type FieldValue, parseSet, setComplete, TASK_FIELDS_KIND, type TaskFieldSet } from './fields';
 import { type LinkChoice, linkSide, LINK_KINDS, type LinkKind } from './links';
+import { ruleOfDetail } from '../work/task-automation';
 import { pagesKey } from './paged-list';
 import { readEvents } from './org-events';
 import type { TasksContext } from './pull';
@@ -117,6 +118,9 @@ export interface HistoryEntry {
   /** For an agent's audit row: the person whose instruction it followed (`on_behalf_of`), when the hub names one. */
   readonly onBehalfOf?: string | null;
   readonly byAgent: boolean;
+  /** The automation rule whose run made the change (an audit row of the hub that names it, `ruleOfDetail`; ADR-906
+   *  section 8, WM-15b), absent for every other entry. */
+  readonly rule?: string;
   readonly field: HistoryField;
   readonly old: HistoryValue;
   readonly new: HistoryValue;
@@ -158,7 +162,9 @@ function auditEntries(rows: readonly AuditRow[], people: HistoryPeople): History
   const out: HistoryEntry[] = [];
   for (const row of rows) {
     const { detail } = row;
+    const rule = ruleOfDetail(detail, row.actor_id);
     const base = {
+      ...(rule !== null && { rule }),
       at: Date.parse(row.at),
       actor: row.actor_id,
       actorKind: row.actor_kind,

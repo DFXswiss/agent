@@ -33,7 +33,8 @@ organization does not list; the provider refuses any other one in any case. The 
 sets `lifecycle.auto_ready` (null when it does not read), a person's draft hold (`draft_hold.ready_hold` of the
 newest `EVENTS_MAX` draft events; a timeline with more does not read), the head branch when it is one of the
 repository itself (null for a fork's) and the paths of the trusted file's `lifecycle.light_workflows` (at most
-`LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`). A refusal of
+`LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`), and the
+repository's default branch, which the merge assessment reads (`agent_hub.records.outside_merge`). A refusal of
 GitHub other than a rate limit and an answer without the pull request write the row's read time with no facts, so such
 a row never holds the others up. A repository outside the installation and one the organization lists are not read:
 the row's state becomes `OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
@@ -98,7 +99,7 @@ HOLDING = frozenset({"throttled", "rate_limited"})
 QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $guardPath: String!) {"
     " rateLimit { remaining resetAt }"
-    " repository(owner: $owner, name: $name) {"
+    " repository(owner: $owner, name: $name) { defaultBranchRef { name }"
     " guard: object(expression: $guardPath) { ... on Blob { text isTruncated } }"
     " pullRequest(number: $number) { id state isDraft headRefOid headRefName isCrossRepository mergeable"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"
@@ -161,17 +162,18 @@ with a change. A Ready `UNCONFIRMED` before the read started (`asked`, its opera
 
 
 class Budget:
-    """The reads of H-97 of the last hour in this process (`HOUR_MAX`), from memory: one reader reads with the one
-    installation, so one budget bounds it."""
+    """The reads of H-97 of the last hour in this process (`HOUR_MAX`, or `limit`), from memory: one reader reads with
+    the one installation, so one budget bounds it."""
 
-    def __init__(self) -> None:
+    def __init__(self, limit: int = HOUR_MAX) -> None:
+        self.limit = limit
         self.spent: deque[datetime] = deque()
 
     def room(self, now: datetime) -> int:
         """How many reads the hour before `now` still allows."""
         while self.spent and self.spent[0] <= now - timedelta(hours=1):
             self.spent.popleft()
-        return max(0, HOUR_MAX - len(self.spent))
+        return max(0, self.limit - len(self.spent))
 
     def spend(self, now: datetime) -> None:
         self.spent.append(now)
@@ -301,7 +303,15 @@ def facts_of(data: Mapping[str, Any]) -> tuple[str | None, dict[str, Any] | None
         "ready_hold": draft_hold.ready_hold(_events(pull.get("timelineItems"))),
         "head_ref": _head_ref(pull),
         "light_workflows": _light(lifecycle),
+        "default_branch": _default_branch(repository),
     }
+
+
+def _default_branch(repository: object) -> str | None:
+    """The repository's default branch (`defaultBranchRef`), the branch the merge assessment's profile reads
+    (`agent_hub.records.outside_merge`); None when GitHub names none in form."""
+    name = _get(_get(repository, "defaultBranchRef"), "name")
+    return name if isinstance(name, str) and _BRANCH.fullmatch(name) is not None else None
 
 
 def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:

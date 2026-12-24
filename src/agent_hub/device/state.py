@@ -125,6 +125,25 @@ class StateRequest:
     """The device's kind (`platform` or `org`) as the signature gate read it with the device's key
     (`keys.resolve_device`), so a section needs no statement for it; None where the caller did not pass it."""
 
+    def device(self) -> device_row.DeviceRow | None:
+        """The requesting device's row: the one `active_state` read once and keeps for the request
+        (`agent_hub.device.row`, ADR-1191, V1), read again only for a section called on its own. None for a device
+        without a row (the signature gate admits none)."""
+        return device_row.of(self.connection, self.device_id)
+
+    def announced(self, feature: str) -> bool:
+        """The device announced `feature` on its last connection (`agent_hub.device.features.announced`), from the kept
+        row: no statement of its own."""
+        found = self.device()
+        return found is not None and feature in found.features
+
+    def runner_below(self) -> bool:
+        """Its stored runner is below the minimum or unknown (`agent_hub.device.runner_version.device_below`, from the
+        kept row)."""
+        from agent_hub.device import runner_version  # noqa: PLC0415 - the runner rule imports this module's area
+
+        return runner_version.device_below(self.connection, self.device_id)
+
 
 @dataclass(frozen=True)
 class Section:

@@ -13,6 +13,10 @@ While any of the three is off the hub answers no new value, and every existing a
   - Added: the reasons `guard_sets_ready`, `merge_blockers`, `no_checks` (#2549: a head without any check run or status, never green), `checks_not_green`, `conflict` and `mergeability_unknown`, only for a pull request outside the core repositories with a row of `hub.pull_record_pull`.
   - Such a pull request is decided from its row, its review records and the hub's own read of it instead of `not_coordinated`; an accepted one answers `{accepted: true}` as for a core repository, and the hub marks it ready itself.
   - A runner of ADR-1939 already takes any reason of the form `^[a-z][a-z0-9_]{0,63}$` and words one it does not know generically, so no runner release is needed; this change adds the runner's own sentences for the five reasons, and #2549 the one for `no_checks`.
+- Contract: `api/objects.json` (`merge_request.origin`) and `audit/pr.merge_request.json` (`origin`) (#2558)
+  - Added: the origin `records_outside`, a request the hub asked for a pull request outside the core repositories (`agent_hub.records.outside_merge`).
+  - Only such a request carries it, and the hub makes one only while the switches `pull_records_outside_hub` and `merge_executor` are on.
+  - The tool (`agent-platform merge list`) and the web's merge page name the origin in their own words (`web/src/core/merges/model.ts`, `merge.*.json`).
 
 No body, code or field of an existing answer changes while the switch is off.
 
@@ -25,6 +29,8 @@ No body, code or field of an existing answer changes while the switch is off.
   The same migration adds `read_due_at`, NULL without a default, the time the hub's last read named for the next one (the read budget, `agent_hub.records.outside_read`).
   It makes `pull_record_pull_due` anew on `read_due_at`, and adds `pull_record_pull_changed` (the rows changed after their last read) and `pull_record_pull_compare` (the Readies GitHub answered without their head, waiting for their comparison with a later read).
   It makes the history trigger anew, so a change of `read_due_at` alone keeps no version.
+- Migration `20261224121328_pull_record_pull_merge` (#2558) adds `merge_head`, `merge_base`, `merge_facts`, `merge_failure`, `merge_built_at` and `merge_asked`, all NULL without a default, with two partial indexes, and admits the origin `records_outside` in `hub.merge_request`.
+  The reader builds the facts of auto-merge of such a pull request with the builder of the core repositories, and the job `records.outside_merge` asks the one merge executor for its merge on the rule and the conditions of a core pull request (`assess.assess`), never into a release base.
 - Migration `20261224133446_pull_record_pull_recheck` (the review findings of #2549) makes `pull_record_pull_due` anew on every row that is not merged, so a closed row and one `out_of_scope` are read again every half hour for a week.
   It adds `pull_record_pull_ready_claimed` and `pull_record_pull_light_claimed`, from which the jobs settle a claim a stopped hub left behind; no column is added and nothing is deleted.
   A refusal of Ready that a newer read may change now makes the row due for the reader's next pass; the answer of the API does not change for it.
@@ -33,4 +39,6 @@ No body, code or field of an existing answer changes while the switch is off.
 ## Roll-out
 
 Update the hub; no runner release is needed.
+The tool and the web that name the origin `records_outside` are released before the switch is turned on, so a person's list of merge requests never shows an origin it does not know (#2558).
+The merge takes the role `writer` and its operation `merge` (`contents` and `pull_requests` write) of the shared provider, which the grant for `pull.lifecycle` already holds, so the admin grants nothing more for it.
 The switch stays off until an admin granted the App's installation on the repositories outside the core list with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch`, and the session rules state the Ready of such a pull request by the switch.

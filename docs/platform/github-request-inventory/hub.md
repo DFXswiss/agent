@@ -86,6 +86,10 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **E3:** `Scope.refresh_installed` (the same four jobs) and `InstallationTokens.token` ← `AppWriter._token`, only with a provisioning record `writer=yes`.
 - Amended on 2026-12-22: package S1a (#2090) adds one caller to E2 and E3 each, the job `deliveryledger.compare`: `DfxAppProvider.hook_page` (E2) and `AppHookDeliveries.page`, a subclass of `_AppHttp` (E3), list the deliveries of the App's own webhook with its JWT (`GET /app/hook/deliveries`); no new exit.
   The redelivery (`POST /app/hook/deliveries/{id}/attempts`) comes with S1c.
+- Amended on 2026-12-23: ADR-1316 D-2 (#2217) adds the job `pulls.linked` as a caller of the reader client (E1 or E2) and of `Scope.refresh_installed` (E2 or E3); no new exit.
+  `read_pass` → `read_repo` sends `POST /graphql` with the `state` and `updatedAt` of at most 50 named pull requests of one repository (`linked.query`), at most 5 such queries per 60 s pass and only while the reader client's guard is `ok`.
+  A pull request is due again after `RECHECK_OPEN_S` (600 s), a closed one after `RECHECK_CLOSED_S` (6 h), a merged one never; about 300 points per hour at most.
+  A `pull_request` delivery writes the same state at once (`linked.from_delivery`), so the read is the reconciliation behind the deliveries.
 - Amended on 2026-12-23: #2319 adds one caller to E2, the job `pulls.page_link` (`agent_hub.pulls.page_link.TextWriter`), behind the switch `pull_page_link`.
   With the role `coordinator` and the operation `pull.text` it reads one pull request (`GET /repos/{o}/{r}/pulls/{n}`) right before it writes its text with the page line first.
   The write is `PATCH /repos/{o}/{r}/pulls/{n}` with exactly the field `body` (`provider.TEXT_ONLY`).
@@ -104,6 +108,9 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Since WP-29b (#1939) also job `prflow.ready` (`INTERVAL_SECONDS` 10 s) → `sweep` → `run_pass` → `_held_write` → `OrgWriters.writer_of(org)` → `GitHubWriter._lifecycle` for the intents of the mode `hub` (`ready` and its `draft_hold` compensation), with the node ID the central reader keeps (`hub.core_pull.node_id`), so no H-72 read.
   Amended on 2026-12-24 (#2531): behind the switch `pull_records_outside_hub` the hub's start registers the Ready-only writer `prflow.ready_writer` for the organization of its installation (role `coordinator`, operation `pull.lifecycle`, over E2), so `prflow.ready` reaches H-73.
   Behind the same switch the job `records.outside_write` (`INTERVAL_SECONDS` 10 s) → `run_pass` → `_carried_out` → `OrgWriters.write` sends H-73 for a Ready outside the core list, with the node ID of H-97.
+- Amended on 2026-12-24: #2558 adds one caller to E1 and E2, the same pass → `records.outside_merge.build_due` → `hubfacts.build` and `mergepolicy.inputs.with_inputs`, only while the switches `pull_records_outside_hub` and `merge_executor` are on (note 16).
+  It sends the rows H-14 to H-56 of a pull request outside the core list over the client of H-97, so the reader's one rate guard holds it; no new exit and no new request row.
+  The job `records.outside_merge` sends nothing; it asks E4, whose `merging.execute` then sends H-62 to H-66 for such a pull request as for any other, with the writer of the shared provider (role `writer`, operation `merge`).
 - **E7:** routes of `agent_core/app.py`: `/auth/github/callback`, `/api/prs`, `/api/assignments` (GET and POST) and `/api/assignments/{owner}/{name}/{number}/comments`.
 - **E8:** command `agent-platform github connect --org --app-id` → `creds.github_connect` → `connect_app` → `describe`.
 - **E9:** command `agent-platform pr who` → `pr_who`.
@@ -238,6 +245,10 @@ Notes:
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
    It must also have no facts row, a moved head, a `changed_at` after the build's `source_read_at`, or a build older than `REBUILD_S` 300.
    At most `PER_PASS` 5 builds run per pass of 1 s.
+   Amended on 2026-12-24 (#2576): a pass builds the changes first, up to `URGENT_PER_PASS` 24, then up to `PER_PASS` 24 of all, `CONCURRENT` 4 builds at once, each taking the next due pull when it starts.
+   A pull that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` 480 instead of `REBUILD_S` 300.
+   While the guard is slow (below `SLOW_BELOW`), one build reads at a time and only changes are built.
+   The builds read in the lane `read` of the hub's meter, REST only (resource `core`), and the floors of the executors' lanes do not hold them; only the guard's `PAUSE_BELOW` and GitHub's rate limits do.
    A pull request outside the core repositories is never due here: it has no row of `hub.core_pull`, and its facts come from H-97 alone (#2531).
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
 9. `gate_passes` returns true before any request unless `gated` is passed, and `hubfacts._gate_holds` never passes it.
@@ -269,6 +280,10 @@ Notes:
     A refusal of Ready that a newer read may change makes its row due for the next pass, never sooner than `READ_SECONDS` after its last read.
     `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and the intervals.
     `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
+16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
+    Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
+    Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
+    `tests/platform/hub/contexts/test_merge_outside_hub.py` holds the hour's bound.
 
 ## 3. Timers and constants
 
@@ -289,7 +304,8 @@ Notes:
 | `TOKEN_RENEW_SECONDS` | `github_access.py` | 1800 s | Writer tokens of `InstallationTokens` |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `dfx_app/jobs.py` | 300 s, 20 s | H-04 to H-06 |
 | `VERIFY_SECONDS`, `RENEW_MARGIN_SECONDS` | `dfx_app/provider.py` | 600 s, 300 s | Staleness of the verification; renewal of H-07 |
-| `REBUILD_S`, `MAX_AGE_S`, `PER_PASS` | `automerge/hubfacts.py` | 300 s, 600 s, 5 | Facts builds H-14 to H-56 |
+| `REBUILD_S`, `MAX_AGE_S`, `PER_PASS` | `automerge/hubfacts.py` | 300 s, 600 s, 24 (5 before #2576) | Facts builds H-14 to H-56 |
+| `REBUILD_UNMERGEABLE_S`, `URGENT_PER_PASS`, `CONCURRENT` | `automerge/hubfacts.py` | 480 s, 24, 4 | Facts builds H-14 to H-56 (#2576) |
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
 | `COMMENT_PAGES`, `FILE_PAGES` | `automerge/rules/guard.py` | 20, 30 | H-32 to H-34 |
 | `STATUS_PAGES`, `APPROVAL_PAGES` | `automerge/rules/policy.py` | 100, 10 | H-21, H-20 |
@@ -308,6 +324,8 @@ Notes:
 | `QUIET_SECONDS`, `RECENT_SECONDS`, `HOUR_MAX` | `records/outside_read.py` | 30 min, 30 min, 360 per hour | The read budget of H-97 (#2549, note 15) |
 | `PENDING_SECONDS`, `RECHECK_SECONDS` | `records/outside_read.py` | 5 min, 7 days | The read budget of H-97 (the review findings of #2549, note 15) |
 | `INTERVAL_SECONDS`, `LIMIT` | `records/outside_write.py` | 10 s, 20 | H-73 for a Ready outside the core list (#2531) |
+| `PER_PASS`, `HOUR_MAX` | `records/outside_merge.py` | 1, 30 per hour | H-14 to H-56 of a pull request outside the core list (#2558, note 16) |
+| `INTERVAL_SECONDS`, `LIMIT` | `records/outside_merge.py` | 10 s, 20 | Job `records.outside_merge`: asks E4, no request to GitHub (#2558) |
 | `PASS_SECONDS`, `PASS_LIMIT` | `webhooks/relay.py` | 1.0 s, 500 | Relay of stored deliveries (no request to GitHub) |
 | `GITHUB_REQUEST_TIMEOUT`, `GITHUB_PAGE_SIZE`, `GITHUB_RECOVERY_PAGE_LIMIT` | `agent_core/github.py` | 20 s, 100, 100 | H-86 to H-92 |
 | `TIMEOUT_S` | `agent_platform/githubapp.py`, `agent_platform/prwho.py` | 30 s, 5 s | H-93 to H-96 |
@@ -377,6 +395,8 @@ Symbols:
 
 From the code, B is at least 12 × D (`REBUILD_S` 300) plus one per recorded change of a due pull.
 B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
+Amended on 2026-12-24 (#2576): B is 12 × the due pulls that can be merged as they are plus 7.5 × those that cannot (`REBUILD_UNMERGEABLE_S` 480), plus one per recorded change.
+At most `CONCURRENT` 4 builds read at once, so at most 4 of their requests are in flight.
 
 ### Formulas
 
@@ -392,7 +412,7 @@ B is at most 18,000 (`PER_PASS` 5 × 3,600 passes).
 | H-11 | (Pull deliveries after coalescing + reconcile differences + `mergeable` retries) × pages |
 | H-12 | 24 passes per hour × ≤ 5 pulls × ≤ 5 queries = ≤ 600 per hour |
 | H-13 | 60 per hour × rules in force (mostly 304) |
-| H-14 to H-56 | B × the count per build of the inventory table |
+| H-14 to H-56 | B × the count per build of the inventory table; B includes ≤ 30 builds per hour outside the core list (#2558) |
 | H-45 | `build_due` calls × counted paths, without the `.github` `404` since 2026-12-22, plus the listing's `200`s (note 19) |
 | H-42 | Once per new baseline blob SHA |
 | H-57 to H-60 | ≤ 120 passes per hour × ≤ 5 tasks × (2 per run head + 1; 3 for the scope) |

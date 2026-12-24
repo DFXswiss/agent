@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "areas": [
+    { "area": "Start", "groups": ["Start page", "Offers", "Sign-in", "Public pages"] },
+    { "area": "Security", "groups": ["Protection", "Delivery", "Security page"] },
+    { "area": "Service", "groups": ["Health"] }
+  ]
+}
