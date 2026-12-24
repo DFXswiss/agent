@@ -29,7 +29,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.http import timing
 from agent_hub.operations import limits
 from agent_hub.prflow import live
-from agent_hub.records import outside, outside_read, outside_ready, outside_write
+from agent_hub.records import outside, outside_light, outside_read, outside_ready, outside_write
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.conftest import (
     checkpoints,
@@ -84,6 +84,12 @@ FROM hub.pull_record_pull p CROSS JOIN generate_series(1, 2) k
 WHERE p.org_id = %(org)s AND p.repo <> %(repo)s
 """
 """The other pull requests outside the core repositories, read by the hub, some due and some with a waiting Ready."""
+LIGHT_SEED = (
+    "UPDATE hub.pull_record_pull SET light_head = head_sha,"
+    f" light_at = %(now)s - make_interval(secs => number %% {PENDING_EVERY}) WHERE org_id = %(org)s"
+    f" AND number %% {PENDING_EVERY} = 1"
+)
+"""Some of the other pull requests with a start of their light checks that waits."""
 SEEDED = ("hub.pull_record_pull", "hub.pull_record")
 OPERATIONS = "POST /v1/device/operations"
 __all__ = [
@@ -185,14 +191,66 @@ def _jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         took.setdefault("listed", []).append(ms)
 
 
-def _report(figures: timing.Timings, took: dict[str, list[float]]) -> None:
-    """Print the figures of the hub call inventory and hold every request and statement to the bound."""
+@pytest.mark.timing
+def test_the_start_of_the_light_checks_outside_the_core_repositories_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, session = ops.session()
+    created = done(ops, session, "github.create_pull_request")
+    pull = {"repo": REPO, "number": 1, "head_sha": HEAD}
+    assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
+    now = ops.hub.clock()
+    params = {"org": ops.desk.org, "wg": ops.desk.wg, "task": task, "now": now, "facts": Jsonb(FACTS)}
+    for statement in SEED.split(";"):
+        owner.execute(statement, {**params, "pulls": PULLS, "repo": REPO})
+    owner.execute(LIGHT_SEED, {"org": ops.desk.org, "now": now})
+    owner.execute("ANALYZE " + ", ".join(SEEDED))
+    quiet(migrated_db, *SEEDED)
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    took: dict[str, list[float]] = {}
+    for round_ in range(ROUNDS):
+        ops.hub.clock.advance(1)
+        head = f"d{round_:039x}"
+        pushed = done(ops, session, "github.push")
+        assert involve(ops, session, pushed, "pushed", pull={**pull, "head_sha": head}) == (200, {"replayed": False})
+        body = verdict(ops, session, repo=REPO, number=1, head_sha=head, run=1, findings=[])
+        registered, ms = _timed(partial(ops.register, body))
+        assert told(registered.json()) == ACCEPTED
+        took.setdefault("record", []).append(ms)
+        _light_jobs(ops, took)
+    _report(figures, took, (outside_light.MARK,))
+
+
+def _light_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
+    """The statements of the job `records.outside_light`, on one connection as the job sends them."""
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        pending, ms = _timed(partial(connection.execute, outside_light.PENDING, (outside_light.LIMIT,)))
+        waiting = pending.fetchall()
+        assert len(waiting) == outside_light.LIMIT
+        took.setdefault("light pending", []).append(ms)
+        held, ms = _timed(partial(connection.execute, outside_light.HELD, (waiting[0][0],)))
+        row = held.fetchone()
+        assert row is not None
+        took.setdefault("light held", []).append(ms)
+        _cursor, ms = _timed(partial(connection.execute, outside_light.OUTCOME, ("done", now, row[0], row[8])))
+        took.setdefault("light outcome", []).append(ms)
+
+
+def _report(
+    figures: timing.Timings,
+    took: dict[str, list[float]],
+    ran: tuple[str, ...] = (outside.LISTED, outside_ready.READY, outside_ready.MARK),
+) -> None:
+    """Print the figures of the hub call inventory and hold every request and statement to the bound; `ran` are the
+    statements the route must have sent."""
     snapshot = figures.snapshot()
     statements = [kept for kept in snapshot.statements if kept.owner == OPERATIONS]
     hub = max((found.largest for found in snapshot.routes if f"{found.method} {found.route}" == OPERATIONS), default=0)
     longest = max(statements, key=lambda kept: kept.largest)
     digests = {kept.shape.digest for kept in statements}
-    for statement in (outside.LISTED, outside_ready.READY, outside_ready.MARK):
+    for statement in ran:
         assert timing.shape_of(statement).digest in digests, digests
     print(
         f"{OPERATIONS}: slowest {hub * 1000:.1f} ms at the hub; {sum(kept.count for kept in statements)} statements,"

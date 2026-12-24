@@ -857,10 +857,15 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It writes only Ready and the way back to draft, with the node ID of the hub's own read, and refuses every other write.
   The same registration lets the hub's own Ready of the core repositories write (`agent_hub.prflow.ready`), which no writer reached before; it is behind the same switch.
   While the switch `hub_pr_live` is on, the start registers nothing, since `prflow.live` would then hand every other write of the organization to this writer, which refuses it.
-- What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
+- The light checks (#2549): a Review 1 record without a merge blocker at the row's head marks the row in the record's transaction, once per head (`agent_hub.records.outside_light`, migration `20261224111500_pull_record_pull_light`).
+  The job `records.outside_light` then dispatches each workflow of `lifecycle.light_workflows` of the trusted `.github/pr-guard.json` on the head branch with the inputs `head` and `pr`, through the role `coordinator` and its operation `actions.dispatch`, at most once per head.
+  It waits for a read of that head not older than three minutes and for the provider of the row's organization; it records `stale`, `expired`, `no_branch` (a fork's branch), `no_light_workflows` or `platform_ci` without a dispatch, and GitHub's refusal as `refused:<code>`.
+  The read keeps for it the head branch of the repository itself and the paths of `lifecycle.light_workflows`, at most ten.
+  A repository whose trusted file names no light workflows keeps running its workflows on their own triggers.
+- What an admin must grant before the switch is turned on: the App's installation on those repositories (selected repositories, or all of the account), with `pull_requests` and `contents` write for `pull.lifecycle` and `actions` write for `actions.dispatch` as `dfx_app.json` names them, and `AGENT_HUB_CORE_REPOS_ORG` with the one App configured for the hub.
   The hub checks the switches, the configuration, the provider's tenant and that the installation reaches the repository; GitHub alone checks that the installation holds the write permissions.
-- Not built yet, each a later pull request behind the same switch: the start of the light checks on the Review 1 record of such a pull request, its merge by the hub's merge executor on the same conditions as a core pull request, and the installations of further organizations of the same account.
-  Until then such a pull request's workflows run on their own triggers and a person merges it.
+- Not built yet, each a later pull request behind the same switch: the merge of such a pull request by the hub's merge executor on the same conditions as a core pull request, and the installations of further organizations of the same account.
+  Until then a person merges it.
 
 ### The one activation
 

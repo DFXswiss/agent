@@ -14,11 +14,14 @@ Each row is read with one GraphQL query (`QUERY`) through the reader's client bo
 organization does not list; the provider refuses any other one in any case. The answer gives the row's `state` and its
 `facts` (`facts_of`): the node ID, the head GitHub names, whether it is a draft, the state of the checks of that head
 (`statusCheckRollup`), whether GitHub can merge it, whether the trusted `.github/pr-guard.json` of the default branch
-sets `lifecycle.auto_ready` (null when it does not read) and a person's draft hold (`draft_hold.ready_hold` of the
-newest `EVENTS_MAX` draft events; a timeline with more does not read). A repository outside the installation, one the
-organization lists, a refusal of GitHub other than a rate limit and an answer without the pull request write the row's
-read time with no facts, so such a row never holds the others up. A rate limit ends the pass as the reader's own reads
-do (`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
+sets `lifecycle.auto_ready` (null when it does not read), a person's draft hold (`draft_hold.ready_hold` of the
+newest `EVENTS_MAX` draft events; a timeline with more does not read), the head branch when it is one of the
+repository itself (null for a fork's) and the paths of the trusted file's `lifecycle.light_workflows` (at most
+`LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`). A repository
+outside the installation, one the organization lists, a refusal of GitHub other than a rate limit and an answer
+without the pull request write the row's read time with no facts, so such a row never holds the others up. A rate
+limit ends the pass as the reader's own reads do (`GitHubAppError` with `throttled` or `rate_limited`), and the row
+stays due.
 
 One statement per row besides `DUE`: `WRITE` (the row by its primary key), each in a transaction of its own after the
 call, so no call holds a row. A change of `read_at` alone keeps no version of the row (its history trigger).
@@ -57,7 +60,7 @@ QUERY = (
     " rateLimit { remaining resetAt }"
     " repository(owner: $owner, name: $name) {"
     " guard: object(expression: $guardPath) { ... on Blob { text isTruncated } }"
-    " pullRequest(number: $number) { id state isDraft headRefOid mergeable"
+    " pullRequest(number: $number) { id state isDraft headRefOid headRefName isCrossRepository mergeable"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"
     f" timelineItems(last: {EVENTS_MAX}, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {{ totalCount"
     " nodes { __typename"
@@ -93,6 +96,12 @@ _EVENTS = {"ReadyForReviewEvent": "ready_for_review", "ConvertToDraftEvent": "co
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _NODE_ID = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
 """The form of a node ID (`prflow.live._NODE_ID`)."""
+_BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,255}")
+"""The form of a head branch the hub keeps (`outside_light`)."""
+LIGHT_MAX = 10
+"""The most paths of `lifecycle.light_workflows` the read keeps; a list with more keeps none."""
+LIGHT_PATH_MAX = 200
+"""The longest path of `lifecycle.light_workflows` the read keeps."""
 
 
 def acting(switches: Any) -> bool:
@@ -121,11 +130,11 @@ def _checks(pull: Mapping[str, Any], head: str) -> str:
     return _CHECKS.get(str(_get(_get(commit, "statusCheckRollup"), "state")), "none")
 
 
-def _auto_ready(guard: object) -> bool | None:
-    """Whether the trusted `.github/pr-guard.json` of the default branch sets `lifecycle.auto_ready`: False without the
-    file, None when it does not read (cut, not JSON, not an object)."""
+def _lifecycle(guard: object) -> Mapping[str, Any] | None:
+    """The `lifecycle` of the trusted `.github/pr-guard.json` of the default branch: empty without the file or without
+    the key, None when the file does not read (cut, not JSON, not an object)."""
     if guard is None:
-        return False
+        return {}
     text = _get(guard, "text")
     if not isinstance(text, str) or _get(guard, "isTruncated") is not False:
         return None
@@ -135,7 +144,17 @@ def _auto_ready(guard: object) -> bool | None:
         return None
     if not isinstance(found, Mapping):
         return None
-    return _get(found.get("lifecycle"), "auto_ready") is True
+    lifecycle = found.get("lifecycle")
+    return lifecycle if isinstance(lifecycle, Mapping) else {}
+
+
+def _head_ref(pull: Mapping[str, Any]) -> str | None:
+    """The head branch when it is a branch of the repository itself, the one a workflow can be dispatched on; None for a
+    fork's branch or a name out of form."""
+    name = pull.get("headRefName")
+    if pull.get("isCrossRepository") is not False or not isinstance(name, str) or _BRANCH.fullmatch(name) is None:
+        return None
+    return name
 
 
 def _events(items: object) -> list[dict[str, Any]] | None:
@@ -170,15 +189,27 @@ def facts_of(data: Mapping[str, Any]) -> tuple[str | None, dict[str, Any] | None
     formed = isinstance(node, str) and _NODE_ID.fullmatch(node) is not None and isinstance(draft, bool)
     if not formed or not isinstance(head, str) or _SHA.fullmatch(head) is None:
         return state, None
+    lifecycle = _lifecycle(_get(repository, "guard"))
     return state, {
         "node_id": node,
         "head_sha": head,
         "draft": draft,
         "checks": _checks(pull, head),
         "mergeable": _MERGEABLE.get(str(pull.get("mergeable")), "unknown"),
-        "auto_ready": _auto_ready(_get(repository, "guard")),
+        "auto_ready": None if lifecycle is None else lifecycle.get("auto_ready") is True,
         "ready_hold": draft_hold.ready_hold(_events(pull.get("timelineItems"))),
+        "head_ref": _head_ref(pull),
+        "light_workflows": _light(lifecycle),
     }
+
+
+def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:
+    """The paths of `lifecycle.light_workflows` as the trusted file names them, at most `LIGHT_MAX`; none when it names
+    none, does not read or names more."""
+    found = None if lifecycle is None else lifecycle.get("light_workflows")
+    if not isinstance(found, list) or len(found) > LIGHT_MAX:
+        return []
+    return [path for path in found if isinstance(path, str) and len(path) <= LIGHT_PATH_MAX]
 
 
 async def _read(client: Any, scope: Any, repo: str, number: int) -> tuple[str | None, dict[str, Any] | None]:
