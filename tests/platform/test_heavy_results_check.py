@@ -13,7 +13,6 @@ import json
 import re
 import subprocess
 import sys
-from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -491,20 +490,35 @@ def committed() -> Any:
     return heavy.load(ROOT)
 
 
-def test_every_row_and_every_test_of_the_source_has_a_suite(committed: Any) -> None:
+def test_every_row_and_every_test_file_has_a_suite(committed: Any) -> None:
+    """The names inside of the pytest files stay unread here: the light job has no seconds for 2000 syntax trees."""
     rows = results.table(results.RESULTS.read_text(encoding="utf-8"))
-    inventory = heavy.tests_of(ROOT, committed)
-    assert inventory.unreadable == {}
-    names = [test.name for test in inventory.tests]
-    unclaimed = [name for name in (*rows, *names) if committed.suite_of(name) is None]
-    assert unclaimed == []
-    found = Counter(committed.suite_of(name) for name in names)
-    assert found.keys() == {suite.name for suite in committed.suites} | {heavy.LIGHT}
+    files = [
+        path.relative_to(ROOT).as_posix()
+        for place in committed.discovery.values()
+        for pattern in place.files
+        for path in (ROOT / place.root).rglob(pattern)
+    ]
+    claims = {name: committed.suite_of(name) for name in (*rows, *files)}
+    assert [name for name, suite in claims.items() if suite is None] == []
+    assert {claims[file] for file in files} == {suite.name for suite in committed.suites} | {heavy.LIGHT}
     for entry in committed.suites:
         kinds = {kind for kind, place in committed.discovery.items() if entry.rows[0].startswith(place.root)}
         assert kinds == {entry.discovery}, entry.name
-    assert committed.skipped.keys() - set(names) == set()
-    assert {test: committed.suite_of(test) for test in committed.skipped if committed.suite_of(test) == "light"} == {}
+
+
+def test_every_web_test_file_is_readable(committed: Any) -> None:
+    web = {kind: place for kind, place in committed.discovery.items() if kind != "pytest"}
+    inventory = heavy.tests_of(ROOT, committed._replace(discovery=web))
+    assert inventory.unreadable == {}
+    assert {committed.suite_of(test.name) for test in inventory.tests} >= {"platform-web", "platform-web-e2e"}
+
+
+def test_every_listed_skip_is_a_heavy_test(committed: Any) -> None:
+    files = sorted({heavy.file_of(test) for test in committed.skipped})
+    found = {test.name for file in files for test in heavy.pytest_tests((ROOT / file).read_text("utf-8"), file)}
+    assert committed.skipped.keys() - found == set()
+    assert heavy.LIGHT not in {committed.suite_of(test) for test in committed.skipped}
 
 
 def test_every_test_file_is_found_or_named_as_outside(committed: Any) -> None:
@@ -569,15 +583,20 @@ def test_the_documents_name_the_suites_of_the_definition(committed: Any) -> None
     contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
     assert sorted(re.findall(r"^- Suite: `([^`]+)`$", contributing, re.MULTILINE)) == sorted(names)
     protocol = (ROOT / "docs" / "a38.md").read_text(encoding="utf-8")
-    listed = re.search(r"heavy suites on GitHub Actions \(([^)]*)\)", protocol)
+    listed = re.search(r"The repository's heavy suites on GitHub Actions \(([^)]*)\)", protocol)
     assert listed is not None
     assert sorted(re.findall(r"`([^`]+)`", listed.group(1))) == sorted(names)
     spec = (ROOT / "docs" / "platform" / "spec" / "07-testing.md").read_text(encoding="utf-8")
     released = [suite.name for suite in committed.suites if suite.workflow not in NOT_ON_THE_RELEASE_HEAD]
-    for text, form in ((protocol, r"mandatory in stage 3\): ([^;]*);"), (spec, r"heavy\s+suites \(([^)]*)\) run only")):
+    started = [suite.name for suite in committed.suites if suite.name in released and not suite.called_by]
+    for text, form, expected in (
+        (protocol, r"mandatory in stage 3\): ([^;]*);", released),
+        (protocol, r"itself the heavy suites on GitHub Actions \(([^)]*)\)", started),
+        (spec, r"heavy\s+suites \(([^)]*)\) run only", released),
+    ):
         found = re.search(form, text)
         assert found is not None, form
-        assert sorted(re.findall(r"`([^`]+)`", found.group(1))) == sorted(released)
+        assert sorted(re.findall(r"`([^`]+)`", found.group(1))) == sorted(expected)
 
 
 def test_the_check_runs_without_the_dependencies_of_the_project() -> None:
