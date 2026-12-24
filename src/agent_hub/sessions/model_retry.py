@@ -79,10 +79,10 @@ DUE_SQL = (
 task a pass of the mark handled; the start until then), oldest failure first, at most the limit (`RETRY_BATCH + 1`),
 from the same index: the cursor is read by the statement itself (its start is 1970-01-01 UTC and the zero UUID, older
 than every task) and the row comparison is the index's own order, so the read starts at the cursor and stops at the
-limit, however many tasks of the owner wait or were refused before it. Each row names its newest main session's creation time: a session created
-after the marked write (`written_at`) is an attempt that failed again for the same reason and waits for the next write;
-the pass passes over it (`continue_later`) instead of the read filtering it, so no read goes through more rows than
-its limit."""
+limit, however many tasks of the owner wait or were refused before it. Each row names its newest main session's creation
+time: a session created after the marked write (`written_at`) is an attempt that failed again for the same reason and
+waits for the next write; the pass passes over it (`continue_later`) instead of the read filtering it, so no read goes
+through more rows than its limit."""
 
 
 OWNER_LOCK = 742180110
