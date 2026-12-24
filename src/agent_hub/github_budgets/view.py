@@ -216,11 +216,13 @@ def rates(counts: Sequence[Count], now: float) -> dict[str, float]:
 
 
 def window_of(words: Sequence[Word]) -> float:
-    """The reset of the window the view goes by: the window of the word GitHub gave last (`Word.seen`). One budget has
-    one window, so words of another reset are older readings or another bucket; on 2026-12-22 two windows of the same
-    installation were reported at once (resets 16:19 and 16:57) and the earliest reset decided the floors. A `Word`
-    built without `seen` counts as given when the hub heard it (every report and `hub.github_budget_word.seen_at` carry
-    it); among equally new words the earliest reset wins, as before."""
+    """The reset of the window the view goes by: the window of the word GitHub gave last (`Word.seen`). GitHub keeps two
+    overlapping windows of one budget (observed, not documented by GitHub; on 2026-12-22 resets 16:19 and 16:57 of the
+    same installation were reported at once, and on 2026-12-24 the windows reset at about :20 and :58 of the hour); both
+    count the same calls, and the one that binds is the one with the most used. A daemon keeps the word of the binding
+    window (`agent_runner.github.quota.Budget.note`) and is answered the view of the window it goes by (`window_for`).
+    A `Word` built without `seen` counts as given when the hub heard it (every report and
+    `hub.github_budget_word.seen_at` carry it); among equally new words the earliest reset wins, as before."""
     newest = max(words, key=lambda item: (item.seen if item.seen is not None else item.at, -item.reset))
     return newest.reset
 
