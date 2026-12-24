@@ -254,10 +254,12 @@ function writableIn(state: StoreState, org: string, email: string | null): boole
   return email === null ? currentEpoch(state, org) !== null : currentKey(state, org) !== null;
 }
 
-/** The current epoch of `org`'s member key from its verified log, null without one. */
+/** The current epoch of `org`'s member key from its verified log, null without one - also when the log names no epoch
+ *  of at least 1 (its state answers 0 for a scope it does not know), so neither form of item is written for it. */
 function currentEpoch(state: StoreState, org: string): number | null {
   const log = orgEntry(state.orgs, org).log?.state ?? null;
-  return log === null ? null : log.epoch(ORG, org);
+  const epoch = log === null ? null : log.epoch(ORG, org);
+  return epoch !== null && Number.isInteger(epoch) && epoch >= 1 ? epoch : null;
 }
 
 /** The current epoch of `org`'s member key and that key, null when the browser holds no verified log or key. */

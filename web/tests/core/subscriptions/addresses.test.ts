@@ -462,6 +462,31 @@ describe('the address of a subscription sealed in its record', () => {
     expect(t.client.of(`PUT /v1/subscriptions/${A}/addresses`)).toHaveLength(1);
   });
 
+  it.each([null, 'seat@example.com'])(
+    'leaves out an organization whose verified log names no epoch, with email %s, and writes the other',
+    async (email) => {
+      // the sibling of finding 2 of Review 2 of #2372 at 1ac394b: the log state answers epoch 0 for a scope it does not
+      // know; neither form of item is prepared for such an organization, so only the writable one is sent and the
+      // record is named `unwritable` for the other
+      const t = await credWorld();
+      const { epoch } = memberKey(t.store, t.org);
+      const state = t.store.getState();
+      const unknown = { ...orgEntry(state.orgs, OTHER_ORG), log: { state: { epoch: () => 0 } } };
+      const store = {
+        getState: () => ({ ...state, orgs: { ...state.orgs, byId: { ...state.orgs.byId, [OTHER_ORG]: unknown } } }),
+      };
+      const hub = addressesHub(t);
+      hub.take(A);
+      const context = { client: t.context.client, store } as unknown as Parameters<typeof writeAddresses>[0];
+      const writes = [{ id: A, version: 1, sig: SIG, email, orgs: [t.org, OTHER_ORG] }];
+      expect(await writeAddresses(context, writes, () => true)).toEqual([
+        { id: A, status: 'unwritable' },
+        { id: A, status: 'written' },
+      ]);
+      expect(hub.puts.map((put) => put.addresses.map((item) => [item.org_id, item.epoch]))).toEqual([[[t.org, epoch]]]);
+    },
+  );
+
   it.each([MAX_WRITE, MAX_WRITE + 1, 2 * MAX_WRITE + 1])(
     'writes a record due in %i organizations in requests of at most MAX_WRITE addresses',
     async (count) => {

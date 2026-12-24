@@ -702,7 +702,7 @@ commands and options as `agent-platform <group> --help` lists them):
     a record due in more than 50 organizations is written in requests of at most 50 addresses (`MAX_WRITE`), and a refused record never stops the others;
     when a later request of a record is refused, `written` names the organizations the earlier ones stored and `skipped` the refusal with the organizations not stored (`orgs`);
     `skipped` names each record it could not store with `reason` and `next`: `unreadable` (its record does not verify, open or pass its contract), `no_key` (no current member key), `stale` (`409 version_conflict`) or `failed` with the hub's `code`;
-    `no_log` names an organization whose log cannot be read or verified here, one entry per organization with `org` and `code`: its epoch is never guessed, and the other organizations and records go on;
+    `no_log` names an organization whose log cannot be read or verified here, one entry per organization with `org` and `code` (the hub's code, the reason a served log does not verify, `log_missing`, or `epoch_unknown` for a log that names no epoch of at least 1): its epoch is never guessed, and the other organizations and records go on;
     `unsealed` names a record whose address cannot be sealed here, with the crypto `code`, and the other records go on;
     `transfer` moves the caller's own further subscriptions of an address domain to the organization item by item and back;
     `transfer --program` moves the caller's own subscription login of the second program (its one primary `openai_subscription` record) to the organization's one record of the kind by the same job, the same record sealed again, never two copies (ADR-1882 as amended on 2026-12-23);

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_platform import orgsubs, subaddresses, subscriptions
+from agent_platform.account import LogUnverifiable
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.state import ORG as LOG_ORG
@@ -41,20 +42,21 @@ MAILBOX = {
 
 
 class State:
-    def __init__(self, admin: bool) -> None:
+    def __init__(self, admin: bool, epoch: int = EPOCH) -> None:
         self.admin = admin
+        self._epoch = epoch
 
     def epoch(self, scope: str, scope_id: str) -> int:
         assert scope == LOG_ORG
-        return EPOCH
+        return self._epoch
 
     def is_admin(self, user: str) -> bool:
         return self.admin and user == USER
 
 
 class Log:
-    def __init__(self, admin: bool) -> None:
-        self.state = State(admin)
+    def __init__(self, admin: bool, epoch: int = EPOCH) -> None:
+        self.state = State(admin, epoch)
 
 
 class Account:
@@ -77,6 +79,9 @@ class Account:
         """Refusals of every write of a path after its first, which the hub stored."""
         self.unlogged: dict[str, Exception] = {}
         """Organizations whose log cannot be read or verified, with the failure `org_log` raises."""
+        self.epochs: dict[str, int] = {}
+        """The epoch the verified log of an organization names, `EPOCH` unless named here (0: a scope it does not
+        know)."""
 
     def keys(self, org: str) -> dict[Any, bytes]:
         self.key_reads.append(org)
@@ -87,7 +92,7 @@ class Account:
     def org_log(self, org: str) -> Log:
         if org in self.unlogged:
             raise self.unlogged[org]
-        return Log(self.admin)
+        return Log(self.admin, self.epochs.get(org, EPOCH))
 
     def org_cred_keys(self, org: str) -> dict[int, bytes]:
         return {1: b"c" * 32}
@@ -439,6 +444,12 @@ def test_a_refused_later_request_keeps_the_stored_organizations_and_the_next_rec
         (PlatformError("hub_refused", hub_error="unavailable"), "unavailable"),
         (CryptoError("log_signature"), "log_signature"),
         (KeyError(OTHER_ORG), "log_missing"),
+        # Review 2 of #2372 at 1ac394b, finding 1: what `Account.org_log` really raises for a log the hub served that
+        # does not verify - its code is `hub_refused`, so the code named is its reason, never `hub_refused`
+        (LogUnverifiable("hub_refused", reason="log_genesis"), "log_genesis"),
+        (LogUnverifiable("hub_refused", reason="log_chain"), "log_chain"),
+        (LogUnverifiable("hub_refused", reason="founder_untrusted"), "founder_untrusted"),
+        (LogUnverifiable("hub_refused", reason="log_signature"), "log_signature"),
     ],
 )
 def test_an_organization_whose_log_is_unavailable_is_named_and_the_others_go_on(
@@ -480,6 +491,29 @@ def test_an_organization_whose_log_is_unavailable_is_named_and_the_others_go_on(
     # no request names the organization whose epoch is unknown
     assert {item["org_id"] for _path, body in puts(account) for item in body["addresses"]} == {ORG}
     assert [path.split("/")[3] for path, _body in puts(account)] == [REC, SECOND, third, fourth]
+
+
+@pytest.mark.parametrize("email", ["two@example.com", None])
+def test_an_organization_whose_log_names_no_epoch_is_named_and_never_written(
+    monkeypatch: pytest.MonkeyPatch, email: str | None
+) -> None:
+    # Review 2 of #2372 at 1ac394b, finding 2: the log state answers epoch 0 for a scope it does not know; neither form
+    # of item (sealed, nor `sealed` null) is prepared for it - only the writable organization is sent, the other is
+    # named `no_log` with `epoch_unknown`, and the next record goes on
+    entries = [entry(SECOND, sealed=[], due=[ORG, OTHER_ORG]), entry(REC, sealed=[], due=[ORG])]
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    account.epochs[OTHER_ORG] = 0
+    listed = {"subscriptions": [{"id": SECOND, "email": email}, {"id": REC, "email": "rec@example.com"}]}
+    monkeypatch.setattr(subscriptions, "overview", overview(listed))
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    ended = {"ended": True} if email is None else {}
+    assert found["written"] == [{"id": SECOND, "orgs": [ORG], **ended}, {"id": REC, "orgs": [ORG]}]
+    assert found["skipped"] == [skip(SECOND, "no_log", org=OTHER_ORG, code="epoch_unknown")]
+    assert [path.split("/")[3] for path, _body in puts(account)] == [SECOND, REC]
+    assert [(item["org_id"], item["epoch"]) for _path, body in puts(account) for item in body["addresses"]] == [
+        (ORG, EPOCH),
+        (ORG, EPOCH),
+    ]
 
 
 def test_a_record_whose_address_cannot_be_sealed_is_named_and_the_next_one_goes_on(

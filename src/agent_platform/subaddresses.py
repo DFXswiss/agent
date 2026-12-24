@@ -42,6 +42,7 @@ import json
 from collections.abc import Iterable
 from typing import Any
 
+from agent_platform.account import LogUnverifiable
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_runner.crypto.errors import CryptoError
@@ -306,19 +307,24 @@ def _targets(opener: Opener, entry: dict[str, Any], email: str | None) -> list[s
 
 
 def _epoch(account: Any, org: str) -> int | str:
-    """The current epoch of `org`'s member key from its verified log, else why there is none: the code of a log that
-    cannot be read (`PlatformError`, the hub's code as `_put` names it) or verified here (`CryptoError`), `log_missing`
-    for a log the account does not hold (`KeyError`, as `Opener.key`), `epoch_unknown` for a verified log that names
-    none. Never an epoch of a log that did not verify."""
+    """The current epoch of `org`'s member key from its verified log, else why there is none: the reason of a log the
+    hub served but that does not verify here (`LogUnverifiable`: `log_genesis`, `log_chain`, `founder_untrusted` or the
+    crypto code), the hub's code of a log that cannot be read (`PlatformError`, as `_put` names it), the code of a
+    `CryptoError`, `log_missing` for a log the account does not hold (`KeyError`, as `Opener.key`), `epoch_unknown`
+    for a verified log that names no epoch of at least 1 (the log state answers 0 for a scope it does not know).
+    Never an epoch of a log that did not verify."""
     try:
         epoch = account.org_log(org).state.epoch(ORG, org)
+    except LogUnverifiable as error:
+        # before the general refusal: its code is `hub_refused`, its reason says why the log does not verify
+        return str(error.fields.get("reason") or error.code)
     except PlatformError as error:
         return str(error.fields.get("hub_error") or error.code)
     except CryptoError as error:
         return error.code
     except KeyError:
         return "log_missing"
-    return epoch if type(epoch) is int else "epoch_unknown"
+    return epoch if type(epoch) is int and epoch >= 1 else "epoch_unknown"
 
 
 def _sealed(
