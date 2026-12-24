@@ -80,12 +80,13 @@ Reads (`PAGE` rows a page, keyset pagination)
 - `record` by its ID; `records_of_pull` newest first; `head_records` the review record of each run and the newest
   record of every other kind at a head (one statement, each row the first of a range of `pull_record_head`);
   `findings` of a record (at most `MAX_FINDINGS`); `todos_of_task` by position; `todos_of_pull` the to-dos a pull
-  request left, newest first; `todo` one to-do by its ID; `open_todos` the kept count of a task (its primary key, no
-  read counts rows); `pull_of` a pull request of a listed core repository by `owner/name` and number, with its head
-  and counts (two rows by key). Every read names the organization and answers only its rows. The ranges' indexes do
-  not name the organization, so every read of a range first reads the organization of the row that owns the range by
-  its key (the repository for the ranges of a pull request, the task for its to-dos, the record for its findings) and
-  reads no range for another organization: two statements, an empty answer in one.
+  request left, newest first; `todo` one to-do by its ID (every to-do with its `text_event_id`, a column of its row,
+  `TODO_COLUMNS`); `open_todos` the kept count of a task (its primary key, no read counts rows); `pull_of` a pull
+  request of a listed core repository by `owner/name` and number, with its head and counts (two rows by key). Every
+  read names the organization and answers only its rows. The ranges' indexes do not name the organization, so every
+  read of a range first reads the organization of the row that owns the range by its key (the repository for the
+  ranges of a pull request, the task for its to-dos, the record for its findings) and reads no range for another
+  organization: two statements, an empty answer in one.
 
 Review records (switch `pull_records`; while `records_decide` is off the review comment decides)
 - `review_recorded`: the review record of a run at a head, one probe of `pull_record_review`.
@@ -133,8 +134,10 @@ FINDING_COLUMNS: LiteralString = "record_id, position, class, harm, todo_id"
 TODO_COLUMNS: LiteralString = (
     "id, task_id, position, origin, record_id, record_position, repo_id, number, session_id, created_by, created_at,"
     " state, state_at, done_repo_id, done_number, done_head_sha, done_session_id, done_by, dropped_by, pull_id,"
-    " done_pull_id"
+    " done_pull_id, text_event_id"
 )
+"""The columns of a to-do's row that every read and write of it answers (`Todo`), `text_event_id` last: the event
+its creation stored as the text of a to-do of origin `order` (`add_order_todos`), null for every other origin."""
 
 INSERT_RECORD: LiteralString = (
     "INSERT INTO hub.pull_record (" + RECORD_COLUMNS + ") VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s,"
@@ -506,6 +509,9 @@ class Todo:
     done_pull: UUID | None = None
     """The pull request outside the core repositories a done to-do is done by (its row of `hub.pull_record_pull`;
     `done_repo` is None then), else None."""
+    text_event: UUID | None = None
+    """The event `task.todo` the creation stored as the text of a to-do of origin `order` (`text_event_id`), else
+    None."""
 
     def api(self) -> dict[str, Any]:
         """The to-do in an answer of the Agent API; the route names `repo` and `done.repo` by `owner/name` (the pull
@@ -541,6 +547,7 @@ class Todo:
             "state_at": format_time(self.state_at),
             "done": done,
             "dropped_by": text(self.dropped_by),
+            "text_event_id": text(self.text_event),
         }
 
 
