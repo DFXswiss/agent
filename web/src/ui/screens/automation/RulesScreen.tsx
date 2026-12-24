@@ -10,7 +10,8 @@
 // ready rules of the catalog ("New rule"); a member reads. Nothing is deleted.
 //
 // The rows are the hub's (`GET /v1/orgs/{org}/rules`, at most 200 not archived, so one page is the whole list), the names
-// the sealed `rule.profile`; both are read again at every visit and after every write.
+// the sealed `rule.profile`, and beside them the names of the topics the rows name (`usePageNames`); all are read again
+// at every visit and after every write, and a failed read is said with "Reload".
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
@@ -37,8 +38,17 @@ import { PRIMARY } from '../task/look';
 import { useTopicView } from '../topics/context';
 import { readView } from '../work-config/hooks';
 import { type Notice, NoticeLine, NotOpen, SECTION, SECTION_TITLE } from '../work-config/parts';
-import { useMoreRules, useRuleProfiles, useRulesRead } from './hooks';
-import { automationAllPath, automationPath, NewRuleDialog, type RuleItem, ruleItems, ruleKey, RuleRow } from './parts';
+import { useMoreRules, usePageNames, useRuleProfiles, useRulesRead } from './hooks';
+import {
+  automationAllPath,
+  automationPath,
+  NamesFailure,
+  NewRuleDialog,
+  type RuleItem,
+  ruleItems,
+  ruleKey,
+  RuleRow,
+} from './parts';
 import { useRuleWords } from './words';
 import '../../../core/i18n/lazy/automation';
 
@@ -52,7 +62,14 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
   const reason = useReason();
   const page = useRulesRead(org, topic, full);
   const readable = page.scope === 'readable';
-  const words = useRuleWords(org, readable);
+  // the writes of the list: each reads the rules and the names of their topics again (06-web.md section 12.2a)
+  const [written, setWritten] = useState(0);
+  const readAgain = () => {
+    setWritten((count) => count + 1);
+    page.reload();
+  };
+  const names = usePageNames(org, readable, written, 'list');
+  const words = useRuleWords(org);
   const more = useMoreRules(org, topic, page.read.value?.archived ?? null);
   const rules = useMemo<Rule[]>(() => {
     const value = page.read.value;
@@ -104,12 +121,12 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
         words={words}
         onClose={(wrote) => {
           setTemplates(null);
-          if (wrote) page.reload();
+          if (wrote) readAgain();
         }}
         onSaved={(label) => {
           setTemplates(null);
           say('done', t('automation.new.saved', { name: label }));
-          page.reload();
+          readAgain();
         }}
       />
     );
@@ -131,7 +148,9 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
         {t(opening ? 'automation.new.opening' : 'automation.new.open')}
       </button>
     ) : undefined;
-  return { page, readable, items, more, notice, dialog, newButton, live, full: full_, fullReason };
+  // the list counts as read once the rules and the names of their topics answered (the names may have failed: then said)
+  const read = page.read.status === 'ready' && (names.read.status === 'ready' || names.read.status === 'error');
+  return { page, names, read, readable, items, more, notice, dialog, newButton, live, full: full_, fullReason };
 }
 
 /** The sentence of a full organization, one true one per bound the hub names (`full_reason`): archiving a rule frees a
@@ -157,7 +176,7 @@ function Landing({
   readonly testId: string;
 }) {
   const { t, locale } = useI18n();
-  const { page, items, notice, dialog, newButton, full, fullReason } = useRuleList(org, topic, false);
+  const { page, names, read, items, notice, dialog, newButton, full, fullReason } = useRuleList(org, topic, false);
   const value = page.read.value;
   // the figures are the hub's of the list's scope (ADR-906 invariant 7), shown as given; a hub that names none shows none
   const figures = value?.figures ?? null;
@@ -168,7 +187,7 @@ function Landing({
     <Page
       head={<PageHead title={title} tools={newButton} testId={`${testId}.head`} />}
       testId={testId}
-      data={{ 'data-read': String(page.read.status === 'ready') }}
+      data={{ 'data-read': String(read) }}
     >
       <p className="text-sm text-theme-text-body">
         {t(topic === undefined ? 'automation.intro.org' : 'automation.intro.topic')}
@@ -190,6 +209,7 @@ function Landing({
             loading="automation.rules.loading"
             testId={`${testId}.stale`}
           />
+          <NamesFailure read={names.read} reload={names.reload} />
           <NoticeLine notice={notice} testId={`${testId}.notice`} settled={page.read.status !== 'loading'} />
           <section className={SECTION} aria-labelledby={`${testId}-rules`} data-testid={`${testId}.rules`}>
             <h2 id={`${testId}-rules`} className={SECTION_TITLE}>
@@ -277,7 +297,7 @@ function AllRules({
   const { t } = useI18n();
   const reason = useReason();
   // a full list only reads: a rule is added on the landing page and changed on its own page
-  const { page, items, more } = useRuleList(org, topic, true);
+  const { page, names, read, items, more } = useRuleList(org, topic, true);
   // reads that still differ after their one re-read are no complete list (`useRulesRead`): said as such, with "Reload"
   const inconsistent = page.read.status === 'error' && page.read.code === RULES_INCONSISTENT;
   const sorts = useMemo<readonly SortDef<RuleItem>[]>(
@@ -304,7 +324,7 @@ function AllRules({
       testId={`${testId}.page`}
       intro={
         <>
-          <span hidden data-testid={`${testId}.page.read`} data-read={page.read.status === 'ready'} />
+          <span hidden data-testid={`${testId}.page.read`} data-read={read} />
           {page.read.value !== null && (
             <StaleFailure
               read={readView(page)}
@@ -313,6 +333,7 @@ function AllRules({
               testId={`${testId}.stale`}
             />
           )}
+          {page.read.value !== null && <NamesFailure read={names.read} reload={names.reload} />}
           {more.failed !== null && (
             <p className="text-sm text-theme-danger-text" role="alert" data-testid={`${testId}.more-failed`}>
               {t('automation.all.more-failed', { reason: reason(more.failed) })}

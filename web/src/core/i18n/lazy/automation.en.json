@@ -129,6 +129,8 @@
   "runs.workgroup": "Workgroup",
   "runs.loading": "Loading the runs …",
   "runs.failed": "The runs could not be read: {reason}",
+  "runs.stale": "The runs could not be read again: {reason}. The list shows the last state.",
+  "names.failed": "The names on this page could not be read: {reason}. A name not read is shown in words.",
   "runs.more-failed": "The next runs could not be read: {reason}",
   "runs.empty": "The rule has not run on a task of this workgroup yet.",
   "runs.no-workgroup": "You read no workgroup of this organization, so no run is shown.",

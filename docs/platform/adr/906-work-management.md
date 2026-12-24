@@ -3396,12 +3396,19 @@ of work management").
       "Reload" (the calm read state); a hub that names no figures cannot show such a change.
   12. **Every write reads the runs again** with the rule (06-web.md §12.1g "The reads"): a rename and an archive count as a
       write of the page, and the runs of the chosen workgroup are read afresh, so a run the rule made meanwhile is shown.
-  13. **The names a rule names are read at every visit** (CONTRIBUTING.md "The frontend shows what the database holds",
-      06-web.md §12.2a): the topics' on the lists and the rule's page, and the workflows' statuses and the resolutions on
-      the rule's page, each read again beside the page's own read and after every write, as the topics' pages read theirs
-      (`readTopics`, `readTopicKeys`), never once per sign-in.
-      Only a reader of the organization's scope reads them (invariant 16), and a name read that fails leaves the page's
-      words for a name not known here, never a failed page.
+      The runs read before stay shown while they are read again, and a failed re-read is said above them with "Reload";
+      they are never kept for another workgroup or for a later visit of the same one.
+  13. **Every name a page shows is read at every visit** (CONTRIBUTING.md "The frontend shows what the database holds",
+      06-web.md §12.2a): the topics' on the lists; on the rule's page the topics', the workflows' statuses and own types',
+      the resolutions' and the members' and workgroups' (who saved it, a person a condition or an action names, the choice
+      of the workgroup); the workgroups' on the full list of runs.
+      Each is read again beside the page's own read and after every write, as the topics' pages read theirs (`readTopics`,
+      `readTopicKeys`), never once per sign-in (`useDirectory` pulls the members' and workgroups' names once).
+      Only a reader of the organization's scope reads them (invariant 16); a failed name read is said above the page with
+      "Reload", and the page keeps what it shows, with its words for a name not known here.
+  14. **Every read of a page starts at once, side by side** (06-web.md §12.2a): the rule's page starts the rule, its names
+      and the runs of the chosen workgroup together, never the runs after the rule; the full list of runs says a failed
+      read of the rule with "Reload" while the runs, read on their own, stay.
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, the entry and the view are not offered, every address is the not-found page and
   nothing is read; a reader without the organization's scope is told that the configuration is open to members only and
@@ -4011,7 +4018,9 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the read of the rules with their names to the start at every visit, kept while a re-read runs; the line that says what an action did; the reader without the organization's scope; a refused and a locked name in words
 - Reused: the sealed events `changeOrgEvent`, `readKindToStart`, `refLocked`, `newestByRef` (`web/src/core/tasks/org-events.ts:308`, `:219`, `:273`, `:408`)
   - For: the name and description of a rule written as the agent tool writes them, read to the start, a newest event this browser cannot open refused
-- Reused: the names `selectWorkNames`, `selectMoveNames` (`web/src/core/work/names.ts:92`, `:182`), `readTopics`, `selectTopics` (`web/src/core/tasks/tickets.ts:520`, `:506`), `useOrgView`, `useDirectory` (`web/src/ui/screens/tasks/hooks.ts:28`, `:36`), `personName` (`web/src/ui/names/names.tsx:16`)
+- Reused: the names `selectWorkNames`, `selectMoveNames` (`web/src/core/work/names.ts:92`, `:182`), `readTopics`, `selectTopics` (`web/src/core/tasks/tickets.ts:520`, `:506`), `useOrgView` (`web/src/ui/screens/tasks/hooks.ts:28`), `personName` (`web/src/ui/names/names.tsx:16`)
+- Reused: `PROFILE_KINDS`, `selectDirectory` (`web/src/core/tasks/directory.ts:27`, `:195`), `pullEvents` (`web/src/core/tasks/pull.ts:46`)
+  - For: the members' and workgroups' names read again at every visit and after every write, never once per sign-in as `useDirectory` (`web/src/ui/screens/tasks/hooks.ts:36`) pulls them
 - Added: `readWorkNames`, `readResolutionNames` (`web/src/core/work/names.ts:132`, `:200`), beside `loadWorkNames` and `loadResolutionNames`, which pull once per sign-in
   - For: the names a rule names read again at every visit and after every write, as the topics' pages read theirs (06-web.md section 12.2a)
 - Reused: `workgroupLabel` (`web/src/ui/screens/tasks/FirstTask.tsx:21`), `readableWorkgroups` (`web/src/core/tasks/overview.ts:32`), `selectTitle` (`web/src/core/tasks/directory.ts:255`), `TaskKey` (`web/src/ui/work/TaskName.tsx:50`)
@@ -4034,12 +4043,13 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the name and description of a rule as the reader sees them, counted in code points as the contract counts them; one row per rule of a full list, and a full list whose reads still differ said as such
 - Added: `ValueName`, `conditionText` (`web/src/core/work/rule-text.ts:29`, `:75`)
   - For: a rule's condition shown as text of the query language, an ID by its name or in words
-- Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups`, `RunsRead`, `useRuns`, `readListNames`, `readRulePageNames` (`web/src/ui/screens/automation/hooks.ts:42`, `:57`, `:78`, `:99`, `:124`, `:131`, `:137`, `:148`, `:188`, `:193`)
-  - For: every read guarded per request, the later pages of a full list belonging to the first page they follow, the runs read again after every write, the names a page shows read with it
-- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:53`, `:58`, `:64`, `:67`, `:87`, `:102`)
-- Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:33`, `:34`, `:35`, `:36`, `:40`, `:49`, `:62`, `:65`, `:157`, `:184`, `:391`)
-- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:46`, `:345`, `:361`, `:376`, `:392`)
-- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:58`, `:65`, `:94`, `:98`, `:546`, `:644`)
+- Added: `RulesRead`, `useRulesRead`, `useRuleProfiles`, `useLaterPages`, `useMoreRules`, `useReadableWorkgroups` (`web/src/ui/screens/automation/hooks.ts:47`, `:62`, `:80`, `:101`, `:126`, `:133`)
+- Added: `VisitRead`, `useVisitRead`, `visitView`, `RunsRead`, `useRuns`, `PageNames`, `usePageNames` (`web/src/ui/screens/automation/hooks.ts:141`, `:153`, `:197`, `:207`, `:220`, `:257`, `:280`)
+  - For: every read guarded per request and started at once, read again at every visit and after every write, the answer read before kept above a failed re-read (never across a workgroup), the later pages of a full list belonging to the first page they follow
+- Added: `fieldWord`, `ruleLabel`, `stateWord`, `outcomeWord`, `RuleWords`, `useRuleWords` (`web/src/ui/screens/automation/words.ts:52`, `:57`, `:63`, `:66`, `:86`, `:101`)
+- Added: `automationPath`, `automationAllPath`, `rulePath`, `runsPath`, `RuleItem`, `ruleItems`, `ruleKey`, `NamesFailure`, `RuleRow`, `templateWords`, `NewRuleDialog`, `ProfileDialog` (`web/src/ui/screens/automation/parts.tsx:35`, `:36`, `:37`, `:38`, `:42`, `:51`, `:64`, `:68`, `:82`, `:174`, `:201`, `:408`)
+- Added: `topicAllPath`, `AutomationScreen`, `AutomationAllScreen`, `TopicAutomationScreen`, `TopicAutomationAllScreen` (`web/src/ui/screens/automation/RulesScreen.tsx:56`, `:366`, `:382`, `:397`, `:413`)
+- Added: `DESCRIPTION_PREVIEW_CHARS`, `descriptionPreview`, `CONDITION_PREVIEW_CHARS`, `conditionPreview`, `RuleScreen`, `RuleRunsScreen` (`web/src/ui/screens/automation/RuleScreen.tsx:60`, `:67`, `:96`, `:100`, `:558`, `:679`)
 - Added: `nav` (`web/src/ui/screens/automation/nav.ts:9`), `routes` (`web/src/ui/screens/automation/routes.tsx:17`), `topicViews` (`web/src/ui/screens/automation/topic-views.ts:7`), the texts of the area automation, from `title` on (`web/src/core/i18n/lazy/automation.en.json:2`, `web/src/core/i18n/lazy/automation.de.json:2`)
 - Added: `page.automation` (`web/src/core/i18n/catalog/shell.en.json:59`) and `view.automation` of the area worknav (`web/src/core/i18n/lazy/worknav.en.json:5`)
 - Added: the list IDs `work.rules`, `work.rule-runs` (`web/src/core/lists/ids.ts:67`, `:68`)

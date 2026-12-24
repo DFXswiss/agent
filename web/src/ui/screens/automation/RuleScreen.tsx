@@ -8,9 +8,11 @@
 // only. The page writes no stored rule whole: switching a rule off and on follows with the version of a rule (#2277),
 // and until the editor of WM-15c the agent tool changes what a rule does and switches it.
 //
-// Every read of the page is the hub's at this visit (`GET /v1/orgs/{org}/rules/{rule}`, the runs) and the names to the
-// start - the rule's, and the topics', statuses' and resolutions' it names (`readRulePageNames`). A write is followed by a
-// read of the page and of the runs, and the actions - the name too - wait for that read (`held`); an
+// Every read of the page is the hub's at this visit, all started at once side by side (`GET /v1/orgs/{org}/rules/{rule}`
+// with the rule's name, the runs) and the names to the start - the topics', statuses', resolutions', members' and
+// workgroups' it shows (`usePageNames`); a failed read is said with "Reload", a failed re-read above what the earlier
+// read showed. A write is followed by a read of the rule, its names and its runs - the runs read before stay meanwhile -,
+// and the actions - the name too - wait for the rule's read (`held`); an
 // open dialog closes when the rule is held or no longer editable. An archive the hub confirmed holds also when that
 // read fails: the rule is shown archived and offers no action.
 import { useMemo, useState } from 'react';
@@ -46,8 +48,8 @@ import { workgroupLabel } from '../tasks/FirstTask';
 import { useOrgView } from '../tasks/hooks';
 import { type ConfigPage, readView, useConfigPage } from '../work-config/hooks';
 import { INPUT, type Notice, NoticeLine, NotOpen, SECTION, SECTION_TITLE } from '../work-config/parts';
-import { readRulePageNames, useReadableWorkgroups, useRuleProfiles, useRuns } from './hooks';
-import { automationPath, ProfileDialog, rulePath, runsPath } from './parts';
+import { usePageNames, useReadableWorkgroups, useRuleProfiles, useRuns } from './hooks';
+import { automationPath, NamesFailure, ProfileDialog, rulePath, runsPath } from './parts';
 import { outcomeWord, ruleLabel, stateWord, useRuleWords } from './words';
 import '../../../core/i18n/lazy/automation';
 
@@ -150,14 +152,12 @@ function useChosenWorkgroup(org: string): {
 /** The choice of the workgroup whose runs are shown (only with more than one). */
 function WorkgroupChoice({
   org,
-  readable,
   wg,
   wgs,
   onChoose,
   testId,
 }: {
   readonly org: string;
-  readonly readable: boolean;
   readonly wg: string;
   readonly wgs: readonly string[];
   readonly onChoose: (wg: string) => void;
@@ -165,7 +165,7 @@ function WorkgroupChoice({
 }) {
   const { t } = useI18n();
   const { state } = useOrgView(org);
-  const words = useRuleWords(org, readable);
+  const words = useRuleWords(org);
   if (wgs.length < 2) return null;
   // a reader of workgroups has the organization's verified log: its state names them as the start page's composer does
   const name = (wg: string) => workgroupLabel(t, words.directory, state!, wg);
@@ -250,9 +250,9 @@ function ArchiveDialog({
 }
 
 /** The facts of a rule in words. */
-function RuleFacts({ org, rule, readable }: { readonly org: string; readonly rule: Rule; readonly readable: boolean }) {
+function RuleFacts({ org, rule }: { readonly org: string; readonly rule: Rule }) {
   const { t } = useI18n();
-  const words = useRuleWords(org, readable);
+  const words = useRuleWords(org);
   const conditions = words.condition(rule.condition);
   return (
     <dl className={FACTS} data-testid="automation.rule.facts">
@@ -291,26 +291,25 @@ function RuleFacts({ org, rule, readable }: { readonly org: string; readonly rul
   );
 }
 
-/** The first ten runs of the rule on the tasks of the chosen workgroup, read again after every write of the page
- *  (`written`). */
+/** The first ten runs of the rule on the tasks of the chosen workgroup (`runs`, read by the page beside the rule and again
+ *  after every write): the runs read before stay while they are read again, and a failed re-read is said above them. */
 function RunsSection({
   org,
   rule,
-  readable,
-  written,
+  wg,
+  wgs,
+  choose,
+  runs,
 }: {
   readonly org: string;
   readonly rule: string;
-  readonly readable: boolean;
-  readonly written: number;
+  readonly wg: string | null;
+  readonly wgs: readonly string[];
+  readonly choose: (wg: string) => void;
+  readonly runs: ReturnType<typeof useRuns>;
 }) {
   const { t, locale } = useI18n();
   const reason = useReason();
-  const chosen = useChosenWorkgroup(org);
-  // only a reader of the organization's scope reads runs (invariant 16): another reader reads nothing
-  const wg = readable ? chosen.wg : null;
-  const { wgs, choose } = chosen;
-  const runs = useRuns(org, rule, wg, RUNS_SHOWN, written);
   const items = useMemo(() => runs.runs.map((run) => ({ ...run, org })), [runs.runs, org]);
   // the way to the full list (C3): "Show all {n}" with the hub's total of the runs, "more than" its bound when the hub
   // counted past it, and the link without a number from a hub of before the total (#2407) - never a count of the page's
@@ -340,43 +339,46 @@ function RunsSection({
         </p>
       ) : (
         <>
-          <WorkgroupChoice
-            org={org}
-            readable={readable}
-            wg={wg}
-            wgs={wgs}
-            onChoose={choose}
-            testId="automation.runs.workgroup"
-          />
-          {runs.read.status === 'loading' ? (
-            <p role="status" className="text-sm text-theme-text-body" data-testid="automation.runs.loading">
-              {t('automation.runs.loading')}
-            </p>
-          ) : runs.read.status === 'error' ? (
-            <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid="automation.runs.failed">
-              <p className="text-sm text-theme-danger-text">
-                {t('automation.runs.failed', { reason: reason(runs.read.code) })}
-              </p>
-              <button type="button" className={BUTTON} onClick={runs.reload} data-testid="automation.runs.retry">
-                {t('automation.retry')}
-              </button>
-            </div>
-          ) : (
-            <Overview {...wayOn} testId="automation.runs.overview">
-              {items.length === 0 ? (
-                <p className="text-sm text-theme-text-body" data-testid="automation.runs.empty">
-                  {t('automation.runs.empty')}
+          <WorkgroupChoice org={org} wg={wg} wgs={wgs} onChoose={choose} testId="automation.runs.workgroup" />
+          {runs.read.page === null ? (
+            runs.read.status === 'error' ? (
+              <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid="automation.runs.failed">
+                <p className="text-sm text-theme-danger-text">
+                  {t('automation.runs.failed', { reason: reason(runs.read.code) })}
                 </p>
-              ) : (
-                <OverviewList
-                  items={items}
-                  getKey={runKey}
-                  Row={RunRow}
-                  label={t('automation.runs.title')}
-                  testId="automation.runs.list"
-                />
-              )}
-            </Overview>
+                <button type="button" className={BUTTON} onClick={runs.reload} data-testid="automation.runs.retry">
+                  {t('automation.retry')}
+                </button>
+              </div>
+            ) : (
+              <p role="status" className="text-sm text-theme-text-body" data-testid="automation.runs.loading">
+                {t('automation.runs.loading')}
+              </p>
+            )
+          ) : (
+            <>
+              <StaleFailure
+                read={runs.view}
+                failed="automation.runs.stale"
+                loading="automation.runs.loading"
+                testId="automation.runs.stale"
+              />
+              <Overview {...wayOn} testId="automation.runs.overview">
+                {items.length === 0 ? (
+                  <p className="text-sm text-theme-text-body" data-testid="automation.runs.empty">
+                    {t('automation.runs.empty')}
+                  </p>
+                ) : (
+                  <OverviewList
+                    items={items}
+                    getKey={runKey}
+                    Row={RunRow}
+                    label={t('automation.runs.title')}
+                    testId="automation.runs.list"
+                  />
+                )}
+              </Overview>
+            </>
           )}
         </>
       )}
@@ -389,17 +391,21 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
-  // the rule and the names it shows, side by side, at every visit and after every write (06-web.md section 12.2a)
-  const page: ConfigPage<Rule> = useConfigPage(org, RULE_KIND, (session) =>
-    Promise.all([readRule(session.tasks, org, rule), readRulePageNames(session, org)]).then(([found]) => found),
-  );
+  // every read of the page starts at once, side by side, at every visit and after every write (06-web.md sections 12.1g
+  // and 12.2a): the rule with its name, the names it shows, and the runs of the chosen workgroup
+  const page: ConfigPage<Rule> = useConfigPage(org, RULE_KIND, (session) => readRule(session.tasks, org, rule));
   const readable = page.scope === 'readable';
-  // the writes of the page: each reads the rule and its runs again (06-web.md section 12.1g)
+  // the writes of the page: each reads the rule, its names and its runs again
   const [written, setWritten] = useState(0);
   const readAgain = () => {
     setWritten((count) => count + 1);
     page.reload();
   };
+  const names = usePageNames(org, readable, written, 'rule');
+  const chosen = useChosenWorkgroup(org);
+  // only a reader of the organization's scope reads runs (invariant 16): another reader reads nothing
+  const runsWg = readable ? chosen.wg : null;
+  const runs = useRuns(org, rule, runsWg, RUNS_SHOWN, written);
   // an archive the hub confirmed - its answer to the archive - holds while the read after it has not shown it: an archive
   // is never undone, so a failed re-read never makes the last read rule editable again
   const [archived, setArchived] = useState<Rule | null>(null);
@@ -475,7 +481,12 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
         />
       }
       testId="automation.rule.page"
-      data={{ 'data-read': String(page.read.status === 'ready') }}
+      // read once the rule and the names it shows answered (the names may have failed: then said above the page)
+      data={{
+        'data-read': String(
+          page.read.status === 'ready' && (names.read.status === 'ready' || names.read.status === 'error'),
+        ),
+      }}
     >
       <Link to={automationPath(org)} className={LINK} data-testid="automation.rule.back">
         {t('automation.rule.back')}
@@ -501,6 +512,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
             loading="automation.rule.loading"
             testId="automation.rule.stale"
           />
+          <NamesFailure read={names.read} reload={names.reload} />
           <NoticeLine notice={notice} testId="automation.rule.notice" settled={page.read.status !== 'loading'} />
           {profile?.kind === 'named' && profile.description !== null && <Description text={profile.description} />}
           {profile?.kind !== 'named' && (
@@ -508,7 +520,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
               {t(profile?.kind === 'locked' ? 'automation.rule.locked-text' : 'automation.rule.unnamed-text')}
             </p>
           )}
-          <RuleFacts org={org} rule={value} readable={readable} />
+          <RuleFacts org={org} rule={value} />
           {value.state === 'archived' && (
             <p className="text-sm text-theme-text-body" data-testid="automation.rule.archived">
               {t('automation.rule.archived-text')}
@@ -519,7 +531,7 @@ function RuleBody({ org, rule }: { readonly org: string; readonly rule: string }
               {t('automation.rule.edit-later')}
             </p>
           )}
-          <RunsSection org={org} rule={rule} readable={readable} written={written} />
+          <RunsSection org={org} rule={rule} wg={runsWg} wgs={chosen.wgs} choose={chosen.choose} runs={runs} />
         </>
       )}
       {open && dialog === 'profile' && (
@@ -552,8 +564,11 @@ export function RuleScreen() {
 function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }) {
   const { t } = useI18n();
   const reason = useReason();
+  // every read of the page starts at once, side by side (06-web.md section 12.2a): the rule with its name, the names of
+  // the workgroups, and the runs of the chosen workgroup; each says its own failure with "Reload"
   const page: ConfigPage<Rule> = useConfigPage(org, RULE_KIND, (session) => readRule(session.tasks, org, rule));
   const readable = page.scope === 'readable';
+  const names = usePageNames(org, readable, 0, 'runs');
   const value = page.read.value;
   const shown = useMemo(() => (value === null ? [] : [value]), [value]);
   const label = ruleLabel(t, useRuleProfiles(org, shown).get(rule));
@@ -563,6 +578,7 @@ function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }
   const wg = readable ? chosen.wg : null;
   const { wgs, choose } = chosen;
   const runs = useRuns(org, rule, wg, 50);
+  const runsPage = runs.read.page;
   const items = useMemo(() => runs.runs.map((run) => ({ ...run, org })), [runs.runs, org]);
   const sorts = useMemo<readonly SortDef<Run & { readonly org: string }>[]>(
     () => [{ id: 'newest', label: t('automation.sort.newest'), compare: () => 0 }],
@@ -580,7 +596,7 @@ function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }
       searchLabel={t('automation.runs.search')}
       searchPlaceholder={t('automation.runs.search')}
       sorts={sorts}
-      ready={runs.read.status === 'ready'}
+      ready={runsPage !== null}
       hasMore={runs.hasMore}
       loading={runs.loading}
       onLoadMore={runs.loadMore}
@@ -588,15 +604,34 @@ function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }
       intro={
         <>
           <span hidden data-testid="automation.runs.page.read" data-read={runs.read.status === 'ready'} />
-          {wg !== null && (
-            <WorkgroupChoice
-              org={org}
-              readable={readable}
-              wg={wg}
-              wgs={wgs}
-              onChoose={choose}
-              testId="automation.runs.page.workgroup"
+          {/* the rule's read failed: said with "Reload" while its runs, read on their own, stay */}
+          {page.read.status === 'error' &&
+            (value === null ? (
+              <ReadState
+                read={readView(page)}
+                failed="automation.rule.failed"
+                loading="automation.rule.loading"
+                testId="automation.runs.page.rule"
+              />
+            ) : (
+              <StaleFailure
+                read={readView(page)}
+                failed="automation.rule.stale"
+                loading="automation.rule.loading"
+                testId="automation.runs.page.rule"
+              />
+            ))}
+          <NamesFailure read={names.read} reload={names.reload} />
+          {runsPage !== null && (
+            <StaleFailure
+              read={runs.view}
+              failed="automation.runs.stale"
+              loading="automation.runs.loading"
+              testId="automation.runs.stale"
             />
+          )}
+          {wg !== null && (
+            <WorkgroupChoice org={org} wg={wg} wgs={wgs} onChoose={choose} testId="automation.runs.page.workgroup" />
           )}
           {runs.moreFailed !== null && (
             <p className="text-sm text-theme-danger-text" role="alert" data-testid="automation.runs.more-failed">
@@ -617,7 +652,7 @@ function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }
           <p className="text-sm text-theme-text-body" data-testid="automation.runs.no-workgroup">
             {t('automation.runs.no-workgroup')}
           </p>
-        ) : runs.read.status === 'error' ? (
+        ) : runsPage === null && runs.read.status === 'error' ? (
           <div className="flex min-w-0 flex-col gap-2" role="alert" data-testid="automation.runs.failed">
             <p className="text-sm text-theme-danger-text">
               {t('automation.runs.failed', { reason: reason(runs.read.code) })}
@@ -626,7 +661,7 @@ function RunsBody({ org, rule }: { readonly org: string; readonly rule: string }
               {t('automation.retry')}
             </button>
           </div>
-        ) : runs.read.status === 'loading' ? (
+        ) : runsPage === null ? (
           <p role="status" className="text-sm text-theme-text-body" data-testid="automation.runs.loading">
             {t('automation.runs.loading')}
           </p>

@@ -129,6 +129,8 @@
   "runs.workgroup": "Arbeitsgruppe",
   "runs.loading": "Die Läufe werden geladen …",
   "runs.failed": "Die Läufe konnten nicht gelesen werden: {reason}",
+  "runs.stale": "Die Läufe konnten nicht erneut gelesen werden: {reason}. Die Liste zeigt den letzten Stand.",
+  "names.failed": "Die Namen auf dieser Seite konnten nicht gelesen werden: {reason}. Ein nicht gelesener Name steht in Worten.",
   "runs.more-failed": "Die nächsten Läufe konnten nicht gelesen werden: {reason}",
   "runs.empty": "Die Regel lief noch an keinem Task dieser Arbeitsgruppe.",
   "runs.no-workgroup": "Du liest keine Arbeitsgruppe dieser Organisation, darum wird kein Lauf gezeigt.",

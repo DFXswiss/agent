@@ -19,6 +19,7 @@ import {
   type Template,
   writeRuleProfile,
 } from '../../../core/work/automation';
+import { ReadState } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { DIALOG_BUTTON, DialogActions, Sheet } from '../../responsive/Sheet';
@@ -26,6 +27,7 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import { PRIMARY } from '../task/look';
 import { INPUT, NAME_LOCKED, writeCode } from '../work-config/parts';
+import type { VisitRead } from './hooks';
 import { ruleLabel, type RuleWords, stateWord } from './words';
 import '../../../core/i18n/lazy/automation';
 
@@ -60,6 +62,21 @@ export function ruleItems(
 }
 
 export const ruleKey = (item: RuleItem): string => item.rule.id;
+
+/** A failed read of the names a page shows (`usePageNames`): its reason and "Reload" above the page, which keeps what it
+ *  shows with the words for a name not known here (06-web.md section 12.1g); nothing while no read failed. */
+export function NamesFailure({ read, reload }: { readonly read: VisitRead<unknown>; readonly reload: () => void }) {
+  if (read.status !== 'error') return null;
+  return (
+    <ReadState
+      read={{ answer: true, error: read.code, reload }}
+      failed="automation.names.failed"
+      // never shown: the failure is said only beside what the page shows
+      loading="automation.rules.loading"
+      testId="automation.names"
+    />
+  );
+}
 
 /** One rule: its name as the link to its page, what it applies to and its state. */
 export function RuleRow({ item }: RowProps<RuleItem>) {

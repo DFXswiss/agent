@@ -16,13 +16,12 @@ import {
 import { formatDay, isDay } from '../../../core/work/days';
 import { selectMoveNames, selectWorkNames } from '../../../core/work/names';
 import { conditionText } from '../../../core/work/rule-text';
-import type { Directory } from '../../../core/tasks/directory';
+import { type Directory, selectDirectory } from '../../../core/tasks/directory';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { selectTopics } from '../../../core/tasks/tickets';
-import { useDirectory } from '../tasks/hooks';
 import '../../../core/i18n/lazy/automation';
 
 type T = (key: string, params?: Record<string, string | number>) => string;
@@ -95,18 +94,21 @@ export interface RuleWords {
   readonly directory: Directory;
 }
 
-/** The names of `org` and the sentences of a rule (module comment); `readable`: the reader opens the organization's
- *  sealed events (invariant 16), else the neutral words stand. The names are the ones the store holds: the page that
- *  shows them reads them again at every visit and after every write, beside its own read (`readListNames`,
- *  `readRulePageNames` of `hooks.ts`), so this hook reads nothing. */
-export function useRuleWords(org: string, readable: boolean): RuleWords {
+/** The names of `org` and the sentences of a rule (module comment). The names are the ones the store holds - a reader
+ *  who does not open the organization's sealed events holds none of them, so the neutral words stand (invariant 16): the
+ *  page that shows them reads them again at every visit and after every write, beside its own read (`usePageNames` of
+ *  `hooks.ts`), so this hook reads nothing. */
+export function useRuleWords(org: string): RuleWords {
   const { t, locale } = useI18n();
   const { app } = useAppEnv();
   const topics = useStore(
     useMemo(() => selectTopics(org), [org]),
     app.store,
   );
-  const directory = useDirectory(org, readable);
+  const directory = useStore(
+    useMemo(() => selectDirectory(org), [org]),
+    app.store,
+  );
   const names = useStore(
     useMemo(() => selectWorkNames(org), [org]),
     app.store,

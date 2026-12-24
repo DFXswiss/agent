@@ -5780,11 +5780,16 @@ a condition `web/src/core/work/rule-text.ts`.
   (`GET /v1/orgs/{org}/rule-catalog`) and the runs (`GET …/rules/{rule}/runs?workgroup=`), with the names of the rules
   read to the start, at every visit and after every write; a failed read is said by the calm read state with "Reload",
   a failed re-read above what the earlier read showed.
-  A rename and an archive are writes of the rule's page: the runs of the chosen workgroup are read again with the rule.
-  The names a rule names are read beside the page's read, at every visit and after every write (§12.2a): the topics' on
-  the lists and the rule's page (`readTopics`), the workflows' statuses and the resolutions on the rule's page
-  (`readWorkNames`, `readResolutionNames`), never once per sign-in; only for a reader of the organization's scope, and a
-  failed name read leaves the words for a name not known here, never a failed page.
+  Every read of a page starts at once, side by side (§12.2a): the rule's page starts the rule, the names it shows and the
+  runs of the chosen workgroup together, never the runs after the rule.
+  A rename and an archive are writes of the rule's page: the rule, its names and the runs of the chosen workgroup are read
+  again; the runs read before stay shown meanwhile and above a failed re-read, never for another workgroup.
+  Every name a page shows is read beside the page's read, at every visit and after every write (§12.2a): the topics' on
+  the lists (`readTopics`); on the rule's page the topics', the workflows' statuses and own types', the resolutions'
+  (`readWorkNames`, `readResolutionNames`) and the members' and workgroups' (`PROFILE_KINDS`); the workgroups' on the
+  full list of runs; never once per sign-in, and only for a reader of the organization's scope.
+  A failed name read is said above the page with "Reload", which keeps what it shows with the words for a name not known
+  here; the full list of runs says a failed read of the rule the same way, keeping the runs it read on their own.
   Every read is checked against the request it answers: a later page of rules or runs that answers after the list was
   read again, or after another workgroup was chosen, is dropped, and coming back to a workgroup reads its runs afresh.
   A full list reads the live and the archived rules side by side, two answers of the hub: it shows one row per rule, the
