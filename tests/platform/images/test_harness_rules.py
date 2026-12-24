@@ -834,10 +834,10 @@ WORK_THROUGH = [
     "at most two times per instruction of a person, and not again after a continuation in which the session started"
     " no operation; the next instruction of a person starts the count anew.",
     "- a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;",
-    "- a session of the working mode `coordinator` while the hub drives a pull request of its task: the hub's next"
-    " job continues it; after the task was handed back and the hub drives no open pull request of it, its turn ends"
-    " are treated like those of any other task, and so they are while each of its open pull requests has no change yet"
-    " or is driven for another task;",
+    "- a session of the working mode `coordinator` that got a job of the hub since the person's last instruction, while"
+    " the hub drives an open pull request with a change for its task: the hub's next job continues it; before that job,"
+    " and while the hub drives no such pull request (also after a hand-back), its turn ends are treated like those of"
+    " any other task;",
     "- an instruction of a person that asks only for an answer, a plan or a stop;",
     "a task of `person.request` that is not closed",
     "a turn that failed or was cut, a turn after which an instruction already waits",
