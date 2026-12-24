@@ -588,6 +588,166 @@ def test_a_work_clause_the_rule_states_as_a_limit_is_not_recognised(prompt: str)
     assert early_stop.asks_only(COMPILED, prompt) is True
 
 
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Kannst du mir den Fehler erklären?",
+        "Kannst du mir den Fehler beschreiben?",
+        "Beschreibst du mir den Fehler?",
+        "Kannst du mir sagen, welche Tests fehlschlagen?",
+        "Kannst du mir zeigen, wo der Fehler liegt?",
+        "Kannst du mir die fehlschlagenden Tests nennen?",
+        "Nennst du mir die fehlschlagenden Tests?",
+        "Kannst du mir die Änderungen zusammenfassen?",
+        "Fasst du mir die Änderungen zusammen?",
+        "Kannst du mir eine Datenbank empfehlen?",
+        "Empfiehlst du Postgres?",
+        "Kannst du mir eine Lösung vorschlagen?",
+        "Schlägst du mir eine Lösung vor?",
+        "Würdest du anders darüber denken?",
+        "Würdest du Postgres bevorzugen?",
+        "Kannst du prüfen, ob der Build grün ist?",
+        "Kannst du schauen, ob der Build grün ist?",
+    ],
+)
+def test_a_german_answer_verb_form_in_a_request_asks_only_for_an_answer(prompt: str) -> None:
+    """The owner's order of 2026-12-24 (#2454): inside a request form a German answer verb counts in its verb forms
+    (`agent_hub.earlystop.rule._DE_ANSWER`), for every stem; zusammenfassen and vorschlagen also with the particle at
+    the end of the clause."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is True
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Kannst du den Vorschlag umsetzen?",
+        "Kannst du die Vorschläge umsetzen?",
+        "Kannst du die Vorschlagsliste aktualisieren?",
+        "Kannst du die vorgeschlagene Lösung umsetzen?",
+        "Übernimmst du den Vorschlag?",
+        "Kannst du die Erklärung im README ergänzen?",
+        "Kannst du erklärende Kommentare im Parser ergänzen?",
+        "Kannst du die Beschreibung im README ergänzen?",
+        "Kannst du beschreibende Namen für die Tests vergeben?",
+        "Kannst du die Sagensammlung im Wiki ergänzen?",
+        "Kannst du den sagenhaft langsamen Build beschleunigen?",
+        "Kannst du den Zeiger im Parser korrigieren?",
+        "Kannst du den auf null zeigenden Zeiger reparieren?",
+        "Kannst du den Nenner im Bruch korrigieren?",
+        "Kannst du die nennenswerten Fehler beheben?",
+        "Kannst du die Fassung im README aktualisieren?",
+        "Kannst du die Meldung fassbarer machen?",
+        "Kannst du die zusammenfassende Tabelle ergänzen?",
+        "Fasst du die alte Datei an?",
+        "Kannst du die Empfehlung im README umsetzen?",
+        "Kannst du die empfehlenswerten Änderungen übernehmen?",
+        "Kannst du den Denkfehler im Parser beheben?",
+        "Kannst du die denkbar einfachste Lösung umsetzen?",
+        "Kannst du die Bevorzugung der alten Route entfernen?",
+        "Kannst du die bevorzugte Variante umsetzen?",
+        "Kannst du in der Prüfliste vermerken, ob der Build grün ist?",
+        "Kannst du bei den prüfbaren Regeln vermerken, ob sie greifen?",
+        "Kannst du im Schaubild vermerken, ob der Build grün ist?",
+        "Kannst du bei der schaurigen Meldung vermerken, ob der Build grün ist?",
+    ],
+)
+def test_a_noun_or_adjective_of_a_german_answer_verb_stem_in_a_request_is_work(prompt: str) -> None:
+    """The owner's order of 2026-12-24 (#2454): inside a request form a noun, an adjective, a participle-adjective or a
+    compound that begins with a German answer verb stem is no verb form, so the request asks for work; "fassen"
+    without "zusammen" is no answer verb either. Answer-only before #2454, except "Vorschläge", "vorgeschlagene",
+    "zusammenfassende" and the two of "erklären" (#2335), which were work already."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is False
+
+
+@pytest.mark.parametrize(
+    ("prompt", "only"),
+    [
+        ("Erkläre mir den Fehler.", True),
+        ("Sag mir, warum der Build fehlschlägt.", True),
+        ("Was denkst du über den Vorschlag?", True),
+        ("Was würdest du empfehlen?", True),
+        ("Zeig mir den Fehler.", False),
+        ("Beschreibe nur den Fehler.", False),
+        ("Vorschlag im README ergänzen.", False),
+        ("Beschreibung im README ergänzen.", False),
+    ],
+)
+def test_outside_a_request_a_german_answer_verb_stem_reads_as_before(prompt: str, only: bool) -> None:
+    """Outside a request form #2454 changes nothing: class (2) opens with the imperative of "erklären" or "sag mir/uns"
+    before a question word (`_ASK`), a question sentence asks for no work, and every other opening verb or noun is
+    work."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is only
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Kannst du das Sagen im Team neu regeln?",
+        "Kannst du den Fehler bevorzugt beheben?",
+        "Kannst du den Test so reparieren, wie ich es beschreibe?",
+        "Kannst du umsetzen, was du beschreibst?",
+        "Kannst du den Fix so bauen, wie wir es vorschlagen?",
+    ],
+)
+def test_a_german_verb_form_the_rule_states_as_a_limit_reads_as_an_answer(prompt: str) -> None:
+    """The stated limits of #2454 (`agent_hub.earlystop.rule._DE_ANSWER`, ADR-2194 "Early stop" decision 7): a
+    nominalised infinitive and the undeclined participle "bevorzugt" have the letters of a verb form, and a verb form
+    counts wherever it starts within 200 characters after the request words, also in a clause of its own - a finite
+    form of a simple verb and the plural "vorschlagen" of a subordinate clause as well -, so the request reads as
+    answer-only - pinned here, so a change of either is a decision."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is True
+
+
+@pytest.mark.parametrize(
+    ("prompt", "only"),
+    [
+        ("Fasst du die Datei an und führst beide zusammen?", False),
+        ("Schlägst du den Termin nach und trägst ihn vor?", False),
+        ("Kannst du den Build prüfen und schauen, ob er grün ist?", False),  # answer-only in version 3
+        ("Prüfst du den Build und schaust, ob er grün ist?", False),  # answer-only in version 3
+        ("Wie ich es beschreibe, kannst du den Test reparieren?", False),
+        ("Fasst du mir bitte die Änderungen zusammen?", True),
+        ("Schlagt ihr mir eine Lösung vor?", True),
+        ("Prüfst du, ob der Build grün ist?", True),
+    ],
+)
+def test_a_join_inside_or_before_a_german_answer_verb_makes_the_request_work(prompt: str, only: bool) -> None:
+    """Review 1 of #2454 at 4d73237: the gap between a verb and its particle or "ob" (`rule._DE_GAP`) holds no "und",
+    "sowie", "oder" or "aber", so a part joined inside it asks for work; a verb form before the request words does not
+    count (finding 2). The unjoined split forms stay answer-only."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is only
+
+
+@pytest.mark.parametrize(
+    ("prompt", "only"),
+    [
+        ("Kannst du umsetzen, was du vorschlägst?", False),
+        ("Kannst du den Fix so bauen, wie es der Reviewer vorschlägt?", False),
+        ("Baust du den Fix so, wie du ihn vorschlägst?", False),
+        ("Setzt ihr um, was ihr vorschlagt?", False),  # answer-only in version 3
+        ("Kannst du den Fix so bauen, wie ich ihn vorschlage?", False),  # answer-only in version 3
+        ("Kannst du umsetzen, was der Reviewer zusammenfasst?", False),
+        ("Kannst du den Test so reparieren, wie ich es zusammenfasse?", False),
+        ("Kannst du mir eine Lösung vorschlagen?", True),
+        ("Schlägst du mir eine Lösung vor?", True),
+        ("Kannst du die Änderungen zusammenfassen?", True),
+        ("Fasst du mir bitte die Änderungen zusammen?", True),
+    ],
+)
+def test_a_joined_finite_form_of_a_separable_answer_verb_is_no_answer_verb(prompt: str, only: bool) -> None:
+    """Review 2 of #2454 at 614709c: a separable answer verb with its particle before it counts only in the infinitive
+    (`rule._DE_JOINED`), because its finite forms of that kind ("vorschlägst", "vorschlagt", "zusammenfasst") stand
+    only at the end of a subordinate clause, so such a clause does not make the request answer-only. The infinitive
+    and the split forms of a main clause stay answer-only."""
+    assert COMPILED is not None
+    assert early_stop.asks_only(COMPILED, prompt) is only
+
+
 def test_the_platforms_sender_line_is_no_persons() -> None:
     assert COMPILED is not None
     assert early_stop.from_platform(COMPILED, PLATFORM)
