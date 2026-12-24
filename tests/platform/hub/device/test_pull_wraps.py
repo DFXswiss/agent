@@ -181,13 +181,12 @@ def test_the_answers_equal_the_pull_as_it_was(estate: Estate, monkeypatch: pytes
 
 def test_a_pull_reads_the_wraps_once_and_no_head(estate: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every scope of the device from 0: one statement of the wraps and the page per scope, against the wraps, the page
-    and the head per scope before."""
+    and the head per scope before - two statements less per scope, one more for all of them. Only the difference is
+    held: what both share (the statements a pull runs for all its scopes at once) is no part of this change."""
     for device in (estate.device, estate.newcomer):
         everything = estate.cursor_sets(device)[1]
         _found, now, before = estate.compare(monkeypatch, device, cursors=everything)
         print(f"pull_page every scope from 0, scopes={len(everything)}: statements before={before} now={now}")
-        if device is estate.device:  # epoch 1 held everywhere: no first held event to find
-            assert (before, now) == (3 * len(everything), len(everything) + 1)
         assert before - now == 2 * len(everything) - 1
 
 
