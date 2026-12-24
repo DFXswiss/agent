@@ -40,7 +40,7 @@ them:
   While the hub leads every pull request (`Done.leads`, switch `hub_leads_pulls`) and the records decide, a red head
   that only the time limit of its light jobs ended (`Assessment.light_timed_out`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
-  a head still red `RERUN_WAIT_SECONDS` after it is fixed as before.
+  that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.
   The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
   (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
   cancelled) and reopened on the same head gets a new dispatch, recovery and cancel at its next close.
@@ -426,10 +426,12 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
 
 def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
     """A red light check: re-run once, then fix only once the re-run is red again or had its time (ADR-1467 §2); one
-    that only its time limit ended is started once more first while the hub leads (`_restarted`)."""
+    that only its time limit ended is started once more first while the hub leads (`_restarted`), and that start is the
+    head's one retry: still red after it, the head is fixed."""
     if _restarted(view, assessment, done, now, want):
         return
-    if light.manual_retry(view.repo) or light.platform_runs(view.repo):
+    retried = done.leads and done.restarted_at is not None
+    if retried or light.manual_retry(view.repo) or light.platform_runs(view.repo):
         want("fix_checks")  # a check of the platform is no GitHub run to re-run (`light.PLATFORM`)
         return
     rerun = intent_key(view.repo, view.number, view.head_sha, "ci_rerun")

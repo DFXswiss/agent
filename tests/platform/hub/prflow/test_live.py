@@ -610,12 +610,14 @@ def _intent(
     head: str = HEAD,
     mode: str = "live",
     org: UUID = ORG,
+    reason: str | None = None,
 ) -> str:
     key = UUID(str(uuid7())).hex * 2
+    detail = {"description": "review1_missing", **({} if reason is None else {"reason": reason})}
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
         " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, %s, %s, %s)",
-        (uuid7(), org, repo, head, kind, key, mode, json.dumps({"description": "review1_missing"}), at),
+        (uuid7(), org, repo, head, kind, key, mode, json.dumps(detail), at),
     )
     return key
 
@@ -771,18 +773,27 @@ def test_a_recovery_the_assessment_still_allows_is_written(
     assert (_runs(owner), [write.kind for write in writer.writes]) == ({key: "done"}, ["ci_recover"])
 
 
-def test_a_recovery_is_also_written_while_only_the_time_limit_ended_the_light_checks(
-    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+LIMITED = dataclasses.replace(ALLOWING, light="failed", light_timed_out=True)
+
+
+@pytest.mark.parametrize(("assessment", "sent"), [(LIMITED, "time_limit"), (ALLOWING, None)], ids=["limited", "lost"])
+def test_the_second_start_after_a_time_limit_and_the_recovery_of_a_lost_start_never_both_go_out(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, assessment: Assessment, sent: str | None
 ) -> None:
+    """Both wait for one head: each is written only for its own reason, so the head gets exactly one start."""
     repo = _seed(owner)
-    key = _intent(owner, repo, "ci_recover", clock())
+    keys = {reason: _intent(owner, repo, "ci_recover", clock(), reason=reason) for reason in (None, "time_limit")}
     writer = Recording()
-    limited = dataclasses.replace(ALLOWING, light="failed", light_timed_out=True)
-    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(limited)) == {"done": 1}
-    assert _runs(owner) == {key: "done"}
-    assert live._recoverable(limited)
-    assert not live._recoverable(dataclasses.replace(limited, light_timed_out=False))
-    assert not live._recoverable(dataclasses.replace(limited, review1="defects"))
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(assessment)) == {"done": 1, "stale": 1}
+    assert [write.detail.get("reason") for write in writer.writes] == [sent]
+    assert _runs(owner) == {key: "done" if reason == sent else "stale" for reason, key in keys.items()}
+
+
+def test_only_a_light_run_its_time_limit_ended_after_a_clean_review_1_is_started_once_more() -> None:
+    assert live._time_limited(LIMITED)
+    assert not live._time_limited(dataclasses.replace(LIMITED, light_timed_out=False))
+    assert not live._time_limited(dataclasses.replace(LIMITED, review1="defects"))
+    assert not live._time_limited(dataclasses.replace(LIMITED, light="pending"))
 
 
 @pytest.mark.parametrize(

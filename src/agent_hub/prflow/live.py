@@ -33,7 +33,8 @@ Each intent is carried out at most once:
    head again. A `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun` or `ci_approve` is decided on the
    assessment of the head, so the job asks the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`):
    Ready needs `ready_allowed`, a draft hold a hold, a dispatch or recovery a clean Review 1 and missing light checks
-   (a recovery also light checks that only their time limit ended, `_recoverable`), a re-run failed light checks, the
+   (the second start after a time limit, a recovery with the detail `reason` = `plan.TIME_LIMIT`, needs light checks
+   that only their time limit ended instead, `_time_limited`), a re-run failed light checks, the
    approval of a fork's held runs `fork_approval_allowed`. An
    assessment of exactly the head that refuses makes the intent `stale`; without one (the facts are not fresh, the
    assessor failed or answered another head) nothing is recorded and the intent is tried again by the next pass,
@@ -118,22 +119,26 @@ def _light_missing(assessment: Assessment) -> bool:
     return assessment.review1 == "clean" and assessment.light == "missing"
 
 
-def _recoverable(assessment: Assessment) -> bool:
-    """The light checks are missing, or only their time limit ended them (`plan.TIME_LIMIT`)."""
-    limited = assessment.light == "failed" and assessment.light_timed_out
-    return _light_missing(assessment) or (assessment.review1 == "clean" and limited)
+def _time_limited(assessment: Assessment) -> bool:
+    return assessment.review1 == "clean" and assessment.light == "failed" and assessment.light_timed_out
+
+
+def restarts(kind: str, detail: Mapping[str, Any]) -> bool:
+    """The intent is the second start of a light run that only its time limit ended (`plan.TIME_LIMIT`). It and the
+    recovery of a lost start never stand for each other, so a head gets one start for one reason (`_time_limited`)."""
+    return kind == "ci_recover" and detail.get("reason") == TIME_LIMIT
 
 
 RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
     "ready": lambda assessment: assessment.ready_allowed,
     "draft_hold": lambda assessment: bool(assessment.holds),
     "ci_dispatch": _light_missing,
-    "ci_recover": _recoverable,
+    "ci_recover": _light_missing,
     "ci_rerun": lambda assessment: assessment.light == "failed",
     "ci_approve": lambda assessment: assessment.fork_approval_allowed,
 }
 """The writes decided on the assessment of the head, and what the assessment must still say right before the write
-(module docstring, step 1)."""
+(module docstring, step 1); the second start after a time limit has a check of its own (`restarts`)."""
 
 PAGES = 10
 """The most pages of `LIVE_LIMIT` pending intents one pass reads, so deferred intents never starve newer ones for a
@@ -379,8 +384,8 @@ class GitHubWriter:
         }
         # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
         # The one retry that is the hub's: the second start of a run that only its time limit ended (`TIME_LIMIT`).
-        limited = write.kind == "ci_recover" and write.detail.get("reason") == TIME_LIMIT
-        if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo) and not limited:
+        manual = light.manual_retry(write.repo) and not restarts(write.kind, write.detail)
+        if write.kind in {"ci_rerun", "ci_recover"} and manual:
             raise WriteRefused("manual_retry")
         # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
         if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):
@@ -563,10 +568,12 @@ def _inputs(write: Write, name: str) -> dict[str, Any]:
     return {"ref": write.head_ref, "inputs": inputs}
 
 
-def _allowed(connection: Any, pull: store.Pull, kind: str, assessor: Assessor) -> bool | None:
+def _allowed(
+    connection: Any, pull: store.Pull, kind: str, detail: Mapping[str, Any], assessor: Assessor
+) -> bool | None:
     """The assessment of the head still allows a write decided on it (`RECHECK`); any other write is allowed. None
     without an assessment of exactly the head: the assessor answered none or another head, or failed."""
-    check = RECHECK.get(kind)
+    check = _time_limited if restarts(kind, detail) else RECHECK.get(kind)
     if check is None:
         return True
     try:
@@ -596,7 +603,7 @@ def _revalidated(connection: Any, row: Sequence[Any], assessor: Assessor) -> Wri
     # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
     if at_head == (kind == "ci_cancel"):
         return "stale"
-    allowed = _allowed(connection, pull, str(kind), assessor)
+    allowed = _allowed(connection, pull, str(kind), dict(detail), assessor)
     if allowed is None:
         return DEFERRED
     if not allowed:

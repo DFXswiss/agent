@@ -27,7 +27,8 @@ the question `ask` with `ci_lost` (`plan._light`), which the view of the intents
 Every other intent goes through `live._one`, the claim of `prflow.live`: the advisory lock of its key, the check that no
 other process ran it, the revalidation against the reader's newest row and the assessment of exactly its head with the
 review columns (`start.StartAssessor`, on kept facts of any age without fresh ones: a clean Review 1 and missing light
-checks, `live.RECHECK`), the claim committed before the call, the call outside every transaction and its outcome in a
+checks, `live.RECHECK`; the second start after a time limit only on fresh facts, `_deciding`, since the kept ones cannot
+say what ended a run), the claim committed before the call, the call outside every transaction and its outcome in a
 second transaction - so each intent is carried out at most once, also when `prflow.live` runs as well. The write
 (`Dispatcher.write`) refuses a repository outside the organization's scope (`refused:not_found`, `Scope.permits`, as the
 coordination executor does) and otherwise sends the dispatches of `live.GitHubWriter` - each light workflow of the
@@ -90,6 +91,7 @@ from agent_hub.mergepolicy import inputs
 
 from . import live, store
 from .assessors import Assessor
+from .facts import FactsAssessor
 from .plan import RECORDS_WRITES
 from .start import StartAssessor
 
@@ -281,10 +283,17 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor
     return live._one(pool, row, now, dispatcher.bound(trusted), assessor)
 
 
+def _deciding(row: Sequence[Any]) -> Assessor:
+    """The assessor of one pending start: the kept facts of any age for a head whose light checks never ran
+    (`start.StartAssessor`). The second start after a time limit (`live.restarts`) is decided on fresh facts alone:
+    kept ones name a run that was seen `pending`, which would spend the start as `stale` without sending it, and those
+    of an earlier head name it `missing`. Without fresh facts it waits for a later pass."""
+    return FactsAssessor(records=True) if live.restarts(str(row[4]), row[6]) else StartAssessor()
+
+
 def run_pass(pool: Any, now: datetime, dispatcher: Any, assessor: Assessor | None = None) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome (`held:<code>`, `locked`, `deferred`, `stale`, `done`,
     `refused:<code>`, `failed`, `error`, `read_failed`)."""
-    deciding = StartAssessor() if assessor is None else assessor
     counted: dict[str, int] = {}
     start = now - store.LIVE_WINDOW
     # after the position the last pass stopped at, else the oldest; `_PENDING` reads nothing older than the window
@@ -294,7 +303,7 @@ def run_pass(pool: Any, now: datetime, dispatcher: Any, assessor: Assessor | Non
         with transaction(pool) as connection:
             rows = connection.execute(_PENDING, (start, after[0], after[1], LIMIT)).fetchall()
         for row in rows:
-            name = _one(pool, row, now, dispatcher, deciding)
+            name = _one(pool, row, now, dispatcher, _deciding(row) if assessor is None else assessor)
             counted[name] = counted.get(name, 0) + 1
             handled += name not in (live.DEFERRED, "locked", READ_FAILED) and not name.startswith("held:")
         if len(rows) < LIMIT:

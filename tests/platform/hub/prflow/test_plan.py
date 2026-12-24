@@ -607,6 +607,10 @@ def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hu
     assert kinds(current, limited, done=waited) == ["status"]
     over = replace(recorded, restarted_at=NOW - timedelta(seconds=planner.RERUN_WAIT_SECONDS))
     assert kinds(current, limited, done=over) == ["fix_checks", "status"]
+    # that start is the head's one retry, also in a repository whose red runs the hub re-runs
+    rerunnable = assessment(light="failed", light_rerunnable=True)
+    assert kinds(view(), rerunnable, done=leading) == ["ci_rerun", "status"]
+    assert kinds(view(), rerunnable, done=over) == ["fix_checks", "status"]
     # as before: a red check of its own, the switch off, the comments deciding, and the platform's own light checks
     for verdict, done, repo in (
         (assessment(light="failed"), leading, "DFXswiss/agent"),
