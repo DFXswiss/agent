@@ -1333,12 +1333,12 @@ def _device_facts(
     *,
     now: datetime,
     switches: Switches = OFF,
-    responsible: UUID | None = None,
+    responsible: review_records.Held | None = None,
 ) -> tuple[frozenset[str], RegistrationRequest, readying.Decision | None, review_records.Decision | None]:
     """The features the parent's device announced (one statement with its runner version), the request as the hub
     decides it (`_review_fallback`, ADR-1882 amendment of 2026-12-23), the decision of H3e (`_ready_decision`) and the
-    one of the record the registration names (`_record_decision`; `responsible` the task H3f holds beside the
-    session's, `review_records.responsible`), each decided once and reused for the refusal and the answer (ADR-1191)."""
+    one of the record the registration names (`_record_decision`; `responsible` what H3f read before it held the task
+    rows, `review_records.responsible`), each decided once and reused for the refusal and the answer (ADR-1191)."""
     announced, running = features_and_version(connection, parent.device_id)
     decided = _review_fallback(connection, request, task, parent, now=now, announced=announced)
     readied = _ready_decision(connection, decided, task, announced, running)
@@ -1357,7 +1357,7 @@ def _record_decision(
     switches: Switches,
     running: int | None,
     now: datetime,
-    responsible: UUID | None = None,
+    responsible: review_records.Held | None = None,
 ) -> review_records.Decision | None:
     """The decision on the one record a registration names (`RegistrationRequest.records`), by its kind: H3f
     (`review_records.decide`, a review record, only with `pull_records`), H3g (`local_ci_records.decide`, a local CI
@@ -1957,16 +1957,17 @@ def _audit_decision(
 
 def _held_tasks(
     connection: Connection, request: RegistrationRequest, session: _Session, *, switches: Switches
-) -> tuple[TaskRow, UUID | None]:
+) -> tuple[TaskRow, review_records.Held | None]:
     """The session's task held for the registration, and with it, in one statement in the order of their IDs, the task
     responsible for a reviewed pull request whose findings open to-dos there (H3f, ADR-2294 point 6;
-    `review_records.responsible`, `review.held_tasks`), with that task's ID (None when none is held beside it)."""
-    responsible = review_records.responsible(
+    `review_records.responsible`, `review.held_tasks`), with what H3f read before (`review_records.Held`: the
+    repository's listing and that task; None when it read nothing)."""
+    held = review_records.responsible(
         connection, request.type, request.review_record, switches=switches, org=session.org_id
     )
     own = UUID(str(session.task_id))
-    tasks = lock_tasks(connection, review.held_tasks(own, responsible))
-    return cast(TaskRow, tasks.get(own)), responsible
+    tasks = lock_tasks(connection, review.held_tasks(own, None if held is None else held.task))
+    return cast(TaskRow, tasks.get(own)), held
 
 
 def register(

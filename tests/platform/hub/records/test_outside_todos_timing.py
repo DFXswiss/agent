@@ -9,10 +9,11 @@ them (`PULLS` x `RECORDS` / 2 to-dos that name a row instead of a repository) -,
 `REPO#1`, created by the measured task.
 
 Measured, `ROUNDS` times each, on a new head of the measured pull request pushed by its task (not measured), through
-`POST /v1/device/operations`: a Review 1 record whose `task_todo` finding opens a to-do of the row's task (the task of
-the row read by keys without a lock, `review.RESPONSIBLE_OUTSIDE`, held with the session's task, its facts and the row
-held after them), the same verdict of a session of another task (`not_core`, the row's task read and held as well), a
-verdict of a pull request without a row (`not_core`, both reads of the responsible task find none), `task.todo_list`
+`POST /v1/device/operations`: a Review 1 record whose `task_todo` finding opens a to-do of the row's task (the listing,
+`review_records.REPO_LISTED`, which finds none, then the task of the row read by keys without a lock,
+`review.RESPONSIBLE_OUTSIDE`, held with the session's task, its facts and the row held after them), the same verdict of
+a session of another task (`not_core`, the row's task read and held as well), a verdict of a pull request without a row
+(`not_core`, the task of a row read and found none), `task.todo_list`
 of the measured task with to-dos outside on its first page (the names of their rows, `store.OUTSIDE_NAMES`, one
 statement by primary key), `task.todo_done` of the round's to-do naming the pull request outside at the row's head,
 and a Review 2 record that opens it again; and `GET /v1/tasks/{task}/todos`, its first page (to-dos outside) and the
@@ -31,7 +32,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import timing
-from agent_hub.operations import limits
+from agent_hub.operations import limits, review_records
 from agent_hub.records import review, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -188,9 +189,11 @@ def test_every_call_of_the_todos_outside_the_core_repositories_stays_below_100_m
 
 
 def _reads_by_keys(figures: timing.Timings) -> None:
-    """The new path ran: the task of the row (`review.RESPONSIBLE_OUTSIDE`) in the registration, and the names of the
-    rows (`store.OUTSIDE_NAMES`) in the registration and in the task's list, compared by the hub's shape digest."""
+    """The new path ran: the listing (`review_records.REPO_LISTED`) and the task of the row
+    (`review.RESPONSIBLE_OUTSIDE`) in the registration, and the names of the rows (`store.OUTSIDE_NAMES`) in the
+    registration and in the task's list, compared by the hub's shape digest."""
     shapes = {(kept.owner, kept.shape.digest) for kept in figures.snapshot().statements}
+    assert (REGISTER, timing.shape_of(review_records.REPO_LISTED).digest) in shapes
     assert (REGISTER, timing.shape_of(review.RESPONSIBLE_OUTSIDE).digest) in shapes
     assert (REGISTER, timing.shape_of(store.OUTSIDE_NAMES).digest) in shapes
     assert (TASK_LIST, timing.shape_of(store.OUTSIDE_NAMES).digest) in shapes

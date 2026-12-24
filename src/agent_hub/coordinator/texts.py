@@ -186,10 +186,10 @@ that the hub's machine does not drive; the session's brief says the same (images
 coordinator")."""
 HAND_BACK_STEP_OUTSIDE = (
     "2. Run its process yourself, as without the working mode coordinator: the repository's rules (CONTRIBUTING.md and"
-    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository is"
-    " a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask for it;"
-    " where the organization does not list its repository at all, step 2a holds instead, without a review comment,"
-    " Ready or merge of yours."
+    " the documents it names), Review 1 until it finds no defect, the light checks and Review 2; where its repository"
+    " is a listed one, also the comment of Review 1, Ready and the merge only where your task's instructions ask"
+    " for it; where the organization does not list its repository at all, step 2a holds instead, without a review"
+    " comment, Ready or merge of yours."
 )
 """Step 2 of a hand-back while the hub keeps pull requests outside the core repositories (`HAND_BACK_OUTSIDE`): it asks
 for no review comment, no Ready and no merge of a pull request outside them."""

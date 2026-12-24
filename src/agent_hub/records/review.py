@@ -59,14 +59,12 @@ repository or pull request, or none responsible."""
 RESPONSIBLE_OUTSIDE: LiteralString = (
     "SELECT p.task_id FROM hub.pull_record_pull p JOIN hub.task t ON t.id = p.task_id AND t.org_id = p.org_id"
     " WHERE p.org_id = %(org)s AND p.repo = lower(%(repo)s) AND p.number = %(number)s"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = p.org_id AND r.full_name = p.repo"
-    " AND r.unlisted_at IS NULL)"
 )
 """The task of the row of `hub.pull_record_pull` of the pull request `owner/name#number` outside the core repositories
 (switch `pull_records_all_repositories`), the task responsible for it there, read without a lock like
-`RESPONSIBLE_OF` and only when that found none (`responsible_of` with `beyond`): one probe of `pull_record_pull_key`,
-one of the task's primary key and one of `core_repo_listed_name`, so a repository the organization lists, also for the
-overview only, has none."""
+`RESPONSIBLE_OF` and instead of it, only for a repository the organization does not list at all (`responsible_of` with
+`outside`, from the listing the registration read first): one probe of `pull_record_pull_key` and one of the task's
+primary key."""
 OPEN_TODOS: LiteralString = "SELECT open_todos FROM hub.task WHERE id = %(task)s AND org_id = %(org)s"
 """The count of open to-dos of the responsible task, whose row the registration holds already (primary key)."""
 DONE: LiteralString = (
@@ -161,21 +159,19 @@ def responsible_of(
     org: UUID,
     repo: str,
     number: int,
-    beyond: bool = False,
+    outside: bool = False,
 ) -> UUID | None:
     """The task responsible for the pull request `repo#number` whose row the registration holds beside the session's
     task (`held_tasks`, module docstring), read before any task row is held: only while findings open to-dos
     (`classes`) and one of `findings` could open one (`opens`), else None without a statement. A pull request without a
-    responsible task, or of a repository the organization does not coordinate, has none (`RESPONSIBLE_OF`). With
-    `beyond` (switch `pull_records_all_repositories`, `agent_hub.records.outside.on`) a pull request of a repository
-    the organization does not list at all has the task of its row (`RESPONSIBLE_OUTSIDE`, read only after
-    `RESPONSIBLE_OF` found none)."""
+    responsible task, or of a repository the organization does not coordinate, has none (`RESPONSIBLE_OF`). `outside`
+    (a repository the organization does not list at all, while `pull_records_all_repositories` is on, decided by the
+    caller from the listing it read, `agent_hub.operations.review_records.responsible`) reads the task of the pull
+    request's row instead (`RESPONSIBLE_OUTSIDE`): one statement either way."""
     if not classes(switches) or not opens(findings):
         return None
     params = {"org": org, "repo": repo, "number": number}
-    row = connection.execute(RESPONSIBLE_OF, params).fetchone()
-    if row is None and beyond:
-        row = connection.execute(RESPONSIBLE_OUTSIDE, params).fetchone()
+    row = connection.execute(RESPONSIBLE_OUTSIDE if outside else RESPONSIBLE_OF, params).fetchone()
     return None if row is None or row[0] is None else UUID(str(row[0]))
 
 

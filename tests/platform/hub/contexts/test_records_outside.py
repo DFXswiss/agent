@@ -19,14 +19,14 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import Any
+from uuid import UUID
 
 import pytest
 
 from agent_hub import features
 from agent_hub.features import Switches
-from agent_hub.operations import limits
+from agent_hub.operations import limits, review_records
 from agent_hub.records import review
-from agent_hub.records.store import Finding
 from tests.platform.feature_switches import without
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import done, involve
@@ -190,36 +190,47 @@ def test_a_todo_finding_outside_opens_a_todo_of_the_task_of_the_row(ops: Ops) ->
     assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 1, 1)]
 
 
-TODOS_ON = Switches("dev", frozenset({features.FINDING_CLASSES, features.TASK_TODOS}))
+OUTSIDE_TODOS = Switches(
+    "dev",
+    frozenset(
+        {features.PULL_RECORDS, features.PULL_RECORDS_ALL_REPOSITORIES, features.FINDING_CLASSES, features.TASK_TODOS}
+    ),
+)
+
+
+def todo_record() -> review_records.RecordFacts:
+    """The facts of a review record of `REPO#544` at `HEAD` with one `task_todo` finding."""
+    given = {"repo": REPO, "number": 544, "head_sha": HEAD, "run": 1, "passes": 1, "models": ["model-a"]}
+    return review_records.RecordFacts.model_validate({**given, "findings": [{"class": "task_todo"}]})
 
 
 def test_the_task_of_the_row_is_read_by_keys(ops: Ops) -> None:
-    """`review.RESPONSIBLE_OUTSIDE` (ADR-1191, #2434): with scans off it reads the row by `pull_record_pull_key`, the
-    task by its primary key and the list of the organization by `core_repo_listed_name` - no sequential scan, no sort;
-    a repository the organization lists, also for the overview only, has no task there."""
+    """`review_records.REPO_LISTED` and `review.RESPONSIBLE_OUTSIDE` (ADR-1191, #2434): with scans off the listing is
+    read by `core_repo_listed_name`, the row by `pull_record_pull_key` and its task by its primary key - no sequential
+    scan, no sort; a repository the organization lists for the overview only reads no task of a row."""
     task, session = ops.session()
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
-    findings = [Finding("task_todo")]
+    named: dict[str, Any] = {"switches": OUTSIDE_TODOS, "org": ops.desk.org}
     with ops.hub.pool.connection() as connection, connection.transaction():
         for setting in ("enable_seqscan", "enable_bitmapscan"):
             connection.execute(f"SET LOCAL {setting} = off")
         explaining: Any = Explaining(connection)
-        params: dict[str, Any] = {"switches": TODOS_ON, "org": ops.desk.org, "repo": REPO, "number": 544}
-        assert str(review.responsible_of(explaining, findings, **params, beyond=True)) == task
-        assert review.responsible_of(explaining, findings, **params) is None
-    assert [query for query, _plan in explaining.plans] == [
-        review.RESPONSIBLE_OF,
-        review.RESPONSIBLE_OUTSIDE,
-        review.RESPONSIBLE_OF,
-    ]
-    plan = explaining.plans[1][1]
-    assert "Seq Scan" not in plan, plan
-    assert "Sort" not in plan, plan
-    for index in ("pull_record_pull_key", "task_pkey", "core_repo_listed_name"):
-        assert index in plan, (index, plan)
+        held = review_records.responsible(explaining, review_records.TYPE, todo_record(), **named)
+    assert held == review_records.Held(None, UUID(task))
+    assert [query for query, _plan in explaining.plans] == [review_records.REPO_LISTED, review.RESPONSIBLE_OUTSIDE]
+    indexes = (("core_repo_listed_name",), ("pull_record_pull_key", "task_pkey"))
+    for (_query, plan), used in zip(explaining.plans, indexes, strict=True):
+        assert "Seq Scan" not in plan, plan
+        assert "Sort" not in plan, plan
+        for index in used:
+            assert index in plan, (index, plan)
     overview(ops)
     with ops.hub.pool.connection() as connection:
-        assert review.responsible_of(connection, findings, **params, beyond=True) is None
+        found = review_records.responsible(connection, review_records.TYPE, todo_record(), **named)
+    assert found is not None
+    assert found.task is None
+    assert found.listing is not None
+    assert found.listing[1] is False
 
 
 def added(ops: Ops, session: str) -> str:
