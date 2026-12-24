@@ -22,8 +22,8 @@ registration runs in one transaction:
 4. The task row is locked without waiting (`taskstate.try_lock_tasks`, `ROW_LOCK SKIP LOCKED`): the registration
    holds the audit lock already, and a session's transition locks the task first and audits afterwards, so waiting for
    the row closed a cycle (`_held`); a row another writer holds answers `503 unavailable` with `Retry-After: 1`
-   (`agent_hub.errors.busy`), nothing is stored, and the runner sends the registration again. While the task moves off a device short of
-   room (ADR-631, no gate since ADR-1284: a release mark of one of its sessions is open, or its main session is
+   (`agent_hub.errors.busy`), nothing is stored, and the runner sends the registration again. While the task moves
+   off a device short of room (ADR-631, no gate since ADR-1284: a release mark of one of its sessions is open, or its main session is
    `stopping` with `device_short` and no person asked to stop it, `session.control` `stop`), the registration is
    refused with
    `503 unavailable` (`detail.reason` `device_short`, `Retry-After`) and nothing is stored: the runner registers it

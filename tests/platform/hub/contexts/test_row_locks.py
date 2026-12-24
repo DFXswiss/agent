@@ -461,7 +461,8 @@ def test_a_registration_takes_a_held_task_without_waiting(ops: Ops) -> None:
     unknown = UUID(int=1)
     with ops.hub.pool.connection() as connection, connection.transaction():
         found = taskstate.try_lock_tasks(connection, [UUID(task), unknown])
-        assert found is not None and list(found) == [UUID(task)]
+        assert found is not None
+        assert list(found) == [UUID(task)]
         assert not _probe(ops, f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", task)  # it holds it
     with ops.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (task,))  # an insert that names the task
