@@ -19,6 +19,8 @@ export type EpicRead =
 
 /** The reads asked per store and sign-in (`generation`) and epic: true once read, false once failed. */
 const asked = new WeakMap<object, Map<string, Promise<boolean>>>();
+/** The reads that ended, per store, sign-in and epic: a part that asks after the end knows it at once. */
+const ended = new WeakMap<object, Map<string, boolean>>();
 
 const none = (): null => null;
 
@@ -37,10 +39,13 @@ export function useEpic(epic: string | null): EpicRead | null {
     asked.set(app.store, reads);
     let read = reads.get(key);
     if (read === undefined) {
+      const outcomes = ended.get(app.store) ?? new Map<string, boolean>();
+      ended.set(app.store, outcomes);
       read = loadTask(app.tasks, epic).then(
         () => true,
         () => false,
       );
+      void read.then((ok) => outcomes.set(key, ok));
       reads.set(key, read);
     }
     let live = true;
@@ -53,5 +58,6 @@ export function useEpic(epic: string | null): EpicRead | null {
   }, [app, epic, key, row]);
   if (epic === null) return null;
   if (row !== null) return { status: 'ready', row };
-  return failed === key ? { status: 'unreadable' } : { status: 'loading' };
+  const unreadable = failed === key || (key !== null && ended.get(app.store)?.get(key) === false);
+  return unreadable ? { status: 'unreadable' } : { status: 'loading' };
 }
