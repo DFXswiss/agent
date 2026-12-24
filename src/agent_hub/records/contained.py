@@ -59,10 +59,11 @@ _UPSERT: LiteralString = " ON CONFLICT (repo_id) DO UPDATE SET requested_at = EX
 TASK: LiteralString = (
     "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) SELECT r.id, r.org_id, %(now)s"
     " FROM hub.core_repo r WHERE r.id IN (SELECT x.repo_id FROM hub.core_pull_task x WHERE x.task_id = %(task)s)"
-    + _UPSERT
+    " ORDER BY r.id" + _UPSERT
 )
 """Every repository the task has a link in, each once (the links by `core_pull_task_task`, the repositories by their
-primary key): a change of the task's count of open to-dos."""
+primary key), in the order of their keys, so two writers that queue several repositories lock their rows in one order:
+a change of the task's count of open to-dos."""
 REPO: LiteralString = (
     "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) SELECT r.id, r.org_id, %(now)s"
     " FROM hub.core_repo r WHERE r.id = %(repo)s" + _UPSERT
@@ -71,11 +72,11 @@ REPO: LiteralString = (
 LINKED: LiteralString = (
     "INSERT INTO hub.release_todos_due (repo_id, org_id, requested_at) SELECT p.repo_id, p.org_id, %(now)s"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s AND p.state = 'merged'"
-    " WHERE r.org_id = %(org)s AND r.full_name = %(name)s AND r.unlisted_at IS NULL" + _UPSERT
+    " WHERE r.org_id = %(org)s AND r.full_name = %(name)s AND r.unlisted_at IS NULL AND r.coordinated" + _UPSERT
 )
 """The repository of a merged pull request a device named by `owner/name` (`core_repo_listed_name`, then
-`core_pull_repo_id_number_key`): a new task link of it; nothing for a pull request that is not merged, or that the hub
-has not read yet."""
+`core_pull_repo_id_number_key`): a new task link of it; nothing for a pull request that is not merged, that the hub
+has not read yet, or of a repository the hub does not coordinate (the records' scope, a listed coordinated one)."""
 DUE: LiteralString = (
     "SELECT repo_id, requested_at FROM hub.release_todos_due WHERE counted_at IS NULL ORDER BY requested_at LIMIT %s"
 )

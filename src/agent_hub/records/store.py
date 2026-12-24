@@ -68,7 +68,13 @@ Writes
   task's count of open to-dos - `insert_record` when its findings open or reopen to-dos, `add_todo`, `finish_todo`,
   `drop_todo` and `reopen_todo` - queues the repositories the task has a link in as its last statement
   (`contained.TASK`), after the task's row and the pull request's row, when its caller passes `count_contained` (the
-  switch on); without it, not one statement more.
+  switch on); without it, not one statement more. `add_order_todos` queues nothing: it writes the to-dos of a task
+  that its caller's transaction creates, and no link names that task yet (a row of `hub.core_pull_task` names a task
+  that exists: `agent_hub.pulls.tasks.link_operation`, `link_title`), so `contained.TASK` would find no repository.
+  The task's later link of a merged pull request queues its repository - a device's link at the end of
+  `agent_hub.contexts.involvement.register` (`contexts/involvement.py:274`), a title link at the end of the pull
+  request's writer (`pulls/store.py:788`, `pulls/handoff.py:488`) - and a linked pull request that merges later
+  reaches the count through its new stage row (`glance/check.py:292`).
 
 Reads (`PAGE` rows a page, keyset pagination)
 - `record` by its ID; `records_of_pull` newest first; `head_records` the review record of each run and the newest
@@ -859,7 +865,8 @@ def add_order_todos(
     identity), and the task's count, in three statements (the task's organization, its count, the to-dos). The task
     has no to-do yet, so the positions start at 1 without a read of the highest one. At most `MAX_ORDER_TODOS`
     (`params_invalid` with the reason `order_todos_limit` beyond, before anything is written); an ID that exists already
-    is `conflict` (reason `todo_exists`) and nothing stays written."""
+    is `conflict` (reason `todo_exists`) and nothing stays written. It queues no count of a release pull request: the
+    new task has no link yet, and its later link queues one (module docstring, the count of a release pull request)."""
     if not todos or len(todos) > lists.MAX_ORDER_TODOS:
         raise _refuse("params_invalid", "order_todos_limit")
     with connection.transaction():

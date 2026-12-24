@@ -965,8 +965,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "release_todos_due": (
             "3c",
             "the open request of the count of a repository's release pull requests, overwritten by every new request"
-            " and marked by the job records.contained; the count is in core_pull.contained_open_todos, whose changes"
-            " core_pull keeps (20261224090000_release_todos_due)",
+            " and marked by the job records.contained; the count is a kept column of the release pull request's row"
+            " of core_pull, whose changes core_pull keeps (20261224090000_release_todos_due)",
         ),
         "task_count_job": (
             "3c",

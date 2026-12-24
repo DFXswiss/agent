@@ -222,14 +222,7 @@ def register(
         (operation_id, session.wg_id, epoch, tag, session.task_id, session.session_id, role, sealed, operation[3], now),
     ).fetchone()
     if stored is None:
-        found = cast(tuple[Any, ...], _find(connection, operation_id))
-        if found[2] != session.session_id or not _same(found, epoch, tag, role):
-            raise HubError("id_conflict")
-        changes = same.record(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else []
-        if changes:
-            _mark(connection, session, device, changes, now=now)
-        else:
-            recorder.unchanged()
+        _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
         return True
     # the rows of the pull request's links are locked before the audit lock (the lock order of the link writers,
     # `watch._reread`); under the audit lock only the link this request inserted is marked (`same.join`, the row the
@@ -278,8 +271,31 @@ def register(
         changes = same.net(connection, session.wg_id, links, links.held | {(epoch, tag)})
         _mark(connection, session, device, changes, now=now)
     if count_contained and linked and pull is not None:
-        contained.queue_linked(connection, session.org_id, pull, operation[3])  # last: after every other row
+        contained.queue_linked(connection, session.org_id, pull, now)  # last: after every other row
     return False
+
+
+def _replay(
+    connection: Connection,
+    session: store.SessionRow,
+    device: UUID,
+    operation_id: str,
+    row: tuple[int, str, str],
+    *,
+    aliases: Sequence[tuple[int, str]],
+    now: datetime,
+) -> None:
+    """A replay of the stored row of `operation_id` (`register`): the same session, epoch, tag and role (`row`), else
+    `id_conflict`; it writes nothing but the marks of `aliases` that changed (`same.record`)."""
+    epoch, tag, role = row
+    found = cast(tuple[Any, ...], _find(connection, operation_id))
+    if found[2] != session.session_id or not _same(found, epoch, tag, role):
+        raise HubError("id_conflict")
+    changes = same.record(connection, session.wg_id, [(epoch, tag), *aliases]) if aliases else []
+    if changes:
+        _mark(connection, session, device, changes, now=now)
+    else:
+        recorder.unchanged()
 
 
 def _pull_rows(

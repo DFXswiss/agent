@@ -499,9 +499,15 @@ def test_done_dropped_and_open_again_keep_the_count(writer: psycopg.Connection[A
         store.finish_todo(
             writer, scene.org, scene.task, uuid7(), repo=scene.repo, number=8, head=DONE, now=later, by=person
         )
-    for origin, extra in (("review", {}), ("person", {}), ("session", {}), ("other", {"by": person})):
+    refused: tuple[tuple[str, UUID | None], ...] = (
+        ("review", None),
+        ("person", None),
+        ("session", None),
+        ("other", person),
+    )
+    for origin, by in refused:
         with raises("params_invalid", "origin"):
-            store.add_todo(writer, scene.org, scene.task, origin=origin, now=NOW, **extra)
+            store.add_todo(writer, scene.org, scene.task, origin=origin, now=NOW, by=by)
     with raises("params_invalid", "done"):
         store.finish_todo(writer, scene.org, scene.task, third.id, repo=scene.repo, number=8, head=DONE, now=later)
     with raises("not_found"):
