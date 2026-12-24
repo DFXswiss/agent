@@ -139,6 +139,26 @@ def lock_tasks(connection: Connection, task_ids: Sequence[UUID], *, key: bool = 
     return lock_tasks_sent(connection, task_ids, key=key)()
 
 
+def try_lock_tasks(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, TaskRow] | None:
+    """`lock_tasks` without waiting (`ROW_LOCK SKIP LOCKED`), for a writer that holds the global audit lock already (a
+    registration, `agent_hub.operations.register`): the tasks by ID, an unknown task left out, or None while another
+    transaction holds one of them - with the rows it got still held, so the caller ends its transaction (it answers
+    `agent_hub.errors.busy`). The writers that lock a task first and audit afterwards (a session's transition,
+    `agent_hub.sessions.transitions.apply`) would otherwise close a cycle with it; the work start's order
+    (`agent_hub.capacity.starts`, "Lock order"). A missing task is looked up once more without a lock, only when the
+    locked read left one out."""
+    wanted = set(task_ids)
+    rows = connection.execute(
+        f"SELECT {_COLUMNS} FROM hub.task WHERE id = ANY(%b::uuid[]) ORDER BY id {ROW_LOCK} SKIP LOCKED",
+        (sorted(wanted),),
+    ).fetchall()
+    found = {row[0]: _task(row) for row in rows}
+    missing = sorted(wanted - set(found))
+    if missing and connection.execute("SELECT 1 FROM hub.task WHERE id = ANY(%b::uuid[])", (missing,)).fetchone():
+        return None
+    return found
+
+
 def lock_tasks_sent(
     connection: Connection, task_ids: Sequence[UUID], *, key: bool = False
 ) -> Callable[[], dict[UUID, TaskRow]]:

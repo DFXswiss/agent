@@ -8,8 +8,9 @@ When the target differs, the session release protocol must complete before that 
 Lock order (`dispatch`): the caller is authenticated without a lock, then the placement lock - the global audit lock,
 `agent_hub.scheduler.occupancy.lock` - is taken while the request holds no row, and only then the task row and the
 session row, each `SKIP LOCKED`, as the jobs that take the audit lock before a task do (`agent_hub.capacity.rebalance`,
-`agent_hub.failover.sweep`). A writer that holds the audit lock and then waits for the task (a registration of
-`agent_hub.operations.register`, a prompt whose event appends its audit row before `lock_task`) and a writer that holds
+`agent_hub.failover.sweep`). A writer that holds the audit lock and then waits for the task (a prompt whose event
+appends its audit row before `lock_task`; a registration of `agent_hub.operations.register` until it took the task
+`SKIP LOCKED` as well) and a writer that holds
 the task and then waits for the audit lock (`agent_hub.sessions.taskstate`) can therefore never close a cycle with a
 work start: the task and session rows were taken first, before the audit lock, until the deadlocks of 2026-12-18 on
 this route. A task or session row another writer holds answers `agent_hub.errors.busy` (`503`, `Retry-After: 1`):

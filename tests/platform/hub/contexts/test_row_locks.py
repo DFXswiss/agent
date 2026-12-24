@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import ast
 import re
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -376,6 +378,100 @@ def test_a_writer_of_a_session_leaves_a_foreign_keys_share_free(ops: Ops) -> Non
         assert _probe(ops, f"{lock} FOR KEY SHARE", session)
         assert not _probe(ops, f"{lock} {taskstate.ROW_LOCK}", session)
     assert task
+
+
+_AUDIT_LOCKS = (
+    "SELECT count(*) FILTER (WHERE granted), count(*) FILTER (WHERE NOT granted) FROM pg_catalog.pg_locks"
+    " WHERE locktype = 'advisory' AND classid = 0 AND objid = %s AND objsubid = 1"
+    " AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())"
+)
+"""The holders and the waiters of the global audit lock in the test's own database (a single `bigint` key: `classid`
+0, `objid` the key, `objsubid` 1)."""
+
+
+def test_a_registration_never_waits_for_a_task_row_under_the_audit_lock(
+    checkpoints: Checkpoints, ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The production cycle of 2026-12-24 (`POST /v1/device/pr-watch` answered `DeadlockDetected` during a start of the
+    hub), step by step: a registration (B) holds the global audit lock (`operations.register`, step 2); a pr-watch
+    report with a conflict (A) queues for it (`contexts.watch._lock`); a session's transition (C) holds its task and
+    session rows (`transitions.apply`) and queues for the audit lock behind A; then B asks for the task row. Before, B
+    waited for it: B and C wait for each other, and PostgreSQL aborts A as well - A's deadlock check comes first, finds
+    the cycle through C's place behind it in the queue and cannot move C ahead, because C is in a cycle with B by
+    itself - so the report failed although it holds nothing B or C needs, and then C. Now B takes the row without
+    waiting and answers `busy`, the report and the transition go on, and the same registration is decided once the
+    transition committed. The steps never depend on timing: B goes on from its audit lock only once A and C wait for
+    it, so a regression deadlocks on every run."""
+    from agent_hub.audit.chain import AUDIT_LOCK  # noqa: PLC0415
+    from agent_hub.operations import register as registration  # noqa: PLC0415
+    from tests.platform.hub.contexts.test_pr_watch import item, report, scene  # noqa: PLC0415
+
+    scene(checkpoints)  # the report's link, of a task of its own
+    task, session = ops.session()  # the task of the transition and of the registration
+    body = ops.request(session)
+
+    def locks() -> tuple[int, int]:
+        [(holders, waiters)] = ops.desk.rows(_AUDIT_LOCKS, AUDIT_LOCK)
+        return int(holders), int(waiters)
+
+    def until(done: Any) -> None:
+        deadline = time.monotonic() + 10
+        while not done() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert done(), locks()
+
+    gate = {"open": False}
+    checked = registration._check_header
+
+    def held_open(*args: Any) -> None:
+        """B, right after its audit lock: on only once A and C wait for that lock (the production order)."""
+        checked(*args)
+        if not gate["open"]:
+            gate["open"] = True
+            until(lambda: locks()[1] >= 2)
+
+    monkeypatch.setattr(registration, "_check_header", held_open)
+    with ThreadPoolExecutor(max_workers=2) as worker, ops.hub.pool.connection() as writer:
+        with writer.transaction():
+            writer.execute("SET LOCAL lock_timeout = '20s'")  # a regression fails below, it never hangs
+            assert taskstate.lock_task(writer, task) is not None
+            writer.execute(f"SELECT id FROM hub.session WHERE id = %s {taskstate.ROW_LOCK}", (session,))
+            registering = worker.submit(ops.register, body)
+            until(lambda: locks() == (1, 0))  # B holds the audit lock
+            reporting = worker.submit(report, checkpoints, item())
+            until(lambda: locks() == (1, 1))  # A waits for it
+            try:  # C queues behind A, and B goes on to the task row
+                writer.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable) as exc:
+                pytest.fail(f"the registration waited for the task row under the audit lock: {exc!r}")
+        reported = reporting.result(timeout=30)
+        registered = registering.result(timeout=30)
+    assert reported[0] == 200, reported  # the report was no victim of the cycle
+    assert registered.status_code == 503, registered.text
+    assert registered.headers["Retry-After"] == "1"
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation WHERE id = %s", body["operation_id"]) == [(0,)]
+    again = ops.register(body)  # the runner's next attempt, the transition committed
+    assert again.status_code == 200, again.text
+
+
+def test_a_registration_takes_a_held_task_without_waiting(ops: Ops) -> None:
+    """`taskstate.try_lock_tasks`, the lock of a registration: the tasks by ID while no other transaction holds them,
+    an unknown task left out; None while a writer holds one (`ROW_LOCK`), never for a foreign key's share."""
+    task, _session = ops.session()
+    unknown = UUID(int=1)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        found = taskstate.try_lock_tasks(connection, [UUID(task), unknown])
+        assert found is not None and list(found) == [UUID(task)]
+        assert not _probe(ops, f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", task)  # it holds it
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (task,))  # an insert that names the task
+        with ops.hub.pool.connection() as other, other.transaction():
+            assert taskstate.try_lock_tasks(other, [UUID(task)]) is not None
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", (task,))  # a writer
+        with ops.hub.pool.connection() as other, other.transaction():
+            other.execute("SET LOCAL lock_timeout = '2s'")  # a regression raises LockNotAvailable, it never hangs
+            assert taskstate.try_lock_tasks(other, [UUID(task), unknown]) is None
 
 
 def test_an_insert_that_names_a_held_task_never_waits(ops: Ops) -> None:
