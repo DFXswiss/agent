@@ -263,8 +263,8 @@ def _index_conditions(plan: Any) -> list[str]:
 
 def test_the_index_of_a_topics_tasks_by_status_and_its_probe_name_the_organization(desk: Desk) -> None:
     """A topic ref is unique only within its organization (ADR-906 section 1, "A topic's identity"): the index
-    `task_topic_status` leads with the organization, and the skip scan of the statuses a topic's tasks hold
-    (`moves.held`, the reconciliation's `RECONCILE_SQL`) reads only its organization's entries - every probe of the
+    `task_topic_status` leads with the organization, and the probes of the statuses a topic's tasks hold (`moves.held`,
+    `moves.held_of`, the reconciliation's `RECONCILE_SQL`) read only its organization's entries - every probe of the
     index names the organization, so another organization's tasks of the same ref are never stepped through."""
     subject = _changed(desk, count=1)[0]
     (definition,) = desk.rows("SELECT pg_get_indexdef('hub.task_topic_status'::regclass)")[0]
@@ -272,13 +272,12 @@ def test_the_index_of_a_topics_tasks_by_status_and_its_probe_name_the_organizati
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_seqscan = off")
         (plan,) = connection.execute(
-            "EXPLAIN (FORMAT JSON) " + moves.HELD_SQL, {"topic": UUID(subject), "org": UUID(desk.org)}
+            "EXPLAIN (FORMAT JSON) " + moves.PROBE_SQL,
+            {"topic": UUID(subject), "org": UUID(desk.org), "status": UUID(int=1)},
         ).fetchone()
     conditions = _index_conditions(plan)
     assert conditions, plan
-    assert all("org_id" in condition for condition in conditions), conditions
-    # the probe of the recursive part is a subplan whose plan EXPLAIN does not show: both probes name the organization
-    assert moves.HELD_SQL.count("t.org_id = %(org)s AND t.topic_id = %(topic)s") == 2
+    assert all("org_id" in condition and "status_id" in condition for condition in conditions), conditions
 
 
 def test_a_change_of_a_topics_workflow_probes_only_the_live_statuses_of_its_old_workflow(

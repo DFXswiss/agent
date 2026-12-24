@@ -246,31 +246,39 @@ def record_archive(
     )
 
 
-_HELD = (
-    "WITH RECURSIVE held(id) AS ("
-    " SELECT (SELECT t.status_id FROM hub.task t WHERE t.org_id = {org} AND t.topic_id = {topic}"
-    " AND t.status_id IS NOT NULL"
-    " ORDER BY t.status_id LIMIT 1)"
-    " UNION ALL SELECT (SELECT t.status_id FROM hub.task t WHERE t.org_id = {org} AND t.topic_id = {topic}"
-    " AND t.status_id > held.id"
-    " ORDER BY t.status_id LIMIT 1) FROM held WHERE held.id IS NOT NULL)"
-    " SELECT s.id FROM held JOIN hub.workflow_status s ON s.id = held.id AND s.org_id = {org}"
+CANDIDATES_SQL = (
+    "SELECT s.id FROM hub.workflow f JOIN hub.workflow_status s ON s.workflow_id = f.id AND s.org_id = f.org_id"
+    " LEFT JOIN hub.topic_workflow w ON w.org_id = %(org)s AND w.topic_id = %(topic)s"
+    " WHERE f.org_id = %(org)s AND (s.workflow_id IS DISTINCT FROM w.workflow_id OR s.archived_at IS NOT NULL)"
+    " ORDER BY s.id"
 )
-"""The statuses of an organization the tasks of a topic hold: the distinct statuses of the topic's tasks, read by
-skipping through the organization's entries of the index `task_topic_status` (one probe per status and one more,
-each naming the organization and the topic: a topic ref is unique only within its organization), those of the
-organization alone - a status belongs to one organization's workflow, and a task holds only a status of its own
-organization's (the trigger `task_workflow_status`). The index entries of the tasks a step moved away are read once
-before the next step (`warm`), which marks them dead, so a probe steps over them without reading their rows."""
-HELD_SQL = _HELD.format(topic="%(topic)s", org="%(org)s") + " ORDER BY s.id"
+"""The statuses of `org` a task of `topic` may hold that the reconciliation looks for (`held`): every status of the
+organization's workflows that is no live status of the topic's workflow - an archived one, or one of another workflow
+-, named by a move or not (`RECONCILE_SQL` leaves out those a running or failed move names, under the topic's
+configuration rows). A status belongs to one organization's workflow, and a task holds only a status of its own
+organization's (the trigger `task_workflow_status`). It reads no task: the organization's workflows (`workflow_org`),
+their statuses (`workflow_status_workflow`) and the topic's row."""
+PROBE_SQL = (
+    "SELECT 1 FROM hub.task t WHERE t.org_id = %(org)s AND t.topic_id = %(topic)s AND t.status_id = %(status)s LIMIT 1"
+)
+"""Whether a task of `topic` of `org` holds `status`: one probe of the index `task_topic_status` that reads only that
+status's entries of the topic, each its own statement (`held`)."""
 
 
 def held(connection: Connection, org: UUID, topic: UUID) -> list[UUID]:
-    """Every status of `org` a task of `topic` holds (`_HELD`), live or not, named by a move or not: what the
-    reconciliation records (`reconcile`). A change of the topic's workflow does not read it: its skip scan steps over
-    the dead entries a move leaves, which a request cannot bound (`held_of`)."""
-    found = connection.execute(HELD_SQL, {"topic": topic, "org": org}).fetchall()
-    return [row[0] for row in found]
+    """The statuses of `CANDIDATES_SQL` a task of `topic` of `org` holds: what the reconciliation records (`reconcile`).
+    One probe per status, each its own statement (`PROBE_SQL`), never a skip scan over the topic's tasks: a skip scan
+    steps in one statement over the dead index entries of every status the topic's tasks left - a move of the previous
+    hub code during the rollout leaves them until vacuum, and its first read of 90,000 of them took 130.3 ms with a
+    cold cache (inventory M-PR2190) -, while a probe reads only those of its own status. Outside every lock, on the
+    caller's connection."""
+    candidates = connection.execute(CANDIDATES_SQL, {"org": org, "topic": topic}, prepare=False).fetchall()
+    found: list[UUID] = []
+    for (status,) in candidates:
+        probe = connection.execute(PROBE_SQL, {"org": org, "topic": topic, "status": status}, prepare=False)
+        if probe.fetchone() is not None:
+            found.append(cast(UUID, status))
+    return found
 
 
 def held_of(connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]) -> list[UUID]:
@@ -911,10 +919,11 @@ def _next_topics(connection: Connection) -> Round:
 
 
 def _reconcile_topic(context: Any, org: UUID, topic: UUID) -> int:
-    """The pass of `reconcile` at one topic: the statuses its tasks hold, read outside every lock (`held`, the skip
-    scan over the topic's tasks: it may step over many dead index entries), and, when there are some, the topic's move
-    recorded in a transaction of its own that holds the topic's configuration rows and waits for no lock longer than
-    `ROW_LOCK_WAIT_MS` (`_hold_reconciled`, `RECONCILE_SQL`). The moves it recorded; a failure is the caller's."""
+    """The pass of `reconcile` at one topic: the statuses its tasks hold, read outside every lock (`held`, one probe
+    per status, each its own statement: a probe may step over the dead index entries of its status), and, when there are
+    some, the topic's move recorded in a transaction of its own that holds the topic's configuration rows and waits for
+    no lock longer than `ROW_LOCK_WAIT_MS` (`_hold_reconciled`, `RECONCILE_SQL`). The moves it recorded; a failure is
+    the caller's."""
     with context.pool.connection() as connection:
         candidates = held(connection, org, topic)
     if not candidates:

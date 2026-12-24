@@ -49,8 +49,8 @@ time, measured by the hub's own figures (`agent_hub.http.timing`); every request
 - `reconcile-round`: one whole round of the reconciliation (`moves.reconcile`) over every topic of the scene (`TOPICS`
   more topics with `TOPIC_TASKS` tasks each besides `A`, `B` and `C`): per pass its time, its statements and its
   longest statement, and the moves it recorded;
-- `change-after-move`: changes of `A` after its move is done, with the dead index entries the move left (the probe of
-  the held statuses, `moves.held`);
+- `change-after-move`: changes of `A` after its move is done, with the dead index entries the move left (the probes
+  of the live statuses of its old workflow, `moves.held_of`);
 - every `steps-*` cell also gives, for each step, the time from its append to its commit (`append_to_commit`), split
   into the wait to acquire the global audit lock (`audit_wait`) and the time from its acquisition to the commit
   (`audit_held`), and after every `SINGLE_EVERY`-th step the same two figures for one audited write of one row in a
@@ -862,7 +862,7 @@ def test_the_moves_answer_within_100_ms(  # noqa: PLR0915 - one scene, its cells
     round_found = _round(migrated_db, desk.hub.clock, monkeypatch)
     print("moves-round-json: " + json.dumps(round_found), flush=True)
     found.append(round_found)
-    # one more change makes every task of A wait again, its probe of the statuses A's tasks hold (`moves.held`) right
+    # one more change makes every task of A wait again, its probes of the old live statuses (`moves.held_of`) right
     # after the move; then the reads beside the running job
     cell(
         "change-after-move",
