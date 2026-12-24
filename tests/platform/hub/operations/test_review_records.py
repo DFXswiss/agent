@@ -61,8 +61,12 @@ REVIEW_COLUMNS = (
 """The review columns of #7, which the record writes while `records_decide` is on (`store.decide_review`)."""
 REOPENS = "0193002d-0000-7000-8000-000000000042"
 """A done to-do a finding finds not done (`reopens`)."""
-IN_ADDITION = Switches("dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE})
-"""Records in addition: `pull_records` on, `records_decide` off - the comment decides."""
+IN_ADDITION = Switches(
+    "dev", frozenset(features.FEATURES) - {features.RECORDS_DECIDE, features.PULL_RECORDS_ALL_REPOSITORIES}
+)
+"""Records in addition: `pull_records` on, `records_decide` off - the comment decides; `pull_records_all_repositories`
+off, so a repository outside the core repositories answers `not_core` as before (its records:
+`tests/platform/hub/contexts/test_records_outside.py`)."""
 RECORDS_OFF = Switches("dev", frozenset(features.FEATURES) - {features.PULL_RECORDS, features.RECORDS_DECIDE})
 """Every feature on but the records: the hub as before this part."""
 in_addition = pytest.mark.parametrize("switches", [IN_ADDITION], ids=["records-in-addition"])
@@ -867,11 +871,12 @@ def comment_facts(link: str) -> dict[str, Any]:
 
 def ended_detail(ops: Ops, operation: object) -> list[tuple[Any, ...]]:
     """The `review_ended` detail of the decision's audit row of `operation` (null when the row names none)."""
-    return ops.desk.rows(
+    rows: list[tuple[Any, ...]] = ops.desk.rows(
         "SELECT detail->>'review_ended' FROM hub.audit WHERE target_kind = 'operation' AND target_id = %s"
         " AND action = 'operation.rejected'",
         str(operation),
     )
+    return rows
 
 
 def test_with_records_the_hub_refuses_the_review_comment_and_the_record_replaces_it(ops: Ops) -> None:

@@ -37,3 +37,27 @@ def uuid_array(values: Iterable[UUID | str]) -> str:
     if foreign:
         raise ValueError("uuid_array takes UUIDs or their canonical text")
     return "{" + ",".join(texts) + "}"
+
+
+ENTITY_TEXT_MAX = 64
+"""The longest entity ID `entity_array` takes (a VM `vm-<8 hex>`, a work VM `wvm-<8 hex>`, a device or session UUID)."""
+_ENTITY_CHARACTERS = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-"
+"""The characters an element of `entity_array` may hold: none of them has a meaning in an array literal."""
+
+
+def entity_array(values: Iterable[str]) -> str:
+    """The array literal `{id,id,...}` of the monitoring entity IDs `values` for a parameter cast `%s::text[]`
+    (`agent_hub.monitoring.read.latest_samples`: thousands of work VMs per overview, ADR-1191), as `uuid_array` writes
+    one: no element is quoted, so each must be 1 to `ENTITY_TEXT_MAX` letters, digits and hyphens - never `NULL`, a
+    comma, a brace, a quote or a blank (`ValueError` otherwise, and for an element that spells `NULL` in any case,
+    which PostgreSQL would read as a null element)."""
+    texts = list(values)
+    if any(not 0 < len(text) <= ENTITY_TEXT_MAX or text.upper() == "NULL" for text in texts):
+        raise ValueError("entity_array takes entity IDs")
+    try:
+        foreign = "".join(texts).encode("ascii").translate(None, _ENTITY_CHARACTERS)
+    except UnicodeEncodeError:
+        foreign = b"?"
+    if foreign:
+        raise ValueError("entity_array takes entity IDs")
+    return "{" + ",".join(texts) + "}"
