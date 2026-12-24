@@ -2304,8 +2304,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, local-state
-  - Where: `src/agent_guest/draftpr.py` `observe` (154), `event` (178), `_first` (141), `checkout_repo` (87); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
-  - Decides: whether a write or commit is the first change of a repository without a known pull request of the task, and then tells the session and journals `session.pr_missing`.
+  - Where: `src/agent_guest/draftpr.py` `observe` (226), `event` (251), `_first` (169), `checkout_repo` (108), `seed` (208), `known` (221); `src/agent_guest/sessions.py` `SessionManager._ready` (1072); `src/agent_guest/hook_addons/draft_pr.py` `written` (39); `src/agent_guest/mcp_tools/request_operation.py` `draft_kind` (127)
+  - Decides: whether a write or commit is the first change of a repository without a known pull request of the task, and then tells the session and journals `session.pr_missing`; the repositories the start's `pull_repos` names (guest change `PULL-REPOS`) are known from the start.
   - Package: WP-10
 - ID: GU-31
   - Risk: medium
@@ -4437,7 +4437,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: fallback, choose
-  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`
+  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328); `src/agent_runner/sessions/lifetime.py` `limits`, `LIFETIME`; `src/agent_runner/sessions/pull_repos.py` `fields`, `PULLS`
     For the model rule also: `src/agent_runner/subagents/guest_features.py` `KNOWN_CHANGES` (802), `holds_change` (809-818); `src/agent_runner/sessions/start.py` `known_model` (195-220), `model_body` (223-251).
   - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working, the former limits of the hosted orchestrator's start for a guest without `ORCHESTRATOR-LIFETIME`).
     By the hub's rule `decisions.model_guest_changes` (decisions/CLI-355.md decision 9, amendment of 2026-12-23) it also decides a visible failure for a required or bound model the program of the VM's golden does not know - a role model is bound with the session's first order - or a start without `--model` for such a model that is an unbound preference.
@@ -5090,7 +5090,7 @@ covers that.
 - Module: `src/agent_guest/server.py`
   - Items: GU-14
 - Module: `src/agent_guest/sessions.py`
-  - Items: GU-15, GU-20, GU-24, GU-25, GU-30, RV-08
+  - Items: GU-15, GU-20, GU-22, GU-24, GU-25, GU-30, RV-08
 - Module: `src/agent_guest/skills.py`
   - Items: AD-04
 - Module: `src/agent_guest/state.py`
@@ -6392,6 +6392,8 @@ covers that.
   - Items: SE-33, SE-34
 - Module: `src/agent_runner/sessions/profiles.py`
   - Items: none - crypto and parsing
+- Module: `src/agent_runner/sessions/pull_repos.py`
+  - Items: SE-12
 - Module: `src/agent_runner/sessions/readwatch.py`
   - Items: SE-23
 - Module: `src/agent_runner/sessions/reconcile.py`
