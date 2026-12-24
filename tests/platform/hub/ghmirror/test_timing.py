@@ -369,10 +369,15 @@ def _store(writer: psycopg.Connection[Any]) -> None:
             (NOW, 2, "pull", REASONS_EVERY * 7, OWNER, list(store.REPAIRED), 2),
             "gh_sync_reason_open",
         ),
+        store.REPAIR_OWN: (
+            (NOW, 2, "pull", REASONS_EVERY * 7, OWNER, list(store.REPAIRED), 2),
+            "gh_sync_reason_open",
+        ),
     }
     for statement, (params, index) in finds.items():
         _uses(writer, statement, params, index)
-    for statement in (store.CLOSE, store.REPAIR):  # the move of the reasons' totals in the same statement
+    # the move of the reasons' totals in the same statement
+    for statement in (store.CLOSE, store.REPAIR, store.REPAIR_OWN):
         _uses(writer, statement, finds[statement][0], "gh_total_pkey")
     opened = (UUID(int=2), "pull", MIDDLE, 25, OWNER, "tie", None, 2, NOW, None)
     _uses(writer, store.OPEN, opened, "gh_total_pkey")
@@ -471,6 +476,7 @@ def _changes(writer: psycopg.Connection[Any]) -> dict[str, Callable[[int], Any]]
         # an open `tie` of the seeded reasons (every `REASONS_EVERY`th), of another pull request on each call
         store.CLOSE: lambda index: (NOW, 2, "pull", REASONS_EVERY * (100 + index), OWNER),
         store.REPAIR: functools.partial(_failing, writer),
+        store.REPAIR_OWN: functools.partial(_failing_own, writer),
         # the A38 record of the first comment of another seeded pull request on each call
         store.END_REVIEW: lambda index: (2, NOW, NOW, (MIDDLE + 1 + index) * 100 + 1, OWNER),
         store.ADD_EVENT: _event,
@@ -488,6 +494,14 @@ def _failing(writer: psycopg.Connection[Any], index: int) -> tuple[Any, ...]:
     before the timer starts, and the timed call closes it as the replay of delivery 2 does."""
     object_id = REASONS + 1 + index
     writer.execute(store.OPEN, (UUID(int=30_000 + index), "pull", object_id, 1, OWNER, "failed", None, 2, NOW, None))
+    return (NOW, 3, "pull", object_id, OWNER, list(store.REPAIRED), 2)
+
+
+def _failing_own(writer: psycopg.Connection[Any], index: int) -> tuple[Any, ...]:
+    """`store.REPAIR_OWN` of call `index`: as `_failing`, with an object and a reason of its own, which the timed call
+    closes as the replay of delivery 2 does whose fact changes nothing."""
+    object_id = REASONS + 1_000 + index
+    writer.execute(store.OPEN, (UUID(int=50_000 + index), "pull", object_id, 1, OWNER, "failed", None, 2, NOW, None))
     return (NOW, 3, "pull", object_id, OWNER, list(store.REPAIRED), 2)
 
 
