@@ -40,6 +40,18 @@ def _previous(hub_db: HubDatabase, tmp_path: Path) -> None:
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(files)}", 0)
 
 
+def _through(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """This migration on the schema before it, without the later ones: a later index built concurrently on `hub.task`
+    (`20261224022723_topic_per_org_indexes`) waits for every older transaction that wrote the table, and the run ends
+    `failed lock` after its lock timeout (`agent_hub.db.migrate`), so it runs once the open writer ended."""
+    through = tmp_path / "through"
+    through.mkdir()
+    files = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem <= NAME]
+    for path in files:
+        shutil.copy(path, through / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=through) == (f"applied {len(files)}", 0)
+
+
 def test_it_repairs_the_rows_written_across_organizations(hub_db: HubDatabase, tmp_path: Path) -> None:
     _previous(hub_db, tmp_path)
     ours, theirs, wg, other_wg, user = (uuid7() for _ in range(5))
@@ -196,13 +208,15 @@ def test_a_write_of_the_previous_code_that_commits_after_the_migration_s_repair_
         old.execute("UPDATE hub.task SET status_id = %s WHERE id = %s", (review, their_task))
         assert old.execute("SELECT status_id FROM hub.task WHERE id = %s", (their_task,)).fetchone() == (review,)
         # the migration runs and commits meanwhile, without waiting for the open transaction
-        assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+        _through(hub_db, tmp_path)
         assert _handover(hub_db) == (False, False, 0)
         # the job notes the open transaction (it holds a lock on `hub.topic_workflow`) and waits for it
         assert _step(hub_db) is None
         assert _step(hub_db) is None
         assert _handover(hub_db) == (True, False, 0)
         old.commit()
+    # the later migrations, among them the concurrent index builds, once the writer ended
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         # the write committed after the migration's repair: the task holds our status
         assert writer.execute("SELECT status_id FROM hub.task WHERE id = %s", (their_task,)).fetchone() == (review,)

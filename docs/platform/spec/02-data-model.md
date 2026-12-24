@@ -1011,6 +1011,11 @@ organization's status ends at its `added_at`) keep every writer's rows within th
 The function `hub.topic_org_repair()` repairs what was written across organizations (§2.10 keeps every overwritten
 value); the migration runs it once, and the job `workflows.topic_repair` once more after the transactions that were
 open at the migration ended.
+Migration `20261224022723_topic_per_org_indexes` (`-- requires: 20261223193552_topic_per_org`, built concurrently)
+gives `task` the indexes `task_org_topic_status` (`org_id`, `topic_id`, `status_id`, `status`, `rank`) INCLUDE
+(`wg_id`) and `task_org_topic_rank` (`org_id`, `topic_id`, `rank`), both WHERE `topic_id` IS NOT NULL: a board reads
+the tasks of its topic in its own organization by them (the cards of a column by the statuses that stand in it, the
+first cards of each column by rank).
 
 - Table: `topic_org_handover`
   - Columns: `id` smallint PK CHECK = 1, `waiting` text[] NULL (the virtual transaction IDs the job noted), `noted_at` timestamptz NULL, `repaired_at` timestamptz NULL, `repaired` bigint NOT NULL DEFAULT 0 CHECK ≥ 0 (the rows the job's repair changed); CHECK `topic_org_handover_noted` (`waiting` and `noted_at` set together), CHECK `topic_org_handover_order` (`repaired_at` only after `noted_at`)

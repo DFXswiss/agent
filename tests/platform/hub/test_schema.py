@@ -263,6 +263,11 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("rank_value",),
             ("task_rank_assign",),
             ("board_status_key",),
+            # a topic's configuration in its own organization (ADR-906 section 1, migration
+            # 20261223193552_topic_per_org: the guards of a topic's workflow row and of a board's map row, the repair)
+            ("board_column_status_own",),
+            ("topic_org_repair",),
+            ("topic_workflow_own",),
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
@@ -273,6 +278,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
             ("vault_send_subject",),
+            # the note of an archive by a writer that records no move (migration 20261223205700_topic_move: the
+            # trigger `workflow_status_archive_noted`)
+            ("workflow_status_archive_noted",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
             *((f"{table}_removed",) for table in ARCHIVED if table not in NOT_COPIED),

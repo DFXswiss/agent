@@ -523,6 +523,7 @@ It holds for its keys: `hub.topic_key_counter` by `(org_id, topic_id)`, `hub.tas
 It holds for its boards (`hub.board`, read by organization and topic) and for a board's status key (`hub.board_status_key` reads the row of the status's organization).
 It holds for the status a task may hold: the trigger `task_workflow_status` and `agent_hub.workflows.status.place` read the workflow of the task's topic in the task's own organization.
 The hub does not refuse a ref because another organization uses it: such a refusal would tell one organization that another uses that ref (invariant 2).
+The first stage below keeps one such refusal until its second stage, the one exception to this rule.
 Migration `20261223193552_topic_per_org` keys the tables so and repairs what was written across organizations before, without deleting a row.
 A topic whose row names a workflow of another organization goes back to the built-in default workflow with an empty mapping.
 A task or a board's map that names a status of another organization lets go of it, and a key numbered from another organization's counter ends; every overwritten value is kept in `hub.row_history`.
@@ -539,8 +540,9 @@ The trigger `board_column_status_own` ends a board's mapping of another organiza
 Writes of the release before that commit after the migration's repair are repaired by the job `workflows.topic_repair`.
 When it first runs, it notes the transactions that hold a lock on the four tables and waits until each of them has ended; it reads `pg_locks`, takes no lock of a table and blocks no request.
 Then it runs the migration's repair `hub.topic_org_repair()` once more and records it in `hub.topic_org_handover`; the triggers keep every later write in order.
-The one refusal of the first stage, an exception to the first sentence of this paragraph recorded here (invariant 12): the new release's change of a topic's workflow (`PUT /v1/orgs/{org}/topics/{topic}/workflow`) is `409 conflict` with the reason `in_use` while another organization's topic with the same ref holds the ref's one row of `hub.topic_workflow`.
-It tells only that the caller's own ref has a workflow row elsewhere, about a ref the caller's organization already uses; the topic keeps the built-in default workflow, and its types, keys and boards stay its own.
+The first stage keeps one refusal for the release before (invariant 6), the exception to "the hub does not refuse a ref because another organization uses it" above.
+The new release's change of a topic's workflow (`PUT /v1/orgs/{org}/topics/{topic}/workflow`) is `409 conflict` with the reason `in_use` while another organization's topic with the same ref holds the ref's one row of `hub.topic_workflow`.
+It tells the caller that another organization's topic with the same ref holds that row, which the rule above forbids and this stage allows until its second stage; the topic keeps the built-in default workflow, and its types, keys and boards stay its own.
 The second stage, a pull request in a release after the one that ships the first stage, makes `(org_id, topic_id)` the primary key of `hub.topic_workflow`, drops the key by `topic_id` alone and the refusal; the release before it names the organization in every statement, so nothing of it depends on the key it drops.
 While the release before runs, it reads and writes a shared ref's rows by the ref alone, as it did before this change.
 Its change of a shared ref's types, or of its workflow to the built-in default one, reaches the other organization's rows.
