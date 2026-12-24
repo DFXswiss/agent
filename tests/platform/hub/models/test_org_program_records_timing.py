@@ -161,10 +161,10 @@ def alone(keys: Keys, free: str, migrated_db: HubDatabase) -> str:
 
 
 @pytest.fixture
-def fleet(keys: Keys, alone: str, migrated_db: HubDatabase) -> None:
+def assigned_devices(keys: Keys, alone: str, migrated_db: HubDatabase) -> None:
     """`DEVICES` devices assigned to each of `WORKGROUPS` workgroups of the organization, none of which announced the
     feature."""
-    with statement_budget.fixture_setup("fleet"):
+    with statement_budget.fixture_setup("assigned_devices"):
         _load(
             keys, _FLEET, org=_desk(keys).org, now=keys.hub.clock(), devices=DEVICES, workgroups=WORKGROUPS,
             device=keys.device.id, feature=PROGRAM_RECORDS,
@@ -291,7 +291,7 @@ def test_the_reviewer_and_the_model_picker_of_a_private_organization_answer_with
 
 
 def test_the_question_whether_a_device_opens_further_records_answers_within_100_ms(
-    keys: Keys, fleet: None, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, assigned_devices: None, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`shared.TAKES_FURTHER` over 60,000 assignments of the organization, while no device announced the feature - every
     deployment before the runner's part, where the statement finds nothing to stop at - and once every one did; and the
