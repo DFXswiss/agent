@@ -139,6 +139,24 @@ CALLS: dict[str, Call] = {
         "writer", "upload_begun", path={"object": "{fresh}"}, body={"ct": "{chunk}"}
     ),
     "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee": Call("writer", "link", body={"assignee_id": "{user}"}),
+    # what a test calls only with the feature off or to see it refused
+    "GET /v1/orgs/{org}/boards/{board}/backlog": Call("reader", "sprint_running"),
+    "GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards": Call("reader", "kanban"),
+    "GET /v1/orgs/{org}/boards/{board}/lanes": Call("reader", "kanban"),
+    "GET /v1/orgs/{org}/boards/{board}/reports/velocity": Call("reader", "sprint_running"),
+    "GET /v1/orgs/{org}/milestones": Call("admin", "milestone"),
+    "GET /v1/orgs/{org}/sprints/{sprint}": Call("reader", "sprint_running"),
+    "GET /v1/orgs/{org}/sprints/{sprint}/health": Call("reader", "sprint_running"),
+    "GET /v1/orgs/{org}/sprints/{sprint}/reports/burndown": Call("reader", "sprint_running"),
+    "GET /v1/orgs/{org}/sprints/{sprint}/reports/burnup": Call("reader", "sprint_running"),
+    "GET /v1/orgs/{org}/topics/{topic}/reports/created-resolved": Call("reader", "sprint_running"),
+    "GET /v1/orgs/{org}/topics/{topic}/reports/cumulative-flow": Call("reader", "sprint_running"),
+    "POST /v1/orgs/{org}/sprints/{sprint}/archive": Call("writer", "sprint_planned", body={}),
+    "POST /v1/orgs/{org}/sprints/{sprint}/complete": Call("writer", "sprint_running", body={}),
+    "POST /v1/orgs/{org}/sprints/{sprint}/start": Call(
+        "writer", "sprint_planned", body={"start_date": "2026-11-16", "end_date": "2026-11-29"}
+    ),
+    "POST /v1/orgs/{org}/sprints/{sprint}/unarchive": Call("writer", "sprint_archived", body={}),
 }
 PAGES = tuple(f"GET {route}" for route in SPA_ROUTES)
 """The pages of the web client: one handler answers them all, for anyone and whatever the path values are."""

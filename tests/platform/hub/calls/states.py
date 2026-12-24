@@ -44,7 +44,9 @@ from tests.platform.hub.merging.test_merge_conditions import NUMBER, check, deci
 from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.monitoring.support import insert_sample
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.reports import support as reports
 from tests.platform.hub.repos.test_repos import SEALED as SEALED_WATCH
+from tests.platform.hub.sprints import support as sprints
 from tests.platform.hub.sprints.support import scrum
 from tests.platform.hub.subscriptions import test_org_kas as org_kas
 
@@ -184,6 +186,38 @@ def milestone(stage: Stage) -> None:
 def sprint(stage: Stage) -> None:
     stage.values["board"], _topic = scrum(stage.outbox.desk)
     stage.values["sprint"] = new_id()
+
+
+def sprint_planned(stage: Stage) -> None:
+    desk = stage.outbox.desk
+    stage.values["board"], stage.values["topic"] = scrum(desk)
+    stage.values["sprint"] = sprints.sprint_of(desk, stage.values["board"])
+
+
+def sprint_archived(stage: Stage) -> None:
+    sprint_planned(stage)
+    ok(sprints.act(stage.outbox.desk, stage.values["sprint"], "archive"))
+
+
+def sprint_running(stage: Stage) -> None:
+    """A started sprint with two of its topic's three tasks, and the reports built from them."""
+    desk = stage.outbox.desk
+    sprint_planned(stage)
+    tasks = sprints.in_topic(desk, stage.values["topic"], 3)
+    for task in tasks[:2]:
+        sprints.planned(desk, task, stage.values["sprint"])
+    sprints.start(desk, stage.values["sprint"])
+    reports.project(desk)
+
+
+def kanban(stage: Stage) -> None:
+    """A board by urgency whose first column holds two tasks."""
+    desk = stage.outbox.desk
+    topic, column = sprints.topic(desk), new_id()
+    sprints.in_topic(desk, topic, 2)
+    shown = sprints.column(column, "todo", "inProgress", "completed")
+    board, _stored = sprints.board_of(desk, topic, shown, swimlane="urgency")
+    stage.values.update(board=board, column=column)
 
 
 def link(stage: Stage) -> None:
@@ -380,6 +414,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         image_task,
         images,
         judged,
+        kanban,
         kas,
         launcher,
         link,
@@ -395,6 +430,9 @@ STATES: dict[str, Callable[[Stage], None]] = {
         renewal,
         samples,
         sprint,
+        sprint_archived,
+        sprint_planned,
+        sprint_running,
         upload_begun,
         watched,
     )

@@ -35,6 +35,7 @@ class Stage:
             "root": self.hub.root,
             "admin": self.scene.admin.browser,
             "writer": self.scene.writer.browser,
+            "reader": self.scene.reader.browser,
             "device": self.fleet.client(self.outbox.device),
         }
         self.values: dict[str, Any] = {
