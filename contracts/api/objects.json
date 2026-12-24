@@ -7000,7 +7000,7 @@
       }
     },
     "pr_untold": {
-      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, a named pull request of a covered repository that the hub's records do not tie to the watching task (untied, read by no device), no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
+      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, the hub's reader that does not keep the repository of the link's covered pull request current with its cause as read, a named pull request of a covered repository that the hub's records do not tie to the watching task (untied, read by no device), no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task - except a closed task's link whose named pull request the hub's own read could not read (ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md): reason reader with the cause as read, since the last report that read the link or its creation",
       "anyOf": [
         {
           "type": "object",
@@ -7048,7 +7048,7 @@
             },
             "read": {
               "$ref": "#/$defs/auto_merge_read_detail",
-              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub"
+              "description": "ADR-1316 P3 and section 4: only with the reason reader - why the hub's reader does not keep the repository of the link's covered pull request current (its App missing or refused, its guard's hold, or its newest failed read with GitHub's code, status, message and the points remaining), source hub; for a closed task's link (ADR-1316 D-2) the hub's own read of its named pull request: the App client's code as the reader records it (invalid_answer also for an answer of another form), not_installed, not_configured without an App, failed before GitHub named the installation's repositories once, or rate_limited (also a hold of the budget, with reset_at), at the time of that read"
             }
           },
           "required": [
@@ -9395,6 +9395,21 @@
             }
           ],
           "description": "the start of the topic's keys (ADR-906 section 2), null before; answered by the read of one topic, GET /v1/orgs/{org}/topics/{topic}/work"
+        },
+        "move_state": {
+          "anyOf": [
+            {
+              "enum": [
+                "running",
+                "done",
+                "failed"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the state of the move of the topic's tasks that a change of its workflow or an archive left to the job (ADR-906 section 1, inventory V-PR2190-b; GET /v1/orgs/{org}/topics/{topic}/workflow/move), null when it never had one and for a caller who is no admin of the organization (an admin alone changes a workflow or retries a move, and reads every workgroup, ADR-058) (invariant 2 of ADR-906 section 12): while it is running or failed a task of the topic may hold a status that is no live status of the topic's workflow; answered by the read of one topic, GET /v1/orgs/{org}/topics/{topic}/work"
         }
       },
       "required": [
@@ -12804,7 +12819,7 @@
       "description": "the closed catalogs of a rule and the three rules the order names, ready to save (agent_hub.automation.catalog)"
     },
     "release_approval_request": {
-      "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its approval passkey still active), never more than the stored approvals, and 0 for a void request, whose approvals never count again whatever the allowlist says later; state open until the second approval of a distinct key ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
+      "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its approval passkey still active), never more than the stored approvals, and 0 for a void request, whose approvals never count again whatever the allowlist says later; state open until the approval that completes the count (one, ADR-1821 section 4) ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
       "type": "object",
       "properties": {
         "request_id": {

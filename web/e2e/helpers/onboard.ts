@@ -4,7 +4,10 @@
 // Specs that open the identity in Node need a recovery code: a registration makes none, so one is created in /settings
 // (one passkey gesture) unless `code: false` (then `recoveryCode` is empty).
 import { expect, type Page } from '@playwright/test';
+import { navigateInApp } from './navigate.ts';
 import { platformInvite } from './platform';
+
+export { navigateInApp };
 
 export interface Onboarded {
   readonly code: string;
@@ -15,14 +18,6 @@ export interface Onboarded {
 }
 
 export const ORG_PATH = /\/o\/([0-9a-f-]{36})$/;
-
-/** Client-side navigation (the router follows `popstate`; a reload would lock the identity), on every layout. */
-export async function navigateInApp(page: Page, path: string): Promise<void> {
-  await page.evaluate((target) => {
-    history.pushState({}, '', target);
-    dispatchEvent(new PopStateEvent('popstate'));
-  }, path);
-}
 
 /** "Create recovery code" in /settings: the code shown, "Done", the passkey gesture; then back where the page was. */
 export async function createRecoveryCode(page: Page): Promise<string> {

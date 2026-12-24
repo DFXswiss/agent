@@ -186,12 +186,12 @@ def admit(
     turn: bool,
 ) -> tuple[Verdict, dict[str, Any] | None]:
     """A start of kind `work` placed on any eligible device (module docstring): the same checks for every device, the
-    caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and holds no
-    other open grant (`starts._offering`), is not strained, holds the disk of the size in its class now (`disk.judge`
-    with every reservation of the hub, its own workgroup's pending session VMs included: a work VM is no session
-    placement), and its reported RAM covers the size and everything booked on it (`room.has_room` with `booked`, read
-    for every ranked device at once). The first device that passes gets the placement (`place`), also the caller's own
-    device: the VM then takes the same placed path as on any other device.
+    caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and may take a
+    grant beside its open ones (`starts._offering`, "Several grants per device"), is not strained, holds the disk of
+    the size in its class now (`disk.judge` with every reservation of the hub, its own workgroup's pending session VMs
+    included: a work VM is no session placement), and its reported RAM covers the size and everything booked on it
+    (`room.has_room` with `booked`, read for every ranked device at once). The first device that passes gets the
+    placement (`place`), also the caller's own device: the VM then takes the same placed path as on any other device.
 
     Without a device now the ticket waits with its reason - `turn` (an older due ticket of the caller), `ineligible` (no
     device may take it: the feature, the keys, the class), `refused` (only a device held back after its refusal could),

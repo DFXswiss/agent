@@ -121,8 +121,9 @@ BOUNDS: dict[str, str] = {
     "/v1/device/notices": "capped:100",
     # pull request records: the local CI records of one head, at most `records.device_local_ci.MAX_RUNS` (20)
     "/v1/device/core-local-ci/{owner}/{name}/{number}": "capped:20",
-    # ADR-1137 section 6: the listed core repositories of the one core organization (`pulls.tasks.device_list`)
-    "/v1/device/core-repos": "structural: the listed core repositories of docs/a38.md (a closed list)",
+    # ADR-1137 section 6 and ADR-1316 D-2: the listed core repositories of the one core organization and the
+    # repositories its installation reaches, at most `agent_hub.pulls.tasks.DEVICE_LIST_MAX` (`pulls.tasks.device_list`)
+    "/v1/device/core-repos": "capped:1000",
     "/v1/device/core-pulls/{owner}/{name}/{number}": ONE,  # ADR-1417 addendum of 2026-12-21 (`pulls.device_pull`)
     "/v1/device/core-reviews/{owner}/{name}/{head}": ONE,  # pull request records (`pulls.device_reviews`)
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
@@ -319,6 +320,8 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # inventory V39, agent_hub.workitems.follow: the one follow of the task with two counts, no list
     "/v1/tasks/{task}/follow": ONE,
+    # inventory V-PR2190-b, agent_hub.workflows.moves: the one move of the topic with two counts, no list
+    "/v1/orgs/{org}/topics/{topic}/workflow/move": ONE,
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
@@ -411,8 +414,12 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/subscriptions": "capped:200",
     "/v1/orgs/{org}/subscription-transfers": "capped:20",
     "/v1/orgs/{org}/subscription-transfers/{id}": "capped:200",
+    # ADR-418 as amended on 2026-12-23: the organization's one KAS login (`orgkas`)
+    "/v1/orgs/{org}/kas": ONE,
     # ADR-1316 D-7: the one row of the workgroup's kept merge constraints (at most 100 patterns, the settings' bound)
     "/v1/workgroups/{wg}/merge-constraints": ONE,
+    # HUB-MERGE-REQUESTS.md: one pull request's tree, at most three levels of `mergepolicy.tree.WIDTH` (10) entries
+    "/v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions": ONE,
     # ADR-1660, owner decision of 2026-12-18: every live merge manager (at most `merging.managers.MAX_LIVE`, 100) and
     # the newest `ENDED_SHOWN` (100) ended ones, `cut` when older ended managers exist
     "/v1/orgs/{org}/merge-managers": "capped:200",

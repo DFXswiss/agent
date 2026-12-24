@@ -89,6 +89,7 @@ from tests.platform.hub.images.support import (
     CHANNEL,
     CHANNEL_ROW,
     COMMIT,
+    HOST_FREE,
     IMAGES,
     LISTING,
     MEASURED,
@@ -644,14 +645,17 @@ def test_a_move_picked_after_a_build_placed_between_plan_and_pick_counts_the_bui
 
 
 def test_an_image_build_is_not_placed_beside_a_start_granted_since_the_last_heartbeat(placing: Placing) -> None:
-    """ADR-1774 section 1 point 3: a work start granted on a device since its last heartbeat (an open grant) holds the
-    device's one start at a time and its RAM (`store._booking`: `starts._offering`, `room.booked_many`), so a build
-    goes to the other eligible device; while that one is held back after a refusal, the next build waits, and once the
-    grant closed it goes to the first device."""
+    """ADR-1774 section 1 point 3: a work start granted on a device since its last heartbeat (an open grant) holds its
+    RAM (`store._booking`: `starts._offering`, `room.booked_many`) - here all the RAM the device reports free, so a
+    build fits beside it by no figure. A build device reports its measured disk and its free RAM, so it may hold several
+    starts at once (`starts.several`, ML-15) and only the grant's RAM keeps the build off it: the build goes to the
+    other eligible device; while that one is held back after a refusal, the next build waits, and once the grant closed
+    it goes to the first device."""
     first, second = placing.devices
     _task, session = placing.desk.started()
     now = placing.hub.clock()
-    placing.world.rows(GRANT, session, first.id, f"{1:016x}", 8192, now, now + timedelta(minutes=2), now, first.id)
+    expires = now + timedelta(minutes=2)
+    placing.world.rows(GRANT, session, first.id, f"{1:016x}", HOST_FREE, now, expires, now, first.id)
     build_id = _row(placing, store.WAITING, cpus=4)
     assert placing.place() == 1
     assert placing.row(build_id)[2] == second.id

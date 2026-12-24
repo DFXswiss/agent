@@ -332,6 +332,7 @@ RULES: tuple[TableRule, ...] = (
     # the pull requests of the core repositories the hub reads itself (ADR-1137 section 4): the repository first, its
     # branches, pull requests, checks, review comments, changes and task links after it (foreign keys)
     TableRule("core_repo", ORG_ROWS),
+    TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
@@ -372,6 +373,9 @@ RULES: tuple[TableRule, ...] = (
     # the follow of a parent's sub-tasks after its move to another topic (V39): after the task rows it names (foreign
     # key); a restored running follow is finished by the job of the restored hub
     TableRule("task_follow", ORG_ROWS),
+    # the move of a topic's tasks after a change of its workflow or an archive (V-PR2190-b): after the topic's workflow
+    # it names (foreign key); a restored running move is finished by the job of the restored hub
+    TableRule("topic_move", ORG_ROWS),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).
@@ -509,6 +513,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_pull_open_snapshot", "org_id = %(org)s", append_only=True),
     TableRule("core_pull_open_person", "org_id = %(org)s", append_only=True),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the open mark of a model credential write that left tasks for after its answer (ADR-2431, migration
+    # 20261224160512_model_retry_due): a restored open mark is continued by the job scheduler.reschedule
+    TableRule("model_retry_due", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
     # the binding of a login request to its record (migration 20261224005232_request_binding), with its request;
@@ -532,6 +539,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_sample", DEVICE_ROWS),
     # the newest sample of each entity (migration 20261219175412_metric_latest), kept like the samples
     TableRule("metric_latest", DEVICE_ROWS),
+    # what each work VM carries now (migration 20261221090000_workvm_assignment), kept like the newest samples
+    TableRule("workvm_assignment", DEVICE_ROWS),
     TableRule("metric_rollup", DEVICE_ROWS),
     # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h), kept like them
     TableRule("metric_rollup_2h", DEVICE_ROWS),
@@ -700,6 +709,8 @@ RULES: tuple[TableRule, ...] = (
     # failed starts from a checkpoint (`agent_hub.contexts.start_failures`): no foreign key, by their task
     TableRule("context_start_failure", TASK_ROWS),
     TableRule("pr_link", WG_ROWS),
+    # the pull request of a tag in the clear and the hub's own read of it (ADR-1316 D-2)
+    TableRule("pr_link_pull", WG_ROWS),
     # the merge state of a link and the conflict notice that waits for a session (ADR-608): after their link
     TableRule("pr_link_watch", WG_ROWS),
     TableRule("pr_link_notice", WG_ROWS),
@@ -890,6 +901,11 @@ EXCLUDED: Mapping[str, str] = {
         "the hub-wide stored verification of the audit chain (migration 20261215151724_audit_verify), derived from"
         " hub.audit: no org's data; the job's first step writes its row (no row: nothing verified yet), so a restored"
         " hub verifies its restored chain again from the start"
+    ),
+    "topic_move_scan": (
+        "the place of the round of the job workflows.moves over every topic (migration 20261223205700_topic_move), a"
+        " position of the hub's job: no org's data; no row starts the round at the first topic, so a restored hub"
+        " goes round every topic again"
     ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"

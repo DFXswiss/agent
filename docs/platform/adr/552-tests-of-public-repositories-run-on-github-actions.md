@@ -135,8 +135,11 @@ removed it until the pin moved); its pull requests need no author report, and th
   legacy shards, the platform shards with the PostgreSQL server of the hub tests, the guest tests, the static gate and
   the quick web checks.
   A shard takes whole test files, dealt out by their measured seconds (the committed
-  table `tests/platform/shard_seconds.json`, the longest file first to the shard with the fewest seconds; a hash of the
+  table, the directory `tests/platform/shard_seconds/` with one file `<test file without .py>.json` per test file,
+  the longest file first to the shard with the fewest seconds; a hash of the
   path balanced only the number of files, and on 8 December six of twelve shards of a push ran out of time).
+  Since the shards run two workers, a platform test file above `SHARD_SECONDS` goes in pieces of its tests to several
+  shards instead (`PYTEST_SHARD_SPLIT`, below).
   Even
   balanced, twelve shards held about 445 s of tests each on GitHub's runners, more than the about 390 s the 9-minute
   job leaves after its setup.
@@ -145,19 +148,28 @@ removed it until the pin moved); its pull requests need no author report, and th
   On 14 December they took about 0.87 to 1.0 s, and thirty-three of thirty-nine shards of 484 worker-seconds ran out
   (run 49291998056), most of them past 95 % of their tests, after 87 to 144 s of setup.
   The platform suite
-  therefore runs in the fewest shards that keep each within 360 measured worker-seconds, about 360 s on the slowest
-  runner seen, 504 s with the longest setup seen and 7 % below the 9 minutes (`SHARD_SECONDS` of
+  therefore runs in the fewest shards that keep each within 360 measured worker-seconds of four workers, about 360 s
+  on the slowest runner seen, 504 s with the longest setup seen and 7 % below the 9 minutes (`SHARD_SECONDS` of
   `scripts/affected_tests.py`).
+  Since the release suites of staging 43e2a805 (run 51277376431), where four workers beside the PostgreSQL service
+  pushed hub statements past their 100 ms budget, a shard runs two workers (`SHARD_WORKERS`) and holds 180
+  worker-seconds, the same 90 per worker, so it takes no longer.
   The job `plan` computes that count from the committed table on every run, for the whole suite as for a pull request's
   selection, a file the table lacks at the shard plugin's default of 12 s, so a new test file raises the count instead
   of crowding the shards (`whole_suite_shards`).
   A count pinned in the code goes stale as test files are added: on 14 December twenty-eight shards no longer held the
   suite, and all of them ran out of time.
-  The count is capped at `MAX_SHARDS` (128, half of the 256 jobs GitHub allows in one matrix); a suite that needs more
-  runs in 128 shards, and the log of `plan` says so.
-  A test file that alone holds more than `SHARD_SECONDS` runs in a shard of its own, because no shard count can split
-  a file and the limit keeps about 7 % to the 9 minutes on the slowest runner seen, so a file a little above it still
-  passes; the log of `plan` names the file, which is split before it runs out of time.
+  The count is capped at `MAX_SHARDS` (192, three quarters of the 256 jobs GitHub allows in one matrix; 128 while a
+  shard ran four workers); a suite that needs more runs in 192 shards, and the log of `plan` says so.
+  A test file that alone holds more than `SHARD_SECONDS` runs in pieces of its tests: `ceil(seconds / SHARD_SECONDS)`
+  pieces of equal seconds, placed like files, each shard of a piece keeping every n-th test of the file in collection
+  order (`PYTEST_SHARD_SPLIT` of the job `runner`, `deal` of `scripts/pytest_shard.py`), so no shard holds more than
+  `SHARD_SECONDS`, 90 per worker; the log of `plan` names the file, since each piece pays its module fixtures.
+  So that the plan counts with every accepted value, the table and the reports hold at most 86,400 seconds per file
+  (`MAX_SECONDS`), `PYTEST_SHARD_SPLIT` is at least 1 second and a file has at most 999 pieces, the most shards
+  `PYTEST_SHARD` names.
+  Until the shards ran two workers such a file ran whole in a shard of its own; with two workers it would have given
+  each worker up to 151 worker-seconds (`hub/backup/test_restore.py`, 302.3).
   Every test
   job has at most 9 minutes (the legacy shards and `timing` at most 7), the
   `scope` jobs before the shards at most 3 and the jobs after them at most 2, so every job stays under ten minutes.

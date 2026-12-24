@@ -4,9 +4,10 @@ Candidates are the devices assigned to the workgroup (`wg_device` without `unass
 assignments through the organization) that are active members of its org and whose `device.state` is `active`; a
 device is online while its `device_presence` row belongs to a connection that has not ended (`disconnected_at` NULL)
 and its `last_heartbeat_at` is less than `AGENT_HUB_DEVICE_ONLINE_SECONDS` before the hub clock (the presence rule of
-HUB-07, `agent_hub.stream.presence`; the row of an ended connection stays with the last contact time) and no
-platform operator closed it for new sessions (`device.placement_paused_at`, read here on every placement; ADR-075
-addendum 11: a closed device counts exactly as an offline one, also as a chosen device). The workgroup's VMs on a
+HUB-07, `agent_hub.stream.presence`; the row of an ended connection stays with the last contact time) and
+neither a platform operator nor a production release closed it for new sessions (`device.placement_paused_at`, read
+here on every placement; ADR-075 addenda 11 and 12: a closed device counts exactly as an offline one, also as a chosen
+device). The workgroup's VMs on a
 device come from `hub.vm` (rows reported by the runner; every state but `deleted`: `running`, `stopped`, any other
 counts as `other`), each with its occupying sessions (`hub.session` with that `vm_id` in a state of `OCCUPYING`);
 the sessions of the workgroup placed on the
@@ -360,8 +361,8 @@ def candidates_sql(*, by_free: bool, run: bool = False) -> str:
     False), else with `d.free_milli` appended to its columns (ADR-2020 D-2020-15, the copy on the device); `run`: the
     targets of a placed test run, whose class need not offer the workgroup's session VM size (ADR-1776)."""
     return (
-        # a device a platform operator closed for new sessions counts as offline (`placement_paused_at`, ADR-075
-        # addendum 11)
+        # a device a platform operator or a production release closed for new sessions counts as offline
+        # (`placement_paused_at`, ADR-075 addenda 11 and 12)
         "SELECT d.id, d.capacity, p.disconnected_at IS NULL AND p.last_heartbeat_at > %(after)s"
         " AND d.placement_paused_at IS NULL,"
         # a refusal for lack of capacity since the device's last report: of any workgroup, and of this one

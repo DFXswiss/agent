@@ -185,12 +185,12 @@ test VMs of `test.run` and the CI VMs keep their sizes; the Claude session hosts
 touched. Off, the device state names `work_max_cpus` null and the sizes are those of the class table. No route is
 behind it."""
 WORK_VM_ONE_CORE_ALL = "work_vm_one_core_all"
-"""Every work VM has exactly one core, the test VM of one `test.run` included (ADR-2054, the owner's decision of
-2026-12-22, `agent_hub.sessions.work_cap`): the device state names `work_max_cpus` 1 also when `work_vm_one_core` is
-off, and `work_cap_scopes` adds the scope `run`; the hub's admission of work starts (`POST /v1/device/work-start`)
-refuses a ticket of the kind `work` above one core with the final answer `impossible` and the reason `cap`, whatever the
-device asks. The rule does not touch the VM of one CI check (kind `ci`), which keeps its cores, or the login VMs. Off,
-the cap is that of `work_vm_one_core` alone. No route is behind it."""
+"""Every work VM has exactly one core, held by the hub as well (ADR-2054, the owner's decision of 2026-12-22,
+`agent_hub.sessions.work_cap`): the device state names `work_max_cpus` 1 also when `work_vm_one_core` is off; the hub's
+admission of work starts (`POST /v1/device/work-start`) refuses a ticket of the kind `work` above one core with the
+final answer `impossible` and the reason `cap`, whatever the device asks. The rule does not touch the test VM of one
+`test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), the VM of one CI check (kind
+`ci`) or the login VMs. Off, the cap is that of `work_vm_one_core` alone. No route is behind it."""
 CI_CHECK_ANYWHERE = "ci_check_anywhere"
 """A CI check whose controller's device has no room runs on another eligible device of the pull request's workgroup with
 room (ML-20 of docs/platform/runner-host-inventory.md, ADR-2020 D-2020-14, `agent_hub.ciplace`). It gates only new
@@ -339,9 +339,9 @@ other with no preference and no fallback, and with none it waits without a devic
 (`agent_hub.scheduler.reschedule`) or ends it after `agent_hub.sessions.child_retry.OVERDUE`, or its request is denied
 `workvm_unavailable` where no device could ever start it, or `limit_exceeded` where its task holds as many sessions
 that have not ended as the hub setting `AGENT_HUB_SUBAGENT_MAX_TASK_LIVE` allows or as many first children of the
-sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows; `PUT /v1/tasks/{task}/placement`
-runs no re-run of the scheduler itself but queues it on the scheduler's signal thread
-(`agent_hub.scheduler.signals.on_workgroup`) and does not wait for it.
+sessions of its parent's device wait as `AGENT_HUB_SUBAGENT_MAX_DEVICE_WAITING` allows. `PUT /v1/tasks/{task}/placement`
+runs no re-run of the scheduler itself, with the switch on or off (ADR-2431): it queues it on the scheduler's signal
+thread after its commit (`agent_hub.scheduler.signals.on_waiting`, `on_workgroup`) and does not wait for it.
 Off, the decision of before decides (`agent_hub.operations.placement._beside_parent`, `docs/platform/spec/03-api.md`
 section 4.6.2); no new child waits without a device, no read of the
 waiting sessions or of their workgroups takes a first child left without a device from a time the switch was on, and
@@ -434,9 +434,12 @@ PR_OUTCOMES_BOOK = "pr_outcomes_book"
 is off) and books the hub's outcome of each covered link of an open task whose kind is not `same`, and `POST
 /v1/device/pr-outcomes` leaves a link the hub booked alone: the device's item for it is counted per day as agreeing or
 differing in `hub.pr_link_outcome_report_day`, never written, until the pass writes that the link left coverage (then
-the device's report takes it again, except over a merge the hub booked). Off, nothing is booked from the hub's state
-and every device report books as before; the bookings kept while it was on stay, and the device's report takes those
-links again."""
+the device's report takes it again, except over a merge the hub booked). The pass books an end once the link's watch
+row shows it.
+On, the assignment of `GET /v1/device/pr-watch` names each covered link `covered` with GitHub's time of its end
+(`agent_hub.contexts.watch._covered`), and a device of ADR-2032 reads nothing of such a link at GitHub. Off, nothing is
+booked from the hub's state, no link is named covered and every device report books and every device reads as before;
+the bookings kept while it was on stay, and the device's report takes those links again."""
 HUB_PULL_FACTS = "hub_pull_facts"
 """The checks around a session's writes read the pull request's facts from the hub instead of GitHub (ADR-2032, pull
 request B, `agent_hub.pulls.device_pull`): the query `operation` of `GET /v1/device/core-pulls/{owner}/{name}/{number}`,
@@ -544,10 +547,29 @@ hub acts outside the core repositories"; `agent_hub.records.outside_read`, `agen
 only while `pull_records` and `pull_records_all_repositories` are on as well. On, the reader `pulls.read` reads the open
 rows of `hub.pull_record_pull` in the repositories the hub's existing installation reaches, check H3e decides a Ready of
 such a pull request from that read and its review records instead of `not_coordinated`, the job
-`records.outside_write` marks an accepted one ready, and the hub's start registers the Ready-only writer of the
-installation's organization (`agent_hub.prflow.ready_writer`, not while `hub_pr_live` is on), which also lets the hub
-write Ready in the core repositories. Off, all of that is exactly as before: nothing reads GitHub for such a pull
-request, H3e answers `not_coordinated` and no writer is registered."""
+`records.outside_write` marks an accepted one ready, a clean Review 1 record of such a pull request marks the start of
+its light checks, which the job `records.outside_light` dispatches (`agent_hub.records.outside_light`), and the hub's
+start registers the Ready-only writer of the installation's organization (`agent_hub.prflow.ready_writer`, not while
+`hub_pr_live` is on), which also lets the hub write Ready in the core repositories. Off, all of that is exactly as
+before: nothing reads GitHub for such a pull request, H3e answers `not_coordinated`, no record marks a start and no
+writer is registered."""
+ORG_KAS = "org_kas"
+"""The KAS login of the mail provider belongs to the organization (the owner decision of 2026-12-23, ADR-418 and
+ADR-1892 as amended, `agent_hub.credentials.orgkas`): every active admin of an organization stores, replaces, reads,
+reveals (each reveal audited without the value) and removes the organization's one `kas` record and moves its own `kas`
+record from before to the organization (the routes `/v1/orgs/{org}/kas`, `/kas/reveal` and `/kas/move`); a user's
+`PUT /v1/me/credentials/kas` is `403 forbidden` with reason `org_owned`, while the user's stored record stays readable,
+deletable and rotated with the user's `CK`. The organization's KAS login is on exactly while both this switch and
+`org_subscriptions`, whose wraps give the admins the organization's key, are on (`routes.org_kas_on`; the agent tool
+and the web client read both alike): with either off everything is as with this switch off - the routes answer
+`404 not_found` and a user stores a `kas` record as before. Off, nothing new is stored, moved or shown: the
+routes do not exist and a user stores a `kas` record as before; a record of an organization stored while it was on
+stays stored, is listed in `program_records` and sealed again by every rotation of the organization's key, is kept from
+sessions (the list leaves it out for an agent paired to a session, and such an agent's rotation stays refused while it
+is held), refuses a company write of a new epoch while its author left (`org_rotate_first`, `records._new_org_epoch`),
+and no device reads it. A person switches it on for an environment in `features.json` only once every admin's agent
+tool and the web client carry this change (ADR-418 as amended) - a tool from before knows only the rule of the current
+readers, so its rotation of the organization's key is blocked once the admin who stored the record has left."""
 WORK_THROUGH = "work_through"
 """Sessions work their task through to the end (the owner's order of 2026-12-23, ADR-2194): on, the device state names
 the question rule `question_rule` (`agent_hub.sessions.question_rule`), and the runner refuses a `human.question`,
@@ -676,6 +698,7 @@ FEATURES = (
     GUEST_HUB_LINK,
     PR_OUTCOMES_BOOK,
     CENTRAL_IMAGES,
+    ORG_KAS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

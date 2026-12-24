@@ -80,8 +80,9 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    among them, this pass's own included, judged against the same disk figures; a device without measured disk figures
    takes none), its RAM by the class table beside the live builds' RAM, and a free slot
    (`agent_hub.centralbuilds.store.ranked_device` with `sized`), and beside every start the hub promised there that
-   its report does not show yet: no other open grant, and its reported RAM covers the VM beside everything booked on
-   it (`_booking`, `agent_hub.capacity.room.has_room`); the placed build records the disk and the RAM it was admitted
+   its report does not show yet: no other open grant unless the device may hold several (`starts._offering`, "Several
+   grants per device"), and its reported RAM covers the VM beside everything booked on it, the open grants included
+   (`_booking`, `agent_hub.capacity.room.has_room`); the placed build records the disk and the RAM it was admitted
    on (`disk_mib`, `memory_mib`), which every admission of RAM counts until its report shows the build VM -, and only
    with an executor among
    `serving` that keeps fewer than `DEVICE_BUILDS`, the one with the fewest first; otherwise it waits and is marked
@@ -1212,8 +1213,9 @@ def _booking(
     """The images' part of the admission of `ranked_device` (its `admits`): of the candidates with room by their class,
     disk and live builds, those that hold the build's VM of `cpus` cores beside every start the hub promised there that
     their report does not show yet, as a placed test run's or a placed work VM's target is judged
-    (`agent_hub.capacity.starts._admit_run`, `agent_hub.workplace.store`): no other open grant on the device
-    (`starts._offering`, one start at a time each), and its reported RAM covers the VM's RAM in its class beside
+    (`agent_hub.capacity.starts._admit_run`, `agent_hub.workplace.store`): no other open grant on the device unless it
+    may hold several (`starts._offering`, "Several grants per device": its measured disk and its free RAM, judged with
+    every grant counted), and its reported RAM covers the VM's RAM in its class beside
     everything booked on it (`room.has_room` with `room.booked_many`, read for all of them at once: the moves, the open
     grants of work starts, placed runs and placed work VMs, the unstarted children, and the live image builds its report
     does not show yet, this pass's own among them, `diskroom.Reserved.image_memory_mib`). Each device admitted records

@@ -12,7 +12,8 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   its counter or a known window - the figures of the chat's usage strip (06-web.md section 5.2).
   `agent_hub.consumption.totals.usage_totals` computes them, with the input and output tokens, the comparison value
   and its bases, for this summary, for `usage` of `GET /v1/tasks/{task}` and for `task_usage` of the `session` frame
-  after each `usage` item, so the strip never reads this whole answer and every client shows the same numbers.
+  of an outbox push with `usage` items (one per session and push, after its commit, `usage_totals_of`), so the strip
+  never reads this whole answer and every client shows the same numbers.
 - **Cost**, two figures kept apart: `charged_micro_usd`, the real charges of `hub.charge` (0 for work on a
   subscription or an own key), and `value_micro_usd`, the counters' `cost_micro_usd` with its `cost_basis`
   (`provider`, `list_price`, `subscription_equivalent`): a comparison value, never money spent.

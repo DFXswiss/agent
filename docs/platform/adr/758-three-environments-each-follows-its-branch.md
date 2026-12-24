@@ -360,6 +360,8 @@ Everything else of the correction of 2026-12-14 holds, as the points below resta
 - An operator releases a commit of `main` to production by hand, with the steps of section 5, and starts only after the approval of that commit.
 - Open: no tool for the approval exists yet.
   Until it does, a production release is a manual step of an operator after the approval.
+  Amended by [ADR-2207](2207-one-approved-release-publishes-the-hub-and-its-runner-package.md) (proposed 2026-12-23): the tool is the approval page of agent.dfx.swiss with the device's deploy gate ([production-release-without-ssh.md](../runbooks/production-release-without-ssh.md)); until it is switched on on the device, the manual step stays.
 - Two approvals are to return later, by a new decision of the owner; until then one is enough.
-- Designs that are proposed and not in operation keep their two approval keys ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md), [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.
+- The one-step release of this repository ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md)) needs one approval as well (amended on 2026-12-24).
+- The other proposed designs keep their two approval keys ([ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md), the planned two-key gate); they do not set the rule of today's manual release.
 - DEV (`develop`) and STG (`staging`) follow their branch by themselves today, without approval; a two-key gate for all environments is planned.
