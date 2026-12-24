@@ -112,8 +112,8 @@ def classes(switches: Switches) -> bool:
 
 def held_tasks(task: UUID, responsible: UUID | None) -> list[UUID]:
     """The task rows the registration of a review record holds in one statement, in the order of their IDs
-    (`agent_hub.sessions.taskstate.lock_tasks`): the session's task and the task responsible for the pull request when
-    the record's findings open to-dos there (`responsible_of`), each once."""
+    (`agent_hub.sessions.taskstate.try_lock_tasks`, without waiting): the session's task and the task responsible for
+    the pull request when the record's findings open to-dos there (`responsible_of`), each once."""
     return sorted({task} if responsible is None else {task, responsible})
 
 
