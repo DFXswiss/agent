@@ -30,9 +30,9 @@ Measured, each strict below 100 ms, no percentile:
    passes is the due tasks over `RETRY_BATCH`;
 4. the `TASKS` fail again, a new write marks the owner due for `REFUSED + TASKS` tasks and the attempt of the oldest
    raises on every try (defect of Review 1 at 8c3b007): the walk reads every due task once in as many passes as in 3,
-   `READS` runs of the job during the back-off read the mark only (at most two statements per pass), each of the
-   `MAX_RETRIES` retries tries the raising task alone, and the mark is done after the last: every statement of the job
-   and the worker, and the statements per pass.
+   `READS` runs of the job during the back-off read the mark only (its read with the transaction's `BEGIN` and
+   `COMMIT`, at most three statements per pass), each of the `MAX_RETRIES` retries tries the raising task alone, and
+   the mark is done after the last: every statement of the job and the worker, and the statements per pass.
 """
 
 from __future__ import annotations
@@ -435,7 +435,9 @@ def _raising(desk: Desk, context: Any, sweep: Any, tasks: list[str], monkeypatch
     assert len(walk) == -(-(REFUSED + TASKS) // model_retry.RETRY_BATCH)
     assert per_walk[-1] <= PASS_STATEMENTS
     assert len(waiting) == READS
-    assert all(count <= 2 for _owner, count in waiting)
+    # the mark's read in a transaction of its own: `BEGIN`, `model_retry.OPEN_SQL` and `COMMIT`, which the measure
+    # counts as statements (`timing.COMMANDS`)
+    assert all(count <= 3 for _owner, count in waiting)
     over = [(item.shape.text, round(item.largest * 1000, 1)) for item in job + worker if item.largest >= BOUND]
     assert over == []
 
