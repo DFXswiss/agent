@@ -1106,6 +1106,8 @@ with `blocks_merge` true and `defects` an integer >= 1.
 The string `"true"` is not that boolean.
 `true` with `defects` 0 is rejected (`review blocking defects must be counted`).
 A missing key on that schema is `review blocks_merge missing`.
+While the switch `finding_classes` is on, as on agent.dfx.swiss, a schema `a38-review/v2` second run names the integer `merge_blockers`, equal to `defects`, in place of `blocks_merge`, and the sentence of defects that do not block the merge is no longer given.
+Then read `blocks_merge` true as `merge_blockers` >= 1 and false as `merge_blockers` 0 ([Review completion](a38.md#review-completion), [ADR-2294](platform/adr/2294-three-classes-of-finding-and-the-merge-condition.md)).
 The two sentences `There are defects.` and `They do not block the merge.`, and `Es gibt Mängel.` and `Sie blockieren den Merge nicht.`, are not this text.
 A mixed pair is not a declaration.
 The pass-count lines `Second review after N review passes.` and `Zweiter Review nach N Review-Durchläufen.` are not the second-run text.

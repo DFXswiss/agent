@@ -1369,8 +1369,10 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 
 ### 12.1 Operation `test.run`
 - Params: `kind` (`lint`, `format`, `unit`, `integration`, `security`, `custom`), `command` (1–65536 characters, run
-  as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–86400,
-  default 3600), `cpus` (optional and, when named, 1 (`work_vm_cpus`): the run VM is a work VM of 1 core, 2 GiB RAM and 15 GiB disk, §2 and §12.0b; any other value and a `size` are `vm_size_invalid` with the sentence `work_vm.message`; with neither it nor a declaration of `command` the run gets 1 core, §2), `vault` (ADR-904
+  as `bash -lc` as root like `workvm_exec`), `cwd` (absolute, default `/workspace`), `timeout_seconds` (1–5280,
+  default 3600; 5280 is the work time of the run VM, §12.2b: a larger value is `params_invalid` with the sentence of
+  `agent_guest.run_timeout`, which names the limit, at the guest and again at the runner, never cut),
+  `cpus` (optional and, when named, 1 (`work_vm_cpus`): the run VM is a work VM of 1 core, 2 GiB RAM and 15 GiB disk, §2 and §12.0b; any other value and a `size` are `vm_size_invalid` with the sentence `work_vm.message`; with neither it nor a declaration of `command` the run gets 1 core, §2), `vault` (ADR-904
   stage S1c: vault items as in §3, `workvm_exec`; tool `test_env` for an environment variable, `vm_file` for a file),
   `files` and `files_from` (optional: result files, §12.2c).
 - Vault items (`vault`, [ADR-101](../adr/101-agent-vault.md) section S1c): asked from the hub before the run VM is
@@ -1562,6 +1564,15 @@ it runs on the device whose controller holds its head archive.
   The runner applies it (`workvm/lifetime.py`) and has no value of its own; a value it cannot read refuses the run
   (`workvm_unavailable`) or ends the check `error`, both before any VM is used (`runner.workvm decision_missing
   field=run_vm_lifetime`).
+- The time a request may ask for fits that life, switch on or off (addendum of 2026-12-24): `timeout_seconds` of a
+  `test.run`, of a CI check (`.agent/ci.json`) and of a central build rule is at most 5280, the bound less both
+  windows (`run_lifetime.TIMEOUT_MAX_SECONDS`); a larger one is refused with a text that names the limit (§12.1,
+  16-ci-runners.md §18.1, 04-crypto.md §4.15i), never cut.
+  Stored records keep their former bounds and stay readable: the stored parameters and events of a run (86400), the
+  build orders of the device state (21600), the sealed order of a placed run (86400) and a check order at the CI area
+  (21600, `ci/area.py` `ORDER_TIMEOUT_MAX`); such a value from before the rule is cut by the bound like any other.
+  An older guest forwards a larger value, which the runner refuses with the same sentence; an older runner takes it and
+  cuts the job to the VM's life as above.
 - A placed `test.run` (§12.2a, ADR-1776) takes its lifetime on its target, which holds its VM: the target reads it
   before it obtains the VM, the clock starts at the VM's allocation there (so the transfer of the workspace counts as
   setup), and the result names it; the session's device reads none for it.

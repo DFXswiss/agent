@@ -596,11 +596,20 @@ RULE_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
     ("--image", str, "the image repository <namespace>/<name>"),
     ("--tag", str, "the channel tag"),
     ("--cpus", int, "the cores of the build VM"),
-    ("--timeout-seconds", int, f"the time limit of a build (default {buildrule.TIMEOUT_DEFAULT})"),
+    (
+        "--timeout-seconds",
+        int,
+        f"the time limit of a build (default {buildrule.TIMEOUT_DEFAULT}, at most {buildrule.TIMEOUT_RANGE[1]})",
+    ),
     ("--max-bytes", int, f"the bound of the image archive (default {buildrule.MAX_BYTES_DEFAULT})"),
 )
 """The options of `build-rule` (ADR-538 section 4c point 1); all but the last two are required unless `--remove`."""
 RULE_DEFAULTS = {"timeout_seconds": buildrule.TIMEOUT_DEFAULT, "max_bytes": buildrule.MAX_BYTES_DEFAULT}
+TIMEOUT_TOO_LONG = (
+    f"--timeout-seconds may be at most {buildrule.TIMEOUT_RANGE[1]}: the build's VM lives 90 minutes from its"
+    " allocation, and its last 2 minutes are kept for the output and the deletion (ADR-1849)"
+)
+"""The refusal of a build's time limit above the work time of its VM, before the rule is signed (`rule_of`)."""
 EXTERNAL_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
     ("--path", str, "--kind external: the recipe directory (Dockerfile and build.conf) in the repository"),
     (
@@ -833,6 +842,8 @@ def rule_of(args: argparse.Namespace) -> dict[str, Any] | None:
         flags = ["--source" if name == "sources" else "--" + name.replace("_", "-") for name in missing]
         raise UsageError("build-rule needs " + ", ".join(flags))
     rule = {name: getattr(args, name) if getattr(args, name, None) is not None else defaults[name] for name in wanted}
+    if isinstance(rule["timeout_seconds"], int) and rule["timeout_seconds"] > buildrule.TIMEOUT_RANGE[1]:
+        raise UsageError(TIMEOUT_TOO_LONG)
     if external:
         rule["kind"] = buildrule.EXTERNAL
         credentials: dict[str, Any] = {"source": buildrule.SOCKET}

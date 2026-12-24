@@ -115,6 +115,9 @@ class Engine:
             self.runs += 1
             self.last = run
             self._report(run)
+            from agent_runner.inbox.pull import scopes_added  # noqa: PLC0415 - the inbox imports the reconcile steps
+
+            scopes_added(self.context, run.book)  # a scope the verified logs gave the device is pulled at once
             return run
 
     async def wait(self, seconds: float, stopping: asyncio.Event) -> None:

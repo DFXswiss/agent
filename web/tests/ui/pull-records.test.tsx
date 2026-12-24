@@ -345,19 +345,25 @@ describe('the stored decision', () => {
     expect(document.body.textContent).not.toMatch(/can merge/i);
   });
 
-  it('names every blocker in the words of the merge requests, its code on request, and when it was assessed', async () => {
+  it('names every blocker in words of its own as a plain list, and when it was assessed', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () =>
-      pullAnswer({ head_records: [], decision: decision('blocked', ['checks_not_green', 'review2_missing']) }),
+      pullAnswer({ head_records: [], decision: decision('wait', ['draft', 'review2', 'brand_new_rule']) }),
     );
     features(t, { pull_records: true });
     show(t);
-    const blockers = await screen.findAllByTestId('records.decision.blocker');
-    expect(blockers.map((item) => item.getAttribute('data-reason'))).toEqual(['checks_not_green', 'review2_missing']);
-    expect(blockers[0]).toHaveTextContent('The checks of this head are not green, as the workgroup asks.');
-    expect(blockers[0]).toHaveTextContent('Code: checks_not_green');
-    // a code the merge requests have no words for is "another reason", never a bare code
-    expect(blockers[1]).toHaveTextContent('Another reason');
+    const list = await screen.findByRole('list', { name: 'Still missing' });
+    expect(screen.getByRole('heading', { name: 'Still missing' })).toBeVisible();
+    const blockers = within(list).getAllByRole('listitem');
+    expect(blockers.map((item) => item.getAttribute('data-reason'))).toEqual(['draft', 'review2', 'brand_new_rule']);
+    expect(blockers.map((item) => item.textContent)).toEqual([
+      'The pull request is still a draft.',
+      'Review 2 of this head is missing or found defects.',
+      // a code the page has no words for is named, never only "another reason"
+      'A reason this page does not know yet: brand_new_rule',
+    ]);
+    // nothing to unfold: the line says all there is
+    expect(list.querySelector('details, button')).toBeNull();
     expect(screen.getByTestId('records.decision.assessed')).toHaveAttribute('data-variant');
     expect(screen.getByTestId('records.decision')).toHaveTextContent('Assessed');
     expect(screen.queryByTestId('records.decision.blockers.rest')).toBeNull();
@@ -365,16 +371,14 @@ describe('the stored decision', () => {
 
   it('shows ten blockers and folds the others, which open on request', async () => {
     const t = await taskWorld();
-    const codes = Array.from({ length: 12 }, (_, index) =>
-      index % 2 === 0 ? 'checks_not_green' : 'approvals_missing',
-    );
+    const codes = Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? 'checks' : 'approvals'));
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
     features(t, { pull_records: true });
     show(t);
     const table = await screen.findByTestId('records.decision.blockers');
     expect(within(table).getAllByTestId('records.decision.blocker')).toHaveLength(10);
     const rest = screen.getByTestId('records.decision.blockers.rest');
-    expect(rest).toHaveTextContent('The other 2 blockers');
+    expect(rest).toHaveTextContent('The other 2 reasons');
     expect(screen.queryByTestId('records.decision.blockers.more')).toBeNull();
     fireEvent.click(within(rest).getByTestId('records.decision.blockers.rest.toggle'));
     const more = await screen.findByTestId('records.decision.blockers.more');
