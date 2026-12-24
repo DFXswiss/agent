@@ -231,8 +231,8 @@ A write is marked **WRITE** in the endpoint column.
 | R-074 | src/agent_runner/github/pull_list.py | list_pull_requests | REST | `GET /repos/{r}/pulls?state&sort&direction&per_page&page[&base]` | `github.list_pull_requests` executor | One page. | read, `github.list_pull_requests`, core | The page of pull requests. | The current listing. |
 | R-075 | src/agent_runner/github/branches.py | resolve | REST | `GET /repos/{r}/git/ref/heads/{from}` or `GET /repos/{r}/commits/{short sha}` | `github.create_branch` executor | Once, none for a full SHA. | write, `github.create_branch`, core | The commit the branch starts at. | Now; the tip of the base. |
 | R-076 | src/agent_runner/github/branches.py | create_branch | REST | **WRITE** `POST /repos/{r}/git/refs` | Same (two call sites: the widened App token or the own one) | Once. | write, `github.create_branch`, core | Creates the branch. | A write. |
-| R-077 | src/agent_runner/github/push.py | app_widens_new_ref | REST | `GET /repos/{r}` | create_branch of a company App | Once; the fresh window applies. | write, `github.create_branch`, core | The default branch to compare with. | Minutes. |
-| R-078 | src/agent_runner/github/push.py | workflows_between | REST | `GET /repos/{r}/compare/{base}...{target}` | An App's writes of a ref: push, create_branch, rebase | Once per move of a ref by an App. | write, calling type, core | Whether the move changes `.github/workflows/`. | Now; the base may be a branch name. |
+| R-077 | src/agent_runner/github/push.py | app_widens | REST | `GET /repos/{r}` | create_branch and rebase of a company App | Once; the fresh window applies. | write, `github.create_branch`, core | The default branch to compare with. | Minutes. |
+| R-078 | src/agent_runner/github/push.py | workflows_between | REST | `GET /repos/{r}/compare/{base}...{target}`, [`GET /repos/{r}/contents/.github/workflows?ref=`] | An App's writes of a ref: push, create_branch, rebase | Once per move of a ref by an App. | write, calling type, core | Whether `.github/workflows/` changes or differs from the default branch. | Now; the base may be a branch name. |
 | R-079 | src/agent_runner/github/checkout.py | check | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.checkout` | Once; cached for good for a full SHA. | read, `github.checkout`, core | The resolved commit SHA. | Now for a branch, none for a SHA. |
 | R-080 | src/agent_runner/github/archives.py | plain | REST | `GET /repos/{r}/tarball/{sha}` and its codeload redirect | Executors of checkout and merge_base | Once per key, repository and SHA; kept on disk. | caller's lane, core | The commit's files. | None; immutable content. |
 | R-081 | src/agent_runner/github/bundle.py | _resolve | REST | `GET /repos/{r}/commits/{ref}` | Pre-check of `github.bundle` (the head, and the base) | Once or twice; cached for full SHAs. | read, `github.bundle`, core | The resolved head and base SHAs. | Now for a branch. |
@@ -530,6 +530,7 @@ Counts that depend on data are per page or per item, as the code says.
   - Identity and token: P, [R-131].
 - `github.push`
   - Pre-check: R-011 and the fork route; for an App R-089 and R-078; with merge rules of the workgroup R-011 again.
+    - R-078 lists the workflow files of the commit and of the default branch when its compare names no workflow; the second list only when the first has files.
   - Executor: R-089, [R-090], R-091 (a write), [R-089 to settle], R-092 per brought commit that R-090 did not list (none for a fast-forward of up to 250 commits: the compare lists them with their verification).
   - Fact reads: R-089 (a tip).
   - Content reads: R-090, R-078, and R-092 (the verification, cached).
@@ -538,7 +539,7 @@ Counts that depend on data are per page or per item, as the code says.
   - Executor: R-093 per 100, a fact read.
 - `github.rebase`
   - Pre-check: the identity, R-011, the fork route, R-089 twice.
-  - Executor: R-094, R-103 once per commit, R-104 as needed, [R-086] and R-087 per commit, R-097 per commit, R-089, [R-078], R-098, R-092 per commit.
+  - Executor: R-094, R-103 once per commit, R-104 as needed, [R-086] and R-087 per commit, R-097 per commit, R-089, [R-077, R-078], R-098, R-092 per commit.
     - R-103 lists the tip, the merge base and each replayed commit, each once.
     - For an App, R-089 and [R-096] recover an earlier attempt first, and R-097 skips a commit that recovery found written.
     - [R-086] writes a merged content that is no inline text, and, after a refused or different inline tree, each distinct inline content not already posted, which a second R-087 follows.

@@ -353,8 +353,8 @@ def _conflict_message(sha: str, onto: str, paths: list[str]) -> str:
 
 async def _move(ctx: OperationContext, github: GitHubClient, *, branch: str, head: str, current: str) -> None:
     """The forced move of the branch from `head` to `current` (executor step 3), settled like `github.push`; a company
-    account's App moves it with `workflows: write` when the new line changes `.github/workflows/` (`push.app_widens`,
-    ADR-681 section 2)."""
+    account's App moves it with `workflows: write` when the new line changes `.github/workflows/` or differs there from
+    the default branch (`push.app_widens`, ADR-681 section 2)."""
     repo = str(ctx.params["repo"])
     path, moved = f"/repos/{repo}/git/refs/heads/{_ref(branch)}", {"sha": current, "force": True}
     try:

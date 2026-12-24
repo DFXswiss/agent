@@ -5168,8 +5168,9 @@ Pipeline for every `request_operation`:
    runs it, `agent_hub.movedtarget`; `ops.READ_CONTENTS`: the conflict watch (`github_pr_watch`) of a linked pull
    request the hub's reader does not cover (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
    an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
-   `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
-   new branch, a merge of a pull request and the forced move of a rebase, each decided with
+   `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` or
+   whose new tip holds a file there that the default branch does not hold with the same content (GitHub refuses both
+   without it, ADR-681) - a push, a new branch and the forced move of a rebase, each decided with
    `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
    tree entries reach there, `app.touches_workflows`, since GitHub refuses such a `POST /git/trees` without it; never
    for any other commit or tree),

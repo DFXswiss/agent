@@ -146,7 +146,9 @@ both):
   Workflow files:
   `workflows` write for every ref move of the App that brings a change below `.github/workflows/` - a push, a new
   branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, decided from the commits between
-  the ref's old and new tip -, and for every tree the App writes with an entry below `.github/workflows/`: a
+  the ref's old and new tip -, for every push, new branch and forced move whose new tip holds a file there that the
+  default branch does not hold with the same content (addendum "A branch behind the default branch's workflows"),
+  and for every tree the App writes with an entry below `.github/workflows/`: a
   `github.commit` whose tree entries reach there and each replayed tree of `github.rebase` that does (GitHub refuses
   `POST /git/trees` with such an entry to a token without it, `403 Resource not accessible by integration`); never
   for a commit or tree whose entries stay outside nor for anything else.
@@ -279,3 +281,17 @@ write alone and accepted with `pull_requests` write (section 2).
 - A machine user account: a user account with a long-lived token, rejected by the owner.
 - One platform App for every organization (ADR-370 section 6): the organization would not own its identity.
 - `createCommitOnBranch` (GraphQL): also GitHub-signed, but a second commit path that moves the branch itself.
+
+## Addendum of 2026-12-24: a branch behind the default branch's workflows
+Until now the token of a ref move asked for `workflows` only for a change between the ref's old and new tip.
+GitHub also compares the new tip's files below `.github/workflows/` with the default branch's.
+It refuses the move without `workflows: write` when the new tip holds a file there that the default branch does not hold with the same content.
+So once the default branch changed a workflow, every push to a branch from before that change was refused with `403 Resource not accessible by integration`, also a push of one commit that changes no workflow.
+A new branch at an older commit of the default branch's own history was refused the same way.
+GitHub names the rule in its description of `POST /repos/{owner}/{repo}/releases` ("adds or modifies any file under .github/workflows/ relative to the repository's default branch").
+
+`push.workflows_between` therefore also compares the two lists of `.github/workflows` (`GET /repos/{repo}/contents/.github/workflows` at the new tip and at the default branch) when the move itself brings no change there.
+It holds for `github.push`, `github.create_branch` and the forced move of `github.rebase`.
+A file only the default branch holds asks for nothing, as in GitHub's rule.
+Every other ref move keeps its token without `workflows`.
+The App and its installation do not change: the installation grants `workflows` already.
