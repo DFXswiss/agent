@@ -191,11 +191,15 @@ the rule's version and the kind, the hub decides from its own state and continue
    - The scope is lost with a restart of the guest's control process until the next instruction of a person, and a wait the hub does not see (a person asked in plain text outside the platform) can be continued.
    - Recognition by text patterns is incomplete in principle: every list of wordings leaves out others, so an unrecognised wording is decided by the direction its kind leans.
      An instruction leans to answer-only for these wordings: a work clause after a condition without punctuation, a work clause that opens with a preposition or a time word, and a request for work worded as another kind of question.
-     It leans to answer-only as well for an imperative of class (2) that names a document to write, and for a noun, adjective or compound of a German answer verb stem other than "erklären" inside a request form (`rule._DE_ANSWER`: beschreib, sag, zeig, nenn, fass, empfehl, empfiehl, vorschlag, denk, bevorzug).
-     So "Kannst du den Vorschlag umsetzen?" is read as answer-only: its early stop is not continued, the session stops, and a person has to continue it.
+     It leans to answer-only as well for an imperative of class (2) that names a document to write.
+     It does so too for a word inside a request form that begins with a German answer verb stem other than "erklären", a noun, adjective or compound that opens with it, which is read as an answer verb (`rule._DE_ANSWER`).
+     Those stems are beschreib, sag, zeig, nenn, fass, empfehl, empfiehl, vorschlag, denk and bevorzug, and prüf or schau when "ob" follows within 40 characters; the word counts only while no "und", "sowie", "oder" or "aber" joins another part to it.
+     So "Kannst du den Vorschlag umsetzen?" and "Kannst du den Denkfehler beheben?" are read as answer-only: the early stop is not continued, the session stops, and a person has to continue it.
      That case is follow-up work, not a defect of this change (the owner's decision of 2026-12-24).
      It leans to work for every other wording: a clause whose opening word is not known to ask for none, an answer request that joins two parts with a conjunction, a plan request worded with another word after "plan", and a noun, adjective or compound of "erklären", also inside a request form.
-     In English the request form reads an answer verb only where the request or a part joined in it opens (`rule._ANSWER`): "explanation" and "description" do not match there, while a noun that shares the stem of an answer verb ("suggestion", "proposal", "comparison") does.
+     A compound in which a German answer verb stem is not first is work inside a request form as well: "Kannst du die Fehlerbeschreibung ergänzen?" and "Kannst du die Zusammenfassung im README aktualisieren?".
+     In English the request form reads an answer verb only where the request or a part joined in it opens, after at most three words such as "please" or "just" (`rule._ANSWER`).
+     There "explanation" and "description" do not match, while a word that begins with the stem of an answer verb ("suggestion", "proposal", "comparison") does.
      A final text leans to no early stop: a question, a step or open work worded otherwise than the three causes is no early stop, and a partial result worded otherwise than the listed forms is read as finished.
      An instruction read as answer-only, and a final text read as no early stop, leave the early stop of that turn uncontinued: the session stops, and a person has to continue it.
      An instruction read as work lets an answer that ended early get a continuation within the bound, at most `MAX_CONTINUATIONS` (2) per instruction of a person, each audited.
