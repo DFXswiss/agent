@@ -5,8 +5,12 @@
 `20261222201830_launcher_orders`); the trigger `launcher_report_history` keeps what a report replaces where it changes
 the device's state (version, instances, images, evidence snapshot). An evidence snapshot (D-2020-17) stays in the row
 until the next one replaces it: a report without one leaves it, so the newest snapshot of a stall is never lost to the
-regular reports after it. The answer names the device's open orders, so the launcher fetches them at once instead of
-waiting for its next round (no hint channel is needed). The route is generic in the audit
+regular reports after it. The device's report is claimed first with a transaction-scoped advisory lock of the device
+that is never waited for (as `agent_hub.launcher.orders.enqueue` claims a device's queue), so the upsert never waits
+for another report of the device in flight (ADR-1191): while one is stored, the request stores nothing and answers
+`503 unavailable` with `Retry-After: 1` (`agent_hub.errors.busy`), and the launcher keeps its evidence snapshot pending
+and reports again after the pause. The answer names the device's open orders, so the launcher fetches them at once
+instead of waiting for its next round (no hint channel is needed). The route is generic in the audit
 (`agent_hub.audit.generic_routes`): the row is its own record, and an audit row every 15 seconds per device would only
 repeat it.
 
@@ -24,12 +28,16 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import parse_time
+from agent_hub.errors import busy
 
 from .models import ReportRequest
 from .orders import QUEUE_MAX
 
 Connection = psycopg.Connection[Any]
 
+_CLAIM = "SELECT pg_try_advisory_xact_lock(hashtextextended('launcher_report:' || %s::text, 0))"
+"""The claim of a device's report before its upsert (module docstring): false while another report of the device is
+stored; the form of `agent_hub.launcher.orders._LOCK`, in a key space of its own."""
 _UPSERT = (
     "INSERT INTO hub.launcher_report AS r (device_id, received_at, measured_at, version, uptime_s, instances, images,"
     " capacity, health, running, evidence, evidence_at) VALUES (%(device)s, %(now)s, %(measured)s, %(version)s,"
@@ -46,7 +54,11 @@ _OPEN_COUNT = (
 
 
 def store(connection: Connection, device: UUID, body: ReportRequest, *, now: datetime) -> dict[str, Any]:
-    """Store the report of `device` and answer `{open_orders}` (module docstring)."""
+    """Store the report of `device` and answer `{open_orders}` (module docstring), or `agent_hub.errors.busy` while
+    another report of the device is stored (`_CLAIM`)."""
+    (claimed,) = cast(tuple[bool], connection.execute(_CLAIM, (device,)).fetchone())
+    if not claimed:
+        raise busy()
     dumped = body.model_dump(mode="json")
     evidence = dumped["evidence"]
     connection.execute(

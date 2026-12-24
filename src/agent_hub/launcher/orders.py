@@ -19,8 +19,12 @@
 - `record_result` (`POST /v1/device/launcher/orders/{id}/result`): the first result of a queued order ends it `done`
   or `failed` (its fault and tail), clears the boot data and is audited; a result of an order that ended already -
   a repeat, a different late one, or one after the expiry - changes nothing and answers the recorded state
-  (`unchanged`). An order of another device, or none, is `404 not_found`. The update is one conditional statement
-  (`state = 'queued'`), so two results racing end the order once and take no lock before it.
+  (`unchanged`). An order of another device, or none, is `404 not_found`. The queued order's row is claimed first
+  without waiting (`FOR NO KEY UPDATE NOWAIT`, as `agent_hub.workflows.status.place` claims a workflow's row): while
+  another transaction holds it - a second result, or the job `launcher.expire` before its commit - the request changes
+  nothing and answers `503 unavailable` with `Retry-After: 1` (`agent_hub.errors.busy`), so neither result nor job is
+  waited for (ADR-1191), and the launcher keeps the result and sends it again; the update after the claim is one
+  conditional statement (`state = 'queued'`), so two results end the order once.
 - Every audit row of an order (`queued`, `done`, `failed`, `expired`) is written by `_record`, which never waits for the
   global audit lock (ADR-1191): appended at once while the lock is free, else stored in `hub.audit_read_wait` in the
   writer's transaction, and a step of an order whose earlier step still waits there waits behind it, so the steps of
@@ -50,7 +54,7 @@ from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
-from agent_hub.errors import HubError
+from agent_hub.errors import HubError, busy
 
 from . import models
 from .models import ResultRequest
@@ -94,6 +98,13 @@ _INSERT = (
     "INSERT INTO hub.launcher_order (id, device_id, kind, spec, boot, state, created_at, expires_at)"
     " VALUES (%s, %s, %s, %s, %s, 'queued', %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id"
 )
+_CLAIM = (
+    "SELECT 1 FROM hub.launcher_order WHERE id = %s AND device_id = %s AND state = 'queued'"
+    " FOR NO KEY UPDATE NOWAIT"
+)
+"""The claim of a queued order's row before its result, never waited for (module docstring): `LockNotAvailable` while
+another result or the job `launcher.expire` holds the row; the lock of an update of the row (`_END`), which excludes
+both, as `agent_hub.sessions.taskstate.ROW_LOCK` does for a task's writers."""
 _END = (
     "UPDATE hub.launcher_order SET state = %s, ended_at = %s, fault = %s, tail = %s, boot = NULL"
     " WHERE id = %s AND device_id = %s AND state = 'queued' RETURNING kind"
@@ -295,9 +306,18 @@ def wire(order: Order, signer: HubSigner) -> dict[str, Any]:
 def record_result(
     connection: Connection, device: UUID, order_id: UUID, body: ResultRequest, *, now: datetime
 ) -> dict[str, Any]:
-    """`POST /v1/device/launcher/orders/{id}/result` (module docstring): `{state}`."""
+    """`POST /v1/device/launcher/orders/{id}/result` (module docstring): `{state}`, or `agent_hub.errors.busy` while
+    another transaction holds the queued order's row (`_CLAIM`)."""
     state = DONE if body.outcome == "done" else FAILED
-    ended = connection.execute(_END, (state, now, body.fault, body.tail, order_id, device)).fetchone()
+    try:
+        claimed = connection.execute(_CLAIM, (order_id, device)).fetchone()
+    except psycopg.errors.LockNotAvailable:
+        # a second result or the job `launcher.expire` holds the row: nothing changed, and the launcher keeps the
+        # result and sends it again after the pause (`503 unavailable` with `Retry-After: 1`)
+        raise busy() from None
+    ended: tuple[Any, ...] | None = None
+    if claimed is not None:
+        ended = connection.execute(_END, (state, now, body.fault, body.tail, order_id, device)).fetchone()
     if ended is not None:
         row = (order_id, device, str(ended[0]))
         _record(connection, [_audit(row, state, now, ("device", device), body.fault)])

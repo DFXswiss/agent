@@ -37,7 +37,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, prepare, verify_chain
 from agent_hub.crypto.ids import uuid7
-from agent_hub.launcher import jobs, orders
+from agent_hub.launcher import jobs, orders, reports
+from agent_hub.launcher.models import ReportRequest, ResultRequest
 from tests.platform.hub.conftest import HubHarness, switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.launcher.support import (
@@ -555,3 +556,80 @@ def test_record_targeted_takes_the_rows_of_one_targeted_action_only(bench: Bench
     with pytest.raises(ValueError, match=r"device\.launcher_order"), bench.hub.pool.connection() as connection:
         readwait.record_targeted(connection, rows)
     assert bench.rows(WAITING_ROWS) == []
+
+
+# --- no result and no report waits for another writer of its row (ADR-1191) ------------------------------------------
+
+STORED_REPORT = "SELECT uptime_s, evidence IS NOT NULL FROM hub.launcher_report WHERE device_id = %s"
+
+
+@contextmanager
+def _held(bench: Bench, write: Callable[[Any], object]) -> Iterator[None]:
+    """`write(connection)` in another transaction that stays open until the block ends and is committed then: a writer
+    of the launcher's rows before its commit."""
+    with bench.hub.pool.connection() as writer, writer.transaction():
+        write(writer)
+        yield
+
+
+def _busy(answer: Any) -> None:
+    assert answer.status_code == 503, answer.text
+    assert answer.headers["Retry-After"] == "1"
+
+
+def test_a_result_never_waits_for_a_second_result_of_its_order(bench: Bench) -> None:
+    """Review 2 at 203bb928, finding 3: while a second result of the order is stored (its transaction holds the order's
+    row before its commit), a result answers `503 unavailable` with `Retry-After: 1` at once and changes nothing, so the
+    launcher keeps it; sent again after the commit, it answers the recorded state, and the order ended once."""
+    stop = bench.enqueue()
+    second = ResultRequest.model_validate(failed())
+    now = bench.hub.clock()
+
+    def other_result(connection: Any) -> object:
+        return orders.record_result(connection, uuid.UUID(bench.device.id), stop.id, second, now=now)
+
+    with ThreadPoolExecutor(max_workers=1) as worker, _held(bench, other_result):
+        _busy(_sent(worker, lambda: bench.client.post(result_path(stop.id), json=done())))
+        assert bench.rows("SELECT state FROM hub.launcher_order WHERE id = %s", stop.id) == [("queued",)]
+    assert bench.client.post(result_path(stop.id), json=done()).json() == {"state": "failed"}
+    assert bench.audits(stop.id) == [("hub", "queued", None), ("device", "failed", "limactl")]
+
+
+def test_a_result_never_waits_for_the_expiry_of_its_order(bench: Bench) -> None:
+    """Review 2 at 203bb928, finding 3: while the job `launcher.expire` holds the order's row before its commit, a
+    result answers `503 unavailable` with `Retry-After: 1` at once and changes nothing; sent again after the commit, it
+    answers `expired`, and the order never ends `done`."""
+    stop = bench.enqueue(ttl=timedelta(seconds=1))
+    bench.hub.clock.advance(orders.RESULT_GRACE_S + 5)
+    now = bench.hub.clock()
+
+    def job(connection: Any) -> object:
+        ended = orders.expire(connection, now)
+        assert [order_id for order_id, _, _ in ended] == [stop.id]
+        return ended
+
+    with ThreadPoolExecutor(max_workers=1) as worker, _held(bench, job):
+        _busy(_sent(worker, lambda: bench.client.post(result_path(stop.id), json=done())))
+        assert bench.rows("SELECT state FROM hub.launcher_order WHERE id = %s", stop.id) == [("queued",)]
+    assert bench.client.post(result_path(stop.id), json=done()).json() == {"state": "expired"}
+    assert bench.audits(stop.id) == [("hub", "queued", None), ("hub", "expired", None)]
+
+
+def test_a_report_never_waits_for_another_report_of_the_device(bench: Bench) -> None:
+    """Review 2 at 203bb928, finding 4: while another report of the device is stored (its transaction holds the device's
+    claim and row before its commit), a report answers `503 unavailable` with `Retry-After: 1` at once and stores
+    nothing, so its evidence snapshot is not acknowledged; another device reports meanwhile, and the report sent again
+    after the commit is stored with its snapshot."""
+    first = ReportRequest.model_validate(report(uptime_s=3600))
+    now = bench.hub.clock()
+
+    def other_report(connection: Any) -> object:
+        return reports.store(connection, uuid.UUID(bench.device.id), first, now=now)
+
+    later = report(uptime_s=3615, evidence=EVIDENCE)
+    with ThreadPoolExecutor(max_workers=1) as worker, _held(bench, other_report):
+        _busy(_sent(worker, lambda: bench.client.post(REPORT, json=later)))
+        assert _sent(worker, lambda: bench.other_client.post(REPORT, json=report())).json() == {"open_orders": 0}
+    assert bench.rows(STORED_REPORT, bench.device.id) == [(3600, False)]
+    assert bench.client.post(REPORT, json=later).json() == {"open_orders": 0}
+    assert bench.rows(STORED_REPORT, bench.device.id) == [(3615, True)]
