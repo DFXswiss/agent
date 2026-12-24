@@ -279,9 +279,11 @@ Notes:
     A closed row and one `out_of_scope` are read again every `QUIET_SECONDS`, never sooner, until they have not changed for `RECHECK_SECONDS` 7 days; an `out_of_scope` row sends no request at all.
     A refusal of Ready that a newer read may change makes its row due for the next pass, never sooner than `READ_SECONDS` after its last read.
     `tests/platform/hub/contexts/test_outside_read_budget.py` holds the hour's bound and the intervals.
-    `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
+    `outside_read.QUERY` reads the guard file, the state, the draft, the head and its branch, the base (#2598), whether GitHub can merge it, the checks and the draft events; the read keeps `state`, `facts`, `read_at` and `read_due_at` of `hub.pull_record_pull`.
+    A row whose build of its head waits for the merge without a hold counts busy (#2598), so a retarget is read within a minute; it adds no request beyond the 360 an hour.
 16. The builds outside the core list (#2558): the reader's pass builds the facts of at most `outside_merge.PER_PASS` 1 pull request outside the core list, and at most `outside_merge.HOUR_MAX` 30 in any hour of the hub process.
     Only a row whose last read of H-97 names it open, no draft, green and mergeable, with a clean Review 1 and Review 2 record of its head, is built, again only once the row changed or its build is older than `hubfacts.MAX_AGE_S` 600 s.
+    A row never built goes first, then the oldest build; a build held for good (its head asked already, `held:release_base`, `held:person`) is built again only once the row changed, and a row out of scope spends no build (#2598).
     Each build is the requests of H-14 to H-56 of one build of a core pull request, mostly conditional, so they add at most 30 builds an hour to B.
     `tests/platform/hub/contexts/test_merge_outside_hub.py` holds the hour's bound.
 

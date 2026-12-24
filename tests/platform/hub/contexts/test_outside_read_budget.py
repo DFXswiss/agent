@@ -2,8 +2,9 @@
 docs/platform/pull-request-records.md, "The hub acts outside the core repositories"; `agent_hub.records.outside_read`,
 `agent_hub.records.outside_write`), on a real PostgreSQL:
 
-- a row nobody works on is read every `QUIET_SECONDS`, a busy one every `READ_SECONDS`, and a change after its last
-  read (a Ready marked on it) makes it due again after `READ_SECONDS` however long its quiet time is;
+- a row nobody works on is read every `QUIET_SECONDS`, a busy one every `READ_SECONDS` - also while the start of the
+  light checks its clean Review 1 record marked waits for the job's outcome -, and a change after its last read (a
+  Ready marked on it) makes it due again after `READ_SECONDS` however long its quiet time is;
 - the reads of any hour stop at `HOUR_MAX`, and the hour after has room again;
 - a Ready whose fresh read names the pull request out of draft already is `stale` at once, with no write;
 - a Ready GitHub answered without its head is `unconfirmed`, the first read after it turns it into `compare`, and the
@@ -63,11 +64,23 @@ def _pass(ops: Ops, reader: Reader, budget: outside_read.Budget | None = None) -
     return asyncio.run(outside_read.read_due(context(ops, ON), reader, scope, budget or outside_read.Budget()))
 
 
+def _started(ops: Ops) -> None:
+    """The job `records.outside_light` recorded the outcome of the start of the light checks the clean Review 1 record
+    marked, as `outside_light.OUTCOME` writes it: the start waits no more, so it keeps the row busy no longer (module
+    docstring of `outside_read`, "The read budget")."""
+    ops.desk.execute(
+        "UPDATE hub.pull_record_pull SET light_outcome = 'done', updated_at = %s WHERE light_head IS NOT NULL",
+        ops.hub.clock(),
+    )
+
+
 def _quiet(ops: Ops, *, review2: bool = True) -> tuple[Reader, str]:
     """A row nobody changed for longer than `RECENT_SECONDS` since its first read, read again: its next read is
     `QUIET_SECONDS` away; with the reader and the session of its task. The first read changes the row (its state and
-    facts), which keeps it busy for `RECENT_SECONDS`."""
+    facts), which keeps it busy for `RECENT_SECONDS`; the start of the light checks its clean Review 1 record marked is
+    settled (`_started`), since a waiting start keeps the row busy."""
     _task, session = kept(ops, review2=review2)
+    _started(ops)
     reader = Reader(ANSWER)
     assert _pass(ops, reader) == 1
     ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
@@ -221,11 +234,27 @@ def test_a_refusal_no_read_changes_leaves_the_rows_next_read(ops: Ops) -> None:
 
 def test_a_quiet_row_with_pending_checks_is_read_every_five_minutes(ops: Ops) -> None:
     kept(ops)
+    _started(ops)
     ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
     assert _pass(ops, Reader(_pending())) == 1
     ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)  # the change of the facts is old now
     assert _pass(ops, Reader(_pending())) == 1
     assert _due(ops) == (timedelta(seconds=outside_read.PENDING_SECONDS), False)
+
+
+def test_a_start_of_the_light_checks_that_waits_keeps_the_row_busy(ops: Ops) -> None:
+    kept(ops)  # its clean Review 1 record marks the start, and no job has recorded its outcome
+    reader = Reader(ANSWER)
+    assert _pass(ops, reader) == 1
+    ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+    assert _pass(ops, reader) == 1
+    assert _due(ops) == (timedelta(seconds=outside_read.READ_SECONDS), False)
+    _started(ops)
+    ops.hub.clock.advance(outside_read.READ_SECONDS)
+    assert _pass(ops, reader) == 1  # the outcome changed the row after its last read
+    ops.hub.clock.advance(outside_read.RECENT_SECONDS + 1)
+    assert _pass(ops, reader) == 1
+    assert _due(ops) == (timedelta(seconds=outside_read.QUIET_SECONDS), False)  # settled and old: quiet
 
 
 def test_a_closed_row_is_read_again_after_the_quiet_time_and_never_once_it_settled(ops: Ops) -> None:

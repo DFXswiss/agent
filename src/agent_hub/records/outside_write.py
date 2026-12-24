@@ -40,8 +40,8 @@ hub's Ready of the core repositories:
 A claimed row is never run again. A claim whose outcome a stopped hub never recorded is settled by a later pass after
 `STUCK` (`SETTLE`): `claimed` becomes `UNCONFIRMED` and is compared with the next read (step 4), `REVERTING` becomes
 `revert_failed`. A session's new Ready never replaces a Ready the writer has not settled (`outside_ready.IN_FLIGHT`).
-Statements: `SETTLE`, `PENDING`, `COMPARED`, `outside_ready.HELD`, `outside.LISTED` and `OUTCOME` (the row by its primary
-key).
+Statements: `SETTLE`, `PENDING`, `COMPARED`, `outside_ready.HELD`, `outside.LISTED` and `OUTCOME` (the row by its
+primary key).
 """
 
 from __future__ import annotations
@@ -111,18 +111,26 @@ def _ours(connection: Any, row: outside_ready.Kept) -> bool | None:
     return outside.listed(connection, row.org_id, row.repo) is None
 
 
-def _decided(connection: Any, row: outside_ready.Kept, now: datetime, writer: live.OrgWriters) -> str:
-    """Step 1 of the module docstring for a held row: `EXPIRED`, `STALE`, `DEFERRED` or `CLAIMED`."""
-    if row.ready_at is None or row.ready_at <= now - store.LIVE_WINDOW:
-        return EXPIRED
+def _scoped(connection: Any, row: outside_ready.Kept, now: datetime) -> str | None:
+    """`DEFERRED` while the scope is not built, `STALE` for a row the hub no longer acts for or one out of draft
+    already (step 1); None when the Ready still applies."""
     ours = _ours(connection, row)
     if ours is None:
         return DEFERRED  # the scope is not built yet: wait for it
     if not ours:
         return STALE  # out of the installation's reach, or listed since: the core repositories' path decides it
     facts = outside_ready.fresh(row, now)
-    if facts is not None and facts.get("draft") is False:
-        return STALE  # out of draft already (#2549): nothing left to do, and nothing to wait for
+    # out of draft already (#2549): nothing left to do, and nothing to wait for
+    return STALE if facts is not None and facts.get("draft") is False else None
+
+
+def _decided(connection: Any, row: outside_ready.Kept, now: datetime, writer: live.OrgWriters) -> str:
+    """Step 1 of the module docstring for a held row: `EXPIRED`, `STALE`, `DEFERRED` or `CLAIMED`."""
+    if row.ready_at is None or row.ready_at <= now - store.LIVE_WINDOW:
+        return EXPIRED
+    scoped = _scoped(connection, row, now)
+    if scoped is not None:
+        return scoped
     if writer.writer_of(row.org_id) is None:
         return DEFERRED
     head, task = str(row.ready_head), row.task_id

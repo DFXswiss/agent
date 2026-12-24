@@ -469,7 +469,8 @@ def test_a_row_the_hub_does_not_read_here_is_due_again_at_a_new_head_or_after_th
     ops.hub.clock.advance(outside_read.QUIET_SECONDS)
     assert asyncio.run(outside_read.read_due(context(ops, on), reader, scope)) == 1
     assert reader.asked == []
-    # a registration moves the row to a new head: due again, and read once the installation reaches it
+    # a registration after that read moves the row to a new head: due again, and read once the installation reaches it
+    ops.hub.clock.advance(1)
     ops.desk.execute("UPDATE hub.pull_record_pull SET head_at = %s", ops.hub.clock())
     ops.hub.clock.advance(2 * outside_read.READ_SECONDS)
     assert asyncio.run(outside_read.read_due(context(ops, on), reader, Installation(ops.desk.org))) == 1

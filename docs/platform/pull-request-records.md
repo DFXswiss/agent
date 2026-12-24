@@ -861,7 +861,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A closed row is read again every half hour too, so a pull request that reopens or a repository the installation reaches since is seen; such a row is never busy, and after a week without a change it is read only once it changes again (migration `20261224133446_pull_record_pull_recheck`).
   Ready of a pull request of another organization than the installation's, or in a repository the installation does not reach, stays `not_coordinated`.
   The read budget (#2549): each read names the time of the next one (`read_due_at`), a minute while the row is busy and half an hour otherwise.
-  A row is busy while a Ready or a start of its light checks waits, or while its head, its review records or the facts the hub read changed within the last half hour.
+  A row is busy while a Ready or a start of its light checks waits, while a build of its head waits for the merge without a hold (#2598), or while its head, its review records or the facts the hub read changed within the last half hour.
   A change after the last read (a new head, a review record, a Ready or a start of the light checks marked on it) makes the row due a minute after that read, however long its quiet time is.
   While the checks of the head are pending and the row is not busy, the next read is five minutes away, so green checks are seen within five minutes.
   A refusal of Ready that a newer read may change (`facts_unavailable`, `not_open`, `draft_hold`, the checks, the mergeability or the guard) makes the row due for the reader's next pass, never sooner than a minute after its last read.
@@ -900,13 +900,22 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
 - The merge (#2558): the hub's one merge executor merges such a pull request on the rule and the conditions of a core pull request, never on a list of its own (`agent_hub.records.outside_merge`, migration `20261224121328_pull_record_pull_merge`), and only while the merge executor runs (`merge_executor`).
   The facts: at the end of each pass the reader builds the facts of auto-merge of at most one row whose read names it open, no draft, its checks green and GitHub able to merge it, with a Review 1 and a Review 2 record of its head without a merge blocker.
   It builds them with the builder of the core repositories (`hubfacts.build` with `merge_inputs.with_inputs`, rows H-14 to H-56 and note 16 of the hub's request inventory) over the reader's client, so the reader's one rate guard holds it as well.
-  It builds at most 30 rows in any hour (`outside_merge.HOUR_MAX`), again once the row changed or the build is older than ten minutes, and keeps the build, or why there is none, on the row.
+  It builds at most 30 rows in any hour (`outside_merge.HOUR_MAX`), a row never built first, then the oldest build, and keeps the build, or why there is none, on the row.
+  It builds a row again once the row changed, or once the build is older than ten minutes while the build is not held for good (#2598).
+  Held for good are a head the executor was asked for already, a release base and a merge only a person gives (`held:release_base`, `held:person`), since none of them changes while the head and the read stay.
+  A row the installation no longer reaches, or one the organization lists, is kept `out_of_scope` without a call to GitHub and spends none of the hour's builds.
   The assessment: `assess.assess` judges the kept build as for a core pull request, with Review 1 and Review 2 from the review records of the row's head and the merge blockers of those records.
+  The records stand in for the A38 guard only in a repository without it: where the hub's read finds no trusted `.github/pr-guard.json` on the default branch, a head without a guard status counts the gate's approval (`guard_source` `approval`), and a repository with the file, or whose file does not read, waits for its guard's status (#2598).
   Its conditions are those of the hub's merge of every finished pull request (`Conditions.self_merge`, switch `hub_self_merge`, #2550) once #2550 is on the base branch, and none of a link before it.
-  A head in no class therefore waits for a person until #2550 lifts the class, exactly as for a core pull request.
+  A head in no class therefore waits for a person until #2550 lifts the class.
+  Unlike a core pull request, an auto-merge class a pull request declares is never confirmed by its records outside the core repositories, so the assessment is that of a core pull request without a confirmed class, not exactly the same.
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
-  The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation still reaches the repository, the organization does not list it, its base is no release base and the assessment's verdict is `merge`; otherwise the row keeps why (`held:<reason>`) until its next build.
+  The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base, the newest read names the build's base and the verdict is `merge`.
+  Otherwise the row keeps why (`held:<reason>`) until its next build.
+  The read keeps the base of the pull request (`baseRefName`) for it (#2598): a pull request retargeted after its build is held `base_moved`, `release_base` for a release base, and `base_unread` while the read names no base.
+  While a build of its head waits without a hold, the read counts the row busy, so a retarget is seen within a minute.
   The executor claims, revalidates, assesses and writes such a request as any other: its pull request's facts are the row (`requests.OUTSIDE_PULL`), none once the organization lists the repository, coordinated or for the overview, as every module outside the core decides it (`outside.listed`), and its assessor judges it on the row's build after the workgroup's kept criteria.
+  The row's base is that of the build only while the hub's newest read names the same base, so a retarget after the request is refused `base_mismatch` when the executor revalidates it (#2598).
   It writes with the writer of the shared provider, which admits such a repository only while the switch acts; with an installation token per organization the provider refuses a repository outside the organization's scope, so nothing merges there.
   The merge takes the role `writer` and its operation `merge` (`contents` and `pull_requests` write), which an admin grants for the Ready already; nothing more is granted.
   Never into `main`, `staging` or a release base: `enqueue_automatic` refuses those for every automatic origin.

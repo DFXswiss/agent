@@ -14,8 +14,10 @@ The read budget (#2549): a row is due when it is not merged and the time its las
 (partial index `pull_record_pull_due`), or when it changed after its last read - a new head, a review record, a Ready or
 a start of the light checks marked on it, or the writer's outcome (`updated_at > read_at` or `head_at > read_at`,
 partial index `pull_record_pull_changed`) - and that read is older than `READ_SECONDS`. Each read names the next one
-(`WRITE`): `READ_SECONDS` while the row is busy - a Ready or a start of the light checks waits for it, or its head, its
-records or the facts the hub read changed within `RECENT_SECONDS` -, `PENDING_SECONDS` while the checks of its head are
+(`WRITE`): `READ_SECONDS` while the row is busy - a Ready or a start of the light checks waits for it, a merge waits for
+it (a build of its head without a hold younger than `RECENT_SECONDS`, so a base changed on GitHub is seen within a
+minute, #2598), or its head, its records or the facts the hub read changed within `RECENT_SECONDS` -,
+`PENDING_SECONDS` while the checks of its head are
 pending, else `QUIET_SECONDS`. So an open pull request nobody works on is read twice an hour, not sixty times. A
 refusal of Ready that the read decides makes the row due at once (`outside_ready.DUE_NOW`, never sooner than
 `READ_SECONDS` after its last read), so a session that asks on a quiet row waits a minute, not half an hour.
@@ -33,13 +35,15 @@ organization does not list; the provider refuses any other one in any case. The 
 sets `lifecycle.auto_ready` (null when it does not read), a person's draft hold (`draft_hold.ready_hold` of the
 newest `EVENTS_MAX` draft events; a timeline with more does not read), the head branch when it is one of the
 repository itself (null for a fork's) and the paths of the trusted file's `lifecycle.light_workflows` (at most
-`LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`), and the
-repository's default branch, which the merge assessment reads (`agent_hub.records.outside_merge`). A refusal of
+`LIGHT_MAX`), which the hub's start of the light checks dispatches (`agent_hub.records.outside_light`), the
+repository's default branch, which the merge assessment reads, the pull request's base (`baseRefName`), which the
+merge compares with the base of its build, and whether the trusted file exists (`guard_file`, null when it does not
+read), which tells a repository with the A38 guard from one without (`agent_hub.records.outside_merge`). A refusal of
 GitHub other than a rate limit and an answer without the pull request write the row's read time with no facts, so such
 a row never holds the others up. A repository outside the installation and one the organization lists are not read:
 the row's state becomes `OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
-changes (a new head), so such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's own reads do
-(`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
+changes (a new head), so such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's
+own reads do (`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
 
 A Ready the writer carried out without GitHub naming the head it marked (`outside_write`, outcome `UNCONFIRMED`) is
 compared once on the first read that started after that outcome: `WRITE` turns it into `COMPARE` with the facts of
@@ -101,7 +105,7 @@ QUERY = (
     " rateLimit { remaining resetAt }"
     " repository(owner: $owner, name: $name) { defaultBranchRef { name }"
     " guard: object(expression: $guardPath) { ... on Blob { text isTruncated } }"
-    " pullRequest(number: $number) { id state isDraft headRefOid headRefName isCrossRepository mergeable"
+    " pullRequest(number: $number) { id state isDraft headRefOid headRefName baseRefName isCrossRepository mergeable"
     " commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"
     f" timelineItems(last: {EVENTS_MAX}, itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT]) {{ totalCount"
     " nodes { __typename"
@@ -139,9 +143,11 @@ _BUSY: LiteralString = (
     " OR (ready_head IS NOT NULL AND (ready_outcome IS NULL"
     " OR ready_outcome IN ('claimed', 'unconfirmed', 'compare', 'reverting')))"
     " OR (light_head IS NOT NULL AND (light_outcome IS NULL OR light_outcome = 'claimed'))"
+    " OR (merge_head = head_sha AND merge_failure IS NULL AND merge_built_at > %(recent)s)"
 )
-"""A row a Ready or a start of the light checks waits for, or whose head, records or facts changed within
-`RECENT_SECONDS` (module docstring, "The read budget")."""
+"""A row a Ready, a start of the light checks or a merge waits for (a build of its head without a hold, younger than
+`RECENT_SECONDS`), or whose head, records or facts changed within `RECENT_SECONDS` (module docstring, "The read
+budget")."""
 WRITE: LiteralString = (
     "UPDATE hub.pull_record_pull SET state = COALESCE(%(state)s, state), facts = %(facts)s, read_at = %(now)s,"
     " read_due_at = CASE WHEN COALESCE(%(state)s, state) IN ('closed', 'out_of_scope') THEN"
@@ -303,14 +309,16 @@ def facts_of(data: Mapping[str, Any]) -> tuple[str | None, dict[str, Any] | None
         "ready_hold": draft_hold.ready_hold(_events(pull.get("timelineItems"))),
         "head_ref": _head_ref(pull),
         "light_workflows": _light(lifecycle),
-        "default_branch": _default_branch(repository),
+        "default_branch": _branch(_get(_get(repository, "defaultBranchRef"), "name")),
+        "base_ref": _branch(pull.get("baseRefName")),
+        "guard_file": None if lifecycle is None else _get(repository, "guard") is not None,
     }
 
 
-def _default_branch(repository: object) -> str | None:
-    """The repository's default branch (`defaultBranchRef`), the branch the merge assessment's profile reads
+def _branch(name: object) -> str | None:
+    """A branch GitHub names in form: the repository's default branch (`defaultBranchRef`), which the merge assessment's
+    profile reads, or the pull request's base (`baseRefName`), which the merge compares with its build
     (`agent_hub.records.outside_merge`); None when GitHub names none in form."""
-    name = _get(_get(repository, "defaultBranchRef"), "name")
     return name if isinstance(name, str) and _BRANCH.fullmatch(name) is not None else None
 
 

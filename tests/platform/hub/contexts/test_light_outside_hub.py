@@ -242,11 +242,11 @@ def test_the_read_outside_takes_the_readers_guard_once_the_readers_client_exists
     found = reader.Reader(app=None)
     context = SimpleNamespace(config=SimpleNamespace(features=features.Switches("local", frozenset(features.FEATURES))))
     try:
-        assert found._outside(context) is made
+        assert cast(Any, found._outside(context)) is made
         assert made.guard is own  # no reader's guard to share yet
         shared = object()
         found.app = cast(Any, SimpleNamespace(guard=shared))
-        assert found._outside(context) is made
+        assert cast(Any, found._outside(context)) is made
     finally:
         found.loop.close()
     assert made.guard is shared

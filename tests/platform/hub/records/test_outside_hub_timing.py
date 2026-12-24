@@ -300,11 +300,11 @@ MERGE_SEED = (
     " merge_head = CASE WHEN number %% 2 = 0 THEN head_sha END,"
     " merge_base = CASE WHEN number %% 2 = 0 THEN 'develop' END,"
     " merge_facts = CASE WHEN number %% 2 = 0 THEN '{}'::jsonb END,"
-    " merge_built_at = %(now)s - make_interval(secs => number %% 300)"
+    " merge_built_at = CASE WHEN number %% 2 = 0 THEN %(now)s - make_interval(secs => number %% 300) END"
     f" WHERE org_id = %(org)s AND state = 'open' AND number %% {MERGE_EVERY} = 0"
 )
-"""Some of the open pull requests ready for the hub's merge (`outside_merge.BUILD_DUE`), half of them with a build of
-their head that was not asked yet (`outside_merge.CANDIDATES`)."""
+"""Some of the open pull requests ready for the hub's merge (`outside_merge.BUILD_DUE`, a row never built first), half
+of them with a build of their head that was not asked yet (`outside_merge.CANDIDATES`), the other half never built."""
 
 
 @pytest.mark.timing

@@ -34,6 +34,8 @@ No body, code or field of an existing answer changes while the switch is off.
 - Migration `20261224133446_pull_record_pull_recheck` (the review findings of #2549) makes `pull_record_pull_due` anew on every row that is not merged, so a closed row and one `out_of_scope` are read again every half hour for a week.
   It adds `pull_record_pull_ready_claimed` and `pull_record_pull_light_claimed`, from which the jobs settle a claim a stopped hub left behind; no column is added and nothing is deleted.
   A refusal of Ready that a newer read may change now makes the row due for the reader's next pass; the answer of the API does not change for it.
+- Migration `20261224160514_pull_record_pull_merge_built` (the review findings of #2558) makes `pull_record_pull_merge_due` anew on `merge_built_at`, so the reader builds a row never built first, then the oldest build; no column is added and nothing is deleted.
+  The hub's read keeps the base of the pull request, and the merge outside the core repositories asks nothing for, and its executor refuses, a pull request whose base changed after its build; no answer of the API changes for it.
 - The provider's text of the Ready mutation now equals what `prflow.live` sends (`pullRequest { headRefOid isDraft }`), so the provider admits the hub's own Ready of the core repositories as well.
 
 ## Roll-out
