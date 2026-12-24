@@ -85,7 +85,6 @@ class Discovery(NamedTuple):
 
 class Definition(NamedTuple):
     max_age_hours: int
-    margin_minutes: int
     suites: tuple[Suite, ...]
     discovery: Mapping[str, Discovery]
     light_rows: tuple[str, ...]
@@ -155,7 +154,6 @@ KEYS = {
     "the definition": {
         "schema",
         "max_age_hours",
-        "margin_minutes",
         "suites",
         "discovery",
         "light",
@@ -210,7 +208,6 @@ def load(root: Path) -> Definition:
         light = json.loads((root / data["light"]["list"]).read_text(encoding="utf-8"), object_pairs_hook=once)
         definition = Definition(
             max_age_hours=whole(data, "max_age_hours"),
-            margin_minutes=whole(data, "margin_minutes"),
             suites=tuple(
                 Suite(
                     name=suite["name"],
@@ -237,10 +234,8 @@ def load(root: Path) -> Definition:
         )
     except (KeyError, TypeError, AttributeError, RecursionError) as error:
         raise DefinitionError(f"{DEFINITION}: {type(error).__name__}: {error}") from error
-    if definition.max_age_hours > MAX_AGE_HOURS:
-        raise DefinitionError(f"{DEFINITION}: max_age_hours is more than {MAX_AGE_HOURS}")
-    if not 0 <= definition.margin_minutes < definition.max_age_hours * 60:
-        raise DefinitionError(f"{DEFINITION}: margin_minutes does not lie within max_age_hours")
+    if not 1 <= definition.max_age_hours <= MAX_AGE_HOURS:
+        raise DefinitionError(f"{DEFINITION}: max_age_hours is more than {MAX_AGE_HOURS} or less than 1")
     if jobs := [name for name in definition.skipped if name.startswith(JOB)]:
         raise DefinitionError(f"{DEFINITION}: {jobs[0]} is a job, and no job is a listed skip")
     names = {suite.name for suite in definition.suites}
