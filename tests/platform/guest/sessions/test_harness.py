@@ -123,12 +123,17 @@ def test_malformed_blocks_make_no_rules(tmp_path: Path, text: str) -> None:
 
 def test_the_rules_of_the_image_load_with_their_blocks(repo_root: Path) -> None:
     """The version of the rules is the SHA-256 of the file, whichever switches are on; each switch changes the rules,
-    `pull_records_all_repositories` together with `pull_records`, which it acts with."""
+    `pull_records_all_repositories` together with `pull_records`, which it acts with, and `pull_records_outside_hub`
+    together with both."""
     path = repo_root / "images" / "harness" / "RULES.md"
     rules = harness.load_rules(str(path))
     assert rules.version == hashlib.sha256(path.read_bytes()).hexdigest()
+    acts_with = {
+        "pull_records_all_repositories": frozenset({"pull_records"}),
+        "pull_records_outside_hub": frozenset({"pull_records", "pull_records_all_repositories"}),
+    }
     for name in sorted(harness.RULE_SWITCHES):
-        base = frozenset({"pull_records"}) if name == "pull_records_all_repositories" else frozenset()
+        base = acts_with.get(name, frozenset())
         assert harness.switched(rules.text, base | {name}) != harness.switched(rules.text, base), name
 
 
