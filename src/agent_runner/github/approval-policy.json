@@ -18,7 +18,8 @@
       "DFXswiss/packages",
       "DFXswiss/docs",
       "DFXswiss/wdk-protocol-fiat-dfx",
-      "DFXswiss/agent-core"
+      "DFXswiss/agent-core",
+      "DFXswiss/tools"
     ],
     "guard_removed": [
       "DFXswiss/agent",
@@ -29,7 +30,8 @@
       "DFXswiss/packages",
       "DFXswiss/docs",
       "DFXswiss/wdk-protocol-fiat-dfx",
-      "DFXswiss/agent-core"
+      "DFXswiss/agent-core",
+      "DFXswiss/tools"
     ],
     "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"]
   },
