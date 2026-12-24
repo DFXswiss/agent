@@ -152,9 +152,9 @@ def test_the_hint_of_an_unconsumed_kind_reaches_only_runners_without_self_pull(h
         clients["self_pull"].hint(timeout=0.3)
     # over the bus to another process: an `events` frame like any other, which `decode` (and its `check`) of a process
     # of an earlier release, which knows no `UNCONSUMED`, accepts as well
-    marked = Published(Audience("device", ids["none"]), "events", {"scope_id": scope, "scope_seq": 1, UNCONSUMED: True})
-    message = decode(encode("other-instance", marked))
-    assert (message.item.frame, dict(message.item.data), message.oversized) == ("events", dict(marked.data), False)
+    sent = Published(Audience("device", ids["none"]), "events", {"scope_id": scope, "scope_seq": 1, UNCONSUMED: True})
+    message = decode(encode("other-instance", sent))
+    assert (message.item.frame, dict(message.item.data), message.oversized) == ("events", dict(sent.data), False)
 
 
 def test_refused_keys_and_devices(hub: HubHarness, live: LiveHub) -> None:
