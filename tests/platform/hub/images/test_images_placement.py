@@ -533,7 +533,8 @@ def test_an_image_build_is_not_placed_beside_a_start_granted_since_the_last_hear
     placing.world.rows(REFUSAL, second.id, placing.hub.clock(), later)
     assert placing.place() == 0  # the first device holds the grant, the second refused the build
     assert placing.row(later)[0] == "waiting"
-    placing.world.rows("UPDATE hub.work_start SET closed_at = %s WHERE session_id = %s RETURNING seq", now, session)
+    closing = "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE session_id = %s RETURNING seq"
+    placing.world.rows(closing, now, session)  # as the hub closes a grant (`starts._close`, `work_start_check`)
     assert placing.place() == 1
     assert placing.row(later)[2] == first.id
 
