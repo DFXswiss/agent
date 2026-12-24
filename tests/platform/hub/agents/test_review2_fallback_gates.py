@@ -214,7 +214,7 @@ def test_the_guard_of_open_pull_requests_and_the_pull_request_rows_count_it(monk
 
 
 NOW = datetime(2026, 12, 23, tzinfo=UTC)
-WINDOW = {"window": "five_hour", "used_percent": 100, "resets_at": "2026-12-23T05:00:00Z"}
+WINDOW = {"window": "five_hour", "used_percent": 100, "resets_at": "2026-12-23T05:00:00.000Z"}
 
 
 def test_a_subscription_used_up_by_its_newest_reading_is_too_little_quota(monkeypatch: pytest.MonkeyPatch) -> None:

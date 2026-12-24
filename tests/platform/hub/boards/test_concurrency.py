@@ -113,16 +113,21 @@ def test_a_create_waits_for_no_move_and_stands_after_it(desk: Desk) -> None:
 
 def test_a_move_to_the_end_stays_below_a_create_not_committed(desk: Desk) -> None:
     """A create that took its rank and has not committed is invisible to a move: the move to the end stays below the
-    next new rank and takes no rank of a new task's form, so both commit."""
+    next new rank and takes no rank of a new task's form, so both commit. The insert holds the audit lock (the trigger
+    `task_core_pull_titles`), which the move takes last, after it read its gap and wrote its rank: the insert commits
+    once the move waits there."""
     first, last = capture(desk), capture(desk)
-    with desk.hub.pool.connection() as connection, connection.transaction():
+
+    def create(connection: Any) -> None:
         connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
             " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
             " WHERE id = %s",
             (new_id(), last),
         )
-        assert move(desk, first, after=last).status_code == 200
+
+    found = _race(desk, create, lambda: move(desk, first, after=last))
+    assert found.status_code == 200, found.text
     moved = rank_of(desk, first)
     assert not rank.insert_form(moved)
     found = desk.rows("SELECT rank FROM hub.task WHERE org_id = %s", desk.org)
