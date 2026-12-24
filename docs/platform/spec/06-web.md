@@ -3155,7 +3155,7 @@ The other task of a link row that the browser has not loaded is looked up once (
   "subscription equivalent"), context-window percentage of the main session - every figure the hub's task totals
   (`task_usage`, 03-api.md §4.6: the same figures as the summary of `GET /v1/tasks/{task}/consumption`, §4.11, from one
   hub function), computed by the hub once per change: `usage` of the task answer the chat reads (when it opens and
-  after a reconnect) and `task_usage` of the `session` frame after each usage item and of the frame that creates a new
+  after a reconnect) and `task_usage` of the `session` frame after a push with usage items (one per session and push) and of the frame that creates a new
   main session (the context share then becomes unknown until that session's first request).
   The strip reads nothing itself and
   never the consumption answer; the newer totals win when an answer and a frame cross.

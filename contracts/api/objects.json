@@ -7319,6 +7319,19 @@
       },
       "oneOf": [
         {
+          "type": "object",
+          "description": "the figures, without counting; each field is checked by the properties above",
+          "properties": {
+            "by_status": {},
+            "by_urgency": {},
+            "by_overview": {},
+            "by_situation": {},
+            "by_work_state": {},
+            "done_today": {},
+            "total": {},
+            "groups": {},
+            "people": {}
+          },
           "required": [
             "by_status",
             "by_urgency",
@@ -7326,17 +7339,18 @@
             "by_situation",
             "total"
           ],
-          "not": {
-            "required": [
-              "counting"
-            ]
-          }
+          "additionalProperties": false
         },
         {
+          "type": "object",
+          "description": "counting alone, never a figure",
+          "properties": {
+            "counting": {}
+          },
           "required": [
             "counting"
           ],
-          "maxProperties": 1
+          "additionalProperties": false
         }
       ],
       "additionalProperties": false
