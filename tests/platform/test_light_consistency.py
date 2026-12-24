@@ -6,9 +6,9 @@ the light checks of every pull request: every test of
 `tests/platform/light-consistency.json` through `scripts/light_consistency.py`. These tests keep the list, the script
 and the job in step: the list is exactly `LISTED` (a test leaves the light job only together with a change of this
 file), every listed test exists, the job runs both suites after its fail-closed first step, and the script runs exactly
-the listed tests. The job runs the platform tests, the web checks and the release build checks side by side in
-one step: `run_parts` runs that step with stand-ins, so a part whose exit code the step lost, or whose output had
-no group of its own, fails here.
+the listed tests. The job runs the platform tests, the launcher check, the web checks and the release build checks
+side by side in one step: `run_parts` runs that step with stand-ins, so a part whose exit code the step lost, or
+whose output had no group of its own, fails here.
 """
 
 from __future__ import annotations
@@ -227,11 +227,12 @@ STAY = {
 RUN = {suite: f"python3 -I scripts/light_consistency.py {suite}" for suite in TOOL.SUITES}
 """The step of the job `check` that runs the consistency tests of each suite."""
 PARTS = "The consistency tests, the web checks and the release build checks, at the same time"
-"""The step of the job `check` that runs the platform tests and, beside them in a copy of the checkout, the web checks
-and then the checks of a release build (`make platform-web-check`, web/scripts/build-check.mjs);
-tests/platform/test_ci_start_rule.py pins the scripts of its parts."""
+"""The step of the job `check` that runs the platform tests, beside them the launcher check (`make launcher-check`)
+and, in a copy of the checkout, the web checks and then the checks of a release build (`make platform-web-check`,
+web/scripts/build-check.mjs); tests/platform/test_ci_start_rule.py pins the scripts of its parts."""
 TITLES = {
     "platform": "The fast consistency tests of the platform",
+    "launcher": "The check of the launcher (ADR-2020)",
     "web": "The static checks of the web client and the E2E harness",
     "build": "The release build checks of the web client",
 }
@@ -342,15 +343,20 @@ def test_the_light_job_runs_every_listed_test() -> None:
     step = steps[parts]
     assert set(step) == {"name", "env", "run"}
     lines = [line.strip() for line in step["run"].splitlines()]
-    assert lines[lines.index("platform_tests() {") + 1] == f'"${{platform_nice[@]}}" {RUN["platform"]}'
+    assert lines[lines.index("platform_tests() {") + 1] == f"nice -n 10 {RUN['platform']}"
+    assert lines[lines.index("launcher() {") + 1 :][:2] == ["make launcher-check", "}"]
     start = lines.index("npm ci --prefix web \\")
     ui = "python3 -I scripts/light_consistency.py ui"
     assert lines[start + 1 : start + 3] == [f"&& {RUN['web']} \\", f"&& {ui} \\"]
     assert "nice -n 19 make platform-web-check" in lines
-    # the platform tests start on every event, the web parts on every event but a push
-    assert "part platform_tests &" in lines
+    # the platform tests and the launcher check start on every event, the web parts on every event but a push
+    launcher = lines.index("part launcher &")
+    assert lines[launcher - 2 : launcher] == ["trap 'show; exit 1' INT TERM", "part platform_tests &"]
     web = lines.index('( cd "$tree" && { part web_static; part web_build; } ) &')
     assert lines[web - 1] == 'if [ "$GITHUB_EVENT_NAME" != push ]; then'
+    assert web == launcher + 2
+    # no step runs the launcher check alone before the parts any more: the part is the one place that runs it
+    assert [index for index, other in enumerate(steps) if "launcher-check" in str(other.get("run"))] == [parts]
     static = yaml.safe_load(WORKFLOW.with_name("platform-static.yml").read_text("utf-8"))["jobs"]["static"]["steps"]
     assert "light_consistency" not in yaml.safe_dump(static)
     vitest = yaml.safe_load(WORKFLOW.with_name("platform-web.yml").read_text("utf-8"))["jobs"]["vitest"]["steps"]
@@ -452,7 +458,7 @@ def cancel_parts(
     tmp_path: Path,
     number: signal.Signals,
     *,
-    ended: str,
+    ended: tuple[str, ...],
     block: str = "",
     run: str | None = None,
     stand_ins: dict[str, str] | None = None,
@@ -460,9 +466,9 @@ def cancel_parts(
     """Runs the parts step of a dispatch with a command that blocks (the one whose call holds `block`, or one of
     `stand_ins` that writes the file `BLOCKED` itself) and sends the step's bash the signal `number`, as a cancelled
     run does. It signals once that command blocks and the step's output holds the whole line `<title>: ended with
-    exit code ...` of the part `ended` (a key of `TITLES`), the last thing the other lane does: nothing is written
-    after it that could land inside a group, and the step waits for its parts by then. A step that does not get
-    there in time is killed instead."""
+    exit code ...` of every part of `ended` (keys of `TITLES`), the last thing each of the other lanes does: nothing
+    is written after them that could land inside a group, and the step waits for its parts by then. A step that does
+    not get there in time is killed instead."""
     blocked = tmp_path / "blocked"
     proc, output = start_parts(
         tmp_path,
@@ -471,11 +477,13 @@ def cancel_parts(
         env={"BLOCK": block, "BLOCKED": str(blocked)},
         stand_ins=stand_ins,
     )
-    last = re.compile(rf"^{re.escape(TITLES[ended])}: ended with exit code \d+ after \d+ s\n", re.M)
+    end = r": ended with exit code \d+ after \d+ s\n"
+    last = [re.compile("^" + re.escape(TITLES[part]) + end, re.M) for part in ended]
     deadline = time.monotonic() + WAIT
     ready = False
     while not ready and proc.poll() is None and time.monotonic() < deadline:
-        ready = blocked.exists() and last.search(output.read_text(encoding="utf-8")) is not None
+        written = output.read_text(encoding="utf-8")
+        ready = blocked.exists() and all(line.search(written) is not None for line in last)
         if not ready:
             time.sleep(0.05)
     proc.send_signal(number if ready else signal.SIGKILL)
@@ -502,18 +510,21 @@ WEB_OUTPUT = (
 """What the stand-ins print for the web part when every command passes: `npm ci` and both test runs at the normal
 priority, lint, format and types behind everything else."""
 PLATFORM_OUTPUT = f"nice -n 10\n{RUN['platform']}\n"
-"""What the stand-ins print for the platform part of a dispatch: the tests step back behind the web tests. A push
-runs them alone and without `nice`."""
+"""What the stand-ins print for the platform part on every event: the tests step back behind the launcher check and
+the web tests."""
+LAUNCHER_OUTPUT = "make launcher-check\n"
+"""What the stand-in prints for the launcher part: the same command on every event, at the normal priority."""
 BUILD_OUTPUT = "nice -n 19\nmake platform-web-check\n"
 """What the stand-in prints for the release build part: `git` fails, so the comparison with develop skips nothing."""
 
 
 def test_the_parts_run_side_by_side_and_each_output_has_a_group_of_its_own(tmp_path: Path) -> None:
-    """A dispatch runs all three parts; the web parts run in the copy of the checkout, and no output is interleaved."""
+    """A dispatch runs all four parts; the web parts run in the copy of the checkout, and no output is interleaved."""
     done = run_parts(tmp_path, event="workflow_dispatch")
     assert done.returncode == 0, done.stdout + done.stderr
     assert groups_of(done.stdout) == {
         TITLES["platform"]: ("0", PLATFORM_OUTPUT),
+        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
         TITLES["web"]: ("0", WEB_OUTPUT),
         TITLES["build"]: ("0", BUILD_OUTPUT),
     }
@@ -525,6 +536,7 @@ def test_the_parts_run_side_by_side_and_each_output_has_a_group_of_its_own(tmp_p
     ("fail", "part"),
     [
         ("light_consistency.py platform", "platform"),
+        ("launcher-check", "launcher"),
         ("npm ci", "web"),
         ("light_consistency.py web", "web"),
         ("light_consistency.py ui", "web"),
@@ -533,34 +545,13 @@ def test_the_parts_run_side_by_side_and_each_output_has_a_group_of_its_own(tmp_p
     ],
 )
 def test_a_failing_part_fails_the_step_and_the_other_parts_still_end(tmp_path: Path, fail: str, part: str) -> None:
-    """No exit code of a part running in the background is lost: the step fails, names the part and shows all three."""
+    """No exit code of a part running in the background is lost: the step fails, names the part and shows all four."""
     done = run_parts(tmp_path, event="workflow_dispatch", fail=fail)
     assert done.returncode == 1, done.stdout + done.stderr
     codes = {name: groups_of(done.stdout)[title][0] for name, title in TITLES.items()}
     assert codes == {name: "7" if name == part else "0" for name in TITLES}
     errors = [line for line in done.stdout.splitlines() if line.startswith("::error")]
     assert errors == [f"::error title={TITLES[part]}::exit code 7; see the group of this name"]
-
-
-def test_a_push_runs_the_platform_tests_alone_and_copies_nothing(tmp_path: Path) -> None:
-    done = run_parts(tmp_path, event="push")
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {TITLES["platform"]: ("0", f"{RUN['platform']}\n")}
-    assert not (tmp_path / "temp" / "check-web").exists()
-    failed = run_parts(tmp_path / "failed", event="push", fail="light_consistency.py platform")
-    assert failed.returncode == 1, failed.stdout + failed.stderr
-
-
-def test_a_part_without_a_result_counts_as_failed(tmp_path: Path) -> None:
-    """The step passes only on a recorded exit code 0 of every part that had to run, so a part that ended without
-    leaving its result fails it."""
-    old = 'echo "$code $((SECONDS - began))" > "$logs/$name.result"'
-    run = parts_run()
-    assert run.count(old) == 1
-    done = run_parts(tmp_path, event="push", run=run.replace(old, "true"))
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert groups_of(done.stdout) == {TITLES["platform"]: ("none", f"{RUN['platform']}\n")}
-    assert f"::error title={TITLES['platform']}::exit code none; see the group of this name" in done.stdout
 
 
 def errors_of(out: str) -> list[str]:
@@ -573,27 +564,122 @@ def no_result(part: str) -> str:
     return f"::error title={TITLES[part]}::exit code none; see the group of this name"
 
 
+def test_a_push_runs_the_platform_tests_and_the_launcher_check_and_copies_nothing(tmp_path: Path) -> None:
+    """A push runs no web part (ADR-1998) and needs no copy of the checkout; the launcher check runs on a push as on
+    every other event, and its failure fails the push run as the failure of the platform tests does."""
+    done = run_parts(tmp_path, event="push")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert groups_of(done.stdout) == {
+        TITLES["platform"]: ("0", PLATFORM_OUTPUT),
+        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
+    }
+    assert not (tmp_path / "temp" / "check-web").exists()
+    for fail, part in (("light_consistency.py platform", "platform"), ("launcher-check", "launcher")):
+        failed = run_parts(tmp_path / part, event="push", fail=fail)
+        assert failed.returncode == 1, failed.stdout + failed.stderr
+        assert errors_of(failed.stdout) == [f"::error title={TITLES[part]}::exit code 7; see the group of this name"]
+
+
+def test_a_part_without_a_result_counts_as_failed(tmp_path: Path) -> None:
+    """The step passes only on a recorded exit code 0 of every part that had to run, so a part that ended without
+    leaving its result fails it."""
+    old = 'echo "$code $((SECONDS - began))" > "$logs/$name.result"'
+    run = parts_run()
+    assert run.count(old) == 1
+    done = run_parts(tmp_path, event="push", run=run.replace(old, "true"))
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert groups_of(done.stdout) == {
+        TITLES["platform"]: ("none", PLATFORM_OUTPUT),
+        TITLES["launcher"]: ("none", LAUNCHER_OUTPUT),
+    }
+    assert errors_of(done.stdout) == [no_result("platform"), no_result("launcher")]
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch", "merge_group"])
+def test_a_launcher_check_that_never_started_fails_the_step(tmp_path: Path, event: str) -> None:
+    """The launcher check has to run on every event: a step that names the part and does not start it finds no
+    result of it, shows its empty group and fails."""
+    old = "part launcher &\n"
+    run = parts_run()
+    assert run.count(old) == 1
+    done = run_parts(tmp_path, event=event, run=run.replace(old, ""))
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert groups_of(done.stdout)[TITLES["launcher"]] == ("none", "")
+    assert errors_of(done.stdout) == [no_result("launcher")]
+
+
+def test_the_part_tests_catch_a_launcher_check_that_does_not_have_to_run(tmp_path: Path) -> None:
+    """Mutation: a step that does not name the launcher check among the parts that have to run passes although the
+    check fails, which the tests above refuse."""
+    old = "names=(platform_tests launcher)\n"
+    run = parts_run()
+    assert run.count(old) == 1
+    done = run_parts(tmp_path, event="push", fail="launcher-check", run=run.replace(old, "names=(platform_tests)\n"))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert TITLES["launcher"] not in groups_of(done.stdout)
+
+
+RESULT_NAME = """#!/bin/sh
+echo "result ${LAUNCHER_CHECK_RESULT#"$RUNNER_TEMP"/}"
+"""
+"""A `python3` that prints where the step says the launcher check leaves its result, below the runner's temporary
+directory."""
+
+
+def test_the_platform_tests_learn_where_the_launcher_check_leaves_its_result(tmp_path: Path) -> None:
+    """The guard of tests/platform/launcher that reads the launcher's build waits for the result of the part that
+    writes it (`built_binary` of tests/platform/launcher/source.py), so the step names that file to the tests: the
+    very file `part` writes for the part `launcher`."""
+    proc, output = start_parts(tmp_path, event="push", stand_ins={"python3": RESULT_NAME})
+    done = end_parts(proc, output)
+    assert done.returncode == 0, done.stdout
+    assert groups_of(done.stdout)[TITLES["platform"]] == ("0", "nice -n 10\nresult check-parts/launcher.result\n")
+    assert (tmp_path / "temp" / "check-parts" / "launcher.result").read_text(encoding="utf-8").split()[0] == "0"
+
+
 @pytest.mark.parametrize(
     ("number", "block", "ended", "groups"),
     [
-        # the platform tests block; both web parts ended before the signal
+        # the platform tests block; the launcher check and both web parts ended before the signal
         (
             signal.SIGTERM,
             "light_consistency.py platform",
-            "build",
-            {"platform": ("none", PLATFORM_OUTPUT), "web": ("0", WEB_OUTPUT), "build": ("0", BUILD_OUTPUT)},
+            ("launcher", "build"),
+            {
+                "platform": ("none", PLATFORM_OUTPUT),
+                "launcher": ("0", LAUNCHER_OUTPUT),
+                "web": ("0", WEB_OUTPUT),
+                "build": ("0", BUILD_OUTPUT),
+            },
+        ),
+        # the launcher check blocks, as when the job's limit ends it: its group holds what it wrote, without a result
+        (
+            signal.SIGTERM,
+            "launcher-check",
+            ("platform", "build"),
+            {
+                "platform": ("0", PLATFORM_OUTPUT),
+                "launcher": ("none", LAUNCHER_OUTPUT),
+                "web": ("0", WEB_OUTPUT),
+                "build": ("0", BUILD_OUTPUT),
+            },
         ),
         # `npm ci` blocks, so the web part has no result and the release build part, which never started, no output
         (
             signal.SIGINT,
             "npm ci",
-            "platform",
-            {"platform": ("0", PLATFORM_OUTPUT), "web": ("none", "npm ci --prefix web\n"), "build": ("none", "")},
+            ("platform", "launcher"),
+            {
+                "platform": ("0", PLATFORM_OUTPUT),
+                "launcher": ("0", LAUNCHER_OUTPUT),
+                "web": ("none", "npm ci --prefix web\n"),
+                "build": ("none", ""),
+            },
         ),
     ],
 )
 def test_a_cancelled_step_shows_what_the_parts_wrote_so_far(
-    tmp_path: Path, number: signal.Signals, block: str, ended: str, groups: dict[str, tuple[str, str]]
+    tmp_path: Path, number: signal.Signals, block: str, ended: tuple[str, ...], groups: dict[str, tuple[str, str]]
 ) -> None:
     """A run that is cancelled, also by the job's limit, signals the step's bash while it waits for its parts.
     The trap prints one group per part that had to run, with what the part wrote so far, names every part
@@ -610,7 +696,11 @@ def test_without_the_trap_a_cancelled_step_shows_nothing(tmp_path: Path) -> None
     run = parts_run()
     assert run.count(old) == 1
     done = cancel_parts(
-        tmp_path, signal.SIGTERM, block="light_consistency.py platform", ended="build", run=run.replace(old, "")
+        tmp_path,
+        signal.SIGTERM,
+        block="light_consistency.py platform",
+        ended=("launcher", "build"),
+        run=run.replace(old, ""),
     )
     assert done.returncode == -signal.SIGTERM, done.stdout
     assert "::group::" not in done.stdout
@@ -635,10 +725,11 @@ READ_OR_TRUE = '< "$logs/$name.result" || true; fi'
 def test_a_cancelled_step_takes_an_empty_result_as_none(tmp_path: Path) -> None:
     """A result file without its line is a part without a result: the step shows the part's output so far, names it
     and fails, and the other parts keep their groups."""
-    done = cancel_parts(tmp_path, signal.SIGTERM, ended="build", stand_ins={"python3": EMPTY_RESULT})
+    done = cancel_parts(tmp_path, signal.SIGTERM, ended=("launcher", "build"), stand_ins={"python3": EMPTY_RESULT})
     assert done.returncode == 1, done.stdout
     assert groups_of(done.stdout) == {
         TITLES["platform"]: ("none", PLATFORM_OUTPUT),
+        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
         TITLES["web"]: ("0", WEB_OUTPUT),
         TITLES["build"]: ("0", BUILD_OUTPUT),
     }
@@ -651,7 +742,9 @@ def test_without_the_fallback_an_empty_result_ends_the_step_before_any_group(tmp
     run = parts_run()
     assert run.count(READ_OR_TRUE) == 1
     mutated = run.replace(READ_OR_TRUE, '< "$logs/$name.result"; fi')
-    done = cancel_parts(tmp_path, signal.SIGTERM, ended="build", run=mutated, stand_ins={"python3": EMPTY_RESULT})
+    done = cancel_parts(
+        tmp_path, signal.SIGTERM, ended=("launcher", "build"), run=mutated, stand_ins={"python3": EMPTY_RESULT}
+    )
     assert "::group::" not in done.stdout
 
 
@@ -674,6 +767,7 @@ def test_web_parts_that_cannot_enter_the_copy_fail_the_step(tmp_path: Path) -> N
     assert done.returncode == 1, done.stdout
     assert groups_of(done.stdout) == {
         TITLES["platform"]: ("0", PLATFORM_OUTPUT),
+        TITLES["launcher"]: ("0", LAUNCHER_OUTPUT),
         TITLES["web"]: ("none", ""),
         TITLES["build"]: ("none", ""),
     }

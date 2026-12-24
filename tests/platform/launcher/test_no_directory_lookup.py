@@ -9,7 +9,12 @@ from __future__ import annotations
 
 import plistlib
 import re
+import threading
+from pathlib import Path
 
+import pytest
+
+from tests.platform.launcher import source
 from tests.platform.launcher.source import IMAGES, LAUNCHER, PLIST, built_binary, go_files, imported_symbols
 
 DIRECTORY_FUNCTIONS = (
@@ -66,6 +71,53 @@ def test_the_built_binary_imports_no_directory_function() -> None:
     # the system calls the ADR names are there, by the runtime's own path or the launcher's trampolines
     for name in ("setgroups", "setgid", "setuid", "sysctl", "host_statistics", "host_statistics64", "proc_pid_rusage"):
         assert name in symbols, name
+
+
+def test_the_build_is_read_only_after_the_check_beside_the_tests_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job `check` runs `make launcher-check` beside these tests and names the file its result goes to: the build
+    is returned only once that file is there, so a build that is still being written is never read."""
+    result = tmp_path / "launcher.result"
+    binary = tmp_path / "agent-launcher"
+    binary.write_bytes(b"built")
+    monkeypatch.setenv(source.CHECK_RESULT, str(result))
+    monkeypatch.setenv("LAUNCHER_BINARY", str(binary))
+    ends = threading.Timer(0.5, result.write_text, args=("0 1\n",))
+    ends.start()
+    try:
+        assert built_binary() == binary
+        assert result.is_file()
+    finally:
+        ends.join()
+
+
+def test_a_check_beside_the_tests_that_never_ends_fails_the_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = tmp_path / "agent-launcher"
+    binary.write_bytes(b"built")
+    monkeypatch.setenv(source.CHECK_RESULT, str(tmp_path / "launcher.result"))
+    monkeypatch.setenv("LAUNCHER_BINARY", str(binary))
+    monkeypatch.setattr(source, "CHECK_WAIT", 0.3)
+    with pytest.raises(AssertionError, match="the launcher check left no result"):
+        built_binary()
+
+
+def test_without_a_check_beside_the_tests_the_build_is_read_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = tmp_path / "agent-launcher"
+    binary.write_bytes(b"built")
+    monkeypatch.delenv(source.CHECK_RESULT, raising=False)
+    monkeypatch.setenv("LAUNCHER_BINARY", str(binary))
+    monkeypatch.setattr(source, "CHECK_WAIT", 0.0)
+    assert built_binary() == binary
+    # a result that is there already is not waited for either
+    result = tmp_path / "launcher.result"
+    result.write_text("0 1\n", encoding="utf-8")
+    monkeypatch.setenv(source.CHECK_RESULT, str(result))
+    assert built_binary() == binary
 
 
 SERVICE_PROGRAMS = ("launchctl", "pkill", "pgrep", "ps")

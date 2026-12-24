@@ -4,7 +4,8 @@
 # repository's JSON configuration files parse and that every tracked Markdown file keeps one sentence per line, no line
 # over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040, also for a pull request that
 # changes only Markdown) and runs the fast consistency tests of the platform and the web client
-# (a push runs only the platform ones; no PostgreSQL, browser, Docker or internet), in a few minutes; lint, format and
+# (a push runs only the platform ones; no PostgreSQL, browser, Docker or internet) and, beside them, the check of the
+# launcher (`make launcher-check`, ADR-2020), in a few minutes; lint, format and
 # types of the platform's Python are platform-static.yml, the second required check (ADR-1921). The web and E2E static
 # checks and the web consistency and UI tests run here for pull requests and the merge queue; a push runs none of them
 # (only light checks run automatically, ADR-1998), and the release head gets them in platform-web.yml of the release
@@ -173,11 +174,6 @@ jobs:
           exit "$status"
       - name: The Markdown files keep one sentence per line (ADR-1040)
         run: python3 -I scripts/check_markdown.py
-      # The launcher of ADR-2020 (launcher/, Go, ML-04): format, vet, its Go tests and its darwin build with the Go of
-      # scripts/launcher/go.sh, checked against its pinned SHA-256 (no further action); before the consistency tests,
-      # whose guards of tests/platform/launcher read the build.
-      - name: The launcher builds and its Go tests pass (ADR-2020)
-        run: make launcher-check
       # The fast consistency tests (tests/platform/light-consistency.json, scripts/light_consistency.py): they check
       # repository files and need no PostgreSQL, browser, Docker or internet.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -191,9 +187,9 @@ jobs:
         if: github.event_name != 'push'
         with:
           node-version-file: web/.nvmrc
-      # The three parts of the check that do not depend on each other run at the same time in this one step, so
-      # the job keeps its limit: the platform tests in the checkout and, beside them, the web part and then the
-      # release build part in a copy of the checkout outside the workspace. `npm ci` installs only into that copy,
+      # The parts of the check run at the same time in this one step, so the job keeps its limit: the platform
+      # tests and the launcher check in the checkout and, beside them, the web part and then the release build
+      # part in a copy of the checkout outside the workspace. `npm ci` installs only into that copy,
       # so the checkout never holds a node_modules: the hygiene scan of the platform tests would walk it, and a
       # tree that `npm ci` is writing would change under the scan. The copy has the head's bytes and a `.git` of
       # its own, so the fetches of the web parts and the fetch of the platform part (the guard of the runner
@@ -201,6 +197,14 @@ jobs:
       # code beside it. When all parts ended, the step prints each output in a group of its own, never
       # interleaved, and fails unless every part that had to run left the exit code 0; a part without a result
       # counts as failed. A cancelled step prints what the parts wrote so far.
+      #
+      # The launcher of ADR-2020 (launcher/, Go, ML-04): format, vet, its Go tests and its darwin build with the Go of
+      # scripts/launcher/go.sh, checked against its pinned SHA-256 (no further action), on every event. It ran alone
+      # before the other parts (68 to 87 s) and runs beside them now, in the checkout: it writes only
+      # launcher/build, which git ignores and no scan of the platform tests walks, and its toolchain and Go's
+      # caches are in the home directory. One guard of tests/platform/launcher reads that build: it waits for the
+      # result of this part (`LAUNCHER_CHECK_RESULT`, tests/platform/launcher/source.py), so it never reads a
+      # build that is still being written.
       #
       # On a feature PR and in the merge queue the web part runs the web and E2E static checks and the web and UI
       # tests. A push runs neither web part (ADR-1998): the release suites run them on the release head
@@ -226,15 +230,20 @@ jobs:
           # The parts. `part` below runs each in a subshell and takes its exit code with `||`, so `set -e` does not act
           # inside a part: its commands are joined with `&&`, or its last command decides.
           #
-          # Who gets the processor while both lanes run (the runner has few cores), by how tight a part's own time
+          # Who gets the processor while the lanes run (the runner has few cores), by how tight a part's own time
           # limits are; `nice` changes no limit and no check. The web and UI tests keep the normal priority: their
           # hooks and tests have limits of seconds (a hook of tests/ui/setup.ts ran into its 10 s beside four
-          # workers of the platform tests at the same priority, run 51523928787). The platform tests step back
-          # behind them (`platform_nice`, empty on a push, which runs them alone): their limit is minutes per test.
+          # workers of the platform tests at the same priority, run 51523928787). So does the launcher check: its
+          # Go tests bound their calls by a second or two, and a guard of the platform tests waits for its build.
+          # The platform tests step back behind them on every event (the launcher check runs beside them on a
+          # push too): their limit is minutes per test.
           # Lint, types and the build have no limit of their own and step back behind both, so they take from
           # the platform tests only what those leave. `npm ci` keeps the normal priority: the web tests wait for it.
           platform_tests() {
-            "${platform_nice[@]}" python3 -I scripts/light_consistency.py platform
+            nice -n 10 python3 -I scripts/light_consistency.py platform
+          }
+          launcher() {
+            make launcher-check
           }
           web_static() {
             npm ci --prefix web \
@@ -261,6 +270,7 @@ jobs:
           title() {
             case "$1" in
               platform_tests) echo "The fast consistency tests of the platform" ;;
+              launcher) echo "The check of the launcher (ADR-2020)" ;;
               web_static) echo "The static checks of the web client and the E2E harness" ;;
               web_build) echo "The release build checks of the web client" ;;
             esac
@@ -289,17 +299,18 @@ jobs:
             done
           }
           mkdir "$logs"
-          platform_nice=()
-          names=(platform_tests)
+          # the guard of the platform tests that reads the launcher's build waits until this file is there
+          export LAUNCHER_CHECK_RESULT="$logs/launcher.result"
+          names=(platform_tests launcher)
           if [ "$GITHUB_EVENT_NAME" != push ]; then
             names+=(web_static web_build)
-            platform_nice=(nice -n 10)
-            # copied before any part starts: the platform tests write into the checkout while they run
+            # copied before any part starts: the platform tests and the launcher check write into the checkout
             mkdir "$tree"
             cp -a "$GITHUB_WORKSPACE/." "$tree/"
           fi
           trap 'show; exit 1' INT TERM
           part platform_tests &
+          part launcher &
           if [ "$GITHUB_EVENT_NAME" != push ]; then
             ( cd "$tree" && { part web_static; part web_build; } ) &
           fi

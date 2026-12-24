@@ -6,6 +6,7 @@ import os
 import re
 import struct
 import subprocess
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -39,9 +40,30 @@ def go_const(path: str, name: str) -> str:
     return match.group(1)
 
 
+CHECK_RESULT = "LAUNCHER_CHECK_RESULT"
+"""The environment variable that names the file `make launcher-check` leaves its result in when it runs beside the
+tests (the part `launcher` of the parts step of the job `check`, .github/workflows/platform-pr-check.yml)."""
+CHECK_WAIT = 170.0
+"""The seconds `built_binary` waits for that result: under the limit of a test (180 s, tests/platform/pytest.ini),
+and about twice what the check takes alone (68 to 87 s on GitHub's runner)."""
+
+
+def wait_for_check(result: Path, seconds: float) -> None:
+    """Returns once `result` is there: the launcher check beside the tests ended, so nothing writes its build any
+    more. A check that does not end in `seconds` fails the test that asked."""
+    deadline = time.monotonic() + seconds
+    while not result.is_file():
+        assert time.monotonic() < deadline, f"the launcher check left no result at {result} in {seconds:g} s"
+        time.sleep(0.2)
+
+
 def built_binary() -> Path:
-    """The darwin/arm64 build of the launcher: `make launcher-check` writes it (the job `check` runs it before the
-    consistency tests); elsewhere it is built here with the pinned toolchain."""
+    """The darwin/arm64 build of the launcher: `make launcher-check` writes it. The job `check` runs that beside the
+    consistency tests and names its result in `CHECK_RESULT`, which is waited for here, so the build is read whole.
+    Where no build is found, it is built here with the pinned toolchain."""
+    beside = os.environ.get(CHECK_RESULT)
+    if beside:
+        wait_for_check(Path(beside), CHECK_WAIT)
     path = Path(os.environ.get("LAUNCHER_BINARY", BUILD))
     if not path.is_file():
         go = subprocess.run([str(ROOT / "scripts/launcher/go.sh")], check=True, capture_output=True, text=True)
