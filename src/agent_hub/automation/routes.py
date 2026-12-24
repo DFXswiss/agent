@@ -9,12 +9,13 @@ served_routes`), so each path is answered like an unknown one.
 | `GET /v1/orgs/{org}/rules/{rule}` | `org:member` | → `{rule}` |
 | `PUT /v1/orgs/{org}/rules/{rule}` | `org:admin` (write) | a whole rule → `{rule}` |
 | `POST /v1/orgs/{org}/rules/{rule}/archive` | `org:admin` (write) | `{}` → `{rule}` |
-| `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup&before&limit` | `org:member` | → `{runs, next_before}` |
+| `GET /v1/orgs/{org}/rules/{rule}/runs?workgroup&before&limit` | `org:member` | → `{runs, next_before, total}` |
 | `GET /v1/tasks/{task}/rule-runs?before&limit` | `task:read` | → `{runs, next_before}` |
 | `GET /v1/tasks/{task}/offers?before&limit` | `task:read` | → `{offers, next_before}` |
 | `POST /v1/tasks/{task}/offers/{offer}/answer` | `task:write` | `{answer: taken \\| dismissed}` → `{offer}` |
 
-The runs of a rule are those of one workgroup the caller reads as a member (`workgroup`, required; invariant 2).
+The runs of a rule are those of one workgroup the caller reads as a member (`workgroup`, required; invariant 2), with
+their bounded total on every page (`total`, at most `store.RUNS_TOTAL_MAX` + 1: more than `store.RUNS_TOTAL_MAX`).
 
 The routes of a task are for the people of its workgroup: a support person, who reads a released workgroup without
 being a member, gets `404 not_found` on the two reads and `403 forbidden` on the answer (invariant 16: nothing of work
