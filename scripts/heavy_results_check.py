@@ -1,10 +1,11 @@
-"""The heavy results check: has every heavy test run passed within the last 72 hours?
+"""The heavy results check: does every heavy test run have a fresh pass?
 
     python3 -I scripts/heavy_results_check.py [--commit <sha>] [--json <file>]
 
 It reads `docs/platform/test-results.csv`, the definition `tests/platform/heavy-suites.json` and the source of the tests
-(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. Both releases require it
-(ADR-2559): the release gate runs it for `staging` -> `main`, a person starts it for `develop` -> `staging`.
+(`scripts/heavy_tests.py`), and starts no test. It needs no dependency of the project. The release
+`staging` -> `main` requires it (ADR-2559), and the release gate runs it there; for `develop` -> `staging` a person may
+start it, and it holds nothing.
 
 With `--commit` it judges the files of that commit of the repository instead of its own directory. It fetches them as
 data: nothing of the commit is run, and a symbolic link in it stays a plain file.
@@ -14,7 +15,7 @@ It passes only when every run of the definition has a row with the result `pass`
 tell for certain does not pass (`REASONS`). A row with the start 0 stands for a run that never ran, so it does not pass.
 Every report names the tests the definition lists under `skipped`, which no run needs.
 
-The limit holds at the moment of judging, without a reserve: a run is too old once it is `max_age_hours` old.
+The limit holds at the moment of judging: a run is too old once it is `max_age_hours` old.
 `valid_until` is the time at which the oldest run of a green verdict gets too old. Whoever uses a green verdict later
 compares that time with the clock.
 
@@ -36,6 +37,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -51,7 +53,7 @@ NAMED = 20
 """How many runs or tests of a reason the reports name."""
 COMMIT = re.compile(r"[0-9a-f]{40}")
 GIT_SECONDS = 40
-"""How long one call of Git may take: the release gate has a minute for everything."""
+"""How long all calls of Git for one commit may take together."""
 
 RUN = "start it (`python3 scripts/heavy_tests.py <run>`) and enter its reports with `scripts/last_test_results.py`"
 ROWS = "run `python3 scripts/last_test_results.py`, which writes one row per run of the definition"
@@ -228,11 +230,13 @@ def fetched(commit: str, url: str, into: Path) -> Path:
     """The files the check reads, of the commit `commit` of the repository `url`, in the empty directory `into`."""
     if not COMMIT.fullmatch(commit):
         raise ValueError("the commit is no full lower-case SHA")
+    deadline = time.monotonic() + GIT_SECONDS
 
     def git(*args: str) -> None:
         command = ["git", "-C", str(into), *args]
         quiet = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-        subprocess.run(command, check=True, capture_output=True, timeout=GIT_SECONDS, env=quiet)
+        left = deadline - time.monotonic()
+        subprocess.run(command, check=True, capture_output=True, timeout=left, env=quiet)
 
     results_file = results.RESULTS.relative_to(results.ROOT).as_posix()
     try:
@@ -250,7 +254,7 @@ def fetched(commit: str, url: str, into: Path) -> Path:
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Check that every heavy test run passed within the last 72 hours.")
+    parser = argparse.ArgumentParser(description="Check that every heavy test run has a fresh pass.")
     parser.add_argument("--commit", help="judge the files of this commit (full SHA) instead of this directory")
     parser.add_argument("--url", default=REPOSITORY, help="the repository that holds the commit")
     parser.add_argument("--json", type=Path, help="write the verdict for programs to this file")

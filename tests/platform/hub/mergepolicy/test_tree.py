@@ -23,7 +23,9 @@ from agent_hub.coordinator import machine
 from agent_hub.crypto.encoding import format_time
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
+from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import REASON_TEXTS
+from agent_hub.release import review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
 
 OTHER = "c" * 40
@@ -193,6 +195,33 @@ def test_what_holds_a_merge_beside_the_rules_opens_its_entry(code: str, changes:
     assert_shape(found)
     assert {node["state"] for node in path_of(found, tree.PLACES[code])} == {state}
     assert found["done"] == len(found["points"]) - 1
+
+
+@pytest.mark.parametrize("stage", [tree.STAGING, tree.MAIN])
+@pytest.mark.parametrize("reason", sorted(review.FAILURES | {review.UNANSWERED}))
+def test_a_release_whose_github_approval_failed_opens_its_last_attempt(stage: str, reason: str) -> None:
+    found = answer(source(stage, attempt=tree.Attempt(HEAD, "release", "refused", reason, NOW)))
+    assert_shape(found)
+    assert {node["state"] for node in path_of(found, tree.PLACES[reason])} == {tree.OPEN}
+    assert path_of(found, "last_attempt")[-1]["found"] == {"code": "attempt_failed", "values": {"reason": reason}}
+
+
+def test_a_protection_rule_the_hub_does_not_know_opens_the_last_attempt() -> None:
+    refused = tree.Attempt(HEAD, "release", "refused", "rule_required_signatures", NOW)
+    found = path_of(answer(source(tree.MAIN, attempt=refused)), "last_attempt")[-1]
+    assert found["found"] == {"code": "attempt_failed", "values": {"reason": "rule_required_signatures"}}
+
+
+def test_a_release_that_waits_for_its_github_approval_shows_the_wait_and_not_every_point_met() -> None:
+    waits = tree.Attempt(HEAD, "release", "queued", REVIEW_PENDING, NOW)
+    found = answer(source(tree.MAIN, attempt=waits))
+    assert_shape(found)
+    assert {node["state"] for node in path_of(found, tree.PLACES[REVIEW_PENDING])} == {tree.RUNNING}
+    entry = path_of(found, "last_attempt")[-1]["found"]
+    assert entry == {"code": "attempt_waits", "values": {"reason": REVIEW_PENDING}}
+    assert found["done"] == len(found["points"]) - 1
+    other = answer(source(tree.MAIN, attempt=replace(waits, head_sha=OTHER)))
+    assert path_of(other, "last_attempt")[-1]["state"] == tree.MET, "a request of another commit says nothing"
 
 
 @pytest.mark.parametrize("code", constraints.REASONS)

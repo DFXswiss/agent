@@ -1019,7 +1019,8 @@ NO_JIT = "SET LOCAL jit = off"
 """No JIT compilation for the rest of the decision's transaction (`counted`): the planner estimates a count after a
 reading as a fixed share of every order of the subscription, so with a long history its estimate passes
 `jit_above_cost` and compiling took 30-60 ms of a statement that runs in 0.1-6 ms (300,000 sessions), as
-`agent_hub.monitoring.capacity._no_jit` and `agent_hub.pulls.overview.NO_JIT` found for their reads."""
+`agent_hub.monitoring.capacity._no_jit` found for its reads and `agent_hub.pulls.read.NO_JIT` for the summary and the
+list of the pull requests (#2567)."""
 
 
 @dataclass(frozen=True)

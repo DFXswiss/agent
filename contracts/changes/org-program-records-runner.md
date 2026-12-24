@@ -11,7 +11,7 @@ Additive; no schema changes with this entry.
 - The hub orders a further record of an organization only to a device that announced it.
 - An older runner does not announce it, so it never gets a further record ordered and never a login that names one; the organization's primary record keeps working there through `/v1/device/credentials/{org}/openai_subscription`.
 - The runner version rises by one raise file of the kind `rule` (`runner_raises/PR-2634.json` of both packages, ADR-1299); the minimum runner version stays (ADR-1932).
-- No change of the bound: a fully configured central executor announces 54 tokens, which fit the hub's 56 (`agent_hub.device.features.MAX_FEATURES`).
+- No change of the bound: a fully configured central executor announces 55 tokens, which fit the hub's 56 (`agent_hub.device.features.MAX_FEATURES`).
 
 ## The outbox item `quota` of a record of the second program
 

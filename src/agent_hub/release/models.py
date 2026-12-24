@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -26,3 +26,5 @@ class ApprovalBody(BaseModel):
     proposal_sig: Armored
     credential_id: Credential
     signature: Armored
+    review: dict[str, Any] | None = None
+    """The device request envelope of kind `github.release_review` (form checked by `requests.store`)."""

@@ -185,6 +185,7 @@ FEATURES = (
     "model.program_records",
     "ready.hub",
     "review.ended",
+    "github.release_review",
     "wait.self_pull",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
@@ -256,6 +257,9 @@ version 7 and is refused `runner_outdated` below it (ADR-1932, the hub's `policy
 `review.ended` - it reads `review_ended` of a registration answer (contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), so
 the hub names its end of a review comment while the switch `records_decide` is on only to such a device, whose
 session then reads the sentence that names `review.verdict` (`operations.failures.REVIEW_ENDED`);
+`github.release_review` - as a central executor it gives the GitHub approval of a release for the person who approved it
+(`github.release_review`, ADR-1821 section 7), so the hub releases that request only to a central executor that
+announced it;
 `wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
 ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
 (`agent_hub.device.features.SELF_PULL`)."""

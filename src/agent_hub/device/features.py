@@ -128,6 +128,10 @@ login starts it: the absolute path of the pinned build the installation puts on 
 purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
 device otherwise), a central executor included.
 
+`github.release_review` (ADR-1821 section 7): the runner submits the GitHub approval of a release through the approving
+person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to a central
+executor that announced it.
+
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
 that announced it; a device without it keeps the behaviour it had before.
@@ -232,6 +236,12 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+RELEASE_REVIEW = "github.release_review"
+"""The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
+the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
+central executor only. Every runner of the release announces it; the hub offers the purpose `release_review` only to a
+central executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device,
+`409 peer_outdated` for an executor without it)."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,
@@ -337,9 +347,15 @@ Since `wait.self_pull` (ADR-1191) `agent_runner.sync.ws.FEATURES` holds 37, so t
 tokens and 56 still leaves room for three; the token sorts last, so a hub of 52 cuts only it and a hub of 48 cuts it and
 the same four as before - neither reads it.
 
-Since `model.program_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 38, so the largest valid announcement is
-54 tokens and 56 still leaves room for two; a hub of 52 cuts the last two sorted tokens and a hub of 48 the last six
-(`test_a_hub_of_the_previous_bound_keeps_the_largest_announcement_whole` names them)."""
+Since `github.release_review` (ADR-1821 section 7) `agent_runner.sync.ws.FEATURES` holds 38, so the largest valid
+announcement is 54 tokens and 56 still leaves room for two. The new token sorts early and stays; a hub of 52 cuts `vnc`
+beside `wait.self_pull` and a hub of 48 `terminal` beside the five of before, both only of a fully configured central
+executor: until that hub is updated it offers no screen of a login there.
+
+Since `model.program_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 39, so the largest valid announcement is
+55 tokens and 56 still leaves room for one. This token stays as well; a hub of 52 cuts `vm.cpus` too and a hub of 48
+`telegram` too, again only of a fully configured central executor: until that hub is updated it names no size of a
+child's VM there, and one of 48 refuses a Telegram request to it (`409 peer_outdated`)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
