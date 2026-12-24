@@ -194,11 +194,11 @@ _UPSERT = (
     " requested_by = EXCLUDED.requested_by, requested_at = EXCLUDED.requested_at, state = 'running', attempts = 0,"
     " next_at = EXCLUDED.next_at, finished_at = NULL, reason = NULL,"
     " moved = CASE WHEN hub.topic_move.state = 'running' THEN hub.topic_move.moved ELSE 0 END,"
-    " generation = hub.topic_move.generation + 1"
+    " generation = hub.topic_move.generation + 1, noted_at = EXCLUDED.noted_at"
 )
 """A change of a topic whose row exists: the statuses still to clear - of a running or a failed move - and the
-change's own, one running move under a new `generation`, requested by the person of the change. A done move holds no
-status."""
+change's own, one running move under a new `generation`, requested by the person of the change, `noted_at` the start of
+this transaction (the column's default, `now()`). A done move holds no status."""
 
 
 # --- the request ---
@@ -808,26 +808,52 @@ RECONCILE_SQL = (
 topic's workflow and that no running or failed move of the topic names, joined into the topic's move as a change does
 (`_UPSERT`), under the person who last changed the topic's workflow. No row when there is none."""
 _SCAN_PLACE = (
-    "INSERT INTO hub.topic_move_scan (id, org_id, topic_id, at) VALUES (1, %s, %s, %s)"
-    " ON CONFLICT (id) DO UPDATE SET org_id = EXCLUDED.org_id, topic_id = EXCLUDED.topic_id, at = EXCLUDED.at"
+    "INSERT INTO hub.topic_move_scan (id, org_id, topic_id, at, round_at, settled_at)"
+    " VALUES (1, %(org)s, %(topic)s, %(at)s, %(round_at)s, %(settled_at)s)"
+    " ON CONFLICT (id) DO UPDATE SET org_id = EXCLUDED.org_id, topic_id = EXCLUDED.topic_id, at = EXCLUDED.at,"
+    " round_at = EXCLUDED.round_at, settled_at = EXCLUDED.settled_at"
 )
+ROUND_START_SQL = (
+    "SELECT least(clock_timestamp(), (SELECT min(a.xact_start) FROM pg_catalog.pg_stat_activity a"
+    " WHERE a.datname = current_database() AND a.backend_type = 'client backend' AND a.pid <> pg_backend_pid()"
+    " AND a.xact_start IS NOT NULL))"
+)
+"""The start of a round of the reconciliation by the database's clock: now, or the start of the oldest transaction of
+the hub's role that is still open, whichever is earlier - so every transaction that began before it had ended when the
+round began, and the round's reads see what it wrote (`reconciled`)."""
 
 
-def _next_topics(connection: Connection) -> list[tuple[UUID, UUID]]:
+@dataclass(frozen=True)
+class Round:
+    """The state of the round of the reconciliation (`hub.topic_move_scan`): the topics of this pass, whether they
+    start a round, and the start of the round and of the last round that went over every topic."""
+
+    topics: list[tuple[UUID, UUID]]
+    round_at: datetime | None
+    settled_at: datetime | None
+
+
+def _next_topics(connection: Connection) -> Round:
     """The next `SCAN_TOPICS` topics of the round after its place (`hub.topic_move_scan`), in the order of the key of
-    `hub.topic_workflow`; from the first topic when it has none."""
-    place = connection.execute("SELECT org_id, topic_id FROM hub.topic_move_scan WHERE id = 1").fetchone()
-    if place is None or place[1] is None:
+    `hub.topic_workflow`; from the first topic when it has none, which starts a round (`ROUND_START_SQL`)."""
+    place = connection.execute(
+        "SELECT org_id, topic_id, round_at, settled_at FROM hub.topic_move_scan WHERE id = 1"
+    ).fetchone()
+    settled = None if place is None else cast(datetime | None, place[3])
+    if place is None or place[1] is None or place[2] is None:
+        (started,) = cast(tuple[datetime], connection.execute(ROUND_START_SQL).fetchone())
         found = connection.execute(
             "SELECT org_id, topic_id FROM hub.topic_workflow ORDER BY org_id, topic_id LIMIT %s", (SCAN_TOPICS,)
         )
     else:
+        started = cast(datetime, place[2])
         found = connection.execute(
             "SELECT org_id, topic_id FROM hub.topic_workflow WHERE (org_id, topic_id) > (%s, %s)"
             " ORDER BY org_id, topic_id LIMIT %s",
             (place[0], place[1], SCAN_TOPICS),
         )
-    return [(cast(UUID, row[0]), cast(UUID, row[1])) for row in found.fetchall()]
+    topics = [(cast(UUID, row[0]), cast(UUID, row[1])) for row in found.fetchall()]
+    return Round(topics, started, settled)
 
 
 def reconcile(context: Any) -> int:
@@ -839,7 +865,8 @@ def reconcile(context: Any) -> int:
     topics again, which records nothing twice. The round never ends: a status no move names may come up at any time
     while the previous code runs. The moves it recorded."""
     with context.pool.connection() as connection:
-        topics = _next_topics(connection)
+        current = _next_topics(connection)
+    topics = current.topics
     recorded = 0
     reached: tuple[UUID | None, UUID | None] | None = None
     for org, topic in topics:
@@ -861,10 +888,19 @@ def reconcile(context: Any) -> int:
         if len(topics) < SCAN_TOPICS:
             reached = (None, None)
     if reached is not None:
+        # the end of the round: it went over every topic, so it is the last settled round (`reconciled`)
+        ended = reached == (None, None)
+        place = {
+            "org": reached[0],
+            "topic": reached[1],
+            "at": context.clock(),
+            "round_at": None if ended else current.round_at,
+            "settled_at": current.round_at if ended else current.settled_at,
+        }
         try:
             with transaction(context.pool) as connection:
                 connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (f"{ROW_LOCK_WAIT_MS}ms",))
-                connection.execute(_SCAN_PLACE, (*reached, context.clock()))
+                connection.execute(_SCAN_PLACE, place)
         except _TRANSIENT as error:
             # the next pass looks at these topics again
             LOG.warning("workflows.moves: the place of the reconciliation was not kept: %s", type(error).__name__)
@@ -918,7 +954,10 @@ def answer(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any] | N
     """The move of `topic` of `org` as `GET /v1/orgs/{org}/topics/{topic}/workflow/move` answers it, None when the topic
     never had one there: the state, when it was requested and ended, how often a step failed in a row and why it
     failed, the tasks it moved (`moved`, of this generation) and the organization's tasks of the topic still to move
-    (`pending`, counted through the index `task_topic_status` up to `PENDING_MAX`; `pending_more`: more are left). A
+    (`pending`, counted through the index `task_topic_status` up to `PENDING_MAX`; `pending_more`: more are left), and
+    whether a round of the reconciliation that began after the move's statuses were last added has gone over every
+    topic (`reconciled`; before that a task of the topic may hold a status no move names, a write of the previous
+    code, which the round records). A
     topic is the `ref` of an organization's event, which another organization may name too: its move and its tasks are
     another organization's.
 
@@ -937,13 +976,15 @@ def answer(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any] | N
         " UNION ALL SELECT 1 FROM hub.task t WHERE m.cursor_status = ANY(m.statuses) AND t.id = ANY(m.skipped)"
         " AND t.topic_id = m.topic_id AND t.status_id = m.cursor_status AND t.org_id = m.org_id"
         " UNION ALL SELECT 1 FROM hub.task t WHERE t.topic_id = m.topic_id"
-        " AND t.status_id = ANY(array_remove(m.statuses, m.cursor_status)) AND t.org_id = m.org_id LIMIT %s) p)"
+        " AND t.status_id = ANY(array_remove(m.statuses, m.cursor_status)) AND t.org_id = m.org_id LIMIT %s) p),"
+        # whether a round that began after the move's statuses were last added went over every topic (`reconcile`)
+        " coalesce((SELECT c.settled_at > m.noted_at FROM hub.topic_move_scan c WHERE c.id = 1), false)"
         " FROM hub.topic_move m WHERE m.topic_id = %s AND m.org_id = %s",
         (PENDING_MAX + 1, topic, org),
     ).fetchone()
     if found is None:
         return None
-    current, requested, finished, attempts, reason, moved, pending = found
+    current, requested, finished, attempts, reason, moved, pending, reconciled = found
     return {
         "state": current,
         "requested_at": format_time(requested),
@@ -953,6 +994,7 @@ def answer(connection: Connection, org: UUID, topic: UUID) -> dict[str, Any] | N
         "moved": moved,
         "pending": min(int(pending), PENDING_MAX),
         "pending_more": int(pending) > PENDING_MAX,
+        "reconciled": bool(reconciled),
     }
 
 
@@ -997,7 +1039,7 @@ def retry(connection: Connection, user: UUID, org: UUID, topic: UUID, *, now: da
     _lock_org(connection, org)
     done = connection.execute(
         "UPDATE hub.topic_move m SET state = 'running', attempts = 0, reason = NULL, finished_at = NULL, next_at = %s,"
-        " requested_at = %s, requested_by = %s, moved = 0, generation = m.generation + 1"
+        " requested_at = %s, requested_by = %s, moved = 0, generation = m.generation + 1, noted_at = now()"
         " FROM (SELECT topic_id, reason FROM hub.topic_move WHERE topic_id = %s AND org_id = %s AND state = 'failed'"
         " FOR UPDATE) o WHERE m.org_id = %s AND m.topic_id = o.topic_id RETURNING o.reason, m.generation",
         (now, now, user, topic, org, org),

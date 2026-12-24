@@ -84,6 +84,10 @@
         "pending_more": {
           "type": "boolean",
           "description": "more than 100 tasks of the topic are still to move (pending is 100 then)"
+        },
+        "reconciled": {
+          "type": "boolean",
+          "description": "a round of the job's reconciliation that began after the move's statuses were last added has gone over every topic; before that a task of the topic may still hold a status no move names (a write of the previous hub code during a rollout), which the round adds to the move"
         }
       },
       "required": [
@@ -94,7 +98,8 @@
         "reason",
         "moved",
         "pending",
-        "pending_more"
+        "pending_more",
+        "reconciled"
       ],
       "additionalProperties": false
     }

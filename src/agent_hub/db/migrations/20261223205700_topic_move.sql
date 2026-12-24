@@ -29,8 +29,14 @@
 -- the previous hub code (below), a task it wrote that committed after this file's backfill. The job finds every such
 -- status: it goes round every topic of every organization for good, a few topics per pass, and records their move
 -- (`agent_hub.workflows.moves.reconcile`). `hub.topic_move_scan` holds its place, one row: the organization and the
--- topic it looked at last (none: it starts at the first topic again) and the time of that pass. The row is the job's
--- own state, replaced by its passes only (class `cursor`) and not exported: a restored hub starts the round again.
+-- topic it looked at last (none: it starts at the first topic again) and the time of that pass, the start of the round
+-- it is in (`round_at`) and the start of the last round that went over every topic (`settled_at`), both by the
+-- database's clock: a round starts no later than the oldest transaction of the hub that is still open, so a change
+-- whose transaction began before it had committed when the round began. `noted_at` of a move is the start of the
+-- transaction that last added statuses to it, by the same clock; a move is reconciled when `settled_at` is later - the
+-- round has looked at the topic since, and recorded every status no move named then (the move's read, `reconciled`).
+-- The row is the job's own state, replaced by its passes only (class `cursor`) and not exported: a restored hub starts
+-- the round again.
 --
 -- The rollout (ADR-906 section 12, invariant 6): the previous hub code moves its share in the request and leaves the
 -- rest to its own job, which reads every task; it knows no `hub.topic_move`. Every move its earlier requests left is
@@ -57,6 +63,7 @@ CREATE TABLE hub.topic_move (
   cursor       uuid        NULL,
   skipped      uuid[]      NOT NULL DEFAULT '{}' CHECK (cardinality(skipped) <= 100),
   swept        uuid        NULL,
+  noted_at     timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT topic_move_cursor CHECK ((cursor_status IS NULL) = (cursor IS NULL)),
   CONSTRAINT topic_move_swept CHECK (cursor IS NOT NULL OR swept IS NULL),
   CONSTRAINT topic_move_skipped CHECK (cursor IS NOT NULL OR cardinality(skipped) = 0),
@@ -81,6 +88,8 @@ CREATE TABLE hub.topic_move_scan (
   org_id   uuid        NULL,
   topic_id uuid        NULL,
   at       timestamptz NOT NULL,
+  round_at   timestamptz NULL,
+  settled_at timestamptz NULL,
   CONSTRAINT topic_move_scan_place CHECK ((org_id IS NULL) = (topic_id IS NULL))
 );
 

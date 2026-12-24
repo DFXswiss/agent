@@ -5,7 +5,8 @@ A change of a topic's workflow (`topic workflow`) and the archive of a status (`
 is stored; the hub's job moves the tasks to their new statuses after the request. `topic move` (`GET
 /v1/orgs/{org}/topics/{topic}/workflow/move`) shows that move: `running`, `done` or `failed` with its reason, when the
 last change or retry was made and when the move ended, how many steps failed in a row, the tasks the job moved and
-those still to move (counted up to `PENDING_MAX`, `pending_more` beyond); `outcome` says what that means now.
+those still to move (counted up to `PENDING_MAX`, `pending_more` beyond), and whether the job's round over every topic
+has looked at the topic since the move's last change (`reconciled`); `outcome` says what that means now.
 `--wait SECONDS` (0 to `WAIT_MAX`) asks again every `POLL_SECONDS` while the move runs, until it ended or the seconds
 passed (`timed_out`: it still runs then). A topic that never had a move answers `move` null, and so does every topic
 for an account that is no admin of the organization (invariant 2 of ADR-906: a move exists only when a change left a
@@ -41,7 +42,17 @@ NOT_FAILED = "move_not_failed"
 STATES = ("running", "done", "failed")
 REASONS = (None, "attempts_exhausted")
 """Why a move ended `failed` (`org-topic-move.response.json`), None for any other state."""
-FIELDS = ("state", "requested_at", "finished_at", "attempts", "reason", "moved", "pending", "pending_more")
+FIELDS = (
+    "state",
+    "requested_at",
+    "finished_at",
+    "attempts",
+    "reason",
+    "moved",
+    "pending",
+    "pending_more",
+    "reconciled",
+)
 PENDING_MAX = 100
 """The tasks still to move the hub counts at most; `pending_more` says that more are left."""
 ATTEMPTS_MAX = 5
@@ -75,6 +86,7 @@ def _checked(found: object) -> dict[str, Any] | None:
         or not _count(found["pending"])
         or found["pending"] > PENDING_MAX
         or not isinstance(found["pending_more"], bool)
+        or not isinstance(found["reconciled"], bool)
     ):
         raise unverified("response_invalid")
     return {name: found[name] for name in FIELDS}
@@ -107,13 +119,17 @@ def _retried(account: Account, org: str, topic: str) -> dict[str, Any]:
 
 def outcome(found: dict[str, Any] | None) -> str | None:
     """What the move means for the topic's tasks now: None (the topic never had one), `running`, `failed` while a
-    failed move left tasks to move, `pending` while tasks are left whatever else the state says, else `done` - also a
-    failed move whose tasks were all moved by now (a person moved them, or a later change)."""
+    failed move left tasks to move, `pending` while tasks are left whatever else the state says, `reconciling` while no
+    task it names is left but the job's round over every topic has not looked at the topic since the move's last change
+    (`reconciled` false: a task may still hold a status no move names, a write of the previous hub code), else `done` -
+    also a failed move whose tasks were all moved by now (a person moved them, or a later change)."""
     if found is None:
         return None
     if found["state"] == "running" or (found["state"] == "failed" and found["pending"]):
         return str(found["state"])
-    return "pending" if found["pending"] else "done"
+    if found["pending"]:
+        return "pending"
+    return "done" if found["reconciled"] else "reconciling"
 
 
 def state(

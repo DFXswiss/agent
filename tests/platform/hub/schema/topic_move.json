@@ -15,7 +15,8 @@
     ["cursor_status", "uuid"],
     ["cursor", "uuid"],
     ["skipped", "ARRAY"],
-    ["swept", "uuid"]
+    ["swept", "uuid"],
+    ["noted_at", "timestamp with time zone"]
   ],
   "primary_key": ["org_id", "topic_id"],
   "indexes": [

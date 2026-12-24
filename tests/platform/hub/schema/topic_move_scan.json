@@ -3,7 +3,9 @@
     ["id", "smallint"],
     ["org_id", "uuid"],
     ["topic_id", "uuid"],
-    ["at", "timestamp with time zone"]
+    ["at", "timestamp with time zone"],
+    ["round_at", "timestamp with time zone"],
+    ["settled_at", "timestamp with time zone"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
