@@ -4141,8 +4141,8 @@ reused element of the web client a file of the package imports it and uses it be
   - For: the columns of a board edited and sent whole, every stored column named, an archived one never restored
 - Added: `QuickFilter`, `BoardProfile`, `parseBoardProfile`, `HeldProfile`, `boardProfile`, `profileBody`, `writeBoardProfile`, `checkedFilter` (`web/src/core/work/boards.ts:360`, `:367`, `:385`, `:407`, `:412`, `:424`, `:438`, `:453`)
   - For: one reader of a board's sealed profile - the newest body in form, one that cannot be opened locked - for the settings and the status board
-- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:166`, `:386`, `:595`, `:825`, `:307`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
-- Added: `UNSURE`, `saveCode`, `MEANWHILE`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:80`, `:83`, `:91`, `:102`)
+- Added: `BoardsSection`, `SettingsDialog`, `ColumnsDialog`, `FiltersDialog`, `Failure` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:167`, `:387`, `:596`, `:826`, `:308`), the texts of the area topicconfig from `boards.title` on (`web/src/core/i18n/lazy/topicconfig.en.json:58`, `web/src/core/i18n/lazy/topicconfig.de.json:58`)
+- Added: `UNSURE`, `saveCode`, `MEANWHILE`, `putChange` (`web/src/ui/screens/topic-settings/BoardsSection.tsx:80`, `:83`, `:91`, `:103`)
   - For: a board changed or archived meanwhile said with "Reload", and a change repeated after a lost answer said as maybe saved
 - Added: `HubBoard`, `hubBoards` and the test "the boards of a topic" (`web/e2e/topic-settings.spec.ts:215`, `:225`, `:231`), the design acceptance `docs/platform/design-acceptance/WM-19d/`
   - For: the hub's stored board read back after each write of the flow, and another writer's change of a board

@@ -95,7 +95,8 @@ const MEANWHILE: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** Whether a failed request may have arrived: no refusal of the hub (a 4xx) came back for it. */
-const unanswered = (error: unknown): boolean => !(error instanceof HubError && error.status >= 400 && error.status < 500);
+const unanswered = (error: unknown): boolean =>
+  !(error instanceof HubError && error.status >= 400 && error.status < 500);
 
 /** Sends the `PUT` of a stored board's change for a dialog; `sent` remembers an earlier one of the dialog without an
  *  answer, so a version refusal of the repeat is said as unsure (`UNSURE`), never as "nothing was saved". */
