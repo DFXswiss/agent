@@ -997,12 +997,20 @@ PLACED_SINCE = (
     "SELECT k.n, x.placed FROM unnest(%s::text[], %s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)"
     " CROSS JOIN LATERAL (SELECT count(*) AS placed FROM hub.session_access a"
     " WHERE a.key = k.key AND a.key IS NOT NULL AND a.applied AND COALESCE(a.placed_at, a.decided_at) > k.since"
-    " AND a.session_id <> %s AND EXISTS (SELECT 1 FROM hub.session s WHERE s.id = a.session_id)) x"
+    " AND a.session_id <> %s AND (SELECT true FROM hub.session s WHERE s.id = a.session_id)) x"
 )
 """How many other sessions, live or ended, were placed on a subscription after a time (its reading), for each pair of
 key and time with its position (from 1). Each count reads only the orders placed after that time, by the partial index
 `session_access_placed` (hub migration 20261224093006_session_access_placed): the orders of the sessions placed before
-it - the whole history of the subscription - are never read (ADR-1191 section 4)."""
+it - the whole history of the subscription - are never read (ADR-1191 section 4). An order counts only with its
+session row, looked up by the primary key for each order counted (a correlated subquery, never pulled up into a join):
+as a semi-join the planner hashed every session ever kept once per pair (18,895 sessions, twelve pairs: 17.7 ms,
+growing with the history)."""
+NO_JIT = "SET LOCAL jit = off"
+"""No JIT compilation for the rest of the decision's transaction (`counted`): the planner estimates a count after a
+reading as a fixed share of every order of the subscription, so with a long history its estimate passes
+`jit_above_cost` and compiling took 30-60 ms of a statement that runs in 0.1-6 ms (300,000 sessions), as
+`agent_hub.monitoring.capacity._no_jit` and `agent_hub.pulls.overview.NO_JIT` found for their reads."""
 
 
 @dataclass(frozen=True)
@@ -1032,13 +1040,14 @@ def counted(
 ) -> dict[tuple[str, datetime | None], int]:
     """The placements that count for each pair of a subscription and the time of its reading in `wanted`: the other
     sessions placed on it after the reading, live or ended (`PLACED_SINCE`); without a reading the other live ones
-    (`placements`). One statement for every pair with a reading, none without one."""
+    (`placements`). One statement for every pair with a reading (after `NO_JIT`), none without one."""
     pairs = list(dict.fromkeys(wanted))
     found: dict[tuple[str, datetime | None], int] = {
         (key, None): live[key].count if key in live else 0 for key, at in pairs if at is None
     }
     since = [(key, at) for key, at in pairs if at is not None]
     if since:
+        connection.execute(NO_JIT)
         rows = connection.execute(
             PLACED_SINCE, ([key for key, _at in since], [at for _key, at in since], session)
         ).fetchall()
