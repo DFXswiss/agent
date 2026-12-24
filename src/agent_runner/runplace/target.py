@@ -456,16 +456,24 @@ class Target:
             self.log(f"runner.runplace files_failed placement_id={placement} error={type(error).__name__}")
 
     async def _send_files(self, sock: stream.Socket, placement: str) -> bool:
-        """Offer the kept parts after the result; False for a run without result files."""
+        """Offer the kept parts after the result; False for a run without result files. Parts this device cannot read
+        end there: the source finds the archive not whole, drops it and keeps the result."""
         found = await bulkio.run(_parts_of, resultfiles.directory(self.scratch), placement)
         for path in found:
-            with path.open("rb") as source:
-                index = 0
-                while part := await bulkio.run(source.read, seal.PART_CT_BYTES):
-                    await sock.send(stream.part_record(index, part))
-                    index += 1
+            index = 0
+            while part := await self._part(path, index, placement):
+                await sock.send(stream.part_record(index, part))
+                index += 1
             await sock.send(stream.DONE)
         return bool(found)
+
+    async def _part(self, path: Path, index: int, placement: str) -> bytes:
+        """The sealed part `index` of the kept file, empty after the last one or when it cannot be read."""
+        try:
+            return await bulkio.run(_read_part, path, index)
+        except OSError as error:
+            self.log(f"runner.runplace files_failed placement_id={placement} error={type(error).__name__}")
+            return b""
 
     async def _keep(self, order: Mapping[str, Any], sealed: bytes, sig: str, outcome: str) -> None:
         placement = str(order["placement_id"])
@@ -580,6 +588,12 @@ def _seal_parts(archive: Path, out: Path, fields: Mapping[str, object]) -> dict[
             out.unlink()
         raise
     return {"key": b64u_encode(key), "archive": descriptor}
+
+
+def _read_part(path: Path, index: int) -> bytes:
+    with path.open("rb") as source:
+        source.seek(index * seal.PART_CT_BYTES)
+        return source.read(seal.PART_CT_BYTES)
 
 
 def _parts_of(root: Path, placement: str) -> list[Path]:
