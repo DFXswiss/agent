@@ -143,8 +143,8 @@ ROOM = {
     "vm_slots_free": 512,
     "memory_free_mib": 1_048_576,
 }
-"""Room for every session the series place on the scene's device; without free RAM for its VM a child waits, with the hub
-switch `child_anywhere` on, and its request decides no access."""
+"""Room for every session the series place on the scene's device; without free RAM for its VM a child waits, with the
+hub switch `child_anywhere` on, and its request decides no access."""
 KEPT: tuple[dict[Any, Any], ...] = (review_child._PREFERRED, review2._DECIDED, pipeline._QUERY_NAMES)
 """Further results the hub keeps per process and a restart starts without (`_restart`)."""
 
