@@ -10,6 +10,7 @@ It amends [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (`platform
 - Deviates from DESIGN.md: no
 - Summary: The automatic push run of `static` on `develop`, `staging` and `main` runs only the Python lint and types, the same work as on every other event.
   The web and E2E static checks, the web consistency and UI tests and the release build checks of the web client leave the push runs: a feature pull request keeps them in the job `check`, and the release head gets them in `platform-web` of the manual release suites, whose jobs `web`, `vitest` and `e2e static` the release gate requires before `main`.
+  Changed by [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): a feature pull request keeps the web checks only when it changes what they read.
   The push run of `check` keeps the JSON, Markdown and platform consistency checks and sets up no Node.
   The default CI budget of 10 runner-minutes per push stays unchanged, and `static` keeps 3 minutes on every long-lived branch.
   Changed by the amendment of 2026-12-24 on the job limits (below): `static` has 2 minutes on every event, and the push run of `check` has the minute.
@@ -67,6 +68,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 3. The release suites call `platform-web.yml` on `staging`, and the release gate requires a green run of it at exactly the release head; every job of that run must succeed, and its table `REQUIRED_JOBS` names `web` and `e2e static`, so a run without one of them never passes.
    The job `vitest` counts like every job of the run; the gate's script does not name it, since a control workflow may not name the command of a heavy suite (`HEAVY_COMMAND` of `tests/platform/test_ci_start_rule.py`), and `tests/platform/test_release_gate.py` keeps it in `platform-web.yml`.
 4. A feature pull request keeps every one of these checks in the job `check` of `platform-pr-check.yml`, unchanged, and the merge queue of `develop` keeps them there as well.
+   Changed by [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): a feature pull request that changes nothing the web checks read runs only the Python checks of `e2e/platform` of its web part; the merge queue still runs all of them.
 5. The push run of `check` keeps the JSON and Markdown checks and the platform consistency tests; it skips both web steps and sets up no Node (`actions/setup-node` runs only when the event is no push).
    In seven push runs of 2026-12-21 and 2026-12-22 the platform consistency tests took 97 to 176 s, the release build checks 17 to 22 s, setup-node 2 to 3 s and the rest of the setup about 30 s; on `staging` the job reached 229 s of its 240 s, a margin of 11 s.
    Without the release build checks and setup-node the slowest of these runs would have taken about 205 s, a margin of about 35 s on `staging`.
@@ -81,6 +83,7 @@ The step logs show when a target ended, not how long it took (`--output-sync=tar
 - A web or E2E static finding, a failing web consistency or UI test, or a release build that fails its checks (for example two pull requests that each fit the first-load budget but exceed it together) shows on `develop` no earlier than in the release suites on `staging`, where the release gate holds the merge into `main`.
 - A release build that fails its checks also fails the deploy of an environment, which then keeps its running version.
 - `develop` and `staging` may stay red on such a finding until the release suites run; each pull request still gets these checks before its merge.
+  Changed by [ADR-2546](2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md): each pull request that changes what they read.
 - The release suites cost one more job, `e2e static`, of about a minute; they run only by hand.
 - `tests/platform/test_ci_budget.py` pins the limits and what the automatic run of `static` runs, `tests/platform/test_release_gate.py` pins the three jobs of `platform-web.yml`, the commands they run and the gate's `REQUIRED_JOBS`, and `tests/platform/test_develop_merge_gate.py` pins that no push runs the moved checks and a feature dispatch still does.
 
