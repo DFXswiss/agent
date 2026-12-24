@@ -6139,22 +6139,28 @@ The backlog and the sprints are the hub's (`core/work/sprints.ts`, [03-api.md](0
   With more tasks, "Show all {n}" leads to the full list of the part.
 - **Planning** (a person of the organization, admin or member, as the hub's `org:member` of the sprint routes checks it; D-906-2).
   "Create sprint" asks for a name (at most 60 characters) and a goal (at most 1000, only with a name), both optional: the hub numbers the sprint with `PUT /v1/orgs/{org}/sprints/{sprint}` (an ID of the client), and the name and goal are sealed as `sprint.profile` in the organization's events; with 20 open sprints, the hub's bound, it stays off and says why.
-  "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`).
+  "Start sprint" asks for its first and last day (today and 13 days later by default, at most 366 days) while the board has no active sprint, else it stays off and says why (`POST …/sprints/{sprint}/start`); the days are UTC days, as the hub keeps them, so "today" is the UTC day, and the dialog says so.
   "Complete sprint" asks where its open tasks go - a planned sprint or the backlog - and says how many the hub moved (`POST …/complete`).
   "Archive" of a planned sprint moves its tasks to the backlog (`POST …/archive`); nothing is deleted (E-66).
+  An archive the hub answers unchanged (repeated after a lost answer, or another person archived first) says that the sprint is archived and its tasks are in the backlog, without a count.
   Each act opens a dialog that names the refusal of the hub in words: a full sprint, an active sprint already, a sprint in another state.
+  A dialog that saw a refusal or a lost answer has the backlog read again when it closes, also by "Cancel".
 - **Moving a task** (a writer of the task's workgroup).
   The shared drag and drop of §12.3a with the sprints and the backlog proper as its places: the handle, by pointer, touch and keyboard, or "Move to …" plans a task into a sprint or the backlog with one `PUT /v1/tasks/{task}/fields` (`sprint_id`), the arrows "Move up" and "Move down" move it in its part (`POST /v1/tasks/rank`).
   "Move down" of the last task shown of a part with more stays off and says why, as on the board.
-  The task waits at its drop place with the pending mark until the hub answered; then the backlog is read again, or the task stands at its old place with the refusal in words: a sprint of 50 tasks (`quota_exceeded`), or a sub-task, which follows its parent.
+  The task waits at its drop place with the pending mark until the hub answered; then the backlog is read again, or the task stands at its old place with the refusal in words: a sprint of 50 tasks (`quota_exceeded`), a sub-task with a parent, which follows its parent, or a sprint that no longer takes tasks.
+  The hub answers the last two alike with `400` at `/sprint_id`, and the task tells them apart; a sprint completed or archived meanwhile is gone from the backlog read again.
 - **The full list of a part** `/o/:org/topics/:topic/backlog/sprints/:sprint` (list id `topic.backlog.sprint`) and `/o/:org/topics/:topic/backlog/tasks` (list id `topic.backlog.tasks`), the sub-page shell.
-  It shows every task of the sprint or of the backlog proper in the hub's order, read in pages of 50 (`GET …/boards/{board}/backlog/tasks`, "Load more"), with a search over key and title; the sprint's name and state come from `GET /v1/orgs/{org}/sprints/{sprint}`.
+  It shows every task of the sprint or of the backlog proper in the hub's order, read in pages of 50 (`GET …/boards/{board}/backlog/tasks`, "Load more", a task an earlier page holds already kept once), with a search over key and title.
+  The list names the sprint by its sealed name, else by its number, which comes from `GET /v1/orgs/{org}/sprints/{sprint}`; it shows no state of the sprint.
 - **The board's sprint** (§12.1h).
-  A stored Scrum board offers its sprint choice - the active sprint (the default) or a planned one, kept in `?sprint=` and sent with every read of the board, its column lists and its lanes -, links its backlog, and shows the hub's sprint health of the sprint shown: its name and state, the days left, its goal and the tasks and estimate to do, in progress and completed.
+  A stored Scrum board offers its sprint choice - the active sprint (the default, named once as "Active sprint") or a planned one, kept in `?sprint=` and sent with every read of the board, its column lists and its lanes.
+  It links its backlog, and shows the hub's sprint health of the sprint shown: its name and state, the days left, its goal and the tasks and estimate to do, in progress and completed.
   A sprint the choice does not know is named "The sprint of the address"; a failed read of the sprints says so beside the choice and leaves the board as it is.
 - **The sprint and the points of a task.**
   The task page shows, after its dates, the task's sprint (its name, read with `GET /v1/orgs/{org}/sprints/{sprint}`, or the backlog) and its story points (or none); a writer of the task's workgroup changes both in one form with one `PUT /v1/tasks/{task}/fields` (`sprint_id`, `points`).
   The sprints offered are the active and planned ones of every stored Scrum board of the task's topic; an epic has points only, since it is in no sprint (D-906-4).
+  Where it offers none it says why: the task has no topic, its topic has no Scrum board, or its Scrum boards have no planned or active sprint; a refused sprint is said as the backlog says it (a sub-task with a parent, or a sprint that no longer takes tasks).
   "Create" asks for the points of every task, and for the sprint of a task of the standard level where the topic has such a sprint (an epic takes none, a sub-task its parent's), sends them with the task's fields, and blocks while the points are no whole number from 0 to 999.
   Another topic clears the sprint chosen: the form never sends a sprint of another topic, which the hub refuses with the whole write of the fields.
 - **The hub's routes and the 100 ms rule** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).

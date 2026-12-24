@@ -54,8 +54,9 @@ Desktop: 1280 × 720 CSS px (the suite's profile Desktop Chrome); phone: the sui
   (section 4: "completing a sprint moves its open tasks").
 - `07-completed` - the backlog after the completion: the hub's count of the tasks it moved said in words, the sprint
   gone from the open ones ("Tokens, light and dark"; C9).
-- `08-start` - the dialog "Start Fraud checks" with its first and last day, two weeks from today as proposed (section
-  4: one active sprint per board).
+- `08-start` - the dialog "Start Fraud checks" with its first and last day, two weeks from today as proposed, and the
+  sentence that the days are UTC days with the UTC day it proposes as today (section 4: one active sprint per board; the
+  hub keeps UTC days).
 - `09-board-sprint` - the board of the Scrum board: its sprint choice, the link to the backlog and the hub's sprint
   health of the active sprint, its days, goal and the tasks and points to do, in progress and completed (section 4:
   "sprint health"; section 3: the board of a sprint).
