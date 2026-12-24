@@ -667,9 +667,9 @@
     },
     "hub_leads_pulls": {
       "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
+        "dev": true,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     }
