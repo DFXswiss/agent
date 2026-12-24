@@ -214,13 +214,14 @@ class Reader:
         """The client of the read outside the core repositories (`github_access.client_for` with `outside`), made on
         the first pass that needs it while the hub acts for them; None while it is off or without a client. It shares
         the reader's rate guard (`GitHubApp.guard`): both read with the one installation and its one budget, so a hold
-        of either holds both and the reader's state names it."""
+        of either holds both and the reader's state names it. The guard is tied on every pass, so a client made before
+        the reader's own still takes its guard once that exists (a hint of Review 2 of #2549)."""
         from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
 
         if self.outside is None and outside_read.acting_in(context):
             self.outside = github_access.client_for(context.config, outside=True)
-            if self.outside is not None and self.app is not None:
-                self.outside.guard = self.app.guard
+        if self.outside is not None and self.app is not None:
+            self.outside.guard = self.app.guard
         return self.outside
 
     def _permitted(self, repo: store.Repo) -> bool:
