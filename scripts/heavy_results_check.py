@@ -23,9 +23,11 @@ writes the verdict for programs. `--list` writes the tests of the source in the 
 
 drops the rows without a test and adds the missing ones. While a test file is not readable, `--list` writes nothing,
 since the rows of its tests would be dropped. The two files of an earlier run are deleted first in every case, when they
-are regular files or links to such; the result file itself is refused as either and stays as it is. Exit code: 0 passed,
-1 not passed, 2 not judged, because the definition, the result file or a test file cannot be opened or has another form,
-or one of the two files was not written.
+are regular files or links to such. An option is refused and its file stays as it is when it names a file the check
+reads or any other file that exists in the repository, and so are both when they name the same file; the file of an
+option that is not refused is deleted all the same. Exit code: 0 passed, 1 not passed, 2 not judged, because the
+definition, the result file or a test file cannot be opened or has another form, an option was refused or one of the two
+files was not written.
 """
 
 from __future__ import annotations
@@ -317,12 +319,12 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     parser.add_argument("--list", type=Path, help="write the tests of the source to this file")
     args = parser.parse_args(argv)
     held = root / results.RESULTS.relative_to(results.ROOT)
-    targets = [target for target in (args.json, args.list) if target]
-    itself = [target for target in targets if os.path.realpath(target) == os.path.realpath(held)]
+    targets = {option: target for option, target in (("--json", args.json), ("--list", args.list)) if target}
+    refused = refusals(targets, root, held)
     try:
-        clear(target for target in targets if target not in itself)
-        if itself:
-            raise results.ReportError(f"--json and --list never write the result file itself: {itself[0]}")
+        clear(target for option, target in targets.items() if option not in refused)
+        if refused:
+            raise results.ReportError(next(iter(refused.values())))
         definition = heavy.load(root)
         # the bytes: reading as text would turn other line ends into the ones of the script
         text = held.read_bytes().decode("utf-8")
@@ -337,7 +339,7 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
         if args.json:
             write(args.json, document(verdict))
     except (OSError, ValueError, TypeError, csv.Error) as error:
-        return not_judged(str(error), None if args.json in itself else args.json)
+        return not_judged(str(error), None if "--json" in refused else args.json)
     print(message(verdict), summary(verdict, definition, inventory), sep="\n\n", end="")
     if args.list and inventory.unreadable:
         print(f"{args.list} not written: {len(inventory.unreadable)} files not readable", file=sys.stderr)
@@ -345,13 +347,53 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
     return 0 if verdict.passed else 1
 
 
+def refusals(targets: Mapping[str, Path], root: Path, held: Path) -> dict[str, str]:
+    """Why an option is refused, by its name. `targets` are the files the options name, `held` is the result file."""
+    if len({os.path.realpath(target) for target in targets.values()}) < len(targets):
+        return dict.fromkeys(targets, f"--json and --list name the same file: {targets['--json']}")
+    read = {os.path.realpath(path) for path in files_read(root)} if targets else set()
+    top = os.path.realpath(root)
+    found: dict[str, str] = {}
+    for option, target in targets.items():
+        # a link counts as itself and as the file it leads to
+        places = {os.path.realpath(target), os.path.join(os.path.realpath(target.parent), target.name)}
+        what = ""
+        if os.path.realpath(held) in places:
+            what = "the result file itself"
+        elif places & read:
+            what = "a file the check reads"
+        elif any(Path(place).is_relative_to(top) and os.path.lexists(place) for place in places if not isdir(place)):
+            what = "a file of the repository"
+        if what:
+            found[option] = f"--json and --list never write {what}: {target}"
+    return found
+
+
+def isdir(place: str) -> bool:
+    """A directory, no link to one: writing to it fails anyway, and the message of the system says so."""
+    return os.path.isdir(place) and not os.path.islink(place)
+
+
+def files_read(root: Path) -> list[Path]:
+    """The definition and, when it can be read, its light list and every test file."""
+    found = [root / heavy.DEFINITION]
+    try:
+        definition = heavy.load(root)
+        return [*found, root / definition.light_list, *(path for _kind, path in heavy.sources(root, definition))]
+    except (OSError, ValueError, TypeError):
+        return found  # `main` says why
+
+
 def clear(targets: Iterable[Path]) -> None:
     """Deletes the files of an earlier run: its verdict must not stay, and its list would drop rows. Anything but a
-    regular file or a link to one stays, such as `/dev/stdout`."""
+    regular file or a link to one stays, and so does an open file of a process, such as `/dev/stdout`."""
     refused: OSError | None = None
     for target in targets:
         try:
-            if target.is_file():
+            opened = os.path.realpath(target.parent).startswith("/proc/") or (
+                target.is_symlink() and os.readlink(target).startswith("/proc/")
+            )
+            if target.is_file() and not opened:
                 target.unlink()
         except OSError as error:
             refused = error

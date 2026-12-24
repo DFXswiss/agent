@@ -26,8 +26,12 @@ a report with cases needs its list; with a case missing the row says `fail` when
 otherwise, and an older pass does not stay. So the reports of all parts of a run belong into one call. A case that
 failed in any report of a call has failed, whatever the others say; else its last run counts. A run that starts in the
 future is refused, and a row of the file with such a start or with a start in another form loses its values, so the next
-real run fills it. `vitest list` reads the source, so it names the cases of `it.each` by their template (`reads %s`): a
-name of a report that only a template of the same file fits is a case of that row. No value is guessed.
+real run fills it. The clocks of two machines may lie five minutes apart; a row of the file that lies ahead by less
+gives way to every real run, also an earlier one, unless it failed. A Vitest file that failed without a failed test, or
+with an error of its own (a hook, an import), has no passed test: they are entered as failed. A report that names no
+test, or a Vitest file without one, is refused, because the older passes would stay. `vitest list` reads the source, so
+it names the cases of `it.each` by their template (`reads %s`): a name of a report that only a template of the same file
+fits is a case of that row. No value is guessed.
 
 Of the jobs of a run only those get a row,
 `job::<suite>/<job>`, that the definition of the heavy suites names; GitHub names the job of a called workflow
@@ -180,6 +184,13 @@ def junit(text: str, cores: str, root: Path) -> Cases:
             # a failed test with an error in its teardown has two test cases
             if key not in cases or result == "fail":
                 cases[key] = run
+    return some(cases)
+
+
+def some(cases: Cases) -> Cases:
+    """`cases`, unless there are none: a run without a test measured nothing."""
+    if not cases:
+        raise ReportError("the report names no test, so older passes would stay")
     return cases
 
 
@@ -207,22 +218,26 @@ def playwright(report: Mapping[str, Any], cores: str) -> Cases:
             yield from walk(child, (*titles, child["title"]))
 
     # the suite of a file has the file as its title, which the name holds already
-    return numbered(entry for file in report["suites"] for entry in walk(file, ()))
+    return some(numbered(entry for file in report["suites"] for entry in walk(file, ())))
 
 
 def vitest(report: Mapping[str, Any], cores: str, root: Path) -> Cases:
-    """The start of a test is the one of its file."""
+    """The start of a test is the one of its file. The status of a file and `success` of the report also hold what
+    failed outside of a test."""
     found: list[tuple[str, str, Run]] = []
+    unexplained = report.get("success") is False and all(file["status"] == "passed" for file in report["testResults"])
     for entry in report["testResults"]:
         file = f"web/{Path(entry['name']).relative_to(root / 'web').as_posix()}"
-        if entry["status"] == "failed" and not entry["assertionResults"]:
+        if not entry["assertionResults"]:
             raise ReportError(f"{file}: did not run, so the report names no test")
+        in_a_test = any(test["status"] == "failed" for test in entry["assertionResults"])
+        broken = unexplained or (entry["status"] != "passed" and (not in_a_test or bool(entry.get("message"))))
         start = datetime.fromtimestamp(entry["startTime"] / 1000, UTC).isoformat()
         for test in entry["assertionResults"]:
             row = " > ".join((file, *filter(None, test["ancestorTitles"]), test["title"]))
-            result = {"passed": "pass", "failed": "fail"}.get(test["status"], "")
+            result = {"passed": "fail" if broken else "pass", "failed": "fail"}.get(test["status"], "")
             found.append((row, "", ran(start, (test.get("duration") or 0) / 1000, cores, result)))
-    return numbered(found)
+    return some(numbered(found))
 
 
 def vitest_list(tests: Sequence[Mapping[str, Any]], root: Path) -> Cases:
@@ -231,7 +246,7 @@ def vitest_list(tests: Sequence[Mapping[str, Any]], root: Path) -> Cases:
         raise ReportError("the pages of a run are not merged into one `jobs` (see the head of this script)")
     web = root / "web"
     names = ((Path(test["file"]).relative_to(web).as_posix(), test["name"]) for test in tests)
-    return numbered((f"web/{file} > " + re.sub(r"\\(.)", r"\1", name), "", NEVER) for file, name in names)
+    return some(numbered((f"web/{file} > " + re.sub(r"\\(.)", r"\1", name), "", NEVER) for file, name in names))
 
 
 def go(lines: Iterable[str], cores: str, root: Path) -> Cases:
@@ -362,7 +377,7 @@ def read(text: str, cores: str = "", root: Path = ROOT, commit: str = "", reposi
         return cases_of(text, cores, root, commit, repository)
     except (ReportError, heavy_tests.DefinitionError):
         raise
-    except (ET.ParseError, LookupError, TypeError, ValueError, AttributeError) as error:
+    except (ET.ParseError, LookupError, TypeError, ValueError, AttributeError, RecursionError) as error:
         raise ReportError(f"cut off or not a whole report ({type(error).__name__}: {error})") from error
 
 
@@ -468,9 +483,10 @@ def refillable(rows: Rows, now: datetime) -> Rows:
     return {name: NEVER if name in lost or future(run, now) else run for name, run in rows.items()}
 
 
-def merged(old: Rows, found: Iterable[Rows], prune: bool = False) -> Rows:
+def merged(old: Rows, found: Iterable[Rows], prune: bool = False, now: datetime | None = None) -> Rows:
     """`old` with every row of `found`: a run replaces an older one, and one of the same start unless only the held one
-    failed. `prune` drops the tests `found` does not name."""
+    failed. It also replaces one that lies ahead of `now` and did not fail: no real run could be newer, so that one
+    would hide a failure. `prune` drops the tests `found` does not name."""
     rows = dict(old)
     named: set[str] = set()
     for update in found:
@@ -478,7 +494,8 @@ def merged(old: Rows, found: Iterable[Rows], prune: bool = False) -> Rows:
         for name, run in update.items():
             held = rows.get(name, NEVER)
             stays = run.last_run == held.last_run and held.result == "fail" and run.result != "fail"
-            if name not in rows or (run != NEVER and run.last_run >= held.last_run and not stays):
+            ahead = now is not None and held.last_run > now.strftime(TIME) and held.result != "fail"
+            if name not in rows or (run != NEVER and (ahead or run.last_run >= held.last_run) and not stays):
                 rows[name] = run
     return {name: run for name, run in rows.items() if name in named or not prune}
 
@@ -528,10 +545,10 @@ def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | N
         found = [claimed(rows, root, now) for rows in (*tables, rows_of(cases))]
         where = f"{args.file}: "
         old = refillable(table(args.file.read_text(encoding="utf-8")), now) if args.file.exists() else {}
-    except (OSError, ValueError, csv.Error) as error:
+        args.file.write_text(text_of(merged(old, found, args.prune, now)), encoding="utf-8")
+    except (OSError, ValueError, TypeError, csv.Error) as error:
         print(f"{where}{error}", file=sys.stderr)
         return 1
-    args.file.write_text(text_of(merged(old, found, args.prune)), encoding="utf-8")
     return 0
 
 

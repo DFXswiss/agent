@@ -92,13 +92,21 @@ def test_pytest_names_are_functions_of_the_repository_and_their_parameters(root:
     }
 
 
-def vitest(root: Path, *tests: tuple[str, float | None], status: str = "failed") -> str:
+def vitest(root: Path, *tests: tuple[str, float | None], status: str = "", **more: object) -> str:
+    """The report of one file, which has failed when a test of it did or when it has none; `more` of the file."""
+    status = status or ("passed" if tests and "failed" not in dict(tests) else "failed")
     entries = [
         {"ancestorTitles": ["", "group"], "title": "same", "status": state, "duration": duration}
         for state, duration in tests
     ]
     file = str(root / "web/tests/core/a.test.ts")
-    results_of_file = {"name": file, "startTime": 1798102800700.5, "status": status, "assertionResults": entries}
+    results_of_file = {
+        "name": file,
+        "startTime": 1798102800700.5,
+        "status": status,
+        "assertionResults": entries,
+        **more,
+    }
     return json.dumps({"startTime": 1798102800000, "testResults": [results_of_file]})
 
 
@@ -117,6 +125,54 @@ def test_a_skipped_vitest_test_has_no_result_and_a_broken_file_is_refused(root: 
     assert results.read(vitest(root, ("skipped", None)), "1", root) == {(VITEST_ROW, ""): Run(AT, "0.000", "1", "")}
     with pytest.raises(results.ReportError, match=r"a\.test\.ts: did not run"):
         results.read(vitest(root), "1", root)
+
+
+@pytest.mark.parametrize(
+    ("tests", "more", "expected"),
+    [
+        # a hook of the file or of a group failed after its tests
+        ((("passed", 1), ("passed", 1)), {"status": "failed", "message": ""}, ["fail", "fail"]),
+        ((("passed", 1), ("skipped", None)), {"status": "failed", "message": "hook"}, ["fail", ""]),
+        # an error of the file next to a failed test
+        ((("passed", 1), ("failed", 1)), {"message": "hook"}, ["fail", "fail"]),
+        ((("passed", 1), ("failed", 1)), {"message": ""}, ["pass", "fail"]),
+    ],
+)
+def test_the_tests_of_a_vitest_file_that_failed_by_itself_have_failed(
+    root: Path, tests: tuple[tuple[str, float | None], ...], more: dict[str, str], expected: list[str]
+) -> None:
+    report = results.read(vitest(root, *tests, **more), "1", root)
+    assert [run.result for run in report.values()] == expected
+
+
+def test_a_vitest_report_that_failed_without_a_failed_file_has_no_pass(root: Path) -> None:
+    report = json.loads(vitest(root, ("passed", 1)))
+    for success, result in ((True, "pass"), (False, "fail")):
+        text = json.dumps({**report, "success": success})
+        assert results.read(text, "1", root)[VITEST_ROW, ""].result == result
+    # a failed file explains it, and the others keep their results
+    other = root / "web/tests/core/b.test.ts"
+    failed = {**json.loads(vitest(root, ("failed", 1)))["testResults"][0], "name": str(other)}
+    text = json.dumps({"success": False, "testResults": [*report["testResults"], failed]})
+    assert [run.result for run in results.read(text, "1", root).values()] == ["pass", "fail"]
+
+
+@pytest.mark.parametrize("text", ["<testsuites/>", "<testsuite/>", "vitest", "vitest file", "playwright", "[]"])
+def test_a_report_without_a_test_is_refused_and_leaves_the_file(
+    root: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    texts = {
+        "vitest": '{"success": true, "testResults": []}',
+        "vitest file": vitest(root, status="passed"),
+        "playwright": json.dumps({"config": {"rootDir": "/repository/web/e2e"}, "suites": []}),
+    }
+    table, report = root / "results.csv", root / "report"
+    held = results.text_of({"tests/test_old.py::test_c": Run(AT, "1.000", "4", "pass")})
+    table.write_text(held, encoding="utf-8")
+    report.write_text(texts.get(text, text), encoding="utf-8")
+    assert results.main(["--cores", "4", "--file", str(table), str(report)], root, NOW) == 1
+    assert "names no test" in capsys.readouterr().err
+    assert table.read_text(encoding="utf-8") == held
 
 
 def test_vitest_names_made_from_a_template_are_its_cases(root: Path) -> None:
@@ -464,6 +520,43 @@ def test_a_file_cut_inside_of_a_character_is_refused(root: Path, capsys: pytest.
     assert table.read_bytes() == held
 
 
+DEFINITION = "tests/platform/heavy-suites.json"
+
+
+@pytest.mark.parametrize(
+    ("broken", "content", "message"),
+    [
+        (DEFINITION, b"{", "Expecting property name"),
+        (DEFINITION, b"[]", "TypeError"),
+        (DEFINITION, b"\xff", "'utf-8' codec can't decode"),
+        (DEFINITION, None, "No such file"),
+        (DEFINITION, b"names", "unhashable type"),
+        ("report.xml", None, "No such file"),
+        ("report.xml", b"<a>\xff</a>", "report.xml: 'utf-8' codec can't decode"),
+        ("report.xml", b"[" * 200_000, "report.xml: cut off or not a whole report (RecursionError"),
+    ],
+)
+def test_what_cannot_be_read_gives_a_message_and_writes_nothing(
+    root: Path, capsys: pytest.CaptureFixture[str], broken: str, content: bytes | None, message: str
+) -> None:
+    table, report = root / "results.csv", root / "report.xml"
+    held = results.text_of({"tests/test_old.py::test_c": NEVER})
+    table.write_text(held, encoding="utf-8")
+    case = '<testcase classname="tests.test_old" name="test_c" time="1"/>'
+    report.write_text(f'<testsuite timestamp="{AT}">{case}</testsuite>', encoding="utf-8")
+    if content == b"names":
+        data = json.loads((root / DEFINITION).read_text(encoding="utf-8"))
+        data["suites"][0]["name"] = ["a list"]
+        content = json.dumps(data).encode()
+    if content is None:
+        (root / broken).unlink()
+    else:
+        (root / broken).write_bytes(content)
+    assert results.main(["--cores", "4", "--file", str(table), str(report)], root, NOW) == 1
+    assert message in capsys.readouterr().err
+    assert table.read_text(encoding="utf-8") == held
+
+
 @pytest.mark.parametrize(("first", "result"), [("<failure/>", "fail"), ("", "")])
 def test_a_run_that_lacks_a_listed_case_leaves_no_older_pass(root: Path, first: str, result: str) -> None:
     row = "tests/test_old.py::test_c"
@@ -488,6 +581,29 @@ def test_a_real_run_fills_a_row_whose_start_no_run_is_newer_than(root: Path, sta
     # the other row does not become a fresh pass once its start has come
     filled = {row: Run(AT, "1.000", "4", "pass"), other: NEVER}
     assert results.table(table.read_text(encoding="utf-8")) == filled
+
+
+@pytest.mark.parametrize(
+    ("held", "inside", "result"),
+    [("pass", "<failure/>", "fail"), ("pass", "", "pass"), ("", "<failure/>", "fail"), ("", "", "pass")],
+)
+@pytest.mark.parametrize("ahead", ["2026-12-24T12:00:01Z", "2026-12-24T12:05:00Z"])
+def test_a_row_ahead_of_the_clock_gives_way_to_every_real_run(
+    root: Path, *, ahead: str, held: str, inside: str, result: str
+) -> None:
+    row, table, report = "tests/test_old.py::test_c", root / "results.csv", root / "report.xml"
+    table.write_text(results.text_of({row: Run(ahead, "2.000", "4", held)}), encoding="utf-8")
+    case = f'<testcase classname="tests.test_old" name="test_c" time="1">{inside}</testcase>'
+    report.write_text(f'<testsuite timestamp="{AT}">{case}</testsuite>', encoding="utf-8")
+    assert results.main(["--cores", "4", "--file", str(table), str(report)], root, NOW) == 0
+    assert results.table(table.read_text(encoding="utf-8")) == {row: Run(AT, "1.000", "4", result)}
+
+
+def test_an_earlier_pass_never_replaces_a_failure_ahead_of_the_clock() -> None:
+    failed, passed = Run("2026-12-24T12:03:00Z", "1.000", "4", "fail"), Run(AT, "1.000", "4", "pass")
+    assert results.merged({"a": failed}, [{"a": passed}], now=NOW) == {"a": failed}
+    later = passed._replace(last_run="2026-12-24T12:03:01Z")
+    assert results.merged({"a": failed}, [{"a": later}], now=NOW) == {"a": later}
 
 
 @pytest.mark.parametrize(("start", "code"), [("2026-12-24T12:05:00Z", 0), ("2026-12-24T12:05:01Z", 1)])

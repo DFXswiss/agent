@@ -89,6 +89,8 @@ class Definition(NamedTuple):
     suites: tuple[Suite, ...]
     discovery: Mapping[str, Discovery]
     light_rows: tuple[str, ...]
+    light_list: str
+    """The file `light_tests` comes from."""
     light_tests: frozenset[str]
     """Files and pytest node IDs of `tests/platform/light-consistency.json`, relative to the repository."""
     outside: Mapping[str, str]
@@ -188,14 +190,24 @@ def whole(data: Mapping[str, Any], key: str) -> int:
     return value
 
 
+def once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An object of the definition: of a key written twice JSON takes the last one, and a reader sees the first."""
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        names = [name for name, _value in pairs]
+        twice = next(name for name in names if names.count(name) > 1)
+        raise DefinitionError(f"{DEFINITION}: the key {twice!r} is written twice in one object of it or of its list")
+    return found
+
+
 def load(root: Path) -> Definition:
     """The definition of the repository `root`; `DefinitionError` for one out of its form."""
     try:
-        data = json.loads((root / DEFINITION).read_text(encoding="utf-8"))
+        data = json.loads((root / DEFINITION).read_text(encoding="utf-8"), object_pairs_hook=once)
         if data["schema"] != SCHEMA:
             raise DefinitionError(f"{DEFINITION}: schema {data['schema']!r} is not {SCHEMA!r}")
         known_keys(data)
-        light = json.loads((root / data["light"]["list"]).read_text(encoding="utf-8"))
+        light = json.loads((root / data["light"]["list"]).read_text(encoding="utf-8"), object_pairs_hook=once)
         definition = Definition(
             max_age_hours=whole(data, "max_age_hours"),
             margin_minutes=whole(data, "margin_minutes"),
@@ -216,13 +228,14 @@ def load(root: Path) -> Definition:
                 for kind, entry in data["discovery"].items()
             },
             light_rows=texts(data["light"]["rows"], "rows of light"),
+            light_list=data["light"]["list"],
             light_tests=frozenset(
                 [*texts(light["platform"], "platform"), *(f"web/{test}" for test in texts(light["web"], "web"))]
             ),
             outside=reasons(data["outside"], "rows"),
             skipped=reasons(data["skipped"], "tests"),
         )
-    except (KeyError, TypeError, AttributeError) as error:
+    except (KeyError, TypeError, AttributeError, RecursionError) as error:
         raise DefinitionError(f"{DEFINITION}: {type(error).__name__}: {error}") from error
     if definition.max_age_hours > MAX_AGE_HOURS:
         raise DefinitionError(f"{DEFINITION}: max_age_hours is more than {MAX_AGE_HOURS}")
@@ -261,21 +274,27 @@ class Inventory(NamedTuple):
     unreadable: dict[str, str]
 
 
+def sources(root: Path, definition: Definition) -> Iterator[tuple[str, Path]]:
+    """Every test file of the definition with its kind."""
+    for kind, (top, patterns) in definition.discovery.items():
+        for path in sorted({path for pattern in patterns for path in (root / top).rglob(pattern)}):
+            yield kind, path
+
+
 def tests_of(root: Path, definition: Definition) -> Inventory:
     """Every test of the source and every job with a row, and why a file is not readable. An `OSError` is no fact about
     a file and goes to the caller; so does a source this module cannot follow to its end."""
     tests = [Found(row) for row in definition.job_rows()]
     unreadable: dict[str, str] = {}
-    for kind, (top, patterns) in definition.discovery.items():
-        for path in sorted({path for pattern in patterns for path in (root / top).rglob(pattern)}):
-            file = path.relative_to(root).as_posix()
-            try:
-                tests.extend(FINDERS[kind](path.read_text(encoding="utf-8"), file))
-            except (SourceError, SyntaxError, UnicodeDecodeError) as error:
-                unreadable[file] = f"{type(error).__name__}: {error}"
-            except RecursionError as error:
-                why = "a class that inherits one of its own name, or too deep a nesting"
-                raise SourceError(f"{file}: {why}") from error
+    for kind, path in sources(root, definition):
+        file = path.relative_to(root).as_posix()
+        try:
+            tests.extend(FINDERS[kind](path.read_text(encoding="utf-8"), file))
+        except (SourceError, SyntaxError, UnicodeDecodeError) as error:
+            unreadable[file] = f"{type(error).__name__}: {error}"
+        except RecursionError as error:
+            why = "a class that inherits one of its own name, or too deep a nesting"
+            raise SourceError(f"{file}: {why}") from error
     return Inventory(root, tests, unreadable)
 
 
