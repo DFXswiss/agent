@@ -68,8 +68,9 @@ is judged as one of any organization (the first program as above, the second pro
 sets withheld it is judged with the private organization's own accesses on every device. Only while the switch is off
 are the statements the ones before (`load.ORG_OF`). While it is on, a session of any organization with an owner and two
 or more candidates whose walk reaches a subscription reads its workgroup's organization with whether it is private
-(`load.PRIVATE_ORG_OF`, a join with `hub.org`) instead of `ORG_OF` (V6); a session pinned to the second program's subscription in an organization that is not
-private makes one statement more than before (`PRIVATE_ORG_OF`, where before `preference` stopped after `_PREFERENCE`);
+(`load.PRIVATE_ORG_OF`, a join with `hub.org`) instead of `ORG_OF` (V6); a session pinned to the second program's
+subscription in an organization that is not private makes one statement more than before (`PRIVATE_ORG_OF`, where
+before `preference` stopped after `_PREFERENCE`);
 and a session of a private organization on whose candidates the rule serves no organization also reads
 `ADMIN_ORGS_BY_DEVICE` (and the one count of `shared.withheld_sets` when it finds a set) before it is judged as before.
 
@@ -333,8 +334,9 @@ def admin_subscriptions(
     candidate that acts in an admin organization) - the session is then judged as one of any organization; with the
     union of the devices' sets withheld by the volume bound every device serves no organization, so the session is
     judged with the private organization's own accesses. The caller asks it only while the switch
-    `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the decision reads it), never by the
-    configuration of the route or job that places, and only for a private organization."""
+    `admin_private_accesses` of the configuration the hub bound is on (`agent_hub.scheduler.settings.access`, as the
+    decision reads it), never by the configuration of the route or job that places, and only for a private
+    organization."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
 
     private = str(org)
