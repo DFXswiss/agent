@@ -60,7 +60,8 @@ Nothing calls the hub's launcher routes while the switch `vm_launcher` is off (i
 - Not yet closed: the log is a ring of 8 MiB and the only copy of a waiting result, and a failed report or a result that cannot be posted writes no new copy of it, so during a long outage of the hub other records can overwrite it, and a restart after that loses the result.
 - That is an open point of pull request #2230, to be closed before any device is activated.
 - A result leaves the outbox only on an answer of its contract (`done`, `failed`, `expired`) or on the one refusal that shows the hub will never hold it, `404 not_found` (the only final refusal of `record_result`).
-- Every other refusal - a replayed nonce, a key or right the hub refuses, a `503 unavailable` while another transaction holds the order - and a signed answer that is no JSON keep it waiting behind the others, also across a restart while the log holds its record.
+- Every other refusal below 500 except `429` - a replayed nonce, a key or right the hub refuses - and a signed answer that is no JSON keep it waiting behind the others, also across a restart while the log holds its record.
+- A `503 unavailable` while another transaction holds the order ends no result either, but the result keeps its place at the front, that round posts no further result, and no round starts before the answer's `Retry-After` ends (`result_unsent` and `hub_paced` in the log), as for every `429` and `5xx`.
 - An evidence snapshot is acknowledged only on a report answer of its contract (an `open_orders` from 0 to 32).
 - An order that ends keeps its result and leaves the running orders under one lock, so an order the hub hands out again at that moment is either still running or answered with its result, never carried out twice.
 - An image a start uses, from its check until `limactl create` read it, is never removed: a delete of it waits within its deadline and then fails `deadline`.
