@@ -67,7 +67,7 @@ from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
 
 from .events import LEFT_LIMIT, View
-from .plan import RECORDS, Done, Intent, hub_starts
+from .plan import RECORDS, TIME_LIMIT, Done, Intent, hub_starts
 
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
@@ -243,11 +243,19 @@ def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:
     return bool(row is not None and row[0])
 
 
-def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = None, *, records: bool = False) -> Done:
+def read_done(
+    connection: Connection[Any],
+    pull: Pull,
+    now: datetime | None = None,
+    *,
+    records: bool = False,
+    leads: bool = False,
+) -> Done:
     """What the hub recorded for the head and the head it left (module docstring); without `now` a `live` intent that
     has not run counts as not carried out. `records` (switch `records_decide`): the dispatches and the recovery count
     only with the mark `plan.RECORDS`, off only without it, so the start before the switch and after it never stand for
-    each other (`plan.hub_starts`)."""
+    each other (`plan.hub_starts`). `leads` (switch `hub_leads_pulls`) is passed on (`plan.Done.leads`); the second
+    start of a run that only its time limit ended is no recovery and has its own time (`plan.Done.restarted_at`)."""
     view = pull.view
     expired = None if now is None else now - LIVE_WINDOW
     heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
@@ -272,6 +280,7 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
         and str(row[3].get("cycle", "0")) == cycle
         and (row[3].get(RECORDS) == "true") == records
     ]
+    restarts = [row for row in ci if row[1] == "ci_recover" and row[3].get("reason") == TIME_LIMIT]
     dispatched = sorted(row[5] for row in ci if row[5] is not None)
     reruns = sorted(row[5] for row in own if row[1] == "ci_rerun" and row[5] is not None)
     transitions = [row for row in own if row[1] in ("ready", "draft_hold")]
@@ -282,7 +291,7 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
     return Done(
         keys=keys,
         dispatched_at=dispatched[-1] if dispatched else None,
-        recovered=any(row[1] == "ci_recover" and row[5] is not None for row in ci),
+        recovered=any(row[1] == "ci_recover" and row[5] is not None and row not in restarts for row in ci),
         light_seen=pull.light_seen,
         rerun_at=reruns[-1] if reruns else None,
         transitions=len(transitions),
@@ -291,6 +300,8 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
         status=None if status is None else str(status),
         status_writes=len(statuses),
         records=records,
+        leads=leads,
+        restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
     )
 
 

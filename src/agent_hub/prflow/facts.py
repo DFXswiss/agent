@@ -18,6 +18,7 @@ The mapping:
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
   (`hubfacts.HUB_STATUS`), so the orchestration's explanation never counts against the head it explains.
   `light_read` is false where the build could not read them (`hubfacts.LIGHT_UNREAD`).
+- `light_timed_out`: a failed light state that only the time limit of its jobs ended (`time_limited`).
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
@@ -44,11 +45,13 @@ reads only what auto-merge reads, so the orchestration never acts on facts the h
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, cast
+from uuid import UUID
 
 from agent_hub.automerge import conditions, hubfacts, review_columns
+from agent_hub.automerge.rules import checks, policy
 
 from .plan import Assessment, LightState, ReviewState
 from .store import Pull
@@ -82,6 +85,36 @@ def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
     `_FACTS_RECORDED`, switch `records_decide`, `review_columns.reviews_of`): the record decides, not the comment the
     build read, and nothing stands for a missing Review 2 (the Ready rule's waiver stays in `fork_approval_allowed`)."""
     return review_columns.reviews_of(facts, row[13 : 13 + review_columns.COUNT])
+
+
+DETAILS, TIME_LIMIT, HELPERS = "check_details", "time_limit", "helpers"
+"""The kept fact with what the check rows of a head do not say themselves (`agent_hub.automerge`): GitHub's IDs of the
+check runs the time limit of their job stopped - GitHub concludes such a run like a cancelled one - and the names of the
+helper jobs, which are no check. A build without it names no run (`time_limited`)."""
+_RED = (
+    "SELECT kind, name, github_id FROM hub.core_check WHERE repo_id = %s AND head_sha = %s"
+    " AND ((kind = 'check_run' AND status = 'completed' AND conclusion IS NOT NULL AND conclusion <> ALL(%s))"
+    " OR (kind = 'status' AND conclusion = ANY(%s))) ORDER BY github_id"
+)
+"""The red check runs and statuses of a head, through the unique key `(repo_id, head_sha, kind, workflow, name)`."""
+
+
+def time_limited(connection: Any, repo_id: UUID, head: str, base: str, kept: Mapping[str, Any]) -> tuple[int, ...]:
+    """GitHub's IDs of the red check runs of the head, sorted, when only the time limit of their job ended every one of
+    them (the kept fact `DETAILS`); empty when another check run or status of the head is red as well, or when the build
+    names none. The verdicts on A38, the hub's own status and the helper jobs are no checks here either."""
+    details = kept.get(DETAILS)
+    if not isinstance(details, Mapping):
+        return ()
+    limited = {item for item in details.get(TIME_LIMIT) or () if type(item) is int}
+    if not limited:
+        return ()
+    ignored = policy.own_verdicts(base) | {checks.HUB_STATUS} | {str(name) for name in details.get(HELPERS) or ()}
+    rows = connection.execute(_RED, (repo_id, head, list(checks.GOOD_CONCLUSIONS), list(checks.BAD_STATUSES)))
+    red = [(str(row[0]), int(row[2])) for row in rows.fetchall() if row[1] not in ignored]
+    if not red or any(kind != "check_run" or ident not in limited for kind, ident in red):
+        return ()
+    return tuple(sorted(ident for _, ident in red))
 
 
 def _review(value: object) -> ReviewState:
@@ -171,4 +204,8 @@ class FactsAssessor:
         facts = hubfacts.facts_of(kept, conditions.Conditions())
         if recorded:
             facts = from_records(facts, row)
-        return assessment_of(facts, now, kept.facts)
+        found = assessment_of(facts, now, kept.facts)
+        if found.light != "failed":
+            return found
+        limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept.facts)
+        return replace(found, light_timed_out=bool(limited))
