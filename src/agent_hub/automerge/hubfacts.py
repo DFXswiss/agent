@@ -53,7 +53,11 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`review_columns.released`).
 - **Built with the switch** (`review_columns.BUILT`): every build while `records_decide` is on marks its facts, and
   while it is on facts without the mark that may carry a class or the end of a hold only a review comment decided are
-  not `fresh` (`review_columns.comment_decided`), so no decision takes them from a build of the switch off.
+  not `fresh` (`review_columns.comment_decided`), so no decision takes them from a build of the switch off - in a
+  repository in scope, where the records decide (`Kept.in_scope`); out of scope the comments decide, so such facts stay
+  fresh there as before. The build itself runs only in scope: `due` takes only pull requests of a listed, coordinated
+  repository (`r.unlisted_at IS NULL AND r.coordinated`, the expression of `Kept.in_scope`), so the class, the hold
+  and the mark of the switch are never built for a repository out of scope.
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -1284,7 +1288,8 @@ def kept_many(
     text, epoch, tag)`; a link whose facts are not `fresh` is absent - the decision then names why
     (`agent_hub.automerge.reads`). With `records` (the switch `records_decide`) each also carries the review columns of
     its pull request (`_KEPT_MANY_RECORDED`, `Kept.reviews`), and facts of a build without the switch that may carry
-    what only a comment decided are not fresh (`fresh` with `records`); without, none (`_KEPT_MANY`)."""
+    what only a comment decided are not fresh (`fresh` with `records`) where the records decide, in a repository in
+    scope (`Kept.in_scope`, as `agent_hub.automerge.store` decides); without, none (`_KEPT_MANY`)."""
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
@@ -1299,7 +1304,8 @@ def kept_many(
     found: dict[tuple[str, int, str], Kept] = {}
     for row in rows:
         repo_id, number, pull_head, built_head, facts, checks_read = row[3:9]
-        if not fresh((pull_head, built_head, facts, *row[9:16]), now, records=records):
+        # out of scope the comments decide (`store`): there facts of a build without the switch stay fresh as before
+        if not fresh((pull_head, built_head, facts, *row[9:16]), now, records=records and bool(row[19])):
             continue
         checks = tuple((str(kind), str(name), str(state), conclusion) for kind, name, state, conclusion in row[16])
         found[(str(row[0]), int(row[1]), str(row[2]))] = Kept(

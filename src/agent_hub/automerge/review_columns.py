@@ -43,6 +43,8 @@ switch off made (on the first start with the switch, or by a process of a rollin
 of the switch marks its facts (`BUILT`, `mark`), and while the switch is on facts without the mark that may carry a
 class a comment confirmed, or no draft hold beside a Review 1 a comment gave, are not fresh (`comment_decided`,
 `hubfacts.fresh` with `records`), as stale facts are not: the decision waits for the next build (`hubfacts.REBUILD_S`).
+That holds where the records decide, in a listed coordinated repository (`hubfacts.Kept.in_scope`); out of scope the
+comments decide, and such facts stay fresh as before.
 
 `COLUMNS` are the expressions each of them reads in its own statement by the pull request's key (`p` the pull request),
 in the order `words` and `confirmations` take them; only the statements picked while the switch is on read them, the

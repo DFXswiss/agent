@@ -461,3 +461,49 @@ def test_a_request_waits_quietly_for_the_build_of_the_switch(records: bool, monk
     row[executor.REASON], row[executor.CANCEL] = policy.FACTS_PENDING, False
     probes = [cast(Any, Probe(facts)) for facts in (BY_COMMENT, {**BY_COMMENT, **MARKED})]
     assert [executor._still_pending(probe, tuple(row), NOW) for probe in probes] == [records, False]
+
+
+class Links:
+    """A connection whose one statement (`hubfacts._KEPT_MANY_RECORDED`) finds `rows`."""
+
+    def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+        self.rows = rows
+
+    def execute(self, _statement: str, _params: object = None) -> Links:
+        return self
+
+    def fetchall(self) -> list[tuple[Any, ...]]:
+        return self.rows
+
+
+def link_row(tag: str, facts: dict[str, Any], *, in_scope: bool) -> tuple[Any, ...]:
+    """The row of `hubfacts._KEPT_MANY_RECORDED` of a link whose pull request has `facts` built for the head just now
+    by a reader that reads, in a repository in scope or not, without review records of the head."""
+    reads = (None, NOW, NOW, None, "polling", None, None)
+    pull = (UUID(int=1), 7, HEAD, HEAD, facts, True)
+    return (str(UUID(int=3)), 1, tag, *pull, *reads, [], REPO, "develop", in_scope, *columns(None, None, at=None))
+
+
+def test_out_of_scope_the_comments_decide_on_facts_of_a_build_without_the_switch() -> None:
+    """D4 of Review 1 at 3ff319f8: `hubfacts.kept_many` with the switch on applies `review_columns.comment_decided`
+    only where the records decide, in a repository in scope (`store` decides with records only there): out of scope
+    the unmarked facts of a build without the switch stay fresh, and the decision takes the class the comments
+    confirmed and the end of the hold a newer Review 1 comment gave, as before the switch; in scope they wait for the
+    next build; off, both are fresh."""
+    rows = [
+        link_row(tag, facts, in_scope=in_scope)
+        for tag, facts, in_scope in (
+            ("class-in", BY_COMMENT, True),
+            ("class-out", BY_COMMENT, False),
+            ("hold-in", ENDED_BY_COMMENT, True),
+            ("hold-out", ENDED_BY_COMMENT, False),
+        )
+    ]
+    connection = cast(Any, Links(rows))
+    keys = [(str(UUID(int=3)), 1, str(row[2])) for row in rows]
+    on = hubfacts.kept_many(connection, keys, NOW, records=True)
+    assert sorted(tag for _wg, _epoch, tag in on) == ["class-out", "hold-out"]
+    assert len(hubfacts.kept_many(connection, keys, NOW)) == len(rows)
+    by_class = hubfacts.facts_of(on[keys[1]], Conditions())  # out of scope: `store` decides without the records
+    ended = hubfacts.facts_of(on[keys[3]], Conditions())
+    assert (by_class.change_class, by_class.class_check, ended.draft_hold) == ("bugfix", None, "none")
