@@ -701,53 +701,17 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - Start by hand: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow)
   - What sets it apart: It posts no commit status; its results are required like those of every other suite.
 
-[`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) is the one definition of these suites and of the heavy test runs they consist of.
-A run has a fixed name by its topic, the paths of its tests and the command that starts it alone; every heavy test belongs to exactly one run.
-`docs/platform/test-results.csv` holds one row per run: its name, its last run in UTC, its seconds, the CPU cores and the result ([ADR-2663](docs/platform/adr/2663-one-row-per-heavy-test-run.md)).
-A row with the time 0, the duration 0 and no result stands for a run that never ran.
-`python3 scripts/heavy_tests.py` names the runs, and with the name of one it prints the commands that start it.
-The definition also names the tests no suite can run, each with its reason, and three runs that are a job of `platform-web` instead of tests, such as the web build.
-`tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites.
-It also fails when the workflow of a suite is missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`); that list names other workflows as well.
-`python3 -I scripts/heavy_results_check.py` reads the result file and says whether every heavy test run passed within the last 72 hours, which ones did not and what to do.
-It starts no test.
+Which heavy tests a pull request or a release needs, how they run and where their results go says [the rule on affected tests](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects) alone.
+What exists only here:
 
-#### From the order to the release
-
-Both release pull requests need every heavy test run to have passed within the last 72 hours ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
-Without an order nothing runs, and the releases are locked once a result is 72 hours old.
-The order of the steps:
-
-1. A person starts all heavy suites on the newest commit of develop: `gh workflow run heavy-results.yml` (Actions -> heavy-results -> Run workflow), or asks an agent task to do it.
-   With `-f commit=<full SHA>` it tests that commit; whatever branch it was started on, it refuses a commit that is not on develop.
-   At most 12 hosted jobs of one run go at the same time, so the light checks of every repository keep the others of the organization's 20: every matrix has a `max-parallel` and the suites go in turn, which `tests/platform/test_results_workflow.py` computes from the workflow files.
-   One suite started alone takes up to 11 (`platform-runner`, `platform-web-e2e`), 5 (`test`), 3 (`platform-web`), 2 (`platform-guest-linux`) or 1 (`platform-hub-volume`).
-2. The run opens one draft pull request into develop that changes only `docs/platform/test-results.csv` and names the commit and the run, and it closes an older open one of its kind.
-   A run with a failed test is entered as failed; the reports of the suites name the test.
-   A run without the report of each of its tests, for example because a job ran into its limit, is entered without a result and never keeps an older pass.
-   A failed suite stops no other one, only one run goes at a time, and a second one waits.
-3. A person merges that pull request.
-   When a run is not entered as passed, the releases stay locked until its tests are fixed and a new run entered its pass.
-4. For `develop` -> `staging` a person starts the check: `gh workflow run platform-heavy-results-check.yml` (Actions -> heavy results check -> Run workflow, branch develop).
-   It posts the commit status `heavy results check` on the head of that release pull request; a new head needs a new start.
-5. For `staging` -> `main` the release gate makes the same check by itself, as its item `heavy results`.
-
-The limit is exactly 72 hours at the moment of judging, without a reserve; the first judgement of the release gate after that ends a green status of either release pull request.
-Between two judgements a green status can outlive the 72 hours, because GitHub's schedule has gaps, of which 479 minutes were measured.
-So whoever merges compares the time in the status with the clock; a dispatch of the release gate on `main` judges at once.
-
-Results may also be handed in piece by piece: a pull request into develop may enter single rows from the reports of real runs with `scripts/last_test_results.py`, never estimated or written by hand.
-The script enters a pass only when the reports of one call hold every test of the run, and it names a run that lacks one.
-The row of a run that is a job comes only from the complete list of jobs of a run of `heavy-results`.
-
-#### What the author of a feature pull request does
-
-Nothing.
-Nobody writes a result value by hand, and a feature pull request that adds, renames or removes a heavy test does not have to touch `docs/platform/test-results.csv`.
-An incomplete or old result file turns no check of a pull request into develop red.
-A new test file belongs to the run whose path fits it best; the light checks fail when none does.
-A new, renamed or removed run changes the definition, and `python3 scripts/last_test_results.py` without a report then writes its row.
-A test that no suite can run is listed under `skipped` in `tests/platform/heavy-suites.json` with its reason, and the report of every check names it.
+- [`tests/platform/heavy-suites.json`](tests/platform/heavy-suites.json) defines the suites and the heavy test runs, `docs/platform/test-results.csv` holds one row per run ([ADR-2663](docs/platform/adr/2663-one-row-per-heavy-test-run.md)).
+- `python3 scripts/heavy_tests.py` names the runs, and with the name of one it prints the commands that start it.
+- `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come only from the list of jobs of a run of `heavy-results`.
+- `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on a commit of develop and opens a draft pull request with their rows.
+- The release gate reads the rows for `staging` -> `main` as its item `heavy results`; for `develop` -> `staging` a person starts `gh workflow run platform-heavy-results-check.yml`, which posts the status `heavy results check`.
+- A green status can outlive its limit between two judgements ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md) point 14), so whoever merges compares its time with the clock.
+- A new test file belongs to the run whose path fits it best, and the light checks fail when none does; a test no suite can run stands under `skipped` with its reason.
+- `tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites, or when the workflow of a suite is missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`).
 
 ### Default CI budget
 

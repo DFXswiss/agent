@@ -31,7 +31,7 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
    A run with a failed test is `fail`; which test failed stands in the report of the run.
    A run without the report of a test, and without a failure, is no result: its row stays, and the script names the test.
    Its time is the start of its first test, so a row is as old as its oldest part.
-5. `scripts/heavy_results_check.py` judges the runs: each needs a pass younger than 72 hours.
+5. `scripts/heavy_results_check.py` judges the runs by [the rule on affected tests](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#a-pull-request-runs-only-the-tests-it-affects) with the limit `max_age_hours` of the definition.
    It also fails for a run without a row, a row without a run, a heavy test in no run and a test file it cannot read.
 6. No row of the old file is converted, because none stands for a whole run of the new definition; every row starts as one that never ran.
 7. Three runs are a job of `platform-web`, because they hold checks without a test: the build with lint and types, the unit tests with their coverage thresholds, and the static checks of the end-to-end tests.
@@ -43,7 +43,7 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
 
 - Both releases stay red until each run has a pass, as before with a missing row; no check of a pull request into `develop` reads the results.
 - A release no longer needs a pass of the coverage gates of the pytest and browser suites (point 8).
-- A new test in the path of a run needs no change of the definition, and an older pass of its run stays valid until the 72 hours end.
+- A new test in the path of a run needs no change of the definition, and an older pass of its run stays valid until its limit ends.
 - A test that is renamed or removed changes no row.
 
 ## Alternatives considered
