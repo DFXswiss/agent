@@ -131,5 +131,5 @@ The owner's words of 2026-12-16 on the release gate showing the four heavy suite
 And on where they run: "das muss wo immer möglich immer auf github laufen, Minuten auf 0 gilt nur für privat repos".
 So, overriding this ADR for the newest staging head only, the release gate (`.github/workflows/platform-release-gate.yml`) dispatches each heavy suite that has no run at that head, once per head, on GitHub Actions ([ADR-1065](1065-a38-test-and-review-protocol.md) section 8).
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release needs a heavy run on its head; heavy tests run singly when they are due, and the release into `main` needs results that are younger than 74 hours.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release needs a heavy run on its head; heavy tests run singly when they are due, and the release into `main` needs results that are younger than 72 hours.
 Every other branch keeps the manual start.

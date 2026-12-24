@@ -2303,10 +2303,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
 - **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
   In `DFXswiss/agent` laufen aufwendige Tests einzeln oder in kleinen Gruppen statt alle auf einmal, und ihre Ergebnisse stehen in `docs/platform/test-results.csv`.
-  Fällig ist ein Test nur, wenn ein Pull Request ihn berührt oder sein letzter Eintrag älter als 74 Stunden ist, fehlt oder nicht bestanden ist; der Pull Request, der ihn berührt, lässt ihn laufen und trägt seine Zeile selbst ein.
-  Der Release-Pull-Request `staging` → `main` braucht dort jeden aufwendigen Test als bestanden, mit einem Lauf, der zum Zeitpunkt der Prüfung weniger als 74 Stunden alt ist; ein aufwendiger Lauf auf dem Release-Head entfällt.
+  Fällig ist ein Test nur, wenn ein Pull Request ihn berührt oder sein letzter Eintrag älter als 72 Stunden ist, fehlt oder nicht bestanden ist; der Pull Request, der ihn berührt, lässt ihn laufen und erneuert seine Zeile selbst.
+  Ebenso misst ein Pull Request die Antwortzeit jedes Endpunkts neu, den er berührt; was er nicht berührt, betrifft ihn nicht.
+  Der Release-Pull-Request `staging` → `main` braucht dort jeden aufwendigen Test als bestanden, mit einem Lauf, der zum Zeitpunkt der Prüfung weniger als 72 Stunden alt ist; ein aufwendiger Lauf auf dem Release-Head entfällt.
   Das prüft das Release-Gate selbst; `develop` → `staging` wird davon nicht gehalten (Entscheid des Owners vom 2026-12-24).
-  Die Grenze gilt ohne Abzug; ein grüner Status endet mit der ersten Prüfung nach Ablauf der 74 Stunden und kann sie in einer Lücke des Zeitplans von GitHub überdauern (ADR-2559 Punkt 14).
+  Die Grenze gilt ohne Abzug; ein grüner Status endet mit der ersten Prüfung nach Ablauf der 72 Stunden und kann sie in einer Lücke des Zeitplans von GitHub überdauern (ADR-2559 Punkt 14).
   Ergebnisse kommen nur aus den Berichten echter Läufe in die Datei, nie von Hand.
   Nichts startet von selbst; solange ein Test fällig ist, ist der Release nach `main` gesperrt, und das ist so gewollt.
   Release-Review und Cloudflare-Security-Review bleiben Pflicht, und ein Feature-Pull-Request nach `develop` hat keine solche Prüfung.

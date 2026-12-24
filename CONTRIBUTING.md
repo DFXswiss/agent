@@ -319,7 +319,7 @@ The review does not change files.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   The exception is a pull request into `develop` of this repository, which Review 2 no longer holds: [ADR-1153, amendment of 2026-12-24](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-24-merges-into-develop-of-dfxswissagent) states what such a merge needs and what follows it.
   A heavy suite that did not run is no missing check: it runs only by hand.
-  A release needs no heavy run on its head either: the release into `main` needs a pass of every heavy test within the last 74 hours in `docs/platform/test-results.csv` instead ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
+  A release needs no heavy run on its head either: the release into `main` needs a pass of every heavy test within the last 72 hours in `docs/platform/test-results.csv` instead ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md); section "Heavy test suites (manual start only)").
   `github.merge` and auto-merge enforce the light checks on exactly the merged head, whatever the workgroup's merge criteria say ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 10).
   The light checks are the ones the trusted `.github/pr-guard.json` of the default branch names in `lifecycle`: here `check` of `platform-pr-check` and `static` of `platform-static`, the light jobs the release gate judges, and each needs a run that passed on the head ([ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   The gate `ci after review 1` dispatches both for every pull request, whatever it changes.
@@ -334,7 +334,7 @@ The review does not change files.
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which the ruleset of `main` requires once an administrator applied [main.json](docs/platform/runbooks/ci-rules/main.json); until then only merges through the hub wait for it; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
   That status links its run, whose job summary lists every light check, the results of the heavy tests and every record with its state, detail and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
   The release automation opens the release pull request with the workflow token, whose events start no workflow, so a person first closes and reopens it; the required runs then end green and the status `release gate` holds the merge.
-  The gate starts no suite and needs no run of one: it reads the result file at exactly the head by itself and judges again on its schedule; a green status needs runs younger than 74 hours and ends on the first judgement after they are over.
+  The gate starts no suite and needs no run of one: it reads the result file at exactly the head by itself and judges again on its schedule; a green status needs runs younger than 72 hours and ends on the first judgement after they are over.
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
 - **No required checks on `develop`** (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
@@ -636,7 +636,7 @@ Otherwise the part says so in one line and runs only the Python checks of `e2e/p
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
 So no push run of develop, staging or main runs them: `static` runs the same Python lint, format, migration, Markdown and type checks on every event, and `check` skips both web steps on a push and sets up no Node there; its push run keeps the JSON, Markdown and platform consistency checks.
 They also run in `platform-web`: its job `web` runs ESLint, Prettier and tsc of `web/`, its job `vitest` every Vitest file including the web consistency and UI tests, and its job `e2e static` the static checks of `e2e/platform`.
-Each of the three jobs has a row in the result file, so the release into `main` needs its pass within the last 74 hours ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+Each of the three jobs has a row in the result file, so the release into `main` needs its pass within the last 72 hours ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 The check of the launcher (`make launcher-check`: format, vet, its Go tests and its darwin build) follows the same rule since the amendment of 2026-12-24 to ADR-1998.
 On merge groups `check` always runs it, as a part beside the platform tests and after the web checks; no push run of develop, staging or main runs it, and the job `e2e static` of `platform-web` runs it as well.
 On a feature PR `check` runs it only when the branch changes, since its merge base with develop, what the check reads: `launcher/`, `scripts/launcher/`, `images/launcher/`, `tests/platform/launcher/`, `scripts/light_consistency.py`, the `Makefile` or `platform-pr-check.yml`.
@@ -706,19 +706,33 @@ It says which rows of `docs/platform/test-results.csv` belong to which suite, ho
 It also names the jobs whose result no test holds, such as the web build and the coverage gates; each has a row `job::<suite>/<job>` of its own.
 `tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites.
 It also fails when the workflow of a suite is missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`); that list names other workflows as well.
-`python3 -I scripts/heavy_results_check.py` reads the result file and says whether every heavy test passed within the limit of the definition (`max_age_hours`), which ones did not and what to do.
+`python3 -I scripts/heavy_results_check.py` reads the result file and says whether every heavy test passed within the last 72 hours, which ones did not and what to do.
 It starts no test.
 
-#### From the order to the release
+#### Renew what you touch
 
-The release pull request `staging` -> `main` needs every heavy test to have passed within the last 74 hours ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
-Heavy tests run singly, not all at once: a test is due only when a pull request touches it, or when its last entry is older than 74 hours, missing or failed.
-Only what is due runs, one test or a small group, and each result enters the file singly: its row, the time of the run and the result.
-So the work is spread over the pull requests, and no release needs one large run.
-Nothing starts by itself: without an order no due test runs, and the release into `main` is locked while a test is due.
+The owner's rule of 2026-12-24 ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)) covers two lists: the results of the heavy tests (`docs/platform/test-results.csv`) and the response times of the hub's endpoints (`docs/platform/measurements/response-times.csv`).
 
-The command that names what is due and starts exactly that is built in a pull request of its own.
-Until it exists, `python3 -I scripts/heavy_results_check.py` names what is due, `scripts/last_test_results.py` enters the rows from the reports of the run, and one workflow still runs all suites at once:
+- **A feature pull request into `develop` covers everything it touches.**
+  It measures every touched endpoint anew, runs every touched heavy test and renews their rows in the same pull request.
+  A touched row it did not renew, or a touched test that failed, makes it red; a row it does not touch never does, however old, empty or failed.
+  It never runs a whole suite for this.
+- **The release `staging` -> `main` needs every row of both lists renewed within the last 72 hours, and every test passed.**
+  There is no deduction, a `0` means never measured and holds the release, and the check starts nothing.
+  What no pull request touched and grew old is run and entered singly.
+  `develop` -> `staging` is not held by results.
+- A row comes only from a real run, through its script, never by hand or estimated; a failed test is entered as failed, and a response time over 100 ms is entered and named.
+- The order in a feature pull request: finish the code, run and measure what it touches (singly, with `test.run`), enter the rows, push, then Review 1 and the light checks of that head.
+- Only the pull requests that create the two lists may enter rows without a value.
+
+What the checks enforce today: the release gate judges the results of the heavy tests.
+It does not judge the response times yet, and no light check compares the rows with what a pull request touches yet; until they do, the author and both reviews see to it.
+
+#### From the run to the release
+
+`python3 -I scripts/heavy_results_check.py` names what is due, and `scripts/last_test_results.py` enters rows from the reports of a run.
+A row `job::` it takes today only from the complete list of jobs of a run of `heavy-results`.
+The command that runs only what is due is built in a pull request of its own; until then one workflow runs all suites at once:
 
 1. A person starts it on the newest commit of develop: `gh workflow run heavy-results.yml` (Actions -> heavy-results -> Run workflow), or asks an agent task to do it.
    With `-f commit=<full SHA>` it tests that commit; whatever branch it was started on, it refuses a commit that is not on develop.
@@ -731,25 +745,13 @@ Until it exists, `python3 -I scripts/heavy_results_check.py` names what is due, 
    When a test is not entered as passed, the release into `main` stays locked until it is fixed and a run of that test entered its pass.
 4. For `staging` -> `main` the release gate makes the check by itself, as its item `heavy results`.
 
-`develop` -> `staging` is not held by results (owner's decision of 2026-12-24).
-Whoever wants to know there how the results stand starts `gh workflow run platform-heavy-results-check.yml` on develop; its commit status `heavy results check` informs and is required nowhere.
+Whoever wants to know at `develop` -> `staging` how the results stand starts `gh workflow run platform-heavy-results-check.yml` on develop; its commit status `heavy results check` informs and is required nowhere.
 
-The limit is 74 hours at the moment of judging, without any deduction; the first judgement of the release gate after that ends a green status.
-Code reads it from one place, `max_age_hours` in `tests/platform/heavy-suites.json`.
-Between two judgements a green status can outlive the 74 hours, because GitHub's schedule has gaps, of which 479 minutes were measured.
+The limit is exactly 72 hours at the moment of judging (`max_age_hours` in `tests/platform/heavy-suites.json`); the first judgement of the release gate after that ends a green status.
+Between two judgements a green status can outlive the 72 hours, because GitHub's schedule has gaps, of which 479 minutes were measured.
 So whoever merges compares the time in the status with the clock; a dispatch of the release gate on `main` judges at once.
 
-Results enter the file only from the reports of a real run with `scripts/last_test_results.py`, never estimated or written by hand.
-A failed test is entered as failed, and a test that did not run keeps its row and its old time.
-A row `job::` the script takes today only from the complete list of jobs of a run of `heavy-results`.
-
-#### What the author of a feature pull request does
-
-It runs the heavy tests it touches - adds, changes or renames - and enters their rows from the reports of that run in the same pull request.
-Only these tests, not their whole suite; a whole heavy suite still starts only when a person asks for it.
-Nobody writes a result value by hand.
-An incomplete, failed or old result turns no check of a pull request into develop red, so a missing row never holds that pull request; it locks the release into `main` until a run enters it.
-The row of a removed test is dropped with `scripts/last_test_results.py --prune` or by the next run of all suites; until then it locks that release as well.
+The row of a removed test is dropped with `scripts/last_test_results.py --prune` or by the next run of all suites; until then it locks the release into `main`.
 A test that no suite can run is listed under `skipped` in `tests/platform/heavy-suites.json` with its reason, and the report of every check names it.
 
 ### Default CI budget
@@ -890,7 +892,7 @@ Ready for review requires all of:
    The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` and `platform-static` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`, ADR-1921).
    The release pull requests (drafts of `auto-release-pr.yaml`) take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.
    The heavy suites run only by hand and are no check of the pull request.
-   The release into `main` needs their results of the last 74 hours in `docs/platform/test-results.csv` and no run on the release head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+   The release into `main` needs their results of the last 72 hours in `docs/platform/test-results.csv` and no run on the release head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
    The local-CI comment schema for **private** product repositories is defined in [docs/local-ci-v1.md](docs/local-ci-v1.md) and verified by `agent local-ci verify`.
 7. Stay draft until both review runs are valid for this head and CI above is green on this head.

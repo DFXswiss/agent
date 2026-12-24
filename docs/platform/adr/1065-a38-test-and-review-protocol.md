@@ -16,7 +16,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) fo
   The release pull request `develop` -> `staging` runs only the light checks.
   Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand (in `DFXswiss/agent` through its release suites, sections 9 and 11), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
   A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
-  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` the release into `main` needs every heavy test to have passed within the last 74 hours in `docs/platform/test-results.csv`, and no heavy suite runs on a release head.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` the release into `main` needs every heavy test to have passed within the last 72 hours in `docs/platform/test-results.csv`, and no heavy suite runs on a release head.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -92,7 +92,7 @@ The merge needs all four.
 A required
 check of `main` that is green only when every heavy suite succeeded on that head, set by the repository's
 administrators, enforces 2; until a repository has one, the person who merges checks 1 to 4 on the head.
-Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` item 2 is a pass of every heavy test within the last 74 hours by the result file at that head; a new head needs a new check, but no new run while the results are fresh.
+Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` item 2 is a pass of every heavy test within the last 72 hours by the result file at that head; a new head needs a new check, but no new run while the results are fresh.
 
 A core repository without `staging` (`DFXswiss/packages`, `DFXswiss/docs`) reaches `main` through its release pull request `develop` -> `main`.
 It needs only its own checks of that pull request: items 3 and 4 and the release gate (section 7) do not apply to it, and item 2 has nothing to run, since neither repository has a heavy suite.
@@ -305,7 +305,7 @@ So, superseding only the automatic starts of sections 8 and 9:
 ## Consequences
 
 - A merge `staging` -> `main` costs one full run of every heavy suite and one scoped security review per release head.
-  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` a result serves every release of the next 74 hours, and only the tests that are due run.
+  Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): in `DFXswiss/agent` a result serves every release of the next 72 hours, and only the tests that are due run.
 - A core repository without `staging` pays neither (section 4).
 - Feature pull requests keep their flow; only the selection their light checks run is defined.
 - Where a repository has no required check of `main` for its heavy suites yet, the person who merges checks stage 3;

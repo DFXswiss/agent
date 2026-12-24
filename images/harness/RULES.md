@@ -853,8 +853,8 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   does.
   That holds on the newest head of `staging` as well: no release needs a heavy run on its head (ADR-2559 of
   DFXswiss/agent).
-  Its release into `main` needs results of the heavy tests that are younger than 74 hours; no pull request into
-  `develop` is held by them.
+  Its release into `main` needs results of the heavy tests that are younger than 72 hours; a pull request into
+  `develop` renews the results of what it touches (CONTRIBUTING.md of DFXswiss/agent, "Renew what you touch").
   Never write a result value in `docs/platform/test-results.csv` by hand or estimate one, also when your change adds,
   renames or removes a heavy test; single rows enter it only with `scripts/last_test_results.py` from the reports of
   a real run.
