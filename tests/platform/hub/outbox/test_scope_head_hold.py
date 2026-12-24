@@ -8,6 +8,10 @@ statements the push runs from that call to its commit, its commit included. Held
 events of the push (the heads, the second look for replays, the increments, the rows with their notifications and the
 bookkeeping are one statement each), every event of the push gets its `scope_seq` without a gap and in the order of
 the push, and every body of the push is checked before the lock.
+
+The whole push, measured as the statements of its request: a push of forty session events runs the same statements
+as one of a single event (the checks read once per push what they read per event before), and a push of only resends
+is answered without a lock and without a write.
 """
 
 from __future__ import annotations
@@ -22,10 +26,17 @@ from agent_hub.http import timing
 from agent_hub.outbox import bodies
 from tests.platform.hub.outbox.support import Outbox
 
-LOCKED_STATEMENTS = 9
-"""The most statements a push of only events runs from the lock of its scope heads to its commit: the creation and the
-lock of the heads, the second look for replays, the increments, the rows with their notifications, the release of the
-event phase's savepoint, the receipts, the stream position and the commit."""
+ROUTE = "/v1/device/outbox"
+LOCKED_STATEMENTS = 6
+"""The most statements a push of only events runs from the lock of its scope heads to its commit: the creation, lock
+and increment of the heads, the second look for replays, the rows with their notifications, the release of the event
+phase's savepoint, the receipts with the stream position and the commit."""
+PUSH_STATEMENTS = 18
+"""The most statements a whole push of only session events runs, whatever their number: the device's sign-in (3) and
+the push's transaction (15). Develop before this change ran 29 for one event and 419 for forty (10 per event)."""
+RESEND_STATEMENTS = 11
+"""The most statements a push of only resends runs: the device's sign-in (3), the push's transaction with its one read
+(3) and the pipeline's own `request.write` row, which the windowed log writes at most once per window (5)."""
 
 
 class Holds:
@@ -35,7 +46,13 @@ class Holds:
     def __init__(self) -> None:
         self.found: list[int] = []
         self.parsed_under_lock = 0
+        self.pushes: dict[int, list[str]] = {}
+        """The statements of every push, in their order, by the push (its whole request: the device's sign-in too)."""
         self._local = threading.local()
+
+    def last(self) -> list[str]:
+        """The statements of the newest push."""
+        return list(self.pushes.values())[-1]
 
     def locked(self) -> None:
         owner = timing.CURRENT.get()
@@ -64,6 +81,11 @@ def holds(monkeypatch: pytest.MonkeyPatch) -> Holds:
 
     def measured_done(query: Any, seconds: float, **kwargs: Any) -> None:
         done(query, seconds, **kwargs)
+        owner = timing.CURRENT.get()
+        if owner is not None and owner.route == ROUTE and not owner.answered:
+            fixed = kwargs.get("fixed")
+            shape = fixed if fixed is not None else timing.command_shape(query) if kwargs.get("command") else None
+            found.pushes.setdefault(id(owner), []).append((shape or timing.shape_of(query)).text)
         # the route's transaction commits when its block ends, on the thread of the push: the hold ends with it
         if kwargs.get("command") and timing.command_shape(query).text == "COMMIT":
             found.ended()
@@ -117,3 +139,35 @@ def test_the_events_of_two_pushes_follow_each_other_without_a_gap(outbox: Outbox
     assert [row[0] for row in rows] == [event["header"]["id"] for event in [*first, *second]]
     assert [row[1] for row in rows] == list(range(1, 8))
     assert max(holds.found) <= LOCKED_STATEMENTS
+
+
+def test_a_push_of_one_event_and_one_of_forty_run_the_same_statements(outbox: Outbox, holds: Holds) -> None:
+    sessions = [outbox.session()[1] for _ in range(3)]
+    events = [outbox.scene.session_event(outbox.device, sessions[seq % 3]) for seq in range(42)]
+    # the first push of the device creates its stream row and warms the hub's caches
+    assert outbox.statuses(outbox.event(1, events[0])) == [(1, "ok", None)]
+    assert outbox.statuses(outbox.event(2, events[1])) == [(2, "ok", None)]
+    one = holds.last()
+    pushed = [outbox.event(seq, event) for seq, event in enumerate(events[2:], start=3)]
+    assert {status for _seq, status, _error in outbox.statuses(*pushed)} == {"ok"}
+    forty = holds.last()
+    # the checks read the replays, the sessions, the epochs and the platform log once per push, not once per event
+    assert sorted(forty) == sorted(one), (one, forty)
+    assert len(forty) <= PUSH_STATEMENTS, forty
+
+
+def test_a_push_of_only_resends_is_answered_without_a_lock_or_a_write(outbox: Outbox, holds: Holds) -> None:
+    session = outbox.session()[1]
+    items = [outbox.event(seq, outbox.scene.session_event(outbox.device, session)) for seq in (1, 2, 3)]
+    assert {status for _seq, status, _error in outbox.statuses(*items)} == {"ok"}
+    answer = outbox.ok(*items[1:])
+    replayed = [{"origin_seq": seq, "status": "replayed"} for seq in (2, 3)]
+    assert answer == {"acked_through": 3, "results": replayed}
+    resend = holds.last()
+    assert len(resend) <= RESEND_STATEMENTS, resend
+    assert not [text for text in resend if "FOR UPDATE" in text or ("UPDATE hub.device_stream" in text)]
+    assert not [text for text in resend if any(table in text for table in ("hub.event", "hub.scope_head"))]
+    # another text under a known origin_seq is still refused, also on this way
+    response = outbox.push(outbox.event(2, outbox.scene.session_event(outbox.device, session)))
+    assert (response.status_code, response.json()) == (409, {"error": "origin_seq_conflict"})
+    assert outbox.position() == 3
