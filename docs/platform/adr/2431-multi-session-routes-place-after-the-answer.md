@@ -2,12 +2,14 @@
 
 Status: Proposed (2026-12-24).
 It applies [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4 ("accept and return") to the routes that placed a number of new sessions inside one request.
-It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts after a stored model credential), [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (the sessions a conflict report starts) and [ADR-075](075-resource-choice.md) section 6 (the re-scheduling after a task's placement change) only in when the placement happens.
+It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts after a stored model credential), [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (the sessions a conflict report starts) and [ADR-075](075-resource-choice.md) section 6 (the re-scheduling after a task's placement change) in when the placement happens, and in two more points.
+Of ADR-608 it changes how many tasks one report starts: at most five, the others with the device's next reports (decision 7).
+Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most five, the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the stored data (decision 8).
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
 - Summary: A request that would place a number of sessions creates them waiting, or leaves the waiting ones as they are, and the scheduler's worker places every waiting session of the workgroup right after the answer, by the rule of the re-scheduling; until then the task is `scheduling` without a reason.
-  A conflict report starts at most five tasks, and a credential write creates at most five attempts itself and leaves the others to the worker.
+  A conflict report starts at most five tasks, and a credential write creates at most five attempts itself and leaves the others to the worker, and the job `scheduler.reschedule` creates every one the worker did not.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -48,7 +50,12 @@ It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts 
 8. A credential write creates at most `sessions.model_retry.IN_REQUEST` (5) attempts itself, oldest failure first; each took about 5.5 ms to create, so 20 took about 120 ms.
    For a further task it records the internal signal `sessions.model_retry {owner_id}`, and the scheduler's worker creates the others right after the answer by the same rules (`model_retry.continue_later`: one task per transaction under the owner's lock), then places them.
    The common case, an owner with one to five such tasks, keeps ADR-079's attempt in the transaction that stores the credential; a failure the owner's lock orders after the write still gets its attempt in its own transaction (`model_retry.planned`).
-   If the process ends between the answer and the worker, the further tasks stay `failed` with "Retry", as before a credential write.
+   The worker continues each further task in a transaction of its own; a task whose transaction raises is logged and passed over, so one task never stops the others.
+   The worker's queue lives in memory, so the attempts it holds are lost when the hub process ends before it ran (every release) or when its transaction raised.
+   The stored data keep them: a task whose newest main session failed `model_access_unavailable` while its owner holds a model credential stored after that session was created is due, by the rule ADR-079 applies to a credential that arrived while the start ran (`model_retry.planned`).
+   The job `scheduler.reschedule` creates those attempts every 15 s (`model_retry.catch_up`) by the same rules and locks, at most `model_retry.CATCH_UP_BATCH` (20) tasks per run from a cursor in the order of the task IDs, so a task the rules refuse (no prompt pending, stopped by a person) never keeps the others waiting.
+   It reads them with one statement through the partial index `session_model_access_failed` (hub migration `20261224090002_session_model_access_failed`), which holds only the main sessions that failed for that reason; no new table or state is needed.
+   An attempt that failed again for the same reason was created after the credential and waits for the next write, as before: each stored credential still leads to at most one attempt per task.
 9. One rule for every request: a request that creates exactly one session of its own and names it in its answer (`POST /v1/tasks`, a follow-up prompt, a device's report of one transition) still places it, since one placement holds the bound; a route whose sessions are counted by its input or by the stored data places none.
    A job keeps its own placements (`autofix.wake`, `openpulls.start_main`, the coordinator's wake), since it answers no request.
 
@@ -58,5 +65,7 @@ It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts 
 - The figures of the timing tests are in the inventory entries [V-PR2431](../hub-call-inventory/V-PR2431.md), [V48](../hub-call-inventory/V48.md) and [V17](../hub-call-inventory/V17.md).
 - A session waits a little longer before its device knows of it: the time of the worker's queue, usually a few milliseconds after the answer.
 - A report that names more than five conflicts of tasks whose session ended starts the rest with the device's next reports: a round of the watch every 120 s, or 15 s after a `push` or `pull_request` event of GitHub, so 100 such conflicts are started within 20 rounds instead of one.
+- An owner with more than five tasks waiting for model access sees the sixth and later continued right after the answer, or within 15 s when the hub process ended before its worker ran; no task stays `failed` for a lost queue, as no task did before this decision (HOT-51, [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
+- The job `scheduler.reschedule` runs one more read every 15 s, through a small partial index; the figures are in [V48](../hub-call-inventory/V48.md).
 - The re-scheduling also judges the monitor key epochs for every waiting main session, one more statement per session on the worker.
 - A device's batch of transitions that ends several sessions at once (`POST /v1/device/outbox`, `sessions.prompts.carry_over`, `retry.start` after a refusal) still places each successor in its request; it is no route of this decision, since its sessions are bounded by the batch and each one is a transition of its own, and it is named as further work in #2431.

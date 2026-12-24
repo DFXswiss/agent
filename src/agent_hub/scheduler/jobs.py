@@ -1,13 +1,16 @@
 """Jobs of the scheduler area (ADR-027 section 4).
 
 `scheduler.reschedule` binds the process's hub context for the signal subscribers (`agent_hub.scheduler.signals`) and
-the scheduler settings (`agent_hub.scheduler.settings`), and
+the scheduler settings (`agent_hub.scheduler.settings`), creates the attempts after a stored model credential that no
+path created (`agent_hub.sessions.model_retry.catch_up`: those a credential write left for the scheduler's worker,
+which keeps them only in memory, ADR-2431), and
 sweeps every waiting session: a safety net for signals that arrived before a context was bound or in another hub
 process. Every 15 s (the heartbeat interval of 03-api.md section 6.2).
 """
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from agent_hub.db.pool import transaction
@@ -16,12 +19,20 @@ from agent_hub.scheduler import settings, signals
 from agent_hub.scheduler.reschedule import reschedule, waiting_wgs
 
 SWEEP_INTERVAL_SECONDS = 15.0
+LOG = logging.getLogger("agent_hub.scheduler")
 
 
 def sweep(context: Any) -> int:
-    """Bind the context and place every waiting session that can be placed; the number placed."""
+    """Bind the context, create the attempts after a model credential no path created (logged on failure, so the
+    placements still run), and place every waiting session that can be placed; the number placed."""
+    from agent_hub.sessions import model_retry  # noqa: PLC0415 - the sessions area imports the scheduler
+
     signals.bind(context)
     settings.bind(context.config)
+    try:
+        model_retry.catch_up(context)
+    except Exception:
+        LOG.error("the attempts after a model credential could not be caught up", exc_info=True)
     with transaction(context.pool) as connection:
         wgs = waiting_wgs(connection, context.clock())
     return reschedule(context, wgs)

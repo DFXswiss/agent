@@ -16,7 +16,7 @@ from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, concat_sequences, disco
 from agent_hub.scheduler import jobs, load, reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import NoPlacement, Placement
-from agent_hub.sessions import transitions
+from agent_hub.sessions import model_retry, transitions
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import CAPACITY, Desk, hints
@@ -177,6 +177,8 @@ def test_signals_without_context_or_with_a_closed_pool_do_nothing(desk: Desk, mo
     desk.online(desk.scene.device)
     scheduler_signals._context.clear()  # the tasks route bound it
     signals.emit("device.presence", device_id=UUID(desk.scene.device.id), online=1)
+    # ADR-2431: the attempts a credential write left for the worker wait for the job's `catch_up` as well
+    signals.emit("sessions.model_retry", owner_id=UUID(desk.scene.writer.id))
     assert scheduler_signals._pending == []
 
     class Closed:
@@ -187,6 +189,7 @@ def test_signals_without_context_or_with_a_closed_pool_do_nothing(desk: Desk, mo
 
     scheduler_signals.bind(Context())
     signals.emit("device.capacity", device_id=UUID(desk.scene.device.id))
+    signals.emit("sessions.model_retry", owner_id=UUID(desk.scene.writer.id))
     scheduler_signals.wait()
     assert desk.session(session)["device_id"] is None
 
@@ -204,6 +207,38 @@ def test_a_failing_reschedule_is_logged(
         signals.emit("log.appended", org_id=UUID(desk.org), seq=1)
         scheduler_signals.wait()
     assert "could not be re-scheduled" in caplog.text
+
+
+def test_a_failing_model_retry_is_logged(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-2431: the attempts a credential write left for the worker (`model_retry.continue_later`) that cannot be
+    created are logged; the job's `catch_up` creates them later."""
+
+    def broken(*_args: Any) -> int:
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(model_retry, "continue_later", broken)
+    scheduler_signals.bind(desk.hub.app.state.hub)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        signals.emit("sessions.model_retry", owner_id=UUID(desk.scene.writer.id))
+        scheduler_signals.wait()
+    assert "the attempts after a model credential could not be created" in caplog.text
+
+
+def test_a_failing_catch_up_is_logged_and_the_sweep_still_places(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_args: Any) -> int:
+        raise RuntimeError("database gone")
+
+    _, session = waiting(desk)
+    desk.online(desk.scene.device)
+    monkeypatch.setattr(model_retry, "catch_up", broken)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.scheduler"):
+        assert jobs.sweep(desk.hub.app.state.hub) == 1
+    assert "could not be caught up" in caplog.text
+    assert desk.session(session)["device_id"] == desk.scene.device.id
 
 
 def test_registrations_are_discovered() -> None:

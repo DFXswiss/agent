@@ -16,8 +16,14 @@ by itself; nobody repeats the instruction.
   after the answer (`agent_hub.scheduler.core.after_answer`, ADR-2431): the worker places it by the rule of every
   waiting session (`agent_hub.scheduler.reschedule`), so the request makes no placement however many tasks it
   continues. It creates at most `IN_REQUEST` attempts; for a further task it signals `core.RETRY_SIGNAL`, and the
-  worker creates the rest right after the answer (`continue_later`, one task per transaction, the same rules).
-- Both take the advisory lock of the owner (`lock_owner`) before any task lock, so a credential written in the same
+  worker creates the rest right after the answer (`continue_later`, one task per transaction, the same rules; a task
+  whose attempt fails is logged and passed over).
+- `catch_up(context)`, run by the job `scheduler.reschedule` every 15 s, makes that rest durable: the worker's queue
+  lives in memory, so a hub process that ends before it ran, or a task that failed there, would leave the task
+  `failed`. The job creates the attempt of every task whose newest main session failed for want of model access before
+  the owner's model credential was stored (the credential's `updated_at` is the durable mark, the rule of `planned`),
+  at most `CATCH_UP_BATCH` per pass, by the same rules and locks.
+- All take the advisory lock of the owner (`lock_owner`) before any task lock, so a credential written in the same
   moment as the failure is seen by one of them.
 - `planned(connection, task, session_id, now)` runs in the transaction that stores the failure: a model credential
   stored after the failed session was created (it arrived while the start ran) gets its attempt at once; otherwise
@@ -27,6 +33,7 @@ by itself; nobody repeats the instruction.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -40,6 +47,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.sessions.model_retry")
 REASON = prompts.MODEL_RETRY_REASON
 MODEL_KINDS = ("claude_subscription", "anthropic_api_key")
 """Credential kinds that give a session model access (05-runner.md section 10.1)."""
@@ -123,17 +131,75 @@ def after_credential(connection: Connection, owner: UUID, kind: str, now: dateti
     return started
 
 
-def continue_later(context: Any, owner: UUID) -> int:
-    """The attempts a credential write left for the scheduler's worker (`after_credential`), one task per transaction
-    under the owner's lock, so no transaction holds the tasks of many attempts; each commit's effects go out at once
-    (its `core.WAITING_SIGNAL` queues the placement behind this work). Their number."""
-    created = 0
-    more = True
-    while more:
-        effects = Effects()
+def _attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int:
+    """The attempt after `session_id` of the task in a transaction of its own under the owner's lock, then the task's
+    lock, by the rules of `retry.planned` (still the task's newest main session, not stopped by a person, prompts
+    pending), so a task another path continued meanwhile gets none; its effects go out after the commit (its
+    `core.WAITING_SIGNAL` queues the placement). 1 when it was created; a failure is logged and gives 0, so one task
+    never stops the others (ADR-2431)."""
+    effects = Effects()
+    try:
         with transaction(context.pool) as connection:
-            started, more = _continue(connection, owner, context.clock(), effects, 1)
+            lock_owner(connection, owner)
+            task = cast(TaskRow, lock_task(connection, task_id))
+            due = retry.planned(connection, task, session_id, context.clock())
+            if due is not None:
+                retry.start(connection, task, due, effects, REASON, later=True)
         effects.flush()
-        created += started
-        more = more and started > 0
-    return created
+    except Exception:
+        LOG.error("model_retry_failed owner_id=%s task_id=%s", owner, task_id, exc_info=True)
+        return 0
+    return int(due is not None)
+
+
+def continue_later(context: Any, owner: UUID) -> int:
+    """The attempts a credential write left for the scheduler's worker (`after_credential`): the owner's tasks waiting
+    for model access, read once, each continued in a transaction of its own (`_attempt`), so no transaction holds the
+    tasks of many attempts and a task whose attempt fails is logged and passed over. Their number. What a process that
+    ended before this ran left undone the job's `catch_up` creates."""
+    with transaction(context.pool) as connection:
+        found = connection.execute(_FAILED, (owner, REASON)).fetchall()
+    return sum(_attempt(context, owner, task_id, session_id) for task_id, session_id in found)
+
+
+CATCH_UP_BATCH = 20
+"""The most tasks one pass of `catch_up` reads and continues."""
+CATCH_UP_SQL = (
+    "SELECT s.task_id, s.id, t.owner_id FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " WHERE s.depth = 0 AND s.state = 'failed' AND s.state_reason = 'model_access_unavailable' AND s.task_id > %s"
+    " AND t.state = 'failed'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
+    " AND (n.created_at, n.id) > (s.created_at, s.id))"
+    " AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.owner_id"
+    " AND c.kind IN ('claude_subscription', 'anthropic_api_key') AND c.updated_at > s.created_at)"
+    " ORDER BY s.task_id LIMIT %s"
+)
+"""The next tasks after the cursor whose newest main session failed for want of model access before the owner stored
+a model credential, so an attempt is due (`catch_up`). It names the state, the reason and the depth as constants, so
+even a prepared statement's generic plan reads the partial index `session_model_access_failed` (hub migration
+`20261224090002_session_model_access_failed`) and none of the other sessions; the newer main session and the
+credential are probes of `session_task` and `credential_owner_kinds`."""
+_FIRST = UUID(int=0)
+
+
+class _Cursor:
+    """The last task of the newest full pass of `catch_up` in this process."""
+
+    last: UUID = _FIRST
+
+
+def catch_up(context: Any) -> int:
+    """The attempts no path created (ADR-2431): a credential write leaves those beyond `IN_REQUEST` to the scheduler's
+    worker (`continue_later`), which holds them only in memory - a hub process that ends before it ran (a release), or
+    a task whose attempt failed there, leaves its task `failed`. The durable mark is the data itself: a task whose
+    newest main session failed `model_access_unavailable` while its owner holds a model credential stored after that
+    session was created is due, by the rule of `planned` (a credential stored after the session's creation) - an
+    attempt that failed again for the same reason was created after the credential and waits for the next write, as
+    before. Each pass reads at most `CATCH_UP_BATCH` such tasks after the cursor, in the order of their IDs (the cursor
+    lives in the process; after the last task it begins again, as `sessions.jobs.route_starts_pass`), so a task whose
+    attempt the rules refuse (no prompt pending, stopped by a person) never keeps the others waiting, and continues
+    each one as `continue_later` does (`_attempt`). Run by the job `scheduler.reschedule` every 15 s. Their number."""
+    with transaction(context.pool) as connection:
+        found = connection.execute(CATCH_UP_SQL, (_Cursor.last, CATCH_UP_BATCH)).fetchall()
+    _Cursor.last = UUID(str(found[-1][0])) if len(found) == CATCH_UP_BATCH else _FIRST
+    return sum(_attempt(context, UUID(str(owner)), task_id, session_id) for task_id, session_id, owner in found)

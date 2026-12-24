@@ -6,7 +6,9 @@ and the scheduler's worker places them right after the answer, by the rule of `s
 - `PUT /v1/me/credentials/{kind}` with a model credential creates the attempt of every task that failed for want of
   model access waiting (`core.AFTER_ANSWER`, the task `scheduling` with no reason yet: "queued") and answers; the
   worker places each attempt afterwards (before ADR-2431 each was placed inside the request); the write creates at
-  most `model_retry.IN_REQUEST` attempts itself and the worker the others.
+  most `model_retry.IN_REQUEST` attempts itself and the worker the others; the job `scheduler.reschedule` creates
+  those the worker never created (a process that ended before it ran, a task whose transaction raised there) from the
+  stored data (`model_retry.catch_up`).
 
 While the worker is held (`held`) the answer and the database show the state before the placement; once it ran, the
 sessions are where the in-request path put them, with the same `session.start` hints, and a placement that fails
@@ -15,21 +17,27 @@ shows its reason as before. The starts of `POST /v1/device/pr-watch` are tested 
 
 from __future__ import annotations
 
+import logging
 import secrets
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
+from uuid import UUID
+
+import pytest
 
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.scheduler import jobs
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.sessions import model_retry
+from agent_hub.sessions import model_retry, taskstate
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.scheduler.test_capacity_refusal import mains
+from tests.platform.hub.sessions.test_overflowed_of import _generic_plan
 from tests.platform.hub.tasks.support import Desk, hints
 
 MODEL_KIND = "anthropic_api_key"
@@ -195,6 +203,122 @@ def test_a_model_credential_creates_a_bounded_number_and_the_worker_the_rest(
     ] * count
     assert all(sessions[1][2] is not None for sessions in found)
     assert {hint["session_id"] for hint in hints(published, kind="session.start")} == {s[1][0] for s in found}
+
+
+@pytest.fixture
+def cursor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cursor of `model_retry.catch_up` from the first task, as in a new hub process."""
+    monkeypatch.setattr(model_retry._Cursor, "last", model_retry._FIRST)
+
+
+def continued(desk: Desk, task: str) -> bool:
+    """The task's newest main session is the placed attempt after its model-access failure."""
+    found = mains(desk, task)
+    return len(found) == 2 and found[1][1:4:2] == ("requested", model_retry.REASON) and found[1][2] is not None
+
+
+def test_attempts_the_worker_never_created_are_created_by_the_job(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, cursor: None
+) -> None:
+    """The hub process ends between the answer and the worker (the worker's `continue_later` never runs): the tasks
+    beyond `IN_REQUEST` stay `failed`; the job `scheduler.reschedule` creates their attempts from the stored data (the
+    credential stored after their failure) and places them, once."""
+    count = model_retry.IN_REQUEST + 2
+    tasks = [failed(desk)[0] for _ in range(count)]
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)
+    desk.hub.clock.advance(1)
+    put_credential(desk, uuid7(), 1)
+    scheduler_signals.wait()
+    assert [continued(desk, task) for task in tasks] == [True] * model_retry.IN_REQUEST + [False] * 2
+    assert [desk.task(task)["state"] for task in tasks[model_retry.IN_REQUEST :]] == ["failed"] * 2
+    context = desk.hub.app.state.hub
+    jobs.sweep(context)
+    scheduler_signals.wait()
+    assert all(continued(desk, task) for task in tasks)
+    assert model_retry.catch_up(context) == 0  # nothing is due any more: no second attempt
+
+
+def test_a_task_whose_attempt_fails_on_the_worker_does_not_stop_the_others(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cursor: None
+) -> None:
+    """One task's transaction raises on the worker: it is logged and the worker goes on with the next task; the job
+    creates the failed one's attempt at its next run."""
+    count = model_retry.IN_REQUEST + 2
+    tasks = [failed(desk)[0] for _ in range(count)]
+    broken, real = tasks[model_retry.IN_REQUEST], taskstate.lock_task
+
+    def lock(connection: Any, task_id: Any) -> Any:
+        if str(task_id) == broken:
+            raise RuntimeError("deadlock detected")
+        return real(connection, task_id)
+
+    monkeypatch.setattr(model_retry, "lock_task", lock)
+    desk.hub.clock.advance(1)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.sessions.model_retry"):
+        put_credential(desk, uuid7(), 1)
+        scheduler_signals.wait()
+    assert f"model_retry_failed owner_id={desk.scene.writer.id} task_id={broken}" in caplog.text
+    assert [continued(desk, task) for task in tasks] == [True] * model_retry.IN_REQUEST + [False, True]
+    assert desk.task(broken)["state"] == "failed"
+    monkeypatch.setattr(model_retry, "lock_task", real)
+    assert model_retry.catch_up(desk.hub.app.state.hub) == 1
+    scheduler_signals.wait()
+    assert all(continued(desk, task) for task in tasks)
+
+
+def test_the_job_passes_over_a_task_the_rules_refuse_and_an_attempt_that_failed_again(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, cursor: None
+) -> None:
+    """A pass reads at most `CATCH_UP_BATCH` tasks after its cursor: a task whose attempt the rules refuse (its prompt
+    counts as delivered) is read and passed over and never keeps the next task waiting; an attempt that failed again
+    for the same reason was created after the credential and waits for the next write (ADR-079 section 4)."""
+    monkeypatch.setattr(model_retry, "CATCH_UP_BATCH", 1)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)
+    found = sorted(failed(desk) for _ in range(model_retry.IN_REQUEST + 2))
+    refused, due = found[0], found[1]
+    desk.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+        " SELECT %s, max(seq) + 1, 'working', now(), now() FROM hub.session_transition WHERE session_id = %s",
+        refused[1],
+        refused[1],
+    )
+    # the write leaves every task to the worker, which never runs: the job alone continues them, in the order of IDs
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    desk.hub.clock.advance(1)
+    put_credential(desk, uuid7(), 1)
+    scheduler_signals.wait()
+    context = desk.hub.app.state.hub
+    assert model_retry.catch_up(context) == 0  # the refused task, read first
+    assert model_retry._Cursor.last == UUID(refused[0])
+    assert model_retry.catch_up(context) == 1  # the next task after the cursor
+    scheduler_signals.wait()
+    assert continued(desk, due[0])
+    assert not continued(desk, refused[0])
+    # the attempt of `due` ends failed for the same reason (written as data: the platform's own attempts of HOT-51 gave
+    # up): it was created after the credential, so it waits for the next write
+    attempt = mains(desk, due[0])[1][0]
+    ended = "UPDATE hub.{} SET state = 'failed', state_reason = %s WHERE id = %s"
+    desk.execute(ended.format("session"), model_retry.REASON, attempt)
+    desk.execute(ended.format("task"), model_retry.REASON, due[0])
+    passes = [model_retry.catch_up(context) for _ in range(len(found) + 1)]
+    scheduler_signals.wait()
+    assert sum(passes) == len(found) - 2
+    assert passes[-1] == 0
+    assert len(mains(desk, due[0])) == 2
+    assert len(mains(desk, refused[0])) == 1
+    assert all(continued(desk, task) for task, _first in found[2:])
+
+
+def test_the_jobs_read_takes_the_partial_index(desk: Desk) -> None:
+    """`CATCH_UP_SQL` names the depth, the state and the reason as constants, so even a prepared statement's generic
+    plan reads `session_model_access_failed` (hub migration `20261224090002_session_model_access_failed`); its kinds are
+    `MODEL_KINDS`."""
+    failed(desk)
+    with desk.hub.pool.connection() as connection:
+        plan = _generic_plan(connection, model_retry.CATCH_UP_SQL, ((model_retry._FIRST, "uuid"), (20, "int")))
+    assert "session_model_access_failed" in plan, plan
+    assert "c.kind IN ('claude_subscription', 'anthropic_api_key')" in model_retry.CATCH_UP_SQL
+    assert model_retry.MODEL_KINDS == ("claude_subscription", "anthropic_api_key")
 
 
 def test_a_model_credential_without_a_device_shows_the_reason(desk: Desk) -> None:
