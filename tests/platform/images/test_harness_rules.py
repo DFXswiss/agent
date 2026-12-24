@@ -1039,7 +1039,7 @@ SWITCHED = {
         "The hub also takes a finished draft out of draft once both reviews are recorded at its head",
         "Into `develop` of DFXswiss/agent the hub merges on a clean Review 1 and green checks alone",
         'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
-        " next sentence asks for a valid Review 1 of exactly the current head alone;",
+        " sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone;",
     ],
 }
 """Sentences each switch adds (line breaks of the Markdown source are spaces)."""

@@ -396,13 +396,14 @@ Operation types and parameter examples:
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
   `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
+<!-- switch: hub_self_merge -->
+  Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the
+  sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone; run Review 2 for that
+  head all the same.
+<!-- switch end -->
 <!-- switch: records_decide -->
   Where records decide (section "Where records decide", case (a)), the Review 1 record and a Review 2 record without
   an open merge blocker at exactly the current head take the place of the two comments in the next sentence.
-<!-- switch end -->
-<!-- switch: hub_self_merge -->
-  Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the next
-  sentence asks for a valid Review 1 of exactly the current head alone; run Review 2 for that head all the same.
 <!-- switch end -->
   `draft` false is refused with `rights_denied` and `ready_rule=<code>` (ADR-1298) unless a valid Review 1 and a
   clean Review 2 comment of exactly the current head exist (or of a head the visual baseline carry of ADR-1525 keeps
@@ -850,9 +851,13 @@ The tests, lint and formatting checks you run yourself go through `test.run`, as
   In
   DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there; only a person's manual start
   does.
-  That holds on the newest head of `staging` as well: a person starts them there as one run of `release suites`,
-  whose jobs show in the release pull request, and the release gate starts none (ADR-1065 section 11 of
+  That holds on the newest head of `staging` as well: no release needs a heavy run on its head (ADR-2559 of
   DFXswiss/agent).
+  Its releases need results of the heavy tests that are younger than 72 hours: a person orders the workflow
+  `heavy-results.yml`, which runs them on a commit of `develop` and opens the pull request with the results.
+  Never write a result value in `docs/platform/test-results.csv` by hand or estimate one, also when your change adds,
+  renames or removes a heavy test; single rows enter it only with `scripts/last_test_results.py` from the reports of
+  a real run.
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
 <!-- switch: records_decide -->
@@ -953,11 +958,12 @@ A text, a job of the platform or a check that still asks for a whole suite does 
   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment).
-  That holds on the newest head of `staging` of DFXswiss/agent as well: a person starts them there as one run of
-  `release suites`, and its release gate starts none (ADR-1065 section 11 of DFXswiss/agent).
+  That holds on the newest head of `staging` of DFXswiss/agent as well: nobody starts them there for a release, whose
+  gate reads the fresh results of the heavy tests instead (ADR-2559 of DFXswiss/agent).
   ADR-1929 of DFXswiss/agent makes one exception for the checks of the platform CI controller: on the head of a
   release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main`, that
   is no draft or carries `ci`, the controller starts every heavy check of `.agent/ci.json` by itself, once per head.
+  DFXswiss/agent never has such an entry (its ADR-2559).
   Do not start them there by hand again, except a re-run a person asks for (a check that ended `error`, or any after
   a restart of the controller, ADR-1929 point 6).
   A newer commit cancels the CI of the older one.

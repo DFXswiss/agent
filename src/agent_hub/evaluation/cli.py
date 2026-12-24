@@ -3,8 +3,9 @@
 Run on the hub host with the hub's environment (like `agent-hub ghmirror totals`); it talks to the hub database
 directly. It prints which pull requests of the last `N` days (default 3) the hub would have merged by itself and what
 happened to them (`agent_hub.evaluation.replay`): one JSON line per pull request, then one with the counts. It exits 0,
-1 when a head it would have merged has an open merge blocker in a review record, 2 on a configuration error and 3 when
-the database is not reachable. It writes nothing, so it is not audited.
+1 when a head it would have merged has an open merge blocker in a review record (one of a Review 2 that follows the
+merge is only counted), 2 on a configuration error and 3 when the database is not reachable. It writes nothing, so it
+is not audited.
 """
 
 from __future__ import annotations

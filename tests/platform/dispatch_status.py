@@ -146,7 +146,8 @@ STEPS = {
     ),
 }
 """The three status steps by kind: name, condition and `RESULT`. Each holds `github.event_name == 'workflow_dispatch'`,
-so a push or merge queue run posts nothing (in a called run the event is the caller's, the release suites' dispatch)."""
+so a push or merge queue run posts nothing (in a called run the event is the caller's,
+the dispatch of `heavy-results.yml`)."""
 
 WHOLE_SUITE = "inputs.storage_comparison == ''"
 """What every status step of platform-runner.yml asks besides: a storage comparison runs no suite and posts no status. A
@@ -230,8 +231,8 @@ ended `skipped` or `cancelled` - skipped when the run was cancelled before GitHu
 `!cancelled()`), cancelled when the run was cancelled while it was queued or running (a running aggregator posts the
 same `error` itself, so a second post changes nothing). A job that starts after the cancel does not see it in
 `cancelled()`, since that function reads the job's own status;
-the aggregator's result is set before this job starts. It covers a suite's own run and the run the release suites
-call alike."""
+the aggregator's result is set before this job starts. It covers a suite's own run and the run
+`heavy-results.yml` calls alike."""
 
 
 def not_run_condition(name: str) -> str:
@@ -274,6 +275,14 @@ must stay apart from every required check."""
 
 RELEASE_SOURCE_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
 """The job permissions of the release source check: it reads the pull request's facts and posts its status."""
+
+
+RESULTS_CHECK = ("platform-heavy-results-check.yml", "check")
+"""The heavy results check of develop -> staging (ADR-2559): it posts its verdict on the head of that pull request, not
+the result of its own run, so its step is none of `STEPS`; tests/platform/test_release_gate.py runs its script."""
+
+RESULTS_CHECK_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
+"""The job permissions of the heavy results check: it finds the pull request and posts its status."""
 
 
 def release_source_final() -> dict[str, Any]:
