@@ -2118,9 +2118,7 @@ def test_the_gate_covers_every_heavy_suite_and_names_it_as_its_workflow() -> Non
     called by `heavy-results.yml` alone) is one the gate judges and one the release suites call, as the job named by the
     suite's workflow name."""
     manual = {
-        name
-        for name, data in workflows().items()
-        if set(triggers(data)) == {"workflow_dispatch", "workflow_call"}
+        name for name, data in workflows().items() if set(triggers(data)) == {"workflow_dispatch", "workflow_call"}
     } - {"platform-guest-linux.yml", "platform-hub-volume.yml"}
     heavy = script_constant("HEAVY")
     assert set(heavy) == manual
